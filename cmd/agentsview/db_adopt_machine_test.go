@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
@@ -40,7 +41,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 			)
 			require.NoError(t, os.WriteFile(source, []byte(prefix), 0o600))
 			path := filepath.Join(dir, "sessions.db")
-			database, err := db.OpenWithArchiveContent(t.Context(), path, policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = database.Close() })
 			cfg := agentsync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "oldhost.example", ArchiveContent: policy}
@@ -62,7 +63,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 			require.NoError(t, database.Close())
 			_, err = clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example")
 			require.NoError(t, err)
-			database, err = db.OpenWithArchiveContent(t.Context(), path, policy)
+			database, err = archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, policy))
 			require.NoError(t, err)
 			if policy == config.ArchiveContentUsage {
 				assert.Equal(t, 203, database.GetSessionDataVersion(t.Context(), id))
@@ -83,7 +84,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), id))
 			got, err := database.GetAllMessages(t.Context(), id)
 			require.NoError(t, err)
-			fresh, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "fresh.db"), policy)
+			fresh, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "fresh.db"), policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = fresh.Close() })
 			full := agentsync.NewEngine(t.Context(), fresh, cfg)
@@ -110,7 +111,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T) {
 	clitest.IsolateDirectCLISources(t)
 	dir := clitest.DataDir(t)
-	database, err := db.Open(t.Context(), filepath.Join(dir, "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dir, "sessions.db")))
 	require.NoError(t, err)
 	const sessionID = "codebuff:project:1704067200"
 	for id, machine := range map[string]string{

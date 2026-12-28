@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
@@ -22,7 +24,7 @@ var ErrUnifiedRebuildAborted = errors.New(
 type RebuildContributor struct {
 	Name       string
 	Config     EngineConfig
-	Run        func(context.Context, *Engine, *db.DB, ProgressFunc) (SyncStats, error)
+	Run        func(context.Context, *Engine, *archivedb.DB, ProgressFunc) (SyncStats, error)
 	IDPrefixes []string
 	// ArchiveSources scopes discovery safety to selected accepted sources.
 	// A non-nil empty slice represents an archive with no supported sources.
@@ -40,11 +42,11 @@ type RebuildContributor struct {
 	Progress  func(Progress) Progress
 	Started   func()
 	Finished  func(SyncStats, error)
-	AfterSync func(*Engine, *db.DB) error
+	AfterSync func(*Engine, *archivedb.DB) error
 	// AfterFailure runs before an incomplete contributor's replacement
 	// database is discarded. The database argument is the active archive, so
 	// callers can preserve retry state produced by the failed attempt.
-	AfterFailure func(*Engine, *db.DB) error
+	AfterFailure func(*Engine, *archivedb.DB) error
 }
 
 // RebuildOptions configures optional sources for an atomic full rebuild.
@@ -86,27 +88,27 @@ func (e *RebuildContributorError) Error() string {
 func (e *RebuildContributorError) Unwrap() error { return e.Err }
 
 type rebuildOperations struct {
-	rebuildFTS                        func(context.Context, *db.DB) error
-	rebuildUsageIndexes               func(context.Context, *db.DB) error
+	rebuildFTS                        func(context.Context, *archivedb.DB) error
+	rebuildUsageIndexes               func(context.Context, *archivedb.DB) error
 	reopen                            func(func() error) error
-	listActiveWorktreeMappingMachines func(context.Context, *db.DB) ([]string, error)
-	applyWorktreeMappings             func(context.Context, *db.DB, string) (db.ApplyWorktreeProjectMappingsResult, error)
+	listActiveWorktreeMappingMachines func(context.Context, *archivedb.DB) ([]string, error)
+	applyWorktreeMappings             func(context.Context, *archivedb.DB, string) (projectdb.ApplyWorktreeProjectMappingsResult, error)
 }
 
 var productionRebuildOperations = rebuildOperations{
-	rebuildFTS: func(ctx context.Context, database *db.DB) error { return database.RebuildFTS(ctx) },
-	rebuildUsageIndexes: func(ctx context.Context, database *db.DB) error {
+	rebuildFTS: func(ctx context.Context, database *archivedb.DB) error { return database.RebuildFTS(ctx) },
+	rebuildUsageIndexes: func(ctx context.Context, database *archivedb.DB) error {
 		return database.RebuildBulkImportIndexes(ctx)
 	},
 	reopen: func(reopen func() error) error { return reopen() },
 	listActiveWorktreeMappingMachines: func(
-		ctx context.Context, database *db.DB,
+		ctx context.Context, database *archivedb.DB,
 	) ([]string, error) {
 		return database.ListActiveWorktreeProjectMappingMachines(ctx)
 	},
 	applyWorktreeMappings: func(
-		ctx context.Context, database *db.DB, machine string,
-	) (db.ApplyWorktreeProjectMappingsResult, error) {
+		ctx context.Context, database *archivedb.DB, machine string,
+	) (projectdb.ApplyWorktreeProjectMappingsResult, error) {
 		return database.ApplyWorktreeProjectMappingsFromSync(ctx, machine)
 	},
 }

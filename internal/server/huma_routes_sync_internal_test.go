@@ -27,9 +27,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
@@ -46,7 +48,7 @@ type syncRouteFixture struct {
 	dir       string
 	dbPath    string
 	claudeDir string
-	db        *db.DB
+	db        *archivedb.DB
 	srv       *Server
 	handler   http.Handler
 }
@@ -148,14 +150,14 @@ func newSyncRouteFixture(
 	}
 
 	if cfg.stale {
-		dbtest.EnsureTestDBAt(t, dbPath)
+		coretest.EnsureAt(t, dbPath)
 		markDBStale(t, dbPath)
 	}
 
-	var database *db.DB
+	var database *archivedb.DB
 	var err error
 	if cfg.stale {
-		database, err = db.Open(t.Context(), dbPath)
+		database, err = archivedb.Wrap(db.Open(t.Context(), dbPath))
 		require.NoError(t, err)
 		t.Cleanup(func() { database.Close() })
 	} else {
@@ -315,7 +317,7 @@ func assertFirstMessageContains(t *testing.T, msg *string, want string) {
 
 func assertOnlySessionFirstMessageContains(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	want string,
 ) {
 	t.Helper()
@@ -327,7 +329,7 @@ func assertOnlySessionFirstMessageContains(
 	assertFirstMessageContains(t, page.Sessions[0].FirstMessage, want)
 }
 
-func assertSessionCount(t *testing.T, database *db.DB, want int) {
+func assertSessionCount(t *testing.T, database *archivedb.DB, want int) {
 	t.Helper()
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{
 		Limit: 10,
@@ -347,7 +349,7 @@ func stubRunRemoteHostSync(
 		ctx context.Context,
 		_ config.Config,
 		_ string,
-		_ *db.DB,
+		_ *archivedb.DB,
 		rh config.RemoteHost,
 		full bool,
 		_ func(syncpkg.Progress),
@@ -575,7 +577,7 @@ func TestRunRemoteSyncRequestUnifiedHTTPContributorFailurePreservesArchive(t *te
 	prepared := &fakePreparedHTTPRebuild{options: syncpkg.RebuildOptions{
 		Contributors: []syncpkg.RebuildContributor{{
 			Name:      "alpha",
-			AfterSync: func(*syncpkg.Engine, *db.DB) error { return sentinel },
+			AfterSync: func(*syncpkg.Engine, *archivedb.DB) error { return sentinel },
 		}},
 	}}
 	stubPrepareHTTPRebuild(t, func(
@@ -616,7 +618,7 @@ func TestRunRemoteSyncRequestContributorFailurePrecedesRetainedCleanupHost(t *te
 	prepared := &fakePreparedHTTPRebuild{
 		options: syncpkg.RebuildOptions{Contributors: []syncpkg.RebuildContributor{{
 			Name: "alpha",
-			AfterSync: func(*syncpkg.Engine, *db.DB) error {
+			AfterSync: func(*syncpkg.Engine, *archivedb.DB) error {
 				return contributorCause
 			},
 		}}},
@@ -2664,7 +2666,7 @@ func TestSyncRemotesUsesStoredSSHHost(t *testing.T) {
 	var gotVersion string
 	original := runRemoteHostSync
 	runRemoteHostSync = func(
-		_ context.Context, _ config.Config, version string, _ *db.DB,
+		_ context.Context, _ config.Config, version string, _ *archivedb.DB,
 		rh config.RemoteHost, _ bool, _ func(syncpkg.Progress),
 	) (remotesync.SyncStats, error) {
 		got, gotVersion = rh, version
@@ -3307,7 +3309,7 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 	}
 	t.Run("read only", func(t *testing.T) {
 		database := dbtest.OpenTestDB(t)
-		reader, err := db.OpenReadOnly(t.Context(), database.Path())
+		reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), database.Path()))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = reader.Close() })
 		srv := New(config.Config{Host: "127.0.0.1", NoSync: true}, reader, nil)

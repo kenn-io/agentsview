@@ -9,12 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/agentsview/internal/sync/sourcefile"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -24,7 +21,9 @@ import (
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/shelley"
 	"go.kenn.io/agentsview/internal/parser/zed"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // pdBaseSession returns a stored/prepared session pair that compares
@@ -1349,7 +1348,7 @@ func TestCompareStoredSessionDetectsDrift(t *testing.T) {
 // real pipeline and returns the engine plus DB for re-parse comparison.
 func pdWriteSingleMessageSession(
 	t *testing.T, id string, msg parser.ParsedMessage,
-) (*comparer, *db.DB, sessionwrite.PendingWrite) {
+) (*comparer, *archivedb.DB, sessionwrite.PendingWrite) {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
@@ -1484,7 +1483,7 @@ func pdToolSession(id string) sessionwrite.PendingWrite {
 // pdWriteToolSession writes pdToolSession through the real pipeline.
 func pdWriteToolSession(
 	t *testing.T, id string,
-) (*comparer, *db.DB, sessionwrite.PendingWrite) {
+) (*comparer, *archivedb.DB, sessionwrite.PendingWrite) {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
@@ -1592,7 +1591,7 @@ func TestCompareStoredSessionDetectsFlagDrift(t *testing.T) {
 	assert.Contains(t, diffs[0].Detail, "has_thinking true -> false")
 }
 
-func pdFetchStored(t *testing.T, d *db.DB, id string) *db.Session {
+func pdFetchStored(t *testing.T, d *archivedb.DB, id string) *db.Session {
 	t.Helper()
 	sessions, err := d.ListSessionsModifiedBetween(
 		t.Context(), "", "", nil, nil,

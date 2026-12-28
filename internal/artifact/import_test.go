@@ -10,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -122,13 +124,13 @@ func TestArtifactImportReappliesAutomationToHeadlessRuns(t *testing.T) {
 	require.NoError(t, err)
 
 	path := filepath.Join(t.TempDir(), "importer.db")
-	destination, err := db.Open(t.Context(), path)
+	destination, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
 	recordAllImportEntries(t, coordinator, store, contractOrigin)
 	_, err = coordinator.Finalize(t.Context())
 	require.NoError(t, err)
-	assertImported := func(d *db.DB, automated bool, relationship string) {
+	assertImported := func(d *archivedb.DB, automated bool, relationship string) {
 		t.Helper()
 		for _, id := range []string{"claude-panel", "codex-exec"} {
 			imported, err := d.GetSessionFull(t.Context(), contractOrigin+"~"+id)
@@ -149,7 +151,7 @@ func TestArtifactImportReappliesAutomationToHeadlessRuns(t *testing.T) {
 	// subagents again.
 	db.SetUserAutomationPrefixes(nil)
 	require.NoError(t, destination.Close())
-	destination, err = db.Open(t.Context(), path)
+	destination, err = archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { destination.Close() })
 	assertImported(destination, false, "subagent")
@@ -502,13 +504,13 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 
 	_, err = destination.ArtifactCheckpointStageProgress(
 		t.Context(),
-		db.ArtifactCheckpointLanding{
+		artifactdb.ArtifactCheckpointLanding{
 			Origin: contractOrigin, Sequence: 1,
 			CheckpointSHA256: futureEntry.Identity.SHA256,
 			CheckpointSize:   futureEntry.Identity.Size,
 		},
 	)
-	require.ErrorIs(t, err, db.ErrArtifactImportConflict)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactImportConflict)
 }
 
 func TestStoreImportCoordinatorFinishesSupportedSessionsAlongsideFutureFiles(
@@ -711,7 +713,7 @@ func TestStoreImportCoordinatorDiscardsPartialStageAfterQuarantineCrash(
 	first, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	require.True(t, first.More)
-	landing := db.ArtifactCheckpointLanding{
+	landing := artifactdb.ArtifactCheckpointLanding{
 		Origin:           contractOrigin,
 		Sequence:         1,
 		CheckpointSHA256: checkpointEntry.Identity.SHA256,
@@ -737,7 +739,7 @@ func TestStoreImportCoordinatorDiscardsPartialStageAfterQuarantineCrash(
 	_, err = destination.ArtifactCheckpointStageProgress(
 		t.Context(), landing,
 	)
-	require.ErrorIs(t, err, db.ErrArtifactImportConflict)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactImportConflict)
 }
 
 func TestStoreImportCoordinatorRetainsClaimOnOperationalStoreError(t *testing.T) {
@@ -1147,7 +1149,7 @@ func TestStoreImportCoordinatorCrashWindowsConverge(t *testing.T) {
 			storeRoot := filepath.Join(root, "artifacts")
 			store, err := newProtocolTestStore(t, storeRoot)
 			require.NoError(t, err)
-			database, err := db.Open(t.Context(), databasePath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), databasePath))
 			require.NoError(t, err)
 
 			ordinal := 0
@@ -1187,7 +1189,7 @@ func TestStoreImportCoordinatorCrashWindowsConverge(t *testing.T) {
 			require.NoError(t, database.Close())
 			require.NoError(t, store.Close())
 
-			database, err = db.Open(t.Context(), databasePath)
+			database, err = archivedb.Wrap(db.Open(t.Context(), databasePath))
 			require.NoError(t, err)
 			store, err = newProtocolTestStore(t, storeRoot)
 			require.NoError(t, err)
@@ -1516,7 +1518,7 @@ func TestStoreImportCoordinatorRecoversTerminalCheckpointPage(t *testing.T) {
 	storeRoot := filepath.Join(root, "artifacts")
 	store, err := newProtocolTestStore(t, storeRoot)
 	require.NoError(t, err)
-	destination, err := db.Open(t.Context(), databasePath)
+	destination, err := archivedb.Wrap(db.Open(t.Context(), databasePath))
 	require.NoError(t, err)
 	body, err := canonicalJSON(checkpoint{
 		Version:  checkpointFormatVersion,
@@ -1544,7 +1546,7 @@ func TestStoreImportCoordinatorRecoversTerminalCheckpointPage(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, page)
 	require.True(t, done)
-	stage := db.ArtifactCheckpointLanding{
+	stage := artifactdb.ArtifactCheckpointLanding{
 		Origin:           contractOrigin,
 		Sequence:         1,
 		CheckpointSHA256: entry.Identity.SHA256,
@@ -1559,7 +1561,7 @@ func TestStoreImportCoordinatorRecoversTerminalCheckpointPage(t *testing.T) {
 	require.NoError(t, destination.Close())
 	require.NoError(t, store.Close())
 
-	destination, err = db.Open(t.Context(), databasePath)
+	destination, err = archivedb.Wrap(db.Open(t.Context(), databasePath))
 	require.NoError(t, err)
 	defer destination.Close()
 	store, err = newProtocolTestStore(t, storeRoot)

@@ -9,14 +9,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 // projectRulesByPrefix indexes rules by path prefix for pairwise comparison
 // between the local (SQLite) and mirror (PG) sides of a differential test;
 // both fixtures below use a distinct path prefix per rule, so this is
 // unambiguous.
-func projectRulesByPrefix(rules []db.ProjectRule) map[string]db.ProjectRule {
-	out := map[string]db.ProjectRule{}
+func projectRulesByPrefix(rules []projectdb.ProjectRule) map[string]projectdb.ProjectRule {
+	out := map[string]projectdb.ProjectRule{}
 	for _, r := range rules {
 		out[r.PathPrefix] = r
 	}

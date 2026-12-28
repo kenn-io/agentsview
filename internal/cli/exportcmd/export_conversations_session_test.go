@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -80,13 +81,13 @@ func TestExportConversationSessionImages(t *testing.T) {
 	assert.Equal(t, string(image), stdout)
 	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--text-mode", "visible")
 	require.NoError(t, err)
-	var page db.ConversationExportResult
+	var page conversationdb.ConversationExportResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
 	require.Len(t, page.Changes, 1)
 	change := page.Changes[0]
 	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--text-mode", "visible", "--revision", change.Revision, "--database-id", page.DatabaseID, "--images")
 	require.NoError(t, err)
-	var message db.ConversationMessage
+	var message conversationdb.ConversationMessage
 	require.NoError(t, json.Unmarshal([]byte(stdout), &message))
-	assert.Equal(t, []db.ConversationImage{{SHA256: strings.TrimSuffix(strings.TrimPrefix(ref, "asset://"), ".png"), MediaType: "image/png", ByteSize: int64(len(image))}}, message.Images)
+	assert.Equal(t, []conversationdb.ConversationImage{{SHA256: strings.TrimSuffix(strings.TrimPrefix(ref, "asset://"), ".png"), MediaType: "image/png", ByteSize: int64(len(image))}}, message.Images)
 }

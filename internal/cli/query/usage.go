@@ -19,12 +19,14 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -58,7 +60,7 @@ type UsageDailyConfig struct {
 }
 
 type usageDailyDocument struct {
-	db.DailyUsageResult
+	usagedb.DailyUsageResult
 	MachineLabels service.MachineLabelCatalog `json:"machine_labels,omitzero"`
 	// PlanOnlySessions and PartlyCapturedSessions match the usage summary
 	// API: sessions left out of the totals as billed to plan usage, and
@@ -118,7 +120,7 @@ func ResolveUsageWindowPoint(
 	if t, _, err := timeutil.DateBounds(raw, loc); err == nil {
 		return t, raw, nil
 	}
-	t, err := db.ParseWindowPoint(raw, anchor)
+	t, err := analyticsdb.ParseWindowPoint(raw, anchor)
 	if err != nil {
 		return time.Time{}, "", err
 	}
@@ -154,7 +156,7 @@ func runUsageDailyResult(ctx context.Context, cfg UsageDailyConfig) error {
 			"Use --since and --until with a duration such as 28d or a date YYYY-MM-DD; --since must not be after --until.")
 	}
 
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From:     since,
 		To:       until,
 		Agent:    cfg.Agent,
@@ -263,9 +265,9 @@ func plural(n int, one, many string) string {
 // agent-property statement (issue #349) shown in response to an explicit
 // --agent the user typed, so it needs no session-presence check; it is
 // appropriate even for an empty window.
-func noTokenDataNote(agent string, totals db.UsageTotals) string {
+func noTokenDataNote(agent string, totals usagedb.UsageTotals) string {
 	if !parser.AgentFilterLacksPerMessageTokenData(agent) ||
-		!db.NoTokenData(totals) {
+		!usagedb.NoTokenData(totals) {
 		return ""
 	}
 	if service.UnsupportedUsageKindForAgentFilter(agent) ==
@@ -316,7 +318,7 @@ func runUsageStatuslineResult(ctx context.Context, cfg UsageStatuslineConfig) er
 	}
 	timezone := cli.LocalTimezone()
 	today := usageDateForTimezone(time.Now(), timezone)
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From:     today,
 		To:       today,
 		Agent:    cfg.Agent,
@@ -355,13 +357,13 @@ func runUsageStatuslineResult(ctx context.Context, cfg UsageStatuslineConfig) er
 }
 
 func printUsageStatuslineJSON(
-	result db.DailyUsageResult, agent, date string,
+	result usagedb.DailyUsageResult, agent, date string,
 ) error {
 	return writeUsageStatuslineJSON(os.Stdout, result, agent, date)
 }
 
 func writeUsageStatuslineJSON(
-	w io.Writer, result db.DailyUsageResult, agent, date string,
+	w io.Writer, result usagedb.DailyUsageResult, agent, date string,
 ) error {
 	enc := jsontext.NewEncoder(w, jsontext.WithIndent("  "))
 	report := UsageStatuslineReport{
@@ -376,7 +378,7 @@ func writeUsageStatuslineJSON(
 	return nil
 }
 
-func printUsageStatusline(w io.Writer, result db.DailyUsageResult, agent string) error {
+func printUsageStatusline(w io.Writer, result usagedb.DailyUsageResult, agent string) error {
 	var notes []string
 	if agent != "" {
 		notes = append(notes, agent)
@@ -414,7 +416,7 @@ func unpricedNote(models []string) string {
 // Callers that need stale data (e.g. offline benchmarks) can
 // bypass via skip=true.
 func EnsureFreshData(
-	ctx context.Context, appCfg config.Config, database *db.DB, skip bool,
+	ctx context.Context, appCfg config.Config, database *archivedb.DB, skip bool,
 ) {
 	if skip {
 		return
@@ -527,7 +529,7 @@ func PrintSyncSummaryStderr(stats sync.SyncStats, t time.Time) {
 // databases without a resync.
 func SeedPricing(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *sync.Engine,
 ) {
 	err := RunPricingExclusive(ctx, engine, func() error {
@@ -538,7 +540,7 @@ func SeedPricing(
 	}
 }
 
-func ensurePricing(ctx context.Context, database *db.DB, offline bool) {
+func ensurePricing(ctx context.Context, database *archivedb.DB, offline bool) {
 	if _, err := pricingrefresh.Ensure(
 		ctx, database, offline, pricing.FetchCatalogContext, time.Now(),
 	); err != nil {
@@ -548,7 +550,7 @@ func ensurePricing(ctx context.Context, database *db.DB, offline bool) {
 }
 
 func ensureUsagePricing(
-	ctx context.Context, database *db.DB, offline bool,
+	ctx context.Context, database *archivedb.DB, offline bool,
 	custom map[string]config.CustomModelRate,
 ) {
 	if offline && database.ReadOnly() {
@@ -559,7 +561,7 @@ func ensureUsagePricing(
 }
 
 func applyFallbackPricing(
-	database *db.DB, custom map[string]config.CustomModelRate,
+	database *archivedb.DB, custom map[string]config.CustomModelRate,
 ) {
 	database.SetEffectivePricing(daemonctl.FallbackPricingRates(custom))
 }
@@ -744,7 +746,7 @@ func newUsageProgressPrinter(w io.Writer) (func(string), func()) {
 }
 
 func PrintDailyTable(
-	output io.Writer, result db.DailyUsageResult, breakdown bool,
+	output io.Writer, result usagedb.DailyUsageResult, breakdown bool,
 ) error {
 	rule := []string{"----", "-----", "------", "--------", "--------", "----", "------"}
 	rows := [][]string{

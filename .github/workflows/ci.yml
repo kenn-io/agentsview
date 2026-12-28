@@ -25,7 +25,8 @@ on:
   # lint, and e2e suite. The expensive desktop/tauri bundle builds are gated
   # to main separately in desktop-artifacts.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # github.ref names the pull request, so one never cancels the run of another.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -310,8 +311,10 @@ jobs:
 
       - name: Install shells for installer tests
         run: |
-          kit-retry 3 5 sudo apt-get update
-          kit-retry 3 5 sudo apt-get install -y --no-install-recommends zsh fish
+          # apt has no time limit of its own, so a stalled mirror would use up the
+          # whole job. Stop each attempt and try again.
+          kit-retry 3 5 sudo timeout 60 apt-get update
+          kit-retry 3 5 sudo timeout 60 apt-get install -y --no-install-recommends zsh fish
 
       - name: Run shell script tests
         run: |
@@ -649,7 +652,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           # shellcheck disable=SC2086 # TESTPOOL holds several arguments.
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/cli/... ./internal/db ./internal/managedcaddy ./internal/rawcapture ./internal/requestsign ./internal/volumeid
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/cli/... ./internal/db ./internal/db/git ./internal/db/coretest ./internal/db/*db ./internal/archivedb ./internal/managedcaddy ./internal/rawcapture ./internal/requestsign ./internal/volumeid
         env:
           CGO_ENABLED: "1"
 

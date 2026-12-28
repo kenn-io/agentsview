@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
@@ -422,7 +423,7 @@ func TestArchiveAuditReloadsParentSkipCacheAfterWorkerTombstones(t *testing.T) {
 	) (workerResult, error) {
 		mode := request.Mode
 		assert.Equal(t, "audit", mode)
-		workerDB, err := db.Open(t.Context(), workerCfg.DBPath)
+		workerDB, err := archivedb.Wrap(db.Open(t.Context(), workerCfg.DBPath))
 		require.NoError(t, err)
 		require.NoError(t, workerDB.ReplaceSkippedFiles(t.Context(), map[string]int64{}))
 		require.NoError(t, workerDB.Close())
@@ -458,7 +459,7 @@ func TestArchiveAuditReloadsSkipCacheOnLostTerminalResult(t *testing.T) {
 	restore := stubLaunchSyncWorker(t, func(
 		_ context.Context, workerCfg config.Config, _ syncWorkerRequest, _ func(workerLine),
 	) (workerResult, error) {
-		workerDB, err := db.Open(t.Context(), workerCfg.DBPath)
+		workerDB, err := archivedb.Wrap(db.Open(t.Context(), workerCfg.DBPath))
 		require.NoError(t, err)
 		require.NoError(t, workerDB.ReplaceSkippedFiles(t.Context(), map[string]int64{}))
 		require.NoError(t, workerDB.Close())
@@ -759,7 +760,7 @@ func TestSyncWorkerAuditModeRunsSyncPass(t *testing.T) {
 // persistent archive.
 func TestSyncWorkerAuditMarksMissedSourceMissing(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -780,7 +781,7 @@ func TestSyncWorkerAuditMarksMissedSourceMissing(t *testing.T) {
 	assert.Equal(t, 1, result.Tombstoned,
 		"the audit must report the source-state change the watcher missed")
 
-	database, err = db.Open(t.Context(), cfg.DBPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer database.Close()
 	var visible, sourceMissing, total int

@@ -7,7 +7,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -102,9 +105,9 @@ func TestArtifactImportKeepsCodexCloudPlanUsage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, plain)
 
-	counts, err := destination.GetPlanUsageSessionCounts(t.Context(), db.UsageFilter{})
+	counts, err := destination.GetPlanUsageSessionCounts(t.Context(), usagedb.UsageFilter{})
 	require.NoError(t, err)
-	assert.Equal(t, db.PlanUsageSessionCounts{
+	assert.Equal(t, usagedb.PlanUsageSessionCounts{
 		PlanOnly:        1,
 		PlanOnlyByModel: map[string]int{"gpt-5-codex": 1},
 		PartlyCaptured:  1,
@@ -171,8 +174,8 @@ func TestArtifactImportReportsCodexCloudChatUnderAccount(t *testing.T) {
 	_, err = coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 
-	for _, archive := range []*db.DB{source, destination} {
-		day, err := archive.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+	for _, archive := range []*archivedb.DB{source, destination} {
+		day, err := archive.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{
 			Date:          time.Date(2026, 6, 14, 0, 0, 0, 0, time.UTC),
 			Now:           time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC),
 			SchemaVersion: 7,
@@ -190,7 +193,7 @@ func TestArtifactImportReportsCodexCloudChatUnderAccount(t *testing.T) {
 // last message is at last and that carries the given captured usage events.
 // Every copy has the same listing end time, which need not move when a chat
 // gains turns.
-func seedCodexCloudCopy(t *testing.T, archive *db.DB, last string, usage ...db.UsageEvent) {
+func seedCodexCloudCopy(t *testing.T, archive *archivedb.DB, last string, usage ...db.UsageEvent) {
 	t.Helper()
 	seedSession(t, archive, "task", "codex_cloud", func(s *db.Session) {
 		s.Agent = "codex-cloud"
@@ -210,7 +213,7 @@ func seedCodexCloudCopy(t *testing.T, archive *db.DB, last string, usage ...db.U
 // exportCodexCloudCopies imports the source computer's copy into an archive
 // that already holds its own copy, and returns that archive's schema 7
 // by-machine report for 01:00 UTC.
-func exportCodexCloudCopies(t *testing.T, source, destination *db.DB) export.ReportingHour {
+func exportCodexCloudCopies(t *testing.T, source, destination *archivedb.DB) export.ReportingHour {
 	t.Helper()
 	store := newTestArtifactStore(t)
 	_, err := ExportToStore(t.Context(), source, store, ExportOptions{Origin: contractOrigin, Full: true})
@@ -219,7 +222,7 @@ func exportCodexCloudCopies(t *testing.T, source, destination *db.DB) export.Rep
 	recordAllImportEntries(t, coordinator, store, contractOrigin)
 	_, err = coordinator.Finalize(t.Context())
 	require.NoError(t, err)
-	day, err := destination.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+	day, err := destination.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{
 		Date:          time.Date(2026, 6, 14, 0, 0, 0, 0, time.UTC),
 		Now:           time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC),
 		SchemaVersion: 7,

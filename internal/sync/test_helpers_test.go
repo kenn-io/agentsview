@@ -9,7 +9,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
@@ -21,7 +21,7 @@ const (
 
 // --- Assertion Helpers ---
 
-func assertSessionProject(t *testing.T, database *db.DB, sessionID string, want string) {
+func assertSessionProject(t *testing.T, database *archivedb.DB, sessionID string, want string) {
 	t.Helper()
 	syncenv.AssertSessionState(t, database, sessionID, func(sess *db.Session) {
 		assert.Equal(t, want, sess.Project, "session %q project", sessionID)
@@ -29,7 +29,7 @@ func assertSessionProject(t *testing.T, database *db.DB, sessionID string, want 
 }
 
 func assertSessionProjectAndCwd(
-	t *testing.T, database *db.DB, sessionID, wantProject, wantCwd string,
+	t *testing.T, database *archivedb.DB, sessionID, wantProject, wantCwd string,
 ) {
 	t.Helper()
 	syncenv.AssertSessionState(t, database, sessionID, func(sess *db.Session) {
@@ -41,7 +41,7 @@ func assertSessionProjectAndCwd(
 // assertMessageRoles verifies that a session's messages have
 // the expected roles in order.
 func assertMessageRoles(
-	t *testing.T, database *db.DB,
+	t *testing.T, database *archivedb.DB,
 	sessionID string, wantRoles ...string,
 ) {
 	t.Helper()
@@ -55,7 +55,7 @@ func assertMessageRoles(
 // assertMessageContent verifies that a session's messages
 // have the expected content strings in ordinal order.
 func assertMessageContent(
-	t *testing.T, database *db.DB,
+	t *testing.T, database *archivedb.DB,
 	sessionID string, wantContent ...string,
 ) {
 	t.Helper()
@@ -69,7 +69,7 @@ func assertMessageContent(
 // assertToolCallCount verifies that the total number of
 // tool_calls rows for a session matches the expected count.
 func assertToolCallCount(
-	t *testing.T, database *db.DB,
+	t *testing.T, database *archivedb.DB,
 	sessionID string, want int,
 ) {
 	t.Helper()

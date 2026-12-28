@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -39,7 +41,7 @@ type dashboardFacts struct {
 	frustrationMarkers int
 	// velocity is the session's velocity contribution over its messages
 	// without Claude hooks, with timestamps at the stored precision.
-	velocity db.SessionVelocity
+	velocity analyticsdb.SessionVelocity
 }
 
 func dashboardToolCalls(m db.Message) int {
@@ -62,7 +64,7 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 	ordered := slices.SortedStableFunc(slices.Values(msgs), func(a, b db.Message) int {
 		return cmp.Compare(a.Ordinal, b.Ordinal)
 	})
-	timings := make([]db.TimingMessage, 0, len(ordered))
+	timings := make([]searchdb.TimingMessage, 0, len(ordered))
 	for _, m := range ordered {
 		prompt := m.Role == "user" && m.SourceSubtype != string(parser.SourceSubtypeToolResult)
 		if prompt && !m.IsSystem {
@@ -84,7 +86,7 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		if slices.Contains(hooks, m.SourceSubtype) || (m.Role == "assistant" && m.IsSystem && m.ContentLength == 0) {
 			continue
 		}
-		timing := db.TimingMessage{Role: m.Role, ContentLength: m.ContentLength}
+		timing := searchdb.TimingMessage{Role: m.Role, ContentLength: m.ContentLength}
 		if m.Role == "assistant" {
 			timing.ContentLength -= len(m.Content) - utf8.RuneCountInString(m.Content)
 			if m.ContentLength == len(m.Content)+len(m.ThinkingText) {
@@ -96,7 +98,7 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		}
 		timings = append(timings, timing)
 	}
-	f.velocity = db.ComputeSessionVelocity(timings)
+	f.velocity = analyticsdb.ComputeSessionVelocity(timings)
 	return f
 }
 

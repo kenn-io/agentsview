@@ -16,7 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -303,7 +305,7 @@ func migrateOmnigentSyncDBToLegacyShape(t *testing.T, path string) {
 }
 
 func syncOmnigentArchive(
-	t *testing.T, engine *sync.Engine, archive *db.DB, want int,
+	t *testing.T, engine *sync.Engine, archive *archivedb.DB, want int,
 ) {
 	t.Helper()
 
@@ -1235,7 +1237,7 @@ func TestSyncOmnigentFallbackUsageAppearsInAnalytics(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	assert.Equal(t, "claude-sonnet", events[0].Model)
-	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2023-11-01", To: "2023-11-30",
 	})
 	require.NoError(t, err)
@@ -1661,16 +1663,16 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 	}
 	tests := []struct {
 		name      string
-		deleteOld func(*testing.T, *db.DB, string)
-		assertOld func(*testing.T, *db.DB, string)
+		deleteOld func(*testing.T, *archivedb.DB, string)
+		assertOld func(*testing.T, *archivedb.DB, string)
 	}{
 		{
 			name: "trashed",
-			deleteOld: func(t *testing.T, archive *db.DB, id string) {
+			deleteOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				require.NoError(t, archive.SoftDeleteSession(t.Context(), id))
 			},
-			assertOld: func(t *testing.T, archive *db.DB, id string) {
+			assertOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				assert.True(t, archive.IsSessionTrashed(t.Context(), id),
 					"legacy user-trash state must remain recoverable")
@@ -1678,11 +1680,11 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 		},
 		{
 			name: "permanently_excluded",
-			deleteOld: func(t *testing.T, archive *db.DB, id string) {
+			deleteOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				require.NoError(t, archive.DeleteSession(t.Context(), id))
 			},
-			assertOld: func(t *testing.T, archive *db.DB, id string) {
+			assertOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				assert.True(t, archive.IsSessionExcluded(t.Context(), id),
 					"legacy permanent exclusion must remain recorded")

@@ -159,9 +159,7 @@ func checkOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T, count int) int
 	require.NoError(t, archive.CloseConnections(t.Context()))
 	require.NoError(t, archive.Reopen())
 	var reads atomic.Int32
-	reader := archive.Reader().(interface {
-		Conn(context.Context) (*sql.Conn, error)
-	})
+	reader := archive.Reader()
 	var conns []*sql.Conn
 	for range 4 {
 		conn, err := reader.Conn(t.Context())

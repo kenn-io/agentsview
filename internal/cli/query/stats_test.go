@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
@@ -23,7 +25,7 @@ import (
 
 // renderStatsHuman renders stats through printStatsHuman and returns the
 // captured output, asserting the render itself does not error.
-func renderStatsHuman(t *testing.T, stats *db.SessionStats) string {
+func renderStatsHuman(t *testing.T, stats *analyticsdb.SessionStats) string {
 	t.Helper()
 	var buf bytes.Buffer
 	require.NoError(t, printStatsHuman(&buf, stats), "printStatsHuman")
@@ -71,26 +73,26 @@ func TestPrintStatsHuman_Populated(t *testing.T) {
 	t.Parallel()
 	prsOpened := 12
 	prsMerged := 9
-	stats := &db.SessionStats{
+	stats := &analyticsdb.SessionStats{
 		SchemaVersion: 1,
-		Window: db.StatsWindow{
+		Window: analyticsdb.StatsWindow{
 			Since: "2026-03-21T00:00:00Z",
 			Until: "2026-04-18T00:00:00Z",
 			Days:  28,
 		},
-		Filters: db.StatsFilters{
+		Filters: analyticsdb.StatsFilters{
 			Agent:            "all",
 			ProjectsExcluded: []string{},
 			Timezone:         "America/New_York",
 		},
-		Totals: db.StatsTotals{
+		Totals: analyticsdb.StatsTotals{
 			SessionsAll:        11905,
 			SessionsHuman:      322,
 			SessionsAutomation: 11583,
 			MessagesTotal:      109324,
 			UserMessagesTotal:  3012,
 		},
-		Archetypes: db.StatsArchetypes{
+		Archetypes: analyticsdb.StatsArchetypes{
 			Automation:   11583,
 			Quick:        125,
 			Standard:     101,
@@ -99,72 +101,72 @@ func TestPrintStatsHuman_Populated(t *testing.T) {
 			Primary:      "automation",
 			PrimaryHuman: "quick",
 		},
-		Distributions: db.StatsDistributions{
-			DurationMinutes: db.ScopedDistributionPair{
-				ScopeAll:   db.ScopedDistribution{Mean: 14.7},
-				ScopeHuman: db.ScopedDistribution{Mean: 22.0},
+		Distributions: analyticsdb.StatsDistributions{
+			DurationMinutes: analyticsdb.ScopedDistributionPair{
+				ScopeAll:   analyticsdb.ScopedDistribution{Mean: 14.7},
+				ScopeHuman: analyticsdb.ScopedDistribution{Mean: 22.0},
 			},
-			UserMessages: db.ScopedDistributionPair{
-				ScopeAll:   db.ScopedDistribution{Mean: 11.2},
-				ScopeHuman: db.ScopedDistribution{Mean: 7.2},
+			UserMessages: analyticsdb.ScopedDistributionPair{
+				ScopeAll:   analyticsdb.ScopedDistribution{Mean: 11.2},
+				ScopeHuman: analyticsdb.ScopedDistribution{Mean: 7.2},
 			},
-			PeakContextTokens: db.PeakContextDistribution{
-				ScopeAll:  db.ScopedDistribution{Mean: 48000},
+			PeakContextTokens: analyticsdb.PeakContextDistribution{
+				ScopeAll:  analyticsdb.ScopedDistribution{Mean: 48000},
 				NullCount: 0,
 			},
-			ToolsPerTurn: db.ScopedDistributionPair{
-				ScopeAll: db.ScopedDistribution{Mean: 2.3},
+			ToolsPerTurn: analyticsdb.ScopedDistributionPair{
+				ScopeAll: analyticsdb.ScopedDistribution{Mean: 2.3},
 			},
 		},
-		Velocity: db.StatsVelocity{
-			TurnCycleSeconds: db.StatsPercentiles{
+		Velocity: analyticsdb.StatsVelocity{
+			TurnCycleSeconds: analyticsdb.StatsPercentiles{
 				P50: 20, P90: 90, Mean: 45,
 			},
-			FirstResponseSeconds: db.StatsPercentiles{
+			FirstResponseSeconds: analyticsdb.StatsPercentiles{
 				P50: 5, P90: 15, Mean: 8,
 			},
 			MessagesPerActiveHour: 120.0,
 		},
-		ToolMix: db.StatsToolMix{
+		ToolMix: analyticsdb.StatsToolMix{
 			ByCategory: map[string]int{
 				"Bash": 1234, "Edit": 876, "Read": 543,
 				"Grep": 321, "Glob": 210, "Write": 50,
 			},
 			TotalCalls: 3234,
 		},
-		ModelMix: db.StatsModelMix{
+		ModelMix: analyticsdb.StatsModelMix{
 			ByTokens: map[string]int64{
 				"claude-opus-4-7":   5600000,
 				"claude-sonnet-4-6": 1200000,
 			},
 		},
-		AgentPortfolio: db.StatsAgentPortfolio{
+		AgentPortfolio: analyticsdb.StatsAgentPortfolio{
 			BySessions: map[string]int{"claude": 11905, "codex": 234},
 			ByTokens:   map[string]int64{"claude": 6800000, "codex": 120000},
 			ByMessages: map[string]int{"claude": 109000, "codex": 2100},
 			Primary:    "claude",
 		},
-		CacheEconomics: &db.StatsCacheEconomics{
-			CacheHitRatio: db.CacheHitRatioDistribution{
+		CacheEconomics: &analyticsdb.StatsCacheEconomics{
+			CacheHitRatio: analyticsdb.CacheHitRatioDistribution{
 				Overall: 0.78,
 			},
 			DollarsSavedVsUncached: money.MustParseDollars("88.54"),
 			DollarsSpent:           money.MustParseDollars("42.13"),
 		},
-		Adoption: &db.StatsAdoption{
+		Adoption: &analyticsdb.StatsAdoption{
 			ClaudeOnly:          true,
 			PlanModeRate:        0.12,
 			SubagentsPerSession: 0.3,
 			DistinctSkills:      8,
 		},
-		Temporal: db.StatsTemporal{
-			HourlyUTC: []db.TemporalHourlyUTCEntry{
+		Temporal: analyticsdb.StatsTemporal{
+			HourlyUTC: []analyticsdb.TemporalHourlyUTCEntry{
 				{TS: "2026-04-01T00:00:00Z", Sessions: 3, UserMessages: 12},
 				{TS: "2026-04-01T01:00:00Z", Sessions: 2, UserMessages: 8},
 			},
 			ReporterTimezone: "America/New_York",
 		},
-		OutcomeStats: &db.StatsOutcomeStats{
+		OutcomeStats: &analyticsdb.StatsOutcomeStats{
 			ReposActive:  3,
 			Commits:      84,
 			LOCAdded:     5421,
@@ -173,7 +175,7 @@ func TestPrintStatsHuman_Populated(t *testing.T) {
 			PRsOpened:    &prsOpened,
 			PRsMerged:    &prsMerged,
 		},
-		Outcomes: &db.StatsOutcomes{
+		Outcomes: &analyticsdb.StatsOutcomes{
 			Success:               280,
 			Failure:               14,
 			Unknown:               28,
@@ -182,13 +184,13 @@ func TestPrintStatsHuman_Populated(t *testing.T) {
 			CompactionsPerSession: 0.1,
 			AvgEditChurn:          1.2,
 		},
-		CodeAttribution: &db.CodeAttribution{
-			Sources: []db.CodeAttributionSource{
+		CodeAttribution: &analyticsdb.CodeAttribution{
+			Sources: []analyticsdb.CodeAttributionSource{
 				{
 					Provider: "cursor",
 					Scope:    "machine_local",
 					Status:   "available",
-					Metrics: &db.CursorAttributionMetrics{
+					Metrics: &analyticsdb.CursorAttributionMetrics{
 						ScoredCommits:        2,
 						LinesAdded:           30,
 						LinesDeleted:         12,
@@ -201,7 +203,7 @@ func TestPrintStatsHuman_Populated(t *testing.T) {
 						BlankLinesAdded:      4,
 						BlankLinesDeleted:    0,
 						AIAuthoredPct:        11.0 / 30.0,
-						ConversationCounts: []db.CursorConversationCount{
+						ConversationCounts: []analyticsdb.CursorConversationCount{
 							{Model: "claude-3.5-sonnet", Mode: "composer", Count: 2},
 							{Model: "claude-3.5-sonnet", Mode: "tab", Count: 1},
 						},
@@ -245,14 +247,14 @@ func TestPrintStatsHuman_Populated(t *testing.T) {
 // circuit: no optional sections, just the header + "no sessions".
 func TestPrintStatsHuman_Empty(t *testing.T) {
 	t.Parallel()
-	stats := &db.SessionStats{
+	stats := &analyticsdb.SessionStats{
 		SchemaVersion: 1,
-		Window: db.StatsWindow{
+		Window: analyticsdb.StatsWindow{
 			Since: "2026-04-11T00:00:00Z",
 			Until: "2026-04-18T00:00:00Z",
 			Days:  7,
 		},
-		Filters: db.StatsFilters{
+		Filters: analyticsdb.StatsFilters{
 			Agent:            "all",
 			ProjectsExcluded: []string{},
 			Timezone:         "UTC",
@@ -330,7 +332,7 @@ func TestStatsCommandUsesDiscoveredDaemon(t *testing.T) {
 	assert.Equal(t, "codex", gotQuery.Get("agent"))
 	assert.Equal(t, "UTC", gotQuery.Get("timezone"))
 
-	var got db.SessionStats
+	var got analyticsdb.SessionStats
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	assert.Equal(t, 5, got.Totals.SessionsAll)
 }
@@ -446,7 +448,7 @@ func TestStatsReadOnlyOpenAppliesCustomPricing(t *testing.T) {
 	clitest.WriteCustomModelPricingConfig(t, dataDir)
 
 	out := runDefaultStatsJSON(t)
-	var got db.SessionStats
+	var got analyticsdb.SessionStats
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	require.NotNil(t, got.CacheEconomics)
 	assert.Greater(t, got.CacheEconomics.DollarsSpent.Microdollars,
@@ -460,13 +462,13 @@ func TestStatsReadOnlyOpenAppliesCustomPricing(t *testing.T) {
 func TestStatsHumanNamesSkippedRepos(t *testing.T) {
 	t.Parallel()
 	prsOpened := 25
-	out := renderStatsHuman(t, &db.SessionStats{
-		Totals: db.StatsTotals{SessionsAll: 1},
-		OutcomeStats: &db.StatsOutcomeStats{
+	out := renderStatsHuman(t, &analyticsdb.SessionStats{
+		Totals: analyticsdb.StatsTotals{SessionsAll: 1},
+		OutcomeStats: &analyticsdb.StatsOutcomeStats{
 			ReposActive: 2,
 			Commits:     84,
 			PRsOpened:   &prsOpened,
-			Skipped: []db.StatsOutcomeSkippedRepo{
+			Skipped: []analyticsdb.StatsOutcomeSkippedRepo{
 				{Repo: "/repos/first", Op: "pr", Reason: "no git remotes found"},
 				{Repo: "/repos/second", Op: "log", Reason: "git log in /repos/second: exit status 128:\nfatal: repository unavailable\ncheck repository permissions"},
 			},
@@ -482,9 +484,9 @@ func TestStatsHumanNamesSkippedRepos(t *testing.T) {
 // when something really was missed.
 func TestStatsHumanSilentWhenNothingSkipped(t *testing.T) {
 	t.Parallel()
-	out := renderStatsHuman(t, &db.SessionStats{
-		Totals:       db.StatsTotals{SessionsAll: 1},
-		OutcomeStats: &db.StatsOutcomeStats{ReposActive: 2, Commits: 84},
+	out := renderStatsHuman(t, &analyticsdb.SessionStats{
+		Totals:       analyticsdb.StatsTotals{SessionsAll: 1},
+		OutcomeStats: &analyticsdb.StatsOutcomeStats{ReposActive: 2, Commits: 84},
 	})
 	assert.NotContains(t, out, "Incomplete:")
 }

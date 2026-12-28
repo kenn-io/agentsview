@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -59,7 +60,7 @@ func TestCodexForkImportedOrdinalUsageSurvivesResolvedShortening(t *testing.T) {
 				}
 			}
 			d := dbtest.OpenTestDB(t)
-			imported := db.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("b", 64), ImportedSessionID: id}
+			imported := artifactdb.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("b", 64), ImportedSessionID: id}
 			result, err := d.ApplyArtifactImportedSession(t.Context(), imported, db.SessionBatchWrite{
 				Session: rows.Session, Messages: rows.Messages,
 				UsageEvents:     []db.UsageEvent{{SessionID: id, MessageOrdinal: new(1), Source: "turn", Model: "gpt-5", InputTokens: 100, OutputTokens: 5, OccurredAt: syncenv.CodexForkTime, DedupKey: "imported-ordinal"}},

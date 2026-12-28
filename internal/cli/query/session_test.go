@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -33,6 +34,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
@@ -75,7 +77,7 @@ func forbidPGReadStore(t *testing.T) {
 	orig := OpenPGReadStore
 	OpenPGReadStore = func(
 		context.Context, config.Config, config.PGConfig,
-	) (db.Store, func(), error) {
+	) (archivedb.Store, func(), error) {
 		return nil, nil, errors.New("openPGReadStore should not be called without --pg")
 	}
 	t.Cleanup(func() { OpenPGReadStore = orig })
@@ -83,7 +85,7 @@ func forbidPGReadStore(t *testing.T) {
 
 func seedEmptyArchive(t *testing.T, dataDir string) {
 	t.Helper()
-	dbtest.EnsureTestDBAt(t, clitest.SessionsDBPath(dataDir))
+	coretest.EnsureAt(t, clitest.SessionsDBPath(dataDir))
 	daemontest.RegisterSQLiteDaemonRuntime(t, dataDir)
 }
 
@@ -95,7 +97,7 @@ func TestSessionGetCodebuffMachineSelectors(t *testing.T) {
 		s.Agent = "codebuff"
 		s.Machine = "id-a"
 	}})
-	database, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
+	database, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	require.NoError(t, database.SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-a", "Work, Linux"))
 	require.NoError(t, database.SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-b", "Secondary"))
@@ -539,7 +541,7 @@ func TestPGReadServiceClosesStoreWhenOpenFailsAfterCleanupProvided(t *testing.T)
 	orig := OpenPGReadStore
 	OpenPGReadStore = func(
 		context.Context, config.Config, config.PGConfig,
-	) (db.Store, func(), error) {
+	) (archivedb.Store, func(), error) {
 		return nil, func() { closed = true },
 			errors.New("schema check failed")
 	}
@@ -582,7 +584,7 @@ func TestSessionList_MinToolFailuresZero(t *testing.T) {
 func seedMessages(t *testing.T, dataDir, sessionID string, n int) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -660,7 +662,7 @@ func seedMessagesWithToolCalls(
 ) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -900,7 +902,7 @@ func TestSessionExportArchiveContent(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "session.jsonl")
 			const body = "{\"type\":\"user\",\"content\":\"source transcript\"}\n"
 			require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
-			database, err := db.OpenWithArchiveContent(t.Context(), clitest.SessionsDBPath(dataDir), policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), clitest.SessionsDBPath(dataDir), policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = database.Close() })
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{

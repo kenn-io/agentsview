@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 )
 
 // ImportPath imports the export at path, reading Gemini Apps zone
 // abbreviations against zone.
-func ImportPath(ctx context.Context, database *db.DB, kind, path, assetsDir, machine string, zone *time.Location, cb *ImportCallbacks, replace ...string) (ImportStats, error) {
+func ImportPath(ctx context.Context, database *archivedb.DB, kind, path, assetsDir, machine string, zone *time.Location, cb *ImportCallbacks, replace ...string) (ImportStats, error) {
 	dir, isDir, cleanup, err := resolveImportSource(path)
 	if err != nil {
 		return ImportStats{}, fmt.Errorf("import source: %w", err)

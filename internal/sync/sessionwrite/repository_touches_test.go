@@ -8,6 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/exportdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -19,7 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func importRepositoryTouchSession(t *testing.T, agent parser.AgentType, sourceRoot, path, content string) (*db.DB, string) {
+func importRepositoryTouchSession(t *testing.T, agent parser.AgentType, sourceRoot, path, content string) (*archivedb.DB, string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
@@ -115,7 +119,7 @@ func checkConversationRepositoryTouches(t *testing.T, agent parser.AgentType) {
 		content = testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(uuid, app, "codex_cli_rs", "2026-07-28T12:00:00Z"), testjsonl.CodexMsgJSON("user", "work", "2026-07-28T12:00:00Z"), testjsonl.CodexFunctionCallArgsJSON("exec_command", map[string]any{"cmd": "git -C ../payments log"}, "2026-07-28T12:01:00Z"))
 	}
 	database, sessionID := importRepositoryTouchSession(t, agent, sourceRoot, path, content)
-	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
+	page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{ToolSummaries: true, Repositories: true})
 	require.NoError(t, err)
 	var refs []export.ProjectReference
 	for _, change := range page.Changes {
@@ -141,8 +145,8 @@ func checkConversationRepositoryTouches(t *testing.T, agent parser.AgentType) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), `"shell"`)
 	var streamed []export.ProjectReference
-	err = database.ExportConversationSession(t.Context(), db.ConversationSessionOptions{SessionID: sessionID, ToolSummaries: true, Repositories: true}, func(record any) error {
-		if change, ok := record.(db.ConversationSessionChange); ok && change.Type == "tool_summary" {
+	err = database.ExportConversationSession(t.Context(), exportdb.ConversationSessionOptions{SessionID: sessionID, ToolSummaries: true, Repositories: true}, func(record any) error {
+		if change, ok := record.(exportdb.ConversationSessionChange); ok && change.Type == "tool_summary" {
 			streamed = change.Repositories
 		}
 		return nil

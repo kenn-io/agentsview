@@ -1552,7 +1552,7 @@ func finishOpenCodeSessionContext(
 // dashboard can attribute cost. OpenCode's token field names
 // use a nested `cache.{read,write}` shape; this maps them onto
 // the agentsview-native `cache_{read,creation}_input_tokens`
-// keys that internal/db/usage.go expects.
+// keys that internal/db/usagedb/usage.go expects.
 //
 // Coverage semantics match the claude parser contract: a field
 // that is present at zero is preserved as "known zero" and

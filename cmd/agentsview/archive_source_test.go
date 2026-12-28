@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -186,7 +187,7 @@ const attachedSessionID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~saved"
 
 type attachedDaemon struct {
 	cfg       config.Config
-	database  *db.DB
+	database  *archivedb.DB
 	ingestion *daemonIngestion
 	attached  *archivesource.Manager
 	tr        daemonctl.Transport
@@ -460,7 +461,7 @@ func TestArchiveSourceNoSyncDaemonManualSync(t *testing.T) {
 
 func TestArchiveSourceWorkerRebuildAfterStartupSchemaUpgrade(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -484,7 +485,7 @@ func archiveSourceCommandFixture(t *testing.T) config.ArchiveSource {
 	inputs := t.TempDir()
 	data := filepath.Join(inputs, "source")
 	dbtest.WriteTestFile(t, filepath.Join(data, "telemetry-install-id"), []byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	root := filepath.Join(inputs, "claude")
@@ -496,7 +497,7 @@ func archiveSourceCommandFixture(t *testing.T) config.ArchiveSource {
 	seed := filepath.Join(inputs, "seed")
 	_, err = rawarchive.Seed(t.Context(), filepath.Join(capture, "capture.json"), seed, nil)
 	require.NoError(t, err)
-	database, err = db.OpenIsolatedContext(t.Context(), filepath.Join(seed, "sessions.db"))
+	database, err = archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	archive, err := rawarchive.Open(t.Context(), database, seed, nil)
 	require.NoError(t, err)
@@ -514,7 +515,7 @@ func TestArchiveSourceDirectSyncAndWorkerRebuild(t *testing.T) {
 	source := archiveSourceCommandFixture(t)
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{source}
-	database, err := db.OpenIsolatedContext(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	_, err = database.EnsureInstallationIdentity(t.Context(), cfg.InstallationID)
 	require.NoError(t, err)
@@ -552,7 +553,7 @@ func TestArchiveSourceDirectSyncAndWorkerRebuild(t *testing.T) {
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, &output))
 	result := decodeSingleResult(t, &output)
 	assert.Equal(t, 4, result.Synced, "both local and attached sources are rebuilt")
-	replacement, err := db.OpenReadOnly(t.Context(), cfg.DBPath+"-resync")
+	replacement, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), cfg.DBPath+"-resync"))
 	require.NoError(t, err)
 	defer replacement.Close()
 	messages, err := replacement.GetAllMessages(t.Context(), id)
@@ -569,7 +570,7 @@ func TestArchiveSourceSessionRefreshReportsRequiredCommand(t *testing.T) {
 	source := archiveSourceCommandFixture(t)
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{source}
-	database, err := db.OpenIsolatedContext(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer database.Close()
 	_, _, err = runLocalSyncResult(t.Context(), cfg, database, false)

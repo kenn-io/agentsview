@@ -99,11 +99,11 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 			require.NoError(t, result.Err)
 			require.Len(t, result.Results, 1)
 			assert.NotNil(t, result.Staged, "retained fork history requires scratch staging even after source shortening")
-			before := d.MessagesLoadCount()
+			before := d.MessagesLoads.Load()
 			prepared, verdict, err := sync.EngineWriter(e).PrepareSessionNormalizedContext(t.Context(), sessionwrite.PendingWrite{Sess: result.Results[0].Session, Msgs: result.Results[0].Messages, Staged: result.Staged}, nil, false)
 			require.NoError(t, err)
 			require.Equal(t, sessionwrite.OK, verdict)
-			assert.Equal(t, before, d.MessagesLoadCount(), "staging must not hydrate all archived results")
+			assert.Equal(t, before, d.MessagesLoads.Load(), "staging must not hydrate all archived results")
 			bytes := 0
 			for _, m := range prepared.Messages {
 				for _, call := range m.ToolCalls {
@@ -115,7 +115,7 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 			}
 			assert.Less(t, bytes, 128, "reconciled staged rows must retain metadata rather than the 128 KiB payload")
 			for _, rebuild := range []bool{false, true} {
-				before := d.MessagesLoadCount()
+				before := d.MessagesLoads.Load()
 				if rebuild {
 					stats := e.ResyncAll(t.Context(), nil)
 					require.True(t, stats.ArchiveRebuilt)
@@ -123,7 +123,7 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 				} else {
 					require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
 				}
-				assert.Equal(t, before, d.MessagesLoadCount(), "retries and rebuilds must not hydrate all archived results")
+				assert.Equal(t, before, d.MessagesLoads.Load(), "retries and rebuilds must not hydrate all archived results")
 				stored, err := d.GetAllMessages(t.Context(), "codex:"+syncenv.CodexForkChild)
 				require.NoError(t, err)
 				require.Len(t, stored, 4)

@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // BenchmarkClickHouseTrendsTerms uses the archive shape of
@@ -55,7 +56,7 @@ func BenchmarkClickHouseTrendsTerms(b *testing.B) {
 		)`)
 	require.NoError(b, err, "seed messages")
 
-	terms, err := db.ParseTrendTerms([]string{"seam"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"seam"})
 	require.NoError(b, err)
 	for _, fc := range []struct {
 		name   string

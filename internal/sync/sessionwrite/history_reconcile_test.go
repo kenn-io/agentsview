@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -15,7 +17,7 @@ import (
 )
 
 type providerHistoryReadSpy struct {
-	db.Store
+	archivedb.Store
 	getSessionCalls int
 	getMessageCalls int
 	session         *db.Session

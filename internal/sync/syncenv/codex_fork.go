@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -21,7 +21,7 @@ const (
 // NewCodexFork returns an engine over an empty root, its archive, the child
 // and parent rollout paths, and the session meta line of the child. The caller
 // writes the rollouts. Codex rollouts of at least stage bytes are staged.
-func NewCodexFork(t *testing.T, stage int64, agent parser.AgentType) (engine *sync.Engine, archive *db.DB, childPath, parentPath, childMeta string) {
+func NewCodexFork(t *testing.T, stage int64, agent parser.AgentType) (engine *sync.Engine, archive *archivedb.DB, childPath, parentPath, childMeta string) {
 	t.Helper()
 	root := t.TempDir()
 	childPath = filepath.Join(root, "rollout-2026-09-01T11-00-00-"+CodexForkChild+".jsonl")

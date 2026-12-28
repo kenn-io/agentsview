@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 type trendEngineCounter struct {
@@ -37,11 +38,11 @@ func TestPGTrendsCacheUsesConfiguredEngineVersion(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, store.ConfigureUsageCache(ctx, t.TempDir(), testPGURL(t), syncer.schema))
 	require.Equal(t, int64(1), counter.versions.Load())
-	terms, err := db.ParseTrendTerms([]string{"answer"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"answer"})
 	require.NoError(t, err)
 	f := db.AnalyticsFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
 	var reads [][]string
-	reset := db.SetTrendPartsReadObserver(func(ids []string) { reads = append(reads, append([]string(nil), ids...)) })
+	reset := analyticsdb.SetTrendPartsReadObserver(func(ids []string) { reads = append(reads, append([]string(nil), ids...)) })
 	t.Cleanup(reset)
 	_, err = store.loadTrendsTerms(ctx, f, terms, "day")
 	require.NoError(t, err)
@@ -54,7 +55,7 @@ func TestPGTrendsCacheUsesConfiguredEngineVersion(t *testing.T) {
 
 func TestPGUsageCacheWhenTrendsDiskFails(t *testing.T) {
 	cacheFile := filepath.Join(t.TempDir(), "cache-file")
-	require.NoError(t, os.WriteFile(cacheFile, nil, 0600))
+	require.NoError(t, os.WriteFile(cacheFile, nil, 0o600))
 	t.Setenv("CACHE_DIRECTORY", cacheFile)
 	_, syncer, store, _ := keptUsageFixture(t)
 	ctx := t.Context()

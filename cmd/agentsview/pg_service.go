@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
@@ -238,7 +239,7 @@ func writeServiceStatus(
 func readServiceLastPush(ctx context.Context,
 	kind serviceKind,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 ) (string, error) {
 	backend, err := replicaBackendNamed(kind.Name)
 	if err != nil {

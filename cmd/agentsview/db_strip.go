@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -26,7 +26,7 @@ func newDBStripCommand() *cobra.Command {
 
 func newDBImageCommand(
 	verb, operation, short, imagesHelp string,
-	preview, apply func(context.Context, config.Config, db.StripImagesFilter) (db.StripImagesReport, error),
+	preview, apply func(context.Context, config.Config, rebuilddb.StripImagesFilter) (rebuilddb.StripImagesReport, error),
 ) *cobra.Command {
 	name := strings.ToLower(verb)
 	var images bool
@@ -60,7 +60,7 @@ func newDBImageCommand(
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
-			filter := db.StripImagesFilter{Project: project, Before: before}
+			filter := rebuilddb.StripImagesFilter{Project: project, Before: before}
 			if dryRun {
 				report, err := preview(cmd.Context(), cfg, filter)
 				if err != nil {
@@ -122,26 +122,26 @@ func newDBImageCommand(
 }
 
 func previewDBStrip(
-	ctx context.Context, cfg config.Config, filter db.StripImagesFilter,
-) (db.StripImagesReport, error) {
+	ctx context.Context, cfg config.Config, filter rebuilddb.StripImagesFilter,
+) (rebuilddb.StripImagesReport, error) {
 	database, err := daemonctl.OpenReadOnlyDB(ctx, cfg)
 	if err != nil {
-		return db.StripImagesReport{}, fmt.Errorf("opening archive for image strip preview: %w", err)
+		return rebuilddb.StripImagesReport{}, fmt.Errorf("opening archive for image strip preview: %w", err)
 	}
 	defer database.Close()
 	report, err := database.PreviewStripToolImages(ctx, filter)
 	if err != nil {
-		return db.StripImagesReport{}, fmt.Errorf("previewing image strip: %w", err)
+		return rebuilddb.StripImagesReport{}, fmt.Errorf("previewing image strip: %w", err)
 	}
 	return report, nil
 }
 
 func runDBStrip(
-	ctx context.Context, cfg config.Config, filter db.StripImagesFilter,
-) (db.StripImagesReport, error) {
+	ctx context.Context, cfg config.Config, filter rebuilddb.StripImagesFilter,
+) (rebuilddb.StripImagesReport, error) {
 	database, lock, err := daemonctl.OpenWriteDB(ctx, cfg)
 	if err != nil {
-		return db.StripImagesReport{}, fmt.Errorf("opening archive for image strip: %w", err)
+		return rebuilddb.StripImagesReport{}, fmt.Errorf("opening archive for image strip: %w", err)
 	}
 	defer daemonctl.CloseWriteDB(database, lock)
 	report, err := database.StripToolImages(ctx, filter)
@@ -152,7 +152,7 @@ func runDBStrip(
 }
 
 func writeDBImageReport(
-	out io.Writer, report db.StripImagesReport, jsonOutput bool, heading string,
+	out io.Writer, report rebuilddb.StripImagesReport, jsonOutput bool, heading string,
 ) error {
 	if jsonOutput {
 		return json.MarshalEncode(jsontext.NewEncoder(out), report)

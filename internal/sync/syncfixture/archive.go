@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
@@ -31,7 +33,7 @@ func WritePiCopy(t *testing.T, root, id string, prompts int) string {
 
 func SeedActiveBaselineSource(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	agent parser.AgentType,
 	id string,
 	path string,
@@ -92,7 +94,7 @@ func CountSQLiteQueryPreparations(t *testing.T, database *sql.DB) *atomic.Int64 
 }
 
 func SeedUnrelatedSessions(
-	t *testing.T, database *db.DB, count int, prefix string,
+	t *testing.T, database *archivedb.DB, count int, prefix string,
 ) {
 	t.Helper()
 

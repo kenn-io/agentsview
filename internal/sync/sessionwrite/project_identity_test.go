@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -1296,7 +1298,7 @@ func TestProjectIdentityIncrementalAppendUsesPersistedMappedProject(t *testing.T
 			t.Parallel()
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "incremental-identity.db")
-			database, err := db.Open(ctx, path)
+			database, err := archivedb.Wrap(db.Open(ctx, path))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			recordedAt := time.Date(2026, 7, 16, 10, 0, 0, 0, time.UTC)

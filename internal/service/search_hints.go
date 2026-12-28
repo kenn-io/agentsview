@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // MaxListSessionIDs is the most session IDs one List call may select; the
@@ -16,10 +17,10 @@ const MaxListSessionIDs = 100
 // ContentSearchContext shares a local keyword deadline with follow-up searches.
 func ContentSearchContext(ctx context.Context, svc SessionService, req ContentSearchRequest) (context.Context, context.CancelFunc) {
 	if len(req.Concepts) == 0 && req.Mode != "semantic" && req.Mode != "fts" {
-		ctx = db.WithContentScanBudget(ctx)
+		ctx = searchdb.WithContentScanBudget(ctx)
 		local, ok := svc.(interface{ LocalContentScan() bool })
 		if ok && local.LocalContentScan() && req.Mode != "hybrid" {
-			return db.WithContentScanDeadline(ctx)
+			return searchdb.WithContentScanDeadline(ctx)
 		}
 	}
 	return ctx, func() {}
@@ -27,8 +28,8 @@ func ContentSearchContext(ctx context.Context, svc SessionService, req ContentSe
 
 // ContentSearchFollowupContext applies the remaining keyword budget to follow-ups.
 func ContentSearchFollowupContext(ctx context.Context, svc SessionService, req ContentSearchRequest) (context.Context, context.CancelFunc) {
-	if len(req.Concepts) == 0 && req.Mode != "semantic" && req.Mode != "fts" && !db.ContentScanDeadline(ctx).IsZero() {
-		return db.WithContentScanDeadline(ctx)
+	if len(req.Concepts) == 0 && req.Mode != "semantic" && req.Mode != "fts" && !searchdb.ContentScanDeadline(ctx).IsZero() {
+		return searchdb.WithContentScanDeadline(ctx)
 	}
 	return ctx, func() {}
 }
@@ -276,7 +277,7 @@ func SearchContentHints(ctx context.Context, svc SessionService, req ContentSear
 	// the candidate fetch instead.
 	shareLimit := func(retry ContentSearchRequest, shared bool) ContentSearchRequest {
 		if shared && !vector {
-			retry.Limit = db.MaxContentSearchLimit
+			retry.Limit = searchdb.MaxContentSearchLimit
 		}
 		return retry
 	}

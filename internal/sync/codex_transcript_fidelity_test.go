@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
@@ -53,7 +53,7 @@ func fidelityTokenCount(t *testing.T, ts string, input, output, cached, call int
 	}})
 }
 
-func syncFidelityRollout(t *testing.T, uuid, body string) *db.DB {
+func syncFidelityRollout(t *testing.T, uuid, body string) *archivedb.DB {
 	t.Helper()
 	root := t.TempDir()
 	day := filepath.Join(root, "2026", "11", "01")

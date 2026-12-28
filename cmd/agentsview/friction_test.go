@@ -14,11 +14,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -45,14 +46,14 @@ func readFrictionGolden(t *testing.T, name string) []byte {
 
 // seedGoldenDigest stores the renderer's golden summary and Markdown as the
 // digest for their date.
-func seedGoldenDigest(t *testing.T, dataDir string) *db.DB {
+func seedGoldenDigest(t *testing.T, dataDir string) *archivedb.DB {
 	t.Helper()
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	snapJSON, err := review.EncodeSnapshot(review.Snapshot{Date: "2026-09-16", Timezone: "UTC", RulesVersion: friction.RulesVersion})
 	require.NoError(t, err)
 	md := readFrictionGolden(t, "friction-log.md")
 	sum := sha256.Sum256(md)
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2026-09-16", Timezone: "UTC", RulesVersion: friction.RulesVersion,
 		BuiltAt: time.Date(2026, 9, 17, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 3,
 		SnapshotJSON: snapJSON, SummaryJSON: readFrictionGolden(t, "summary.json"),
@@ -63,7 +64,7 @@ func seedGoldenDigest(t *testing.T, dataDir string) *db.DB {
 
 // localServerProxy serves the real API over httptest while presenting the
 // Host/Origin the server was configured for.
-func localServerProxy(t *testing.T, d *db.DB, dataDir string, opts ...server.Option) *httptest.Server {
+func localServerProxy(t *testing.T, d *archivedb.DB, dataDir string, opts ...server.Option) *httptest.Server {
 	t.Helper()
 	h := server.New(config.Config{Host: "127.0.0.1", DataDir: dataDir}, d, nil, opts...).Handler()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +184,7 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 	assert.Empty(t, stdout)
 }
 
-func seedPendingFrictionSession(t *testing.T, d *db.DB) {
+func seedPendingFrictionSession(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	ended := "2026-09-14T10:00:00Z"
 	dbtest.SeedSession(t, d, "claude:pending", "proj", func(s *db.Session) { s.EndedAt = &ended })
@@ -308,12 +309,12 @@ func TestFrictionFindingsAndPatterns(t *testing.T) {
 			Title: "[friction/error] Bash: boom", Fingerprint: "fl1:x", Seq: 0, RulesVersion: friction.RulesVersion,
 		}}},
 	}))
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion, BuiltAt: time.Now().UTC(),
 		Revision: 1, SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}\n"), Markdown: []byte("x"),
 		MarkdownSHA256: "s", RunID: "r",
-	}, []db.FrictionDigestSubject{{SubjectID: "claude:s1", Date: "2026-09-14", SubjectKind: "session"}},
-		[]db.FrictionPatternUpdate{{Fingerprint: "fl1:x", Kind: "error", Title: "[friction/error] Bash: boom", Date: "2026-09-14", SubjectID: "claude:s1", Ordinal: new(3), Occurrences: 1}}))
+	}, []frictiondb.FrictionDigestSubject{{SubjectID: "claude:s1", Date: "2026-09-14", SubjectKind: "session"}},
+		[]frictiondb.FrictionPatternUpdate{{Fingerprint: "fl1:x", Kind: "error", Title: "[friction/error] Bash: boom", Date: "2026-09-14", SubjectID: "claude:s1", Ordinal: new(3), Occurrences: 1}}))
 	ts := localServerProxy(t, d, dataDir)
 
 	tests := []struct {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -17,7 +18,7 @@ func TestFileHistoryCommand(t *testing.T) {
 	dir := clitest.NewAgentDataDir(t)
 	host, port := runtimetest.PingServer(t)
 	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
-	archive, err := db.Open(t.Context(), filepath.Join(dir, "sessions.db"))
+	archive, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = archive.Close() })
 	for _, v := range []struct{ id, cat, path, ts, input string }{
@@ -100,7 +101,7 @@ func TestFileHistoryCommand(t *testing.T) {
 }
 
 func TestFileHistoryCommandMachinesAndOutcomes(t *testing.T) {
-	archive, err := db.Open(t.Context(), filepath.Join(clitest.NewAgentDataDir(t), "sessions.db"))
+	archive, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(clitest.NewAgentDataDir(t), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = archive.Close() })
 	for _, tc := range []struct{ id, machine, outcome string }{

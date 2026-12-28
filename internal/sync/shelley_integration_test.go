@@ -11,7 +11,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -47,7 +47,7 @@ func createShelleyMainDB(t *testing.T, dir string) string {
 	return dbPath
 }
 
-func newShelleyEngine(t *testing.T, dirs ...string) (*sync.Engine, *db.DB) {
+func newShelleyEngine(t *testing.T, dirs ...string) (*sync.Engine, *archivedb.DB) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{

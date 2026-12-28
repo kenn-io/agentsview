@@ -19,8 +19,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/filewatch"
@@ -281,7 +284,7 @@ type Engine struct {
 	rebuildSources func(context.Context) (RebuildOptions, error)
 
 	// Rebuilds swap db temporarily; annotation writes must stay on the live archive.
-	archive *db.DB
+	archive *archivedb.DB
 
 	// deferredNativeTitles holds rebuild title changes for archived
 	// sessions that reach the replacement only through the orphan copy.
@@ -350,7 +353,7 @@ type Engine struct {
 	// attribution queries in sync tests.
 	sourceAttributionLookupOverride func(
 		context.Context, []db.SessionSourcePath,
-	) ([]db.SessionSourceAttribution, error)
+	) ([]sourcedb.SessionSourceAttribution, error)
 
 	// pendingBatchOverride replaces how many parsed sessions fill a write
 	// batch, so tests can fill one with a few sessions.
@@ -501,7 +504,7 @@ func (e *Engine) ResetStagedProviderStatHashes() {
 // migrates legacy codex_exec skip entries on first run under
 // the new bulk-sync behavior.
 func NewEngine(ctx context.Context,
-	database *db.DB, cfg EngineConfig,
+	database *archivedb.DB, cfg EngineConfig,
 ) *Engine {
 	database.SetArchiveContent(cfg.ArchiveContent)
 	skipCache := make(map[string]int64)
@@ -658,7 +661,7 @@ func NewEngine(ctx context.Context,
 		SourceIdentities: cfg.SourceIdentities,
 	}))
 	if !cfg.Ephemeral {
-		if err := e.files.Failures.Load(ctx, database); err != nil {
+		if err := e.files.Failures.Load(ctx, database.DB); err != nil {
 			log.Printf("%v", err)
 		}
 	}
@@ -834,7 +837,7 @@ func (e *Engine) partitionIntentionalSourceSkips(ctx context.Context,
 // retried on the next startup rather than being falsely
 // marked complete.
 func migrateLegacyCodexExecSkips(ctx context.Context,
-	database *db.DB, skipCache map[string]int64,
+	database *archivedb.DB, skipCache map[string]int64,
 ) {
 	done, err := database.GetSyncState(ctx, codexExecMigrationKey)
 	if err != nil {
@@ -900,7 +903,7 @@ func migrateLegacyCodexExecSkips(ctx context.Context,
 // and done flag are updated, so a partial failure is retried on
 // the next startup rather than being falsely marked complete.
 func migrateVisualStudioCopilotSkips(ctx context.Context,
-	database *db.DB, skipCache map[string]int64,
+	database *archivedb.DB, skipCache map[string]int64,
 ) {
 	done, err := database.GetSyncState(ctx, visualStudioCopilotSkipMigrationKey)
 	if err != nil {
@@ -2134,7 +2137,7 @@ const resyncTempSuffix = "-resync"
 
 // closeWriterForResyncBarrier indirects db.CloseWriter so tests can inject a
 // barrier-establishment failure.
-var closeWriterForResyncBarrier = func(d *db.DB) error { return d.CloseWriter() }
+var closeWriterForResyncBarrier = func(d *archivedb.DB) error { return d.CloseWriter() }
 
 // ResyncAll builds a fresh database from scratch, syncs all
 // sessions into it, copies insights from the old DB, then
@@ -2729,7 +2732,7 @@ func (e *Engine) ReloadSkipCache(ctx context.Context) error {
 			return fmt.Errorf("reloading skip cache after swap: %w", err)
 		}
 		skipCache = loaded
-		if err := e.files.Failures.Load(ctx, e.writer.DB); err != nil {
+		if err := e.files.Failures.Load(ctx, e.writer.DB.DB); err != nil {
 			return fmt.Errorf("reloading failure cache: %w", err)
 		}
 	}
@@ -2765,7 +2768,7 @@ func removeWAL(path string) {
 }
 
 func countRootSessionsForAgent(ctx context.Context,
-	database *db.DB, agent parser.AgentType, machine, idPrefix string, scoped bool,
+	database *archivedb.DB, agent parser.AgentType, machine, idPrefix string, scoped bool,
 ) int {
 	machinePredicate := ""
 	args := []any{string(agent)}
@@ -2793,7 +2796,7 @@ func countRootSessionsForAgent(ctx context.Context,
 }
 
 func countIcodemateContainerRootSessions(ctx context.Context,
-	database *db.DB, machine, idPrefix string, scoped bool,
+	database *archivedb.DB, machine, idPrefix string, scoped bool,
 ) int {
 	machinePredicate := ""
 	args := []any{string(parser.AgentIcodemate)}
@@ -2834,7 +2837,7 @@ func storageAgentsForDisabledProviders(
 }
 
 func (e *Engine) protectedFileSessionCount(ctx context.Context,
-	database *db.DB, machine, idPrefix string, scoped bool,
+	database *archivedb.DB, machine, idPrefix string, scoped bool,
 ) (int, error) {
 	return protectedFileSessionCount(ctx,
 		database, machine, idPrefix, scoped, e.writer.Sources().PreserveAgents,
@@ -2842,7 +2845,7 @@ func (e *Engine) protectedFileSessionCount(ctx context.Context,
 }
 
 func protectedFileSessionCount(ctx context.Context,
-	database *db.DB, machine, idPrefix string, scoped bool,
+	database *archivedb.DB, machine, idPrefix string, scoped bool,
 	preserveAgents []parser.AgentType,
 ) (int, error) {
 	var count int
@@ -3397,7 +3400,7 @@ func (e *Engine) awaitStartupMaintenance(ctx context.Context) error {
 }
 
 // RunStartupSignalBackfill lets live syncs run between signal recomputations.
-func (e *Engine) RunStartupSignalBackfill(ctx context.Context, database *db.DB) error {
+func (e *Engine) RunStartupSignalBackfill(ctx context.Context, database *archivedb.DB) error {
 	if err := e.awaitStartupMaintenance(ctx); err != nil {
 		return err
 	}
@@ -3595,12 +3598,12 @@ func (e *Engine) SettleForPush(ctx context.Context) error {
 // session rewrites, and identity publication with watcher and sync writes.
 func (e *Engine) ApplyWorktreeReclassification(
 	ctx context.Context,
-	draft db.WorktreeReclassificationDraft,
+	draft projectdb.WorktreeReclassificationDraft,
 	acceptedToken string,
 	existingMappingID *int64,
-) (db.WorktreeProjectMapping, db.WorktreeReclassificationPreview, error) {
+) (db.WorktreeProjectMapping, projectdb.WorktreeReclassificationPreview, error) {
 	var mapping db.WorktreeProjectMapping
-	var preview db.WorktreeReclassificationPreview
+	var preview projectdb.WorktreeReclassificationPreview
 	err := e.RunExclusive(func() error {
 		var err error
 		mapping, preview, err = e.writer.DB.ApplyWorktreeReclassification(
@@ -3619,8 +3622,8 @@ func (e *Engine) ApplyWorktreeReclassification(
 func (e *Engine) ApplyWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
-) (db.ApplyWorktreeProjectMappingsResult, error) {
-	var result db.ApplyWorktreeProjectMappingsResult
+) (projectdb.ApplyWorktreeProjectMappingsResult, error) {
+	var result projectdb.ApplyWorktreeProjectMappingsResult
 	err := e.RunExclusive(func() error {
 		var err error
 		result, err = e.writer.DB.ApplyWorktreeProjectMappings(ctx, machine)
@@ -3638,10 +3641,10 @@ func (e *Engine) AssignSessionProject(
 	ctx context.Context,
 	sessionID string,
 	project string,
-) (db.SessionProjectAssignment, error) {
-	return runSessionAnnotationWrite(ctx, e, func() (db.SessionProjectAssignment, error) {
+) (projectdb.SessionProjectAssignment, error) {
+	return runSessionAnnotationWrite(ctx, e, func() (projectdb.SessionProjectAssignment, error) {
 		return e.archive.AssignSessionProject(ctx, sessionID, project)
-	}, func(db.SessionProjectAssignment) bool { return true })
+	}, func(projectdb.SessionProjectAssignment) bool { return true })
 }
 
 // ClearSessionProjectAssignment removes a one-session override under the archive
@@ -3649,10 +3652,10 @@ func (e *Engine) AssignSessionProject(
 func (e *Engine) ClearSessionProjectAssignment(
 	ctx context.Context,
 	sessionID string,
-) (db.ClearedSessionProjectAssignment, error) {
-	return runSessionAnnotationWrite(ctx, e, func() (db.ClearedSessionProjectAssignment, error) {
+) (projectdb.ClearedSessionProjectAssignment, error) {
+	return runSessionAnnotationWrite(ctx, e, func() (projectdb.ClearedSessionProjectAssignment, error) {
 		return e.archive.ClearSessionProjectAssignment(ctx, sessionID)
-	}, func(db.ClearedSessionProjectAssignment) bool { return true })
+	}, func(projectdb.ClearedSessionProjectAssignment) bool { return true })
 }
 
 // SetSessionLabels replaces one session's labels under the archive write lock,
@@ -3702,7 +3705,7 @@ func runSessionAnnotationWrite[T any](
 	if e.refuseWriteInForceParse("runSessionAnnotationWrite") {
 		return result, errors.New("runSessionAnnotationWrite refused on report-only parse-diff engine")
 	}
-	result, err := db.RetryAcrossHandoff(ctx, e.archive, write)
+	result, err := db.RetryAcrossHandoff(ctx, e.archive.DB, write)
 	if err == nil && changed(result) {
 		e.emit("sessions")
 	}
@@ -7528,7 +7531,7 @@ func shelleyDBCompositeMtime(dbPath string) (int64, error) {
 func (e *Engine) listActiveSessionSourceAttributions(
 	ctx context.Context,
 	sources []db.SessionSourcePath,
-) ([]db.SessionSourceAttribution, error) {
+) ([]sourcedb.SessionSourceAttribution, error) {
 	if e.sourceAttributionLookupOverride != nil {
 		return e.sourceAttributionLookupOverride(ctx, sources)
 	}
@@ -9152,7 +9155,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			if (sessionwrite.IsCodexFormatAgent(r.agent) && r.DeferredCount > 0) ||
 				(r.agent == parser.AgentAntigravityCLI && len(r.RetrySessionIDs) > 0) {
 				preservedBefore := len(stats.deferredPreservedIDs)
-				var store db.Store = e.writer.DB
+				var store archivedb.Store = e.writer.DB
 				if e.writer.ArchiveStore != nil {
 					store = e.writer.ArchiveStore
 				}

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -52,7 +53,7 @@ func syncAndReview(t *testing.T, fx *engineFixture) SyncStats {
 	return stats
 }
 
-func frictionKinds(t *testing.T, d *db.DB, id string) []string {
+func frictionKinds(t *testing.T, d *archivedb.DB, id string) []string {
 	t.Helper()
 	got, err := d.SessionFrictionFindings(t.Context(), id)
 	require.NoError(t, err)
@@ -335,7 +336,7 @@ func TestBackfillFrictionWithSignalRecomputationDisabled(t *testing.T) {
 			}))
 			engine := NewEngine(t.Context(), store, tt.cfg)
 			t.Cleanup(engine.Close)
-			loads := store.MessagesLoadCount()
+			loads := store.MessagesLoads.Load()
 
 			processed, err := engine.BackfillFriction(t.Context())
 			require.NoError(t, err)
@@ -345,7 +346,7 @@ func TestBackfillFrictionWithSignalRecomputationDisabled(t *testing.T) {
 			require.NotNil(t, stored)
 			assert.Equal(t, tt.wantRules, stored.FrictionRulesVersion)
 			assert.Empty(t, frictionKinds(t, store, id))
-			assert.Equal(t, loads, store.MessagesLoadCount(), "neither path reads transcript history")
+			assert.Equal(t, loads, store.MessagesLoads.Load(), "neither path reads transcript history")
 
 			processed, err = engine.BackfillFriction(t.Context())
 			require.NoError(t, err)
@@ -432,7 +433,7 @@ func TestFrictionRecomputeSkipsOversizedHistory(t *testing.T) {
 	const id = "large-friction"
 	require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Project: "test", Machine: "local"}))
 	require.NoError(t, fx.db.ReplaceSessionMessages(t.Context(), id, []db.Message{{SessionID: id, Role: "assistant", Content: strings.Repeat("x", 4<<20+1)}}))
-	loads := fx.db.MessagesLoadCount()
+	loads := fx.db.MessagesLoads.Load()
 	_, err := fx.engine.recomputeFrictionFromDatabase(t.Context(), fx.db, id)
 	require.NoError(t, err)
 	session, err := fx.db.GetSessionFull(t.Context(), id)
@@ -440,7 +441,7 @@ func TestFrictionRecomputeSkipsOversizedHistory(t *testing.T) {
 	assert.Equal(t, friction.SkippedRulesVersion, session.FrictionRulesVersion,
 		"oversized history is marked skipped so backfill stops revisiting it")
 	assert.Zero(t, session.FrictionCount)
-	assert.Equal(t, loads, fx.db.MessagesLoadCount(), "bounded recompute must not load all history")
+	assert.Equal(t, loads, fx.db.MessagesLoads.Load(), "bounded recompute must not load all history")
 }
 
 func TestFrictionBackfillDrainsPagesInOneTick(t *testing.T) {
@@ -458,7 +459,7 @@ func TestFrictionBackfillDrainsPagesInOneTick(t *testing.T) {
 }
 
 // Seed the old detector version through the same signal write transaction as sync.
-func seedStaleFriction(ctx context.Context, store *db.DB, ids ...string) error {
+func seedStaleFriction(ctx context.Context, store *archivedb.DB, ids ...string) error {
 	for _, id := range ids {
 		if err := store.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v1"}}); err != nil {
 			return err

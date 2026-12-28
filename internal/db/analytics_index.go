@@ -6,11 +6,9 @@ import (
 	"log"
 )
 
-var analyticsMetadataIndexColumns = []string{"session_id", "id", "timestamp", "model", "ordinal", "source_subtype"}
-
 // ensureAnalyticsIndexLocked keeps model and tool-time lookups off message
 // body pages. Call after opening the writer and after a deferred bulk build.
-func ensureAnalyticsIndexLocked(ctx context.Context, w *writerHandle) error {
+func ensureAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {
 	var exists bool
 	if err := w.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata')

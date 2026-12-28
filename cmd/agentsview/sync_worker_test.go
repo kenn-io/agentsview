@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -102,7 +103,7 @@ func TestSyncWorkerStartupRecovery(t *testing.T) {
 		t.Run(request.Mode, func(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
 			if request.Mode == "resync-build" {
-				database, err := db.Open(t.Context(), cfg.DBPath)
+				database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 				require.NoError(t, err)
 				require.NoError(t, database.Close())
 			}
@@ -119,13 +120,13 @@ func TestSyncWorkerLeavesMessageFTSRepairToDaemon(t *testing.T) {
 	for _, mode := range []string{"startup", "sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
-			database, err := db.Open(t.Context(), cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			require.NoError(t, database.DropFTS(t.Context()))
 			require.NoError(t, database.Close())
 			var out bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: mode}, &out))
-			database, err = db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, cfg.ArchiveContent, nil)
+			database, err = archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, cfg.ArchiveContent, nil))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			require.False(t, database.HasFTS(t.Context()))
@@ -169,7 +170,7 @@ func TestSyncWorkerStartupUsesConfiguredSourceMachine(t *testing.T) {
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out))
 	assert.Equal(t, "ok", decodeSingleResult(t, &out).Status)
 
-	database, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer database.Close()
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{})
@@ -282,7 +283,7 @@ func TestSyncWorkerResyncBuildModeBuildsReplacement(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	// Seed the archive the worker rebuilds from, then close it so the worker
 	// opens it read-only exactly as it does under the daemon's write barrier.
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -311,7 +312,7 @@ func TestSyncWorkerRejectsUnknownPrivacyPolicy(t *testing.T) {
 
 func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -338,7 +339,7 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 	result, err := launchSyncWorkerProcess(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, nil)
 	require.NoError(t, err)
 	require.Equal(t, "ok", result.Status)
-	rebuilt, err := db.OpenReadOnly(t.Context(), cfg.DBPath+"-resync")
+	rebuilt, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), cfg.DBPath+"-resync"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, rebuilt.Close()) })
 	page, err := rebuilt.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
@@ -369,7 +370,7 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 
 func TestSyncWorkerResyncBuildReadsPreparedOldArchive(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -381,7 +382,7 @@ func TestSyncWorkerResyncBuildReadsPreparedOldArchive(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	// The daemon prepares the old archive before the rebuild worker reads it.
-	database, err = db.Open(t.Context(), cfg.DBPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	var out bytes.Buffer
@@ -407,7 +408,7 @@ func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {
 
 	seedCfg := cfg
 	seedCfg.ToolResultImages = config.ToolResultImagesKeep
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(seedCfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -419,7 +420,7 @@ func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, &out))
 	require.Equal(t, "ok", decodeSingleResult(t, &out).Status)
 
-	replacement, err := db.Open(t.Context(), cfg.DBPath+"-resync")
+	replacement, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath+"-resync"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, replacement.Close()) }()
 	page, err := replacement.ListSessions(t.Context(), db.SessionFilter{})
@@ -460,7 +461,7 @@ func TestSyncWorkerResyncBuildAppliesClassifierConfig(t *testing.T) {
 	})
 
 	// Seed the archive with default patterns, so no session is automated.
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -490,7 +491,7 @@ func TestSyncWorkerRefusesResyncForLiveArchiveModes(t *testing.T) {
 	for _, mode := range []string{"sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
-			database, err := db.Open(t.Context(), cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 			require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -552,7 +553,7 @@ func TestSyncWorkerNonZeroWhenTerminalResultWriteFails(t *testing.T) {
 // archive must be preserved.
 func TestSyncWorkerStartupAbortedResyncFallsBackIncremental(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -576,7 +577,7 @@ func TestSyncWorkerStartupAbortedResyncFallsBackIncremental(t *testing.T) {
 		"a safety-aborted resync must fall back to the incremental sync")
 	assert.True(t, result.DiscoveryComplete)
 
-	database, err = db.Open(t.Context(), cfg.DBPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer database.Close()
 	var total int
@@ -764,7 +765,7 @@ func TestSyncWorkerKeepsExistingIndexes(t *testing.T) {
 	assertSyncIndexes(t, cfg.DBPath, 4, true, true)
 }
 
-func syncTestHasFTS5(t *testing.T, archive *db.DB) bool {
+func syncTestHasFTS5(t *testing.T, archive *archivedb.DB) bool {
 	t.Helper()
 	var available bool
 	require.NoError(t, archive.Reader().QueryRow(t.Context(), "SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')").Scan(&available))
@@ -775,7 +776,7 @@ func syncTestHasFTS5(t *testing.T, archive *db.DB) bool {
 func assertSyncIndexes(t *testing.T, path string, sessions int, messageReady, checkTools bool) {
 	t.Helper()
 	ctx := t.Context()
-	archive, err := db.OpenReadOnly(ctx, path)
+	archive, err := archivedb.Wrap(db.OpenReadOnly(ctx, path))
 	require.NoError(t, err)
 	defer archive.Close()
 	var count int
@@ -1017,7 +1018,7 @@ func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t
 			},
 		},
 	}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID:           "remote-box~session-1",
@@ -1048,7 +1049,7 @@ func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t
 	assert.False(t, result.Stats.Aborted)
 	assert.Equal(t, 1, result.Stats.OrphanedCopied)
 
-	reopened, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+	reopened, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	assert.False(t, reopened.NeedsResync(),

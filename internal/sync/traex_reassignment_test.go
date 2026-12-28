@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -18,7 +19,7 @@ import (
 )
 
 type traexRepairFixture struct {
-	database     *db.DB
+	database     *archivedb.DB
 	engine       *agentsync.Engine
 	path         string
 	sessionsRoot string

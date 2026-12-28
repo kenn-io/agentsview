@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func newSessionRetriesCommand() *cobra.Command {
@@ -37,13 +38,13 @@ func newSessionRetriesCommand() *cobra.Command {
 			now := time.Now()
 			var err error
 			if since != "" {
-				query.Since, err = db.ParseWindowPoint(since, now)
+				query.Since, err = analyticsdb.ParseWindowPoint(since, now)
 				if err != nil {
 					return cli.UsageError(fmt.Errorf("--since: %w", err), "")
 				}
 			}
 			if until != "" {
-				query.Until, err = db.ParseWindowPoint(until, now)
+				query.Until, err = analyticsdb.ParseWindowPoint(until, now)
 				if err != nil {
 					return cli.UsageError(fmt.Errorf("--until: %w", err), "")
 				}

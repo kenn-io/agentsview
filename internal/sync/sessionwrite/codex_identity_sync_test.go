@@ -10,7 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -153,15 +156,15 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					require.NoError(t, err)
 					selection, err := window.BindSelection(db.RecallEvidenceSelection{MessageStartOrdinal: 0, MessageEndOrdinal: 0})
 					require.NoError(t, err)
-					_, err = database.InsertRecallEntry(ctx, db.RecallEntry{
+					_, err = database.InsertRecallEntry(ctx, recalldb.RecallEntry{
 						ID: "saved-fact", Type: "fact", Scope: "project", Status: "accepted",
 						Title: "saved fact", Body: "saved evidence", SourceSessionID: a, Agent: "codex",
-						ProvenanceOK: true, Evidence: []db.RecallEvidence{{
+						ProvenanceOK: true, Evidence: []recalldb.RecallEvidence{{
 							SessionID: a, MessageStartOrdinal: 0, MessageEndOrdinal: 0, ContentDigest: selection.ContentDigest,
 						}},
 					})
 					require.NoError(t, err)
-					before, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+					before, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 					require.NoError(t, err)
 					var exportedID string
 					for _, change := range before.Changes {
@@ -182,7 +185,7 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					_, err = raw.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version))
 					require.NoError(t, err)
 					require.NoError(t, raw.Close())
-					reopened, err := db.OpenIsolated(ctx, path)
+					reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 					require.True(t, reopened.NeedsResync())
@@ -251,7 +254,7 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					require.Len(t, recall.Evidence, 1)
 					assert.Equal(t, pinOwner, recall.Evidence[0].SessionID)
 					if name == "both_present" {
-						after, err := reopened.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+						after, err := reopened.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 						require.NoError(t, err)
 						var final db.ConversationChange
 						for _, change := range after.Changes {

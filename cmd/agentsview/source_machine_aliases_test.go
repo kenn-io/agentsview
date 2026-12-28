@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/exportcmd"
 	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestDirectArchiveReportsResolveMachineAliases(t *testing.T) {
@@ -35,7 +36,7 @@ func TestDirectArchiveReportsResolveMachineAliases(t *testing.T) {
 	require.NoError(t, database.SetSyncState(t.Context(), db.MachineAliasKeyPrefix+"old-host", "installation-a"))
 	backend := query.LocalArchiveQueryBackend{Database: database, Offline: true, SkipFreshData: true}
 	usage, err := backend.DailyUsage(t.Context(), query.DailyUsageQuery{
-		Filter: db.UsageFilter{From: "2026-06-15", To: "2026-06-15", Machine: "old-host"},
+		Filter: usagedb.UsageFilter{From: "2026-06-15", To: "2026-06-15", Machine: "old-host"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 500, usage.Totals.OutputTokens)

@@ -5,8 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
@@ -34,16 +36,16 @@ type OriginMetadataResponse struct {
 func ServeOriginMetadata(
 	ctx context.Context,
 	cfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	req OriginMetadataRequest,
 ) (OriginMetadataResponse, error) {
-	after := db.RemoteOriginMetadataCursor{
+	after := rebuilddb.RemoteOriginMetadataCursor{
 		DatabaseID: req.DatabaseID,
 		Revision:   req.AfterRevision,
 	}
 	extraMachines := localOriginMachinesFromConfig(cfg)
 	var (
-		snap db.RemoteOriginMetadataSnapshot
+		snap rebuilddb.RemoteOriginMetadataSnapshot
 		err  error
 	)
 	if database != nil {
@@ -53,7 +55,7 @@ func ServeOriginMetadata(
 		if dbPath == "" && strings.TrimSpace(cfg.DataDir) != "" {
 			dbPath = filepath.Join(cfg.DataDir, "sessions.db")
 		}
-		snap, err = db.LoadLocalOriginMetadataFromPath(ctx, dbPath, after, extraMachines)
+		snap, err = rebuilddb.LoadLocalOriginMetadataFromPath(ctx, dbPath, after, extraMachines)
 	}
 	if err != nil {
 		return OriginMetadataResponse{}, err

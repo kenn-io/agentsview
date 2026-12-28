@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -619,8 +620,8 @@ func watchTimings(debounce, interval time.Duration) (time.Duration, time.Duratio
 
 type localArchiveWriteBackend struct {
 	appCfg        config.Config
-	database      *db.DB
-	ensurePricing func(context.Context, *db.DB) error
+	database      *archivedb.DB
+	ensurePricing func(context.Context, *archivedb.DB) error
 	watchHooks    *archivePushWatchHooks
 }
 
@@ -889,7 +890,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 // scheduledRemoteAttempt is one watcher pull of host: the HTTP cleanup registry
 // first, then the host's fixed timeout, so waiting for other pulls is never
 // charged. The pull is full while fullPulls still holds a request for host.
-func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *db.DB, engine *syncpkg.Engine, host config.RemoteHost, fullPulls *remoteFullPulls) func() (bool, error) {
+func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *archivedb.DB, engine *syncpkg.Engine, host config.RemoteHost, fullPulls *remoteFullPulls) func() (bool, error) {
 	return remoteHostSyncFunc(ctx, cfg, database, engine, host, fullPulls.run(runBackgroundRemoteSync))
 }
 
@@ -922,7 +923,7 @@ func (p *remoteFullPulls) request(hosts []config.RemoteHost) {
 }
 
 func (p *remoteFullPulls) run(run remoteSyncRunner) remoteSyncRunner {
-	return func(ctx context.Context, cfg config.Config, database *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+	return func(ctx context.Context, cfg config.Config, database *archivedb.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
 		p.mu.Lock()
 		full = full || p.pending[host.Host]
 		p.mu.Unlock()

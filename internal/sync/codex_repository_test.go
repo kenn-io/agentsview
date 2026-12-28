@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -78,7 +79,7 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 				path := database.Path()
 				require.NoError(t, database.Close())
 				var err error
-				database, err = db.OpenIsolated(t.Context(), path)
+				database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, database.Close()) })
 				cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {sessionsDir}}}
@@ -87,7 +88,7 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 				engine.Close()
 				// Reopen so the append must use persisted source evidence.
 				require.NoError(t, database.Close())
-				database, err = db.OpenIsolated(t.Context(), path)
+				database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 				require.NoError(t, err)
 				engine = NewEngine(t.Context(), database, cfg)
 				t.Cleanup(engine.Close)

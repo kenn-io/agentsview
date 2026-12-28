@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/capture"
 	"go.kenn.io/agentsview/internal/config"
@@ -27,7 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/shellquote"
 )
 
-func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, cwd string) (Result, error) {
+func materializeCodex(ctx context.Context, cfg config.Config, database *archivedb.DB, session *db.Session, cwd string) (Result, error) {
 	host, raw := parser.StripHostPrefix(session.ID)
 	key, ok := strings.CutPrefix(raw, "codex:")
 	thread := parser.CodexThreadIDFromSessionKey(key)
@@ -73,7 +74,7 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 	return retained, nil
 }
 
-func materializeCodexSaved(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, owners []db.ArchiveSessionProvenance, raw, thread, cwd string) (Result, error) {
+func materializeCodexSaved(ctx context.Context, cfg config.Config, database *archivedb.DB, session *db.Session, owners []db.ArchiveSessionProvenance, raw, thread, cwd string) (Result, error) {
 	if len(owners) > 0 && (owners[0].NativeSessionID != raw || owners[0].Source.DeviceID != session.Machine) {
 		return Result{}, errors.New("archive session identity differs")
 	}

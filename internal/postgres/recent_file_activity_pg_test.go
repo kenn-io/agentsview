@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -168,7 +168,7 @@ func TestPGRecentFileActivityCategoryAndSessionCount(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	reads, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{Category: "Read", MaxCallsPerFile: 1})
+	reads, err := store.RecentFileActivity(t.Context(), analyticsdb.RecentFileActivityParams{Category: "Read", MaxCallsPerFile: 1})
 	require.NoError(t, err)
 	require.Len(t, reads.Files, 1)
 	f := reads.Files[0]
@@ -180,7 +180,7 @@ func TestPGRecentFileActivityCategoryAndSessionCount(t *testing.T) {
 	assert.Equal(t, "first", f.Calls[0].SessionID)
 	assert.Equal(t, 2, f.Calls[0].CallIndex)
 
-	edits, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{})
+	edits, err := store.RecentFileActivity(t.Context(), analyticsdb.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, edits.Files, 1)
 	assert.Equal(t, 1, edits.Files[0].CallCount)
@@ -210,7 +210,7 @@ func TestPGRecentFileActivityGroupingAndOrdering(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{})
+	res, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2, "same relative path in two projects = 2 rows")
 	assert.Equal(t, "projA", res.Files[0].Project)
@@ -241,7 +241,7 @@ func TestPGRecentFileActivityExcludesTrash(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{})
+	res, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "trashed session's edits must be excluded")
 	assert.Equal(t, "main.go", res.Files[0].FilePath)
@@ -266,7 +266,7 @@ func TestPGRecentFileActivityProjectFilter(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{Project: "alpha"})
+	res, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{Project: "alpha"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", res.Files[0].Project)
@@ -296,24 +296,24 @@ func TestPGRecentFileActivitySearchFilter(t *testing.T) {
 	defer store.Close()
 
 	// Case-insensitive substring over the full path (ILIKE), across projects.
-	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: "recent"})
+	res, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{Search: "recent"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2, "matches Recent.go in both projects case-insensitively")
 
 	// Matches a directory segment, not just the basename.
-	res, err = store.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: "server/"})
+	res, err = store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{Search: "server/"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
 	assert.Equal(t, "internal/server/handler.go", res.Files[0].FilePath)
 
 	// Underscores are literal, not wildcards (db.EscapeLikePattern + ESCAPE).
-	res, err = store.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: "a_b"})
+	res, err = store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{Search: "a_b"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "escaped underscore matches literally, not as a wildcard")
 	assert.Equal(t, "x/a_b.go", res.Files[0].FilePath)
 
 	// Project and search compose.
-	res, err = store.RecentFileActivity(ctx, db.RecentFileActivityParams{Project: "proj", Search: "recent"})
+	res, err = store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{Project: "proj", Search: "recent"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project and search both apply")
 	assert.Equal(t, "proj", res.Files[0].Project)
@@ -339,7 +339,7 @@ func TestPGRecentFileActivityTruncationAndHasMore(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{Limit: 2})
+	res, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{Limit: 2})
 	require.NoError(t, err)
 	assert.Len(t, res.Files, 2, "only Limit files should be returned")
 	assert.True(t, res.HasMore, "HasMore should be true when more files exist")
@@ -348,7 +348,7 @@ func TestPGRecentFileActivityTruncationAndHasMore(t *testing.T) {
 	reUpsertSession(t, pg, "s1", "proj")
 	reAddEdit(t, pg, "s1", 2, 0, "a.go", "2026-06-24T11:00:00Z")
 
-	res2, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{MaxCallsPerFile: 1})
+	res2, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{MaxCallsPerFile: 1})
 	require.NoError(t, err)
 	var found bool
 	for _, f := range res2.Files {
@@ -381,7 +381,7 @@ func TestPGRecentFileActivityNullTimestampsSortLast(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{})
+	res, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2, "both files should appear")
 	assert.Equal(t, "real.go", res.Files[0].FilePath, "timestamped file first")
@@ -412,7 +412,7 @@ func TestPGRecentFileActivityTieByCallIndex(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{MaxCallsPerFile: 5})
+	res, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{MaxCallsPerFile: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
 	require.Len(t, res.Files[0].Calls, 2, "both edits inlined")
@@ -433,7 +433,7 @@ func TestPGRecentFileActivityFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	store := reNewStore(t, pgURL)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{})
+	res, err := store.RecentFileActivity(t.Context(), analyticsdb.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
 	require.Len(t, res.Files[0].Calls, 3)
@@ -458,7 +458,7 @@ func TestPGRecentFileActivityRecordedDirectories(t *testing.T) {
 	require.NoError(t, err)
 	store := reNewStore(t, url)
 	defer store.Close()
-	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{Search: "/proj/", Project: "proj"})
+	res, err := store.RecentFileActivity(t.Context(), analyticsdb.RecentFileActivityParams{Search: "/proj/", Project: "proj"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2)
 	assert.Equal(t, "/proj/one/a.go", res.Files[0].FilePath)

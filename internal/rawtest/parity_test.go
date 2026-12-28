@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 )
@@ -43,7 +44,7 @@ func TestCaptureOracleLiteralContent(t *testing.T) {
 	assert.Zero(t, messages[2].OutputTokens)
 	assert.False(t, messages[0].HasOutputTokens)
 	assert.False(t, messages[0].HasContextTokens)
-	findings, err := archive.ListSecretFindings(t.Context(), db.SecretFindingFilter{})
+	findings, err := archive.ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{})
 	require.NoError(t, err)
 	require.Len(t, findings.Findings, 1)
 	finding := findings.Findings[0]

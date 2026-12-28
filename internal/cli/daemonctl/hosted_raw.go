@@ -8,9 +8,10 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 )
@@ -69,7 +70,7 @@ func HostedCoverageWarning(cfg config.Config) string {
 	return strings.Join(warnings, "\n")
 }
 
-func OpenServeDBWith(ctx context.Context, cfg config.Config, openArchive func(context.Context, config.Config) (*db.DB, error)) (*db.DB, *runtimestate.WriteOwnerLock, error) {
+func OpenServeDBWith(ctx context.Context, cfg config.Config, openArchive func(context.Context, config.Config) (*archivedb.DB, error)) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
 	if cfg.HostedRawMode() {
 		database, err := OpenReadOnlyDB(ctx, cfg)
 		return database, nil, err
@@ -78,7 +79,7 @@ func OpenServeDBWith(ctx context.Context, cfg config.Config, openArchive func(co
 }
 
 func RequireNoPendingCompaction(path string) error {
-	pending, err := db.CompactRecoveryPending(path)
+	pending, err := rebuilddb.CompactRecoveryPending(path)
 	if err != nil {
 		return fmt.Errorf("checking archive compaction recovery: %w", err)
 	}

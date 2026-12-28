@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
@@ -79,7 +80,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	require.NoError(t, os.MkdirAll(codexRoot, 0o700))
 	unselectedRoot := filepath.Join(t.TempDir(), "unreadable-import")
 	archivePath := filepath.Join(dataDir, "sessions.db")
-	database, err := db.OpenIsolatedContext(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), archivePath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	archiveBefore := mustReadRawSyncTestFile(t, archivePath)

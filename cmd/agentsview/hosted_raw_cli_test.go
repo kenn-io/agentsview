@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/agenttools"
@@ -32,6 +33,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
@@ -207,12 +209,12 @@ func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *
 		_, err = conn.ExecContext(t.Context(), `PRAGMA user_version = 1`)
 		require.NoError(t, err)
 		require.NoError(t, conn.Close())
-		w, err := db.Open(t.Context(), dbPath)
+		w, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 		require.NoError(t, err)
 		require.NoError(t, w.EnableArchiveOnly(t.Context()))
 		require.NoError(t, w.Close())
 
-		ro, err := db.OpenReadOnly(t.Context(), dbPath)
+		ro, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), dbPath))
 		require.NoError(t, err)
 		require.True(t, ro.NeedsResync(), "fixture must require reprocessing")
 		archiveOnly, err := ro.IsArchiveOnly(t.Context())
@@ -433,7 +435,7 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 		defer cleanup()
 
 		report, err := backend.DailyUsage(t.Context(), query.DailyUsageQuery{
-			Filter: db.UsageFilter{From: "2026-05-01", To: "2026-05-31", Timezone: "UTC"},
+			Filter: usagedb.UsageFilter{From: "2026-05-01", To: "2026-05-31", Timezone: "UTC"},
 		})
 		require.NoError(t, err)
 		assert.Positive(t, report.Totals.TotalCost.Microdollars)

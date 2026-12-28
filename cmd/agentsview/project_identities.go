@@ -9,7 +9,7 @@ import (
 	"go.kenn.io/kit/atomicfile"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/remotesync"
 )
 
@@ -48,8 +48,8 @@ func exportProjectIdentities(cmd *cobra.Command, cfg config.Config, out string) 
 	if !snap.Available {
 		return errors.New("this archive has no project identities to export")
 	}
-	file := db.ProjectIdentityFile{
-		Version:    db.ProjectIdentityFileVersion,
+	file := projectdb.ProjectIdentityFile{
+		Version:    projectdb.ProjectIdentityFileVersion,
 		DatabaseID: snap.DatabaseID,
 		Revision:   snap.Revision,
 		Sessions:   snap.Sessions,
@@ -63,7 +63,7 @@ func exportProjectIdentities(cmd *cobra.Command, cfg config.Config, out string) 
 
 // writeProjectIdentityFile publishes file at path by rename, so a reader
 // never sees a partial export.
-func writeProjectIdentityFile(path string, file db.ProjectIdentityFile) error {
+func writeProjectIdentityFile(path string, file projectdb.ProjectIdentityFile) error {
 	data, err := json.Marshal(file)
 	if err != nil {
 		return fmt.Errorf("encoding identities file: %w", err)

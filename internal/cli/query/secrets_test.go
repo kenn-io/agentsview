@@ -9,10 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -155,8 +157,8 @@ func setupSecretsScanFixture(t *testing.T, seeds ...secretsScanSeed) {
 		})
 	}
 	clitest.SeedSessionArchiveRows(t, dataDir, sessionSeeds...)
-	dbtest.EnsureTestDBAt(t, clitest.SessionsDBPath(dataDir))
-	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
+	coretest.EnsureAt(t, clitest.SessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	require.NoError(t, d.InsertMessages(t.Context(), messages))
 	require.NoError(t, d.Close())
@@ -167,7 +169,7 @@ func TestPrintSecretFindingsHuman(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
 	res := &service.SecretFindingList{
-		Findings: []db.SecretFindingRow{},
+		Findings: []annotationdb.SecretFindingRow{},
 	}
 	require.NoError(t, PrintSecretFindingsHuman(&buf, res))
 	assert.Contains(t, buf.String(), "(no findings)",

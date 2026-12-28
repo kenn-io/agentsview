@@ -17,12 +17,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/server"
@@ -31,7 +33,7 @@ import (
 
 // openTestWriteDB opens a writable DB and acquires the write-owner lock for cfg,
 // cleaning both up at test end.
-func openTestWriteDB(t *testing.T, cfg config.Config) (*db.DB, *runtimestate.WriteOwnerLock) {
+func openTestWriteDB(t *testing.T, cfg config.Config) (*archivedb.DB, *runtimestate.WriteOwnerLock) {
 	t.Helper()
 	database, lock, err := daemonctl.OpenWriteDB(t.Context(), cfg)
 	require.NoError(t, err)
@@ -40,7 +42,7 @@ func openTestWriteDB(t *testing.T, cfg config.Config) (*db.DB, *runtimestate.Wri
 }
 
 // writeOneSession attempts a single write through the DB writer pool.
-func writeOneSession(ctx context.Context, database *db.DB) error {
+func writeOneSession(ctx context.Context, database *archivedb.DB) error {
 	return database.UpsertSession(ctx, db.Session{
 		ID:      "worker-pass-write",
 		Project: "handoff",
@@ -70,7 +72,7 @@ func stubLaunchSyncWorker(
 func stubCloseWriterFailure(t *testing.T) func() {
 	t.Helper()
 	prev := closeWriterForHandoff
-	closeWriterForHandoff = func(d *db.DB) error {
+	closeWriterForHandoff = func(d *archivedb.DB) error {
 		if err := d.CloseWriter(); err != nil {
 			return err
 		}
@@ -141,7 +143,7 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened")
 }
 
-func scopedConversationArchive(t *testing.T) (config.Config, *db.DB, *runtimestate.WriteOwnerLock) {
+func scopedConversationArchive(t *testing.T) (config.Config, *archivedb.DB, *runtimestate.WriteOwnerLock) {
 	t.Helper()
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.DataDir = clitest.DataDir(t)
@@ -191,7 +193,7 @@ func TestConversationExportDuringScopedWorkerHandoff(t *testing.T) {
 				if !tc.pending {
 					return workerResult{Status: "ok", DiscoveryComplete: true}, nil
 				}
-				page, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
+				page, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{TextMode: "visible"})
 				if tc.fail {
 					assert.ErrorIs(t, err, db.ErrWriterClosed)
 					return workerResult{Status: "ok", DiscoveryComplete: true}, nil
@@ -231,7 +233,7 @@ func TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock(t *testing.T) {
 	) (workerResult, error) {
 		// The worker durably deletes the entry, exactly like a tombstoning
 		// audit pass.
-		workerDB, err := db.Open(t.Context(), workerCfg.DBPath)
+		workerDB, err := archivedb.Wrap(db.Open(t.Context(), workerCfg.DBPath))
 		require.NoError(t, err)
 		require.NoError(t, workerDB.ReplaceSkippedFiles(t.Context(), map[string]int64{}))
 		require.NoError(t, workerDB.Close())
@@ -562,7 +564,7 @@ func TestStartupRebuildFailurePassesStartupAndReleasesWriter(t *testing.T) {
 		t.Run(outcome, func(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
 			cfg.Host = "127.0.0.1"
-			seed, err := db.Open(t.Context(), cfg.DBPath)
+			seed, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			dbtest.SeedSessionWithMessages(t, seed, "retained", "project", []db.Message{dbtest.UserMsg("retained", 0, "retained transcript")})
 			require.NoError(t, seed.Close())
@@ -584,7 +586,7 @@ func TestStartupRebuildFailurePassesStartupAndReleasesWriter(t *testing.T) {
 			ready, done := make(chan struct{}), make(chan error, 1)
 			closing, allowClose := make(chan struct{}), make(chan struct{})
 			originalClose := closeWriterForHandoff
-			closeWriterForHandoff = func(database *db.DB) error {
+			closeWriterForHandoff = func(database *archivedb.DB) error {
 				close(closing)
 				<-allowClose
 				return originalClose(database)
@@ -1546,7 +1548,7 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	}))
 	require.NoError(t, seed.Close())
 	clitest.PromoteScopedUpgrade(t, cfg.DBPath)
-	database, lock, err := daemonctl.OpenWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	database, lock, err := daemonctl.OpenWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 		return daemonctl.OpenDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, nil)
 	})
 	require.NoError(t, err)

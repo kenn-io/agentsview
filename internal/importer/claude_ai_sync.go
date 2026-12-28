@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
@@ -49,14 +50,14 @@ func claudeAIAuthRequired(status int, body []byte) bool {
 
 // claudeAICountsMarker refreshes usage-only fingerprints that cached a shorter
 // branch with older counts. Full archives already stored the selected branch.
-func claudeAICountsMarker(store db.Store) string {
+func claudeAICountsMarker(store archivedb.Store) string {
 	if storeArchiveContent(store).UsageOnly() {
 		return "selected-branch-counts\x00"
 	}
 	return ""
 }
 
-func claudeAIFreshness(store db.Store, updatedAt, leaf string, session *db.Session) uint64 {
+func claudeAIFreshness(store archivedb.Store, updatedAt, leaf string, session *db.Session) uint64 {
 	return browserFreshness(claudeAICountsMarker(store)+updatedAt+"\x00"+leaf, session)
 }
 

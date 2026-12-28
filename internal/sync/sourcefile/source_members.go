@@ -11,7 +11,9 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
@@ -489,7 +491,7 @@ func (fp *Processor) claudeSourceMissingSessionOwnershipsForCompleteResult(
 }
 
 func LoadArchiveRebuildIndex(ctx context.Context,
-	archive *db.DB, collisionAgents []string,
+	archive *archivedb.DB, collisionAgents []string,
 ) (*sessionwrite.ArchiveRebuildIndex, error) {
 	ownerships, err := archive.ListStaleForkSessionOwnerships(ctx,
 		string(parser.AgentClaude),
@@ -503,7 +505,7 @@ func LoadArchiveRebuildIndex(ctx context.Context,
 	}
 	index := &sessionwrite.ArchiveRebuildIndex{
 		ByPath:      make(map[string][]db.SessionSourceOwnership),
-		PathRecords: make(map[string][]db.SessionPathRecord),
+		PathRecords: make(map[string][]sourcedb.SessionPathRecord),
 	}
 	for _, record := range records {
 		base := parser.BaseSessionID(record.ID)

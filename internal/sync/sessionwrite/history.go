@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -166,14 +168,14 @@ func (w *Writer) keepCodexCloudUsage(
 	return nil
 }
 
-func (w *Writer) HistoryDB() *db.DB {
-	if archive, ok := w.ArchiveStore.(*db.DB); ok {
+func (w *Writer) HistoryDB() *archivedb.DB {
+	if archive, ok := w.ArchiveStore.(*archivedb.DB); ok {
 		return archive
 	}
 	return w.DB
 }
 
-func (w *Writer) historyStore() db.Store {
+func (w *Writer) historyStore() archivedb.Store {
 	if w.ArchiveStore != nil {
 		return w.ArchiveStore
 	}

@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
@@ -55,13 +56,19 @@ func TestAccountUsagePushKeepsAgentsUnknownModelsAndReportedCosts(t *testing.T) 
 		OutputPerMTok: money.MustParseDollars("100"),
 	}}))
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
-		{Agent: "grok", OccurredAt: "2026-11-05T00:30:00Z", InputTokens: 12 * billingScale,
-			OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, DedupKey: "xai:item-a"},
-		{Agent: "grok-bot", OccurredAt: "2026-11-04T13:00:00Z", InputTokens: 11 * billingScale,
+		{
+			Agent: "grok", OccurredAt: "2026-11-05T00:30:00Z", InputTokens: 12 * billingScale,
+			OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, DedupKey: "xai:item-a",
+		},
+		{
+			Agent: "grok-bot", OccurredAt: "2026-11-04T13:00:00Z", InputTokens: 11 * billingScale,
 			OutputTokens: 5 * billingScale, CacheWriteTokens: 32 * billingScale, CacheReadTokens: 64 * billingScale,
-			Charged: money.Money{Microdollars: 17}, DedupKey: "xai:item-b"},
-		{OccurredAt: "2026-11-04T13:00:00Z", Model: "grok-test",
-			InputTokens: 9 * billingScale, OutputTokens: 3 * billingScale, DedupKey: "cursor:item-c"},
+			Charged: money.Money{Microdollars: 17}, DedupKey: "xai:item-b",
+		},
+		{
+			OccurredAt: "2026-11-04T13:00:00Z", Model: "grok-test",
+			InputTokens: 9 * billingScale, OutputTokens: 3 * billingScale, DedupKey: "cursor:item-c",
+		},
 	}))
 	dsn, database := chtest.FreshDatabase(t)
 	target := Target{URL: dsn, Database: database}
@@ -84,19 +91,19 @@ func TestAccountUsagePushKeepsAgentsUnknownModelsAndReportedCosts(t *testing.T) 
 
 	for _, tc := range []struct {
 		name                       string
-		filter                     db.UsageFilter
+		filter                     usagedb.UsageFilter
 		input, output, write, read int
 		cost                       int64
 		models                     []string
 	}{
-		{"grok", db.UsageFilter{Agent: "grok"}, 12, 7, 0, 128, 0, []string{"<unknown>"}},
-		{"grok bot", db.UsageFilter{Agent: "grok-bot"}, 11, 5, 32, 64, 17, []string{"<unknown>"}},
-		{"cursor default", db.UsageFilter{Agent: "cursor"}, 9, 3, 0, 0, 0, []string{"grok-test"}},
-		{"agents", db.UsageFilter{Agent: "grok, grok-bot"}, 23, 12, 32, 192, 17, []string{"<unknown>"}},
-		{"exclude agent", db.UsageFilter{ExcludeAgent: "grok-bot"}, 21, 10, 0, 128, 0, []string{"<unknown>", "grok-test"}},
-		{"unknown model", db.UsageFilter{Model: "<unknown>"}, 23, 12, 32, 192, 17, []string{"<unknown>"}},
-		{"exclude unknown model", db.UsageFilter{ExcludeModel: "<unknown>"}, 9, 3, 0, 0, 0, []string{"grok-test"}},
-		{"all", db.UsageFilter{}, 32, 15, 32, 192, 17, []string{"<unknown>", "grok-test"}},
+		{"grok", usagedb.UsageFilter{Agent: "grok"}, 12, 7, 0, 128, 0, []string{"<unknown>"}},
+		{"grok bot", usagedb.UsageFilter{Agent: "grok-bot"}, 11, 5, 32, 64, 17, []string{"<unknown>"}},
+		{"cursor default", usagedb.UsageFilter{Agent: "cursor"}, 9, 3, 0, 0, 0, []string{"grok-test"}},
+		{"agents", usagedb.UsageFilter{Agent: "grok, grok-bot"}, 23, 12, 32, 192, 17, []string{"<unknown>"}},
+		{"exclude agent", usagedb.UsageFilter{ExcludeAgent: "grok-bot"}, 21, 10, 0, 128, 0, []string{"<unknown>", "grok-test"}},
+		{"unknown model", usagedb.UsageFilter{Model: "<unknown>"}, 23, 12, 32, 192, 17, []string{"<unknown>"}},
+		{"exclude unknown model", usagedb.UsageFilter{ExcludeModel: "<unknown>"}, 9, 3, 0, 0, 0, []string{"grok-test"}},
+		{"all", usagedb.UsageFilter{}, 32, 15, 32, 192, 17, []string{"<unknown>", "grok-test"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := tc.filter
@@ -146,7 +153,7 @@ func TestAccountUsageDuplicateCursorRowsCountOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 3, chtest.Count(t, store.conn, "cursor_usage_events", "dedup_key = 'cursor:dup'"))
 
-	got, err := store.GetDailyUsage(t.Context(), db.UsageFilter{
+	got, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-11-04", To: "2026-11-04", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -215,7 +222,7 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 			store, err := NewStore(ctx, target)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			filter := db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"}
+			filter := usagedb.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"}
 			want, err := rebuilt.GetDailyUsage(ctx, filter)
 			require.NoError(t, err)
 			got, err := store.GetDailyUsage(ctx, filter)
@@ -255,7 +262,7 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	store, err := NewStore(t.Context(), target)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
+	result, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 30, result.Totals.InputTokens)
 	var count uint64

@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+
 	"github.com/cenkalti/backoff/v7"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
@@ -31,7 +34,7 @@ func ArchiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, err
 		}
 		return db.ArchiveOnlyAt(ctx, cfg.DBPath)
 	}
-	pending, err := db.CompactRecoveryPending(cfg.DBPath)
+	pending, err := rebuilddb.CompactRecoveryPending(cfg.DBPath)
 	if err != nil {
 		return false, err
 	}
@@ -41,7 +44,7 @@ func ArchiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, err
 			return false, err
 		}
 		defer lock.Close()
-		if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+		if err := rebuilddb.RecoverCompactManifest(cfg.DBPath); err != nil {
 			return false, err
 		}
 		return db.ArchiveOnlyAt(ctx, cfg.DBPath)
@@ -95,11 +98,11 @@ func AcquireVectorsWriteLockWithRetry(
 	return nil, false, nil
 }
 
-func OpenDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
+func OpenDB(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 	return OpenDBWithProgress(ctx, cfg, nil)
 }
 
-func OpenDBWithProgress(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*db.DB, error) {
+func OpenDBWithProgress(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*archivedb.DB, error) {
 	return OpenDBWithOpener(ctx, cfg, db.OpenWithProgress, progress)
 }
 
@@ -107,13 +110,13 @@ func OpenDBWithOpener(
 	ctx context.Context, cfg config.Config,
 	open func(context.Context, string, config.ArchiveContent, db.OpenProgressFunc, ...db.OpenOption) (*db.DB, error),
 	progress db.OpenProgressFunc, opts ...db.OpenOption,
-) (*db.DB, error) {
+) (*archivedb.DB, error) {
 	if err := clearUsageOnlyVectors(ctx, cfg); err != nil {
 		return nil, err
 	}
 	cli.ApplyClassifierConfig(cfg)
 	options := append(localArchiveOpenOptions(cfg), opts...)
-	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, options...)
+	database, err := archivedb.Wrap(open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, options...))
 	if err != nil {
 		return nil, err
 	}
@@ -158,15 +161,15 @@ func AdoptLocalInstallation(cfg config.Config) func(context.Context, *db.DB) err
 	}
 }
 
-func OpenReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
+func OpenReadOnlyDB(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, false)
 }
 
-func OpenReadOnlyDBAllowScoped(ctx context.Context, cfg config.Config) (*db.DB, error) {
+func OpenReadOnlyDBAllowScoped(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, true)
 }
 
-func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, allowScoped bool) (*db.DB, error) {
+func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, allowScoped bool) (*archivedb.DB, error) {
 	cli.ApplyClassifierConfig(cfg)
 	hosted := cfg.HostedRawMode()
 	if hosted {
@@ -174,9 +177,9 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 			return nil, err
 		}
 	}
-	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	database, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 	if hosted && errors.Is(err, os.ErrNotExist) {
-		database, err = db.OpenEmptyReadOnly(ctx)
+		database, err = archivedb.Wrap(db.OpenEmptyReadOnly(ctx))
 	}
 	if err != nil {
 		if db.IsSchemaUpgradeRequired(err) {
@@ -263,7 +266,7 @@ func StaleClientUpgradeHint() string {
 func OpenWriteDB(
 	ctx context.Context,
 	cfg config.Config,
-) (*db.DB, *runtimestate.WriteOwnerLock, error) {
+) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
 	return OpenWriteDBWith(ctx, cfg, OpenDB)
 }
 
@@ -272,8 +275,8 @@ func OpenWriteDB(
 // startup can require an ownership choice.
 func OpenWriteDBWith(
 	ctx context.Context, cfg config.Config,
-	openArchive func(context.Context, config.Config) (*db.DB, error),
-) (*db.DB, *runtimestate.WriteOwnerLock, error) {
+	openArchive func(context.Context, config.Config) (*archivedb.DB, error),
+) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
 	}
@@ -288,7 +291,7 @@ func OpenWriteDBWith(
 	// Only the canonical archive under the write lock runs this: derived
 	// databases (resync temps, isolated imports) must not interpret the
 	// archive's recovery manifest.
-	if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+	if err := rebuilddb.RecoverCompactManifest(cfg.DBPath); err != nil {
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf(
 			"recovering interrupted archive compaction: %w", err,
@@ -379,11 +382,11 @@ func RejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 	)
 }
 
-func CloseWriteDB(database *db.DB, lock *runtimestate.WriteOwnerLock) {
+func CloseWriteDB(database *archivedb.DB, lock *runtimestate.WriteOwnerLock) {
 	_ = closeWriteDBResult(database, lock)
 }
 
-func closeWriteDBResult(database *db.DB, lock *runtimestate.WriteOwnerLock) bool {
+func closeWriteDBResult(database *archivedb.DB, lock *runtimestate.WriteOwnerLock) bool {
 	if database != nil {
 		if err := database.Close(); err != nil {
 			// A failed close means a connection may still hold the SQLite
@@ -407,7 +410,7 @@ func closeWriteDBResult(database *db.DB, lock *runtimestate.WriteOwnerLock) bool
 func MustOpenWriteDB(
 	ctx context.Context,
 	cfg config.Config,
-) (*db.DB, *runtimestate.WriteOwnerLock) {
+) (*archivedb.DB, *runtimestate.WriteOwnerLock) {
 	database, lock, err := OpenWriteDB(ctx, cfg)
 	if err != nil {
 		cli.Fatal("opening writable database: %v", err)
@@ -454,7 +457,7 @@ func runningAsSyncWorker() bool {
 // session that started it, as a launcher-supplied parent. A run whose parent
 // the user edited with `agentsview session parent` is left alone. active, when set, skips ticks while local collection is
 // paused for idleness.
-func T3DelegationsJob(path, dataDir string, database *db.DB, emitter sync.Emitter, idle *server.IdleTracker, active func() bool) poller.Job {
+func T3DelegationsJob(path, dataDir string, database *archivedb.DB, emitter sync.Emitter, idle *server.IdleTracker, active func() bool) poller.Job {
 	return poller.Job{Name: "t3-delegated-runs", Interval: time.Minute, RunAtStart: true, Run: func(ctx context.Context) error {
 		if path == "" || (active != nil && !active()) {
 			return nil
@@ -472,7 +475,7 @@ func T3DelegationsJob(path, dataDir string, database *db.DB, emitter sync.Emitte
 	}}
 }
 
-func ApplyCustomPricing(database *db.DB, cfg config.Config) {
+func ApplyCustomPricing(database *archivedb.DB, cfg config.Config) {
 	if len(cfg.CustomModelPricing) == 0 {
 		return
 	}
@@ -480,7 +483,7 @@ func ApplyCustomPricing(database *db.DB, cfg config.Config) {
 }
 
 func ApplyEmptyCatalogPricing(
-	database *db.DB, custom map[string]config.CustomModelRate,
+	database *archivedb.DB, custom map[string]config.CustomModelRate,
 ) {
 	database.SetEmptyCatalogPricing(FallbackPricingRates(custom))
 }

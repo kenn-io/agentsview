@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -96,7 +97,7 @@ func createCursorIDEStateDB(
 
 func newCursorIDESyncEngine(
 	t *testing.T, root string,
-) (*sync.Engine, *db.DB) {
+) (*sync.Engine, *archivedb.DB) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -1116,7 +1117,7 @@ func execCursorIDEStateDB(t *testing.T, dbPath, query string, args ...any) {
 	require.NoError(t, err)
 }
 
-func cursorIDESessionForTest(t *testing.T, database *db.DB, id string) *db.Session {
+func cursorIDESessionForTest(t *testing.T, database *archivedb.DB, id string) *db.Session {
 	t.Helper()
 	sess, err := database.GetSessionFull(t.Context(), "cursor-ide:"+id)
 	require.NoError(t, err)

@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"go.kenn.io/agentsview/internal/dbtest"
 
 	"github.com/stretchr/testify/assert"
@@ -140,9 +143,9 @@ func WriteCodexUsagePageAs(t *testing.T, root string, page int, crossDay, previo
 		))
 }
 
-func DailyOutputTokens(t *testing.T, database *db.DB) (map[string]int, int) {
+func DailyOutputTokens(t *testing.T, database *archivedb.DB) (map[string]int, int) {
 	t.Helper()
-	usage, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	usage, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-09-24", To: "2026-09-28", Timezone: "Asia/Shanghai",
 	})
 	require.NoError(t, err)
@@ -295,7 +298,7 @@ func AssertCodexStagedParity(t *testing.T, uuid, content string) {
 	// Database projections.
 	dbLegacy := dbtest.OpenTestDB(t)
 	dbStaged := dbtest.OpenTestDB(t)
-	writeSessionRow := func(database *db.DB, sess *parser.ParsedSession) db.Session {
+	writeSessionRow := func(database *archivedb.DB, sess *parser.ParsedSession) db.Session {
 		var started *string
 		if !sess.StartedAt.IsZero() {
 			s := sess.StartedAt.Format(time.RFC3339Nano)

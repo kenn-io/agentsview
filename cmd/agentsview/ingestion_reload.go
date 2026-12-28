@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
@@ -48,7 +48,7 @@ var errIngestionStopped = errors.New("daemon ingestion is shutting down")
 type daemonIngestion struct {
 	ctx         context.Context
 	engine      *agentsync.Engine
-	database    *db.DB
+	database    *archivedb.DB
 	idleTracker *server.IdleTracker
 	// load rebuilds the configuration the same way daemon startup and the
 	// sync workers do: defaults, config file, environment, then serve flags.
@@ -133,7 +133,7 @@ func newDaemonIngestion(
 	ctx context.Context,
 	cfg config.Config,
 	engine *agentsync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	idleTracker *server.IdleTracker,
 	load func() (config.Config, error),
 ) *daemonIngestion {
@@ -150,7 +150,7 @@ func newDaemonIngestionDeferred(
 	ctx context.Context,
 	cfg config.Config,
 	engine *agentsync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	idleTracker *server.IdleTracker,
 	load func() (config.Config, error),
 ) *daemonIngestion {

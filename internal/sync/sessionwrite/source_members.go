@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -27,7 +29,7 @@ type ArchiveRebuildIndex struct {
 	// PathRecords holds the archive's session path records for the agents
 	// sourceCollisionID covers, keyed by base id, so a rebuild sees the same
 	// ownership an ordinary sync reads from the live archive.
-	PathRecords map[string][]db.SessionPathRecord
+	PathRecords map[string][]sourcedb.SessionPathRecord
 }
 
 // MissingMembers returns the snapshotted stale forks under paths that a

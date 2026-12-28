@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	sessionsync "go.kenn.io/agentsview/internal/sync"
@@ -31,7 +31,7 @@ func writeGeminiSession(t *testing.T, root, id string) {
 }
 
 func requireSessionState(
-	t *testing.T, database *db.DB, id string, wantLive bool,
+	t *testing.T, database *archivedb.DB, id string, wantLive bool,
 ) {
 	t.Helper()
 	stored, err := database.GetSessionFull(t.Context(), id)

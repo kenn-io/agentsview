@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/exportdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -39,7 +40,7 @@ func TestLocalRepositoryUsageStaysTogether(t *testing.T) {
 	writer := newTestWriter(t, database, &Writer{Machine: "local"})
 	require.Zero(t, writer.WriteBatchWithOutcome([]PendingWrite{pw}, ModeDefault, true).FailedSessions)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	day, err := database.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
 	require.NoError(t, err)
 	hour := day.Hours[12]
 	require.Len(t, hour.Usage.ByProject, 1, "%+v", hour.Usage.ByProject)

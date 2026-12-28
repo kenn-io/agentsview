@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
@@ -193,7 +194,7 @@ func (r *Result) ReleaseStaged() {
 // SavedHistory returns the stored row for id only when it holds messages or
 // usage events. Placeholder rows, such as a Recall import or a session header
 // written before its content, have nothing for a fallback parse to overwrite.
-func SavedHistory(ctx context.Context, store db.Store, id string) (*db.Session, error) {
+func SavedHistory(ctx context.Context, store archivedb.Store, id string) (*db.Session, error) {
 	stored, err := store.GetSessionFull(ctx, id)
 	if err != nil || stored == nil {
 		return nil, err

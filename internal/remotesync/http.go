@@ -13,7 +13,7 @@ import (
 
 	"go.kenn.io/kit/spill"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
@@ -34,7 +34,7 @@ type RemoteSync struct {
 	Full                    bool
 	FullReason              FullImportReason
 	DataDir                 string
-	DB                      *db.DB
+	DB                      *archivedb.DB
 	BlockedResultCategories []string
 	Progress                syncpkg.ProgressFunc
 	Lifecycle               *RemoteSyncLifecycle

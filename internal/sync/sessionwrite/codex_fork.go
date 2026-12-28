@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -29,7 +30,7 @@ type preparedSessionWrite struct {
 
 const CodexForkUnresolvedWarning = "Fork parent unavailable. Messages remain visible; unverified history may include parent replay, and its token usage is withheld until reconciliation."
 
-func (w *Writer) codexForkHistoryLoader(reader *db.DB, load func(context.Context, string) ([]db.Message, error)) func(context.Context, string) ([]db.Message, error) {
+func (w *Writer) codexForkHistoryLoader(reader *archivedb.DB, load func(context.Context, string) ([]db.Message, error)) func(context.Context, string) ([]db.Message, error) {
 	return func(ctx context.Context, id string) ([]db.Message, error) {
 		messages, err := load(ctx, id)
 		if err == nil {

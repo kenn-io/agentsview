@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
@@ -264,7 +265,7 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	require.NoError(t, os.MkdirAll(dataDir, 0o755))
 	dbPath := filepath.Join(dataDir, "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	clitest.MarkArchiveStale(t, dbPath)
@@ -396,7 +397,7 @@ func TestServeRestartHandoffAppliesImagePolicy(t *testing.T) {
 			body, err := json.Marshal(map[string]string{"path": path})
 			require.NoError(t, err)
 			restartTestSend(t, http.MethodPost, base+"/api/v1/sessions/sync", string(body), "", http.StatusOK)
-			database, err := db.OpenReadOnly(t.Context(), filepath.Join(dataDir, "sessions.db"))
+			database, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), filepath.Join(dataDir, "sessions.db")))
 			require.NoError(t, err)
 			defer func() { _ = database.Close() }()
 			page, err := database.ListSessions(t.Context(), db.SessionFilter{})

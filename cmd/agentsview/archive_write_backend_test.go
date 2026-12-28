@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
@@ -151,7 +152,7 @@ type connectedPGReplica struct {
 }
 
 func (r connectedPGReplica) NewPusher(
-	context.Context, storage.ReplicaTarget, *db.DB, storage.PusherOptions,
+	context.Context, storage.ReplicaTarget, *archivedb.DB, storage.PusherOptions,
 ) (storage.Pusher, error) {
 	return pushFuncTarget(r.onPush), nil
 }
@@ -171,7 +172,7 @@ func (pushFuncTarget) Close() error { return nil }
 
 func TestLocalPGPushEnsuresPricingBeforeCopy(t *testing.T) {
 	backend := testLocalArchiveWriteBackend(t)
-	backend.ensurePricing = func(_ context.Context, database *db.DB) error {
+	backend.ensurePricing = func(_ context.Context, database *archivedb.DB) error {
 		require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
 			ModelPattern:  "new-model",
 			InputPerMTok:  money.MustParseDollars("2"),
@@ -235,7 +236,7 @@ func TestLocalReplicaPushUnreachableTargetStopsBeforeLocalSync(t *testing.T) {
 				coordinateLocalSyncRunner = func(
 					context.Context,
 					config.Config,
-					*db.DB,
+					*archivedb.DB,
 					bool,
 					syncpkg.ProgressFunc,
 					bool,
@@ -248,7 +249,7 @@ func TestLocalReplicaPushUnreachableTargetStopsBeforeLocalSync(t *testing.T) {
 				t.Cleanup(func() { coordinateLocalSyncRunner = original })
 
 				pricingCalls := 0
-				backend.ensurePricing = func(context.Context, *db.DB) error {
+				backend.ensurePricing = func(context.Context, *archivedb.DB) error {
 					pricingCalls++
 					return nil
 				}
@@ -278,7 +279,7 @@ func TestLocalPGWatchPusherUsesBackendPricingEnsure(t *testing.T) {
 	t.Parallel()
 	backend := testLocalArchiveWriteBackend(t)
 	ensureCalls := 0
-	backend.ensurePricing = func(_ context.Context, database *db.DB) error {
+	backend.ensurePricing = func(_ context.Context, database *archivedb.DB) error {
 		require.Same(t, backend.database, database)
 		ensureCalls++
 		return nil
@@ -302,7 +303,7 @@ func TestLocalArchiveWriteBackendPGPushRejectsDeferredProcessing(t *testing.T) {
 	coordinateLocalSyncRunner = func(
 		context.Context,
 		config.Config,
-		*db.DB,
+		*archivedb.DB,
 		bool,
 		syncpkg.ProgressFunc,
 		bool,
@@ -336,7 +337,7 @@ func TestLocalArchiveWriteBackendPGPushRejectsDeferredRebuildWithOfflineAttachme
 	coordinateLocalSyncRunner = func(
 		context.Context,
 		config.Config,
-		*db.DB,
+		*archivedb.DB,
 		bool,
 		syncpkg.ProgressFunc,
 		bool,
@@ -461,7 +462,7 @@ type pushWatchOwnerCase struct {
 	// runFull runs the watch with --full. Set for local owners only.
 	runFull func(context.Context, *archivePushWatchHooks) error
 	// database is the archive a local owner writes. Set for local owners only.
-	database *db.DB
+	database *archivedb.DB
 }
 
 func pushWatchOwnerCases(t *testing.T) []pushWatchOwnerCase {

@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 )
 
 func AcquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func(), error) {
@@ -39,7 +40,7 @@ func AcquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func()
 // If database.Close fails, both locks and the runtime record remain held until
 // process exit while the surviving SQLite connection stays open.
 func FinishServeWriteOwnership(
-	database *db.DB,
+	database *archivedb.DB,
 	writeLock *runtimestate.WriteOwnerLock,
 	runtimeRecordDataDir string,
 	releaseOwnerLock func(),

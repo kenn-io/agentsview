@@ -13,6 +13,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -91,7 +92,7 @@ func writeAutomatedPrefixesConfig(t *testing.T, dir string, prefixes []string) {
 // backfill so a classifier hash gets stored, then closes.
 func seedClassifierHash(t *testing.T, cfg config.Config) {
 	t.Helper()
-	d, err := db.Open(t.Context(), cfg.DBPath)
+	d, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err, "open db")
 	require.NoError(t, d.Close(), "close db")
 }

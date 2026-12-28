@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 )
 
 // ReadSyncState decodes the JSON record that the archive keeps under key. It
 // reports false when there is none.
-func ReadSyncState[Record any](t *testing.T, archive *db.DB, key string) (Record, bool) {
+func ReadSyncState[Record any](t *testing.T, archive *archivedb.DB, key string) (Record, bool) {
 	t.Helper()
 	raw, err := archive.GetSyncState(t.Context(), key)
 	require.NoError(t, err)
@@ -23,7 +23,7 @@ func ReadSyncState[Record any](t *testing.T, archive *db.DB, key string) (Record
 }
 
 // WriteSyncState stores record as JSON under key.
-func WriteSyncState(t *testing.T, archive *db.DB, key string, record any) {
+func WriteSyncState(t *testing.T, archive *archivedb.DB, key string, record any) {
 	t.Helper()
 	raw, err := json.Marshal(record)
 	require.NoError(t, err)

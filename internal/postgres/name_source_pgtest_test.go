@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -28,7 +30,7 @@ func TestPushSessionNameRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
 
-	localDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	localDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err, "db.Open")
 	defer localDB.Close()
 
@@ -85,7 +87,7 @@ func TestPushSessionNameRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err, "GetSidebarSessionIndex")
 
-	var found *db.SidebarSessionIndexRow
+	var found *listingdb.SidebarSessionIndexRow
 	for i := range index.Sessions {
 		if index.Sessions[i].ID == sess.ID {
 			found = &index.Sessions[i]

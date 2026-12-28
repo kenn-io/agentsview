@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -884,7 +886,7 @@ func TestOpenCodePersistedVerificationAdmission(t *testing.T) {
 			e.Writer.PathRewriter = func(s string) string { return s }
 		}},
 		{name: "read only", setup: func(e *Processor, _ *parser.SQLiteContainerState) {
-			reader, err := db.OpenReadOnly(t.Context(), archive.Path())
+			reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), archive.Path()))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 			e.Writer.DB = reader

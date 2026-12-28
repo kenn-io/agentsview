@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 const sessionUsageTotalColumns = db.SessionUsageTotalColumns
@@ -84,7 +85,7 @@ func (s *Store) GetSessionUsageTotal(
 	if !rows.Next() {
 		return nil, rows.Err()
 	}
-	t, err := db.ScanSessionUsageTotal(rows.Scan)
+	t, err := usagedb.ScanSessionUsageTotal(rows.Scan)
 	if err != nil {
 		return nil, fmt.Errorf("scanning pg session total for %s: %w", sessionID, err)
 	}

@@ -8,12 +8,14 @@ import (
 	"slices"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/ingest"
 )
 
-func (e *Engine) frictionOptionsForDB(store *db.DB) ingest.FrictionOptions {
+func (e *Engine) frictionOptionsForDB(store *archivedb.DB) ingest.FrictionOptions {
 	return ingest.FrictionOptions{
 		RedactedToolRenderings: store.ArchiveContent() == config.ArchiveContentTranscripts,
 		Review:                 e.frictionReviewHook,
@@ -23,7 +25,7 @@ func (e *Engine) frictionOptionsForDB(store *db.DB) ingest.FrictionOptions {
 // recomputeFrictionFromDatabase publishes a finding snapshot only when the
 // transcript and hierarchy still match the inputs it was computed from.
 func (e *Engine) recomputeFrictionFromDatabase(
-	ctx context.Context, store *db.DB, sessionID string,
+	ctx context.Context, store *archivedb.DB, sessionID string,
 ) (bool, error) {
 	sess, err := store.GetSessionFull(ctx, sessionID)
 	if err != nil {
@@ -39,7 +41,7 @@ func (e *Engine) recomputeFrictionFromDatabase(
 		if err != nil {
 			return false, fmt.Errorf("loading messages %s: %w", sessionID, err)
 		}
-		fu = db.SkippedFriction()
+		fu = frictiondb.SkippedFriction()
 		if withinBudget {
 			projectedSession, msgs := store.ProjectSessionForStorage(*sess, msgs)
 			fu, err = ingest.ComputeSessionFriction(
@@ -49,7 +51,7 @@ func (e *Engine) recomputeFrictionFromDatabase(
 			if err != nil {
 				// Detectors are deterministic, so a retry would fail the same way.
 				log.Printf("friction: skipping %s: %v", sessionID, err)
-				fu = db.SkippedFriction()
+				fu = frictiondb.SkippedFriction()
 			}
 		}
 	}

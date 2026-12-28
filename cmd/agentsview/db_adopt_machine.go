@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
@@ -52,13 +53,13 @@ func newDBAdoptMachineCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+			database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 				cli.ApplyClassifierConfig(cfg)
-				return db.OpenWithProgress(ctx, cfg.DBPath, cfg.ArchiveContent, nil,
+				return archivedb.Wrap(db.OpenWithProgress(ctx, cfg.DBPath, cfg.ArchiveContent, nil,
 					db.WithConfiguredWorktreeMappings(cfg.WorktreeMappings),
 					db.WithArchiveOwnership(func(ctx context.Context, database *db.DB) error {
 						return database.AdoptMachineIdentity(ctx, cfg.InstallationID, machines)
-					}))
+					})))
 			})
 			if err != nil {
 				return err

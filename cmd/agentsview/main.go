@@ -21,6 +21,7 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/gofrs/flock"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
@@ -35,6 +36,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -290,7 +292,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	startupProgress.SetPhase("opening database")
 	databaseProgress := syncutil.NewResyncProgressPrinter(os.Stdout, time.Now)
-	database, writeLock, err := daemonctl.OpenServeDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	database, writeLock, err := daemonctl.OpenServeDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 		return daemonctl.OpenDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, func(p db.OpenProgress) {
 			if p.ResyncRequired {
 				fmt.Println(p.Detail)
@@ -1496,7 +1498,7 @@ func pollingObligationKey(reason, path string) string {
 	return reason + ":" + path
 }
 
-// syncObligationToPoller converts a sync.PollingObligation to the local
+// syncObligationToPoller converts a filewatch.PollingObligation to the local
 // pollingObligation type used by the coordinator.
 func syncObligationToPoller(o filewatch.PollingObligation) pollingObligation {
 	scopes := make([]pollingScope, 0, len(o.Scopes))
@@ -1541,7 +1543,7 @@ func pathWithinRoot(path, root string) bool {
 // reported failure is surfaced without re-running.
 func newForegroundSyncRunner(
 	daemonCtx context.Context,
-	cfg config.Config, engine *sync.Engine, database *db.DB, lock *runtimestate.WriteOwnerLock,
+	cfg config.Config, engine *sync.Engine, database *archivedb.DB, lock *runtimestate.WriteOwnerLock,
 ) server.LocalSyncRunner {
 	return func(
 		ctx context.Context, progress func(sync.Progress),
@@ -1581,7 +1583,7 @@ func newForegroundSyncRunner(
 // reported failure is surfaced without re-running.
 func newForegroundResyncRunner(
 	daemonCtx context.Context,
-	cfg config.Config, engine *sync.Engine, database *db.DB,
+	cfg config.Config, engine *sync.Engine, database *archivedb.DB,
 ) server.LocalResyncRunner {
 	return func(
 		ctx context.Context, progress func(sync.Progress),
@@ -1631,11 +1633,11 @@ func newForegroundResyncRunner(
 // newForegroundCompactRunner keeps archive compaction behind the same
 // non-blocking maintenance barrier as user-triggered sync and resync.
 func newForegroundCompactRunner(
-	engine *sync.Engine, database *db.DB,
+	engine *sync.Engine, database *archivedb.DB,
 ) server.LocalCompactRunner {
 	return func(
-		ctx context.Context, options db.CompactOptions,
-	) (db.CompactResult, error) {
+		ctx context.Context, options rebuilddb.CompactOptions,
+	) (rebuilddb.CompactResult, error) {
 		options.RunExclusive = engine.TryRunExclusive
 		return database.Compact(ctx, options)
 	}
@@ -1676,7 +1678,7 @@ func runWorkerResyncBuild(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	progress func(sync.Progress),
 	full bool,
 	startupReady chan struct{},
@@ -3022,7 +3024,7 @@ func startPeriodicSync(
 	cfg config.Config,
 	ingestion *daemonIngestion,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *runtimestate.WriteOwnerLock,
 	idleTracker *server.IdleTracker,
 	validRemotes bool,
@@ -3077,7 +3079,7 @@ func startArchiveAudit(
 	ctx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *runtimestate.WriteOwnerLock,
 	idleTracker *server.IdleTracker,
 	emitter sync.Emitter,
@@ -3213,7 +3215,7 @@ func runArchiveAudit(
 	ctx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *runtimestate.WriteOwnerLock,
 	emitter sync.Emitter,
 	startupReady chan struct{},
@@ -3391,7 +3393,7 @@ func runScheduledSyncPass(
 func startRemoteHostSync(
 	ctx context.Context,
 	cfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *sync.Engine,
 	rh config.RemoteHost,
 	emitter sync.Emitter,
@@ -3402,7 +3404,7 @@ func startRemoteHostSync(
 		func(
 			ctx context.Context,
 			cfg config.Config,
-			database *db.DB,
+			database *archivedb.DB,
 			rh config.RemoteHost,
 			full bool,
 		) (remotesync.SyncStats, error) {
@@ -3421,7 +3423,7 @@ type remoteSyncExclusiveRunner interface {
 type remoteSyncRunner func(
 	context.Context,
 	config.Config,
-	*db.DB,
+	*archivedb.DB,
 	config.RemoteHost,
 	bool,
 ) (remotesync.SyncStats, error)
@@ -3435,7 +3437,7 @@ const scheduledRemoteSyncTimeout = time.Hour
 func remoteHostSyncFunc(
 	ctx context.Context,
 	cfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	runner remoteSyncExclusiveRunner,
 	rh config.RemoteHost,
 	runRemote remoteSyncRunner,
@@ -3498,7 +3500,7 @@ func runRemoteHostSyncLoop(
 }
 
 func recomputePendingSessions(
-	ctx context.Context, engine *sync.Engine, database *db.DB,
+	ctx context.Context, engine *sync.Engine, database *archivedb.DB,
 ) {
 	cutoff := time.Now().Add(-signals.RecencyWindow).
 		UTC().Format(time.RFC3339)

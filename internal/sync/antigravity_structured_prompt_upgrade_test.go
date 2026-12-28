@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -43,7 +44,7 @@ func TestAntigravityStructuredPromptUpgradeReparsesUnchangedSource(t *testing.T)
 			require.NoError(t, conn.Close())
 			sessionID := string(agent) + ":" + id
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local"}
 			engine := sync.NewEngine(t.Context(), database, config)
@@ -62,7 +63,7 @@ func TestAntigravityStructuredPromptUpgradeReparsesUnchangedSource(t *testing.T)
 			require.NoError(t, err)
 			require.NoError(t, archive.Close())
 
-			reopened, err := db.OpenIsolated(t.Context(), archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 			upgraded := sync.NewEngine(t.Context(), reopened, config)

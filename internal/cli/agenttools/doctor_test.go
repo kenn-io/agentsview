@@ -13,6 +13,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -76,7 +77,7 @@ func TestDoctorSyncShowsStartupErrorsAndPhaseTotals(t *testing.T) {
 func TestDoctorSyncCurrentDatabaseReportsNormalStartupSync(t *testing.T) {
 	dataDir := clitest.DataDir(t)
 
-	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err, "open db")
 	require.NoError(t, database.Close(), "close db")
 
@@ -103,7 +104,7 @@ func TestDoctorSyncStaleDatabaseReportsLikelyAbortedResync(t *testing.T) {
 	dataDir := clitest.DataDir(t)
 	dbPath := filepath.Join(dataDir, "sessions.db")
 
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err, "open db")
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID:           "stale-session",
@@ -151,7 +152,7 @@ func TestDoctorSyncReportsSessionsMissingSecretScan(t *testing.T) {
 	dataDir := clitest.DataDir(t)
 	dbPath := filepath.Join(dataDir, "sessions.db")
 
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err, "open db")
 	for _, id := range []string{"suspect", "scanned"} {
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -188,7 +189,7 @@ func TestDoctorSyncReportsSessionsMissingSecretScan(t *testing.T) {
 func TestDoctorSyncSilentWithoutMissingSecretScans(t *testing.T) {
 	dataDir := clitest.DataDir(t)
 
-	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err, "open db")
 	require.NoError(t, database.Close(), "close db")
 
@@ -203,7 +204,7 @@ func TestDoctorSyncNewerDatabaseReportsRefusedStartup(t *testing.T) {
 	dataDir := clitest.DataDir(t)
 	dbPath := filepath.Join(dataDir, "sessions.db")
 
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err, "open db")
 	require.NoError(t, database.Close(), "close db")
 
@@ -403,7 +404,7 @@ func TestDoctorSyncReportStatErrorDoesNotRenderAsMissingDatabase(t *testing.T) {
 
 func TestDoctorSyncArchiveOnlyReportsDecodedVersion(t *testing.T) {
 	dataDir := clitest.DataDir(t)
-	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())

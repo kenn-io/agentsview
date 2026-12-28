@@ -6,6 +6,8 @@ import (
 	gosync "sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -27,7 +29,7 @@ type SourceIdentityFile struct {
 	ModTime   time.Time
 	Digest    [sha256.Size]byte
 	ByID      map[string]db.RemoteOriginSessionIdentity
-	AppliedTo *db.DB
+	AppliedTo *archivedb.DB
 }
 
 func (c *sourceIdentityCache) Get(path string) *SourceIdentityFile {

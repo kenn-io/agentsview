@@ -9,6 +9,7 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
@@ -31,16 +32,16 @@ func newDBRepairProjectsCommand() *cobra.Command {
 			}
 			var report db.RepositoryProjectRepair
 			if apply {
-				database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+				database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 					cli.ApplyClassifierConfig(cfg)
-					return db.OpenForRepositoryProjectRepair(ctx, cfg.DBPath, cfg.ArchiveContent,
-						repairOpenOptions(cfg)...)
+					return archivedb.Wrap(db.OpenForRepositoryProjectRepair(ctx, cfg.DBPath, cfg.ArchiveContent,
+						repairOpenOptions(cfg)...))
 				})
 				if err != nil {
 					return err
 				}
 				defer daemonctl.CloseWriteDB(database, lock)
-				if err := requireBoundWorktreeMappings(cfg, database); err != nil {
+				if err := requireBoundWorktreeMappings(cfg, database.DB); err != nil {
 					return err
 				}
 				report, err = database.RepairRepositoryProjects(cmd.Context(), project)
@@ -53,10 +54,10 @@ func newDBRepairProjectsCommand() *cobra.Command {
 					return err
 				}
 				defer database.Close()
-				if err := requireArchiveOwnedByThisInstallation(cmd.Context(), cfg, database); err != nil {
+				if err := requireArchiveOwnedByThisInstallation(cmd.Context(), cfg, database.DB); err != nil {
 					return err
 				}
-				if err := requireBoundWorktreeMappings(cfg, database); err != nil {
+				if err := requireBoundWorktreeMappings(cfg, database.DB); err != nil {
 					return err
 				}
 				report, err = database.PreviewRepositoryProjects(cmd.Context(), project)

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -356,8 +357,8 @@ func TestSyncEngineCursorCwdConsumerPaths(t *testing.T) {
 
 	t.Run("snapshot candidate keeps Cursor cwd", func(t *testing.T) {
 		project := cursor.DecodeCursorProjectDir(projectDir)
-		candidates := db.BuildWorktreeCandidates(
-			[]db.WorktreeCandidateSession{{
+		candidates := projectdb.BuildWorktreeCandidates(
+			[]projectdb.WorktreeCandidateSession{{
 				ID: "cursor:snapshot", Project: project,
 				Machine: "local", Cwd: cwd,
 				HasSnapshot: true,

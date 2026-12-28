@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -131,7 +132,7 @@ func buildGoldenFixtureTemplateFiles(t *testing.T) (map[string][]byte, error) {
 	dir := t.TempDir()
 
 	dbPath := filepath.Join(dir, "sessions.db")
-	d, err := db.Open(t.Context(), dbPath)
+	d, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("open golden fixture template db: %w", err)
 	}
@@ -188,7 +189,7 @@ func buildGoldenFixtureTemplateFiles(t *testing.T) (map[string][]byte, error) {
 // No cwd is set on any session so outcome_stats stays nil (git
 // integration is out of scope for this test). No GH_TOKEN env is
 // propagated, so PRsOpened/PRsMerged stay nil regardless.
-func seedGoldenFixtureDB(t *testing.T, d *db.DB) {
+func seedGoldenFixtureDB(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{
 		{
@@ -335,7 +336,7 @@ func goldenOutputTokens(i int) int {
 // All timestamps are derived from spec.startedAt so the fixture is
 // trivially regenerable.
 func seedGoldenSession(
-	t *testing.T, d *db.DB, spec goldenSessionSpec,
+	t *testing.T, d *archivedb.DB, spec goldenSessionSpec,
 ) {
 	t.Helper()
 
@@ -542,7 +543,7 @@ func writeGoldenCursorSecretConfig(t *testing.T, dataDir string) {
 	), "write golden config")
 }
 
-func seedExportGoldenArchive(t *testing.T, database *db.DB) {
+func seedExportGoldenArchive(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 
 	ctx := t.Context()
@@ -609,7 +610,7 @@ func seedExportGoldenArchive(t *testing.T, database *db.DB) {
 	seedGoldenProjectIdentities(t, database)
 }
 
-func seedGoldenProjectIdentities(t *testing.T, database *db.DB) {
+func seedGoldenProjectIdentities(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 
 	ctx := t.Context()
@@ -668,7 +669,7 @@ type GoldenExportSessionSpec struct {
 }
 
 func SeedGoldenExportSession(
-	t *testing.T, database *db.DB, spec GoldenExportSessionSpec,
+	t *testing.T, database *archivedb.DB, spec GoldenExportSessionSpec,
 ) {
 	t.Helper()
 
@@ -758,7 +759,7 @@ func setGoldenExportTimestamps(t *testing.T, dbPath string) {
 }
 
 func SeedUsageDailyExportMetadataFixture(
-	t *testing.T, database *db.DB, fallbackModel string,
+	t *testing.T, database *archivedb.DB, fallbackModel string,
 ) {
 	t.Helper()
 

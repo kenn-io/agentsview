@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -48,7 +49,7 @@ func collisionEnv(t *testing.T, firstMessages, secondMessages int) (env *syncenv
 	return env, first, second
 }
 
-func requireStoredSession(t *testing.T, database *db.DB, id string) *db.Session {
+func requireStoredSession(t *testing.T, database *archivedb.DB, id string) *db.Session {
 	t.Helper()
 	sess, err := database.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
@@ -58,7 +59,7 @@ func requireStoredSession(t *testing.T, database *db.DB, id string) *db.Session 
 
 // assertCollisionPair checks that the base id holds basePath's transcript and
 // the other file is a linked continuation under its derived id.
-func assertCollisionPair(t *testing.T, database *db.DB, basePath string, baseCount int, altPath string, altCount int) {
+func assertCollisionPair(t *testing.T, database *archivedb.DB, basePath string, baseCount int, altPath string, altCount int) {
 	t.Helper()
 	base := requireStoredSession(t, database, collisionBaseID)
 	require.NotNil(t, base.FilePath)
@@ -361,10 +362,10 @@ func TestUserDeletedBaseKeepsCollidingFileSeparate(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
-		remove func(*db.DB) error
+		remove func(*archivedb.DB) error
 	}{
-		{name: "deleted", remove: func(d *db.DB) error { return d.DeleteSession(t.Context(), collisionBaseID) }},
-		{name: "trashed", remove: func(d *db.DB) error { return d.SoftDeleteSession(t.Context(), collisionBaseID) }},
+		{name: "deleted", remove: func(d *archivedb.DB) error { return d.DeleteSession(t.Context(), collisionBaseID) }},
+		{name: "trashed", remove: func(d *archivedb.DB) error { return d.SoftDeleteSession(t.Context(), collisionBaseID) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -178,7 +179,7 @@ func TestCodexForkAccountingReviewImportedEventIngress(t *testing.T) {
 	e := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "fixture", IDPrefix: "fixture~", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: 1})
 	t.Cleanup(e.Close)
 	id := "fixture~codex:" + syncenv.CodexForkChild
-	imported := db.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("0", 64), ImportedSessionID: id}
+	imported := artifactdb.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("0", 64), ImportedSessionID: id}
 	result, err := d.ApplyArtifactImportedSession(t.Context(), imported, db.SessionBatchWrite{
 		Session:         db.Session{ID: id, Agent: "codex", Machine: "fixture", Project: "project"},
 		UsageEvents:     []db.UsageEvent{{SessionID: id, Source: "turn", Model: "gpt-5", InputTokens: 100, OutputTokens: 5, OccurredAt: syncenv.CodexForkTime, DedupKey: "historical-only"}},

@@ -4,14 +4,15 @@ import (
 	"context"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
 // newTestDiffer returns a differ for a new engine that may write.
-func newTestDiffer(t *testing.T, database *db.DB, cfg sync.EngineConfig) *comparer {
+func newTestDiffer(t *testing.T, database *archivedb.DB, cfg sync.EngineConfig) *comparer {
 	t.Helper()
 	engine := sync.NewEngine(t.Context(), database, cfg)
 	t.Cleanup(engine.Close)

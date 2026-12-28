@@ -8,7 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
@@ -176,7 +177,7 @@ func (e *Engine) filterQuickSyncFiles(
 		f, dbPath := candidate.file, candidate.container
 		if cursor == nil || container != dbPath || agent != f.Agent {
 			agent, container, pageFailed = f.Agent, dbPath, false
-			cursor = opencode.NewStoredMemberFreshnessCursor(e.files.StoredMemberFreshnessPager(dbPath, e.writer.IDPrefix+string(f.Agent)+":", func(row db.VirtualContainerMemberFreshness) (int64, bool) {
+			cursor = opencode.NewStoredMemberFreshnessCursor(e.files.StoredMemberFreshnessPager(dbPath, e.writer.IDPrefix+string(f.Agent)+":", func(row sourcedb.VirtualContainerMemberFreshness) (int64, bool) {
 				return row.MTimeNS, row.Agent == string(f.Agent) && sourcefile.ProviderSourceMetadataFresh(row)
 			}))
 		}

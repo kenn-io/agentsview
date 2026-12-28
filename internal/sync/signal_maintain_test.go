@@ -138,7 +138,7 @@ func TestIncrementalSignalMaintainerParityWithFullResync(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	loadsBefore := database.MessagesLoadCount()
+	loadsBefore := database.MessagesLoads.Load()
 	scanBytesBefore := sessionwrite.SecretScanBytes()
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 
@@ -146,7 +146,7 @@ func TestIncrementalSignalMaintainerParityWithFullResync(t *testing.T) {
 
 	// Delta gates: the maintained append must not load unbounded session history,
 	// and the secret scan must stay within the delta's own content.
-	assert.Equal(t, loadsBefore, database.MessagesLoadCount(),
+	assert.Equal(t, loadsBefore, database.MessagesLoads.Load(),
 		"maintained delta must not call GetAllMessages")
 	assert.LessOrEqual(t, sessionwrite.SecretScanBytes()-scanBytesBefore,
 		int64(len(appended)),
@@ -242,9 +242,9 @@ func TestIncrementalSignalMaintainerParityWithFullResync(t *testing.T) {
 	_, err = f.WriteString(appended2)
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	loadsBefore = database.MessagesLoadCount()
+	loadsBefore = database.MessagesLoads.Load()
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	assert.Equal(t, loadsBefore, database.MessagesLoadCount(),
+	assert.Equal(t, loadsBefore, database.MessagesLoads.Load(),
 		"post-resync append must fold incrementally")
 	sess, err = database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -315,9 +315,9 @@ func TestIncrementalSignalMaintainerHandlesCommittedUsageUpdate(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	loadsBefore := database.MessagesLoadCount()
+	loadsBefore := database.MessagesLoads.Load()
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	require.Equal(t, loadsBefore, database.MessagesLoadCount(),
+	require.Equal(t, loadsBefore, database.MessagesLoads.Load(),
 		"late result plus committed usage must not load session history")
 
 	sessionID := "codex:" + signalMaintainUUID
@@ -406,9 +406,9 @@ func TestIncrementalSignalMaintainerDeclinesForUserMessage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	loadsBefore := database.MessagesLoadCount()
+	loadsBefore := database.MessagesLoads.Load()
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	assert.Greater(t, database.MessagesLoadCount(), loadsBefore,
+	assert.Greater(t, database.MessagesLoads.Load(), loadsBefore,
 		"a user-message delta must fall back to the full recompute")
 	sess, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)

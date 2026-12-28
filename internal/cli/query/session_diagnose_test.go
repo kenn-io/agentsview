@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
@@ -158,7 +159,7 @@ func TestSessionDiagnosisEvidenceAndPrivacy(t *testing.T) {
 	ordinal := 3
 	usage := &service.SessionUsageReport{
 		SessionID: "root", Project: "private-project", HasTokenData: true, SubagentCount: 1,
-		Breakdown: []db.SessionUsageBreakdownEntry{{Source: "message", MessageOrdinal: &ordinal, InputTokens: 40, CacheReadInputTokens: 60, CacheCreationInputTokens: 20, OutputTokens: 10}, {Source: "message", SubagentSessionID: "child", InputTokens: 5, OutputTokens: 2}},
+		Breakdown: []usagedb.SessionUsageBreakdownEntry{{Source: "message", MessageOrdinal: &ordinal, InputTokens: 40, CacheReadInputTokens: 60, CacheCreationInputTokens: 20, OutputTokens: 10}, {Source: "message", SubagentSessionID: "child", InputTokens: 5, OutputTokens: 2}},
 	}
 	messages := []db.Message{
 		{Ordinal: 3, Content: "secret prompt", HasContextTokens: true, ContextTokens: 120, Model: "model-a", ToolCalls: []db.ToolCall{{ToolName: "shell", InputJSON: `{"command":"secret command"}`, ResultContentLength: 20}}},

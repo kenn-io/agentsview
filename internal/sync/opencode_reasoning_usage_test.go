@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -61,7 +62,7 @@ func TestOpenCodeFamilyReasoningTokensArePricedOnce(t *testing.T) {
 					"prt_"+m.id, m.id, created, created)
 			}
 
-			database, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "archive.db"))
+			database, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "archive.db")))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, database.Close()) }()
 			require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
@@ -131,7 +132,7 @@ func TestOpenCodeReasoningUpgradeReparsesUnchangedSource(t *testing.T) {
 		 VALUES ('prt_a', 'ses_up', 'msg_a', '{"type":"text","text":"Answer"}', 1767000010000, 1767000010000)`)
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.Open(ctx, archivePath)
+	database, err := archivedb.Wrap(db.Open(ctx, archivePath))
 	require.NoError(t, err)
 	config := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}},
@@ -165,7 +166,7 @@ func TestOpenCodeReasoningUpgradeReparsesUnchangedSource(t *testing.T) {
 		[]parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
 		db.ScopedDataVersionProviders(previousVersion, previousVersion+1),
 		"every provider sharing the OpenCode parser reparses in place")
-	reopened, err := db.Open(ctx, archivePath)
+	reopened, err := archivedb.Wrap(db.Open(ctx, archivePath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	upgraded := sync.NewEngine(ctx, reopened, config)

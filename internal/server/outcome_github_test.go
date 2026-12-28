@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // outcomeGHStub answers `gh auth token` with failure (no ambient credential)
@@ -90,10 +91,10 @@ func TestSessionStatsOutcomeTotalsUseSavedToken(t *testing.T) {
 	te.srv.SetGithubToken("synthetic-token")
 
 	const base = "/api/v1/session-stats?since=28d&include_git_outcomes=true"
-	getOutcome := func(query string) *db.StatsOutcomeStats {
+	getOutcome := func(query string) *analyticsdb.StatsOutcomeStats {
 		w := te.get(t, base+query)
 		assertStatus(t, w, 200)
-		out := decode[db.SessionStats](t, w).OutcomeStats
+		out := decode[analyticsdb.SessionStats](t, w).OutcomeStats
 		require.NotNil(t, out)
 		return out
 	}

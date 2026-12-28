@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -174,7 +175,7 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 			if rebuild {
 				target = dbtest.OpenTestDB(t)
 			} else {
-				target, err = db.OpenIsolated(ctx, old.Path())
+				target, err = archivedb.Wrap(db.OpenIsolated(ctx, old.Path()))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, target.Close()) })
 			}

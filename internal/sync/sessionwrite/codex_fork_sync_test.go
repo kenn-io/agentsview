@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -79,7 +80,7 @@ func TestMissingParentForkPreservesShortenedHistoryAcrossReopen(t *testing.T) {
 				path := database.Path()
 				require.NoError(t, database.Close())
 				var err error
-				database, err = db.Open(t.Context(), path)
+				database, err = archivedb.Wrap(db.Open(t.Context(), path))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, database.Close()) })
 				engine = sync.NewEngine(t.Context(), database, cfg)

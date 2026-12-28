@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -63,7 +64,7 @@ func TestCodexUserTextUpgradeReparsesUnchangedSource(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
 
-			reopened, err := db.OpenIsolated(t.Context(), path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 			require.True(t, reopened.NeedsResync(), "the parser migration must reach unchanged sources")

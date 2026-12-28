@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -44,7 +45,7 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			const generated = "Configure T3 Code interaction mode"
 			store := dbtest.SetAntigravityTitleFor(t, root, id, generated)
 			sessionID := string(agent) + ":" + id
-			assertListed := func(database *db.DB) {
+			assertListed := func(database *archivedb.DB) {
 				t.Helper()
 				page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10, ExcludeAutomated: true})
 				require.NoError(t, err)
@@ -55,7 +56,7 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 				}
 			}
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, database.Close()) })
 			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local"}
@@ -79,7 +80,7 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, archive.Close())
 
-			reopened, err := db.OpenIsolated(t.Context(), archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 			upgraded := sync.NewEngine(t.Context(), reopened, cfg)

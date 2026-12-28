@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -165,9 +166,9 @@ func writeBenchClaudeUsageArchive(
 // openBenchEngine opens a fresh SQLite DB and an engine watching dir
 // as a Claude root. Cleanup closes the engine before the DB so any
 // pending debounced signal recompute drains first.
-func openBenchEngine(b *testing.B, dir string) (*Engine, *db.DB) {
+func openBenchEngine(b *testing.B, dir string) (*Engine, *archivedb.DB) {
 	b.Helper()
-	database, err := db.Open(b.Context(), filepath.Join(b.TempDir(), "bench.db"))
+	database, err := archivedb.Wrap(db.Open(b.Context(), filepath.Join(b.TempDir(), "bench.db")))
 	if err != nil {
 		require.FailNowf(b, "test failed", "open bench db: %v", err)
 	}
@@ -393,7 +394,7 @@ func benchColdArchive(
 	for i := range b.N {
 		b.StopTimer()
 		dbPath := filepath.Join(dbDir, fmt.Sprintf("cold-%d.db", i))
-		database, err := db.Open(b.Context(), dbPath)
+		database, err := archivedb.Wrap(db.Open(b.Context(), dbPath))
 		if err != nil {
 			require.FailNowf(b, "test failed", "open bench db: %v", err)
 		}

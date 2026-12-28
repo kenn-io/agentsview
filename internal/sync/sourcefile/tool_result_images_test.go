@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -31,7 +32,7 @@ func TestToolResultImagesOffloadFullIngest(t *testing.T) {
 	require.Len(t, messages[0].ToolCalls, 1)
 	require.Len(t, messages[0].ToolCalls[0].ResultEvents, 1)
 	require.Contains(t, messages[0].ToolCalls[0].ResultEvents[0].Content, `"image_ref":"asset://`)
-	page, err := database.ListSecretFindings(t.Context(), db.SecretFindingFilter{})
+	page, err := database.ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{})
 	require.NoError(t, err)
 	require.Len(t, page.Findings, 1)
 	finding := page.Findings[0]

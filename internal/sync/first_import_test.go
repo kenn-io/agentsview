@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -923,8 +924,8 @@ func TestFirstImportTextIndexes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
-			open := func() *db.DB {
-				archive, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			open := func() *archivedb.DB {
+				archive, err := archivedb.Wrap(db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil))
 				require.NoError(t, err)
 				return archive
 			}

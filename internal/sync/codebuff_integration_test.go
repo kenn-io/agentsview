@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -1635,7 +1635,7 @@ func TestSourceMtimeCodebuffUsesPerFileHash(t *testing.T) {
 // codebuffAssertSessionMessageCount requires the stored session to exist with
 // the given message count.
 func codebuffAssertSessionMessageCount(
-	t *testing.T, database *db.DB, sessionID string, want int,
+	t *testing.T, database *archivedb.DB, sessionID string, want int,
 ) {
 	t.Helper()
 	sess, err := database.GetSession(t.Context(), sessionID)

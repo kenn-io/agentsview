@@ -10,13 +10,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
 
-func pgKeptSession(t *testing.T, d *db.DB, id, project, date string) {
+func pgKeptSession(t *testing.T, d *archivedb.DB, id, project, date string) {
 	t.Helper()
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID: id, Project: project, Machine: "test-machine", Agent: "claude",
@@ -83,15 +85,15 @@ func TestPGActivityReportKeptChanges(t *testing.T) {
 		keep     bool
 		full     bool
 		checkSQL bool
-		prepare  func(*testing.T, *db.DB)
-		write    func(*testing.T, *db.DB)
+		prepare  func(*testing.T, *archivedb.DB)
+		write    func(*testing.T, *archivedb.DB)
 		store    func(*Store)
 		check    func(*testing.T, activity.CandidateArtifacts)
 	}{
-		{name: "next day", keep: true, prepare: func(t *testing.T, d *db.DB) {
+		{name: "next day", keep: true, prepare: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), pgKeptIdentity("past", 14)))
-		}, write: func(t *testing.T, d *db.DB) {
+		}, write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			pgKeptSession(t, d, "next", "project-a", "2026-06-15")
 			session, err := d.GetSession(t.Context(), "next")
@@ -105,14 +107,14 @@ func TestPGActivityReportKeptChanges(t *testing.T) {
 			t.Helper()
 			assert.Len(t, a.Sessions, 1)
 		}},
-		{name: "excluded project", keep: true, write: func(t *testing.T, d *db.DB) {
+		{name: "excluded project", keep: true, write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			pgKeptSession(t, d, "excluded", "project-b", "2026-06-14")
 		}, check: func(t *testing.T, a activity.CandidateArtifacts) {
 			t.Helper()
 			assert.Len(t, a.Sessions, 1)
 		}},
-		{name: "late import in New York", timezone: "America/New_York", write: func(t *testing.T, d *db.DB) {
+		{name: "late import in New York", timezone: "America/New_York", write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 				ID: "late", Project: "project-a", Machine: "test-machine", Agent: "claude",
@@ -127,17 +129,17 @@ func TestPGActivityReportKeptChanges(t *testing.T) {
 			assert.Len(t, a.Sessions, 2)
 			assert.Equal(t, 1000, a.Report.Totals.OutputTokens)
 		}},
-		{name: "hard delete", full: true, write: func(t *testing.T, d *db.DB) {
+		{name: "hard delete", full: true, write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			require.NoError(t, d.DeleteSession(t.Context(), "past"))
 		}, check: func(t *testing.T, a activity.CandidateArtifacts) {
 			t.Helper()
 			assert.Empty(t, a.Sessions)
 		}},
-		{name: "restore", prepare: func(t *testing.T, d *db.DB) {
+		{name: "restore", prepare: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			require.NoError(t, d.SoftDeleteSession(t.Context(), "past"))
-		}, write: func(t *testing.T, d *db.DB) {
+		}, write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			_, err := d.RestoreSession(t.Context(), "past")
 			require.NoError(t, err)
@@ -145,14 +147,14 @@ func TestPGActivityReportKeptChanges(t *testing.T) {
 			t.Helper()
 			assert.Len(t, a.Sessions, 1)
 		}},
-		{name: "redate", write: func(t *testing.T, d *db.DB) {
+		{name: "redate", write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			pgKeptSession(t, d, "past", "project-a", "2026-06-17")
 		}, check: func(t *testing.T, a activity.CandidateArtifacts) {
 			t.Helper()
 			assert.Empty(t, a.Sessions)
 		}},
-		{name: "rename", write: func(t *testing.T, d *db.DB) {
+		{name: "rename", write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			require.NoError(t, d.RenameSession(t.Context(), "past", new("Renamed report session")))
 		}, check: func(t *testing.T, a activity.CandidateArtifacts) {
@@ -160,7 +162,7 @@ func TestPGActivityReportKeptChanges(t *testing.T) {
 			require.Len(t, a.Sessions, 1)
 			assert.Equal(t, "Renamed report session", a.Sessions[0].Title)
 		}},
-		{name: "catalog pricing", write: func(t *testing.T, d *db.DB) {
+		{name: "catalog pricing", write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "kept-model", OutputPerMTok: money.MustParseDollars("10")}}))
 		}, check: func(t *testing.T, a activity.CandidateArtifacts) {
@@ -173,14 +175,14 @@ func TestPGActivityReportKeptChanges(t *testing.T) {
 			t.Helper()
 			assert.Equal(t, money.MustParseDollars("0.01"), a.Report.Totals.Cost)
 		}},
-		{name: "project identity", write: func(t *testing.T, d *db.DB) {
+		{name: "project identity", write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), pgKeptIdentity("past", 14)))
 		}, check: func(t *testing.T, a activity.CandidateArtifacts) {
 			t.Helper()
 			assert.NotEmpty(t, a.Report.Projects)
 		}},
-		{name: "terminal after range", write: func(t *testing.T, d *db.DB) {
+		{name: "terminal after range", write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			pgKeptSession(t, d, "old", "project-a", "2026-06-12")
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "old", []db.Message{{
@@ -191,10 +193,10 @@ func TestPGActivityReportKeptChanges(t *testing.T) {
 			t.Helper()
 			assert.Len(t, a.Sessions, 2)
 		}},
-		{name: "ineligible Claude peer", keep: true, checkSQL: true, prepare: func(t *testing.T, d *db.DB) {
+		{name: "ineligible Claude peer", keep: true, checkSQL: true, prepare: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "past", []db.Message{{SessionID: "past", Ordinal: 0, Role: "assistant", Content: "answer", Timestamp: "2026-06-14T10:01:00Z", Model: "kept-model", TokenUsage: []byte(`{"output_tokens":500}`), ClaudeMessageID: "shared-message", ClaudeRequestID: "shared-request"}}))
-		}, write: func(t *testing.T, d *db.DB) {
+		}, write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			pgKeptSession(t, d, "peer", "project-b", "2026-06-15")
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "peer", []db.Message{{SessionID: "peer", Ordinal: 0, Role: "assistant", Content: "no usage", Timestamp: "2026-06-15T10:01:00Z", Model: "kept-model", ClaudeMessageID: "shared-message", ClaudeRequestID: "shared-request"}}))
@@ -202,19 +204,19 @@ func TestPGActivityReportKeptChanges(t *testing.T) {
 			t.Helper()
 			assert.Equal(t, 500, a.Report.Totals.OutputTokens)
 		}},
-		{name: "excluded Claude peer", full: true, prepare: func(t *testing.T, d *db.DB) {
+		{name: "excluded Claude peer", full: true, prepare: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			pgKeptSession(t, d, "peer", "project-b", "2026-06-14")
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "past", []db.Message{{SessionID: "past", Ordinal: 0, Role: "assistant", Content: "partial", Timestamp: "2026-06-14T10:00:00Z", Model: "kept-model", TokenUsage: []byte(`{"output_tokens":5}`), ClaudeMessageID: "shared-message", ClaudeRequestID: "shared-request"}}))
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "peer", []db.Message{{SessionID: "peer", Ordinal: 0, Role: "assistant", Content: "complete", Timestamp: "2026-06-14T10:01:00Z", Model: "kept-model", TokenUsage: []byte(`{"output_tokens":631}`), ClaudeMessageID: "shared-message", ClaudeRequestID: "shared-request"}}))
-		}, write: func(t *testing.T, d *db.DB) {
+		}, write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			require.NoError(t, d.DeleteSession(t.Context(), "peer"))
 		}, check: func(t *testing.T, a activity.CandidateArtifacts) {
 			t.Helper()
 			assert.Equal(t, 5, a.Report.Totals.OutputTokens)
 		}},
-		{name: "Claude peer of peer", keep: true, checkSQL: true, prepare: func(t *testing.T, d *db.DB) {
+		{name: "Claude peer of peer", keep: true, checkSQL: true, prepare: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			pgKeptSession(t, d, "peer", "project-b", "2026-06-14")
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "past", []db.Message{{SessionID: "past", Ordinal: 0, Role: "assistant", Content: "partial", Timestamp: "2026-06-14T10:00:00Z", Model: "kept-model", TokenUsage: []byte(`{"output_tokens":5}`), ClaudeMessageID: "message-a", ClaudeRequestID: "request-a"}}))
@@ -222,7 +224,7 @@ func TestPGActivityReportKeptChanges(t *testing.T) {
 				{SessionID: "peer", Ordinal: 0, Role: "assistant", Content: "complete", Timestamp: "2026-06-14T10:01:00Z", Model: "kept-model", TokenUsage: []byte(`{"output_tokens":631}`), ClaudeMessageID: "message-a", ClaudeRequestID: "request-a"},
 				{SessionID: "peer", Ordinal: 1, Role: "assistant", Content: "other", Timestamp: "2026-06-14T10:02:00Z", Model: "kept-model", TokenUsage: []byte(`{"output_tokens":900}`), ClaudeMessageID: "message-b", ClaudeRequestID: "request-b"},
 			}))
-		}, write: func(t *testing.T, d *db.DB) {
+		}, write: func(t *testing.T, d *archivedb.DB) {
 			t.Helper()
 			pgKeptSession(t, d, "other", "project-b", "2026-06-15")
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "other", []db.Message{{SessionID: "other", Ordinal: 0, Role: "assistant", Content: "other", Timestamp: "2026-06-15T10:01:00Z", Model: "kept-model", TokenUsage: []byte(`{"output_tokens":1000}`), ClaudeMessageID: "message-b", ClaudeRequestID: "request-b"}}))
@@ -332,7 +334,7 @@ func TestPGActivityReportKeptBypasses(t *testing.T) {
 				store = hosted.physical
 				wantTokens = 7
 			} else {
-				var local *db.DB
+				var local *archivedb.DB
 				local, syncer, store = newUsageJournalFixture(t)
 				pgKeptSession(t, local, "past", "project-a", "2026-06-14")
 				pgKeptPush(t, syncer, false)
@@ -470,11 +472,13 @@ func TestPGPushedTranscriptReferenceKeepsLauncherLinkedWorker(t *testing.T) {
 		db.SessionPushReceipt{SessionID: "pushed", SourceOrigin: "push-0123456789abcdef0123456789abcdef", PayloadHash: "fixture"},
 		db.SessionBatchWrite{
 			Session: db.Session{ID: "pushed", Project: "project-b", Agent: "claude", CreatedAt: "2026-06-14T10:00:00Z", StartedAt: new("2026-06-14T10:00:00Z"), MessageCount: 1, UserMessageCount: 1},
-			Messages: []db.Message{{SessionID: "pushed", Ordinal: 0, Role: "assistant", Content: "delegated", Timestamp: "2026-06-14T10:00:00Z",
+			Messages: []db.Message{{
+				SessionID: "pushed", Ordinal: 0, Role: "assistant", Content: "delegated", Timestamp: "2026-06-14T10:00:00Z",
 				ToolCalls: []db.ToolCall{
 					{SessionID: "pushed", ToolName: "Task", Category: "Task", SubagentSessionID: "worker"},
 					{SessionID: "pushed", ToolName: "Task", Category: "Task", SubagentSessionID: "bot"},
-				}}},
+				},
+			}},
 			ReplaceMessages: true,
 		})
 	require.NoError(t, err)
@@ -483,7 +487,7 @@ func TestPGPushedTranscriptReferenceKeepsLauncherLinkedWorker(t *testing.T) {
 	q, f := pgDayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
 	assert.Equal(t, 1, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents,
 		"the launcher still counts the worker it launched")
-	sidebarIDs := func(index db.SidebarSessionIndex) []string {
+	sidebarIDs := func(index listingdb.SidebarSessionIndex) []string {
 		var ids []string
 		for _, row := range index.Sessions {
 			ids = append(ids, row.ID)

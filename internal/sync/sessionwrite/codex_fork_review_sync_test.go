@@ -151,10 +151,10 @@ func TestCodexForkReviewHealthySkipsArchivedPayload(t *testing.T) {
 				if ordinalUsage {
 					require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []db.UsageEvent{{SessionID: id, MessageOrdinal: new(0), Source: "turn", Model: "gpt-5", OutputTokens: 5, OccurredAt: syncenv.CodexForkTime, DedupKey: "historical"}}))
 				}
-				before := d.MessagesLoadCount()
+				before := d.MessagesLoads.Load()
 				for range 3 {
 					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
-					assert.Equal(t, before, d.MessagesLoadCount(), "authoritative full parses must not hydrate archived outputs")
+					assert.Equal(t, before, d.MessagesLoads.Load(), "authoritative full parses must not hydrate archived outputs")
 					if ordinalUsage {
 						events, err := d.GetUsageEvents(t.Context(), id)
 						require.NoError(t, err)
@@ -420,16 +420,16 @@ func TestCodexForkRecoveredFullSourceStopsHydrating(t *testing.T) {
 				state, err := d.GetCodexForkState(t.Context(), id)
 				require.NoError(t, err)
 				require.NotNil(t, state)
-				t.Logf("after_recovery preserve=%v known=%v load_count=%d", state.PreserveHistory, state.ParentKnown, d.MessagesLoadCount())
-				before := d.MessagesLoadCount()
+				t.Logf("after_recovery preserve=%v known=%v load_count=%d", state.PreserveHistory, state.ParentKnown, d.MessagesLoads.Load())
+				before := d.MessagesLoads.Load()
 				for refresh := range 3 {
 					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
 					state, err = d.GetCodexForkState(t.Context(), id)
 					require.NoError(t, err)
 					require.NotNil(t, state)
-					t.Logf("refresh=%d preserve=%v load_count=%d", refresh, state.PreserveHistory, d.MessagesLoadCount())
+					t.Logf("refresh=%d preserve=%v load_count=%d", refresh, state.PreserveHistory, d.MessagesLoads.Load())
 					assert.False(t, state.PreserveHistory, "all original source records are available after parent recovery")
-					assert.Equal(t, before, d.MessagesLoadCount(), "recovered authoritative full parses must stop hydrating archived outputs")
+					assert.Equal(t, before, d.MessagesLoads.Load(), "recovered authoritative full parses must stop hydrating archived outputs")
 				}
 			})
 		}

@@ -10,10 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -39,7 +40,7 @@ type Env struct {
 	TraeDir           string
 	WindsurfDir       string
 	AntigravityCLIDir string
-	DB                *db.DB
+	DB                *archivedb.DB
 	Engine            *sync.Engine
 }
 

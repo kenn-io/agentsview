@@ -9,8 +9,10 @@ import (
 	gosync "sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -115,7 +117,7 @@ func (e *Engine) resyncBuildLocked(
 		// A disabled ICodeMate provider discovers nothing, so its CLI JSONL
 		// rows are preserved rather than rediscovered and must leave the
 		// protected count with the container rows.
-		excludedAgents := []db.RebuildAgentExclusion{
+		excludedAgents := []analyticsdb.RebuildAgentExclusion{
 			{Agent: string(parser.AgentOpenCode)},
 			{Agent: string(parser.AgentKilo)},
 			{Agent: string(parser.AgentMiMoCode)},
@@ -129,7 +131,7 @@ func (e *Engine) resyncBuildLocked(
 		}
 		for _, agent := range disabledStorage {
 			excludedAgents = append(
-				excludedAgents, db.RebuildAgentExclusion{Agent: string(agent)},
+				excludedAgents, analyticsdb.RebuildAgentExclusion{Agent: string(agent)},
 			)
 		}
 		localOldFileSessions, err = origDB.FileBackedSessionCountForRebuildOwner(
@@ -206,7 +208,7 @@ func (e *Engine) resyncBuildLocked(
 		"Opening temporary database",
 		"",
 	)
-	newDB, err := db.OpenWithArchiveContent(ctx, tempPath, e.writer.DB.ArchiveContent())
+	newDB, err := archivedb.Wrap(db.OpenWithArchiveContent(ctx, tempPath, e.writer.DB.ArchiveContent()))
 	if err != nil {
 		log.Printf("resync: open temp db: %v", err)
 		restoreSkipCache()
@@ -223,7 +225,7 @@ func (e *Engine) resyncBuildLocked(
 	}
 	newDB.SetToolResultImages(e.writer.ToolResultImages)
 	newDB.SetAssetsDir(e.writer.DB.AssetsDir())
-	newDB.UseConfiguredWorktreeMappingsFrom(origDB)
+	newDB.UseConfiguredWorktreeMappingsFrom(origDB.DB)
 	if err := newDB.CopyArchiveIdentityFrom(ctx, origPath); err != nil {
 		log.Printf("resync: preserve archive identity: %v", err)
 		newDB.Close()
