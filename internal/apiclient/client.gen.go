@@ -37591,6 +37591,7 @@ type VectorRepairStats struct {
 type VectorSetupStatus struct {
 	Action            string  `json:"action" validate:"required"`
 	Busy              bool    `json:"busy"`
+	CanTurnOff        *bool   `json:"can_turn_off,omitempty"`
 	DownloadedBytes   int64   `json:"downloaded_bytes"`
 	Enabled           bool    `json:"enabled"`
 	ErrorData         *string `json:"error,omitempty"`
