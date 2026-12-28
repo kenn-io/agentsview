@@ -127,7 +127,7 @@ func (s junieSourceSet) SourcesForChangedPath(
 	if !ok {
 		return s.JSONLSourceSet.SourcesForChangedPath(ctx, req)
 	}
-	changedIDs, snapshot, err := s.indexCache.indexChange(ctx, indexPath)
+	changedIDs, snapshot, _, err := s.indexCache.indexChange(ctx, indexPath)
 	if err != nil {
 		return nil, err
 	}
@@ -154,8 +154,9 @@ func (s junieSourceSet) ChangedPathRelevance(
 	if !ok {
 		return parser.ChangedPathUnclassified, nil
 	}
-	changedIDs, _, err := s.indexCache.indexChange(ctx, indexPath)
-	if err != nil {
+	changedIDs, snapshot, hasBaseline, err := s.indexCache.indexChange(ctx, indexPath)
+	// A fresh provider can't tell whether an empty index removed session metadata.
+	if err != nil || (snapshot != nil && !hasBaseline) {
 		return parser.ChangedPathUnclassified, err
 	}
 	if len(changedIDs) == 0 {
@@ -216,11 +217,11 @@ func (s junieSourceSet) sourcesForSessionIDs(
 // indexChange compares the current index without consuming the watcher baseline.
 func (c *junieIndexCache) indexChange(
 	ctx context.Context, indexPath string,
-) ([]string, map[string]junieIndexSummary, error) {
+) ([]string, map[string]junieIndexSummary, bool, error) {
 	current, present, err := loadJunieIndexSnapshot(ctx, indexPath, openJunieRoot)
 	if err != nil || !present {
 		// A missing index is not a replacement snapshot during watcher updates.
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -228,7 +229,7 @@ func (c *junieIndexCache) indexChange(
 	if state := c.roots[filepath.Dir(indexPath)]; state != nil {
 		previous = state.watchSummaries
 	}
-	return changedJunieSummaryIDs(previous, current), current, nil
+	return changedJunieSummaryIDs(previous, current), current, previous != nil, nil
 }
 
 func (s junieSourceSet) Fingerprint(

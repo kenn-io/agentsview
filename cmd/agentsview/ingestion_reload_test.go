@@ -825,6 +825,35 @@ func blockReloadEngine(t *testing.T, engine *agentsync.Engine) (func(), <-chan s
 	return releaseOnce, finished
 }
 
+func TestDaemonWatchBatchClearsEmptiedJunieIndexMetadata(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	events := filepath.Join(root, "session-one", "events.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(events), 0o755))
+	require.NoError(t, os.WriteFile(events, []byte(`{"kind":"UserPromptEvent","prompt":"Keep me","timestampMs":1704067201000}`+"\n"), 0o600))
+	index := filepath.Join(root, "index.jsonl")
+	require.NoError(t, os.WriteFile(index, []byte(`{"sessionId":"session-one","taskName":"Old title","projectDir":"/work/demo"}`+"\n"), 0o600))
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentJunie: {root}}}
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	session, err := database.GetSessionFull(t.Context(), "junie:session-one")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.Equal(t, "demo", session.Project)
+
+	require.NoError(t, os.Truncate(index, 0))
+	require.NoError(t, ingestion.syncWatchBatch(t.Context(), agentsync.WatchBatch{Paths: []string{index}}))
+	session, err = database.GetSessionFull(t.Context(), "junie:session-one")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SessionName)
+	assert.Equal(t, "junie", session.Project)
+}
+
 func TestDaemonWatchBatchSkipsOpenCodeSHMDuringSync(t *testing.T) {
 	t.Parallel()
 	openCode, gemini := t.TempDir(), t.TempDir()
