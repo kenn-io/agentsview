@@ -1007,7 +1007,9 @@ func TestGetToolCalls_ResultCursorVersions(t *testing.T) {
 			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: tc.raw})
 			require.NoError(t, err)
 			cursor.Version = 1
-			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: encodeToolResultCursor(cursor)})
+			raw, err := encodeToolResultCursor(cursor)
+			require.NoError(t, err)
+			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: raw})
 			if tc.name == "event" {
 				require.ErrorIs(t, err, service.ErrSourceChanged)
 				require.ErrorContains(t, err, "restart from get_tool_calls with include_results")
@@ -1015,7 +1017,9 @@ func TestGetToolCalls_ResultCursorVersions(t *testing.T) {
 				require.NoError(t, err)
 			}
 			cursor.Version = 3
-			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: encodeToolResultCursor(cursor)})
+			raw, err = encodeToolResultCursor(cursor)
+			require.NoError(t, err)
+			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: raw})
 			require.ErrorContains(t, err, "invalid result_cursor")
 		})
 	}

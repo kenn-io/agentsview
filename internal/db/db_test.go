@@ -3485,17 +3485,19 @@ func TestGetSessionFull(t *testing.T) {
 func TestCursorEncodeDecode(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	encoded := d.EncodeCursor(SessionCursor{EndedAt: tsZero, ID: "session-1"})
+	encoded, err := d.EncodeCursor(SessionCursor{EndedAt: tsZero, ID: "session-1"})
+	require.NoError(t, err)
 	cur, err := d.DecodeCursor(encoded)
 	requireNoError(t, err, "DecodeCursor")
 	assert.Equal(t, tsZero, cur.EndedAt, "EndedAt")
 	assert.Equal(t, "session-1", cur.ID, "ID")
 
-	encodedWithTotal := d.EncodeCursor(SessionCursor{
+	encodedWithTotal, err := d.EncodeCursor(SessionCursor{
 		EndedAt: tsZero,
 		ID:      "session-1",
 		Total:   123,
 	})
+	require.NoError(t, err)
 	cur, err = d.DecodeCursor(encodedWithTotal)
 	requireNoError(t, err, "DecodeCursor with total")
 	assert.Equal(t, 123, cur.Total, "Total")
@@ -3505,7 +3507,8 @@ func TestCursorTampering(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	// 1. Create a valid signed cursor
-	original := d.EncodeCursor(SessionCursor{EndedAt: tsZero, ID: "s1", Total: 100})
+	original, err := d.EncodeCursor(SessionCursor{EndedAt: tsZero, ID: "s1", Total: 100})
+	require.NoError(t, err)
 
 	parts := strings.Split(original, ".")
 	require.Len(t, parts, 2, "expected 2 parts (payload.sig)")
@@ -3578,18 +3581,20 @@ func TestCursorSecretConcurrency(t *testing.T) {
 					)
 					d.SetCursorSecret(secret)
 				case 1:
-					d.EncodeCursor(SessionCursor{
+					_, err := d.EncodeCursor(SessionCursor{
 						EndedAt: tsZero,
 						ID:      fmt.Sprintf("s-%d-%d", id, j),
 						Total:   42,
 					})
+					assert.NoError(t, err)
 				case 2:
-					encoded := d.EncodeCursor(SessionCursor{
+					encoded, err := d.EncodeCursor(SessionCursor{
 						EndedAt: tsZero, ID: "s1",
 					})
+					assert.NoError(t, err)
 					// Decode may fail if secret rotated
 					// between encode and decode; that's OK.
-					_, err := d.DecodeCursor(encoded)
+					_, err = d.DecodeCursor(encoded)
 					if err != nil {
 						assert.ErrorIs(t, err, ErrInvalidCursor,
 							"unexpected DecodeCursor error")
@@ -3609,14 +3614,15 @@ func TestSetCursorSecretDefensiveCopy(t *testing.T) {
 	secret := []byte("my-secret-key-for-testing-copy!!")
 	d.SetCursorSecret(secret)
 
-	encoded := d.EncodeCursor(SessionCursor{EndedAt: tsZero, ID: "s1"})
+	encoded, err := d.EncodeCursor(SessionCursor{EndedAt: tsZero, ID: "s1"})
+	require.NoError(t, err)
 
 	// Mutate the original slice — should not affect the DB.
 	for i := range secret {
 		secret[i] = 0
 	}
 
-	_, err := d.DecodeCursor(encoded)
+	_, err = d.DecodeCursor(encoded)
 	require.NoError(t, err,
 		"DecodeCursor failed after caller mutated secret")
 }

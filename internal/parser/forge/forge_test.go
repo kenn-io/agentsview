@@ -307,7 +307,8 @@ func TestForgeDBPath(t *testing.T) {
 
 func TestForgeBedrockUsage(t *testing.T) {
 	usage := gjson.Parse(`{"prompt_tokens":{"actual":50000},"cached_tokens":{"actual":30000},"completion_tokens":{"actual":100},"total_tokens":{"actual":80100}}`)
-	raw, contextTokens, _, _, _ := forgeUsageJSON(usage)
+	raw, contextTokens, _, _, _, err := forgeUsageJSON(usage)
+	require.NoError(t, err)
 	assert.Equal(t, 80000, contextTokens)
 	assert.JSONEq(t, `{"input_tokens":50000,"cache_read_input_tokens":30000,"output_tokens":100}`, string(raw))
 }

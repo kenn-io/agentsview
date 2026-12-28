@@ -13,6 +13,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 var codebuddyUserQueryRegex = regexp.MustCompile(`(?s)<user_query>(.*?)</user_query>`)
@@ -323,11 +324,10 @@ func extractCodeBuddyToolResults(innerMsg gjson.Result, extraRoot gjson.Result) 
 		}
 
 		contentLen := len(rawOutput)
-		q, _ := json.Marshal(rawOutput)
 		results = append(results, parser.ParsedToolResult{
 			ToolUseID:     callID,
 			ContentLength: contentLen,
-			ContentRaw:    string(q),
+			ContentRaw:    stringutil.QuoteJSON(rawOutput),
 		})
 	}
 
@@ -342,11 +342,10 @@ func extractCodeBuddyToolResults(innerMsg gjson.Result, extraRoot gjson.Result) 
 				rawOutput = res.Raw
 			}
 			contentLen := len(rawOutput)
-			q, _ := json.Marshal(rawOutput)
 			results = append(results, parser.ParsedToolResult{
 				ToolUseID:     callID.Str,
 				ContentLength: contentLen,
-				ContentRaw:    string(q),
+				ContentRaw:    stringutil.QuoteJSON(rawOutput),
 			})
 			return true
 		})
