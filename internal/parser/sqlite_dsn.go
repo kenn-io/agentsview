@@ -93,22 +93,25 @@ type sqliteReadConnector struct {
 
 func (sqliteReadConnector) Driver() driver.Driver { return &sqlite3.SQLiteDriver{} }
 
+func sqliteOpenNeedsWrite(err error) bool {
+	sqliteErr, _ := errors.AsType[sqlite3.Error](err)
+	return sqliteErr.Code == sqlite3.ErrCantOpen || sqliteErr.Code == sqlite3.ErrReadonly
+}
+
 func (c sqliteReadConnector) Connect(context.Context) (driver.Conn, error) {
 	// Even mode=ro can rewrite -shm and trigger file watchers. Fall back
 	// to the normal open when SQLite needs to create the file.
 	if c.readOnlySharedMemory {
-		if conn, err := c.Driver().Open(c.dsn + "&readonly_shm=1"); err == nil {
-			return conn, nil
+		if conn, err := c.Driver().Open(c.dsn + "&readonly_shm=1"); !sqliteOpenNeedsWrite(err) {
+			return conn, err
 		}
 	}
 	// Open reads the schema, so it fails when SQLite cannot open the WAL files.
 	conn, err := c.Driver().Open(c.dsn)
-	sqliteErr, _ := errors.AsType[sqlite3.Error](err)
-	needsWrite := sqliteErr.Code == sqlite3.ErrCantOpen || sqliteErr.Code == sqlite3.ErrReadonly
 	// SQLite keeps these files beside the target of a symlink, except on
 	// Windows, where they are beside the link.
 	target, linkErr := filepath.EvalSymlinks(c.path)
-	if !needsWrite || linkErr != nil {
+	if !sqliteOpenNeedsWrite(err) || linkErr != nil {
 		return conn, err
 	}
 	for _, path := range []string{c.path, target} {
