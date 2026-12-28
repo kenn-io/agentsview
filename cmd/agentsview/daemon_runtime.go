@@ -1315,11 +1315,26 @@ func markDaemonStarting(ctx context.Context, dataDir string) (owned bool, acquir
 	return true, true
 }
 
-// MarkDaemonStarting acquires the kit daemon start lock for this data dir while
-// the server is starting. The lock file itself is advisory; lock ownership is
-// what other processes observe.
-func MarkDaemonStarting(ctx context.Context, dataDir string) {
-	markDaemonStarting(ctx, dataDir)
+// MarkDaemonStarting retains the start lock until UnmarkDaemonStarting.
+// Readiness probes briefly take the same lock, so startup must wait for
+// ownership rather than silently proceed when a probe holds it.
+func MarkDaemonStarting(ctx context.Context, dataDir string) error {
+	store := runtimeStore(dataDir)
+	path, err := store.LockPath()
+	if err != nil {
+		return err
+	}
+	startLockMu.Lock()
+	defer startLockMu.Unlock()
+	if _, ok := startLocks.Load(path); ok {
+		return nil
+	}
+	release, err := store.AcquireStartLock(ctx)
+	if err != nil {
+		return err
+	}
+	startLocks.Store(path, heldStartLock{release: release})
+	return nil
 }
 
 // UnmarkDaemonStarting releases the kit daemon start lock for this data dir.
