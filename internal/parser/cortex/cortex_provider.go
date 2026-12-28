@@ -113,6 +113,9 @@ func (p *cortexProvider) Parse(
 	if req.Fingerprint.Hash != "" {
 		sess.File.Hash = req.Fingerprint.Hash
 	}
+	if req.Fingerprint.MTimeNS > 0 {
+		sess.File.Mtime = req.Fingerprint.MTimeNS
+	}
 	return parser.ParseOutcome{
 		Results: []parser.ParseResultOutcome{{
 			Result: parser.ParseResult{
@@ -138,7 +141,7 @@ func newCortexSourceSet(roots []string) sourceset.JSONLSourceSet {
 		// WithContentHashing preserves the legacy per-agent file_hash, which a
 		// resync would otherwise clear to NULL.
 		sourceset.WithCompanionFiles(func(transcriptPath string) []string {
-			return []string{cortexHistoryCompanionPath(transcriptPath)}
+			return []string{HistoryCompanionPath(transcriptPath)}
 		}),
 		sourceset.WithCompanionTranscript(func(companionPath string) (string, bool) {
 			stem, ok := strings.CutSuffix(companionPath, ".history.jsonl")
@@ -162,7 +165,7 @@ func cortexSessionIDFromPath(root, path string) string {
 	return strings.TrimSuffix(filepath.Base(path), ".json")
 }
 
-func cortexHistoryCompanionPath(path string) string {
+func HistoryCompanionPath(path string) string {
 	return strings.TrimSuffix(path, ".json") + ".history.jsonl"
 }
 
