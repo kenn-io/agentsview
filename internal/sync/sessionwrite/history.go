@@ -190,14 +190,21 @@ func (w *Writer) reconcileProviderHistoryContext(
 		ArchiveContent:          w.DB.ArchiveContent(),
 	}
 	var prior *ingest.PriorSession
-	if candidate.Parsed.Session.KeepStoredGroupKey {
+	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) ||
+		agent == parser.AgentGrok || agent == parser.AgentQwenPaw ||
+		agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI {
 		store := w.historyStore()
 		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
 			return ingest.HistoryResult{}, err
 		}
 		if stored != nil {
-			prior = &ingest.PriorSession{Session: *stored}
+			prior = &ingest.PriorSession{
+				Session: *stored,
+				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+					return store.GetAllMessages(ctx, candidate.Session.ID)
+				},
+			}
 		}
 	}
 	if ingest.RestoresPersistedToolResults(
@@ -253,20 +260,6 @@ func (w *Writer) reconcileProviderHistoryContext(
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentGrok, parser.AgentQwenPaw:
-			store := w.historyStore()
-			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
-			if err != nil {
-				return ingest.HistoryResult{}, err
-			}
-			if stored != nil {
-				prior = &ingest.PriorSession{
-					Session: *stored,
-					LoadMessages: func(ctx context.Context) ([]db.Message, error) {
-						return store.GetAllMessages(ctx, candidate.Session.ID)
-					},
-				}
-			}
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
 			_, _, sqliteMember := parser.ParseVirtualSourcePathForBase(path, "openclaw-agent.sqlite")
@@ -319,22 +312,6 @@ func (w *Writer) reconcileProviderHistoryContext(
 				log.Printf("codex-cloud: kept the saved copy of %s because %s; the saved copy stays until a copy with as many messages replaces it",
 					candidate.Session.ID, reason)
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
-			}
-		case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
-			if len(candidate.Messages) > 0 {
-				break
-			}
-			store := w.historyStore()
-			messages, err := store.GetAllMessages(
-				ctx, candidate.Session.ID,
-			)
-			if err != nil {
-				return ingest.HistoryResult{}, err
-			}
-			if len(messages) > 0 {
-				prior = &ingest.PriorSession{
-					Session: candidate.Session, Messages: messages,
-				}
 			}
 		case parser.AgentVSCopilot:
 			store := w.historyStore()
@@ -390,7 +367,7 @@ func (w *Writer) reconcileProviderHistoryContext(
 	case ingest.HistoryPreserve:
 		log.Printf(
 			"preserve %s %s: reparse looks incomplete relative to archived transcript (%d stored messages, %d parsed messages)",
-			agent, candidate.Session.ID, len(prior.Messages), len(candidate.Messages),
+			agent, candidate.Session.ID, prior.Session.MessageCount, len(candidate.Messages),
 		)
 	case ingest.HistoryMerge:
 		log.Printf(

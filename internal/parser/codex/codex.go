@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // Codex JSONL entry types.
@@ -1134,8 +1135,7 @@ func codexLocalShellInput(payload gjson.Result) string {
 	if !ok || len(commands) != 1 || !argv.IsArray() {
 		return "{}"
 	}
-	cmd, _ := json.Marshal(commands[0])
-	return `{"command":` + argv.Raw + `,"cmd":` + string(cmd) + "}"
+	return `{"command":` + argv.Raw + `,"cmd":` + stringutil.QuoteJSON(commands[0]) + "}"
 }
 
 func (b *codexSessionBuilder) handleFunctionCall(
@@ -2451,6 +2451,10 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		sessionID = pageID
 		titleKey = pageID
 		parentSessionID, relationshipType = pageParent, parser.RelContinuation
+	}
+	// Keep the rollout ID even if new messages arrive without a header.
+	if sessionID == "" {
+		sessionID = parser.CodexSessionUUIDFromFilename(filepath.Base(path))
 	}
 	if sessionID == "" {
 		sessionID = parser.CodexRolloutStem(filepath.Base(path))

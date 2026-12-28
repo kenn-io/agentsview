@@ -2209,7 +2209,7 @@ func resyncSwapAbortReason(
 		stats.TotalSessions > 0 &&
 		stats.Failed == 0 &&
 		(oldFileSessions == 0 || trashedCopied > 0)
-	// Deferred Codex files and preserved Antigravity CLI fallbacks can be mixed
+	// Preserved transcripts and deferred provider results can be mixed
 	// with files intentionally filtered or excluded. Every successful file must
 	// still be accounted for, and the only failures allowed are the preserved
 	// fallbacks, whose saved rows the orphan copy restores.
@@ -8431,6 +8431,11 @@ func (e *Engine) collectAndBatchWithOptions(
 			// User-excluded and trashed members are already resolved by policy;
 			// a crash, veto, or failed active member still leaves the source stale.
 			for i, pw := range pending {
+				// A file can produce several chats. Count it once, and only
+				// when the archive will supply every result from this file.
+				if n := pw.RebuildMemberCount; n > 0 && i+n <= len(outcome.Preserved) && !slices.Contains(outcome.Preserved[i:i+n], false) {
+					stats.deferredPreservedFiles++
+				}
 				if pw.SourceWriteCount == 0 {
 					continue
 				}
@@ -9001,7 +9006,10 @@ func (e *Engine) collectAndBatchWithOptions(
 			if cwdChanged && e.files.DeferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)
 			}
-			if len(r.ExcludedSessionIDs) > 0 ||
+			if e.writer.ArchiveStore != nil && r.EmptySharedTranscript {
+				recordFileOK(r)
+				stats.deferredPreservedFiles++
+			} else if len(r.ExcludedSessionIDs) > 0 ||
 				len(deletedPlaceholders) > 0 ||
 				len(r.SourceMissingMembers) > 0 ||
 				(e.writer.ArchiveStore != nil && len(r.EmptyPlaceholderSessionIDs) > 0) {
@@ -9259,6 +9267,9 @@ func (e *Engine) collectAndBatchWithOptions(
 				}
 				if i == 0 {
 					pw.Staged = r.Staged
+					if e.writer.ArchiveStore != nil {
+						pw.RebuildMemberCount = len(allowed)
+					}
 				}
 				pending = append(pending, pw)
 				pendingBytes += max(pw.SourceBytes, sessionwrite.ParseResultPayloadBytes(pr))

@@ -143,7 +143,10 @@ func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "parent.jsonl")
 	results := make(chan FileResult, 2)
 	job := FileResult{agent: parser.AgentZencoder, Path: path, machine: "remote"}
-	result := sourcefile.Result{ForceReplace: true, Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: parent, Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}}
+	result := sourcefile.Result{ForceReplace: true, Results: []parser.ParseResult{{
+		Session:  parser.ParsedSession{ID: parent, Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}},
+		Messages: []parser.ParsedMessage{{Role: parser.RoleAssistant, Content: "Finished without a subagent."}},
+	}}}
 	job.Result = result
 	results <- job
 	results <- FileResult{Skip: true}

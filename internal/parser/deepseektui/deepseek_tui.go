@@ -10,9 +10,14 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const deepSeekTUIPrefix = "deepseek-tui:"
+
+// CodeWhaleCheckpointMark is the second text block of the message that
+// CodeWhale, formerly DeepSeek TUI, saves in place of compacted messages.
+const CodeWhaleCheckpointMark = "<!-- codewhale.compaction-checkpoint.v1 -->"
 
 func parseDeepSeekTUISession(
 	ctx context.Context, path, machine string,
@@ -70,6 +75,15 @@ func parseDeepSeekTUISession(
 			if ts.After(endedAt) {
 				endedAt = ts
 			}
+		}
+
+		if summary, ok := codeWhaleCheckpoint(msg); ok {
+			boundary := parser.CompactBoundary(summary, ts)
+			boundary.Ordinal = ordinal
+			boundary.Role = parser.RoleSystem
+			messages = append(messages, boundary)
+			ordinal++
+			return true
 		}
 
 		content, thinking, hasThinking, hasToolUse, calls, results := extractDeepSeekTUIContent(msg.Get("content"))
@@ -157,6 +171,23 @@ func deepSeekTUISessionIDFromPath(path string) string {
 		return ""
 	}
 	return stem
+}
+
+// codeWhaleCheckpoint returns the summary of a compaction checkpoint. Like
+// CodeWhale, it requires the exact message shape, so a prompt that quotes a
+// summary stays a prompt.
+// Checked in the source, not in a real session:
+// https://github.com/codewhale-hq/Codewhale/blob/fbfb04730783a5ba2242b3307939c3cda58a951e/crates/models/src/turn_classify.rs#L3-L42
+func codeWhaleCheckpoint(msg gjson.Result) (string, bool) {
+	blocks := msg.Get("content").Array()
+	if msg.Get("role").Str != "user" || len(blocks) != 2 ||
+		blocks[0].Get("type").Str != "text" || blocks[1].Get("type").Str != "text" ||
+		blocks[1].Get("text").Str != CodeWhaleCheckpointMark {
+		return "", false
+	}
+	summary := blocks[0].Get("text").Str
+	return summary, strings.HasPrefix(summary, "Codewhale handoff note") ||
+		strings.HasPrefix(summary, "Another language model started to solve this problem")
 }
 
 func deepSeekTUIRole(role string) (parser.RoleType, bool) {
@@ -292,8 +323,7 @@ func deepSeekTUIResultRaw(content gjson.Result) string {
 	// so extract the known string field and store it as a plain string.
 	if content.IsObject() {
 		if text, ok := deepSeekTUIObjectText(content); ok {
-			quoted, _ := json.Marshal(text)
-			return string(quoted)
+			return stringutil.QuoteJSON(text)
 		}
 	}
 	if content.Raw == "" {

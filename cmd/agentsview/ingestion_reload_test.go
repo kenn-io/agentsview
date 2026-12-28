@@ -826,6 +826,43 @@ func blockReloadEngine(t *testing.T, engine *agentsync.Engine) (func(), <-chan s
 	return releaseOnce, finished
 }
 
+func TestDaemonWatchBatchSkipsOpenCodeSHMDuringSync(t *testing.T) {
+	t.Parallel()
+	openCode, gemini := t.TempDir(), t.TempDir()
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{
+		parser.AgentOpenCode: {openCode},
+		parser.AgentGemini:   {gemini},
+	}}
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+
+	release, finished := blockReloadEngine(t, engine)
+	shm := filepath.Join(openCode, "opencode.db-shm")
+	result := make(chan error, 1)
+	go func() {
+		result <- ingestion.syncWatchBatch(t.Context(), filewatch.WatchBatch{Paths: []string{shm}})
+	}()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		release()
+		<-result
+		require.FailNow(t, "OpenCode shared memory change waited for the running sync")
+	}
+	release()
+	<-finished
+
+	writeReloadGeminiSession(t, gemini, "new")
+	require.NoError(t, ingestion.syncWatchBatch(t.Context(), filewatch.WatchBatch{
+		Paths: []string{shm, reloadGeminiSessionPath(gemini, "new")},
+	}))
+	assert.True(t, sessionImported(t, database, "gemini:new"))
+}
+
 func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 	t.Run("returns without waiting for sync", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)

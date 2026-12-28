@@ -63,6 +63,7 @@ type BatchOutcome struct {
 	FailedSessions  int
 	CwdFiltered     int
 	Written         []bool
+	Preserved       []bool
 	// resolved includes actual writes plus user-excluded or trashed sessions.
 	// It stays separate from written so stats and baselines count real writes.
 	Resolved []bool
@@ -88,11 +89,11 @@ func (w *Writer) MarkStaleFailedMemberWrite(ctx context.Context, pw PendingWrite
 	}
 }
 
-// markPreservedTruncatedClaudeForFullReparse marks a preserved Claude session
+// markPreservedForFullReparse marks a preserved session
 // stale so the next sync performs a full replacing parse instead of
 // incrementally appending from the old file_size offset after an in-place
 // rewrite grows past the original file length.
-func (w *Writer) markPreservedTruncatedClaudeForFullReparse(
+func (w *Writer) markPreservedForFullReparse(
 	ctx context.Context, sessionID string,
 ) error {
 	if w.ForceParse || w.ArchiveStore != nil || sessionID == "" {
@@ -102,7 +103,7 @@ func (w *Writer) markPreservedTruncatedClaudeForFullReparse(
 	if w.DB.GetSessionDataVersion(ctx, sessionID) > staleVersion {
 		if err := w.DB.SetSessionDataVersion(ctx, sessionID, staleVersion); err != nil {
 			return fmt.Errorf(
-				"mark preserved claude session %s stale: %w", sessionID, err,
+				"mark preserved session %s stale: %w", sessionID, err,
 			)
 		}
 	}
@@ -230,14 +231,14 @@ func (w *Writer) WriteBatchContext(
 		}
 		if verdict != OK {
 			switch verdict {
-			case OK, sessionWritePreserved:
+			case OK, sessionWritePreserved, sessionWritePreservedFromArchive:
 			case SessionWriteCwdFiltered:
 				outcome.CwdFiltered++
 			case sessionWriteLongerCopyKept:
 				outcome.Resolved[i] = true
 				w.CacheLongerCopyKept(pw)
 			case sessionWritePreservedNeedsFullReparse:
-				if err := w.markPreservedTruncatedClaudeForFullReparse(
+				if err := w.markPreservedForFullReparse(
 					ctx, ApplyIDPrefixToID(w.IDPrefix, pw.Sess.ID),
 				); err != nil {
 					outcome.Err = err
@@ -478,6 +479,10 @@ func (w *Writer) upsertSessionPendingContentForWrite(ctx context.Context,
 // revisesEarlierMessages reports whether an agent's later records change
 // messages it already wrote: Gemini completes a reply by repeating its ID,
 // and the others attach tool results to earlier calls.
+func hasCompactBoundary(messages []parser.ParsedMessage) bool {
+	return slices.ContainsFunc(messages, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })
+}
+
 func revisesEarlierMessages(agent parser.AgentType) bool {
 	return slices.Contains([]parser.AgentType{
 		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
@@ -541,6 +546,9 @@ func shouldReplaceFullParseMessages(
 		// Resuming Command Code v2 rewrites it as v3 and merges tool/user
 		// turns. Ordinals shrink, so appending would lose new turns.
 		pw.Sess.Agent == parser.AgentCommandCode ||
+		// A CodeWhale compaction shortens the source. Its archived messages
+		// are merged back first, so appending by ordinal would lose new ones.
+		(pw.Sess.Agent == parser.AgentDeepSeekTUI && hasCompactBoundary(pw.Msgs)) ||
 		// Grok CLI 2.x (agent-host) sessions emit a complete reconciled
 		// projection from ReconcileProviderHistory: summary-only refreshes and
 		// compacted snapshots merge retained archive rows, while complete
@@ -605,7 +613,7 @@ func (w *Writer) WriteSessionFullWithResolver(
 	}
 	if verdict != OK {
 		if verdict == sessionWritePreservedNeedsFullReparse {
-			if err := w.markPreservedTruncatedClaudeForFullReparse(
+			if err := w.markPreservedForFullReparse(
 				ctx, ApplyIDPrefixToID(w.IDPrefix, pw.Sess.ID),
 			); err != nil {
 				return err

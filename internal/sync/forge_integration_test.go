@@ -27,7 +27,7 @@ func TestSyncEngineForgeBulkSync(t *testing.T) {
 		t,
 		"forge-sync-1",
 		"Forge Bulk Sync",
-		syncenv.ForgeTestContext("Please add Forge support.", "Added Forge support."),
+		syncenv.ForgeTestContext(t, "Please add Forge support.", "Added Forge support."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":360,"output_tokens":55,"cached_input_tokens":85}`,
@@ -53,9 +53,9 @@ func TestForgeRebuildPreservesPushedSession(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			env := syncenv.Setup(t)
 			forge := syncenv.CreateForgeDB(t, env.ForgeDir)
-			forge.AddConversation(t, "reserved", "Reserved", syncenv.ForgeTestContext("native", "native answer"), "2026-05-02 09:58:15", "2026-05-02 10:00:16", `{}`)
+			forge.AddConversation(t, "reserved", "Reserved", syncenv.ForgeTestContext(t, "native", "native answer"), "2026-05-02 09:58:15", "2026-05-02 10:00:16", `{}`)
 			if scenario == "with unreserved" {
-				forge.AddConversation(t, "other", "Other", syncenv.ForgeTestContext("other prompt", "other answer"), "2026-05-02 09:58:15", "2026-05-02 10:00:16", `{}`)
+				forge.AddConversation(t, "other", "Other", syncenv.ForgeTestContext(t, "other prompt", "other answer"), "2026-05-02 09:58:15", "2026-05-02 10:00:16", `{}`)
 			}
 			receipt := db.SessionPushReceipt{SessionID: "forge:reserved", SourceOrigin: "source", PayloadHash: strings.Repeat("a", 64)}
 			write := db.SessionBatchWrite{Session: db.Session{ID: receipt.SessionID, Agent: "forge", Machine: "source", MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: receipt.SessionID, Ordinal: 0, Role: "user", Content: "accepted snapshot"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}
@@ -90,7 +90,7 @@ func TestReconcileWatchRootsGenericDBBackedProviderPreservesArchive(t *testing.T
 		t,
 		"persistent-archive",
 		"Persistent Forge Archive",
-		syncenv.ForgeTestContext("Preserve this prompt.", "Preserved."),
+		syncenv.ForgeTestContext(t, "Preserve this prompt.", "Preserved."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":360,"output_tokens":55,"cached_input_tokens":85}`,
@@ -116,7 +116,7 @@ func TestReconcileWatchRootsForgeDeletedMemberTombstonesSession(t *testing.T) {
 	for _, id := range []string{"deleted-member", "surviving-member"} {
 		forge.AddConversation(
 			t, id, id,
-			syncenv.ForgeTestContext("Prompt for "+id, "Answer for "+id),
+			syncenv.ForgeTestContext(t, "Prompt for "+id, "Answer for "+id),
 			"2026-05-02 09:58:15.741021507",
 			"2026-05-02 10:00:16.848497543",
 			`{"input_tokens":1,"output_tokens":1,"cached_input_tokens":0}`,
@@ -157,7 +157,7 @@ func TestReconcileWatchRootsForgeScopedPassPreservesUnscannedReplacement(t *test
 	forgeA := syncenv.CreateForgeDB(t, rootA)
 	forgeA.AddConversation(
 		t, "moved-member", "Moved member",
-		syncenv.ForgeTestContext("original prompt", "original answer"),
+		syncenv.ForgeTestContext(t, "original prompt", "original answer"),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":1,"output_tokens":1,"cached_input_tokens":0}`,
@@ -167,7 +167,7 @@ func TestReconcileWatchRootsForgeScopedPassPreservesUnscannedReplacement(t *test
 	forgeB := syncenv.CreateForgeDB(t, rootB)
 	forgeB.AddConversation(
 		t, "moved-member", "Moved member",
-		syncenv.ForgeTestContext("replacement prompt", "replacement answer"),
+		syncenv.ForgeTestContext(t, "replacement prompt", "replacement answer"),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:01:16.848497543",
 		`{"input_tokens":2,"output_tokens":2,"cached_input_tokens":0}`,
@@ -193,7 +193,7 @@ func TestSyncSingleSessionForge(t *testing.T) {
 		t,
 		"forge-sync-single",
 		"Forge Single Sync",
-		syncenv.ForgeTestContext("Please add single-sync support.", "Single sync complete."),
+		syncenv.ForgeTestContext(t, "Please add single-sync support.", "Single sync complete."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":360,"output_tokens":55,"cached_input_tokens":85}`,
@@ -233,14 +233,14 @@ func TestSyncForgeMultiConversationIncremental(t *testing.T) {
 	forge.AddConversation(
 		t,
 		"multi-conv-A", "Conversation A",
-		syncenv.ForgeTestContext("First prompt A.", "Answer A."),
+		syncenv.ForgeTestContext(t, "First prompt A.", "Answer A."),
 		"2026-05-02 09:00:00", "2026-05-02 09:01:00",
 		`{"input_tokens":100,"output_tokens":20}`,
 	)
 	forge.AddConversation(
 		t,
 		"multi-conv-B", "Conversation B",
-		syncenv.ForgeTestContext("First prompt B.", "Answer B."),
+		syncenv.ForgeTestContext(t, "First prompt B.", "Answer B."),
 		"2026-05-02 09:00:00", "2026-05-02 09:02:00",
 		`{"input_tokens":120,"output_tokens":25}`,
 	)
@@ -255,7 +255,7 @@ func TestSyncForgeMultiConversationIncremental(t *testing.T) {
 	require.True(t, okA, "session A file info not found after initial sync")
 
 	// Update only B's updated_at (and its context) to simulate a newer version.
-	updatedContextB := syncenv.ForgeTestContext("First prompt B updated.", "Answer B updated.")
+	updatedContextB := syncenv.ForgeTestContext(t, "First prompt B updated.", "Answer B updated.")
 	forge.MustExec(t, "update B updated_at",
 		`UPDATE conversations SET updated_at = '2026-05-02 09:03:00', context = ? WHERE conversation_id = 'multi-conv-B'`,
 		updatedContextB,
@@ -287,7 +287,7 @@ func TestSyncForgeMissingConversation(t *testing.T) {
 	forge.AddConversation(
 		t,
 		"disappearing-conv", "Disappearing",
-		syncenv.ForgeTestContext("I will vanish.", "Gone soon."),
+		syncenv.ForgeTestContext(t, "I will vanish.", "Gone soon."),
 		"2026-05-02 09:00:00", "2026-05-02 09:01:00",
 		`{"input_tokens":50,"output_tokens":10}`,
 	)
@@ -333,7 +333,8 @@ func TestSyncForgeSyncSingleNonExistent(t *testing.T) {
 // Priority 4 — Subagent linking end-to-end
 // ---------------------------------------------------------------------------
 
-func forgeParentContext(childConvID string) string {
+func forgeParentContext(t *testing.T, childConvID string) string {
+	t.Helper()
 	messages := []map[string]any{
 		{
 			"message": map[string]any{
@@ -361,7 +362,8 @@ func forgeParentContext(childConvID string) string {
 			},
 		},
 	}
-	raw, _ := json.Marshal(map[string]any{"messages": messages})
+	raw, err := json.Marshal(map[string]any{"messages": messages})
+	require.NoError(t, err)
 	return string(raw)
 }
 
@@ -376,14 +378,14 @@ func TestSyncForgeSubagentLinking(t *testing.T) {
 	forge.AddConversation(
 		t,
 		parentID, "Parent",
-		forgeParentContext(childID),
+		forgeParentContext(t, childID),
 		"2026-05-02 09:00:00", "2026-05-02 09:01:00",
 		"",
 	)
 	forge.AddConversation(
 		t,
 		childID, "Child",
-		syncenv.ForgeTestContext("Child work.", "Child done."),
+		syncenv.ForgeTestContext(t, "Child work.", "Child done."),
 		"2026-05-02 09:00:30", "2026-05-02 09:01:30",
 		"",
 	)
@@ -424,10 +426,10 @@ func TestSyncForgeSubagentLinkFailureRetriesOnUnchangedPoll(t *testing.T) {
 	env := syncenv.SetupAgent(t, parser.AgentForge)
 	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
 	forge.AddConversation(t, "parent-conv", "Parent",
-		forgeParentContext("child-conv"),
+		forgeParentContext(t, "child-conv"),
 		"2026-05-02 09:00:00", "2026-05-02 09:01:00", "")
 	forge.AddConversation(t, "child-conv", "Child",
-		syncenv.ForgeTestContext("Child work.", "Child done."),
+		syncenv.ForgeTestContext(t, "Child work.", "Child done."),
 		"2026-05-02 09:00:30", "2026-05-02 09:01:30", "")
 	require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
@@ -472,10 +474,10 @@ func TestSyncForgeCanceledImportRetriesLinksOnUnchangedPoll(t *testing.T) {
 			defer env.Engine.Close()
 			forge := syncenv.CreateForgeDB(t, env.ForgeDir)
 			forge.AddConversation(t, "parent-conv", "Parent",
-				forgeParentContext("child-conv"),
+				forgeParentContext(t, "child-conv"),
 				"2026-05-02 09:00:00", "2026-05-02 09:01:00", "")
 			forge.AddConversation(t, "child-conv", "Child",
-				syncenv.ForgeTestContext("Child work.", "Child done."),
+				syncenv.ForgeTestContext(t, "Child work.", "Child done."),
 				"2026-05-02 09:00:30", "2026-05-02 09:01:30", "")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -562,7 +564,7 @@ func TestSyncForgeFailureIsolation(t *testing.T) {
 	forge.AddConversation(
 		t,
 		"valid-conv", "Valid",
-		syncenv.ForgeTestContext("Valid prompt.", "Valid answer."),
+		syncenv.ForgeTestContext(t, "Valid prompt.", "Valid answer."),
 		"2026-05-02 09:00:00", "2026-05-02 09:01:00",
 		`{"input_tokens":50,"output_tokens":10}`,
 	)

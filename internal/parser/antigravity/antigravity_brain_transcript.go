@@ -14,6 +14,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // Antigravity's agent brain writes a plaintext transcript of a conversation to
@@ -328,7 +329,6 @@ func renderAntigravityBrainTranscriptSteps(
 			id := pending[0]
 			pending = pending[1:]
 			output := antigravityToolOutputText(entry.content)
-			raw, _ := json.Marshal(output)
 			steps = append(steps, antigravityBrainTranscriptStep{
 				stepIndex: stepIndex,
 				msg: parser.ParsedMessage{
@@ -339,7 +339,7 @@ func renderAntigravityBrainTranscriptSteps(
 					SourceSubtype: entry.status,
 					ToolResults: []parser.ParsedToolResult{{
 						ToolUseID:     id,
-						ContentRaw:    string(raw),
+						ContentRaw:    stringutil.QuoteJSON(output),
 						ContentLength: len(output),
 					}},
 				},

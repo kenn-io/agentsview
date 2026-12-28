@@ -68,7 +68,8 @@ func (f *forgeTestDB) AddConversation(
 	)
 }
 
-func ForgeTestContext(userPrompt, finalAnswer string) string {
+func ForgeTestContext(t *testing.T, userPrompt, finalAnswer string) string {
+	t.Helper()
 	messages := []map[string]any{
 		{
 			"message": map[string]any{
@@ -159,6 +160,18 @@ func ForgeTestContext(userPrompt, finalAnswer string) string {
 		"conversation_id": "forge-sync-1",
 		"messages":        messages,
 	}
-	raw, _ := json.Marshal(root)
+	raw, err := json.Marshal(root)
+	require.NoError(t, err)
 	return string(raw)
+}
+
+func (f *forgeTestDB) SaveContext(t *testing.T, updatedAt string, entries ...map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"messages": entries})
+	require.NoError(t, err)
+	f.MustExec(t, "save conversation", `INSERT INTO conversations
+		(conversation_id, title, workspace_id, context, created_at, updated_at, metrics)
+		VALUES ('compacted', 'Garden', 1, ?, '2026-05-02 09:00:00', ?, '{}')
+		ON CONFLICT(conversation_id) DO UPDATE SET context = excluded.context, updated_at = excluded.updated_at`,
+		string(raw), updatedAt)
 }

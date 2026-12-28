@@ -87,7 +87,7 @@ func TestParseDiffCoversForge(t *testing.T) {
 	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
 	forge.AddConversation(
 		t, "forge-clean-1", "Forge Clean",
-		syncenv.ForgeTestContext("Add Forge coverage.", "Added Forge coverage."),
+		syncenv.ForgeTestContext(t, "Add Forge coverage.", "Added Forge coverage."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":360,"output_tokens":55,"cached_input_tokens":85}`,
@@ -154,7 +154,7 @@ func TestParseDiffForgeDetectsStoredDrift(t *testing.T) {
 	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
 	forge.AddConversation(
 		t, "forge-drift-1", "Forge Drift",
-		syncenv.ForgeTestContext("Original prompt.", "Original answer."),
+		syncenv.ForgeTestContext(t, "Original prompt.", "Original answer."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":360,"output_tokens":55,"cached_input_tokens":85}`,
@@ -196,13 +196,13 @@ func TestParseDiffDBBackedLimitScopesPerSession(t *testing.T) {
 	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
 	forge.AddConversation(
 		t, "forge-a", "Conversation A",
-		syncenv.ForgeTestContext("Prompt A.", "Answer A."),
+		syncenv.ForgeTestContext(t, "Prompt A.", "Answer A."),
 		"2026-05-02 09:00:00", "2026-05-02 09:01:00",
 		`{"input_tokens":100,"output_tokens":20}`,
 	)
 	forge.AddConversation(
 		t, "forge-b", "Conversation B",
-		syncenv.ForgeTestContext("Prompt B.", "Answer B."),
+		syncenv.ForgeTestContext(t, "Prompt B.", "Answer B."),
 		"2026-05-02 09:00:00", "2026-05-02 09:02:00",
 		`{"input_tokens":120,"output_tokens":25}`,
 	)
@@ -252,14 +252,14 @@ func TestParseDiffDBBackedLimitOrdersByPerSessionMtime(t *testing.T) {
 	// forge-a: sorts first by path, older updated_at.
 	forge.AddConversation(
 		t, "forge-a", "Older A",
-		syncenv.ForgeTestContext("Prompt A.", "Answer A."),
+		syncenv.ForgeTestContext(t, "Prompt A.", "Answer A."),
 		"2026-05-01 09:00:00", "2026-05-01 09:00:00",
 		`{"input_tokens":100,"output_tokens":20}`,
 	)
 	// forge-b: sorts later by path, newer updated_at.
 	forge.AddConversation(
 		t, "forge-b", "Newer B",
-		syncenv.ForgeTestContext("Prompt B.", "Answer B."),
+		syncenv.ForgeTestContext(t, "Prompt B.", "Answer B."),
 		"2026-06-01 09:00:00", "2026-06-01 09:00:00",
 		`{"input_tokens":120,"output_tokens":25}`,
 	)
