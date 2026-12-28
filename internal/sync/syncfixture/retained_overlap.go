@@ -71,7 +71,7 @@ func (probe *RetainedOverlapProbe) WaitAndRelease(t *testing.T) {
 
 func atomicMax[T int32 | int64](value interface {
 	Load() T
-	CompareAndSwap(old, new T) bool
+	CompareAndSwap(current, next T) bool
 }, candidate T,
 ) {
 	for current := value.Load(); candidate > current; current = value.Load() {
