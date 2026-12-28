@@ -5153,7 +5153,7 @@ func (c *Config) VectorExplicitlyDisabled() (bool, error) {
 
 // SharedVectorSetup returns an in-memory setup when the current settings
 // permit it: the named server when one is given, else the built-in server.
-func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, error) {
+func (c *Config) SharedVectorSetup(named *embedlocal.Server, turnOn bool) (Config, bool, error) {
 	var candidate Config
 	eligible := false
 	err := c.withConfigLock(func() error {
@@ -5161,11 +5161,11 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if err != nil {
 			return err
 		}
-		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel) {
+		if !turnOn && (c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel)) {
 			return nil
 		}
 		section, _ := existing["vector"].(map[string]any)
-		if enabled, ok := section["enabled"].(bool); ok && !enabled {
+		if enabled, ok := section["enabled"].(bool); !turnOn && ok && !enabled {
 			return nil
 		}
 		embeddings, _ := section["embeddings"].(map[string]any)
@@ -5207,6 +5207,30 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		return nil
 	})
 	return candidate, eligible, err
+}
+
+// SetVectorDisabled saves an explicit opt-out or removes it to follow the shared choice.
+func (c *Config) SetVectorDisabled(disabled bool) error {
+	return c.withConfigLock(func() error {
+		if !disabled {
+			// Don't overwrite a saved on choice made during setup.
+			off, err := c.VectorExplicitlyDisabled()
+			if err != nil || !off {
+				return err
+			}
+		}
+		existing, _, err := c.vectorSetupCandidate(func(section map[string]any) {
+			if disabled {
+				section["enabled"] = false
+			} else {
+				delete(section, "enabled")
+			}
+		})
+		if err != nil {
+			return err
+		}
+		return c.writeConfigValue("vector", existing["vector"])
+	})
 }
 
 // SaveVectorSetup records the selected action while keeping omitted defaults omitted.
