@@ -1,7 +1,7 @@
 package coretest
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -31,7 +31,7 @@ func UsageCandidateFixture(t *testing.T) *db.DB {
 	tokenMessage := func(id, timestamp, model string) db.Message {
 		return db.Message{
 			SessionID: id, Ordinal: 0, Role: "assistant", Timestamp: timestamp,
-			Model: model, TokenUsage: json.RawMessage(`{"input_tokens":1}`),
+			Model: model, TokenUsage: jsontext.Value(`{"input_tokens":1}`),
 			Content: "answer", ContentLength: 6,
 		}
 	}

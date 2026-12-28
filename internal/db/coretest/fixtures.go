@@ -674,6 +674,8 @@ func CollectIDs(sessions []db.Session) []string {
 	return ids
 }
 
+// InstallDataVersionScopesForTest replaces every version's scope until the
+// returned function runs.
 func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
 	previous, previousSession, previousUsageOnly, previousUsageOnlyProviders := db.DataVersionScopes, db.DataVersionSessionScopes, db.DataVersionUsageOnlyScopes, db.DataVersionUsageOnlyProviders
 	db.DataVersionScopes = scopes
@@ -686,3 +688,11 @@ func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
 }
 
 const TsHour1 = "2024-01-01T01:00:00Z"
+
+// InstallDataVersionSessionScopesForTest replaces the per-session conditions
+// until the returned function runs.
+func InstallDataVersionSessionScopesForTest(scopes map[int]string) func() {
+	previous := db.DataVersionSessionScopes
+	db.DataVersionSessionScopes = scopes
+	return func() { db.DataVersionSessionScopes = previous }
+}

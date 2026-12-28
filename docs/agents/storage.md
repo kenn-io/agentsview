@@ -90,14 +90,14 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
   shares the changed parser. A provider left out keeps stale output marked as
   current.
 - To reparse only some sessions, add a SQL condition over stored rows to
-  `dataVersionSessionScopes`. Add a regression test proving sessions outside
+  `DataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change.
 - A version that lists Claude or Codex needs such a condition. These two usually
   hold most of an archive, so without one, installing the update rereads
   nearly every transcript. If any of their sessions can change, leave the
   condition out and give the reason in the pull request description. Reviewers
   ask for one or the other.
-- Use `transcriptContains(text)` only when the text must appear in the session's
+- Use `TranscriptContains(text)` only when the text must appear in the session's
   own transcript file. Sources the scanner cannot cover remain eligible for
   reparse. Codex transcripts naming a parent remain eligible because their
   output can depend on the parent file. Codex sessions also stay eligible when

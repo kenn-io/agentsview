@@ -14,7 +14,7 @@ import (
 
 func seedToolRateFixture(t *testing.T, d *DB) {
 	t.Helper()
-	data, err := os.ReadFile("testdata/tool_effectiveness.json")
+	data, err := os.ReadFile("coretest/testdata/tool_effectiveness.json")
 	require.NoError(t, err)
 	var cases []SessionBatchWrite
 	require.NoError(t, json.Unmarshal(data, &cases))

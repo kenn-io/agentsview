@@ -1,20 +1,21 @@
 package coretest
 
 import (
+	_ "embed"
 	"encoding/json/v2"
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 )
 
+//go:embed testdata/tool_effectiveness.json
+var toolEffectiveness []byte
+
 func SeedToolRateFixture(t *testing.T, d *db.DB) {
 	t.Helper()
-	data, err := os.ReadFile("testdata/tool_effectiveness.json")
-	require.NoError(t, err)
 	var cases []db.SessionBatchWrite
-	require.NoError(t, json.Unmarshal(data, &cases))
+	require.NoError(t, json.Unmarshal(toolEffectiveness, &cases))
 	var messages []db.Message
 	for _, fixture := range cases {
 		id := fixture.Session.ID

@@ -1,4 +1,4 @@
-package db_test
+package archivedb_test
 
 import (
 	"bufio"
@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -59,7 +60,7 @@ func TestLegacyUpgradePreservesIncompleteRetry(t *testing.T) {
 
 func TestSimulatedScopedUpgradeReparsesUnchangedFreebuffSource(t *testing.T) {
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {parser.AgentCodebuff}}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {parser.AgentCodebuff}}))
 	database := dbtest.OpenTestDB(t)
 	root, unaffected := t.TempDir(), t.TempDir()
 	source := filepath.Join(root, "project", "chats", "2026-09-15T10-00-00.000Z", "chat-messages.json")
@@ -116,7 +117,7 @@ func TestClaudeFormatPRLinkUpgradePreservesSessionIdentity(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(131, 132)
 	assert.ElementsMatch(t, append(providers, parser.AgentGrok), scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	for _, provider := range providers {
 		t.Run(string(provider), func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
@@ -168,7 +169,7 @@ func TestClaudeFormatCommandArgsUpgradeReparsesInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(164, 165)
 	assert.ElementsMatch(t, append(providers, parser.AgentGrok, parser.AgentIflow), scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	const envelope = "<command-message>explain</command-message>\n<command-name>/explain</command-name>\n<command-args>how app.<zone> gets its cert</command-args>"
 	for _, provider := range providers {
 		t.Run(string(provider), func(t *testing.T) {
@@ -226,7 +227,7 @@ func TestClaudePeerMessageUpgradeReparsesInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(165, 166)
 	assert.ElementsMatch(t, providers, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	const peerText = "Another Claude session sent a message: PING"
 	for _, provider := range providers {
 		t.Run(string(provider), func(t *testing.T) {
@@ -291,7 +292,7 @@ func TestClaudePeerMessageUpgradeReparsesInPlace(t *testing.T) {
 
 func TestGrokUpgradePreservesParserRelationship(t *testing.T) {
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: db.ScopedDataVersionProviders(131, 132)}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: db.ScopedDataVersionProviders(131, 132)}))
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	id := "grok:019f6000-0000-7000-8000-000000000011"
@@ -328,7 +329,7 @@ func TestGrokUpgradePreservesParserRelationship(t *testing.T) {
 func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
 	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, db.ScopedDataVersionProviders(193, 194))
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: db.ScopedDataVersionProviders(193, 194)}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: db.ScopedDataVersionProviders(193, 194)}))
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	const origID = "c0000000-0000-4000-8000-000000000193"
@@ -402,7 +403,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.emptyCurrent {
-				t.Cleanup(db.InstallDataVersionScopesForTest(
+				t.Cleanup(coretest.InstallDataVersionScopesForTest(
 					map[int][]parser.AgentType{db.CurrentDataVersion(): {}},
 				))
 			}
@@ -427,7 +428,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		})
 	}
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(
 		map[int][]parser.AgentType{version: {parser.AgentCodebuff}},
 	))
 	database := dbtest.OpenTestDB(t)
@@ -508,7 +509,7 @@ func TestCodexGitBranchUpgradeReparsesCodexInPlace(t *testing.T) {
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	codexRoot, claudeRoot := t.TempDir(), t.TempDir()
@@ -575,7 +576,7 @@ func TestCodexParentInventoryUpgradeRepairsUnchangedForks(t *testing.T) {
 	oldVersion := version - 1
 	agents := []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode}
 	require.ElementsMatch(t, agents, db.ScopedDataVersionProviders(161, 162))
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: agents}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: agents}))
 	for _, agent := range agents {
 		t.Run(string(agent), func(t *testing.T) {
 			ctx := t.Context()
@@ -678,7 +679,7 @@ func TestCodexServiceTierUpgradeReparsesCodexInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(154, 155)
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode}, scope)
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -778,7 +779,7 @@ func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode},
 		scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -836,7 +837,7 @@ func TestCodexTranscriptFidelityUpgradeReparsesInPlace(t *testing.T) {
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentCodexCloud},
 		scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1156,7 +1157,7 @@ func TestCodexCloudToolTextUpgradeReparsesInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(151, 152)
 	assert.Equal(t, []parser.AgentType{parser.AgentCodexCloud}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1213,7 +1214,7 @@ func TestPiSubagentRelationshipUpgradeReparsesInPlace(t *testing.T) {
 		parser.AgentPi, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode,
 	}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1266,7 +1267,7 @@ func TestOMPParentLinkUpgradePreservesSessionIdentityAndCuration(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(157, 158)
 	require.Equal(t, []parser.AgentType{parser.AgentOMP}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	ompRoot, piRoot := t.TempDir(), t.TempDir()
@@ -1571,7 +1572,7 @@ func TestCopilotUsageRecordUpgradeReparsesInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(162, 163)
 	require.Contains(t, scope, parser.AgentCopilot)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	source := filepath.Join(root, "session-state", "receipt-upgrade", "events.jsonl")
@@ -1619,7 +1620,7 @@ func TestCopilotUsageRecordUpgradeReparsesInPlace(t *testing.T) {
 func TestClaudePeerRewindUpgradePreservesBranchOwnership(t *testing.T) {
 	ctx := t.Context()
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		version: db.ScopedDataVersionProviders(165, 166),
 	}))
 	database := dbtest.OpenTestDB(t)
@@ -1766,7 +1767,7 @@ func TestRecordedCostUpgradeReparsesInPlace(t *testing.T) {
 		parser.AgentMiMoCode, parser.AgentIcodemate,
 	}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1823,7 +1824,7 @@ func TestClaudeCostStateUpgradeKeepsSessionTotalApart(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(176, 177)
 	assert.ElementsMatch(t, providers, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
@@ -1895,7 +1896,7 @@ func TestGrokCompactionUpgradeReparsesInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(177, 178)
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentGrok}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1956,7 +1957,7 @@ func TestEvenerCompactionUpgradeReparsesStoredLabels(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(181, 182)
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentEvener}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -2003,7 +2004,7 @@ func TestMusePersonalRunCategoryUpgradeReparsesInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(192, 193)
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentMusePersonal}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	for _, tc := range []struct {
 		fixture          string
 		wantKind         string
@@ -2082,7 +2083,7 @@ func TestClaudeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(188, 189)
 	assert.Contains(t, scope, parser.AgentClaude)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
@@ -2176,7 +2177,7 @@ func TestZCodeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(188, 189)
 	assert.Contains(t, scope, parser.AgentZCode)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
@@ -2318,7 +2319,7 @@ func TestZCodeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
 }
 
 func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(197))
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(197))
 	for _, tc := range []struct {
 		agent       parser.AgentType
 		unavailable string
@@ -2863,7 +2864,7 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 			ctx := t.Context()
 			version := db.CurrentDataVersion()
 			// Seed cache keys at the previous agent version before the condition exists.
-			restoreScopes := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {}})
+			restoreScopes := coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {}})
 			t.Cleanup(restoreScopes)
 			var roots, ids []string
 			var selected string
@@ -2910,8 +2911,8 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 			require.Equal(t, wantInitial, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
 			restoreScopes()
-			t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {agent}}))
-			t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: "id IN (SELECT session_id FROM tool_calls WHERE skill_name IS NOT NULL)"}))
+			t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {agent}}))
+			t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{version: "id IN (SELECT session_id FROM tool_calls WHERE skill_name IS NOT NULL)"}))
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 				if _, err := tx.ExecContext(ctx, "UPDATE tool_calls SET skill_name = 'obsolete' WHERE session_id = ?", selected); err != nil {
 					return err
@@ -2944,7 +2945,7 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 func TestTranscriptScopedUpgrade(t *testing.T) {
 	ctx := t.Context()
 	version := db.CurrentDataVersion()
-	restore := db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {}})
+	restore := coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {}})
 	t.Cleanup(restore)
 	root := t.TempDir()
 	var ids []string
@@ -2967,8 +2968,8 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 	require.Equal(t, 5, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 	restore()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {parser.AgentCodex}}))
-	t.Cleanup(db.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContainsForTest("marker's")}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {parser.AgentCodex}}))
+	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContains("marker's")}))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE messages SET content = 'obsolete' WHERE session_id IN (?, ?)", ids[0], ids[1]); err != nil {
 			return err
@@ -3202,7 +3203,7 @@ func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
 
 	// Later versions may reparse every Codex session; empty them so this test
 	// sees only version 209's narrowing to transcripts with token_usage_record.
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(209))
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(209))
 	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
@@ -3406,7 +3407,7 @@ func TestPiUpgradeReparsesOnlyAffectedSessions(t *testing.T) {
 			require.NoError(t, database.Close())
 
 			// Isolate this upgrade from later changes to Pi sessions.
-			t.Cleanup(db.EmptyDataVersionScopesAfterForTest(tc.from + 1))
+			t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(tc.from + 1))
 			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, dbPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
@@ -3496,7 +3497,7 @@ func TestGeminiToolErrorUpgradeReparsesInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(243, 244)
 	require.Contains(t, scope, parser.AgentGemini)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root, claude := t.TempDir(), t.TempDir()
@@ -3558,7 +3559,7 @@ func TestGeminiToolErrorUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(245))
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(245))
 	const secret = "synthetic-file-body-7f3a"
 	const start = "2026-10-08T12:00:00Z"
 	for _, agent := range []parser.AgentType{parser.AgentGemini, parser.AgentQwen} {
@@ -3658,7 +3659,7 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 }
 
 func TestToolCallFactsUpgrade(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(283))
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(283))
 	ctx := t.Context()
 	root, codex := t.TempDir(), t.TempDir()
 	const plain = "c0000000-0000-4000-8000-000000000259"
@@ -3702,7 +3703,7 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 }
 
 func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(248))
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(248))
 	ctx := t.Context()
 	root := t.TempDir()
 	const id = "c0000000-0000-4000-8000-000000000242"
@@ -3737,7 +3738,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 }
 
 func TestCodexShellCommandUpgradeCompletesSession(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(269))
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(269))
 	ctx := t.Context()
 	root := t.TempDir()
 	const shell, plain = "a0000000-0000-4000-8000-000000000269", "b0000000-0000-4000-8000-000000000269"
@@ -3782,7 +3783,7 @@ func TestCodexShellCommandUpgradeCompletesSession(t *testing.T) {
 }
 
 func TestLocalCommandUpgradeReparsesInPlace(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(253))
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(253))
 	ctx := t.Context()
 	root := t.TempDir()
 	for id, content := range map[string]string{"exit": "<command-name>/exit</command-name><command-message>exit</command-message>", "shell": "<bash-input>git status</bash-input>", "plain": "Hello"} {
@@ -4038,7 +4039,7 @@ func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
 }
 
 func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(261))
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(261))
 	ctx := t.Context()
 	root := t.TempDir()
 	const chat = "tmp/project/chats/session-2026-12-21T12-00-images.json"
@@ -4128,7 +4129,7 @@ func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
 }
 
 func TestHermesCompactedMessagesUpgrade(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(285))
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(285))
 	ctx := t.Context()
 	hermesRoot, claudeRoot := t.TempDir(), t.TempDir()
 	sessionsDir := filepath.Join(hermesRoot, "sessions")

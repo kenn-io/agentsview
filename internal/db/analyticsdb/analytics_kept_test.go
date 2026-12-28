@@ -472,20 +472,20 @@ func TestAnalyticsKeptRestoreRewrite(t *testing.T) {
 			require.Equal(t, analytics, newAnalytics)
 			calls := [3]int{}
 			read := func() (ToolsAnalyticsResponse, VelocityResponse, SignalsAnalyticsResponse) {
-				tools, err := keptAnalytics(ctx, New(d.DB), "tools", filter, func(ctx context.Context, f db.AnalyticsFilter) (ToolsAnalyticsResponse, error) {
+				tools, err := keptAnalytics(ctx, d, "tools", filter, func(ctx context.Context, f db.AnalyticsFilter) (ToolsAnalyticsResponse, error) {
 					calls[0]++
 					return d.analyticsTools(ctx, f)
 				})
 				require.NoError(t, err)
 				require.Equal(t, 1, tools.TotalCalls)
 				require.Equal(t, tc.afterTool, tools.ByTool[0].ToolName)
-				velocity, err := keptAnalytics(ctx, New(d.DB), "velocity", filter, func(ctx context.Context, f db.AnalyticsFilter) (VelocityResponse, error) {
+				velocity, err := keptAnalytics(ctx, d, "velocity", filter, func(ctx context.Context, f db.AnalyticsFilter) (VelocityResponse, error) {
 					calls[1]++
 					return d.analyticsVelocity(ctx, f)
 				})
 				require.NoError(t, err)
 				require.InDelta(t, tc.afterChars, velocity.Overall.CharsPerActiveMin, 0)
-				result, err := keptAnalytics(ctx, New(d.DB), "signals", filter, func(ctx context.Context, f db.AnalyticsFilter) (SignalsAnalyticsResponse, error) {
+				result, err := keptAnalytics(ctx, d, "signals", filter, func(ctx context.Context, f db.AnalyticsFilter) (SignalsAnalyticsResponse, error) {
 					calls[2]++
 					return d.analyticsSignals(ctx, f)
 				})

@@ -1,4 +1,4 @@
-package db_test
+package archivedb_test
 
 import (
 	"maps"

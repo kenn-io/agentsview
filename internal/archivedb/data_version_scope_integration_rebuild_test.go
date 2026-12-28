@@ -1,4 +1,4 @@
-package rebuilddb_test
+package archivedb_test
 
 import (
 	"database/sql"

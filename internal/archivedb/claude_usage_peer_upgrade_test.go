@@ -1,4 +1,4 @@
-package db_test
+package archivedb_test
 
 import (
 	"bufio"
@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -22,7 +23,7 @@ import (
 func TestClaudeUsagePeerUpgradePreservesConversation(t *testing.T) {
 	ctx := t.Context()
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		version: db.ScopedDataVersionProviders(165, 166),
 	}))
 	database := dbtest.OpenTestDB(t)

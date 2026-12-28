@@ -353,6 +353,7 @@ func BenchmarkSessionExportFolderFields(b *testing.B) {
 	_, err = fixture.db.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'bench-machine')`)
 	require.NoError(b, err)
 	fixture.db.SetReportingMachine("bench-machine")
+	exports := New(analyticsdb.New(fixture.db))
 
 	type benchCase struct {
 		name    string
@@ -366,7 +367,7 @@ func BenchmarkSessionExportFolderFields(b *testing.B) {
 	run := func(tc benchCase) {
 		b.Run(tc.name, func(b *testing.B) {
 			opts := SessionExportOptions{Fields: tc.fields, Filter: db.SessionFilter{Project: tc.project}}
-			pages, err := New(analyticsdb.New(fixture.db)).ExportAllSessionSummaries(b.Context(), opts)
+			pages, err := exports.ExportAllSessionSummaries(b.Context(), opts)
 			require.NoError(b, err)
 			total := 0
 			for _, page := range pages {
@@ -381,7 +382,7 @@ func BenchmarkSessionExportFolderFields(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				_, err := New(analyticsdb.New(fixture.db)).ExportAllSessionSummaries(b.Context(), opts)
+				_, err := exports.ExportAllSessionSummaries(b.Context(), opts)
 				require.NoError(b, err)
 			}
 		})

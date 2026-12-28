@@ -1,6 +1,6 @@
 //go:build fts5
 
-package db_test
+package archivedb_test
 
 import (
 	"testing"

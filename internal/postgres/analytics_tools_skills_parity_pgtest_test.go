@@ -473,7 +473,7 @@ func TestToolEffectivenessSQLitePGParity(t *testing.T) {
 	call := func(id string, ordinal int, ts, tool, model, input, result string) db.Message {
 		return db.Message{SessionID: id, Ordinal: ordinal, Timestamp: ts, Role: "assistant", Model: model, HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: id, ToolName: tool, Category: tool, InputJSON: input, ResultContent: result}}}
 	}
-	data, err := os.ReadFile("../db/testdata/tool_effectiveness.json")
+	data, err := os.ReadFile("../db/coretest/testdata/tool_effectiveness.json")
 	require.NoError(t, err)
 	var cases []db.SessionBatchWrite
 	require.NoError(t, json.Unmarshal(data, &cases))

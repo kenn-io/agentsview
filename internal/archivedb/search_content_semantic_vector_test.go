@@ -1,6 +1,6 @@
 // ABOUTME: end-to-end semantic search tests wiring a real internal/vector
 // ABOUTME: index into db.SearchContent, pinning anchor-local snippet centering.
-package db_test
+package archivedb_test
 
 import (
 	"context"

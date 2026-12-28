@@ -1,4 +1,4 @@
-package analyticsdb_test
+package archivedb_test
 
 import (
 	"os"
