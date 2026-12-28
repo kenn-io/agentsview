@@ -220,8 +220,13 @@ func TestPoolPatternSkipsPackagesWithoutTests(t *testing.T) {
 	assert.Contains(t, out.String(), "TestFine")
 	assert.NotContains(t, out.String(), "helpers")
 
-	pool.packages = []string{"./helpers"}
-	require.ErrorContains(t, run(t.Context(), pool, &out, &stderr), "has no tests")
+	pool.packages = []string{"./tests", "./.../helpers"}
+	require.NoError(t, run(t.Context(), pool, &out, &stderr), stderr.String())
+
+	for _, named := range [][]string{{"./helpers"}, {"./tests/...", "./helpers"}} {
+		pool.packages = named
+		require.ErrorContains(t, run(t.Context(), pool, &out, &stderr), "has no tests", "%v", named)
+	}
 }
 
 func TestInterleaveAlternatesPackages(t *testing.T) {
