@@ -494,8 +494,8 @@ For Claude Code and Codex, a session that starts in `app` and runs
   `project` already identifies it.
 - AgentsView reads commands without running them. It misses paths built from
   variables other than `$HOME` or from command output, files a script opens
-  itself, here-document text, bare names such as `ls payments`, Git Bash paths
-  such as `/c/work`, and commands you enter with `!`.
+  itself, here-document text, bare names such as `ls payments`, paths inside long
+  options such as `--file=../payments/x`, Git Bash paths such as `/c/work`, and commands you enter with `!`.
 - AgentsView assumes each `cd` with a literal path succeeds and changes the
   directory for later commands, even inside a pipeline. If a `cd` fails, gets
   skipped, or runs in a pipeline, AgentsView can miss a later relative path or
