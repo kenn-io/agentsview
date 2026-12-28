@@ -13560,7 +13560,10 @@ func (e *Engine) reconcileProviderHistoryContext(
 			messages, err := store.GetAllMessages(
 				ctx, candidate.Session.ID,
 			)
-			if err == nil && len(messages) > 0 {
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if len(messages) > 0 {
 				prior = &ingest.PriorSession{
 					Session: candidate.Session, Messages: messages,
 				}
@@ -13588,11 +13591,17 @@ func (e *Engine) reconcileProviderHistoryContext(
 				stored, err := store.GetSessionFull(
 					ctx, candidate.Session.ID,
 				)
-				if err == nil && stored != nil {
-					messages, messagesErr := store.GetAllMessages(
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if stored != nil {
+					messages, err := store.GetAllMessages(
 						ctx, candidate.Session.ID,
 					)
-					if messagesErr == nil && len(messages) > 0 {
+					if err != nil {
+						return ingest.HistoryResult{}, err
+					}
+					if len(messages) > 0 {
 						prior = &ingest.PriorSession{
 							Session: *stored, Messages: messages,
 						}
