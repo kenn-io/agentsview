@@ -84,3 +84,60 @@ CREATE TABLE insights (
 );
 CREATE INDEX idx_insights_lookup
     ON insights(type, date_from, project);`
+
+const LegacyArchiveRows = `
+INSERT INTO sessions (
+    id, project, machine, agent, first_message, message_count,
+    file_path, file_size, file_mtime, file_hash
+) VALUES (
+    'legacy-session', 'project-a', 'local', 'claude',
+    'archived prompt', 1, '/archive/session.jsonl', 128, 42, 'legacy-hash'
+);
+INSERT INTO messages (
+    id, session_id, ordinal, role, content, has_tool_use, content_length
+) VALUES (
+    1, 'legacy-session', 0, 'assistant', 'archived answer', 1, 15
+);
+INSERT INTO tool_calls (
+    id, message_id, session_id, tool_name, category
+) VALUES (
+    1, 1, 'legacy-session', 'Read', 'Read'
+);`
+
+const LegacyMessagesAndToolCallsSchema = `
+CREATE TABLE messages (
+    id             INTEGER PRIMARY KEY,
+    session_id     TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    ordinal        INTEGER NOT NULL,
+    role           TEXT NOT NULL,
+    content        TEXT NOT NULL,
+    timestamp      TEXT,
+    has_thinking   INTEGER NOT NULL DEFAULT 0,
+    has_tool_use   INTEGER NOT NULL DEFAULT 0,
+    content_length INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(session_id, ordinal)
+);
+CREATE TABLE tool_calls (
+    id         INTEGER PRIMARY KEY,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    tool_name  TEXT NOT NULL,
+    category   TEXT NOT NULL
+);`
+
+const PreParentLegacySchema = `
+CREATE TABLE sessions (
+    id          TEXT PRIMARY KEY,
+    project     TEXT NOT NULL,
+    machine     TEXT NOT NULL DEFAULT 'local',
+    agent       TEXT NOT NULL DEFAULT 'claude',
+    first_message TEXT,
+    started_at  TEXT,
+    ended_at    TEXT,
+    message_count INTEGER NOT NULL DEFAULT 0,
+    file_path   TEXT,
+    file_size   INTEGER,
+    file_mtime  INTEGER,
+    file_hash   TEXT,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);` + LegacyMessagesAndToolCallsSchema

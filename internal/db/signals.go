@@ -205,7 +205,7 @@ func usageOnlySignalUpdate() SessionSignalUpdate {
 	}
 }
 
-func settleUsageOnlySignalsTx(
+func SettleUsageOnlySignalsTx(
 	tx transactionQueries, sessionID string,
 ) error {
 	if err := updateSessionSignalsTx(
@@ -241,7 +241,7 @@ func (db *DB) SettleUsageOnlySignals(ctx context.Context, sessionID string) erro
 		return fmt.Errorf("beginning usage-only signal tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := settleUsageOnlySignalsTx(tx, sessionID); err != nil {
+	if err := SettleUsageOnlySignalsTx(tx, sessionID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -265,7 +265,7 @@ func (db *DB) UpdateSessionSignals(ctx context.Context,
 	}
 	defer func() { _ = tx.Rollback() }()
 	if db.UsageOnlyStorage() {
-		err = settleUsageOnlySignalsTx(tx, sessionID)
+		err = SettleUsageOnlySignalsTx(tx, sessionID)
 	} else {
 		if db.ArchiveContent().OmitsToolContent() {
 			u.ToolObservations = []ToolObservation{}

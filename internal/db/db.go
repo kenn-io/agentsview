@@ -58,7 +58,7 @@ const (
 	DataVersion                         = 287
 )
 
-const archiveOnlyVersionBase = 1 << 20
+const ArchiveOnlyVersionBase = 1 << 20
 
 const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
@@ -318,7 +318,7 @@ type DB struct {
 	writer     atomic.Pointer[sql.DB]
 	reader     atomic.Pointer[sql.DB]
 	reads      readRegistry
-	UsageCache *usageCacheManager
+	UsageCache *UsageCacheManager
 	followers  []Follower
 	// cacheGeneration advances when a pricing change or a reopen makes kept
 	// results stale.
@@ -2187,7 +2187,7 @@ func probeDatabaseConn(ctx context.Context,
 	if schema {
 		return true, false, false, false, nil
 	}
-	fullRebuild = archiveOnly || version < fullRebuildDataVersion()
+	fullRebuild = archiveOnly || version < FullRebuildDataVersion()
 	// Archive-only archives cannot reparse sources, so any stale version
 	// needs their preservation rebuild.
 	countScoped := includeScoped || archiveOnly
@@ -2250,21 +2250,21 @@ func ReadUserVersion(ctx context.Context, conn interface {
 }
 
 // Reserve two small ranges outside normal parser versions for pending fills.
-const usageCounterFillVersionBase = 1 << 30
+const UsageCounterFillVersionBase = 1 << 30
 
 func isUsageCounterFillVersion(version int) bool {
-	version -= usageCounterFillVersionBase
+	version -= UsageCounterFillVersionBase
 	return (version >= 0 && version <= DataVersion) ||
-		(version >= archiveOnlyVersionBase && version <= archiveOnlyVersionBase+DataVersion)
+		(version >= ArchiveOnlyVersionBase && version <= ArchiveOnlyVersionBase+DataVersion)
 }
 
 // DecodeUserVersion returns the parser version and permanent archive-only mode.
 func DecodeUserVersion(version int) (int, bool) {
 	if isUsageCounterFillVersion(version) {
-		version -= usageCounterFillVersionBase
+		version -= UsageCounterFillVersionBase
 	}
-	if version >= archiveOnlyVersionBase {
-		return version - archiveOnlyVersionBase, true
+	if version >= ArchiveOnlyVersionBase {
+		return version - ArchiveOnlyVersionBase, true
 	}
 	return version, false
 }
@@ -2275,7 +2275,7 @@ func WriteUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
 		return err
 	}
 	if isUsageCounterFillVersion(current) {
-		version += usageCounterFillVersionBase
+		version += UsageCounterFillVersionBase
 	}
 	var metadataExists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'archive_metadata')`).Scan(&metadataExists); err != nil {
@@ -2287,7 +2287,7 @@ func WriteUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
 			return err
 		}
 		if archiveOnly {
-			version += archiveOnlyVersionBase
+			version += ArchiveOnlyVersionBase
 		}
 	}
 	_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
@@ -3153,7 +3153,7 @@ END;
 
 const secretScanCandidateIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_secret_scan_version ON sessions(COALESCE(secrets_rules_version, ''))`
 
-func applySchemaColumnMigrations(ctx context.Context, w *WriteHandle, progress OpenProgressFunc) error {
+func ApplySchemaColumnMigrations(ctx context.Context, w *WriteHandle, progress OpenProgressFunc) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("starting column migration transaction: %w", err)
@@ -3328,7 +3328,7 @@ func RepairLegacySchemaBeforeInit(ctx context.Context, w *WriteHandle, progress 
 	if err != nil {
 		return fmt.Errorf("reading repaired archive version: %w", err)
 	}
-	if err := WriteUserVersion(ctx, tx, min(version, fullRebuildDataVersion()-1)); err != nil {
+	if err := WriteUserVersion(ctx, tx, min(version, FullRebuildDataVersion()-1)); err != nil {
 		return fmt.Errorf("marking repaired archive stale: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -3341,11 +3341,11 @@ func RepairLegacySchemaBeforeInit(ctx context.Context, w *WriteHandle, progress 
 // together keep the three sessions-table triggers that populate
 // artifact_export_queue upgradable across releases. They are applied here
 // rather than in schema.sql because the CREATE bodies reference columns added
-// by applySchemaColumnMigrations; running them at schema-init time would fire
+// by ApplySchemaColumnMigrations; running them at schema-init time would fire
 // "no such column" errors against a legacy archive before those columns
 // exist.
 //
-// The drops run BEFORE applySchemaColumnMigrations and the creates run AFTER:
+// The drops run BEFORE ApplySchemaColumnMigrations and the creates run AFTER:
 // a trigger left over from a previous release must not still be attached to
 // the sessions table while column migrations run, because a future
 // migration that rebuilds the table (rather than a plain ALTER TABLE ADD
@@ -3492,7 +3492,7 @@ END;
 // startup. When deferMaintenance is true on a populated archive, secondary
 // index builds, index widenings, statistics optimization, and O(N) backfills
 // are deferred to RunDeferredMaintenance so daemon HTTP startup stays O(1).
-// Schema-only callers use applySchemaColumnMigrations directly.
+// Schema-only callers use ApplySchemaColumnMigrations directly.
 func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, deferMessageFTSRepair, deferMaintenance bool) error {
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
@@ -3519,7 +3519,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := applySchemaColumnMigrations(ctx, w, progress); err != nil {
+	if err := ApplySchemaColumnMigrations(ctx, w, progress); err != nil {
 		return err
 	}
 	deferWork := false
@@ -3613,7 +3613,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	// Normalize legacy Devin message IDs synchronously before any background
 	// rebuild copies pinned messages and recall evidence from this archive.
-	// This is a no-op once user_version >= devinSourceUUIDScopeVersion.
+	// This is a no-op once user_version >= DevinSourceUUIDScopeVersion.
 	if err := scopeLegacyDevinSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
@@ -4060,7 +4060,7 @@ func (db *DB) RequeueAllArtifactExports(ctx context.Context) error {
 //
 // This lives here rather than in schema.sql because schema.sql runs
 // unconditionally on every Open() (via db.init) before
-// applySchemaColumnMigrations has a chance to add sync_marker to a
+// ApplySchemaColumnMigrations has a chance to add sync_marker to a
 // pre-existing sessions table, and a trigger body referencing a column that
 // doesn't exist yet fails to create. Running it here, right after the
 // column migration, guarantees the column is present first.

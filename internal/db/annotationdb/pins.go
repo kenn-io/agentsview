@@ -1,74 +1,33 @@
-package db
+package annotationdb
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"go.kenn.io/agentsview/internal/db"
 )
-
-// PinnedMessage represents a row in the pinned_messages table.
-type PinnedMessage struct {
-	MessageKey string  `json:"message_key,omitempty"`
-	Unresolved bool    `json:"unresolved,omitempty"`
-	ID         int64   `json:"id"`
-	SessionID  string  `json:"session_id"`
-	MessageID  int64   `json:"message_id"`
-	Ordinal    int     `json:"ordinal"`
-	Note       *string `json:"note,omitempty"`
-	Content    *string `json:"content,omitempty"`
-	Role       *string `json:"role,omitempty"`
-	CreatedAt  string  `json:"created_at"`
-
-	// Session metadata — populated only for the "all pins" query.
-	SessionProject      *string `json:"session_project,omitempty"`
-	SessionAgent        *string `json:"session_agent,omitempty"`
-	SessionDisplayName  *string `json:"session_display_name,omitempty"`
-	SessionFirstMessage *string `json:"session_first_message,omitempty"`
-}
-
-const pinnedBaseCols = `id, session_id, message_id, ordinal, note, created_at`
-
-func scanPinnedRow(rs RowScanner) (PinnedMessage, error) {
-	var p PinnedMessage
-	err := rs.Scan(
-		&p.ID, &p.SessionID, &p.MessageID,
-		&p.Ordinal, &p.Note, &p.CreatedAt,
-	)
-	return p, err
-}
-
-func scanPinnedRowWithContent(rs RowScanner) (PinnedMessage, error) {
-	var p PinnedMessage
-	err := rs.Scan(
-		&p.ID, &p.SessionID, &p.MessageID,
-		&p.Ordinal, &p.Note, &p.CreatedAt,
-		&p.Content, &p.Role,
-		&p.SessionProject, &p.SessionAgent, &p.SessionDisplayName,
-		&p.SessionFirstMessage,
-	)
-	return p, err
-}
 
 // PinMessage creates a pin for a message. If the message is
 // already pinned, the note is updated. The message must belong to
 // the specified session (enforced via INSERT ... SELECT).
-func (db *DB) PinMessage(ctx context.Context,
+func (store *Annotation) PinMessage(ctx context.Context,
 	sessionID string, messageID int64, note *string,
 ) (int64, error) {
-	if db.UsageOnlyStorage() {
+	if store.UsageOnlyStorage() {
 		// A usage archive stores no free text, and a note is free text.
 		note = nil
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 
 	// Use INSERT ... SELECT to enforce session-message ownership
 	// and read ordinal from the messages table (not the client).
 	// RowsAffected is not checked because SQLite may report 0 on
 	// an idempotent upsert (same note value). Instead we rely on
 	// the subsequent SELECT to detect a missing pin.
-	if _, err := db.Writer().Exec(ctx,
+	if _, err := store.Writer().Exec(ctx,
 		`INSERT INTO pinned_messages (session_id, message_id, ordinal, note)
 		 SELECT ?, m.id, m.ordinal, ?
 		 FROM messages m
@@ -83,7 +42,7 @@ func (db *DB) PinMessage(ctx context.Context,
 	// upsert in SQLite). If no row exists the message did not
 	// belong to the session (the INSERT ... SELECT matched nothing).
 	var id int64
-	err := db.Writer().QueryRow(ctx,
+	err := store.Writer().QueryRow(ctx,
 		"SELECT id FROM pinned_messages WHERE session_id = ? AND message_id = ?",
 		sessionID, messageID,
 	).Scan(&id)
@@ -97,10 +56,10 @@ func (db *DB) PinMessage(ctx context.Context,
 }
 
 // UnpinMessage removes a pin.
-func (db *DB) UnpinMessage(ctx context.Context, sessionID string, messageID int64) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	_, err := db.Writer().Exec(ctx,
+func (store *Annotation) UnpinMessage(ctx context.Context, sessionID string, messageID int64) error {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	_, err := store.Writer().Exec(ctx,
 		"DELETE FROM pinned_messages WHERE session_id = ? AND message_id = ?",
 		sessionID, messageID,
 	)
@@ -111,59 +70,10 @@ func (db *DB) UnpinMessage(ctx context.Context, sessionID string, messageID int6
 // Pass empty sessionID for all pins across all sessions.
 // When listing all pins, message content and role are included.
 // project is only applied when sessionID is empty.
-func (db *DB) ListPinnedMessages(
+func (store *Annotation) ListPinnedMessages(
 	ctx context.Context, sessionID string, project string,
-) ([]PinnedMessage, error) {
-	return pinnedMessagesWithQuerier(ctx, db.Reader(), sessionID, project)
-}
-
-func pinnedMessagesWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID, project string) ([]PinnedMessage, error) {
-	var query string
-	var args []any
-	if sessionID != "" {
-		query = "SELECT " + pinnedBaseCols +
-			" FROM pinned_messages WHERE session_id = ?" +
-			" ORDER BY created_at DESC"
-		args = []any{sessionID}
-	} else {
-		// Join sessions to exclude trashed sessions and include
-		// session metadata (project, agent, display_name) so the
-		// frontend doesn't need a separate lookup.
-		query = `SELECT p.id, p.session_id, p.message_id, p.ordinal,
-				p.note, p.created_at, m.content, m.role,
-				s.project, s.agent, COALESCE(s.display_name, s.session_name), s.first_message
-			FROM pinned_messages p
-			JOIN sessions s ON p.session_id = s.id AND s.deleted_at IS NULL
-			LEFT JOIN messages m ON p.message_id = m.id`
-		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-		if pred := b.ProjectPredicate("s.project", project, true); pred != "" {
-			query, args = query+" WHERE "+pred, b.Args()
-		}
-		query += " ORDER BY p.created_at DESC LIMIT 500"
-	}
-
-	rows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("listing pinned messages: %w", err)
-	}
-	defer rows.Close()
-
-	var pins []PinnedMessage
-	withContent := sessionID == ""
-	for rows.Next() {
-		var p PinnedMessage
-		var scanErr error
-		if withContent {
-			p, scanErr = scanPinnedRowWithContent(rows)
-		} else {
-			p, scanErr = scanPinnedRow(rows)
-		}
-		if scanErr != nil {
-			return nil, fmt.Errorf("scanning pinned message: %w", scanErr)
-		}
-		pins = append(pins, p)
-	}
-	return pins, rows.Err()
+) ([]db.PinnedMessage, error) {
+	return db.PinnedMessagesWithQuerier(ctx, store.Reader(), sessionID, project)
 }
 
 // PinCurationEntry is one pinned message's full curation-relevant identity:
@@ -190,11 +100,11 @@ type PinCurationEntry struct {
 // cost is bounded by the number of pinned rows, not archive size; mirror
 // pushes use it to load the pin side of the curation set without listing
 // every mirror session.
-func (db *DB) ListPinnedSessionIDsForScope(
+func (store *Annotation) ListPinnedSessionIDsForScope(
 	ctx context.Context, projects, excludeProjects []string,
 ) ([]string, error) {
 	where, args := curationScopeWhere("s", projects, excludeProjects)
-	rows, err := db.Reader().QueryContext(ctx,
+	rows, err := store.Reader().QueryContext(ctx,
 		`SELECT DISTINCT pm.session_id FROM pinned_messages pm
 		 JOIN sessions s ON s.id = pm.session_id`+where+
 			` ORDER BY pm.session_id`,
@@ -217,10 +127,10 @@ func (db *DB) ListPinnedSessionIDsForScope(
 }
 
 // GetPinnedMessageIDs returns message IDs that are pinned for a session.
-func (db *DB) GetPinnedMessageIDs(
+func (store *Annotation) GetPinnedMessageIDs(
 	ctx context.Context, sessionID string,
 ) (map[int64]bool, error) {
-	rows, err := db.Reader().QueryContext(ctx,
+	rows, err := store.Reader().QueryContext(ctx,
 		"SELECT message_id FROM pinned_messages WHERE session_id = ?",
 		sessionID,
 	)

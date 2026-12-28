@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -375,7 +376,7 @@ func (s *Server) generateCannedInsight(
 	var id int64
 	err = s.SerializeArchiveWrite(ctx, func() error {
 		var insertErr error
-		id, insertErr = s.db.InsertInsight(ctx, db.Insight{
+		id, insertErr = s.db.InsertInsight(ctx, annotationdb.Insight{
 			Type:            insight.CannedType,
 			DateFrom:        req.DateFrom,
 			DateTo:          req.DateTo,
@@ -416,7 +417,7 @@ func (s *Server) generateCannedInsight(
 	sendJSON("done", saved)
 }
 
-func markInsightCacheHit(s *db.Insight) {
+func markInsightCacheHit(s *annotationdb.Insight) {
 	if s == nil {
 		return
 	}

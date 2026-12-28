@@ -64,7 +64,7 @@ func refreshMessageDiffImageTextTx(tx transactionQueries, sessionID string, plan
 		return RefreshImageTextOccurrencesTx(tx, sessionID)
 	}
 	msgs := append([]Message(nil), plan.inserts...)
-	for _, update := range plan.updates {
+	for _, update := range plan.Updates {
 		msgs = append(msgs, update.msg)
 	}
 	return refreshIncrementalImageTextOccurrencesTx(tx, sessionID, msgs, nil)

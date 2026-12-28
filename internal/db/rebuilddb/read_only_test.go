@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	_ "github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
@@ -18,7 +20,7 @@ func TestOpenReadOnlyCopyHelpersReturnErrReadOnly(t *testing.T) {
 	readonly := New(coretest.OpenReadOnlyTestDB(t, dstPath))
 
 	coretest.RequireReadOnlyOp(t, "CopyInsightsFrom", func() error {
-		return readonly.CopyInsightsFrom(t.Context(), srcPath)
+		return annotationdb.New(readonly.DB).CopyInsightsFrom(t.Context(), srcPath)
 	})
 	coretest.RequireReadOnlyOp(t, "CopyOrphanedDataFrom", func() error {
 		_, err := readonly.CopyOrphanedDataFrom(t.Context(), srcPath)

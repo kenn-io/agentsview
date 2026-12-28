@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -36,7 +37,7 @@ func SeedCommitLinks(t *testing.T, d *archivedb.DB) {
 	require.NoError(t, err)
 }
 
-func AssertCommitLinkParity(t *testing.T, local *archivedb.DB, store db.CommitLinkReader) {
+func AssertCommitLinkParity(t *testing.T, local *archivedb.DB, store annotationdb.CommitLinkReader) {
 	t.Helper()
 	queries := []string{"ABC1234567890123456789012345678901234567", "abc1234", "abc123456", "deadbee", strings.Repeat("b", 40), strings.Repeat("c", 40), strings.Repeat("a", 64)}
 	want, err := local.CommitSessionLinks(t.Context(), queries, "")
@@ -85,7 +86,7 @@ func AssertCommitLinkParity(t *testing.T, local *archivedb.DB, store db.CommitLi
 
 // AssertRetainedCommitLinkScope checks that an archive can reproduce filtered
 // retained links even when the replica has no previous project evidence.
-func AssertRetainedCommitLinkScope(t *testing.T, local *archivedb.DB, reader func() db.CommitLinkReader, push func(projects, exclude []string)) {
+func AssertRetainedCommitLinkScope(t *testing.T, local *archivedb.DB, reader func() annotationdb.CommitLinkReader, push func(projects, exclude []string)) {
 	t.Helper()
 	require.NoError(t, local.DeleteSession(t.Context(), "commit-delete"))
 	for _, step := range []struct {
@@ -124,7 +125,7 @@ func AssertRetainedCommitLinkScope(t *testing.T, local *archivedb.DB, reader fun
 }
 
 // AssertTrailerIncrementalPush checks changes without rewriting the transcript.
-func AssertTrailerIncrementalPush(t *testing.T, local *archivedb.DB, reader func() db.CommitLinkReader, push func()) {
+func AssertTrailerIncrementalPush(t *testing.T, local *archivedb.DB, reader func() annotationdb.CommitLinkReader, push func()) {
 	t.Helper()
 	_, err := local.StoreTrailerCommitLinks(t.Context(), "trailer-repo", "https://github.com/example/trailer-repo.git", []gitlog.TrailerCommit{
 		{SHA: strings.Repeat("c", 40), Sessions: []string{"claude:commit-trailer"}, Subject: "Amended editor change", CommittedAt: "2026-01-01T00:01:00Z"},
@@ -139,7 +140,7 @@ func AssertTrailerIncrementalPush(t *testing.T, local *archivedb.DB, reader func
 }
 
 // AssertRetainedCommitLink checks the deleted fixture's visibility and evidence.
-func AssertRetainedCommitLink(t *testing.T, reader db.CommitLinkReader, want bool) {
+func AssertRetainedCommitLink(t *testing.T, reader annotationdb.CommitLinkReader, want bool) {
 	t.Helper()
 	links, err := reader.SessionCommitLinks(t.Context(), "commit-delete")
 	require.NoError(t, err)
@@ -196,7 +197,7 @@ func RebuildCommitArchive(t *testing.T, source *archivedb.DB, policy config.Arch
 	return rebuilt
 }
 
-func AssertSharedCommitLinks(t *testing.T, reader db.CommitLinkReader, shared int, distinct ...string) {
+func AssertSharedCommitLinks(t *testing.T, reader annotationdb.CommitLinkReader, shared int, distinct ...string) {
 	t.Helper()
 	links, err := reader.SessionCommitLinks(t.Context(), "shared")
 	require.NoError(t, err)

@@ -1719,7 +1719,7 @@ func (db *DB) insertMessages(ctx context.Context,
 			return err
 		}
 		if db.UsageOnlyStorage() {
-			err = settleUsageOnlySignalsTx(tx, sessionID)
+			err = SettleUsageOnlySignalsTx(tx, sessionID)
 		} else {
 			err = InvalidateSessionSignalsTx(ctx, tx, sessionID)
 		}
@@ -2096,7 +2096,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}
 	if db.UsageOnlyStorage() {
-		if err := settleUsageOnlySignalsTx(tx, sessionID); err != nil {
+		if err := SettleUsageOnlySignalsTx(tx, sessionID); err != nil {
 			return false, err
 		}
 		signalsMaintained = true
@@ -2345,7 +2345,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	if err := refreshMessageDiffImageTextTx(tx, sessionID, plan, useDiff); err != nil {
 		return err
 	}
-	if !useDiff || len(plan.updates) > 0 {
+	if !useDiff || len(plan.Updates) > 0 {
 		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx, tx, sessionID, &pendingRecallRevocations,
 		); err != nil {
@@ -2366,7 +2366,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		return err
 	}
 	if db.UsageOnlyStorage() {
-		err = settleUsageOnlySignalsTx(tx, sessionID)
+		err = SettleUsageOnlySignalsTx(tx, sessionID)
 	} else {
 		// The new messages invalidate any findings scanned from the old content,
 		// so clear them and reset the scan state (empty version => secrets scan
@@ -2754,7 +2754,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := refreshMessageDiffImageTextTx(tx, sessionID, plan, useDiff); err != nil {
 		return err
 	}
-	if !useDiff || len(plan.updates) > 0 {
+	if !useDiff || len(plan.Updates) > 0 {
 		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx, tx, sessionID, &pendingRecallRevocations,
 		); err != nil {

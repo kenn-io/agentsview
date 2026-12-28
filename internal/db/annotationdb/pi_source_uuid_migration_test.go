@@ -1,6 +1,6 @@
 //go:build fts5
 
-package db
+package annotationdb
 
 import (
 	"database/sql"
@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // Reopening an archive with a warm rollup must correct usage without
@@ -26,15 +28,15 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 		first  = "2026-12-10T10:00:00Z"
 		second = "2026-12-10T11:00:00Z"
 	)
-	seed := func(id, agent, stamp, uuid string, output int) []Message {
-		insertSession(t, d, id, "project", func(s *Session) {
+	seed := func(id, agent, stamp, uuid string, output int) []db.Message {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
 			s.Agent, s.StartedAt = agent, &stamp
 		})
 		parent := ""
 		if uuid != "" {
 			parent = "12345678"
 		}
-		msgs := []Message{
+		msgs := []db.Message{
 			{SessionID: id, Ordinal: 0, Role: "user", Timestamp: prompt, Content: "task", SourceUUID: parent},
 			{
 				SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: stamp, Content: "reply", Model: "claude-sonnet-4-20250514",
@@ -53,8 +55,8 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 	seed("pi:fork", "pi", first, "deadbeef", 23)
 	seed("omp:other", "omp", first, "deadbeef", 23)
 	seed("pi:v1", "pi", first, "", 0)
-	filter := UsageFilter{Agent: "pi", From: "2026-12-10", To: "2026-12-10", Timezone: "UTC"}
-	require.Equal(t, 23, getDailyUsageRollupForTest(t, d, filter).Totals.OutputTokens)
+	filter := db.UsageFilter{Agent: "pi", From: "2026-12-10", To: "2026-12-10", Timezone: "UTC"}
+	require.Equal(t, 23, coretest.GetDailyUsageRollupForTest(t, d.DB, filter).Totals.OutputTokens)
 	revision := func(id string) string {
 		s, err := d.GetSession(ctx, id)
 		require.NoError(t, err)
@@ -84,20 +86,20 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 	require.NoError(t, err)
 	oldID := exportID("pi:one", "deadbeef")
 	reopen := func() {
-		require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return WriteUserVersion(ctx, tx, 237) }))
+		require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, 237) }))
 		require.NoError(t, d.Close())
-		next, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+		next, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, next.Close()) })
-		d = next
+		d = New(next)
 	}
 	reopen()
 	after := revision("pi:one")
 	assert.NotEqual(t, before, after)
 	assert.Equal(t, other, revision("omp:other"))
 	assert.Equal(t, empty, revision("pi:v1"))
-	rollup := getDailyUsageRollupForTest(t, d, filter)
-	assert.Equal(t, getDailyUsageLegacyForRollupTest(t, d, filter), rollup)
+	rollup := coretest.GetDailyUsageRollupForTest(t, d.DB, filter)
+	assert.Equal(t, coretest.GetDailyUsageLegacyForRollupTest(t, d.DB, filter), rollup)
 	assert.Equal(t, 200, rollup.Totals.InputTokens)
 	assert.Equal(t, 30, rollup.Totals.OutputTokens)
 	counts, err := d.GetUsageSessionCounts(ctx, filter)

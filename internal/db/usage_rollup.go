@@ -239,7 +239,7 @@ type usageRollupObserver struct {
 // usage cache. It deliberately holds no archive handle: the archive is read
 // only when a session's facts are filled.
 type usageRollupCoordinator struct {
-	cache    *usageCache
+	cache    *UsageCache
 	ctx      context.Context
 	mu       sync.Mutex
 	calls    map[string]*usageRollupCall
@@ -248,7 +248,7 @@ type usageRollupCoordinator struct {
 }
 
 func newUsageRollupCoordinator(
-	ctx context.Context, cache *usageCache,
+	ctx context.Context, cache *UsageCache,
 ) *usageRollupCoordinator {
 	return &usageRollupCoordinator{
 		cache: cache, ctx: ctx,

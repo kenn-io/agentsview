@@ -56,7 +56,7 @@ func (db *DB) GetDailyUsageUncached(
 			break
 		}
 	}
-	result, err := db.assembleDailyUsageFacts(ctx, filter, facts, resolver)
+	result, err := db.AssembleDailyUsageFacts(ctx, filter, facts, resolver)
 	result.CatchingUp = snapshot.catchingUp
 	return result, err
 }
@@ -85,7 +85,7 @@ func (snapshot *usageQuerySnapshot) DropDeleted(
 	snapshot.Versions = versions
 }
 
-func (db *DB) assembleDailyUsageFacts(
+func (db *DB) AssembleDailyUsageFacts(
 	ctx context.Context, filter UsageFilter, facts usageFactsResult,
 	resolver *export.PricingResolver,
 ) (DailyUsageResult, error) {

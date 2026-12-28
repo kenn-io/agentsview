@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -978,10 +979,10 @@ func TestCodebuffMachineMatches_EmptyFilter(t *testing.T) {
 	), "empty filter must still reject mismatched machines")
 }
 
-func (s *stubGetService) SessionCommits(context.Context, string) (*db.SessionCommitList, error) {
+func (s *stubGetService) SessionCommits(context.Context, string) (*annotationdb.SessionCommitList, error) {
 	panic("SessionCommits not expected")
 }
 
-func (s *stubGetService) CommitSessions(context.Context, []string, string) (*db.CommitSessionList, error) {
+func (s *stubGetService) CommitSessions(context.Context, []string, string) (*annotationdb.CommitSessionList, error) {
 	panic("CommitSessions not expected")
 }

@@ -51,7 +51,7 @@ func TestClearHostSourcesPreservesCachedUsage(t *testing.T) {
 	var extracted []usageSourceVersion
 	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
 	var installed int
-	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
+	cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
 	for _, zone := range []string{"UTC", "America/New_York"} {
 		filter.Timezone = zone
 		after, err := d.GetDailyUsage(ctx, filter)

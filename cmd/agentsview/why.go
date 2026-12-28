@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitdb "go.kenn.io/agentsview/internal/db/git"
 )
 
@@ -85,8 +86,8 @@ func newWhyCommand() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			for offset := 0; offset < len(shas); offset += db.MaxCommitSHAs {
-				matches, err := svc.CommitSessions(cmd.Context(), shas[offset:min(offset+db.MaxCommitSHAs, len(shas))], origin)
+			for offset := 0; offset < len(shas); offset += annotationdb.MaxCommitSHAs {
+				matches, err := svc.CommitSessions(cmd.Context(), shas[offset:min(offset+annotationdb.MaxCommitSHAs, len(shas))], origin)
 				if err != nil {
 					return err
 				}

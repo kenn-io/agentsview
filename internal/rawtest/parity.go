@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -68,9 +69,9 @@ func EqualStored(t *testing.T, ctx context.Context, want *archivedb.DB, got arch
 		require.NoError(t, err)
 		assert.Equal(t, au, bu, "usage %s", id)
 	}
-	af, err := want.ListSecretFindings(ctx, db.SecretFindingFilter{Limit: 1000})
+	af, err := want.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{Limit: 1000})
 	require.NoError(t, err)
-	bf, err := got.ListSecretFindings(ctx, db.SecretFindingFilter{Limit: 1000})
+	bf, err := got.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{Limit: 1000})
 	require.NoError(t, err)
 	assert.Equal(t, af, bf, "complete findings and coordinates")
 }

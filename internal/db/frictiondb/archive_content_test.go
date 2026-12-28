@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 
 	"github.com/stretchr/testify/assert"
@@ -112,7 +114,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 			db.ToolOutputMarkerDataVersion,
 		)
 		require.NoError(t, err)
-		require.NoError(t, source.ReplaceSessionSecretFindings(t.Context(),
+		require.NoError(t, annotationdb.New(source).ReplaceSessionSecretFindings(t.Context(),
 			"archived",
 			[]db.SecretFinding{{SessionID: "archived", RuleName: "aws-access-key"}},
 			1, "rules-v1",
@@ -124,7 +126,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 		archivedRows, err := source.GetAllMessages(t.Context(), "archived")
 		require.NoError(t, err)
 		pinNote := "quoted the secret here"
-		_, err = source.PinMessage(t.Context(), "archived", archivedRows[1].ID, &pinNote)
+		_, err = annotationdb.New(source).PinMessage(t.Context(), "archived", archivedRows[1].ID, &pinNote)
 		require.NoError(t, err)
 		require.NoError(t, source.Close())
 	}
@@ -153,7 +155,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 		assert.Zero(t, stored.SecretLeakCount)
 		assert.Empty(t, stored.SecretsRulesVersion)
 		assert.Zero(t, stored.QualitySignalVersion)
-		findings, err := destination.SessionSecretFindings(
+		findings, err := annotationdb.New(destination.DB).SessionSecretFindings(
 			t.Context(), "archived",
 		)
 		require.NoError(t, err)
@@ -231,7 +233,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 		assert.Zero(t, stored.SecretLeakCount)
 		assert.Empty(t, stored.SecretsRulesVersion)
 		assert.Equal(t, db.CurrentQualitySignalVersion, stored.QualitySignalVersion)
-		findings, err := destination.SessionSecretFindings(
+		findings, err := annotationdb.New(destination.DB).SessionSecretFindings(
 			t.Context(), "archived",
 		)
 		require.NoError(t, err)
@@ -250,7 +252,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 		for _, message := range messages {
 			assert.Empty(t, message.Content)
 		}
-		pins, err := destination.ListPinnedMessages(t.Context(), "archived", "")
+		pins, err := annotationdb.New(destination.DB).ListPinnedMessages(t.Context(), "archived", "")
 		require.NoError(t, err)
 		require.Len(t, pins, 1)
 		assert.Nil(t, pins[0].Note, "copied pins lose their notes on a usage archive")

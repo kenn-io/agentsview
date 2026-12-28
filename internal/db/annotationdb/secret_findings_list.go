@@ -1,9 +1,11 @@
-package db
+package annotationdb
 
 import (
 	"context"
 	"fmt"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // SecretFindingFilter narrows a findings listing. Empty fields = no filter.
@@ -25,7 +27,7 @@ type SecretFindingFilter struct {
 
 // SecretFindingRow is a finding enriched with its session's project/agent.
 type SecretFindingRow struct {
-	SecretFinding
+	db.SecretFinding
 	Project string `json:"project"`
 	Agent   string `json:"agent"`
 }
@@ -37,11 +39,11 @@ type SecretFindingPage struct {
 }
 
 // ListSecretFindings returns findings joined to their sessions, filtered.
-func (db *DB) ListSecretFindings(
+func (store *Annotation) ListSecretFindings(
 	ctx context.Context, f SecretFindingFilter,
 ) (SecretFindingPage, error) {
-	if f.Limit <= 0 || f.Limit > MaxContentSearchLimit {
-		f.Limit = DefaultContentSearchLimit
+	if f.Limit <= 0 || f.Limit > db.MaxContentSearchLimit {
+		f.Limit = db.DefaultContentSearchLimit
 	}
 	var preds []string
 	var args []any
@@ -96,7 +98,7 @@ func (db *DB) ListSecretFindings(
 		LIMIT ? OFFSET ?`
 	args = append(args, f.Limit+1, f.Cursor)
 
-	rows, err := db.Reader().QueryContext(ctx, query, args...)
+	rows, err := store.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return SecretFindingPage{}, fmt.Errorf("listing findings: %w", err)
 	}

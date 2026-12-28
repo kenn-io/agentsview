@@ -30,8 +30,8 @@ const CodexRevertPageDataVersion = 131
 // stored as codex:<rollout> instead of codex:<thread>_<rollout>.
 const CodexLegacyPageHeaderDataVersion = 134
 
-// codexThreadIdentityDataVersion preserves the first session_meta identity.
-const codexThreadIdentityDataVersion = 137
+// CodexThreadIdentityDataVersion preserves the first session_meta identity.
+const CodexThreadIdentityDataVersion = 137
 
 // OldDBHasTable checks if a table exists in old_db.
 // Must be called within a connection that has old_db attached.
@@ -92,7 +92,7 @@ func PrepareCodexSessionIDMap(ctx context.Context, conn *sql.Conn, includeLegacy
 		return 0, fmt.Errorf("reading Codex source version: %w", err)
 	}
 	version, _ = DecodeUserVersion(version)
-	if version >= codexThreadIdentityDataVersion && !includeLegacyForks {
+	if version >= CodexThreadIdentityDataVersion && !includeLegacyForks {
 		return version, nil
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (
@@ -113,7 +113,7 @@ func PrepareCodexSessionIDMap(ctx context.Context, conn *sql.Conn, includeLegacy
 	// Thread corrections require the fresh parse at the exact stored path.
 	// Filename mappings remain available only for the older page/fork repair.
 	threads := make(map[string]string)
-	if version < codexThreadIdentityDataVersion {
+	if version < CodexThreadIdentityDataVersion {
 		threads, err = codexThreadCorrections(ctx, conn)
 		if err != nil {
 			return 0, err

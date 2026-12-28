@@ -1,4 +1,4 @@
-package db
+package annotationdb
 
 import (
 	"database/sql"
@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // TestOpenScopesLegacyDevinSourceUUIDs covers an archive written before
@@ -22,28 +24,29 @@ func TestOpenScopesLegacyDevinSourceUUIDs(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "test.db")
 
-			d, err := Open(t.Context(), path)
+			dCore, err := db.Open(t.Context(), path)
 			require.NoError(t, err, "initial open")
+			d := New(dCore)
 			for _, id := range []string{
 				"devin:sess-a", "host~devin:sess-b", "host~other:sess-c",
 			} {
-				insertSession(t, d, id, "proj", func(s *Session) {
+				coretest.InsertSession(t, d.DB, id, "proj", func(s *db.Session) {
 					s.Agent = "devin"
 				})
-				insertMessages(t, d,
-					Message{
+				coretest.InsertMessages(t, d.DB,
+					db.Message{
 						SessionID: id, Ordinal: 0, Role: "user",
-						Content: "task", Timestamp: tsZero,
+						Content: "task", Timestamp: coretest.TsZero,
 						SourceUUID: "2",
 					},
-					Message{
+					db.Message{
 						SessionID: id, Ordinal: 1, Role: "assistant",
-						Content: "working", Timestamp: tsZero,
+						Content: "working", Timestamp: coretest.TsZero,
 						SourceUUID: "3", SourceParentUUID: "2",
 					},
-					Message{
+					db.Message{
 						SessionID: id, Ordinal: 2, Role: "assistant",
-						Content: "done", Timestamp: tsZero,
+						Content: "done", Timestamp: coretest.TsZero,
 						SourceUUID: "sess-x:4",
 					},
 				)
@@ -90,18 +93,19 @@ func TestOpenScopesLegacyDevinSourceUUIDs(t *testing.T) {
 			setUserVersion := func(v int) {
 				conn, err := sql.Open("sqlite3", path)
 				require.NoError(t, err, "raw open")
-				_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = "+itoa(v))
+				_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = "+coretest.Itoa(v))
 				require.NoError(t, err, "set version")
 				conn.Close()
 			}
 			if archiveOnly {
-				setUserVersion(archiveOnlyVersionBase + devinSourceUUIDScopeVersion - 1)
+				setUserVersion(db.ArchiveOnlyVersionBase + db.DevinSourceUUIDScopeVersion - 1)
 			} else {
-				setUserVersion(devinSourceUUIDScopeVersion - 1)
+				setUserVersion(db.DevinSourceUUIDScopeVersion - 1)
 			}
 
-			d, err = Open(t.Context(), path)
+			dReopened106, err := db.Open(t.Context(), path)
 			require.NoError(t, err, "stale reopen")
+			d = New(dReopened106)
 			defer d.Close()
 
 			tests := []struct {
@@ -167,19 +171,19 @@ func TestOpenScopesLegacyDevinSourceUUIDs(t *testing.T) {
 			// The resync re-parse stores the same messages under scoped uuids.
 			// Because the archive already holds that form, the replace path keeps
 			// the pin attached without any identity translation.
-			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "devin:sess-a", []Message{
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "devin:sess-a", []db.Message{
 				{
 					SessionID: "devin:sess-a", Ordinal: 0, Role: "user",
-					Content: "task", Timestamp: tsZero, SourceUUID: "sess-a:2",
+					Content: "task", Timestamp: coretest.TsZero, SourceUUID: "sess-a:2",
 				},
 				{
 					SessionID: "devin:sess-a", Ordinal: 1, Role: "assistant",
-					Content: "working", Timestamp: tsZero,
+					Content: "working", Timestamp: coretest.TsZero,
 					SourceUUID: "sess-a:3", SourceParentUUID: "sess-a:2",
 				},
 				{
 					SessionID: "devin:sess-a", Ordinal: 2, Role: "assistant",
-					Content: "done", Timestamp: tsZero, SourceUUID: "sess-x:4",
+					Content: "done", Timestamp: coretest.TsZero, SourceUUID: "sess-x:4",
 				},
 			}), "ReplaceSessionMessages")
 			pins, err := d.ListPinnedMessages(ctx, "devin:sess-a", "")
@@ -193,8 +197,9 @@ func TestOpenScopesLegacyDevinSourceUUIDs(t *testing.T) {
 			require.NoError(t, err)
 			revisionAfter := *s.TranscriptRevision
 			d.Close()
-			d, err = Open(t.Context(), path)
+			dReopened199, err := db.Open(t.Context(), path)
 			require.NoError(t, err, "second stale reopen")
+			d = New(dReopened199)
 			defer d.Close()
 			s, err = d.GetSession(ctx, "host~devin:sess-b")
 			require.NoError(t, err)

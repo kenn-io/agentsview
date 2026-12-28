@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -133,19 +134,19 @@ func (h *HostedStore) GetPlanUsageSessionCounts(ctx context.Context, f db.UsageF
 	return h.physical.GetPlanUsageSessionCounts(ctx, f)
 }
 
-func (h *HostedStore) ListInsights(ctx context.Context, f db.InsightFilter) ([]db.Insight, error) {
+func (h *HostedStore) ListInsights(ctx context.Context, f annotationdb.InsightFilter) ([]annotationdb.Insight, error) {
 	return h.physical.ListInsights(ctx, f)
 }
 
-func (h *HostedStore) GetInsight(ctx context.Context, id int64) (*db.Insight, error) {
+func (h *HostedStore) GetInsight(ctx context.Context, id int64) (*annotationdb.Insight, error) {
 	return h.physical.GetInsight(ctx, id)
 }
 
-func (h *HostedStore) GetCachedInsight(ctx context.Context, cacheKey string) (*db.Insight, error) {
+func (h *HostedStore) GetCachedInsight(ctx context.Context, cacheKey string) (*annotationdb.Insight, error) {
 	return h.physical.GetCachedInsight(ctx, cacheKey)
 }
 
-func (h *HostedStore) InsertInsight(ctx context.Context, s db.Insight) (int64, error) {
+func (h *HostedStore) InsertInsight(ctx context.Context, s annotationdb.Insight) (int64, error) {
 	return h.physical.InsertInsight(ctx, s)
 }
 

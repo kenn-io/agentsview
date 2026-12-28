@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
@@ -84,8 +85,8 @@ type SessionService interface {
 	List(ctx context.Context, f ListFilter) (*SessionList, error)
 	Messages(ctx context.Context, id string, f MessageFilter) (*MessageList, error)
 	ToolCalls(ctx context.Context, id string) (*ToolCallList, error)
-	SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error)
-	CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error)
+	SessionCommits(ctx context.Context, id string) (*annotationdb.SessionCommitList, error)
+	CommitSessions(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error)
 	// ChildSessions lists the sub-agent and fork sessions whose parent is id.
 	ChildSessions(ctx context.Context, id string) ([]db.Session, error)
 	// RecentFileActivity pages paths by their latest matching tool call
@@ -166,8 +167,8 @@ type SecretListFilter struct {
 // request set Reveal, each row's RedactedMatch holds the full value (or a
 // "source changed" marker) instead of the redacted form.
 type SecretFindingList struct {
-	Findings   []db.SecretFindingRow `json:"findings"`
-	NextCursor int                   `json:"next_cursor,omitempty"`
+	Findings   []annotationdb.SecretFindingRow `json:"findings"`
+	NextCursor int                             `json:"next_cursor,omitempty"`
 }
 
 // SearchRequest is the transport-neutral session-search (FTS) input.

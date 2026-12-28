@@ -4265,7 +4265,7 @@ func (db *DB) UpdateSessionIncremental(ctx context.Context,
 		if err := updateUsageOnlyAutomationTx(tx, id, nil); err != nil {
 			return err
 		}
-		if err := settleUsageOnlySignalsTx(tx, id); err != nil {
+		if err := SettleUsageOnlySignalsTx(tx, id); err != nil {
 			return err
 		}
 	} else {
@@ -7761,7 +7761,7 @@ func (db *DB) ListSessionsModifiedBetween(
 // local_modified_at) unmirrored. Without the bound such a session is
 // merely a perpetual candidate whose unchanged fingerprint is cheaply
 // skipped on each push.
-func projectScopeWhere(col string, projects, excludeProjects []string) (string, []any) {
+func ProjectScopeWhere(col string, projects, excludeProjects []string) (string, []any) {
 	var (
 		where []string
 		args  []any
@@ -7810,7 +7810,7 @@ func (db *DB) ListScopedRelationshipProvenance(
 		relationship_inferred, spawn_linked, entrypoint, session_kind,
 		source_session_id, is_automated
 		FROM sessions`
-	where, args := projectScopeWhere("project", projects, excludeProjects)
+	where, args := ProjectScopeWhere("project", projects, excludeProjects)
 	if where != "" {
 		query += " WHERE " + where
 	}
@@ -8237,21 +8237,21 @@ func (db *DB) loadSessionMirrorSnapshot(ctx context.Context, id string, afterSes
 	if result.Usage, err = usageEventsWithQuerier(ctx, tx, id, 0); err != nil {
 		return nil, err
 	}
-	if result.Findings, err = sessionSecretFindingsWithQuerier(ctx, tx, id); err != nil {
+	if result.Findings, err = SessionSecretFindingsWithQuerier(ctx, tx, id); err != nil {
 		return nil, err
 	}
-	identities, err := json.Marshal(sessionTrailerIdentities(id))
+	identities, err := json.Marshal(SessionTrailerIdentities(id))
 	if err != nil {
 		return nil, err
 	}
-	owners, err := resolveTrailerOwners(ctx, tx, `session_id IN (SELECT value FROM json_each(?))`, string(identities))
+	owners, err := ResolveTrailerOwners(ctx, tx, `session_id IN (SELECT value FROM json_each(?))`, string(identities))
 	if err != nil {
 		return nil, err
 	}
-	if result.CommitLinks, err = sessionCommitLinkRows(ctx, tx, owners, "l.session_id=?", id); err != nil {
+	if result.CommitLinks, err = SessionCommitLinkRows(ctx, tx, owners, "l.session_id=?", id); err != nil {
 		return nil, err
 	}
-	if result.Pins, err = pinnedMessagesWithQuerier(ctx, tx, id, ""); err != nil {
+	if result.Pins, err = PinnedMessagesWithQuerier(ctx, tx, id, ""); err != nil {
 		return nil, err
 	}
 	if result.PlanUsage, err = sessionPlanUsageWithQuerier(ctx, tx, id); err != nil {

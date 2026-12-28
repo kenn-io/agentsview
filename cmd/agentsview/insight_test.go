@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/server"
@@ -38,11 +38,11 @@ func runInsightCommand(
 	return stdout.String(), stderr.String(), err
 }
 
-func testInsight(id int64) db.Insight {
+func testInsight(id int64) annotationdb.Insight {
 	project := "agentsview"
 	model := "test-model"
 	prompt := "focus"
-	return db.Insight{
+	return annotationdb.Insight{
 		ID:        id,
 		Type:      "daily_activity",
 		DateFrom:  "2026-09-15",
@@ -103,13 +103,13 @@ func TestInsightListCommand_ForwardsFiltersAndFormats(t *testing.T) {
 		assert.Equal(t, "/api/v1/insights", r.URL.Path)
 		assert.Equal(t, "Bearer file-token", r.Header.Get("Authorization"))
 		if r.URL.Query().Get("type") == "empty" {
-			writeInsightJSON(t, w, insightListResponse{Insights: []db.Insight{}})
+			writeInsightJSON(t, w, insightListResponse{Insights: []annotationdb.Insight{}})
 			return
 		}
 		query := r.URL.Query()
 		if query.Get("type") == "" {
 			writeInsightJSON(t, w, insightListResponse{
-				Insights: []db.Insight{first, second},
+				Insights: []annotationdb.Insight{first, second},
 			})
 			return
 		}
@@ -119,7 +119,7 @@ func TestInsightListCommand_ForwardsFiltersAndFormats(t *testing.T) {
 		assert.Equal(t, "2026-09-15", query.Get("date_to"))
 		assert.Contains(t, r.URL.RawQuery, "project=project+with+space")
 		writeInsightJSON(t, w, insightListResponse{
-			Insights: []db.Insight{first, second},
+			Insights: []annotationdb.Insight{first, second},
 		})
 	}))
 	t.Cleanup(ts.Close)
@@ -136,7 +136,7 @@ func TestInsightListCommand_ForwardsFiltersAndFormats(t *testing.T) {
 	assert.Empty(t, stderr)
 	var got insightListResponse
 	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
-	assert.Equal(t, []db.Insight{first, second}, got.Insights)
+	assert.Equal(t, []annotationdb.Insight{first, second}, got.Insights)
 
 	stdout, stderr, err = runInsightCommand(t,
 		"insight", "list", "--server", ts.URL,
@@ -193,7 +193,7 @@ func TestInsightGetCommand_FoundAndMissing(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
-	var got db.Insight
+	var got annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
 	assert.Equal(t, want, got)
 
@@ -276,7 +276,7 @@ func TestInsightGenerateCommand_StreamsAndSaves(t *testing.T) {
 		"--timezone", "America/New_York",
 	)
 	require.NoError(t, err)
-	var got db.Insight
+	var got annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
 	assert.Equal(t, want, got)
 	assert.Contains(t, stderr, "generating")
@@ -484,7 +484,7 @@ func TestInsightTransportModes(t *testing.T) {
 				) {
 					listRequests++
 					writeInsightJSON(t, w, insightListResponse{
-						Insights: []db.Insight{},
+						Insights: []annotationdb.Insight{},
 					})
 				},
 				"/api/v1/insights/generate": func(
@@ -591,7 +591,7 @@ func TestInsightCredentials(t *testing.T) {
 		"/api/v1/insights": func(w http.ResponseWriter, r *http.Request) {
 			seen = append(seen, r.Header.Get("Authorization"))
 			writeInsightJSON(t, w, insightListResponse{
-				Insights: []db.Insight{},
+				Insights: []annotationdb.Insight{},
 			})
 		},
 	})

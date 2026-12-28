@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/testutil"
@@ -323,7 +324,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 	})
 	t.Run("argument validation", func(t *testing.T) {
 		_, err := executeCommand(newRootCommand(), "why", "--commit", "invalid")
-		require.ErrorContains(t, err, db.ErrInvalidCommitSHA.Error())
+		require.ErrorContains(t, err, annotationdb.ErrInvalidCommitSHA.Error())
 		for _, args := range [][]string{{"why"}, {"why", "file.go", "--commit", firstSHA}} {
 			_, err := executeCommand(newRootCommand(), args...)
 			require.ErrorContains(t, err, "exactly one")
@@ -358,5 +359,5 @@ func TestWhyOriginScoping(t *testing.T) {
 	assert.Equal(t, "github.com/example/repo-b", got.Commits[0].Links[0].Origin)
 
 	_, err = executeCommand(newRootCommand(), "why", "--commit", sha, "--origin", "/local/path")
-	require.ErrorContains(t, err, db.ErrInvalidCommitOrigin.Error())
+	require.ErrorContains(t, err, annotationdb.ErrInvalidCommitOrigin.Error())
 }

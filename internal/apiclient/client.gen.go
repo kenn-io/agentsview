@@ -15,6 +15,7 @@ import (
 	activity "go.kenn.io/agentsview/internal/activity"
 	db "go.kenn.io/agentsview/internal/db"
 	analyticsdb "go.kenn.io/agentsview/internal/db/analyticsdb"
+	annotationdb "go.kenn.io/agentsview/internal/db/annotationdb"
 	frictiondb "go.kenn.io/agentsview/internal/db/frictiondb"
 	rebuilddb "go.kenn.io/agentsview/internal/db/rebuilddb"
 	recalldb "go.kenn.io/agentsview/internal/db/recalldb"
@@ -29096,7 +29097,7 @@ type GetAPIV1CodexCloudStatusErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1CodexCloudStatusErrorResponseJSON504 = APIErrorResponse
 
-type PostAPIV1CommitsSessionsResponse = db.CommitSessionList
+type PostAPIV1CommitsSessionsResponse = annotationdb.CommitSessionList
 
 type PostAPIV1CommitsSessionsErrorResponse = APIErrorResponse
 
@@ -30561,7 +30562,7 @@ type GetAPIV1SessionsIDChildrenErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SessionsIDChildrenErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1SessionsIDCommitsResponse = db.SessionCommitList
+type GetAPIV1SessionsIDCommitsResponse = annotationdb.SessionCommitList
 
 type GetAPIV1SessionsIDCommitsErrorResponse = APIErrorResponse
 
@@ -33358,9 +33359,9 @@ func (d DBCodeAttributionSource) Validate() error {
 
 type DBCommitLink = db.CommitLink
 
-type DBCommitSessionList = db.CommitSessionList
+type DBCommitSessionList = annotationdb.CommitSessionList
 
-type DBCommitSessionMatch = db.CommitSessionMatch
+type DBCommitSessionMatch = annotationdb.CommitSessionMatch
 
 type DBCommitTurn = db.CommitTurn
 
@@ -33984,7 +33985,7 @@ func (d DBSecretFindingRow) Validate() error {
 
 type DBSession = db.Session
 
-type DBSessionCommitList = db.SessionCommitList
+type DBSessionCommitList = annotationdb.SessionCommitList
 
 type DBSessionExclusionCounts = db.SessionExclusionCounts
 

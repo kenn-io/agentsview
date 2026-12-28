@@ -1,10 +1,11 @@
-package db
+package annotationdb
 
 import (
 	"context"
 	"database/sql"
 	"fmt"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
@@ -12,7 +13,7 @@ import (
 // coordinates, including result events without a surviving tool call.
 func ScanStoredSecretFindingsTx(
 	ctx context.Context, tx *sql.Tx, sessionID string,
-) ([]SecretFinding, int, error) {
+) ([]db.SecretFinding, int, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT 'message', ordinal, NULL, NULL, content
 		FROM messages WHERE session_id = ?
@@ -39,10 +40,10 @@ func ScanStoredSecretFindingsTx(
 		return nil, 0, fmt.Errorf("querying stripped session for secret scan: %w", err)
 	}
 	defer rows.Close()
-	findings := make([]SecretFinding, 0)
+	findings := make([]db.SecretFinding, 0)
 	definiteCount := 0
 	for rows.Next() {
-		var source SecretFinding
+		var source db.SecretFinding
 		var content string
 		if err := rows.Scan(&source.LocationKind, &source.MessageOrdinal,
 			&source.CallIndex, &source.EventIndex, &content); err != nil {

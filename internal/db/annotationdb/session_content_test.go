@@ -1,24 +1,26 @@
-package db
+package annotationdb
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestReplaceSessionContentAtomic(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	msgs := []Message{
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	msgs := []db.Message{
 		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "key AKIA7QHWN2DKR4FYPLJM"},
 	}
-	signals := SessionSignalUpdate{
+	signals := db.SessionSignalUpdate{
 		Outcome: "success", SecretLeakCount: 1,
 		SecretsRulesVersion: "rulesv1",
 	}
-	findings := []SecretFinding{{
+	findings := []db.SecretFinding{{
 		SessionID: "s1", RuleName: "aws-access-key", Confidence: "definite",
 		LocationKind: "message", MessageOrdinal: 0, MatchStart: 4, MatchEnd: 24,
 		MatchIndex: 0, RedactedMatch: "AKIA…MPLE", RulesVersion: "rulesv1",

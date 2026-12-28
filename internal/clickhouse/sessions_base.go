@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/readbase"
 )
 
@@ -83,13 +84,13 @@ func (s sessionsSQL) GetMachineMetadataSQL(prefix string) (string, []any) {
 		WHERE startsWith(key, ?)`, []any{prefix}
 }
 
-func (s sessionsSQL) ListSecretFindingsSQL(f db.SecretFindingFilter) (string, []any) {
+func (s sessionsSQL) ListSecretFindingsSQL(f annotationdb.SecretFindingFilter) (string, []any) {
 	return readbase.SecretFindingsSQL(f, "toDate(COALESCE(s.started_at, s.created_at))", "toDate(?)", "sf.finding_index")
 }
 
 func (s *Store) ListSecretFindings(
-	ctx context.Context, f db.SecretFindingFilter,
-) (db.SecretFindingPage, error) {
+	ctx context.Context, f annotationdb.SecretFindingFilter,
+) (annotationdb.SecretFindingPage, error) {
 	return s.sessions().ListSecretFindings(ctx, f)
 }
 

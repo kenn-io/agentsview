@@ -1,4 +1,4 @@
-package db
+package annotationdb
 
 import (
 	"context"
@@ -14,10 +14,10 @@ import (
 // with an EXISTS check so the operation is atomic and avoids FK
 // errors if the session is concurrently deleted.  Returns false
 // if the session does not exist (idempotent for already-starred).
-func (db *DB) StarSession(ctx context.Context, sessionID string) (bool, error) {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	w := db.Writer()
+func (store *Annotation) StarSession(ctx context.Context, sessionID string) (bool, error) {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	w := store.Writer()
 	res, err := w.Exec(ctx, `
 		INSERT OR IGNORE INTO starred_sessions (session_id)
 		SELECT ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?)`,
@@ -44,10 +44,10 @@ func (db *DB) StarSession(ctx context.Context, sessionID string) (bool, error) {
 }
 
 // UnstarSession removes a session's star.
-func (db *DB) UnstarSession(ctx context.Context, sessionID string) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	_, err := db.Writer().Exec(ctx,
+func (store *Annotation) UnstarSession(ctx context.Context, sessionID string) error {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	_, err := store.Writer().Exec(ctx,
 		"DELETE FROM starred_sessions WHERE session_id = ?",
 		sessionID,
 	)
@@ -58,10 +58,10 @@ func (db *DB) UnstarSession(ctx context.Context, sessionID string) error {
 }
 
 // ListStarredSessionIDs omits sessions in Trash without removing their stars.
-func (db *DB) ListStarredSessionIDs(
+func (store *Annotation) ListStarredSessionIDs(
 	ctx context.Context,
 ) ([]string, error) {
-	rows, err := db.Reader().QueryContext(ctx,
+	rows, err := store.Reader().QueryContext(ctx,
 		// EXISTS keeps the few stars driving the lookup. Without row statistics,
 		// SQLite can plan a join as a scan of every session.
 		`SELECT ss.session_id FROM starred_sessions ss
@@ -94,10 +94,10 @@ func (db *DB) ListStarredSessionIDs(
 // needing a scope-filtered curation fingerprint should use this instead of
 // filtering ListStarredSessionIDs's unscoped result against a
 // separately-loaded session list.
-func (db *DB) ListStarredSessionIDsForScope(
+func (store *Annotation) ListStarredSessionIDsForScope(
 	ctx context.Context, projects, excludeProjects []string,
 ) ([]string, error) {
-	stars, err := db.StarTimesForScope(ctx, projects, excludeProjects)
+	stars, err := store.StarTimesForScope(ctx, projects, excludeProjects)
 	if err != nil {
 		return nil, err
 	}
@@ -105,11 +105,11 @@ func (db *DB) ListStarredSessionIDsForScope(
 }
 
 // StarTimesForScope maps session IDs to the creation time of each current star.
-func (db *DB) StarTimesForScope(
+func (store *Annotation) StarTimesForScope(
 	ctx context.Context, projects, excludeProjects []string,
 ) (map[string]string, error) {
 	where, args := curationScopeWhere("s", projects, excludeProjects)
-	rows, err := db.Reader().QueryContext(ctx,
+	rows, err := store.Reader().QueryContext(ctx,
 		`SELECT ss.session_id, ss.created_at FROM starred_sessions ss
 		 JOIN sessions s ON s.id = ss.session_id`+where,
 		args...,
@@ -168,18 +168,18 @@ func ProjectScopeSQL(column string, projects, excludeProjects []string) (string,
 
 // BulkStarSessions stars multiple sessions in a single transaction.
 // Used for migrating localStorage stars to the database.
-func (db *DB) BulkStarSessions(ctx context.Context, sessionIDs []string) error {
-	if err := db.RequireWritable(); err != nil {
+func (store *Annotation) BulkStarSessions(ctx context.Context, sessionIDs []string) error {
+	if err := store.RequireWritable(); err != nil {
 		return err
 	}
 	if len(sessionIDs) == 0 {
 		return nil
 	}
 
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 
-	tx, err := db.Writer().Begin(ctx)
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning transaction: %w", err)
 	}

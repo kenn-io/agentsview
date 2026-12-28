@@ -409,7 +409,7 @@ func TestDailyUsageKeptJoinerSurvivesRepeatedCancel(t *testing.T) {
 		joined := make(chan struct{})
 		memo.mu.Lock()
 		for key, prepare := range memo.windows {
-			memo.windows[key] = func() (usagePreparedWindow, error) { close(joined); return prepare() }
+			memo.windows[key] = func() (UsagePreparedWindow, error) { close(joined); return prepare() }
 		}
 		memo.mu.Unlock()
 		go func() { _, err := database.GetDailyUsage(ctx, left); leftDone <- err }()

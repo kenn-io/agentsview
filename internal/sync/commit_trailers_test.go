@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -450,7 +451,7 @@ func TestReconcileCommitTrailersRecordsUpdatedOrigin(t *testing.T) {
 }
 
 func TestReconcileCommitTrailersQuotedRemoteOrigin(t *testing.T) {
-	runCase := func(t *testing.T, configLine, queryOrigin, wantOrigin string) (string, *db.CommitSessionList) {
+	runCase := func(t *testing.T, configLine, queryOrigin, wantOrigin string) (string, *annotationdb.CommitSessionList) {
 		t.Helper()
 		database, engine, repo, sha, _ := commitTrailerFixture(t)
 		cfgPath := filepath.Join(repo, ".git", "config")

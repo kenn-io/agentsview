@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -114,7 +116,7 @@ func BenchmarkCopySessionMetadataPins(b *testing.B) {
 					var messageID int64
 					require.NoError(b, source.Writer().QueryRow(ctx,
 						`SELECT id FROM messages WHERE session_id='chat' AND ordinal=7`).Scan(&messageID))
-					id, err := source.PinMessage(ctx, "chat", messageID, new("Keep this reply"))
+					id, err := annotationdb.New(source.DB).PinMessage(ctx, "chat", messageID, new("Keep this reply"))
 					require.NoError(b, err)
 					require.Positive(b, id)
 				}
@@ -134,7 +136,7 @@ func BenchmarkCopySessionMetadataPins(b *testing.B) {
 					err = destination.CopySessionMetadataFrom(b.Context(), path)
 					b.StopTimer()
 					require.NoError(b, err)
-					pins, err := destination.ListPinnedMessages(ctx, "", "")
+					pins, err := annotationdb.New(destination.DB).ListPinnedMessages(ctx, "", "")
 					require.NoError(b, err)
 					require.Len(b, pins, pinCount)
 					if pinCount != 0 {

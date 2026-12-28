@@ -3,6 +3,8 @@ package recalldb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -56,7 +58,7 @@ func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 		return readonly.InsertMessages(t.Context(), nil)
 	})
 	requireReadOnlyOp(t, "BulkStarSessions", func() error {
-		return readonly.BulkStarSessions(t.Context(), nil)
+		return annotationdb.New(readonly.DB).BulkStarSessions(t.Context(), nil)
 	})
 	requireReadOnlyOp(t, "DeleteParserExcludedSessions", func() error {
 		_, err := readonly.DeleteParserExcludedSessions(t.Context(), nil)

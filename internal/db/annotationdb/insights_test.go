@@ -1,4 +1,4 @@
-package db
+package annotationdb
 
 import (
 	"fmt"
@@ -113,7 +113,7 @@ func TestInsights_GetNonexistent(t *testing.T) {
 	assert.Nil(t, got, "expected nil")
 }
 
-func insertInsightFixtures(t *testing.T, d *DB, entries []Insight) []int64 {
+func insertInsightFixtures(t *testing.T, d *Annotation, entries []Insight) []int64 {
 	t.Helper()
 
 	d.Mu.Lock()
@@ -156,7 +156,7 @@ func insertInsightFixtures(t *testing.T, d *DB, entries []Insight) []int64 {
 func TestListInsights(t *testing.T) {
 	ctx := t.Context()
 
-	seedFiltersData := func(t *testing.T, d *DB) []int64 {
+	seedFiltersData := func(t *testing.T, d *Annotation) []int64 {
 		t.Helper()
 		entries := []Insight{
 			{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Project: new("app-a"), Agent: "claude", Content: "Day 1 app-a"},
@@ -175,7 +175,7 @@ func TestListInsights(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		seed   func(t *testing.T, d *DB) []int64
+		seed   func(t *testing.T, d *Annotation) []int64
 		filter InsightFilter
 		verify func(t *testing.T, got []Insight, ids []int64)
 	}{
@@ -242,7 +242,7 @@ func TestListInsights(t *testing.T) {
 		},
 		{
 			name: "OrderByCreatedAtDesc",
-			seed: func(t *testing.T, d *DB) []int64 {
+			seed: func(t *testing.T, d *Annotation) []int64 {
 				t.Helper()
 				ids := make([]int64, 0, 3)
 				for _, content := range []string{"first", "second", "third"} {
@@ -266,7 +266,7 @@ func TestListInsights(t *testing.T) {
 		},
 		{
 			name: "CappedAt500",
-			seed: func(t *testing.T, d *DB) []int64 {
+			seed: func(t *testing.T, d *Annotation) []int64 {
 				t.Helper()
 				const total = 502
 				entries := make([]Insight, 0, total)

@@ -124,7 +124,7 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	assert.True(t, pending)
 	var version int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
-	assert.Equal(t, CurrentDataVersion()+usageCounterFillVersionBase, version)
+	assert.Equal(t, CurrentDataVersion()+UsageCounterFillVersionBase, version)
 	assert.Equal(t, []storedUsageCounters{{0, 0}}, readStoredUsageCounters(t, d, "s"))
 	reader, err := OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)

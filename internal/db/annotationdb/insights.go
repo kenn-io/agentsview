@@ -1,4 +1,4 @@
-package db
+package annotationdb
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // Insight represents a row in the insights table.
@@ -47,7 +49,7 @@ const insightBaseCols = `id, type, date_from, date_to,
 	aggregate_hash, cache_key, cache_status,
 	provenance_json, structured_json, created_at`
 
-func scanInsightRow(rs RowScanner) (Insight, error) {
+func scanInsightRow(rs db.RowScanner) (Insight, error) {
 	var s Insight
 	err := rs.Scan(
 		&s.ID, &s.Type, &s.DateFrom, &s.DateTo,
@@ -94,19 +96,19 @@ func buildInsightFilter(
 
 // InsightGenerationAvailable reports whether this archive can persist a
 // generated insight. Check before invoking an agent, not only when saving.
-func (db *DB) InsightGenerationAvailable() bool {
-	return !db.ReadOnly() && !db.UsageOnlyStorage()
+func (store *Annotation) InsightGenerationAvailable() bool {
+	return !store.ReadOnly() && !store.UsageOnlyStorage()
 }
 
 // InsertInsight inserts an insight and returns its ID.
-func (db *DB) InsertInsight(ctx context.Context, s Insight) (int64, error) {
-	if err := db.RequireDerivedTextStorage("insights"); err != nil {
+func (store *Annotation) InsertInsight(ctx context.Context, s Insight) (int64, error) {
+	if err := store.RequireDerivedTextStorage("insights"); err != nil {
 		return 0, err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 
-	res, err := db.Writer().Exec(ctx, `
+	res, err := store.Writer().Exec(ctx, `
 		INSERT INTO insights (
 			type, date_from, date_to, project,
 			agent, model, prompt, content,
@@ -128,13 +130,13 @@ func (db *DB) InsertInsight(ctx context.Context, s Insight) (int64, error) {
 
 // GetCachedInsight returns the newest insight saved with cacheKey.
 // Returns nil, nil if no cache entry exists.
-func (db *DB) GetCachedInsight(
+func (store *Annotation) GetCachedInsight(
 	ctx context.Context, cacheKey string,
 ) (*Insight, error) {
 	if strings.TrimSpace(cacheKey) == "" {
 		return nil, nil
 	}
-	row := db.Reader().QueryRowContext(
+	row := store.Reader().QueryRowContext(
 		ctx,
 		"SELECT "+insightBaseCols+
 			" FROM insights WHERE cache_key = ?"+
@@ -157,7 +159,7 @@ const maxInsights = 500
 
 // ListInsights returns insights matching the filter,
 // ordered by created_at DESC, capped at 500 rows.
-func (db *DB) ListInsights(
+func (store *Annotation) ListInsights(
 	ctx context.Context, f InsightFilter,
 ) ([]Insight, error) {
 	where, args := buildInsightFilter(f)
@@ -166,7 +168,7 @@ func (db *DB) ListInsights(
 		" ORDER BY created_at DESC, id DESC" +
 		" LIMIT " + strconv.Itoa(maxInsights)
 
-	rows, err := db.Reader().QueryContext(ctx, query, args...)
+	rows, err := store.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying insights: %w", err)
 	}
@@ -185,10 +187,10 @@ func (db *DB) ListInsights(
 
 // GetInsight returns a single insight by ID.
 // Returns nil, nil if not found.
-func (db *DB) GetInsight(
+func (store *Annotation) GetInsight(
 	ctx context.Context, id int64,
 ) (*Insight, error) {
-	row := db.Reader().QueryRowContext(
+	row := store.Reader().QueryRowContext(
 		ctx,
 		"SELECT "+insightBaseCols+
 			" FROM insights WHERE id = ?",
@@ -208,18 +210,18 @@ func (db *DB) GetInsight(
 
 // CopyInsightsFrom copies all insights from the database at
 // sourcePath into this database using ATTACH/DETACH.
-func (db *DB) CopyInsightsFrom(ctx context.Context, sourcePath string) error {
-	if err := db.RequireDerivedTextStorage("insights"); err != nil {
+func (store *Annotation) CopyInsightsFrom(ctx context.Context, sourcePath string) error {
+	if err := store.RequireDerivedTextStorage("insights"); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 
 	// Pin a single connection for the ATTACH/INSERT/DETACH
 	// sequence. database/sql's pool doesn't guarantee the
 	// same underlying connection across separate Exec calls,
 	// and ATTACH is connection-scoped.
-	conn, err := db.Writer().Conn(ctx)
+	conn, err := store.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}
@@ -231,7 +233,7 @@ func (db *DB) CopyInsightsFrom(ctx context.Context, sourcePath string) error {
 		return fmt.Errorf("attaching source db: %w", err)
 	}
 	defer func() {
-		_, _ = ExecWithoutCancel(
+		_, _ = db.ExecWithoutCancel(
 			ctx, conn, "DETACH DATABASE old_db",
 		)
 	}()
@@ -281,10 +283,10 @@ func (db *DB) CopyInsightsFrom(ctx context.Context, sourcePath string) error {
 }
 
 // DeleteInsight removes an insight by ID.
-func (db *DB) DeleteInsight(ctx context.Context, id int64) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	_, err := db.Writer().Exec(ctx,
+func (store *Annotation) DeleteInsight(ctx context.Context, id int64) error {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	_, err := store.Writer().Exec(ctx,
 		"DELETE FROM insights WHERE id = ?", id,
 	)
 	return err

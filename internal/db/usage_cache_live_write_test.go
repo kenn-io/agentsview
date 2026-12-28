@@ -103,7 +103,7 @@ func TestUsageSummarySurvivesArchiveWriteDuringRollupBuild(t *testing.T) {
 				`DELETE FROM usage_rollup_installs WHERE session_id = 'reported'`)
 			require.NoError(t, err)
 			var written atomic.Bool
-			cache.rollup.observer.beforeEnsure = func() {
+			cache.Rollup.observer.beforeEnsure = func() {
 				if written.Swap(true) {
 					return
 				}
@@ -114,7 +114,7 @@ func TestUsageSummarySurvivesArchiveWriteDuringRollupBuild(t *testing.T) {
 				liveWriteDailyInput(t, database, "keep"))
 			assert.True(t, written.Load(), "the build seam never ran")
 
-			cache.rollup.observer.beforeEnsure = nil
+			cache.Rollup.observer.beforeEnsure = nil
 			assert.Equal(t, testCase.wantAfterFill,
 				liveWriteDailyInput(t, database, "keep"))
 		})
@@ -147,7 +147,7 @@ func TestUsageCacheBackfillCompletesUnderConcurrentArchiveWrites(t *testing.T) {
 			"2026-08-10T09:00:00Z", ordinal, 1)
 	}
 	cache.Fill.observer.afterExtract = func([]usageSourceVersion) { churn() }
-	cache.rollup.observer.beforeEnsure = churn
+	cache.Rollup.observer.beforeEnsure = churn
 
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
@@ -157,7 +157,7 @@ func TestUsageCacheBackfillCompletesUnderConcurrentArchiveWrites(t *testing.T) {
 	assert.Equal(t, 4, usageCacheCount(t, cache, "usage_rollup_installs"))
 
 	cache.Fill.observer.afterExtract = nil
-	cache.rollup.observer.beforeEnsure = nil
+	cache.Rollup.observer.beforeEnsure = nil
 	// Every write the pass raced is still accounted for once the next
 	// request refills the session it touched.
 	assert.Equal(t, 4+written, liveWriteDailyInput(t, database, "project"))
@@ -182,7 +182,7 @@ func TestUsageCoverageTick(t *testing.T) {
 	seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
 	seedLiveWriteSession(t, database, "survivor", "project", "2026-08-10T09:00:00Z", 0, 5)
 	zones := []string{"UTC", "America/Chicago"}
-	var cache *usageCache
+	var cache *UsageCache
 	for _, name := range zones {
 		cache = warmJournaledUsage(t, database, UsageFilter{Timezone: name})
 	}
@@ -228,7 +228,7 @@ func TestUsageCoverageTick(t *testing.T) {
 	require.True(t, current, "coverage did not reach the archive revision")
 	var fills, installs atomic.Int32
 	cache.Fill.observer.beforeInstall = func([]usageSourceVersion) { fills.Add(1) }
-	cache.rollup.observer.beforeInstall = func([]usageRollupBuild) { installs.Add(1) }
+	cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) { installs.Add(1) }
 	for _, name := range zones {
 		_, err := database.GetDailyUsage(t.Context(), UsageFilter{Timezone: name})
 		require.NoError(t, err)
@@ -262,14 +262,14 @@ func TestUsageCoverageLeaseOutlivesDetachedWork(t *testing.T) {
 				if kind == "fill" {
 					cache.Fill.observer.beforeExtract = func([]usageSourceVersion) { hold() }
 				} else {
-					cache.rollup.observer.beforeEnsure = hold
+					cache.Rollup.observer.beforeEnsure = hold
 				}
 				database.SetUsageCacheNotificationWork(func() (func(), bool) {
 					return func() { leaseOnce.Do(func() { close(leaseDone) }) }, true
 				})
 				coordinatorCtx, stopCoordinator := context.WithCancel(t.Context())
 				defer stopCoordinator()
-				coordinator := &usageFillCoordinator{archive: database, cache: cache, ctx: coordinatorCtx}
+				coordinator := &UsageFillCoordinator{Archive: database, cache: cache, Ctx: coordinatorCtx}
 				ctx, cancel := context.WithCancel(coordinatorCtx)
 				defer cancel()
 				go func() { defer close(passDone); coordinator.runCoveragePass(ctx) }()
@@ -330,7 +330,7 @@ func TestUsageCoverageTickAllowsNotificationsAndJoinsOnClose(t *testing.T) {
 			})
 		}
 		var held atomic.Bool
-		cache.rollup.observer.beforeEnsure = func() {
+		cache.Rollup.observer.beforeEnsure = func() {
 			if !held.Swap(true) {
 				close(entered)
 				<-release
@@ -355,7 +355,7 @@ func TestUsageCoverageTickAllowsNotificationsAndJoinsOnClose(t *testing.T) {
 		closed := make(chan struct{})
 		go func() { cache.Fill.Close(); close(closed) }()
 		waitUsageNotification(t, coverageEntered)
-		waitUsageNotification(t, cache.Fill.ctx.Done())
+		waitUsageNotification(t, cache.Fill.Ctx.Done())
 		waitUsageNotification(t, cache.Fill.done)
 		select {
 		case <-closed:
@@ -438,7 +438,7 @@ func TestUsageCoverageTickNeedsBackfillEnabled(t *testing.T) {
 	})
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		coordinator := &usageFillCoordinator{archive: database, ctx: ctx, coverageDone: make(chan struct{})}
+		coordinator := &UsageFillCoordinator{Archive: database, Ctx: ctx, coverageDone: make(chan struct{})}
 		go coordinator.runCoverage()
 		synctest.Wait()
 		time.Sleep(2 * time.Second)
@@ -475,7 +475,7 @@ func TestUsageNotificationRefreshesWrittenSession(t *testing.T) {
 				require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 			}
 			var installs atomic.Int32
-			cache.rollup.observer.beforeInstall = func([]usageRollupBuild) { installs.Add(1) }
+			cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) { installs.Add(1) }
 			appendLiveWriteMessage(t, database, "session", "2026-08-10T10:00:00Z", 1, 7)
 			waitUsageNotification(t, batches)
 			background := installs.Load()
@@ -505,13 +505,13 @@ func TestUsageNotificationLeavesCursorRollupForRequest(t *testing.T) {
 	database.usageBackfillEnabled = true
 	database.usageBackfillMu.Unlock()
 	var rollupAttempts int
-	cache.rollup.observer.beforeEnsure = func() {
+	cache.Rollup.observer.beforeEnsure = func() {
 		rollupAttempts++
 		assert.Equal(t, usageCursorCopyBatchSize, usageCacheCount(t, cache, "cursor_usage_facts"), "rollup refresh delayed Cursor fact progress")
 	}
 	cache.Fill.processNotificationBatch(map[string]bool{"session": true}, true)
 	assert.Positive(t, rollupAttempts)
-	cache.rollup.observer.beforeEnsure = nil
+	cache.Rollup.observer.beforeEnsure = nil
 	var cursorInstalls int
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&cursorInstalls))
 	assert.Zero(t, cursorInstalls, "session refresh stamped incomplete Cursor facts as current")
@@ -574,7 +574,7 @@ func TestUsageNotificationRequeuesPeersWhenChannelFull(t *testing.T) {
 	_, err = cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 	var installs atomic.Int32
-	cache.rollup.observer.beforeInstall = func([]usageRollupBuild) { installs.Add(1) }
+	cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) { installs.Add(1) }
 	release <- struct{}{}
 	for {
 		waitUsageNotification(t, batches)
@@ -620,7 +620,7 @@ func TestUsageNotificationRefreshChunks(t *testing.T) {
 			database.usageBackfillEnabled = true
 			database.usageBackfillMu.Unlock()
 			var sizes []int
-			cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+			cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 				sizes = append(sizes, len(builds))
 				if testCase.failFirst {
 					switch len(sizes) {
@@ -635,7 +635,7 @@ func TestUsageNotificationRefreshChunks(t *testing.T) {
 				}
 			}
 			var fillSizes []int
-			cache.rollup.observer.beforeAttempt = func(fills map[string]usageFillResult) { fillSizes = append(fillSizes, len(fills)) }
+			cache.Rollup.observer.beforeAttempt = func(fills map[string]usageFillResult) { fillSizes = append(fillSizes, len(fills)) }
 			database.refreshUsageRollups(t.Context(), cache, fills)
 			assert.Len(t, sizes, len(testCase.wantSizes), "failed chunk prevented the later chunk from running")
 			assert.Equal(t, testCase.wantSizes, fillSizes, "rollup attempts received fills outside their notification chunk")
@@ -677,7 +677,7 @@ func TestUsageNotificationLargeBurstBoundsOverflow(t *testing.T) {
 			database.UsageCache.NotifySessions(ids)
 			appendLiveWriteMessage(t, database, "session", "2026-08-10T10:00:00Z", 1, 7)
 			cache.Fill.mu.Lock()
-			assert.Len(t, cache.Fill.overflow, 1024, "burst retained an unbounded overflow")
+			assert.Len(t, cache.Fill.Overflow, 1024, "burst retained an unbounded overflow")
 			cache.Fill.mu.Unlock()
 			assert.EqualValues(t, 1, leases.Load(), "overflow acquired a second lease while a batch was in flight")
 			release <- struct{}{}
@@ -727,7 +727,7 @@ func TestUsageTimezoneRecencyFollowsRequests(t *testing.T) {
 	database.usageBackfillEnabled = true
 	database.usageBackfillMu.Unlock()
 	var installs atomic.Int32
-	cache.rollup.observer.beforeInstall = func([]usageRollupBuild) { installs.Add(1) }
+	cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) { installs.Add(1) }
 	appendLiveWriteMessage(t, database, "session", "2026-08-10T10:00:00Z", 1, 7)
 	written, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
@@ -942,7 +942,7 @@ func TestUsageCacheFillSerializesBehindHeldCacheWriter(t *testing.T) {
 }
 
 // Reproduces continuous live Codex sync updating a session's rollup between
-// prepareUsageWindow and usageRollupQuery on every attempt.
+// prepareUsageWindow and UsageRollupQuery on every attempt.
 func TestUsageSummarySurvivesContinuousLiveSyncBeforeRead(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -972,7 +972,7 @@ func TestUsageSummarySurvivesContinuousLiveSyncBeforeRead(t *testing.T) {
 				From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 				Agent: "codex", Breakdowns: true,
 			}
-			var cache *usageCache
+			var cache *UsageCache
 			if tc.journal {
 				cache = warmJournaledUsage(t, database, filter)
 			} else {
@@ -987,7 +987,7 @@ func TestUsageSummarySurvivesContinuousLiveSyncBeforeRead(t *testing.T) {
 			}
 
 			// Drive notification fills + rollup refreshes synchronously right
-			// before every usageRollupQuery read, simulating continuous
+			// before every UsageRollupQuery read, simulating continuous
 			// incremental sync on codex:live across every retry attempt.
 			database.usageBackfillMu.Lock()
 			database.usageBackfillEnabled = true
@@ -1044,13 +1044,13 @@ func TestUsageRollupForwardInstallSafety(t *testing.T) {
 		fills, err := cache.Fill.Ensure(ctx, snapshot.Versions, 0)
 		require.NoError(t, err)
 		resolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
-		installs, _, err := cache.rollup.Ensure(ctx, snapshot, fills, resolver)
+		installs, _, err := cache.Rollup.Ensure(ctx, snapshot, fills, resolver)
 		require.NoError(t, err)
 		required := installs["session-a"]
 
-		prepared := usagePreparedWindow{
-			snapshot:             snapshot,
-			installs:             installs,
+		prepared := UsagePreparedWindow{
+			Snapshot:             snapshot,
+			Installs:             installs,
 			allowForwardInstalls: true,
 		}
 
@@ -1059,7 +1059,7 @@ func TestUsageRollupForwardInstallSafety(t *testing.T) {
 			SET install_revision = install_revision + 1, source_change_revision = ?
 			WHERE id = ?`, snapshot.ChangeRevision-1, required.ID)
 		require.NoError(t, err)
-		_, err = cache.usageRollupQuery(ctx, prepared, filter, resolver, 0)
+		_, err = cache.UsageRollupQuery(ctx, prepared, filter, resolver, 0)
 		require.ErrorIs(t, err, errUsageCacheSourceChanged)
 
 		// A forward install under a different pricing catalog must be rejected.
@@ -1067,7 +1067,7 @@ func TestUsageRollupForwardInstallSafety(t *testing.T) {
 			SET source_change_revision = ?, source_pricing = 'other-catalog'
 			WHERE id = ?`, snapshot.ChangeRevision+1, required.ID)
 		require.NoError(t, err)
-		_, err = cache.usageRollupQuery(ctx, prepared, filter, resolver, 0)
+		_, err = cache.UsageRollupQuery(ctx, prepared, filter, resolver, 0)
 		require.ErrorIs(t, err, errUsageCacheSourceChanged)
 
 		// A forward install with a mismatched pricing hash must be rejected.
@@ -1075,7 +1075,7 @@ func TestUsageRollupForwardInstallSafety(t *testing.T) {
 			SET source_pricing = ?, pricing_hash = 'stale-hash'
 			WHERE id = ?`, snapshot.PricingIdentity, required.ID)
 		require.NoError(t, err)
-		_, err = cache.usageRollupQuery(ctx, prepared, filter, resolver, 0)
+		_, err = cache.UsageRollupQuery(ctx, prepared, filter, resolver, 0)
 		require.ErrorIs(t, err, errUsageCacheSourceChanged)
 	})
 
@@ -1096,7 +1096,7 @@ func TestUsageRollupForwardInstallSafety(t *testing.T) {
 		fills, err := cache.Fill.Ensure(ctx, snapshot.Versions, 0)
 		require.NoError(t, err)
 		resolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
-		installs, _, err := cache.rollup.Ensure(ctx, snapshot, fills, resolver)
+		installs, _, err := cache.Rollup.Ensure(ctx, snapshot, fills, resolver)
 		require.NoError(t, err)
 
 		// Move "moving" out of project "keep" and rebuild its rollup at a newer revision.
@@ -1107,14 +1107,14 @@ func TestUsageRollupForwardInstallSafety(t *testing.T) {
 		database.usageBackfillMu.Unlock()
 		cache.Fill.processNotificationBatch(map[string]bool{"moving": true}, false)
 
-		prepared := usagePreparedWindow{
-			snapshot:             snapshot,
-			installs:             installs,
+		prepared := UsagePreparedWindow{
+			Snapshot:             snapshot,
+			Installs:             installs,
 			allowForwardInstalls: true,
 		}
-		facts, err := cache.usageRollupQuery(ctx, prepared, filter, resolver, 0)
+		facts, err := cache.UsageRollupQuery(ctx, prepared, filter, resolver, 0)
 		require.NoError(t, err)
-		daily, err := database.assembleDailyUsageFacts(ctx, filter, facts, resolver)
+		daily, err := database.AssembleDailyUsageFacts(ctx, filter, facts, resolver)
 		require.NoError(t, err)
 		assert.Equal(t, 20, daily.Totals.InputTokens)
 	})

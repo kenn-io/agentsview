@@ -70,7 +70,7 @@ func TestUsageCacheUpgradePreservesWarmFacts(t *testing.T) {
 	var extracted []usageSourceVersion
 	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
 	var installed int
-	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
+	cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
 	freshPath, freshOld, _ := copyUsageFixture(t, 23)
 	require.NoError(t, os.Remove(freshOld))
 	fresh, err := Open(t.Context(), freshPath)
@@ -441,7 +441,7 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	var extracted int
 	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted += len(versions) }
 	var installed int
-	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
+	cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
 
 	got, err := reopened.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)

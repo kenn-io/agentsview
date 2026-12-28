@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -302,7 +303,7 @@ func contractSearchModesAndSecretFindings(
 		}
 	}
 
-	findings, err := store.ListSecretFindings(ctx, db.SecretFindingFilter{
+	findings, err := store.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{
 		Project:       "alpha",
 		RulesVersions: []string{"contract-rules-v1"},
 		Limit:         10,
@@ -564,7 +565,7 @@ func contractLocalOnlyMethods(
 		requireReadOnly(t, err)
 		_, err = store.EmptyTrash(ctx)
 		requireReadOnly(t, err)
-		_, err = store.InsertInsight(ctx, db.Insight{})
+		_, err = store.InsertInsight(ctx, annotationdb.Insight{})
 		requireReadOnly(t, err)
 		requireReadOnly(t, store.DeleteInsight(ctx, 1))
 		_, err = store.RecordRecallQueryEvent(ctx, recalldb.RecallQueryEvent{
@@ -603,7 +604,7 @@ func contractLocalOnlyMethods(
 	require.NoError(t, err)
 	require.Zero(t, emptyCount)
 
-	insightID, err := store.InsertInsight(ctx, db.Insight{
+	insightID, err := store.InsertInsight(ctx, annotationdb.Insight{
 		Type:     "contract",
 		DateFrom: "2026-01-12",
 		DateTo:   "2026-01-12",
@@ -616,7 +617,7 @@ func contractLocalOnlyMethods(
 	require.NoError(t, err)
 	require.NotNil(t, insight)
 	require.Equal(t, "Backend contract test insight", insight.Content)
-	list, err := store.ListInsights(ctx, db.InsightFilter{})
+	list, err := store.ListInsights(ctx, annotationdb.InsightFilter{})
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.NoError(t, store.DeleteInsight(ctx, insightID))

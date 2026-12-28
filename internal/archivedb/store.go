@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -51,7 +52,7 @@ type Store interface {
 	Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error)
 	SearchSession(ctx context.Context, sessionID, query string) ([]int, error)
 	SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error)
-	ListSecretFindings(ctx context.Context, f db.SecretFindingFilter) (db.SecretFindingPage, error)
+	ListSecretFindings(ctx context.Context, f annotationdb.SecretFindingFilter) (annotationdb.SecretFindingPage, error)
 	SecretFindingSource(ctx context.Context, f db.SecretFinding) (string, bool, error)
 
 	// SSE change detection.
@@ -119,10 +120,10 @@ type Store interface {
 	ListPinnedMessages(ctx context.Context, sessionID string, project string) ([]db.PinnedMessage, error)
 
 	// Insights.
-	ListInsights(ctx context.Context, f db.InsightFilter) ([]db.Insight, error)
-	GetInsight(ctx context.Context, id int64) (*db.Insight, error)
-	GetCachedInsight(ctx context.Context, cacheKey string) (*db.Insight, error)
-	InsertInsight(ctx context.Context, s db.Insight) (int64, error)
+	ListInsights(ctx context.Context, f annotationdb.InsightFilter) ([]annotationdb.Insight, error)
+	GetInsight(ctx context.Context, id int64) (*annotationdb.Insight, error)
+	GetCachedInsight(ctx context.Context, cacheKey string) (*annotationdb.Insight, error)
+	InsertInsight(ctx context.Context, s annotationdb.Insight) (int64, error)
 	DeleteInsight(ctx context.Context, id int64) error
 
 	// RecallEntries.

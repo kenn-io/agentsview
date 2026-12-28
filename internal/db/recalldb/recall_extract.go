@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -1281,7 +1282,7 @@ func extractEligibleSessionPredicate(
 ) (string, []any) {
 	eligible := fmt.Sprintf(extractEligibleSessionSQL, listPlaceholders(len(scanVersions)),
 		extractFindingsGateSQL(allowCandidates))
-	projectSQL, projectArgs := db.ProjectScopeSQL(projectColumn, projects.Include, projects.Exclude)
+	projectSQL, projectArgs := annotationdb.ProjectScopeSQL(projectColumn, projects.Include, projects.Exclude)
 	args := make([]any, 0, len(scanVersions)+1+len(projectArgs))
 	for _, version := range scanVersions {
 		args = append(args, version)
@@ -1463,7 +1464,7 @@ func (store *Recall) CountExtractProjectExcludedSessions(
 	ctx context.Context, scanVersions []string, quietCutoff time.Time,
 ) (int, error) {
 	projects := store.ExtractProjectScope()
-	projectSQL, projectArgs := db.ProjectScopeSQL("s.project", projects.Include, projects.Exclude)
+	projectSQL, projectArgs := annotationdb.ProjectScopeSQL("s.project", projects.Include, projects.Exclude)
 	if projectSQL == "" {
 		return 0, nil
 	}
@@ -1803,7 +1804,7 @@ func extractSessionIneligibleSQL(allowCandidates bool, projects db.ExtractProjec
 		SELECT 1 FROM secret_findings sf WHERE ` +
 		extractFindingsGateSQL(allowCandidates) + `
 	)`
-	projectSQL, args := db.ProjectScopeSQL("s.project", projects.Include, projects.Exclude)
+	projectSQL, args := annotationdb.ProjectScopeSQL("s.project", projects.Include, projects.Exclude)
 	if projectSQL != "" {
 		ineligible += " OR NOT (" + projectSQL + ")"
 	}

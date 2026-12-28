@@ -17,7 +17,7 @@ import (
 
 // Compare persisted totals with an independent GROUP BY, including dimensions
 // and provenance counts. Removing either trigger breaks this invariant.
-func assertUsageDayTotals(t *testing.T, cache *usageCache) {
+func assertUsageDayTotals(t *testing.T, cache *UsageCache) {
 	t.Helper()
 	var columns []string
 	for _, column := range usageDayTotalsColumns {
@@ -116,8 +116,8 @@ func CheckUsageDayTotalsFiltersMatchLegacy(t *testing.T, database *DB) {
 	prepared, err := database.prepareUsageWindow(t.Context(), filter, usageQueryKindDayTotals, true, true, nil)
 	require.NoError(t, err)
 	require.True(t, prepared.journaled)
-	assert.Empty(t, prepared.snapshot.Sessions, "a warm totals read must skip archive window metadata")
-	assert.Empty(t, prepared.snapshot.Versions)
+	assert.Empty(t, prepared.Snapshot.Sessions, "a warm totals read must skip archive window metadata")
+	assert.Empty(t, prepared.Snapshot.Versions)
 	for _, tc := range []struct {
 		filter UsageFilter
 		owners []string
@@ -129,14 +129,14 @@ func CheckUsageDayTotalsFiltersMatchLegacy(t *testing.T, database *DB) {
 		require.NoError(t, err)
 		conn, err := cache.DB.Conn(t.Context())
 		require.NoError(t, err)
-		identity := UsageTimezoneIdentityFor(prepared.snapshot.location, prepared.snapshot.Intervals)
+		identity := UsageTimezoneIdentityFor(prepared.Snapshot.location, prepared.Snapshot.Intervals)
 		timezoneID, err := verifyPreparedUsageRollup(t.Context(), conn, identity.Key, prepared)
 		require.NoError(t, err)
-		_, err = readUsageDayTotals(t.Context(), conn, timezoneID, &prepared.snapshot, tc.filter)
+		_, err = readUsageDayTotals(t.Context(), conn, timezoneID, &prepared.Snapshot, tc.filter)
 		require.NoError(t, err)
 		require.NoError(t, conn.Close())
 		var owners []string
-		for _, session := range prepared.snapshot.Sessions {
+		for _, session := range prepared.Snapshot.Sessions {
 			owners = append(owners, session.ID)
 		}
 		assert.ElementsMatch(t, tc.owners, owners, "load window exception owners, leaving unrelated authoritative sessions unloaded")

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -229,7 +231,7 @@ func TestCopyOrphanedDataFrom_DuplicateSourceUUIDKeepsOnePin(t *testing.T) {
 		SELECT id FROM messages
 		WHERE session_id = 'orphan' AND ordinal = 0`,
 	).Scan(&pinnedMessageID), "resolve pinned source message")
-	_, err := srcDB.PinMessage(ctx, "orphan", pinnedMessageID, nil)
+	_, err := annotationdb.New(srcDB).PinMessage(ctx, "orphan", pinnedMessageID, nil)
 	require.NoError(t, err, "pin source message")
 	require.NoError(t, srcDB.Close(), "close source database")
 
@@ -241,7 +243,7 @@ func TestCopyOrphanedDataFrom_DuplicateSourceUUIDKeepsOnePin(t *testing.T) {
 	require.NoError(t, err, "CopyOrphanedDataFrom")
 	require.Equal(t, 1, copied, "copied orphaned sessions")
 
-	pins, err := dstDB.ListPinnedMessages(ctx, "orphan", "")
+	pins, err := annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "orphan", "")
 	require.NoError(t, err, "ListPinnedMessages")
 	require.Len(t, pins, 1,
 		"a duplicated source UUID must not duplicate the source pin")
@@ -684,7 +686,7 @@ func TestCopyTrashedDataFromPreservesPins(t *testing.T) {
 	srcMsgs, err := srcDB.GetAllMessages(ctx, "s1")
 	coretest.RequireNoError(t, err, "GetAllMessages src")
 	note := "important"
-	pinID, err := srcDB.PinMessage(ctx, "s1", srcMsgs[0].ID, &note)
+	pinID, err := annotationdb.New(srcDB).PinMessage(ctx, "s1", srcMsgs[0].ID, &note)
 	require.NoError(t, err, "PinMessage src: id=%d", pinID)
 	require.NotZero(t, pinID, "PinMessage src returned id=0")
 	coretest.RequireNoError(t, srcDB.SoftDeleteSession(ctx, "s1"), "SoftDelete src")
@@ -698,7 +700,7 @@ func TestCopyTrashedDataFromPreservesPins(t *testing.T) {
 	coretest.RequireNoError(t, err, "CopyTrashedDataFrom")
 	require.Len(t, count, 1, "copied trashed sessions")
 
-	pins, err := dstDB.ListPinnedMessages(ctx, "s1", "")
+	pins, err := annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s1", "")
 	coretest.RequireNoError(t, err, "ListPinnedMessages")
 	require.Len(t, pins, 1, "pins copied =")
 	require.Equal(t, 0, pins[0].Ordinal, "pin ordinal")
@@ -1066,7 +1068,7 @@ func TestCopySessionMetadataFrom(t *testing.T) {
 	coretest.RequireNoError(t, srcDB.RenameSession(ctx, "s1", &dn), "Rename")
 	coretest.RequireNoError(t, srcDB.SoftDeleteSession(ctx, "s1"), "SoftDelete")
 	// Pin message ordinal 1.
-	pinID, err := srcDB.PinMessage(ctx, "s1", 1, nil)
+	pinID, err := annotationdb.New(srcDB).PinMessage(ctx, "s1", 1, nil)
 	require.NoError(t, err, "PinMessage in src: id=%d", pinID)
 	require.NotZero(t, pinID, "PinMessage in src returned id=0")
 	// Star the session.
@@ -1091,7 +1093,7 @@ func TestCopySessionMetadataFrom(t *testing.T) {
 	coretest.RequireNoError(t, err, "GetSession before")
 	assert.Nil(t, s.DisplayName, "display_name before")
 	assert.Nil(t, s.DeletedAt, "deleted_at before")
-	pins, err := dstDB.ListPinnedMessages(ctx, "s1", "")
+	pins, err := annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s1", "")
 	coretest.RequireNoError(t, err, "ListPins before")
 	assert.Empty(t, pins, "pins before")
 	var starCount int
@@ -1113,7 +1115,7 @@ func TestCopySessionMetadataFrom(t *testing.T) {
 	require.NotNil(t, sf.DisplayName, "display_name nil")
 	assert.Equal(t, dn, *sf.DisplayName, "display_name")
 	assert.NotNil(t, sf.DeletedAt, "deleted_at should be set after copy")
-	pins, err = dstDB.ListPinnedMessages(ctx, "s1", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s1", "")
 	coretest.RequireNoError(t, err, "ListPins after")
 	require.Len(t, pins, 1, "pins after =")
 	assert.Equal(t, 1, pins[0].Ordinal, "pin ordinal")
@@ -1163,7 +1165,7 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, oldMessages, 2)
 			note := "Saved reply"
-			pinID, err := src.PinMessage(ctx, thread, oldMessages[1].ID, &note)
+			pinID, err := annotationdb.New(src).PinMessage(ctx, thread, oldMessages[1].ID, &note)
 			require.NoError(t, err)
 			require.NotZero(t, pinID)
 			_, err = src.Writer().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", tt.version))
@@ -1187,7 +1189,7 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 			for range 2 {
 				require.NoError(t, dst.CopySessionMetadataFrom(t.Context(), srcPath))
 			}
-			pins, err := dst.ListPinnedMessages(ctx, "", "")
+			pins, err := annotationdb.New(dst.DB).ListPinnedMessages(ctx, "", "")
 			require.NoError(t, err)
 			if tt.wantID == "" {
 				assert.Empty(t, pins)
@@ -1228,7 +1230,7 @@ func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
 		msgs, err := src.GetAllMessages(ctx, id)
 		require.NoError(t, err)
 		for i, note := range notes {
-			_, err = src.PinMessage(ctx, id, msgs[i].ID, &note)
+			_, err = annotationdb.New(src).PinMessage(ctx, id, msgs[i].ID, &note)
 			require.NoError(t, err)
 		}
 	}
@@ -1238,7 +1240,7 @@ func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
 		"cards":  {1: "summary", 3: "second", 4: "prompt"},
 		"images": {1: "notification"},
 	} {
-		pins, err := dst.ListPinnedMessages(ctx, id, "")
+		pins, err := annotationdb.New(dst.DB).ListPinnedMessages(ctx, id, "")
 		require.NoError(t, err)
 		got := map[int]string{}
 		for _, pin := range pins {
@@ -1280,7 +1282,7 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
 	for i, note := range []string{"withdrawn", "visible"} {
-		_, err = srcDB.PinMessage(ctx, rewind, msgs[i].ID, &note)
+		_, err = annotationdb.New(srcDB).PinMessage(ctx, rewind, msgs[i].ID, &note)
 		require.NoError(t, err)
 	}
 
@@ -1306,7 +1308,7 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 			"SELECT id FROM messages WHERE session_id = ? AND ordinal = 1",
 			sessionID,
 		).Scan(&msgID), "resolve %s ordinal 1", sessionID)
-		pinID, err := srcDB.PinMessage(ctx, sessionID, msgID, nil)
+		pinID, err := annotationdb.New(srcDB).PinMessage(ctx, sessionID, msgID, nil)
 		require.NoError(t, err, "pin %s", sessionID)
 		require.NotZero(t, pinID, "pin %s not created", sessionID)
 	}
@@ -1329,25 +1331,25 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 	require.NoError(t, dstDB.CopySessionMetadataFrom(t.Context(), srcPath),
 		"CopySessionMetadataFrom")
 
-	pins, err := dstDB.ListPinnedMessages(ctx, "dup-keep", "")
+	pins, err := annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "dup-keep", "")
 	require.NoError(t, err, "ListPinnedMessages dup-keep")
 	require.Len(t, pins, 1,
 		"unchanged identical duplicates must keep the pin")
 	assert.Equal(t, 1, pins[0].Ordinal, "pin stays at its saved ordinal")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, "dup-changed", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "dup-changed", "")
 	require.NoError(t, err, "ListPinnedMessages dup-changed")
 	assert.Empty(t, pins,
 		"changed duplicate multiplicity must drop the ambiguous pin")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, "dup-shifted", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "dup-shifted", "")
 	require.NoError(t, err, "ListPinnedMessages dup-shifted")
 	require.Len(t, pins, 1,
 		"shifted duplicates must keep the pin")
 	assert.Equal(t, 2, pins[0].Ordinal,
 		"pin follows the second occurrence, not the saved ordinal")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, rewind, "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, rewind, "")
 	require.NoError(t, err)
 	require.Len(t, pins, 2)
 	for _, pin := range pins {
@@ -1385,7 +1387,7 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 	require.NoError(t, srcDB.Reader().QueryRow(ctx,
 		"SELECT id FROM messages WHERE session_id = 's1' AND ordinal = 2",
 	).Scan(&msgID), "resolve pinned reply")
-	pinID, err := srcDB.PinMessage(ctx, "s1", msgID, nil)
+	pinID, err := annotationdb.New(srcDB).PinMessage(ctx, "s1", msgID, nil)
 	require.NoError(t, err, "pin legacy reply")
 	require.NotZero(t, pinID, "pin not created")
 	require.NoError(t, srcDB.Close(), "close source database")
@@ -1417,7 +1419,7 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 	require.NoError(t, dstDB.CopySessionMetadataFrom(t.Context(), srcPath),
 		"CopySessionMetadataFrom")
 
-	pins, err := dstDB.ListPinnedMessages(ctx, "s1", "")
+	pins, err := annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s1", "")
 	require.NoError(t, err, "ListPinnedMessages")
 	require.Len(t, pins, 1,
 		"shifted legacy reply must keep the pin")
@@ -1461,7 +1463,7 @@ func checkLostPinInTrash(t *testing.T, agent string, version int, replacement st
 	require.NoError(t, err)
 	require.Len(t, msgs, 3)
 	note := "Check this explanation"
-	_, err = src.PinMessage(ctx, id, msgs[2].ID, &note)
+	_, err = annotationdb.New(src.DB).PinMessage(ctx, id, msgs[2].ID, &note)
 	require.NoError(t, err)
 	_, err = src.Writer().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
 	require.NoError(t, err)
@@ -1507,7 +1509,7 @@ func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
 			"SELECT id FROM messages WHERE session_id = 's1' AND ordinal = ?",
 			ordinal,
 		).Scan(&msgID), "resolve s1 message id")
-		pinID, err := srcDB.PinMessage(ctx, "s1", msgID, nil)
+		pinID, err := annotationdb.New(srcDB).PinMessage(ctx, "s1", msgID, nil)
 		require.NoError(t, err, "pin s1 ordinal %d", ordinal)
 		require.NotZero(t, pinID, "pin s1 ordinal %d not created", ordinal)
 	}
@@ -1525,7 +1527,7 @@ func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
 			"SELECT id FROM messages WHERE session_id = ? AND ordinal = ?",
 			sessionID, ordinal,
 		).Scan(&msgID), "resolve %s ordinal %d", sessionID, ordinal)
-		pinID, err := d.PinMessage(ctx, sessionID, msgID, nil)
+		pinID, err := annotationdb.New(d.DB).PinMessage(ctx, sessionID, msgID, nil)
 		require.NoError(t, err, "pin %s ordinal %d", sessionID, ordinal)
 		require.NotZero(t, pinID, "pin %s ordinal %d not created",
 			sessionID, ordinal)
@@ -1711,7 +1713,7 @@ func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
 	// Pins follow source_uuid across the ordinal shift instead of
 	// landing on the hidden envelope row at their old ordinals, and
 	// no duplicate pin is created by the ordinal fallback.
-	pins, err := dstDB.ListPinnedMessages(ctx, "s1", "")
+	pins, err := annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s1", "")
 	require.NoError(t, err, "ListPins s1")
 	require.Len(t, pins, 2, "pins s1")
 	gotOrdinals := []int{pins[0].Ordinal, pins[1].Ordinal}
@@ -1719,43 +1721,43 @@ func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
 	assert.Equal(t, []int{2, 3}, gotOrdinals,
 		"pins should follow source_uuid to the shifted ordinals")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, "s2", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s2", "")
 	require.NoError(t, err, "ListPins s2")
 	require.Len(t, pins, 1, "pins s2")
 	assert.Equal(t, 1, pins[0].Ordinal,
 		"legacy pin without source_uuid falls back to ordinal")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, "s3", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s3", "")
 	require.NoError(t, err, "ListPins s3")
 	assert.Empty(t, pins,
 		"pin whose uuid vanished must be dropped, not attached to the "+
 			"unrelated message now at its ordinal")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, "s4", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s4", "")
 	require.NoError(t, err, "ListPins s4")
 	require.Len(t, pins, 1, "pins s4")
 	assert.Equal(t, 2, pins[0].Ordinal,
 		"duplicated uuid resolves by old ordinal to the same-uuid row")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, "s5", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s5", "")
 	require.NoError(t, err, "ListPins s5")
 	assert.Empty(t, pins,
 		"pin on a removed old-side duplicate must not transfer to the "+
 			"same-uuid survivor that shifted into its ordinal")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, "s6", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s6", "")
 	require.NoError(t, err, "ListPins s6")
 	require.Len(t, pins, 1, "pins s6")
 	assert.Equal(t, 2, pins[0].Ordinal,
 		"pin on the surviving old-side duplicate restores at its ordinal")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, "s7", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s7", "")
 	require.NoError(t, err, "ListPins s7")
 	assert.Empty(t, pins,
 		"pin on indistinguishable old duplicates must be dropped when "+
 			"their multiplicity changes")
 
-	pins, err = dstDB.ListPinnedMessages(ctx, "s8", "")
+	pins, err = annotationdb.New(dstDB.DB).ListPinnedMessages(ctx, "s8", "")
 	require.NoError(t, err, "ListPins s8")
 	assert.Empty(t, pins,
 		"uuid-less pin on a split combined prompt must not attach to "+
@@ -2272,7 +2274,7 @@ func TestLegacyFilePromptPinUpgrade(t *testing.T) {
 			msgs, err := d.GetAllMessages(ctx, "s")
 			require.NoError(t, err)
 			require.NotEmpty(t, msgs)
-			_, err = d.PinMessage(ctx, "s", msgs[len(msgs)-1].ID, new("check this"))
+			_, err = annotationdb.New(d.DB).PinMessage(ctx, "s", msgs[len(msgs)-1].ID, new("check this"))
 			require.NoError(t, err)
 
 			rows := []db.Message{
@@ -2298,7 +2300,7 @@ func TestLegacyFilePromptPinUpgrade(t *testing.T) {
 				rows[1].Content = "file contents"
 				require.NoError(t, d.ReplaceSessionMessages(ctx, "s", rows))
 			}
-			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			pins, err := annotationdb.New(d.DB).ListPinnedMessages(ctx, "s", "")
 			require.NoError(t, err)
 			require.Len(t, pins, 1)
 			assert.Equal(t, 2, pins[0].Ordinal)

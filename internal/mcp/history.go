@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -483,7 +484,7 @@ type sessionCommitsIn struct {
 
 func (t *toolset) sessionCommits(
 	ctx context.Context, _ *mcp.CallToolRequest, in sessionCommitsIn,
-) (*mcp.CallToolResult, *db.SessionCommitList, error) {
+) (*mcp.CallToolResult, *annotationdb.SessionCommitList, error) {
 	detail, err := t.resolveSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
@@ -501,7 +502,7 @@ type commitSessionsIn struct {
 
 func (t *toolset) commitSessions(
 	ctx context.Context, _ *mcp.CallToolRequest, in commitSessionsIn,
-) (*mcp.CallToolResult, *db.CommitSessionList, error) {
+) (*mcp.CallToolResult, *annotationdb.CommitSessionList, error) {
 	res, err := t.svc.CommitSessions(ctx, in.SHAs, in.Origin)
 	return nil, res, err
 }

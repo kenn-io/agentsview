@@ -108,7 +108,7 @@ func seedJournaledUsage(t *testing.T, database *DB, id string) {
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{{SessionID: id, Ordinal: 0, Role: "assistant", Timestamp: "2026-08-10T23:30:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":100,"output_tokens":20}`)}}))
 }
 
-func warmJournaledUsage(t *testing.T, database *DB, filter UsageFilter) *usageCache {
+func warmJournaledUsage(t *testing.T, database *DB, filter UsageFilter) *UsageCache {
 	t.Helper()
 	_, err := database.GetDailyUsage(t.Context(), UsageFilter{Timezone: filter.Timezone})
 	require.NoError(t, err)
@@ -119,7 +119,7 @@ func warmJournaledUsage(t *testing.T, database *DB, filter UsageFilter) *usageCa
 	prepared, err := database.prepareUsageWindow(t.Context(), filter, UsageQueryKindToken, false, true, nil)
 	require.NoError(t, err)
 	require.True(t, prepared.journaled)
-	cache, err := database.UsageCache.Generation(t.Context(), prepared.snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), prepared.Snapshot.DatabaseID)
 	require.NoError(t, err)
 	return cache
 }
@@ -545,7 +545,7 @@ func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
 				// Publish a separate tombstone while the pass builds. Its final
 				// sweep provides the boundary after installation, before claiming.
 				var published, resumed atomic.Bool
-				cache.rollup.observer.beforeInstall = func([]usageRollupBuild) {
+				cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) {
 					if published.CompareAndSwap(false, true) {
 						insertSession(t, database, "tombstone", "project")
 						require.NoError(t, database.DeleteSession(t.Context(), "tombstone"))
@@ -558,7 +558,7 @@ func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
 				}
 				require.NoError(t, runCapturedUsageBackfill(t, database, snapshot, zone.installSeq))
 				require.True(t, resumed.Load(), "resume the captured deletion after the pass installs restored usage")
-				cache.rollup.observer.beforeInstall = nil
+				cache.Rollup.observer.beforeInstall = nil
 				cache.Fill.observer.beforeDeletionSweep = nil
 				after, err := readUsageZoneCoverage(t.Context(), cache.DB, identity.Key)
 				require.NoError(t, err)
@@ -585,7 +585,7 @@ func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
 				peer.Versions = slices.DeleteFunc(peer.Versions, func(v usageSourceVersion) bool { return v.SessionID != "replacement" })
 				fills, err := cache.Fill.Ensure(t.Context(), peer.Versions, 0)
 				require.NoError(t, err)
-				built, _, err := cache.rollup.Ensure(t.Context(), peer, fills, export.NewPricingResolver(peer.PricingRows))
+				built, _, err := cache.Rollup.Ensure(t.Context(), peer, fills, export.NewPricingResolver(peer.PricingRows))
 				require.NoError(t, err)
 				require.Equal(t, required.ID, built["replacement"].ID)
 				require.NotEqual(t, required.InstallRevision, built["replacement"].InstallRevision)
@@ -632,7 +632,7 @@ func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
 	require.Equal(t, "session-000", firstID)
 	lastID := fmt.Sprintf("session-%03d", usageCacheBackfillBatchSize)
 	var published atomic.Bool
-	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+	cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 		if slices.ContainsFunc(builds, func(build usageRollupBuild) bool { return build.SessionID == lastID }) && published.CompareAndSwap(false, true) {
 			insertSession(t, database, "tombstone", "project")
 			require.NoError(t, database.DeleteSession(t.Context(), "tombstone"))
@@ -649,7 +649,7 @@ func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
 		}
 	}
 	require.NoError(t, runCapturedUsageBackfill(t, database, snapshot, zone.installSeq))
-	cache.rollup.observer.beforeInstall = nil
+	cache.Rollup.observer.beforeInstall = nil
 	cache.Fill.observer.beforeDeletionSweep = nil
 	require.True(t, resumed.Load(), "resume the deletion after every batch installs")
 	after, err := readUsageZoneCoverage(t.Context(), cache.DB, identity.Key)
@@ -662,7 +662,7 @@ func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
 
 // holdUsageCacheWriter keeps the cache locked for writing. The cache's own writer
 // gives up on the lock after 50 ms instead of the usual 5 seconds.
-func holdUsageCacheWriter(t *testing.T, cache *usageCache) {
+func holdUsageCacheWriter(t *testing.T, cache *UsageCache) {
 	t.Helper()
 	_, err := cache.writer.ExecContext(t.Context(), `PRAGMA busy_timeout=50`)
 	require.NoError(t, err)
@@ -785,10 +785,10 @@ func TestUsageJournaledForeignInstall(t *testing.T) {
 				require.NoError(t, err)
 				fills, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 				require.NoError(t, err)
-				_, _, err = cache.rollup.Ensure(t.Context(), snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
+				_, _, err = cache.Rollup.Ensure(t.Context(), snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
 				require.NoError(t, err)
 			}
-			_, err = cache.usageRollupQuery(t.Context(), prepared, filter, export.NewPricingResolver(prepared.snapshot.PricingRows), 0)
+			_, err = cache.UsageRollupQuery(t.Context(), prepared, filter, export.NewPricingResolver(prepared.Snapshot.PricingRows), 0)
 			if name == "lost install" {
 				var missing *usageCacheMissingSessionError
 				require.ErrorAs(t, err, &missing)
@@ -818,7 +818,7 @@ func TestUsageJournaledNotificationCapturesNewerMetadata(t *testing.T) {
 				prepared, err := database.prepareUsageWindow(t.Context(), filter, kind, false, true, nil)
 				require.NoError(t, err)
 				require.True(t, prepared.journaled)
-				require.Equal(t, captured.ChangeRevision, prepared.snapshot.ChangeRevision)
+				require.Equal(t, captured.ChangeRevision, prepared.Snapshot.ChangeRevision)
 				session, err := database.GetSession(t.Context(), "session")
 				require.NoError(t, err)
 				require.NotNil(t, session)
@@ -843,7 +843,7 @@ func TestUsageJournaledNotificationCapturesNewerMetadata(t *testing.T) {
 				assert.Equal(t, metadata.ChangeRevision, installedRevision)
 				require.Equal(t, session.Agent, agent)
 				require.Equal(t, *session.StartedAt, startedAt)
-				_, err = cache.usageRollupQuery(t.Context(), prepared, filter, export.NewPricingResolver(prepared.snapshot.PricingRows), 0)
+				_, err = cache.UsageRollupQuery(t.Context(), prepared, filter, export.NewPricingResolver(prepared.Snapshot.PricingRows), 0)
 				require.ErrorIs(t, err, errUsageCacheSourceChanged)
 				assertJournaledUsageLegacy(t, database, filter)
 			})
@@ -867,7 +867,7 @@ func TestUsageJournaledOlderRollupRepaired(t *testing.T) {
 	// Force a rebuild with the old archive metadata.
 	_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id='session'`)
 	require.NoError(t, err)
-	cache.rollup.observer.beforeInstall = func([]usageRollupBuild) {
+	cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) {
 		if once.CompareAndSwap(false, true) {
 			close(held)
 			<-release
@@ -876,7 +876,7 @@ func TestUsageJournaledOlderRollupRepaired(t *testing.T) {
 	done := make(chan error, 1)
 	t.Cleanup(func() { unblock(); <-done })
 	go func() {
-		_, _, err := cache.rollup.Ensure(t.Context(), old, fills, export.NewPricingResolver(old.PricingRows))
+		_, _, err := cache.Rollup.Ensure(t.Context(), old, fills, export.NewPricingResolver(old.PricingRows))
 		done <- err
 		close(done)
 	}()
@@ -933,7 +933,7 @@ func TestUsageJournaledPassUsesCapturedPrices(t *testing.T) {
 			// The archive now has different prices before the pass starts building.
 			require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 2_000_000}}}))
 			var once atomic.Bool
-			cache.rollup.observer.beforeInstall = func([]usageRollupBuild) {
+			cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) {
 				if once.CompareAndSwap(false, true) {
 					if revert {
 						require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 1_000_000}}}))
@@ -979,7 +979,7 @@ func TestUsageJournaledPassRejectsForeignCatalog(t *testing.T) {
 	require.NoError(t, err)
 	fills, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
-	_, _, err = cache.rollup.Ensure(t.Context(), snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
+	_, _, err = cache.Rollup.Ensure(t.Context(), snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
 	require.NoError(t, err)
 	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 	require.NoError(t, err)
@@ -994,7 +994,7 @@ func TestUsageJournaledPassRejectsForeignCatalog(t *testing.T) {
 	require.NoError(t, err)
 	peerFills, err := peerCache.Fill.Ensure(t.Context(), foreign.Versions, 0)
 	require.NoError(t, err)
-	_, _, err = peerCache.rollup.Ensure(t.Context(), foreign, peerFills, export.NewPricingResolver(foreign.PricingRows))
+	_, _, err = peerCache.Rollup.Ensure(t.Context(), foreign, peerFills, export.NewPricingResolver(foreign.PricingRows))
 	require.NoError(t, err)
 	require.NoError(t, other.Close())
 	// The old pass reuses its captured catalog; a foreign install after its
@@ -1083,7 +1083,7 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 			fills, err := cache.Fill.Ensure(t.Context(), delayed.Versions, 0)
 			require.NoError(t, err)
 			resume := func() {
-				_, _, err := cache.rollup.Ensure(t.Context(), delayed, fills, export.NewPricingResolver(delayed.PricingRows))
+				_, _, err := cache.Rollup.Ensure(t.Context(), delayed, fills, export.NewPricingResolver(delayed.PricingRows))
 				require.NoError(t, err)
 			}
 			if consumer == "pass" {
@@ -1094,7 +1094,7 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 				held, release := make(chan struct{}), make(chan struct{})
 				unblock := sync.OnceFunc(func() { close(release) })
 				var once atomic.Bool
-				cache.rollup.observer.beforeEnsure = func() {
+				cache.Rollup.observer.beforeEnsure = func() {
 					if once.CompareAndSwap(false, true) {
 						close(held)
 						<-release
@@ -1139,7 +1139,7 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 					prepared, err := database.prepareUsageWindow(t.Context(), filter, UsageQueryKindToken, false, true, nil)
 					require.NoError(t, err)
 					require.True(t, prepared.journaled)
-					facts, err := cache.usageRollupQuery(t.Context(), prepared, filter, export.NewPricingResolver(prepared.snapshot.PricingRows), 0)
+					facts, err := cache.UsageRollupQuery(t.Context(), prepared, filter, export.NewPricingResolver(prepared.Snapshot.PricingRows), 0)
 					require.NoError(t, err)
 					require.Len(t, facts.Groups, 1)
 					assert.EqualValues(t, 100, facts.Groups[0].InputTokens)
@@ -1283,7 +1283,7 @@ func TestUsageJournaledUntrustedReadsSharePass(t *testing.T) {
 	held, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	var once atomic.Bool
-	cache.rollup.observer.beforeEnsure = func() {
+	cache.Rollup.observer.beforeEnsure = func() {
 		if once.CompareAndSwap(false, true) {
 			close(held)
 			<-release
@@ -1389,7 +1389,7 @@ func TestUsageJournaledWarmSevenDaysReuseInstalledTotals(t *testing.T) {
 	require.Equal(t, 100, want.Totals.InputTokens)
 	var fills, builds, reads atomic.Int64
 	cache.Fill.observer.beforeInstall = func([]usageSourceVersion) { fills.Add(1) }
-	cache.rollup.observer.beforeEnsure = func() { builds.Add(1) }
+	cache.Rollup.observer.beforeEnsure = func() { builds.Add(1) }
 	database.UsageCache.usageWindowObserver.afterRead = func(journaled bool) {
 		assert.True(t, journaled, "warm reads must skip archive discovery and fact checks")
 		reads.Add(1)

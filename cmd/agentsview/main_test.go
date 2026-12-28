@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1452,7 +1453,7 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 	localDone := make(chan error, 1)
 	go func() {
 		localDone <- engine.RunExclusive(func() error {
-			_, err := database.InsertInsight(t.Context(), db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+			_, err := database.InsertInsight(t.Context(), annotationdb.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
 			return err
 		})
 	}()

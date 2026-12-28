@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"go.kenn.io/agentsview/internal/db/recalldb"
 
 	"github.com/stretchr/testify/assert"
@@ -29,7 +31,7 @@ func TestCodexPageUpgradeKeepsPageWithBareRolloutFilename(t *testing.T) {
 	messages, err := src.GetAllMessages(ctx, page)
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
-	_, err = src.PinMessage(ctx, page, messages[0].ID, new("Page note"))
+	_, err = annotationdb.New(src.DB).PinMessage(ctx, page, messages[0].ID, new("Page note"))
 	require.NoError(t, err)
 	_, err = src.Writer().Exec(ctx, "PRAGMA user_version=135")
 	require.NoError(t, err)
@@ -51,10 +53,10 @@ func TestCodexPageUpgradeKeepsPageWithBareRolloutFilename(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "Archived page question", got[0].Content)
-	pins, err := dst.ListPinnedMessages(ctx, page, "")
+	pins, err := annotationdb.New(dst.DB).ListPinnedMessages(ctx, page, "")
 	require.NoError(t, err)
 	assert.Len(t, pins, 1)
-	pins, err = dst.ListPinnedMessages(ctx, "codex:"+rollout, "")
+	pins, err = annotationdb.New(dst.DB).ListPinnedMessages(ctx, "codex:"+rollout, "")
 	require.NoError(t, err)
 	assert.Empty(t, pins)
 }
@@ -74,7 +76,7 @@ func TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata(t *testing.T) {
 			messages, err := src.GetAllMessages(ctx, oldID)
 			require.NoError(t, err)
 			require.Len(t, messages, 1)
-			_, err = src.PinMessage(ctx, oldID, messages[0].ID, new("Saved page note"))
+			_, err = annotationdb.New(src.DB).PinMessage(ctx, oldID, messages[0].ID, new("Saved page note"))
 			require.NoError(t, err)
 			insertVerifiedRecallSelection(t, src.DB, "saved-page", oldID, 0, 0, nil)
 			before, err := src.ExportConversationChanges(ctx, db.ConversationExportOptions{})
@@ -93,7 +95,7 @@ func TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, recalldb.New(dst.DB).CopyRecallEntriesFrom(t.Context(), src.Path()))
 			require.NoError(t, dst.CopySessionMetadataFrom(t.Context(), src.Path()))
-			pins, err := dst.ListPinnedMessages(ctx, page, "")
+			pins, err := annotationdb.New(dst.DB).ListPinnedMessages(ctx, page, "")
 			require.NoError(t, err)
 			assert.Len(t, pins, 1)
 			recall, err := recalldb.New(dst.DB).GetRecallEntry(ctx, "saved-page")

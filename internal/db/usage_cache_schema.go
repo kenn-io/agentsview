@@ -444,14 +444,14 @@ const usageCacheAccountTotalsSQL = `CREATE TABLE usage_rollup_account_totals (
     )
 ) WITHOUT ROWID;`
 
-type usageCache struct {
+type UsageCache struct {
 	DB         *sql.DB
 	writer     *sql.DB
 	path       string
 	temporary  bool
 	databaseID string
-	Fill       *usageFillCoordinator
-	rollup     *usageRollupCoordinator
+	Fill       *UsageFillCoordinator
+	Rollup     *usageRollupCoordinator
 	cancel     context.CancelFunc
 	lease      *flock.Flock
 
@@ -461,14 +461,14 @@ type usageCache struct {
 	retired     chan struct{}
 }
 
-func (cache *usageCache) writeDB() *sql.DB {
+func (cache *UsageCache) writeDB() *sql.DB {
 	if cache.writer != nil {
 		return cache.writer
 	}
 	return cache.DB
 }
 
-func (cache *usageCache) closeHandles() error {
+func (cache *UsageCache) closeHandles() error {
 	var writerErr, dbErr error
 	if cache.writer != nil {
 		writerErr = cache.writer.Close()
@@ -489,7 +489,7 @@ type usageCacheProbe struct {
 	Err                       error
 }
 
-type usageCacheManager struct {
+type UsageCacheManager struct {
 	usageWindowObserver usageWindowObserver
 
 	archivePath   string
@@ -501,22 +501,22 @@ type usageCacheManager struct {
 	mu          sync.Mutex
 	retireMu    sync.Mutex
 	retireWait  sync.WaitGroup
-	generations map[string]*usageCache
+	Generations map[string]*UsageCache
 	currentID   string
 	closed      bool
 }
 
-func newUsageCacheManager(archivePath string) *usageCacheManager {
+func newUsageCacheManager(archivePath string) *UsageCacheManager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &usageCacheManager{
+	return &UsageCacheManager{
 		archivePath: archivePath,
-		generations: make(map[string]*usageCache),
+		Generations: make(map[string]*UsageCache),
 		ctx:         ctx,
 		cancel:      cancel,
 	}
 }
 
-func (m *usageCacheManager) attachArchive(archive *DB) {
+func (m *UsageCacheManager) attachArchive(archive *DB) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.archive = archive
@@ -600,9 +600,9 @@ func RelabelCopiedUsageRollups(ctx context.Context, path, archivePath string) (r
 	return tx.Commit()
 }
 
-func (m *usageCacheManager) Generation(
+func (m *UsageCacheManager) Generation(
 	ctx context.Context, databaseID string,
-) (*usageCache, error) {
+) (*UsageCache, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -620,11 +620,11 @@ func (m *usageCacheManager) Generation(
 		return nil, fmt.Errorf("%w before opening generation %s",
 			errUsageCacheSourceChanged, databaseID)
 	}
-	if cache := m.generations[databaseID]; cache != nil {
+	if cache := m.Generations[databaseID]; cache != nil {
 		return cache, nil
 	}
 
-	var cache *usageCache
+	var cache *UsageCache
 	var err error
 	if m.temporaryOnly {
 		cache, err = openTemporaryUsageCache(ctx, databaseID)
@@ -647,10 +647,10 @@ func (m *usageCacheManager) Generation(
 	cacheContext, cancel := context.WithCancel(m.ctx)
 	cache.cancel = cancel
 	cache.retired = make(chan struct{})
-	m.generations[databaseID] = cache
+	m.Generations[databaseID] = cache
 	if m.archive != nil {
 		cache.Fill = newUsageFillCoordinator(cacheContext, m.archive, cache)
-		cache.rollup = newUsageRollupCoordinator(cacheContext, cache)
+		cache.Rollup = newUsageRollupCoordinator(cacheContext, cache)
 	}
 	if !cache.temporary {
 		if err := retireStaleUsageCacheGenerations(
@@ -662,9 +662,9 @@ func (m *usageCacheManager) Generation(
 	return cache, nil
 }
 
-func (m *usageCacheManager) AcquireGeneration(
+func (m *UsageCacheManager) AcquireGeneration(
 	ctx context.Context, databaseID string,
-) (*usageCache, func(), error) {
+) (*UsageCache, func(), error) {
 	cache, err := m.Generation(ctx, databaseID)
 	if err != nil {
 		return nil, nil, err
@@ -679,9 +679,9 @@ func (m *usageCacheManager) AcquireGeneration(
 
 // AcquireExistingGeneration returns an already-open generation for databaseID
 // without creating or opening any cache files on disk.
-func (m *usageCacheManager) AcquireExistingGeneration(
+func (m *UsageCacheManager) AcquireExistingGeneration(
 	databaseID string,
-) (*usageCache, func(), bool) {
+) (*UsageCache, func(), bool) {
 	if m == nil {
 		return nil, nil, false
 	}
@@ -694,7 +694,7 @@ func (m *usageCacheManager) AcquireExistingGeneration(
 	if m.closed {
 		return nil, nil, false
 	}
-	cache := m.generations[databaseID]
+	cache := m.Generations[databaseID]
 	if cache == nil {
 		return nil, nil, false
 	}
@@ -705,7 +705,7 @@ func (m *usageCacheManager) AcquireExistingGeneration(
 	return cache, release, true
 }
 
-func (cache *usageCache) acquire() (func(), bool) {
+func (cache *UsageCache) acquire() (func(), bool) {
 	cache.lifecycleMu.Lock()
 	defer cache.lifecycleMu.Unlock()
 	if cache.retiring {
@@ -718,7 +718,7 @@ func (cache *usageCache) acquire() (func(), bool) {
 	}, true
 }
 
-func (cache *usageCache) startDetachedWork(work func()) bool {
+func (cache *UsageCache) startDetachedWork(work func()) bool {
 	release, ok := cache.acquire()
 	if !ok {
 		return false
@@ -730,7 +730,7 @@ func (cache *usageCache) startDetachedWork(work func()) bool {
 	return true
 }
 
-func (cache *usageCache) release() {
+func (cache *UsageCache) release() {
 	cache.lifecycleMu.Lock()
 	defer cache.lifecycleMu.Unlock()
 	cache.users--
@@ -739,7 +739,7 @@ func (cache *usageCache) release() {
 	}
 }
 
-func (cache *usageCache) beginRetirement() <-chan struct{} {
+func (cache *UsageCache) beginRetirement() <-chan struct{} {
 	cache.lifecycleMu.Lock()
 	defer cache.lifecycleMu.Unlock()
 	if !cache.retiring {
@@ -754,9 +754,9 @@ func (cache *usageCache) beginRetirement() <-chan struct{} {
 	return cache.retired
 }
 
-func (m *usageCacheManager) openPersistentGeneration(
+func (m *UsageCacheManager) openPersistentGeneration(
 	ctx context.Context, databaseID string,
-) (*usageCache, error) {
+) (*UsageCache, error) {
 	path := UsageCacheGenerationPath(
 		m.archivePath, UsageCacheFormatVersion, databaseID,
 	)
@@ -828,7 +828,7 @@ func AcquireUsageCacheLease(path string) (*flock.Flock, error) {
 
 func publishUsageCache(
 	ctx context.Context, archivePath, path, databaseID string,
-) (*usageCache, bool, error) {
+) (*UsageCache, bool, error) {
 	file, err := os.CreateTemp(filepath.Dir(path), ".usage-cache-init-*.db")
 	if err != nil {
 		return nil, false, fmt.Errorf("creating usage cache generation: %w", err)
@@ -843,7 +843,7 @@ func publishUsageCache(
 		_ = removeUsageCacheFiles(temporaryPath)
 		return nil, false, err
 	}
-	var cache *usageCache
+	var cache *UsageCache
 	if seeded {
 		cache, err = openUsageCache(ctx, temporaryPath, databaseID, false)
 	} else {
@@ -873,7 +873,7 @@ func publishUsageCache(
 
 func openTemporaryUsageCache(
 	ctx context.Context, databaseID string,
-) (*usageCache, error) {
+) (*UsageCache, error) {
 	file, err := os.CreateTemp("", "agentsview-usage-cache-*.db")
 	if err != nil {
 		return nil, err
@@ -897,7 +897,7 @@ func openTemporaryUsageCache(
 
 func initializeUsageCache(
 	ctx context.Context, path, databaseID string, temporary bool,
-) (*usageCache, error) {
+) (*UsageCache, error) {
 	database, err := openUsageCacheDatabase(ctx, path)
 	if err != nil {
 		return nil, err
@@ -960,14 +960,14 @@ func initializeUsageCache(
 		return nil, err
 	}
 	failed = false
-	return &usageCache{
+	return &UsageCache{
 		DB: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
 	}, nil
 }
 
 func openUsageCache(
 	ctx context.Context, path, databaseID string, temporary bool,
-) (*usageCache, error) {
+) (*UsageCache, error) {
 	database, err := openUsageCacheDatabase(ctx, path)
 	if err != nil {
 		return nil, err
@@ -981,7 +981,7 @@ func openUsageCache(
 		_ = database.Close()
 		return nil, err
 	}
-	return &usageCache{
+	return &UsageCache{
 		DB: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
 	}, nil
 }
@@ -1332,7 +1332,7 @@ func retireUsageCacheGeneration(
 }
 
 func retireUsageCaches(
-	caches []*usageCache, archivePath string, removePersistent bool,
+	caches []*UsageCache, archivePath string, removePersistent bool,
 ) error {
 	retired := make([]<-chan struct{}, len(caches))
 	for index, cache := range caches {
@@ -1365,16 +1365,16 @@ func retireUsageCaches(
 	return errors.Join(errs...)
 }
 
-func (m *usageCacheManager) detachAllLocked() []*usageCache {
-	caches := make([]*usageCache, 0, len(m.generations))
-	for databaseID, cache := range m.generations {
+func (m *UsageCacheManager) detachAllLocked() []*UsageCache {
+	caches := make([]*UsageCache, 0, len(m.Generations))
+	for databaseID, cache := range m.Generations {
 		caches = append(caches, cache)
-		delete(m.generations, databaseID)
+		delete(m.Generations, databaseID)
 	}
 	return caches
 }
 
-func (m *usageCacheManager) RetireExcept(databaseID string) error {
+func (m *UsageCacheManager) RetireExcept(databaseID string) error {
 	m.retireMu.Lock()
 	defer m.retireMu.Unlock()
 	m.mu.Lock()
@@ -1383,13 +1383,13 @@ func (m *usageCacheManager) RetireExcept(databaseID string) error {
 		return nil
 	}
 	m.currentID = databaseID
-	caches := make([]*usageCache, 0, len(m.generations))
-	for cachedID, cache := range m.generations {
+	caches := make([]*UsageCache, 0, len(m.Generations))
+	for cachedID, cache := range m.Generations {
 		if cachedID == databaseID {
 			continue
 		}
 		caches = append(caches, cache)
-		delete(m.generations, cachedID)
+		delete(m.Generations, cachedID)
 	}
 	m.mu.Unlock()
 	return retireUsageCaches(caches, m.archivePath, true)
@@ -1397,18 +1397,18 @@ func (m *usageCacheManager) RetireExcept(databaseID string) error {
 
 // retireExceptAsync detaches the old generation immediately; callers can hold
 // a lease on it until their request unwinds, so closing it must happen later.
-func (m *usageCacheManager) retireExceptAsync(databaseID string) {
+func (m *UsageCacheManager) retireExceptAsync(databaseID string) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return
 	}
 	m.currentID = databaseID
-	var caches []*usageCache
-	for id, cache := range m.generations {
+	var caches []*UsageCache
+	for id, cache := range m.Generations {
 		if id != databaseID {
 			caches = append(caches, cache)
-			delete(m.generations, id)
+			delete(m.Generations, id)
 			cache.beginRetirement()
 		}
 	}
@@ -1426,7 +1426,7 @@ func (m *usageCacheManager) retireExceptAsync(databaseID string) {
 	}()
 }
 
-func (m *usageCacheManager) Close() error {
+func (m *UsageCacheManager) Close() error {
 	m.retireMu.Lock()
 	defer m.retireMu.Unlock()
 	m.mu.Lock()

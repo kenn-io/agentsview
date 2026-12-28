@@ -579,7 +579,7 @@ func settleUsageOnlySessionTx(tx transactionQueries, sessionID string) error {
 	if err := clearUsageOnlyTextTx(tx, sessionID); err != nil {
 		return err
 	}
-	return settleUsageOnlySignalsTx(tx, sessionID)
+	return SettleUsageOnlySignalsTx(tx, sessionID)
 }
 
 func updateUsageOnlyAutomationTx(
@@ -640,7 +640,7 @@ func ApplyArchiveContentToCopiedSessionsTx(
 ) error {
 	var err error
 	if policy.UsageOnly() {
-		owners, err := resolveTrailerOwners(ctx, tx, "1=1")
+		owners, err := ResolveTrailerOwners(ctx, tx, "1=1")
 		if err != nil {
 			return err
 		}
@@ -948,7 +948,7 @@ func compactCopiedSessionsForUsageTx(
 		if err := clearUsageOnlyConversationTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 			return err
 		}
-		if err := settleUsageOnlySignalsTx(tx, id); err != nil {
+		if err := SettleUsageOnlySignalsTx(tx, id); err != nil {
 			return fmt.Errorf("settling copied signals for %s: %w", id, err)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
@@ -82,19 +83,21 @@ func (ReadOnlyStubs) WriteSessionBatchAtomic(ctx context.Context,
 // MirrorStubs supplies unsupported curation and insight operations.
 type MirrorStubs struct{ ReadOnlyStubs }
 
-func (MirrorStubs) InsertInsight(ctx context.Context, _ db.Insight) (int64, error) {
+func (MirrorStubs) InsertInsight(ctx context.Context, _ annotationdb.Insight) (int64, error) {
 	return 0, db.ErrReadOnly
 }
 
 func (MirrorStubs) DeleteInsight(ctx context.Context, _ int64) error { return db.ErrReadOnly }
 
-func (MirrorStubs) ListInsights(_ context.Context, _ db.InsightFilter) ([]db.Insight, error) {
-	return []db.Insight{}, nil
+func (MirrorStubs) ListInsights(_ context.Context, _ annotationdb.InsightFilter) ([]annotationdb.Insight, error) {
+	return []annotationdb.Insight{}, nil
 }
 
-func (MirrorStubs) GetInsight(_ context.Context, _ int64) (*db.Insight, error) { return nil, nil }
+func (MirrorStubs) GetInsight(_ context.Context, _ int64) (*annotationdb.Insight, error) {
+	return nil, nil
+}
 
-func (MirrorStubs) GetCachedInsight(_ context.Context, _ string) (*db.Insight, error) {
+func (MirrorStubs) GetCachedInsight(_ context.Context, _ string) (*annotationdb.Insight, error) {
 	return nil, nil
 }
 

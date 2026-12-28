@@ -248,7 +248,7 @@ func (reader *UsageCacheReader) ResetEpoch(ctx context.Context) (int64, error) {
 	}
 	manager := reader.engine.UsageCache
 	manager.mu.Lock()
-	cache := manager.generations[*databaseID]
+	cache := manager.Generations[*databaseID]
 	if cache == nil {
 		manager.mu.Unlock()
 		return 0, ErrUsageCacheWarming
@@ -469,7 +469,7 @@ func (reader *UsageCacheReader) flushWarmRequests(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, usageWarmWriteTimeout)
 	defer cancel()
 	id := reader.engine.usageSourceDatabaseID.Load()
-	var cache *usageCache
+	var cache *UsageCache
 	var release func()
 	var err error
 	if id != nil {
@@ -666,7 +666,7 @@ func usageSnapshotRankingOutput(fact usagefacts.Fact) int64 {
 	return fact.OutputTokens
 }
 
-func (c *usageFillCoordinator) extractExternalSessions(ctx context.Context, versions []usageSourceVersion, expected map[string]usageFillInstallExpectation) (_ *usageFactSpool, _ map[string]usageSourceVersion, err error) {
+func (c *UsageFillCoordinator) extractExternalSessions(ctx context.Context, versions []usageSourceVersion, expected map[string]usageFillInstallExpectation) (_ *usageFactSpool, _ map[string]usageSourceVersion, err error) {
 	spool, err := newUsageFactSpool(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -683,7 +683,7 @@ func (c *usageFillCoordinator) extractExternalSessions(ctx context.Context, vers
 	defer func() { _ = tx.Rollback() }()
 	writer := usageFactSpoolWriter{ctx: ctx, tx: tx}
 	counts := make(map[string][3]int, len(versions))
-	snapshot, err := c.archive.usageSource.StreamUsage(ctx, usageSourceVersionIDs(versions), func(id string, fact usagefacts.Fact) error {
+	snapshot, err := c.Archive.usageSource.StreamUsage(ctx, usageSourceVersionIDs(versions), func(id string, fact usagefacts.Fact) error {
 		count := counts[id]
 		kind, base := 0, 0
 		if fact.Source != "message" {
@@ -746,7 +746,7 @@ func (c *usageFillCoordinator) extractExternalSessions(ctx context.Context, vers
 
 // Account sources can update or delete existing IDs. Replace their facts and
 // invalidate both removed and arriving identities in the same transaction.
-func (c *usageFillCoordinator) replaceExternalAccounts(ctx context.Context, target int64) error {
+func (c *UsageFillCoordinator) replaceExternalAccounts(ctx context.Context, target int64) error {
 	epoch, err := readUsageResetEpoch(ctx, c.cache.DB)
 	if err != nil {
 		return err
@@ -769,7 +769,7 @@ func (c *usageFillCoordinator) replaceExternalAccounts(ctx context.Context, targ
 		return err
 	}
 	defer insert.Close()
-	databaseID, revision, err := c.archive.usageSource.StreamUsageAccounts(ctx, func(account UsageSourceAccount) error {
+	databaseID, revision, err := c.Archive.usageSource.StreamUsageAccounts(ctx, func(account UsageSourceAccount) error {
 		millis, _, _ := usagefacts.ParseTimestamp(account.Timestamp)
 		_, err := insert.ExecContext(ctx, account.ID, account.Agent, millis, account.Timestamp, account.Model, max(account.InputTokens, 0), max(account.OutputTokens, 0), max(account.CacheWriteTokens, 0), max(account.CacheReadTokens, 0), account.ChargedMicrodollars, BoolInt(account.Headless), account.DedupKey)
 		return err
@@ -873,7 +873,7 @@ func (db *DB) captureExternalJournaledUsageWindow(ctx context.Context, filter Us
 
 // A complete source capture permits removal of stale deleted owners before
 // its first global coverage claim. Bounded windows retain their own proof.
-func (cache *usageCache) sweepAbsentUsageOwners(ctx context.Context, snapshot usageQuerySnapshot) error {
+func (cache *UsageCache) sweepAbsentUsageOwners(ctx context.Context, snapshot usageQuerySnapshot) error {
 	rows, err := cache.DB.QueryContext(ctx, `SELECT session_id FROM usage_cached_sessions`)
 	if err != nil {
 		return err

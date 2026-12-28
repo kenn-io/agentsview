@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -22,9 +23,9 @@ func TestCommitLinksUnavailable(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.SessionCommits(t.Context(), "session")
-			require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+			require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 			_, err = svc.CommitSessions(t.Context(), []string{"abc1234"}, "")
-			require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+			require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 		})
 	}
 }

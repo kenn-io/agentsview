@@ -7,12 +7,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
 func TestStubEmptyResults(t *testing.T) {
 	store := MirrorStubs{}
-	insights, err := store.ListInsights(t.Context(), db.InsightFilter{})
+	insights, err := store.ListInsights(t.Context(), annotationdb.InsightFilter{})
 	require.NoError(t, err)
 	assert.NotNil(t, insights)
 	assert.Empty(t, insights)
@@ -33,7 +34,7 @@ func TestUnsupportedStubs(t *testing.T) {
 		run  func() (any, error)
 		want any
 	}{
-		{"InsertInsight", func() (any, error) { return store.InsertInsight(ctx, db.Insight{}) }, int64(0)},
+		{"InsertInsight", func() (any, error) { return store.InsertInsight(ctx, annotationdb.Insight{}) }, int64(0)},
 		{"DeleteInsight", func() (any, error) { return nil, store.DeleteInsight(ctx, 1) }, nil},
 		{"RenameSession", func() (any, error) { return nil, store.RenameSession(ctx, "missing", nil) }, nil},
 		{"SoftDeleteSession", func() (any, error) { return nil, store.SoftDeleteSession(ctx, "missing") }, nil},

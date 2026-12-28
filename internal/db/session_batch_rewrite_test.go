@@ -147,69 +147,6 @@ func TestWriteSessionBatchKeepsRowsBeforeFirstChange(t *testing.T) {
 	}
 }
 
-func TestWriteSessionBatchKeepsPinsAcrossInsertedRecord(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name        string
-		pinned      int
-		wantOrdinal int
-	}{
-		{"on a message before the record", 1, 1},
-		{"on a message the record moved", 3, 4},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			ctx := t.Context()
-			d := testDB(t)
-			writeRewriteTestTranscript(t, d, rewriteTestTranscript("u1", "a1", "u2", "a2"))
-			note := "keep this"
-			_, err := d.PinMessage(ctx, rewriteTestID, messageIDsByOrdinal(t, d, rewriteTestID)[tt.pinned], &note)
-			require.NoError(t, err)
-
-			writeRewriteTestTranscript(t, d, rewriteTestTranscript("u1", "a1", "u2", "h1", "a2"))
-
-			pins, err := d.ListPinnedMessages(ctx, rewriteTestID, "")
-			require.NoError(t, err)
-			require.Len(t, pins, 1)
-			assert.Equal(t, messageIDsByOrdinal(t, d, rewriteTestID)[tt.wantOrdinal], pins[0].MessageID)
-			assert.Equal(t, &note, pins[0].Note)
-			trashed, err := d.ListTrashedSessions(ctx)
-			require.NoError(t, err)
-			assert.Empty(t, trashed)
-		})
-	}
-}
-
-// Queued prompts have no source ID. When an identical one sorts before a pinned
-// prompt, the pin must not end up on the other prompt.
-func TestWriteSessionBatchKeepsPinOffEarlierIdenticalPrompt(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := testDB(t)
-	prompt := func(ordinal int, at string) Message {
-		return diffTestMsg(rewriteTestID, ordinal, "user", "continue", func(m *Message) { m.Timestamp = at })
-	}
-	opening := rewriteTestTranscript("u1", "a1")
-	late, pinned := "2026-06-20T10:00:05Z", "2026-06-20T10:00:09Z"
-	writeRewriteTestTranscript(t, d, append(slices.Clone(opening), prompt(2, pinned)))
-	note := "keep this"
-	_, err := d.PinMessage(ctx, rewriteTestID, messageIDsByOrdinal(t, d, rewriteTestID)[2], &note)
-	require.NoError(t, err)
-
-	writeRewriteTestTranscript(t, d, append(slices.Clone(opening), prompt(2, late), prompt(3, pinned)))
-
-	pins, err := d.ListPinnedMessages(ctx, rewriteTestID, "")
-	require.NoError(t, err)
-	assert.Empty(t, pins)
-	trashed, err := d.ListTrashedSessions(ctx)
-	require.NoError(t, err)
-	require.Len(t, trashed, 1)
-	pins, err = d.ListPinnedMessages(ctx, trashed[0].ID, "")
-	require.NoError(t, err)
-	require.Len(t, pins, 1)
-	assert.Equal(t, &note, pins[0].Note)
-}
-
 // BenchmarkRereadSessionBatch measures saving a reread transcript that gained
 // one message. The WAL bytes must not grow with the length of the history.
 func BenchmarkRereadSessionBatch(b *testing.B) {

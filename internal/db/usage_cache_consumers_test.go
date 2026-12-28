@@ -113,8 +113,8 @@ func TestUsageCacheReaderChangesSourceGeneration(t *testing.T) {
 	require.Equal(t, want, got)
 	require.Equal(t, streams, source.streams.Load())
 	reader.engine.UsageCache.mu.Lock()
-	count := len(reader.engine.UsageCache.generations)
-	_, retained := reader.engine.UsageCache.generations[id+"|timeline-b"]
+	count := len(reader.engine.UsageCache.Generations)
+	_, retained := reader.engine.UsageCache.Generations[id+"|timeline-b"]
 	reader.engine.UsageCache.mu.Unlock()
 	require.Equal(t, 1, count)
 	require.True(t, retained)

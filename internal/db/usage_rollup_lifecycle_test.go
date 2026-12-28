@@ -228,7 +228,7 @@ func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
 			install := func(location *time.Location) string {
 				zoned := snapshot
 				zoned.location = location
-				_, _, err := cache.rollup.Ensure(t.Context(), zoned, fills,
+				_, _, err := cache.Rollup.Ensure(t.Context(), zoned, fills,
 					export.NewPricingResolver(zoned.PricingRows))
 				require.NoError(t, err)
 				return UsageTimezoneIdentityFor(location, nil).Key
@@ -315,8 +315,8 @@ func TestUsageRollupSameZoneBuildsRunOneAtATime(t *testing.T) {
 			defer close(release)
 			started := make(chan struct{}, tc.queued+1)
 			var builds atomic.Int32
-			cache.rollup.observer.beforeEnsure = func() { started <- struct{}{} }
-			cache.rollup.observer.beforeInstall = func([]usageRollupBuild) {
+			cache.Rollup.observer.beforeEnsure = func() { started <- struct{}{} }
+			cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) {
 				if builds.Add(1) == 1 {
 					close(held)
 					<-release
@@ -329,7 +329,7 @@ func TestUsageRollupSameZoneBuildsRunOneAtATime(t *testing.T) {
 			start := func(ctx context.Context, batch usageQuerySnapshot) <-chan outcome {
 				done := make(chan outcome, 1)
 				go func() {
-					installs, _, err := cache.rollup.Ensure(ctx, batch, fills,
+					installs, _, err := cache.Rollup.Ensure(ctx, batch, fills,
 						export.NewPricingResolver(batch.PricingRows))
 					done <- outcome{installs, err}
 				}()
@@ -359,9 +359,9 @@ func TestUsageRollupSameZoneBuildsRunOneAtATime(t *testing.T) {
 			if tc.abandoned {
 				catalogHash, err := usagePricingIdentity(snapshot.PricingRows)
 				require.NoError(t, err)
-				cache.rollup.mu.Lock()
-				abandonedCall = cache.rollup.calls[usageRollupCallKey(batch, fills, catalogHash)]
-				cache.rollup.mu.Unlock()
+				cache.Rollup.mu.Lock()
+				abandonedCall = cache.Rollup.calls[usageRollupCallKey(batch, fills, catalogHash)]
+				cache.Rollup.mu.Unlock()
 				require.NotNil(t, abandonedCall)
 				cancel()
 				require.ErrorIs(t, (<-queuedDone[0]).err, context.Canceled)
@@ -408,7 +408,7 @@ func TestUsageRollupBuildsBatchesInParallel(t *testing.T) {
 	defer cancel()
 	both := make(chan struct{})
 	var attempts atomic.Int32
-	cache.rollup.observer.beforeAttempt = func(map[string]usageFillResult) {
+	cache.Rollup.observer.beforeAttempt = func(map[string]usageFillResult) {
 		// Each batch waits here until the other batch has started building.
 		if attempts.Add(1) == 2 {
 			close(both)
@@ -419,10 +419,10 @@ func TestUsageRollupBuildsBatchesInParallel(t *testing.T) {
 		}
 	}
 	var sizes []int
-	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+	cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 		sizes = append(sizes, len(builds))
 	}
-	installs, _, err := cache.rollup.Ensure(ctx, snapshot, fills,
+	installs, _, err := cache.Rollup.Ensure(ctx, snapshot, fills,
 		export.NewPricingResolver(snapshot.PricingRows))
 	require.NoError(t, err, "the second batch must build while the first one builds")
 	assert.Len(t, installs, usageFillInstallBatchSize+1)
@@ -441,14 +441,14 @@ func TestUsageRollupInstallsInBoundedBatches(t *testing.T) {
 			var sizes []int
 			var cancelledCall *usageRollupCall
 			callerReturned := make(chan struct{})
-			cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+			cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 				sizes = append(sizes, len(builds))
 				if cancelFirst && len(sizes) == 1 {
-					cache.rollup.mu.Lock()
-					for _, call := range cache.rollup.calls {
+					cache.Rollup.mu.Lock()
+					for _, call := range cache.Rollup.calls {
 						cancelledCall = call
 					}
-					cache.rollup.mu.Unlock()
+					cache.Rollup.mu.Unlock()
 					// Cancellation leaves this detached batch to commit for the next request.
 					cancel()
 					// Wait until the caller unregisters before allowing later batches
@@ -458,7 +458,7 @@ func TestUsageRollupInstallsInBoundedBatches(t *testing.T) {
 			}
 			ensureResult := make(chan error, 1)
 			go func() {
-				_, _, err := cache.rollup.Ensure(ctx, snapshot, fills,
+				_, _, err := cache.Rollup.Ensure(ctx, snapshot, fills,
 					export.NewPricingResolver(snapshot.PricingRows))
 				close(callerReturned)
 				ensureResult <- err
@@ -471,7 +471,7 @@ func TestUsageRollupInstallsInBoundedBatches(t *testing.T) {
 				require.NoError(t, cancelledCall.err)
 				assert.Equal(t, []int{256}, sizes)
 				assert.Equal(t, 256, usageCacheCount(t, cache, "usage_rollup_installs"))
-				_, _, err = cache.rollup.Ensure(t.Context(), snapshot, fills,
+				_, _, err = cache.Rollup.Ensure(t.Context(), snapshot, fills,
 					export.NewPricingResolver(snapshot.PricingRows))
 			}
 			require.NoError(t, err)
@@ -497,19 +497,19 @@ func TestUsageRollupCompletionWaitsForCallRemoval(t *testing.T) {
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
 	snapshot, fills, cache := prepareUsageRollupTest(t, database)
 	started := make(chan struct{})
-	cache.rollup.observer.beforeInstall = func([]usageRollupBuild) {
-		cache.rollup.mu.Lock()
+	cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) {
+		cache.Rollup.mu.Lock()
 		close(started)
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := cache.rollup.Ensure(t.Context(), snapshot, fills,
+		_, _, err := cache.Rollup.Ensure(t.Context(), snapshot, fills,
 			export.NewPricingResolver(snapshot.PricingRows))
 		done <- err
 	}()
 	<-started
 	func() {
-		defer cache.rollup.mu.Unlock()
+		defer cache.Rollup.mu.Unlock()
 		// Hold call removal until the worker has finished writing the rollup.
 		require.Eventually(t, func() bool {
 			return usageCacheCount(t, cache, "usage_rollup_installs") == 1
@@ -690,7 +690,7 @@ func TestUsageRollupAgentChangeInvalidatesInstalledRows(t *testing.T) {
 	}))
 
 	firstSnapshot, firstFills, cache := prepareUsageRollupTest(t, database)
-	first, _, err := cache.rollup.Ensure(
+	first, _, err := cache.Rollup.Ensure(
 		t.Context(), firstSnapshot, firstFills,
 		export.NewPricingResolver(firstSnapshot.PricingRows),
 	)
@@ -728,7 +728,7 @@ func TestUsageRollupAgentChangeInvalidatesInstalledRows(t *testing.T) {
 	assert.True(t, beforeVersion.Equal(afterVersion),
 		"agent is intentionally outside the normalized-facts fingerprint")
 
-	second, _, err := cache.rollup.Ensure(
+	second, _, err := cache.Rollup.Ensure(
 		t.Context(), secondSnapshot, secondFills,
 		export.NewPricingResolver(secondSnapshot.PricingRows),
 	)
@@ -760,7 +760,7 @@ func TestUsageRollupStartedAtChangeInvalidatesInstalledRows(t *testing.T) {
 	require.NoError(t, err)
 
 	firstSnapshot, firstFills, cache := prepareUsageRollupTest(t, database)
-	first, _, err := cache.rollup.Ensure(
+	first, _, err := cache.Rollup.Ensure(
 		t.Context(), firstSnapshot, firstFills,
 		export.NewPricingResolver(firstSnapshot.PricingRows),
 	)
@@ -779,7 +779,7 @@ func TestUsageRollupStartedAtChangeInvalidatesInstalledRows(t *testing.T) {
 	assert.True(t, firstSnapshot.Versions[0].Equal(secondSnapshot.Versions[0]),
 		"a later file_mtime masks the started_at change in sync_marker")
 
-	second, _, err := cache.rollup.Ensure(
+	second, _, err := cache.Rollup.Ensure(
 		t.Context(), secondSnapshot, secondFills,
 		export.NewPricingResolver(secondSnapshot.PricingRows),
 	)
@@ -814,7 +814,7 @@ func TestUsageRollupPricingChangeInvalidatesInstalledRows(t *testing.T) {
 	setUsageModelPrice(t, database, "unused-model", 5_000_000)
 	ensure := func() (map[string]usageRollupInstall, usageRollupMetrics) {
 		snapshot, fills, cache := prepareUsageRollupTest(t, database)
-		installs, metrics, err := cache.rollup.Ensure(t.Context(), snapshot, fills,
+		installs, metrics, err := cache.Rollup.Ensure(t.Context(), snapshot, fills,
 			export.NewPricingResolver(snapshot.PricingRows))
 		require.NoError(t, err)
 		return installs, metrics
@@ -878,7 +878,7 @@ func TestUsageRollupConnectedSnapshotChangeRebuildsOnlyChangedSession(t *testing
 	}))
 
 	firstSnapshot, firstFills, cache := prepareUsageRollupTest(t, database)
-	first, _, err := cache.rollup.Ensure(
+	first, _, err := cache.Rollup.Ensure(
 		t.Context(), firstSnapshot, firstFills,
 		export.NewPricingResolver(firstSnapshot.PricingRows),
 	)
@@ -887,7 +887,7 @@ func TestUsageRollupConnectedSnapshotChangeRebuildsOnlyChangedSession(t *testing
 		"session-b", []Message{message("session-b", 30)},
 	))
 	secondSnapshot, secondFills, _ := prepareUsageRollupTest(t, database)
-	second, _, err := cache.rollup.Ensure(
+	second, _, err := cache.Rollup.Ensure(
 		t.Context(), secondSnapshot, secondFills,
 		export.NewPricingResolver(secondSnapshot.PricingRows),
 	)
@@ -945,7 +945,7 @@ func TestUsageRollupPublishesOnlyCurrentFactRevisions(t *testing.T) {
 			release := sync.OnceFunc(func() { close(releaseOld) })
 			t.Cleanup(release)
 			var blocked atomic.Bool
-			cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+			cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 				if !slices.ContainsFunc(builds, func(build usageRollupBuild) bool {
 					return build.SessionID == owner && build.FactRevision == oldRevision
 				}) ||
@@ -961,7 +961,7 @@ func TestUsageRollupPublishesOnlyCurrentFactRevisions(t *testing.T) {
 			}
 			oldDone := make(chan rollupOutcome, 1)
 			go func() {
-				installs, _, ensureErr := cache.rollup.Ensure(
+				installs, _, ensureErr := cache.Rollup.Ensure(
 					t.Context(), oldSnapshot, oldFills,
 					export.NewPricingResolver(oldSnapshot.PricingRows))
 				oldDone <- rollupOutcome{installs: installs, err: ensureErr}
@@ -999,7 +999,7 @@ func TestUsageRollupPublishesOnlyCurrentFactRevisions(t *testing.T) {
 			}
 			if tc.external {
 				require.ErrorIs(t, oldOutcome.err, errUsageCacheSourceChanged)
-				oldOutcome.installs, _, oldOutcome.err = cache.rollup.Ensure(t.Context(), newSnapshot, newFills, export.NewPricingResolver(newSnapshot.PricingRows))
+				oldOutcome.installs, _, oldOutcome.err = cache.Rollup.Ensure(t.Context(), newSnapshot, newFills, export.NewPricingResolver(newSnapshot.PricingRows))
 			}
 			require.NoError(t, oldOutcome.err)
 			newRevision := newFills[owner].InstallRevision
@@ -1011,8 +1011,8 @@ func TestUsageRollupPublishesOnlyCurrentFactRevisions(t *testing.T) {
 			filter := UsageFilter{
 				From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 			}
-			result, err := cache.usageRollupQuery(
-				t.Context(), usagePreparedWindow{snapshot: newSnapshot, installs: oldOutcome.installs}, filter,
+			result, err := cache.UsageRollupQuery(
+				t.Context(), UsagePreparedWindow{Snapshot: newSnapshot, Installs: oldOutcome.installs}, filter,
 				export.NewPricingResolver(newSnapshot.PricingRows), 0)
 			require.NoError(t, err)
 			require.Len(t, result.Groups, 1)
@@ -1022,7 +1022,7 @@ func TestUsageRollupPublishesOnlyCurrentFactRevisions(t *testing.T) {
 }
 
 func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
-	setup := func(t *testing.T, id string) (*DB, *rollupRaceSource, *UsageCacheReader, usageQuerySnapshot, map[string]usageFillResult, *usageCache) {
+	setup := func(t *testing.T, id string) (*DB, *rollupRaceSource, *UsageCacheReader, usageQuerySnapshot, map[string]usageFillResult, *UsageCache) {
 		t.Helper()
 		database := testDB(t)
 		seedUsageSnapshotSession(t, database, id, "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -1051,15 +1051,15 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 				unblock := [2]func(){sync.OnceFunc(func() { close(release[0]) }), sync.OnceFunc(func() { close(release[1]) })}
 				t.Cleanup(func() { unblock[0](); unblock[1]() })
 				var flight atomic.Int32
-				cache.rollup.observer.beforeEnsure = func() {
+				cache.Rollup.observer.beforeEnsure = func() {
 					i := int(flight.Add(1)) - 1
 					started <- i
 					<-release[i]
 				}
 				var accountBuilt atomic.Bool
 				var accountLoads atomic.Int32
-				cache.rollup.observer.beforeAccountBuild = func() { accountLoads.Add(1) }
-				cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+				cache.Rollup.observer.beforeAccountBuild = func() { accountLoads.Add(1) }
+				cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 					if slices.ContainsFunc(builds, func(build usageRollupBuild) bool { return build.SessionID == usageRollupCursorSessionID }) {
 						accountBuilt.Store(true)
 					}
@@ -1071,7 +1071,7 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 						if deferred {
 							ctx = withUsageWorkDeferred(ctx)
 						}
-						_, _, err := cache.rollup.Ensure(ctx, snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
+						_, _, err := cache.Rollup.Ensure(ctx, snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
 						done <- err
 					}()
 					return done
@@ -1123,7 +1123,7 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 	t.Run("concurrent fill", func(t *testing.T) {
 		database, source, reader, snapshot, fills, cache := setup(t, "rollup-race")
 		resolver := export.NewPricingResolver(snapshot.PricingRows)
-		_, _, err := cache.rollup.Ensure(t.Context(), snapshot, fills, resolver)
+		_, _, err := cache.Rollup.Ensure(t.Context(), snapshot, fills, resolver)
 		require.NoError(t, err)
 
 		// The foreground request needs a session rollup, but its account rollup is current.
@@ -1135,21 +1135,21 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 		release := make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(unblock)
-		cache.rollup.observer.beforeEnsure = func() {
+		cache.Rollup.observer.beforeEnsure = func() {
 			close(started)
 			<-release
 		}
 		var rebuiltAccount atomic.Bool
 		var accountLoads atomic.Int32
-		cache.rollup.observer.beforeAccountBuild = func() { accountLoads.Add(1) }
-		cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+		cache.Rollup.observer.beforeAccountBuild = func() { accountLoads.Add(1) }
+		cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 			if slices.ContainsFunc(builds, func(build usageRollupBuild) bool { return build.SessionID == usageRollupCursorSessionID }) {
 				rebuiltAccount.Store(true)
 			}
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, _, err := cache.rollup.Ensure(withUsageWorkDeferred(t.Context()), snapshot, fills, resolver)
+			_, _, err := cache.Rollup.Ensure(withUsageWorkDeferred(t.Context()), snapshot, fills, resolver)
 			done <- err
 		}()
 		select {
@@ -1174,8 +1174,8 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			require.FailNow(t, "foreground rollup did not finish")
 		}
-		cache.rollup.observer.beforeEnsure = nil
-		_, _, err = cache.rollup.Ensure(t.Context(), snapshot, fills, resolver)
+		cache.Rollup.observer.beforeEnsure = nil
+		_, _, err = cache.Rollup.Ensure(t.Context(), snapshot, fills, resolver)
 		require.NoError(t, err)
 		require.True(t, rebuiltAccount.Load(), "the background build must install account totals")
 		require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&accounts))
@@ -1215,7 +1215,7 @@ func TestUsageRollupCursorAppendsOnlyNewEvents(t *testing.T) {
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT id FROM usage_rollup_installs
 		WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&installID))
 	var builtRows []int
-	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+	cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 		for _, build := range builds {
 			if build.SessionID == usageRollupCursorSessionID {
 				builtRows = append(builtRows, len(build.Exceptions))
@@ -1318,8 +1318,8 @@ func TestUsageRollupOlderCursorBuildCannotReplaceNewerEvents(t *testing.T) {
 	assert.Equal(t, newInstalls[usageRollupCursorSessionID], oldInstalls[usageRollupCursorSessionID],
 		"rejecting the older build must preserve the newer install")
 
-	result, err := cache.usageRollupQuery(
-		t.Context(), usagePreparedWindow{snapshot: newSnapshot, installs: newInstalls}, filter,
+	result, err := cache.UsageRollupQuery(
+		t.Context(), UsagePreparedWindow{Snapshot: newSnapshot, Installs: newInstalls}, filter,
 		export.NewPricingResolver(newSnapshot.PricingRows), 0)
 	require.NoError(t, err)
 	var inputTokens int64
@@ -1345,7 +1345,7 @@ func TestUsageRollupInstallReadScopesToSnapshotBatch(t *testing.T) {
 	}
 	snapshot, fills, cache := prepareUsageRollupTest(t, database)
 	require.Len(t, snapshot.Sessions, 2)
-	_, _, err := cache.rollup.Ensure(t.Context(), snapshot, fills,
+	_, _, err := cache.Rollup.Ensure(t.Context(), snapshot, fills,
 		export.NewPricingResolver(snapshot.PricingRows))
 	require.NoError(t, err)
 
@@ -1371,7 +1371,7 @@ func TestUsageRollupInstallReadScopesToSnapshotBatch(t *testing.T) {
 
 func prepareUsageRollupTest(
 	t *testing.T, database *DB,
-) (usageQuerySnapshot, map[string]usageFillResult, *usageCache) {
+) (usageQuerySnapshot, map[string]usageFillResult, *UsageCache) {
 	t.Helper()
 
 	snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{

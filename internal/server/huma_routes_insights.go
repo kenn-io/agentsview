@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -44,7 +45,7 @@ type insightsInput struct {
 }
 
 type insightsResponse struct {
-	Insights []db.Insight `json:"insights"`
+	Insights []annotationdb.Insight `json:"insights"`
 }
 
 type generateInsightInput struct {
@@ -77,7 +78,7 @@ func (s *Server) humaListInsights(
 	if err := validateDateFilterValues("", in.DateFrom, in.DateTo, ""); err != nil {
 		return nil, err
 	}
-	insights, err := s.db.ListInsights(ctx, db.InsightFilter{
+	insights, err := s.db.ListInsights(ctx, annotationdb.InsightFilter{
 		Type:     string(in.Type),
 		Project:  in.Project,
 		DateFrom: in.DateFrom,
@@ -87,7 +88,7 @@ func (s *Server) humaListInsights(
 		return nil, serverError(err)
 	}
 	if insights == nil {
-		insights = []db.Insight{}
+		insights = []annotationdb.Insight{}
 	}
 	return &jsonOutput[insightsResponse]{
 		Body: insightsResponse{Insights: insights},
@@ -97,7 +98,7 @@ func (s *Server) humaListInsights(
 func (s *Server) humaGetInsight(
 	ctx context.Context,
 	in *intIDPathInput,
-) (*jsonOutput[*db.Insight], error) {
+) (*jsonOutput[*annotationdb.Insight], error) {
 	result, err := s.db.GetInsight(ctx, in.ID)
 	if err != nil {
 		return nil, serverError(err)
@@ -105,13 +106,13 @@ func (s *Server) humaGetInsight(
 	if result == nil {
 		return nil, apiError(http.StatusNotFound, "insight not found")
 	}
-	return &jsonOutput[*db.Insight]{Body: result}, nil
+	return &jsonOutput[*annotationdb.Insight]{Body: result}, nil
 }
 
 func (s *Server) insightByID(
 	ctx context.Context,
 	id int64,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	result, err := s.db.GetInsight(ctx, id)
 	if err != nil {
 		return nil, serverError(err)
@@ -124,7 +125,7 @@ func (s *Server) insightByID(
 
 // exportedInsight loads an insight for a file or a Gist, with detected secrets
 // masked as in session exports. Its text can quote tool input and output.
-func (s *Server) exportedInsight(ctx context.Context, id int64) (*db.Insight, error) {
+func (s *Server) exportedInsight(ctx context.Context, id int64) (*annotationdb.Insight, error) {
 	insight, err := s.insightByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -522,7 +523,7 @@ func (s *Server) humaGenerateInsight(
 		var id int64
 		err = s.SerializeArchiveWrite(genCtx, func() error {
 			var insertErr error
-			id, insertErr = s.db.InsertInsight(genCtx, db.Insight{
+			id, insertErr = s.db.InsertInsight(genCtx, annotationdb.Insight{
 				Type:           req.Type,
 				DateFrom:       req.DateFrom,
 				DateTo:         req.DateTo,

@@ -696,3 +696,18 @@ func InstallDataVersionSessionScopesForTest(scopes map[int]string) func() {
 	db.DataVersionSessionScopes = scopes
 	return func() { db.DataVersionSessionScopes = previous }
 }
+
+// FilterWith returns a SessionFilter with Limit defaulted to 100.
+func FilterWith(fn func(*db.SessionFilter)) db.SessionFilter {
+	f := db.SessionFilter{Limit: 100}
+	fn(&f)
+	return f
+}
+
+// RequireFTS skips the test if FTS is not available.
+func RequireFTS(tb testing.TB, d *db.DB) {
+	tb.Helper()
+	if !d.HasFTS(tb.Context()) {
+		tb.Skip("no FTS support")
+	}
+}

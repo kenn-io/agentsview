@@ -156,8 +156,8 @@ func CheckUsageTopSessionsMatchLegacy(t *testing.T, database *DB) {
 					prepared, err := database.prepareUsageWindow(t.Context(), f, usageQueryKindTopSessions, false, true, nil)
 					require.NoError(t, err)
 					require.True(t, prepared.journaled)
-					assert.Empty(t, prepared.snapshot.Sessions)
-					assert.Empty(t, prepared.snapshot.Versions)
+					assert.Empty(t, prepared.Snapshot.Sessions)
+					assert.Empty(t, prepared.Snapshot.Versions)
 				}
 				for _, sort := range []string{"cost", "tokens", "input+output"} {
 					if tc.name != "unfiltered" && sort != "cost" {

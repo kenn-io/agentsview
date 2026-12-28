@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -390,20 +392,20 @@ func TestStripToolImagesRefreshesSecretFindings(t *testing.T) {
 	coretest.InsertMessages(t, d.DB, message)
 	// Seed the existing event finding at its pre-strip offset. The rescan must
 	// relocate it after the larger placeholder and retain the message finding.
-	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "secrets", []db.SecretFinding{
+	require.NoError(t, annotationdb.New(d.DB).ReplaceSessionSecretFindings(t.Context(), "secrets", []db.SecretFinding{
 		{RuleName: "aws-access-key", Confidence: "definite", LocationKind: "message", MatchStart: len("message key: "), MatchEnd: len(message.Content)},
 		{RuleName: "aws-access-key", Confidence: "definite", LocationKind: "tool_result_event", CallIndex: new(0), EventIndex: new(0), MatchStart: strings.Index(content, key), MatchEnd: strings.Index(content, key) + len(key)},
 	}, 2, secrets.RulesVersion()))
 	report, err := d.StripToolImages(t.Context(), StripImagesFilter{})
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Changed)
-	findings, err := d.SessionSecretFindings(t.Context(), "secrets")
+	findings, err := annotationdb.New(d.DB).SessionSecretFindings(t.Context(), "secrets")
 	require.NoError(t, err)
 	require.Len(t, findings, 2)
 	locations := []string{}
 	for _, finding := range findings {
 		locations = append(locations, finding.LocationKind)
-		source, ok, err := d.SecretFindingSource(t.Context(), finding)
+		source, ok, err := annotationdb.New(d.DB).SecretFindingSource(t.Context(), finding)
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.LessOrEqual(t, finding.MatchEnd, len(source))
@@ -418,7 +420,7 @@ func TestStripToolImagesRefreshesSecretFindings(t *testing.T) {
 	report, err = d.StripToolImages(t.Context(), StripImagesFilter{})
 	require.NoError(t, err)
 	assert.Zero(t, report.Changed)
-	after, err := d.SessionSecretFindings(t.Context(), "secrets")
+	after, err := annotationdb.New(d.DB).SessionSecretFindings(t.Context(), "secrets")
 	require.NoError(t, err)
 	assert.Equal(t, findings, after)
 }
@@ -449,7 +451,7 @@ func TestStripToolImagesRescansStoredEventCoordinates(t *testing.T) {
 			report, err := d.StripToolImages(t.Context(), StripImagesFilter{})
 			require.NoError(t, err)
 			require.Equal(t, 1, report.Changed)
-			findings, err := d.SessionSecretFindings(t.Context(), "coordinates")
+			findings, err := annotationdb.New(d.DB).SessionSecretFindings(t.Context(), "coordinates")
 			require.NoError(t, err)
 			require.Len(t, findings, 1)
 			finding := findings[0]
@@ -462,7 +464,7 @@ func TestStripToolImagesRescansStoredEventCoordinates(t *testing.T) {
 				finding.SessionID, *finding.EventIndex).Scan(&stored))
 			assert.Equal(t, key, stored[finding.MatchStart:finding.MatchEnd])
 			if !orphan {
-				source, ok, err := d.SecretFindingSource(t.Context(), finding)
+				source, ok, err := annotationdb.New(d.DB).SecretFindingSource(t.Context(), finding)
 				require.NoError(t, err)
 				require.True(t, ok)
 				assert.Equal(t, stored, source)

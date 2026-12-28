@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -205,7 +206,7 @@ func (e *Engine) ScanSecrets(
 		)
 	}
 	ver := secrets.RulesVersion()
-	ids, err := e.db.SecretScanCandidates(ctx, db.SecretScanCandidateFilter{
+	ids, err := e.db.SecretScanCandidates(ctx, annotationdb.SecretScanCandidateFilter{
 		CurrentVersion: ver, OnlyStale: in.Backfill,
 		Project: in.Project, Agent: in.Agent,
 		DateFrom: in.DateFrom, DateTo: in.DateTo,

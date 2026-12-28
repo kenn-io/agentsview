@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -185,7 +186,7 @@ func TestServer_CommitLinks(t *testing.T) {
 	// A raw UUID resolves to the stored codex: session.
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetSessionCommits, map[string]any{"session_id": raw}))
 	require.NoError(t, err)
-	commits := decodeStructured[db.SessionCommitList](t, res).Commits
+	commits := decodeStructured[annotationdb.SessionCommitList](t, res).Commits
 	require.Len(t, commits, 1)
 	assert.Equal(t, sha, commits[0].SHA)
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetSessionCommits, map[string]any{"session_id": "missing"}))
@@ -197,7 +198,7 @@ func TestServer_CommitLinks(t *testing.T) {
 		"shas": []string{"abc1234"}, "origin": "github.com/example/other",
 	}))
 	require.NoError(t, err)
-	assert.Equal(t, []db.CommitSessionMatch{{SHA: "abc1234", Links: []db.CommitLink{}}}, decodeStructured[db.CommitSessionList](t, res).Commits)
+	assert.Equal(t, []annotationdb.CommitSessionMatch{{SHA: "abc1234", Links: []db.CommitLink{}}}, decodeStructured[annotationdb.CommitSessionList](t, res).Commits)
 }
 
 func TestServer_TermTrends(t *testing.T) {

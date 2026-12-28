@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -830,7 +831,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			})
 			require.Equal(t, 1, fullEngine.SyncAll(t.Context(), nil).Synced)
 			fullEngine.Close()
-			_, err = full.InsertInsight(t.Context(), db.Insight{
+			_, err = full.InsertInsight(t.Context(), annotationdb.Insight{
 				Type: "daily", DateFrom: "2026-08-31", DateTo: "2026-08-31",
 				Agent: "claude", Content: "summary quoting private transcript text",
 			})
@@ -853,7 +854,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			stats := engine.ResyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
 
-			insights, err := database.ListInsights(t.Context(), db.InsightFilter{})
+			insights, err := database.ListInsights(t.Context(), annotationdb.InsightFilter{})
 			require.NoError(t, err)
 			entry, err := database.GetRecallEntry(t.Context(), "entry-1")
 			require.NoError(t, err)

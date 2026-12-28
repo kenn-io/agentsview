@@ -4318,7 +4318,7 @@ func requireDailyUsageBenchmarkResult(
 	assert.Zero(tb, result.SessionCounts.Total)
 }
 
-func requireUsageFactsCount(tb testing.TB, cache *usageCache, want int) {
+func requireUsageFactsCount(tb testing.TB, cache *UsageCache, want int) {
 	tb.Helper()
 	var got int
 	require.NoError(tb, cache.DB.QueryRowContext(tb.Context(), `SELECT COUNT(*) FROM usage_facts`).Scan(&got))
@@ -4326,7 +4326,7 @@ func requireUsageFactsCount(tb testing.TB, cache *usageCache, want int) {
 }
 
 func usageRollupExceptionMetrics(
-	tb testing.TB, cache *usageCache, filter UsageFilter,
+	tb testing.TB, cache *UsageCache, filter UsageFilter,
 ) (int64, int64) {
 	tb.Helper()
 	identity := UsageTimezoneIdentityFor(filter.Location(), nil)
@@ -4354,7 +4354,7 @@ func usageCacheDiskBytes(path string) int64 {
 	return size
 }
 
-func clearUsageFactsBenchmarkCache(tb testing.TB, cache *usageCache) {
+func clearUsageFactsBenchmarkCache(tb testing.TB, cache *UsageCache) {
 	tb.Helper()
 	_, err := cache.DB.ExecContext(tb.Context(), `
 		DELETE FROM usage_rollup_timezones;

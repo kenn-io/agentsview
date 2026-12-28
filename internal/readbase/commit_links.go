@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 type CommitLinkQuerier interface {
@@ -51,29 +52,29 @@ func readCommitLinks(ctx context.Context, q CommitLinkQuerier, retained bool, wh
 	return links, rows.Err()
 }
 
-func SessionCommitLinks(ctx context.Context, q CommitLinkQuerier, dialect db.QueryDialect, retained bool, id string) (*db.SessionCommitList, error) {
+func SessionCommitLinks(ctx context.Context, q CommitLinkQuerier, dialect db.QueryDialect, retained bool, id string) (*annotationdb.SessionCommitList, error) {
 	b := db.NewQueryBuilder(dialect, 0)
 	links, err := readCommitLinks(ctx, q, retained, "l.session_id="+b.Add(id), "", b.Args()...)
 	if err != nil {
 		return nil, err
 	}
-	return &db.SessionCommitList{Commits: links}, nil
+	return &annotationdb.SessionCommitList{Commits: links}, nil
 }
 
-func CommitSessionLinks(ctx context.Context, q CommitLinkQuerier, dialect db.QueryDialect, retained bool, shas []string, origin string) (*db.CommitSessionList, error) {
-	queries, err := db.NormalizeCommitSHAs(shas)
+func CommitSessionLinks(ctx context.Context, q CommitLinkQuerier, dialect db.QueryDialect, retained bool, shas []string, origin string) (*annotationdb.CommitSessionList, error) {
+	queries, err := annotationdb.NormalizeCommitSHAs(shas)
 	if err != nil {
 		return nil, err
 	}
-	normOrigin, err := db.NormalizeCommitOrigin(origin)
+	normOrigin, err := annotationdb.NormalizeCommitOrigin(origin)
 	if err != nil {
 		return nil, err
 	}
-	out := &db.CommitSessionList{Commits: make([]db.CommitSessionMatch, 0, len(queries))}
+	out := &annotationdb.CommitSessionList{Commits: make([]annotationdb.CommitSessionMatch, 0, len(queries))}
 	b := db.NewQueryBuilder(dialect, 0)
 	var predicates []string
 	for _, sha := range queries {
-		if db.IsFullCommitSHA(sha) {
+		if annotationdb.IsFullCommitSHA(sha) {
 			predicates = append(predicates, "l.sha="+b.Add(sha))
 		} else {
 			predicates = append(predicates, "l.sha LIKE "+b.Add(sha+"%"))
@@ -90,14 +91,14 @@ func CommitSessionLinks(ctx context.Context, q CommitLinkQuerier, dialect db.Que
 	}
 	for _, sha := range queries {
 		matches := []db.CommitLink{}
-		full := db.IsFullCommitSHA(sha)
+		full := annotationdb.IsFullCommitSHA(sha)
 		for _, l := range links {
 			if (full && l.SHA == sha) || (!full && strings.HasPrefix(l.SHA, sha)) {
 				matches = append(matches, l)
 			}
 		}
-		db.MarkCommitAmbiguity(matches)
-		out.Commits = append(out.Commits, db.CommitSessionMatch{SHA: sha, Links: matches})
+		annotationdb.MarkCommitAmbiguity(matches)
+		out.Commits = append(out.Commits, annotationdb.CommitSessionMatch{SHA: sha, Links: matches})
 	}
 	return out, nil
 }

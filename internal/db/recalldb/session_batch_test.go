@@ -3,6 +3,8 @@ package recalldb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -55,7 +57,7 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 		seed(t, d, id)
 		before, err := d.GetAllMessages(ctx, id)
 		require.NoError(t, err)
-		_, err = d.PinMessage(ctx, id, before[0].ID, nil)
+		_, err = annotationdb.New(d.DB).PinMessage(ctx, id, before[0].ID, nil)
 		require.NoError(t, err)
 		untouched := coretest.FillTestSnapshot(t, d.DB, untouchedQuery, id)
 		revBefore := extendTestRevision(t, d, id)
@@ -77,7 +79,7 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 			"non-prefix and equal rows must stay byte-identical")
 		require.NotEqual(t, revBefore, extendTestRevision(t, d, id))
 
-		pins, err := d.ListPinnedMessages(ctx, id, "")
+		pins, err := annotationdb.New(d.DB).ListPinnedMessages(ctx, id, "")
 		require.NoError(t, err)
 		require.Len(t, pins, 1)
 		require.Equal(t, before[0].ID, pins[0].MessageID)

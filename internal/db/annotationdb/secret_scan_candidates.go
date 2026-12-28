@@ -1,10 +1,12 @@
-package db
+package annotationdb
 
 import (
 	"context"
 	"fmt"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // SecretScanCandidateFilter selects sessions to scan. When OnlyStale is true,
@@ -41,7 +43,7 @@ type SecretScanCandidateFilter struct {
 // SecretScanCandidates returns session IDs needing a secret scan, oldest started
 // first unless NewestEndedFirst is set (a stable order for resumable batched
 // processing).
-func (db *DB) SecretScanCandidates(
+func (store *Annotation) SecretScanCandidates(
 	ctx context.Context, f SecretScanCandidateFilter,
 ) ([]string, error) {
 	preds := []string{"message_count > 0", "deleted_at IS NULL"}
@@ -84,7 +86,7 @@ func (db *DB) SecretScanCandidates(
 	if !f.EndedBefore.IsZero() {
 		// A NULL or empty ended_at yields NULL here and is excluded.
 		preds = append(preds, "strftime('%Y-%m-%dT%H:%M:%fZ', ended_at) <= ?")
-		args = append(args, f.EndedBefore.UTC().Format(ExtractTimeLayout))
+		args = append(args, f.EndedBefore.UTC().Format(db.ExtractTimeLayout))
 	}
 	if scope, scopeArgs := ProjectScopeSQL("project", f.Projects, f.ExcludeProjects); scope != "" {
 		preds = append(preds, scope)
@@ -102,7 +104,7 @@ func (db *DB) SecretScanCandidates(
 		limit = " LIMIT ?"
 		args = append(args, f.Limit)
 	}
-	rows, err := db.Reader().QueryContext(ctx,
+	rows, err := store.Reader().QueryContext(ctx,
 		"SELECT id FROM sessions WHERE "+strings.Join(preds, " AND ")+order+limit,
 		args...)
 	if err != nil {

@@ -1484,42 +1484,6 @@ func TestSidebarSessionIndexPagedExcludesAutomatedDescendants(t *testing.T) {
 	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "human-child", "automated-child"})
 }
 
-func TestSidebarSessionIndexStarredIncludesStarredDescendantRoot(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-
-	insertSession(t, d, "unstarred-newer", "proj", func(s *Session) {
-		s.EndedAt = new("2024-01-20T00:00:00Z")
-		s.MessageCount = 5
-		s.UserMessageCount = 2
-	})
-	rootID := "root"
-	insertSession(t, d, rootID, "proj", func(s *Session) {
-		s.EndedAt = new("2024-01-01T00:00:00Z")
-		s.MessageCount = 5
-		s.UserMessageCount = 2
-	})
-	insertSession(t, d, "starred-child", "proj", func(s *Session) {
-		s.EndedAt = new("2024-01-10T00:00:00Z")
-		s.MessageCount = 2
-		s.UserMessageCount = 1
-		s.ParentSessionID = &rootID
-		s.RelationshipType = "subagent"
-	})
-	ok, err := d.StarSession(t.Context(), "starred-child")
-	require.NoError(t, err, "StarSession")
-	require.True(t, ok, "starred-child should exist")
-
-	index, err := d.GetSidebarSessionIndex(t.Context(), SessionFilter{
-		Starred: true,
-		Limit:   1,
-	})
-	requireNoError(t, err, "GetSidebarSessionIndex")
-	require.Empty(t, index.NextCursor)
-	require.Equal(t, 1, index.Total, "total starred root groups")
-	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "starred-child"})
-}
-
 func TestSidebarSessionIndexPagedPromotesNestedOrphans(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -1740,42 +1704,6 @@ func TestIsAutomatedSetOnUpsert(t *testing.T) {
 	require.NoError(t, err, "get roborev-sub")
 	assert.True(t, sub.IsAutomated,
 		"single-turn roborev substring should be automated")
-}
-
-func TestListSessionsHasSecret(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "leaky", "proj", func(s *Session) {
-		s.MessageCount = 2
-		s.UserMessageCount = 2
-	})
-	// secret_leak_count is owned solely by the findings path; UpsertSession
-	// (used by insertSession) does NOT persist it, so set it via the findings
-	// API rather than the Session mutator.
-	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "leaky", nil, 3, "v"),
-		"ReplaceSessionSecretFindings")
-	insertSession(t, d, "clean", "proj", func(s *Session) {
-		s.MessageCount = 2
-		s.UserMessageCount = 2
-	})
-	page, err := d.ListSessions(t.Context(), SessionFilter{HasSecret: true})
-	require.NoError(t, err, "ListSessions")
-	require.Len(t, page.Sessions, 1, "HasSecret filter")
-	require.Equal(t, "leaky", page.Sessions[0].ID, "HasSecret filter")
-
-	insertSession(t, d, "stale", "proj", func(s *Session) {
-		s.MessageCount = 2
-		s.UserMessageCount = 2
-	})
-	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "stale", nil, 2, "old-rules"),
-		"ReplaceSessionSecretFindings stale")
-	current, err := d.ListSessions(t.Context(), SessionFilter{
-		HasSecret:            true,
-		SecretsRulesVersions: []string{"v"},
-	})
-	require.NoError(t, err, "ListSessions current rules")
-	require.Len(t, current.Sessions, 1, "versioned HasSecret filter")
-	require.Equal(t, "leaky", current.Sessions[0].ID, "versioned HasSecret filter")
 }
 
 func TestIncrementalUpdateClearsAutomated(t *testing.T) {

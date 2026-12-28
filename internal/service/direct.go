@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
@@ -1849,7 +1850,7 @@ func (b *directBackend) ListSecrets(
 	if confidence == "" {
 		confidence = secrets.ConfidenceDefinite
 	}
-	page, err := b.db.ListSecretFindings(ctx, db.SecretFindingFilter{
+	page, err := b.db.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{
 		Project: f.Project, Agent: f.Agent,
 		DateFrom: f.DateFrom, DateTo: f.DateTo,
 		Rule: f.Rule, Confidence: confidence,
@@ -1902,7 +1903,7 @@ func (b *directBackend) ScanSecrets(
 // returns the full value only if the same rule still matches there; otherwise
 // a marker. It never logs or stores the value.
 func (b *directBackend) revealFinding(
-	ctx context.Context, f db.SecretFindingRow,
+	ctx context.Context, f annotationdb.SecretFindingRow,
 ) string {
 	src, ok, err := b.db.SecretFindingSource(ctx, f.SecretFinding)
 	if err != nil || !ok {
@@ -2149,18 +2150,18 @@ func cursorAttributionSource(status, warning string) analyticsdb.CodeAttribution
 	return out
 }
 
-func (b *directBackend) SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error) {
-	reader, ok := b.db.(db.CommitLinkReader)
+func (b *directBackend) SessionCommits(ctx context.Context, id string) (*annotationdb.SessionCommitList, error) {
+	reader, ok := b.db.(annotationdb.CommitLinkReader)
 	if !ok {
-		return nil, db.ErrCommitLinksUnavailable
+		return nil, annotationdb.ErrCommitLinksUnavailable
 	}
 	return reader.SessionCommitLinks(ctx, id)
 }
 
-func (b *directBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
-	reader, ok := b.db.(db.CommitLinkReader)
+func (b *directBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error) {
+	reader, ok := b.db.(annotationdb.CommitLinkReader)
 	if !ok {
-		return nil, db.ErrCommitLinksUnavailable
+		return nil, annotationdb.ErrCommitLinksUnavailable
 	}
 	return reader.CommitSessionLinks(ctx, shas, origin)
 }

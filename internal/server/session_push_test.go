@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/ingest"
 )
 
@@ -109,7 +110,7 @@ func TestSessionPushScansPrompt(t *testing.T) {
 	w := httptest.NewRecorder()
 	receiver.Handler().ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	page, err := d.ListSecretFindings(ctx, db.SecretFindingFilter{Confidence: "definite"})
+	page, err := d.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{Confidence: "definite"})
 	require.NoError(t, err)
 	assert.Len(t, page.Findings, 1)
 	stored, err := d.GetSessionFull(ctx, session.ID)
@@ -160,7 +161,7 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, stored.ToolFailureSignalCount)
 	assert.Zero(t, stored.ConsecutiveFailureMax)
-	page, err := receiver.db.(*archivedb.DB).ListSecretFindings(t.Context(), db.SecretFindingFilter{})
+	page, err := receiver.db.(*archivedb.DB).ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{})
 	require.NoError(t, err)
 	require.Len(t, page.Findings, 1)
 	assert.Equal(t, "message", page.Findings[0].LocationKind)

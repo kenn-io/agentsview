@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -776,7 +778,7 @@ func TestCopySessionMetadataAfterReparseKeepsOneRewindCopy(t *testing.T) {
 	require.NoError(t, err)
 	msgs, err := source.GetAllMessages(ctx, "rewind")
 	require.NoError(t, err)
-	_, err = source.PinMessage(ctx, "rewind", msgs[1].ID, coretest.Ptr("lost reply"))
+	_, err = annotationdb.New(source.DB).PinMessage(ctx, "rewind", msgs[1].ID, coretest.Ptr("lost reply"))
 	require.NoError(t, err)
 
 	path := filepath.Join(t.TempDir(), "clone.db")

@@ -419,7 +419,7 @@ func BenchmarkUsageFactInstallSmallChange(b *testing.B) {
 	}
 }
 
-func usageSpoolExtractionFixture(tb testing.TB, count int) (*DB, *usageCache) {
+func usageSpoolExtractionFixture(tb testing.TB, count int) (*DB, *UsageCache) {
 	tb.Helper()
 	database := testDB(tb)
 	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
@@ -1271,8 +1271,8 @@ func TestUsageCacheFillTwoHandlesRaceIdempotently(t *testing.T) {
 	require.NoError(t, err)
 
 	errorsCh := make(chan error, 2)
-	for _, cache := range []*usageCache{first, second} {
-		go func(cache *usageCache) {
+	for _, cache := range []*UsageCache{first, second} {
+		go func(cache *UsageCache) {
 			_, fillErr := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 			errorsCh <- fillErr
 		}(cache)
@@ -1353,7 +1353,7 @@ func TestUsageCursorFactsResumeAndReplaceClaimedConversation(t *testing.T) {
 	assert.Equal(t, 2, usageCacheCount(t, cache, "cursor_usage_facts"))
 }
 
-func usageCursorBatchFailureFixture(t *testing.T, database *DB) (usageQuerySnapshot, *usageCache) {
+func usageCursorBatchFailureFixture(t *testing.T, database *DB) (usageQuerySnapshot, *UsageCache) {
 	t.Helper()
 	const batchSize = usageCursorCopyBatchSize
 	events := make([]CursorUsageEvent, 0, batchSize+1)
@@ -1558,14 +1558,14 @@ func TestUsageCacheNotificationObservesOnlyCommittedWrites(t *testing.T) {
 	}
 }
 
-func usageCacheCount(t *testing.T, cache *usageCache, table string) int {
+func usageCacheCount(t *testing.T, cache *UsageCache, table string) int {
 	t.Helper()
 	var count int
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM `+table).Scan(&count))
 	return count
 }
 
-func dumpCachedFacts(t *testing.T, cache *usageCache, sessionID string) [][]any {
+func dumpCachedFacts(t *testing.T, cache *UsageCache, sessionID string) [][]any {
 	t.Helper()
 
 	rows, err := cache.DB.QueryContext(t.Context(), `
@@ -1675,8 +1675,8 @@ func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
 }
 
 func TestUsageSpoolAppendFallbacks(t *testing.T) {
-	mutate := func(query string) func(*testing.T, *DB, *usageCache) {
-		return func(t *testing.T, database *DB, _ *usageCache) {
+	mutate := func(query string) func(*testing.T, *DB, *UsageCache) {
+		return func(t *testing.T, database *DB, _ *UsageCache) {
 			t.Helper()
 			_, err := database.Writer().Exec(t.Context(), query)
 			require.NoError(t, err)
@@ -1684,14 +1684,14 @@ func TestUsageSpoolAppendFallbacks(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name      string
-		setup     func(*testing.T, *DB, *usageCache)
-		afterFill func(*testing.T, *DB, *usageCache)
+		setup     func(*testing.T, *DB, *UsageCache)
+		afterFill func(*testing.T, *DB, *UsageCache)
 	}{
 		{name: "model edit", setup: mutate(`UPDATE messages SET model='other-model' WHERE ordinal=0`)},
 		{name: "provider edit", setup: mutate(`UPDATE messages SET provider_id='other-provider' WHERE ordinal=0`)},
 		{name: "Claude message identity edit", setup: mutate(`UPDATE messages SET claude_message_id='other-message' WHERE ordinal=0`)},
 		{name: "reorder", setup: mutate(`UPDATE messages SET ordinal=-1 WHERE ordinal=0; UPDATE messages SET ordinal=0 WHERE ordinal=1; UPDATE messages SET ordinal=1 WHERE ordinal=-1`)},
-		{name: "gap insert", setup: func(t *testing.T, database *DB, cache *usageCache) {
+		{name: "gap insert", setup: func(t *testing.T, database *DB, cache *UsageCache) {
 			t.Helper()
 			mutate(`DELETE FROM messages WHERE ordinal=2; INSERT INTO messages(session_id,ordinal,role,content,model,timestamp,token_usage) VALUES ('session',8,'assistant','','model','2026-08-10T09:00:00Z','{"input_tokens":11}')`)(t, database, cache)
 			_, err := cache.Fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
@@ -1699,7 +1699,7 @@ func TestUsageSpoolAppendFallbacks(t *testing.T) {
 			mutate(`INSERT INTO messages(session_id,ordinal,role,content,model,timestamp,token_usage) VALUES ('session',2,'assistant','','model','2026-08-10T09:00:00Z','{"input_tokens":11}')`)(t, database, cache)
 		}},
 		{name: "backdated append", setup: mutate(`INSERT INTO messages(session_id,ordinal,role,content,model,timestamp,token_usage) VALUES ('session',8,'assistant','','model','2026-08-09T09:00:00Z','{"input_tokens":11}')`)},
-		{name: "activity append", setup: mutate(`INSERT INTO messages(session_id,ordinal,role,content,model,timestamp) VALUES ('session',8,'assistant','','model','2026-08-10T10:00:00Z')`), afterFill: func(t *testing.T, database *DB, cache *usageCache) {
+		{name: "activity append", setup: mutate(`INSERT INTO messages(session_id,ordinal,role,content,model,timestamp) VALUES ('session',8,'assistant','','model','2026-08-10T10:00:00Z')`), afterFill: func(t *testing.T, database *DB, cache *UsageCache) {
 			t.Helper()
 			require.NoError(t, database.InsertMessages(t.Context(), []Message{{
 				SessionID: "session", Ordinal: 9, Role: "assistant", Model: "model",
@@ -1711,7 +1711,7 @@ func TestUsageSpoolAppendFallbacks(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 9, read, "a cached activity fact requires complete extraction")
 		}},
-		{name: "removed message-source event", setup: func(t *testing.T, database *DB, cache *usageCache) {
+		{name: "removed message-source event", setup: func(t *testing.T, database *DB, cache *UsageCache) {
 			t.Helper()
 			events := []UsageEvent{{
 				Source: "message", Model: "model", InputTokens: 23, DedupKey: "removed-event",
@@ -1729,7 +1729,7 @@ func TestUsageSpoolAppendFallbacks(t *testing.T) {
 			}}))
 		}},
 		{name: "usage event", setup: mutate(`INSERT INTO usage_events(session_id,source,model,input_tokens,occurred_at) VALUES ('session','session','model',19,'2026-08-10T10:00:00Z')`)},
-		{name: "Claude suffix replace", setup: func(t *testing.T, database *DB, _ *usageCache) {
+		{name: "Claude suffix replace", setup: func(t *testing.T, database *DB, _ *UsageCache) {
 			t.Helper()
 			_, err := database.WriteSessionIncremental(t.Context(), "session", []Message{{
 				SessionID: "session", Ordinal: 7, Role: "assistant", Model: "model",
@@ -1776,7 +1776,7 @@ func TestUsageColdFillSharerReachesInFlightRollup(t *testing.T) {
 	require.Zero(t, usageCacheCount(t, cache, "usage_rollup_installs"))
 
 	var installs int
-	cache.rollup.observer.beforeInstall = func([]usageRollupBuild) {
+	cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) {
 		installs++
 		if installs > 1 {
 			return
@@ -1793,11 +1793,11 @@ func TestUsageColdFillSharerReachesInFlightRollup(t *testing.T) {
 		require.Zero(t, usageCacheCount(t, cache, "usage_rollup_installs"),
 			"the sharer fill must run while the cache has no installs")
 	}
-	_, _, err = cache.rollup.Ensure(t.Context(), snapshot, fills,
+	_, _, err = cache.Rollup.Ensure(t.Context(), snapshot, fills,
 		export.NewPricingResolver(snapshot.PricingRows))
 	require.NoError(t, err)
 	assert.Greater(t, installs, 1, "the first install must reject the stale build")
-	cache.rollup.observer.beforeInstall = nil
+	cache.Rollup.observer.beforeInstall = nil
 	assert.Equal(t, getDailyUsageLegacyForRollupTest(t, database, filter),
 		getDailyUsageRollupForTest(t, database, filter))
 }

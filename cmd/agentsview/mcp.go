@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	mcpserver "go.kenn.io/agentsview/internal/mcp"
@@ -793,12 +794,14 @@ func normalizeMCPHTTPAddr(addr string, allowInsecure bool) (string, error) {
 	return trimmed, nil
 }
 
-func (s *mcpDaemonService) SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SessionCommitList, error) { return svc.SessionCommits(ctx, id) })
+func (s *mcpDaemonService) SessionCommits(ctx context.Context, id string) (*annotationdb.SessionCommitList, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*annotationdb.SessionCommitList, error) {
+		return svc.SessionCommits(ctx, id)
+	})
 }
 
-func (s *mcpDaemonService) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.CommitSessionList, error) {
+func (s *mcpDaemonService) CommitSessions(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*annotationdb.CommitSessionList, error) {
 		return svc.CommitSessions(ctx, shas, origin)
 	})
 }

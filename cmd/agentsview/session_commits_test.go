@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 )
 
@@ -31,7 +32,7 @@ func TestSessionCommits(t *testing.T) {
 	t.Run("json", func(t *testing.T) {
 		out, err := executeCommand(newRootCommand(), "session", "commits", "s-commit", "--format", "json")
 		require.NoError(t, err)
-		got := decodeCLIJSON[db.SessionCommitList](t, out)
+		got := decodeCLIJSON[annotationdb.SessionCommitList](t, out)
 		require.Len(t, got.Commits, 2)
 		assert.Equal(t, "github.com/example/repo", got.Commits[0].Origin)
 		// JSON preserves the full prompt; human output sanitizes and truncates it.

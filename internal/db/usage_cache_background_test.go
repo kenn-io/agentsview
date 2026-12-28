@@ -152,7 +152,7 @@ func TestUsageCacheBackfillPublishesStableCoverageWhileNewestSessionChanges(
 	require.NoError(t, err)
 	var mutations atomic.Int32
 	var mutationErr atomic.Value
-	cache.rollup.observer.beforeEnsure = func() {
+	cache.Rollup.observer.beforeEnsure = func() {
 		mutation := mutations.Add(1)
 		usage := fmt.Sprintf(`{"input_tokens":%d}`, 1+mutation)
 		_, updateErr := database.Writer().Exec(t.Context(),
@@ -172,7 +172,7 @@ func TestUsageCacheBackfillPublishesStableCoverageWhileNewestSessionChanges(
 
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
-	cache.rollup.observer = usageRollupObserver{}
+	cache.Rollup.observer = usageRollupObserver{}
 	if stored := mutationErr.Load(); stored != nil {
 		require.NoError(t, stored.(error))
 	}
@@ -372,7 +372,7 @@ func TestUsageCacheBackfillContinuesWhenSessionIsDeletedDuringRollup(t *testing.
 	require.NoError(t, err)
 	deleted := make(chan error, 1)
 	var once atomic.Bool
-	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+	cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 		if len(builds) == 0 || !once.CompareAndSwap(false, true) {
 			return
 		}
@@ -693,7 +693,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 
 		var newestBuilds atomic.Int64
 		var changed atomic.Bool
-		cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+		cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 			for _, build := range builds {
 				if build.SessionID == newest && newestBuilds.Add(1) == 2 {
 					setUsageModelPrice(t, database, "model", 2_000_000)
@@ -729,7 +729,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 		require.NoError(t, err)
 
 		var changed atomic.Bool
-		cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
+		cache.Rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
 			for _, build := range builds {
 				// The oldest session is alone in the final, newest-first batch.
 				if build.SessionID == "batch-000" && changed.CompareAndSwap(false, true) {
@@ -787,7 +787,7 @@ func TestRewarmUsageCacheRerunsAfterActivePassWithNewPrices(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	cache.rollup.observer.beforeEnsure = func() {
+	cache.Rollup.observer.beforeEnsure = func() {
 		once.Do(func() {
 			close(entered)
 			<-release
@@ -799,7 +799,7 @@ func TestRewarmUsageCacheRerunsAfterActivePassWithNewPrices(t *testing.T) {
 	require.NoError(t, database.RewarmUsageCache())
 	close(release)
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
-	cache.rollup.observer = usageRollupObserver{}
+	cache.Rollup.observer = usageRollupObserver{}
 
 	rows, err := cache.DB.QueryContext(t.Context(),
 		`SELECT DISTINCT estimated_cost_microdollars FROM usage_daily_rollups`)

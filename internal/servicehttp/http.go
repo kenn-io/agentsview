@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/requestsign"
@@ -2007,12 +2008,12 @@ func (b *httpBackend) sessionWebURL(id string) string {
 func commitLinkResponseError(response *http.Response, body []byte, err error) error {
 	err = serviceResponseError(response, body, err)
 	if errors.Is(err, errHTTPNotImplemented) {
-		return db.ErrCommitLinksUnavailable
+		return annotationdb.ErrCommitLinksUnavailable
 	}
 	return err
 }
 
-func (b *httpBackend) SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error) {
+func (b *httpBackend) SessionCommits(ctx context.Context, id string) (*annotationdb.SessionCommitList, error) {
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return nil, err
@@ -2027,7 +2028,7 @@ func (b *httpBackend) SessionCommits(ctx context.Context, id string) (*db.Sessio
 	return response.JSON200, nil
 }
 
-func (b *httpBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
+func (b *httpBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error) {
 	if strings.TrimSpace(origin) != "" {
 		if err := b.requireAPIVersion(ctx, service.CommitOriginAPIVersion, "commit origin filtering"); err != nil {
 			return nil, err

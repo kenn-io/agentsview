@@ -1,26 +1,28 @@
-package db
+package annotationdb
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestReplaceSessionSecretFindingsAtRevisionSkipsChangedTranscript(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s", "proj", func(s *Session) { s.MessageCount = 1 })
-	insertMessages(t, d, userMsg("s", 0, "hello"))
+	coretest.InsertSession(t, d.DB, "s", "proj", func(s *db.Session) { s.MessageCount = 1 })
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s", 0, "hello"))
 	before, err := d.GetSessionFull(ctx, "s")
 	require.NoError(t, err)
 
 	// A newer scan's findings are saved first.
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "s",
-		[]SecretFinding{{RuleName: "new", Confidence: "definite", LocationKind: "message"}}, 1, "v2"))
+		[]db.SecretFinding{{RuleName: "new", Confidence: "definite", LocationKind: "message"}}, 1, "v2"))
 	// Re-uploading the transcript moves its revision.
-	insertMessages(t, d, userMsg("s", 1, "changed"))
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s", 1, "changed"))
 	after, err := d.GetSessionFull(ctx, "s")
 	require.NoError(t, err)
 	require.NotEqual(t, before.TranscriptRevision, after.TranscriptRevision)

@@ -1821,7 +1821,7 @@ func TestReplaceSessionUsageEventsEnqueuesArtifactExport(t *testing.T) {
 
 // TestArtifactSessionTriggersSurviveLegacySchemaMigration is the deviation-3
 // regression test: the sessions triggers must be installed after
-// applySchemaColumnMigrations runs, not at schema-init time, or the update
+// ApplySchemaColumnMigrations runs, not at schema-init time, or the update
 // trigger's change-detection list fires "no such column" against an archive
 // created before those columns existed.
 func TestArtifactSessionTriggersSurviveLegacySchemaMigration(t *testing.T) {

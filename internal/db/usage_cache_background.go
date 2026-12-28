@@ -231,7 +231,7 @@ func (db *DB) runUsageCacheBackfill(ctx context.Context) error {
 }
 
 // captureUsageBackfill reads cache claims before taking the archive snapshot.
-func (db *DB) captureUsageBackfill(ctx context.Context, cache *usageCache, databaseID string, installSeq int64) (usageQuerySnapshot, []*time.Location, []usageZoneCoverage, bool, error) {
+func (db *DB) captureUsageBackfill(ctx context.Context, cache *UsageCache, databaseID string, installSeq int64) (usageQuerySnapshot, []*time.Location, []usageZoneCoverage, bool, error) {
 	filter := UsageFilter{}
 	locations, err := usageBackfillLocations(ctx, cache, filter.Location())
 	if err != nil {
@@ -314,7 +314,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 		return err
 	}
 	defer release()
-	if cache == nil || cache.Fill == nil || cache.rollup == nil {
+	if cache == nil || cache.Fill == nil || cache.Rollup == nil {
 		return errors.New("usage cache generation is not attached to the archive")
 	}
 	localIdentity := UsageTimezoneIdentityFor(snapshot.location, nil)
@@ -457,7 +457,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 // recordUsageTimezoneRequest stamps a served zone so background rebuilds keep
 // covering the zones requests actually read. A failure only affects which zones
 // stay warm, so it is logged rather than failing the served request.
-func (cache *usageCache) recordUsageTimezoneRequest(
+func (cache *UsageCache) recordUsageTimezoneRequest(
 	ctx context.Context, identity usageTimezoneIdentity,
 ) {
 	err := cache.recordUsageTimezoneRequestAt(ctx, identity, time.Now())
@@ -466,7 +466,7 @@ func (cache *usageCache) recordUsageTimezoneRequest(
 	}
 }
 
-func (cache *usageCache) recordUsageTimezoneRequestAt(
+func (cache *UsageCache) recordUsageTimezoneRequestAt(
 	ctx context.Context, identity usageTimezoneIdentity, requestedAt time.Time,
 ) error {
 	var stamp string
@@ -498,7 +498,7 @@ func insertUsageTimezone(ctx context.Context, conn sqlContextExecer, identity us
 }
 
 func usageBackfillLocations(
-	ctx context.Context, cache *usageCache, local *time.Location,
+	ctx context.Context, cache *UsageCache, local *time.Location,
 ) ([]*time.Location, error) {
 	localIdentity := UsageTimezoneIdentityFor(local, nil)
 	// A coarse wall clock, as on Windows, gives zones requested moments apart
@@ -617,7 +617,7 @@ func maxTimestampText(values ...string) string {
 	return result
 }
 
-func (cache *usageCache) sweepDeletionJournal(ctx context.Context, archive *DB) error {
+func (cache *UsageCache) sweepDeletionJournal(ctx context.Context, archive *DB) error {
 	if archive.usageSource != nil {
 		return nil
 	}
@@ -702,7 +702,7 @@ func (cache *usageCache) sweepDeletionJournal(ctx context.Context, archive *DB) 
 	return nil
 }
 
-func (cache *usageCache) incrementalVacuum(
+func (cache *UsageCache) incrementalVacuum(
 	ctx context.Context, threshold, pages int,
 ) (bool, error) {
 	if threshold < 0 || pages <= 0 {
@@ -722,8 +722,8 @@ func (cache *usageCache) incrementalVacuum(
 	return true, nil
 }
 
-func (c *usageFillCoordinator) maintainBetweenInstallBatches(ctx context.Context) {
-	if err := c.cache.sweepDeletionJournal(ctx, c.archive); err != nil &&
+func (c *UsageFillCoordinator) maintainBetweenInstallBatches(ctx context.Context) {
+	if err := c.cache.sweepDeletionJournal(ctx, c.Archive); err != nil &&
 		!errors.Is(err, context.Canceled) {
 		log.Printf("usage cache deletion sweep: %v", err)
 	}
@@ -738,12 +738,12 @@ func (c *usageFillCoordinator) maintainBetweenInstallBatches(ctx context.Context
 	runtime.Gosched()
 }
 
-func ensureUsageRollupsAcross(ctx context.Context, cache *usageCache, snapshot usageQuerySnapshot, fills map[string]usageFillResult, resolver *export.PricingResolver, locations []*time.Location) ([]map[string]usageRollupInstall, usageRollupMetrics, error) {
+func ensureUsageRollupsAcross(ctx context.Context, cache *UsageCache, snapshot usageQuerySnapshot, fills map[string]usageFillResult, resolver *export.PricingResolver, locations []*time.Location) ([]map[string]usageRollupInstall, usageRollupMetrics, error) {
 	var total usageRollupMetrics
 	installs := make([]map[string]usageRollupInstall, 0, len(locations))
 	for _, location := range locations {
 		snapshot.location = location
-		built, metrics, err := cache.rollup.Ensure(ctx, snapshot, fills, resolver)
+		built, metrics, err := cache.Rollup.Ensure(ctx, snapshot, fills, resolver)
 		if err != nil {
 			return nil, total, err
 		}
@@ -755,7 +755,7 @@ func ensureUsageRollupsAcross(ctx context.Context, cache *usageCache, snapshot u
 	return installs, total, nil
 }
 
-func (db *DB) advanceUsageCoverage(ctx context.Context, cache *usageCache) {
+func (db *DB) advanceUsageCoverage(ctx context.Context, cache *UsageCache) {
 	locations, err := usageBackfillLocations(ctx, cache, (UsageFilter{}).Location())
 	if err != nil {
 		if ctx.Err() == nil && !errors.Is(err, errUsageCacheSourceChanged) {
@@ -789,7 +789,7 @@ func (db *DB) advanceUsageCoverage(ctx context.Context, cache *usageCache) {
 	}
 }
 
-func (db *DB) refreshUsageRollups(ctx context.Context, cache *usageCache, fills map[string]usageFillResult) {
+func (db *DB) refreshUsageRollups(ctx context.Context, cache *UsageCache, fills map[string]usageFillResult) {
 	if !db.isUsageBackfillEnabled() {
 		return
 	}

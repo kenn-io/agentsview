@@ -63,10 +63,10 @@ func usageCursorIncluded(filter UsageFilter) bool {
 	return ok
 }
 
-// usageRollupQuery reads compact daily rows and resolves only facts whose
+// UsageRollupQuery reads compact daily rows and resolves only facts whose
 // deduplication can depend on the requested window or live session filters.
-func (cache *usageCache) usageRollupQuery(
-	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
+func (cache *UsageCache) UsageRollupQuery(
+	ctx context.Context, prepared UsagePreparedWindow, filter UsageFilter,
 	resolver *export.PricingResolver, topSessionsLimit int,
 ) (usageFactsResult, error) {
 	_, result, _, err := cache.usageRollupQueryWithSnapshot(
@@ -75,12 +75,12 @@ func (cache *usageCache) usageRollupQuery(
 	return result, err
 }
 
-func (cache *usageCache) withVerifiedUsageRead(
-	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
+func (cache *UsageCache) withVerifiedUsageRead(
+	ctx context.Context, prepared UsagePreparedWindow, filter UsageFilter,
 	resolver *export.PricingResolver,
 	read func(conn *sql.Conn, timezoneID int64, snapshot *usageQuerySnapshot) error,
 ) (usageQuerySnapshot, bool, error) {
-	snapshot := prepared.snapshot
+	snapshot := prepared.Snapshot
 	conn, err := cache.DB.Conn(ctx)
 	if err != nil {
 		return usageQuerySnapshot{}, false, err
@@ -109,7 +109,7 @@ func (cache *usageCache) withVerifiedUsageRead(
 	if err != nil {
 		return usageQuerySnapshot{}, false, err
 	}
-	if prepared.snapshot.catchingUp && usageCursorIncluded(filter) {
+	if prepared.Snapshot.catchingUp && usageCursorIncluded(filter) {
 		snapshot.CursorHighWater, _, err = readInstalledUsageCursor(ctx, conn, timezoneID)
 		if err != nil {
 			return usageQuerySnapshot{}, false, err
@@ -125,8 +125,8 @@ func (cache *usageCache) withVerifiedUsageRead(
 	return snapshot, usedForward, nil
 }
 
-func (cache *usageCache) usageRollupQueryWithSnapshot(
-	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
+func (cache *UsageCache) usageRollupQueryWithSnapshot(
+	ctx context.Context, prepared UsagePreparedWindow, filter UsageFilter,
 	resolver *export.PricingResolver, topSessionsLimit int,
 ) (usageQuerySnapshot, usageFactsResult, bool, error) {
 	result := usageFactsResult{MatchingSessions: make(map[string]UsageSessionInfo)}
@@ -623,11 +623,11 @@ func readUsageRollupExceptions(
 	return result, rows.Err()
 }
 
-func (cache *usageCache) usageRollupActivityQuery(
-	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
+func (cache *UsageCache) usageRollupActivityQuery(
+	ctx context.Context, prepared UsagePreparedWindow, filter UsageFilter,
 	resolver *export.PricingResolver,
 ) (map[string]UsageSessionInfo, bool, error) {
-	snapshot := prepared.snapshot
+	snapshot := prepared.Snapshot
 	conn, err := cache.DB.Conn(ctx)
 	if err != nil {
 		return nil, false, err
@@ -651,7 +651,7 @@ func (cache *usageCache) usageRollupActivityQuery(
 	}
 	identity := UsageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
 	timezoneID, usedForward, err := verifyUsageRollupQueryWithOptions(
-		ctx, conn, identity.Key, &snapshot, prepared.installs, filter, resolver,
+		ctx, conn, identity.Key, &snapshot, prepared.Installs, filter, resolver,
 		prepared.allowForwardInstalls,
 	)
 	if err != nil {

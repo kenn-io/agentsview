@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -11570,7 +11571,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 
 	// Insert two insights and delete the first so the surviving
 	// row has an ID gap that ResyncAll must preserve.
-	deletedID, err := env.db.InsertInsight(t.Context(), db.Insight{
+	deletedID, err := env.db.InsertInsight(t.Context(), annotationdb.Insight{
 		Type:     "daily_activity",
 		DateFrom: "2025-01-14",
 		DateTo:   "2025-01-14",
@@ -11578,7 +11579,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 		Content:  "deleted before resync",
 	})
 	require.NoError(t, err, "InsertInsight deleted")
-	keptID, err := env.db.InsertInsight(t.Context(), db.Insight{
+	keptID, err := env.db.InsertInsight(t.Context(), annotationdb.Insight{
 		Type:     "daily_activity",
 		DateFrom: "2025-01-15",
 		DateTo:   "2025-01-15",
@@ -11596,7 +11597,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 	assertSessionMessageCount(t, env.db, "insight-test", 2)
 
 	insights, err := env.db.ListInsights(
-		t.Context(), db.InsightFilter{},
+		t.Context(), annotationdb.InsightFilter{},
 	)
 	require.NoError(t, err, "ListInsights")
 	require.Len(t, insights, 1, "got %d insights, want 1", len(insights))

@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 const testSchema = "agentsview_store_test"
@@ -1497,7 +1498,7 @@ func TestStoreWriteSurface(t *testing.T) {
 	emptyTrashID := "store-capability-003"
 	batchTrashID := "store-capability-004"
 
-	insightID, err := store.InsertInsight(ctx, db.Insight{
+	insightID, err := store.InsertInsight(ctx, annotationdb.Insight{
 		Type:     "dashboard",
 		DateFrom: "2026-03-12",
 		DateTo:   "2026-03-12",
@@ -1519,7 +1520,7 @@ func TestStoreWriteSurface(t *testing.T) {
 	require.NotNil(t, cached)
 	assert.Equal(t, insightID, cached.ID)
 
-	listed, err := store.ListInsights(ctx, db.InsightFilter{
+	listed, err := store.ListInsights(ctx, annotationdb.InsightFilter{
 		Type: "dashboard",
 	})
 	require.NoError(t, err, "ListInsights")

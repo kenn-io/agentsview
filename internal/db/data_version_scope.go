@@ -444,9 +444,9 @@ func agentDataVersion(agent parser.AgentType, skipConditioned bool) int {
 	return 0
 }
 
-// fullRebuildDataVersion returns the newest parser version that requires a
+// FullRebuildDataVersion returns the newest parser version that requires a
 // full rebuild.
-func fullRebuildDataVersion() int {
+func FullRebuildDataVersion() int {
 	for version := DataVersion; version > 0; version-- {
 		if _, ok := DataVersionScopes[version]; !ok {
 			return version

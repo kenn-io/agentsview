@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
@@ -71,7 +72,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 			name: "secrets",
 			print: func(w io.Writer) {
 				require.NoError(t, printSecretFindingsHuman(w, &service.SecretFindingList{
-					Findings: []db.SecretFindingRow{
+					Findings: []annotationdb.SecretFindingRow{
 						{SessionID: "s1", RuleName: "rule", RedactedMatch: "first", Project: "日本語"},
 						{SessionID: "s2", RuleName: "rule", RedactedMatch: "second", Project: "plain"},
 					},
@@ -113,7 +114,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "insight list",
 			print: func(w io.Writer) {
-				require.NoError(t, printInsightList(w, []db.Insight{
+				require.NoError(t, printInsightList(w, []annotationdb.Insight{
 					{ID: 1, Project: new(wideName), CreatedAt: "first"},
 					{ID: 2, Project: new("plain"), CreatedAt: "second"},
 				}))

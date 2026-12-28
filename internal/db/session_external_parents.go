@@ -63,7 +63,7 @@ func (db *DB) ListScopedSessionExternalParents(
 	query := `SELECT ep.session_id, ep.parent_session_id, s.machine
 		FROM session_external_parents ep
 		JOIN sessions s ON s.id = ep.session_id`
-	where, args := projectScopeWhere("s.project", projects, excludeProjects)
+	where, args := ProjectScopeWhere("s.project", projects, excludeProjects)
 	if where != "" {
 		query += " WHERE " + where
 	}

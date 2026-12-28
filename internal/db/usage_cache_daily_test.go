@@ -60,7 +60,7 @@ func TestAssembleDailyUsageFactsPropagatesBillingError(t *testing.T) {
 		ModelPattern: "model",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: math.MaxInt64}},
 	}})
-	_, err := (&DB{}).assembleDailyUsageFacts(
+	_, err := (&DB{}).AssembleDailyUsageFacts(
 		t.Context(), UsageFilter{}, usageFactsResult{
 			Groups: []usageFactsGroup{{
 				Agent: "posit-assistant", ProviderID: "positai", Model: "model", PricedModel: "model",
@@ -185,7 +185,7 @@ func TestCopilotMissingRatesStayWithTheirAgentAndSession(t *testing.T) {
 		{SessionID: "covered", Agent: "copilot", Date: "2026-08-11", Model: "unknown", ComputedAggregateCount: 1, InputTokens: 10},
 		{SessionID: "covered", Agent: "copilot", Date: "2026-08-11", Model: "shutdown", AuthoritativeCostMicrodollars: new(int64(20000))},
 	}
-	daily, err := database.assembleDailyUsageFacts(t.Context(), UsageFilter{}, usageFactsResult{Groups: groups}, export.NewPricingResolver([]export.EffectivePricingRow{{ModelPattern: "shared-priced"}}))
+	daily, err := database.AssembleDailyUsageFacts(t.Context(), UsageFilter{}, usageFactsResult{Groups: groups}, export.NewPricingResolver([]export.EffectivePricingRow{{ModelPattern: "shared-priced"}}))
 	require.NoError(t, err)
 	require.Empty(t, daily.Totals.CopilotUnpricedModels)
 	require.InDelta(t, 3, daily.Totals.CopilotAICredits, 1e-9)

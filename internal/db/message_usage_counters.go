@@ -77,9 +77,9 @@ func SetUsageCounterFillVersion(ctx context.Context, tx *sql.Tx, on bool) error 
 		return err
 	}
 	if on && !isUsageCounterFillVersion(version) {
-		version += usageCounterFillVersionBase
+		version += UsageCounterFillVersionBase
 	} else if !on && isUsageCounterFillVersion(version) {
-		version -= usageCounterFillVersionBase
+		version -= UsageCounterFillVersionBase
 	}
 	_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
 	return err

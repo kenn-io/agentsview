@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -197,13 +198,13 @@ func newFrictionReviewEnv(t *testing.T, calls *atomic.Int32, prompt *string) *te
 	return te
 }
 
-func doneInsight(t *testing.T, body string) (db.Insight, []SSEEvent) {
+func doneInsight(t *testing.T, body string) (annotationdb.Insight, []SSEEvent) {
 	t.Helper()
 	events := parseSSE(body)
 	require.NotEmpty(t, events)
 	last := events[len(events)-1]
 	require.Equal(t, "done", last.Event, body)
-	var saved db.Insight
+	var saved annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(last.Data), &saved))
 	return saved, events
 }
@@ -306,7 +307,7 @@ func TestGenerateFrictionReviewInsight_WritesNoFrictionState(t *testing.T) {
 	var calls atomic.Int32
 	te := newFrictionReviewEnv(t, &calls, nil)
 	before := snapshotFrictionState(t, te)
-	insightsBefore, err := te.db.ListInsights(t.Context(), db.InsightFilter{})
+	insightsBefore, err := te.db.ListInsights(t.Context(), annotationdb.InsightFilter{})
 	require.NoError(t, err)
 
 	w := te.post(t, "/api/v1/insights/generate", frictionReviewRequest)
@@ -315,7 +316,7 @@ func TestGenerateFrictionReviewInsight_WritesNoFrictionState(t *testing.T) {
 
 	assert.Equal(t, before, snapshotFrictionState(t, te),
 		"generation must not write friction_findings, friction_digests or friction_patterns")
-	insightsAfter, err := te.db.ListInsights(t.Context(), db.InsightFilter{})
+	insightsAfter, err := te.db.ListInsights(t.Context(), annotationdb.InsightFilter{})
 	require.NoError(t, err)
 	assert.Len(t, insightsAfter, len(insightsBefore)+1, "only the insights table gains a row")
 }

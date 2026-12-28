@@ -85,10 +85,10 @@ type usageFillObserver struct {
 	beforeDeletionSweep    func()
 }
 
-type usageFillCoordinator struct {
-	archive *DB
-	cache   *usageCache
-	ctx     context.Context
+type UsageFillCoordinator struct {
+	Archive *DB
+	cache   *UsageCache
+	Ctx     context.Context
 	cancel  context.CancelFunc
 
 	mu           sync.Mutex
@@ -97,7 +97,7 @@ type usageFillCoordinator struct {
 	cursorTarget int64
 	observer     usageFillObserver
 	notify       chan usageFillNotification
-	overflow     map[string]bool
+	Overflow     map[string]bool
 	done         chan struct{}
 	coverageDone chan struct{}
 
@@ -110,11 +110,11 @@ type usageFillNotification struct {
 }
 
 func newUsageFillCoordinator(
-	parent context.Context, archive *DB, cache *usageCache,
-) *usageFillCoordinator {
+	parent context.Context, archive *DB, cache *UsageCache,
+) *UsageFillCoordinator {
 	ctx, cancel := context.WithCancel(parent)
-	c := &usageFillCoordinator{
-		archive: archive, cache: cache, ctx: ctx, cancel: cancel,
+	c := &UsageFillCoordinator{
+		Archive: archive, cache: cache, Ctx: ctx, cancel: cancel,
 		calls:        make(map[string]*usageFillCall),
 		notify:       make(chan usageFillNotification, usageFillNotificationCapacity),
 		done:         make(chan struct{}),
@@ -125,7 +125,7 @@ func newUsageFillCoordinator(
 	return c
 }
 
-func (c *usageFillCoordinator) Close() {
+func (c *UsageFillCoordinator) Close() {
 	c.cancel()
 	<-c.done
 	<-c.coverageDone
@@ -134,7 +134,7 @@ func (c *usageFillCoordinator) Close() {
 // Ensure makes the requested source versions and Cursor prefix available in
 // the cache. Fill work uses the coordinator context, so cancelling a waiter
 // detaches that waiter without cancelling shared progress.
-func (c *usageFillCoordinator) Ensure(
+func (c *UsageFillCoordinator) Ensure(
 	ctx context.Context, versions []usageSourceVersion, cursorHighWater int64,
 ) (map[string]usageFillResult, error) {
 	if ctx == nil {
@@ -246,12 +246,12 @@ func readUsageCachedSessions(
 	return results, nil
 }
 
-func (c *usageFillCoordinator) fillSessions(versions []usageSourceVersion) {
-	results, err := c.fillSessionsDetached(c.ctx, versions)
+func (c *UsageFillCoordinator) fillSessions(versions []usageSourceVersion) {
+	results, err := c.fillSessionsDetached(c.Ctx, versions)
 	c.completeSessionCalls(versions, results, err)
 }
 
-func (c *usageFillCoordinator) completeSessionCalls(
+func (c *UsageFillCoordinator) completeSessionCalls(
 	versions []usageSourceVersion, results map[string]usageFillResult, err error,
 ) {
 	c.mu.Lock()
@@ -271,7 +271,7 @@ func (c *usageFillCoordinator) completeSessionCalls(
 	}
 }
 
-func (c *usageFillCoordinator) fillSessionsDetached(
+func (c *UsageFillCoordinator) fillSessionsDetached(
 	ctx context.Context,
 	versions []usageSourceVersion,
 ) (map[string]usageFillResult, error) {
@@ -345,7 +345,7 @@ func (c *usageFillCoordinator) fillSessionsDetached(
 		errUsageCacheSourceChanged)
 }
 
-func (c *usageFillCoordinator) captureFillInstallExpectations(ctx context.Context,
+func (c *UsageFillCoordinator) captureFillInstallExpectations(ctx context.Context,
 	versions []usageSourceVersion,
 ) (map[string]usageFillInstallExpectation, error) {
 	expected := make(map[string]usageFillInstallExpectation, len(versions))
@@ -367,7 +367,7 @@ func (c *usageFillCoordinator) captureFillInstallExpectations(ctx context.Contex
 // coverage pass. Foreground requests therefore never inherit the background
 // owner's cancellation and can independently prioritize the sessions they
 // need.
-func (c *usageFillCoordinator) FillBackground(
+func (c *UsageFillCoordinator) FillBackground(
 	ctx context.Context, versions []usageSourceVersion, cursorHighWater int64,
 ) (map[string]usageFillResult, error) {
 	results := make(map[string]usageFillResult, len(versions))
@@ -487,14 +487,14 @@ func (s *usageFactSpool) Close() error {
 // from the spool only when the cache still matches the installation expectation.
 // The complete snapshot's fact counts let installation remove obsolete tails.
 // Sessions missing from the returned map were deleted as of the snapshot.
-func (c *usageFillCoordinator) ExtractSessions(
+func (c *UsageFillCoordinator) ExtractSessions(
 	ctx context.Context, versions []usageSourceVersion,
 	expected map[string]usageFillInstallExpectation,
 ) (*usageFactSpool, map[string]usageSourceVersion, error) {
-	if c.archive.usageSource != nil {
+	if c.Archive.usageSource != nil {
 		return c.extractExternalSessions(ctx, versions, expected)
 	}
-	release, err := c.archive.AcquireBulkRead(ctx)
+	release, err := c.Archive.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -509,7 +509,7 @@ func (c *usageFillCoordinator) ExtractSessions(
 			_ = spool.Close()
 		}
 	}()
-	conn, err := c.archive.Reader().Conn(ctx)
+	conn, err := c.Archive.Reader().Conn(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("pinning archive usage fill connection: %w", err)
 	}
@@ -639,7 +639,7 @@ func (c *usageFillCoordinator) ExtractSessions(
 
 // extractUsageAppends retains a cached prefix only when the archive generation
 // proves it unchanged and the new token facts sort after its tail.
-func (c *usageFillCoordinator) extractUsageAppends(
+func (c *UsageFillCoordinator) extractUsageAppends(
 	ctx context.Context, archive, comparison *sql.Tx,
 	versions map[string]usageSourceVersion, expected map[string]usageFillInstallExpectation,
 	indexes map[string]int,
@@ -711,7 +711,7 @@ type usageMessageExtraction struct {
 	tail       string
 }
 
-func (c *usageFillCoordinator) extractUsageMessageFacts(
+func (c *UsageFillCoordinator) extractUsageMessageFacts(
 	ctx context.Context, archive *sql.Tx, spool *usageFactSpoolWriter,
 	indexes map[string]int, extraction usageMessageExtraction,
 ) (bool, error) {
@@ -1008,7 +1008,7 @@ const usageFillEventFactsSQL = `
 	WHERE e.model != ''
 	ORDER BY e.session_id, COALESCE(e.occurred_at, ''), e.id`
 
-func (c *usageFillCoordinator) installSpool(
+func (c *UsageFillCoordinator) installSpool(
 	ctx context.Context, spool *usageFactSpool,
 	stable []usageSourceVersion, deleted []string,
 	expected map[string]usageFillInstallExpectation, epoch int64,
@@ -1050,7 +1050,7 @@ func (c *usageFillCoordinator) installSpool(
 	return installed, lost, nil
 }
 
-func (c *usageFillCoordinator) installSpoolBatch(
+func (c *UsageFillCoordinator) installSpoolBatch(
 	ctx context.Context, spool *usageFactSpool, stable []usageSourceVersion,
 	deleted []string, expected map[string]usageFillInstallExpectation, epoch int64,
 ) (map[string]usageFillResult, []string, error) {
@@ -1161,7 +1161,7 @@ func fillInstallExpectationMatches(
 // replaced with the ones it installed and invalidates the timezone rollups of
 // every other session sharing a changed identity, so their groups reclassify
 // against the new membership.
-func (c *usageFillCoordinator) invalidateChangedIdentitySharers(
+func (c *UsageFillCoordinator) invalidateChangedIdentitySharers(
 	ctx context.Context, conn *sql.Conn, oldIdentities usageDedupIdentitySet,
 	stable []usageSourceVersion, affected []string,
 ) ([]string, error) {
@@ -1200,15 +1200,15 @@ func (c *usageFillCoordinator) invalidateChangedIdentitySharers(
 // given sessions. It backs the mutation-notification path, which has to decide
 // which sessions to refill or delete; fills and rollup builds read their own
 // consistent snapshot instead and never call it.
-func (c *usageFillCoordinator) RecheckSourceVersions(
+func (c *UsageFillCoordinator) RecheckSourceVersions(
 	ctx context.Context, observed []usageSourceVersion,
 ) (map[string]usageSourceVersion, int64, error) {
-	release, err := c.archive.AcquireBulkRead(ctx)
+	release, err := c.Archive.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer release()
-	conn, err := c.archive.Reader().Conn(ctx)
+	conn, err := c.Archive.Reader().Conn(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1496,7 +1496,7 @@ func installSpoolSessions(
 	return results, nil
 }
 
-func (c *usageFillCoordinator) ensureCursor(ctx context.Context, target int64) error {
+func (c *UsageFillCoordinator) ensureCursor(ctx context.Context, target int64) error {
 	for {
 		current, err := c.cursorHighWater(ctx)
 		if err != nil || current >= target {
@@ -1535,7 +1535,7 @@ func (c *usageFillCoordinator) ensureCursor(ctx context.Context, target int64) e
 	}
 }
 
-func (c *usageFillCoordinator) cursorHighWater(ctx context.Context) (int64, error) {
+func (c *UsageFillCoordinator) cursorHighWater(ctx context.Context) (int64, error) {
 	var text string
 	if err := c.cache.DB.QueryRowContext(ctx,
 		`SELECT value FROM usage_cache_metadata WHERE key = ?`,
@@ -1546,13 +1546,13 @@ func (c *usageFillCoordinator) cursorHighWater(ctx context.Context) (int64, erro
 	return strconv.ParseInt(text, 10, 64)
 }
 
-func (c *usageFillCoordinator) fillCursor() {
+func (c *UsageFillCoordinator) fillCursor() {
 	var err error
 	for err == nil {
 		c.mu.Lock()
 		target := c.cursorTarget
 		c.mu.Unlock()
-		err = c.copyCursorThrough(c.ctx, target)
+		err = c.copyCursorThrough(c.Ctx, target)
 		c.mu.Lock()
 		if err != nil || c.cursorTarget == target {
 			call := c.cursorCall
@@ -1577,8 +1577,8 @@ type usageCursorInstall struct {
 	fact        usagefacts.Fact
 }
 
-func (c *usageFillCoordinator) copyCursorThrough(ctx context.Context, target int64) error {
-	if c.archive.usageSource != nil {
+func (c *UsageFillCoordinator) copyCursorThrough(ctx context.Context, target int64) error {
+	if c.Archive.usageSource != nil {
 		return c.replaceExternalAccounts(ctx, target)
 	}
 	from, err := c.cursorHighWater(ctx)
@@ -1605,15 +1605,15 @@ func (c *usageFillCoordinator) copyCursorThrough(ctx context.Context, target int
 	return nil
 }
 
-func (c *usageFillCoordinator) ReadCursorBatch(
+func (c *UsageFillCoordinator) ReadCursorBatch(
 	ctx context.Context, from, target int64,
 ) ([]usageCursorInstall, bool, error) {
-	release, err := c.archive.AcquireBulkRead(ctx)
+	release, err := c.Archive.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, false, err
 	}
 	defer release()
-	archiveTx, err := c.archive.Reader().BeginTx(
+	archiveTx, err := c.Archive.Reader().BeginTx(
 		ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, false, fmt.Errorf("starting Cursor usage snapshot: %w", err)
@@ -1675,7 +1675,7 @@ func (c *usageFillCoordinator) ReadCursorBatch(
 	return installs, len(installs) < usageCursorCopyBatchSize, nil
 }
 
-func (c *usageFillCoordinator) installCursorBatch(
+func (c *UsageFillCoordinator) installCursorBatch(
 	ctx context.Context, installs []usageCursorInstall, committedThrough int64,
 ) error {
 	tx, err := c.cache.writeDB().BeginTx(ctx, nil)
@@ -1720,10 +1720,10 @@ func (c *usageFillCoordinator) installCursorBatch(
 	return nil
 }
 
-func (m *usageCacheManager) NotifySessions(sessionIDs []string) {
+func (m *UsageCacheManager) NotifySessions(sessionIDs []string) {
 	m.mu.Lock()
-	coordinators := make([]*usageFillCoordinator, 0, len(m.generations))
-	for _, cache := range m.generations {
+	coordinators := make([]*UsageFillCoordinator, 0, len(m.Generations))
+	for _, cache := range m.Generations {
 		if cache.Fill != nil {
 			coordinators = append(coordinators, cache.Fill)
 		}
@@ -1734,7 +1734,7 @@ func (m *usageCacheManager) NotifySessions(sessionIDs []string) {
 	}
 }
 
-func (c *usageFillCoordinator) enqueueSessions(ids []string) {
+func (c *UsageFillCoordinator) enqueueSessions(ids []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, id := range ids {
@@ -1744,28 +1744,28 @@ func (c *usageFillCoordinator) enqueueSessions(ids []string) {
 		select {
 		case c.notify <- usageFillNotification{sessionID: id}:
 		default:
-			if len(c.overflow) >= usageFillNotificationCapacity {
+			if len(c.Overflow) >= usageFillNotificationCapacity {
 				continue
 			}
-			if c.overflow == nil {
-				c.overflow = make(map[string]bool)
+			if c.Overflow == nil {
+				c.Overflow = make(map[string]bool)
 			}
-			c.overflow[id] = true
+			c.Overflow[id] = true
 		}
 	}
 }
 
 // Called with c.mu held so enqueue and drain cannot split a work lease.
-func (c *usageFillCoordinator) beginNotificationWork() bool {
-	if c.ctx.Err() != nil {
+func (c *UsageFillCoordinator) beginNotificationWork() bool {
+	if c.Ctx.Err() != nil {
 		return false
 	}
 	if c.notificationDone != nil {
 		return true
 	}
-	c.archive.usageBackfillMu.Lock()
-	begin := c.archive.usageNotifyWork
-	c.archive.usageBackfillMu.Unlock()
+	c.Archive.usageBackfillMu.Lock()
+	begin := c.Archive.usageNotifyWork
+	c.Archive.usageBackfillMu.Unlock()
 	if begin == nil {
 		return true
 	}
@@ -1776,10 +1776,10 @@ func (c *usageFillCoordinator) beginNotificationWork() bool {
 	return ok
 }
 
-func (m *usageCacheManager) NotifyCursorUsage() {
+func (m *UsageCacheManager) NotifyCursorUsage() {
 	m.mu.Lock()
-	coordinators := make([]*usageFillCoordinator, 0, len(m.generations))
-	for _, cache := range m.generations {
+	coordinators := make([]*UsageFillCoordinator, 0, len(m.Generations))
+	for _, cache := range m.Generations {
 		if cache.Fill != nil {
 			coordinators = append(coordinators, cache.Fill)
 		}
@@ -1811,29 +1811,29 @@ func (db *DB) notifyCursorUsage() {
 	}
 }
 
-func (c *usageFillCoordinator) runCoverage() {
+func (c *UsageFillCoordinator) runCoverage() {
 	defer close(c.coverageDone)
 	ticker := time.NewTicker(usageCoverageInterval)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-c.ctx.Done():
+		case <-c.Ctx.Done():
 			return
 		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(c.ctx, usageCoverageTimeout)
+			ctx, cancel := context.WithTimeout(c.Ctx, usageCoverageTimeout)
 			c.runCoveragePass(ctx)
 			cancel()
 		}
 	}
 }
 
-func (c *usageFillCoordinator) runCoveragePass(ctx context.Context) {
-	if !c.archive.isUsageBackfillEnabled() {
+func (c *UsageFillCoordinator) runCoveragePass(ctx context.Context) {
+	if !c.Archive.isUsageBackfillEnabled() {
 		return
 	}
-	c.archive.usageBackfillMu.Lock()
-	begin := c.archive.usageNotifyWork
-	c.archive.usageBackfillMu.Unlock()
+	c.Archive.usageBackfillMu.Lock()
+	begin := c.Archive.usageNotifyWork
+	c.Archive.usageBackfillMu.Unlock()
 	done := func() {}
 	if begin != nil {
 		var ok bool
@@ -1842,9 +1842,9 @@ func (c *usageFillCoordinator) runCoveragePass(ctx context.Context) {
 			return
 		}
 	}
-	ctx = context.WithValue(ctx, usageCoverageWorkKey{}, c.ctx.Done())
-	c.archive.advanceUsageCoverage(ctx, c.cache)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) && c.ctx.Err() == nil {
+	ctx = context.WithValue(ctx, usageCoverageWorkKey{}, c.Ctx.Done())
+	c.Archive.advanceUsageCoverage(ctx, c.cache)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && c.Ctx.Err() == nil {
 		log.Printf("usage cache coverage: %v", ctx.Err())
 	}
 	done()
@@ -1853,7 +1853,7 @@ func (c *usageFillCoordinator) runCoveragePass(ctx context.Context) {
 	}
 }
 
-func (c *usageFillCoordinator) runNotifications() {
+func (c *UsageFillCoordinator) runNotifications() {
 	defer close(c.done)
 	defer func() {
 		c.mu.Lock()
@@ -1869,12 +1869,12 @@ func (c *usageFillCoordinator) runNotifications() {
 	var timerC <-chan time.Time
 	for {
 		c.mu.Lock()
-		for id := range c.overflow {
+		for id := range c.Overflow {
 			if len(pending) < 2*usageFillNotificationCapacity {
 				pending[id] = true
 			}
 		}
-		clear(c.overflow)
+		clear(c.Overflow)
 		if len(pending) == 0 && !cursorPending && len(c.notify) == 0 && c.notificationDone != nil {
 			c.notificationDone()
 			c.notificationDone = nil
@@ -1889,7 +1889,7 @@ func (c *usageFillCoordinator) runNotifications() {
 			timerC = timer.C
 		}
 		select {
-		case <-c.ctx.Done():
+		case <-c.Ctx.Done():
 			if timer != nil {
 				timer.Stop()
 			}
@@ -1921,7 +1921,7 @@ func (c *usageFillCoordinator) runNotifications() {
 	}
 }
 
-func (c *usageFillCoordinator) processNotificationBatch(
+func (c *UsageFillCoordinator) processNotificationBatch(
 	pending map[string]bool, cursorPending bool,
 ) {
 	if c.observer.afterNotificationBatch != nil {
@@ -1929,13 +1929,13 @@ func (c *usageFillCoordinator) processNotificationBatch(
 	}
 	if cursorPending {
 		var target int64
-		err := c.archive.Reader().QueryRowContext(c.ctx,
+		err := c.Archive.Reader().QueryRowContext(c.Ctx,
 			`SELECT COALESCE(MAX(COALESCE(cache_source_id, id)), 0) FROM cursor_usage_events`,
 		).Scan(&target)
 		if err == nil && target > 0 {
-			_, err = c.Ensure(c.ctx, nil, target)
+			_, err = c.Ensure(c.Ctx, nil, target)
 		}
-		if err != nil && c.ctx.Err() == nil {
+		if err != nil && c.Ctx.Err() == nil {
 			log.Printf("usage cache Cursor notification fill: %v", err)
 		}
 	}
@@ -1949,16 +1949,16 @@ func (c *usageFillCoordinator) processNotificationBatch(
 		for index, id := range ids {
 			requested[index].SessionID = id
 		}
-		epoch, err := readUsageResetEpoch(c.ctx, c.cache.DB)
+		epoch, err := readUsageResetEpoch(c.Ctx, c.cache.DB)
 		if err != nil {
-			if c.ctx.Err() == nil {
+			if c.Ctx.Err() == nil {
 				log.Printf("usage cache notification epoch: %v", err)
 			}
 			return
 		}
-		versions, revision, err := c.RecheckSourceVersions(c.ctx, requested)
+		versions, revision, err := c.RecheckSourceVersions(c.Ctx, requested)
 		if err != nil {
-			if c.ctx.Err() == nil {
+			if c.Ctx.Err() == nil {
 				log.Printf("usage cache notification source check: %v", err)
 			}
 		} else {
@@ -1973,23 +1973,23 @@ func (c *usageFillCoordinator) processNotificationBatch(
 			}
 			if len(deleted) > 0 {
 				if err := c.deleteNotificationSessions(deleted, revision, epoch); err != nil &&
-					c.ctx.Err() == nil {
+					c.Ctx.Err() == nil {
 					log.Printf("usage cache notification delete: %v", err)
 				}
 			}
 			if len(current) > 0 {
-				fills, err := c.Ensure(c.ctx, current, 0)
-				if err != nil && c.ctx.Err() == nil {
+				fills, err := c.Ensure(c.Ctx, current, 0)
+				if err != nil && c.Ctx.Err() == nil {
 					log.Printf("usage cache notification fill: %v", err)
 				}
-				c.archive.refreshUsageRollups(c.ctx, c.cache, fills)
+				c.Archive.refreshUsageRollups(c.Ctx, c.cache, fills)
 			}
 		}
 	}
 }
 
-func (c *usageFillCoordinator) deleteNotificationSessions(ids []string, revision, epoch int64) error {
-	conn, err := c.cache.writeDB().Conn(c.ctx)
+func (c *UsageFillCoordinator) deleteNotificationSessions(ids []string, revision, epoch int64) error {
+	conn, err := c.cache.writeDB().Conn(c.Ctx)
 	if err != nil {
 		return err
 	}
@@ -1997,20 +1997,20 @@ func (c *usageFillCoordinator) deleteNotificationSessions(ids []string, revision
 	// BEGIN IMMEDIATE: this transaction reads identities before its first
 	// delete, so a deferred begin could fail with SQLITE_BUSY_SNAPSHOT
 	// under a concurrent fill or install commit.
-	if _, err := conn.ExecContext(c.ctx, `BEGIN IMMEDIATE`); err != nil {
+	if _, err := conn.ExecContext(c.Ctx, `BEGIN IMMEDIATE`); err != nil {
 		return fmt.Errorf("locking usage cache for session delete: %w", err)
 	}
 	committed := false
 	defer func() {
 		if !committed {
 			// Roll back even after cancellation so the pooled connection is clean.
-			_, _ = conn.ExecContext(context.WithoutCancel(c.ctx), `ROLLBACK`)
+			_, _ = conn.ExecContext(context.WithoutCancel(c.Ctx), `ROLLBACK`)
 		}
 	}()
-	if err := verifyUsageResetEpoch(c.ctx, conn, epoch); err != nil {
+	if err := verifyUsageResetEpoch(c.Ctx, conn, epoch); err != nil {
 		return err
 	}
-	removed, err := usageFactIdentitiesForSessions(c.ctx, conn, ids)
+	removed, err := usageFactIdentitiesForSessions(c.Ctx, conn, ids)
 	if err != nil {
 		return err
 	}
@@ -2018,21 +2018,21 @@ func (c *usageFillCoordinator) deleteNotificationSessions(ids []string, revision
 	for _, id := range ids {
 		excluded[id] = true
 	}
-	if err := deleteUsageCachedSessions(c.ctx, conn, ids, revision); err != nil {
+	if err := deleteUsageCachedSessions(c.Ctx, conn, ids, revision); err != nil {
 		return err
 	}
 	if len(ids) > 0 {
-		if err := recordUsageSourceMutation(c.ctx, conn, revision); err != nil {
+		if err := recordUsageSourceMutation(c.Ctx, conn, revision); err != nil {
 			return err
 		}
 	}
 	// Rebuild the survivors' rollups so groups the deleted sessions kept
 	// irreducible can finalize again.
-	sharers, err := invalidateUsageDedupSharers(c.ctx, conn, removed, excluded)
+	sharers, err := invalidateUsageDedupSharers(c.Ctx, conn, removed, excluded)
 	if err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(c.ctx, `COMMIT`); err != nil {
+	if _, err := conn.ExecContext(c.Ctx, `COMMIT`); err != nil {
 		return fmt.Errorf("committing usage cache session delete: %w", err)
 	}
 	committed = true
@@ -2069,8 +2069,8 @@ func deleteUsageCachedSessions(ctx context.Context, conn *sql.Conn, ids []string
 	return err
 }
 
-func (c *usageFillCoordinator) requeueSessions(ids []string) {
-	if c.archive.isUsageBackfillEnabled() {
+func (c *UsageFillCoordinator) requeueSessions(ids []string) {
+	if c.Archive.isUsageBackfillEnabled() {
 		c.enqueueSessions(ids)
 	}
 }

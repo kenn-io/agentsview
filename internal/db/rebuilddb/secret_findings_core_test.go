@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -23,7 +25,7 @@ func TestOrphanCopyPreservesSecretFindings(t *testing.T) {
 		coretest.UserMsg("s1", 0, "hello"),
 		coretest.AsstMsg("s1", 1, "reply"),
 	)
-	err = srcDB.ReplaceSessionSecretFindings(ctx, "s1", []db.SecretFinding{
+	err = annotationdb.New(srcDB).ReplaceSessionSecretFindings(ctx, "s1", []db.SecretFinding{
 		{
 			SessionID:      "s1",
 			RuleName:       "aws-access-key",
@@ -60,7 +62,7 @@ func TestOrphanCopyPreservesSecretFindings(t *testing.T) {
 	require.NotNil(t, s, "session s1 not found in dst")
 	assert.Equal(t, 1, s.SecretLeakCount, "SecretLeakCount")
 
-	findings, err := dstDB.SessionSecretFindings(ctx, "s1")
+	findings, err := annotationdb.New(dstDB.DB).SessionSecretFindings(ctx, "s1")
 	require.NoError(t, err, "SessionSecretFindings")
 	require.Len(t, findings, 1)
 	f := findings[0]
@@ -128,7 +130,7 @@ func TestOrphanCopyPreservesToolCallIndex(t *testing.T) {
 		MatchIndex:     0,
 		RedactedMatch:  "AKIA…MPLE",
 	}
-	require.NoError(t, srcDB.ReplaceSessionSecretFindings(ctx,
+	require.NoError(t, annotationdb.New(srcDB).ReplaceSessionSecretFindings(ctx,
 		"s1", []db.SecretFinding{finding}, 1, "rulesv1",
 	), "ReplaceSessionSecretFindings")
 	srcDB.Close()
@@ -145,14 +147,14 @@ func TestOrphanCopyPreservesToolCallIndex(t *testing.T) {
 	require.Equal(t, 1, count, "expected 1 orphaned session")
 
 	// --- Verify: call_index=1 must resolve to the SECOND tool call ---
-	findings, err := dstDB.SessionSecretFindings(ctx, "s1")
+	findings, err := annotationdb.New(dstDB.DB).SessionSecretFindings(ctx, "s1")
 	require.NoError(t, err, "SessionSecretFindings")
 	require.Len(t, findings, 1)
 	f := findings[0]
 	require.NotNil(t, f.CallIndex, "CallIndex")
 	require.Equal(t, 1, *f.CallIndex, "CallIndex")
 
-	got, ok, err := dstDB.SecretFindingSource(ctx, f)
+	got, ok, err := annotationdb.New(dstDB.DB).SecretFindingSource(ctx, f)
 	require.NoError(t, err, "SecretFindingSource")
 	require.True(t, ok, "SecretFindingSource returned ok=false; "+
 		"tool call order corrupted during orphan copy")

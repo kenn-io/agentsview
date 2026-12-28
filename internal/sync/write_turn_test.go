@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -274,7 +275,7 @@ func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 				if p.Detail == finalizingParentRepairDetail && p.SessionsDone == 250 {
 					go func() {
 						localDone <- owner.RunExclusive(func() error {
-							_, err := database.InsertInsight(ctx, db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+							_, err := database.InsertInsight(ctx, annotationdb.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
 							return err
 						})
 					}()

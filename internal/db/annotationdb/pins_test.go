@@ -1,15 +1,17 @@
-package db
+package annotationdb
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // pinFirstMessage pins the first message of a session and returns
 // the message ID. Fails the test if no messages exist.
-func pinFirstMessage(t *testing.T, d *DB, sessionID string) int64 {
+func pinFirstMessage(t *testing.T, d *Annotation, sessionID string) int64 {
 	t.Helper()
 
 	ctx := t.Context()
@@ -27,14 +29,14 @@ func TestListPinnedSessionIDsForScope(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "alpha")
-	insertSession(t, d, "s2", "beta")
-	insertSession(t, d, "s3", "alpha")
-	insertMessages(t, d,
-		userMsg("s1", 0, "hello from alpha"),
-		userMsg("s1", 1, "second alpha message"))
-	insertMessages(t, d, userMsg("s2", 0, "hello from beta"))
-	insertMessages(t, d, userMsg("s3", 0, "unpinned alpha"))
+	coretest.InsertSession(t, d.DB, "s1", "alpha")
+	coretest.InsertSession(t, d.DB, "s2", "beta")
+	coretest.InsertSession(t, d.DB, "s3", "alpha")
+	coretest.InsertMessages(t, d.DB,
+		coretest.UserMsg("s1", 0, "hello from alpha"),
+		coretest.UserMsg("s1", 1, "second alpha message"))
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s2", 0, "hello from beta"))
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s3", 0, "unpinned alpha"))
 	// Two pins in s1 must still yield one distinct session id.
 	pinFirstMessage(t, d, "s1")
 	msgs, err := d.GetMessages(ctx, "s1", 0, 2, true)
@@ -62,10 +64,10 @@ func TestListPinnedMessages_NoFilter(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "alpha")
-	insertSession(t, d, "s2", "beta")
-	insertMessages(t, d, userMsg("s1", 0, "hello from alpha"))
-	insertMessages(t, d, userMsg("s2", 0, "hello from beta"))
+	coretest.InsertSession(t, d.DB, "s1", "alpha")
+	coretest.InsertSession(t, d.DB, "s2", "beta")
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s1", 0, "hello from alpha"))
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s2", 0, "hello from beta"))
 	pinFirstMessage(t, d, "s1")
 	pinFirstMessage(t, d, "s2")
 
@@ -78,12 +80,12 @@ func TestListPinnedMessages_ProjectFilter(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "alpha")
-	insertSession(t, d, "s2", "alpha")
-	insertSession(t, d, "s3", "beta")
-	insertMessages(t, d, userMsg("s1", 0, "alpha msg 1"))
-	insertMessages(t, d, userMsg("s2", 0, "alpha msg 2"))
-	insertMessages(t, d, userMsg("s3", 0, "beta msg"))
+	coretest.InsertSession(t, d.DB, "s1", "alpha")
+	coretest.InsertSession(t, d.DB, "s2", "alpha")
+	coretest.InsertSession(t, d.DB, "s3", "beta")
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s1", 0, "alpha msg 1"))
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s2", 0, "alpha msg 2"))
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s3", 0, "beta msg"))
 	pinFirstMessage(t, d, "s1")
 	pinFirstMessage(t, d, "s2")
 	pinFirstMessage(t, d, "s3")
@@ -122,17 +124,17 @@ func TestListPinnedMessages_ProjectFilterExcludesTrashed(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "live", "alpha")
-	insertSession(t, d, "trashed", "alpha")
-	insertMessages(t, d, userMsg("live", 0, "live msg"))
-	insertMessages(t, d, userMsg("trashed", 0, "trashed msg"))
+	coretest.InsertSession(t, d.DB, "live", "alpha")
+	coretest.InsertSession(t, d.DB, "trashed", "alpha")
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("live", 0, "live msg"))
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("trashed", 0, "trashed msg"))
 	pinFirstMessage(t, d, "live")
 	pinFirstMessage(t, d, "trashed")
 
 	// Soft-delete the trashed session.
 	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET deleted_at = ? WHERE id = ?",
-		tsZeroS1, "trashed",
+		coretest.TsZeroS1, "trashed",
 	)
 	require.NoError(t, err, "soft-delete session")
 
@@ -148,8 +150,8 @@ func TestListPinnedMessages_SessionFilterIgnoresProject(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "alpha")
-	insertMessages(t, d, userMsg("s1", 0, "msg"))
+	coretest.InsertSession(t, d.DB, "s1", "alpha")
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s1", 0, "msg"))
 	pinFirstMessage(t, d, "s1")
 
 	// project param is ignored when sessionID is set.
@@ -167,11 +169,11 @@ func TestListPinnedMessages_SessionNameFallback(t *testing.T) {
 	ctx := t.Context()
 
 	agentName := "My Agent Session"
-	insertSession(t, d, "s1", "alpha", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "s1", "alpha", func(s *db.Session) {
 		s.SessionName = &agentName
 		// DisplayName intentionally left nil (no user rename).
 	})
-	insertMessages(t, d, userMsg("s1", 0, "hello from agent"))
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s1", 0, "hello from agent"))
 	pinFirstMessage(t, d, "s1")
 
 	pins, err := d.ListPinnedMessages(ctx, "", "")

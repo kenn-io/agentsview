@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 // Row is a row from a database driver.
@@ -25,7 +26,7 @@ type SessionsBackend interface {
 	AllMessagesSQL() string
 	SessionVersionColumns() string
 	GetMachineMetadataSQL(prefix string) (string, []any)
-	ListSecretFindingsSQL(f db.SecretFindingFilter) (string, []any)
+	ListSecretFindingsSQL(f annotationdb.SecretFindingFilter) (string, []any)
 	MessageWindowSQL(string, db.MessageWindow) (string, []any, bool)
 	// ScanMessages reports terminal rows.Err().
 	ScanMessages(db.MessageRows) ([]db.Message, error)

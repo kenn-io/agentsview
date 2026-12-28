@@ -6,19 +6,12 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
-	"fmt"
-	"net"
-	"net/url"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
-	gitlog "go.kenn.io/agentsview/internal/db/git"
-	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
@@ -26,29 +19,18 @@ import (
 )
 
 const (
-	MaxCommitSHAs          = 200
-	commitLinksBackfillKey = "commit_links_backfill_v3"
+	CommitLinksBackfillKey = "commit_links_backfill_v3"
 	commitCommandToken     = `(?:"(?:\\[\s\S]|[^"\\])*"|'(?:[^']|'\\'')*'|[^\s;&|"']+)`
 	commitGlobalOption     = `(?:-[cC]\s+` + commitCommandToken + `|--(?:git-dir|work-tree|namespace|config-env)(?:=|\s+)` + commitCommandToken + `|'--(?:git-dir|work-tree|namespace|config-env)=(?:[^']|'\\'')*'|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|no-lazy-fetch|no-advice))`
 )
 
 var (
-	ErrInvalidCommitSHA       = errors.New("commit SHA must contain 7 to 64 hexadecimal characters")
-	ErrInvalidCommitOrigin    = errors.New("commit origin must be a valid Git remote URL or host/path")
-	ErrCommitLinksUnavailable = errors.New("commit links are unavailable from this backend")
-	commitSHARE               = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
-	commitCommandRE           = parser.CodeModeCommandRE
-	commitToolCallRE          = parser.CodeModeToolCallRE
-	commitPollRE              = regexp.MustCompile(`\btools\.write_stdin\s*\(\s*\{[^{}]*["']?session_id["']?\s*:\s*([0-9]+)`)
-	commitRunningRE           = regexp.MustCompile(`(?m)^Process running with session ID ([0-9]+)\r?$`)
-	commitCellRE              = regexp.MustCompile(`(?m)^Script running with cell ID (\S+)\r?$`)
+	commitCommandRE  = parser.CodeModeCommandRE
+	commitToolCallRE = parser.CodeModeToolCallRE
+	commitPollRE     = regexp.MustCompile(`\btools\.write_stdin\s*\(\s*\{[^{}]*["']?session_id["']?\s*:\s*([0-9]+)`)
+	commitRunningRE  = regexp.MustCompile(`(?m)^Process running with session ID ([0-9]+)\r?$`)
+	commitCellRE     = regexp.MustCompile(`(?m)^Script running with cell ID (\S+)\r?$`)
 )
-
-// CommitLinkReader is the optional archive capability used by HTTP and CLI reads.
-type CommitLinkReader interface {
-	SessionCommitLinks(context.Context, string) (*SessionCommitList, error)
-	CommitSessionLinks(context.Context, []string, string) (*CommitSessionList, error)
-}
 
 type CommitTurn struct {
 	Heuristic bool   `json:"heuristic"`
@@ -71,17 +53,6 @@ type CommitLink struct {
 	Missing        bool        `json:"missing"`
 	Ambiguous      bool        `json:"ambiguous"`
 	Turn           *CommitTurn `json:"turn,omitempty"`
-}
-
-type SessionCommitList struct {
-	Commits []CommitLink `json:"commits"`
-}
-type CommitSessionMatch struct {
-	SHA   string       `json:"sha"`
-	Links []CommitLink `json:"links"`
-}
-type CommitSessionList struct {
-	Commits []CommitSessionMatch `json:"commits"`
 }
 
 // commitArgv returns an argv command's shell text for a git invocation.
@@ -280,129 +251,6 @@ func shellOutputs(calls []commitCall) []shellOutput {
 	return owned
 }
 
-// IsFullCommitSHA reports whether sha is a full 40-character SHA-1 or
-// 64-character SHA-256 lowercase hexadecimal commit identifier.
-func IsFullCommitSHA(sha string) bool {
-	if len(sha) != 40 && len(sha) != 64 {
-		return false
-	}
-	for i := range len(sha) {
-		c := sha[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
-// NormalizeCommitOrigin validates and normalizes a repository origin filter or
-// stored remote URL into the canonical host/path identity used across archives.
-// An empty string returns "", nil.
-func NormalizeCommitOrigin(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", nil
-	}
-	if strings.Contains(raw, "://") {
-		if normalized, ok := export.NormalizeGitRemote(raw); ok {
-			return normalized, nil
-		}
-		return "", ErrInvalidCommitOrigin
-	}
-	// Validate an already-canonical host[:port]/path identity directly without
-	// re-parsing it as a URL so decoded path characters (#, ?, spaces, @) and
-	// non-default ports are preserved across repeated normalization.
-	if normalized, matched, err := normalizeCanonicalCommitOrigin(raw); matched {
-		return normalized, err
-	}
-	if strings.HasPrefix(raw, "[") {
-		return "", ErrInvalidCommitOrigin
-	}
-	if normalized, ok := export.NormalizeGitRemote(raw); ok {
-		return normalized, nil
-	}
-	return "", ErrInvalidCommitOrigin
-}
-
-func normalizeCanonicalCommitOrigin(raw string) (string, bool, error) {
-	if strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, ".") || strings.HasPrefix(raw, "~") ||
-		strings.ContainsAny(raw, "\t\r\n\\") || hasControlChar(raw) {
-		return "", false, nil
-	}
-	hostPort, repoPath, ok := strings.Cut(raw, "/")
-	if !ok || hostPort == "" {
-		return "", false, nil
-	}
-	canonHostPort, ok := normalizeCanonicalOriginHostPort(hostPort)
-	if !ok {
-		return "", false, nil
-	}
-	if repoPath == "" {
-		return "", true, ErrInvalidCommitOrigin
-	}
-	for seg := range strings.SplitSeq(repoPath, "/") {
-		if seg == "." || seg == ".." {
-			return "", true, ErrInvalidCommitOrigin
-		}
-	}
-	cleaned := path.Clean("/" + repoPath)
-	cleaned = strings.Trim(cleaned, "/")
-	if cleaned == "" || cleaned == "." {
-		return "", true, ErrInvalidCommitOrigin
-	}
-	return canonHostPort + "/" + cleaned, true, nil
-}
-
-func normalizeCanonicalOriginHostPort(hostPort string) (string, bool) {
-	if hostPort == "" || !utf8.ValidString(hostPort) ||
-		strings.ContainsAny(hostPort, "@/?#%\\ \t\r\n") ||
-		strings.HasSuffix(hostPort, ":") || hasControlChar(hostPort) {
-		return "", false
-	}
-	u, err := url.Parse("https://" + hostPort)
-	if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Host != hostPort {
-		return "", false
-	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	if host == "" {
-		return "", false
-	}
-	port := u.Port()
-	if strings.HasPrefix(hostPort, "[") {
-		ip := net.ParseIP(host)
-		if ip == nil || ip.To4() != nil {
-			return "", false
-		}
-		canonHost := "[" + ip.String() + "]"
-		if port != "" {
-			return canonHost + ":" + port, true
-		}
-		return canonHost, true
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
-		host = ip.String()
-	} else {
-		for label := range strings.SplitSeq(host, ".") {
-			if label == "" || label[0] == '-' || label[len(label)-1] == '-' {
-				return "", false
-			}
-		}
-	}
-	if port != "" {
-		return host + ":" + port, true
-	}
-	return host, true
-}
-
-func hasControlChar(s string) bool {
-	for i := range len(s) {
-		if s[i] < 0x20 || s[i] == 0x7f {
-			return true
-		}
-	}
-	return false
-}
-
 func commitLinkCandidate(input, tool, category string) bool {
 	return (category == "Bash" || tool == "wait") &&
 		(pushCommandRE.MatchString(commitCommandText(input)) || len(commitPollIDs(input, tool)) > 0)
@@ -590,7 +438,7 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *WriteHandle) erro
 	}
 	defer func() { _ = tx.Rollback() }()
 	var done int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value!=0`, commitLinksBackfillKey).Scan(&done); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value!=0`, CommitLinksBackfillKey).Scan(&done); err != nil {
 		return err
 	}
 	if done != 0 {
@@ -618,7 +466,7 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *WriteHandle) erro
 			return err
 		}
 	}
-	badTrailerOwners, err := resolveTrailerOwners(ctx, tx, `length(sha) NOT IN (40,64) OR sha GLOB '*[^0-9a-f]*'`)
+	badTrailerOwners, err := ResolveTrailerOwners(ctx, tx, `length(sha) NOT IN (40,64) OR sha GLOB '*[^0-9a-f]*'`)
 	if err != nil {
 		return err
 	}
@@ -652,10 +500,10 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *WriteHandle) erro
 // markCommitLinksBackfilled records the backfill and protects recovered links.
 // Earlier archives retain their version for the Codex identity rebuild.
 func markCommitLinksBackfilled(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,1)`, commitLinksBackfillKey); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,1)`, CommitLinksBackfillKey); err != nil {
 		return err
 	}
-	if version, _, err := ReadUserVersion(ctx, tx); err != nil || version < codexThreadIdentityDataVersion || version >= 170 {
+	if version, _, err := ReadUserVersion(ctx, tx); err != nil || version < CodexThreadIdentityDataVersion || version >= 170 {
 		return err
 	}
 	return advanceDataVersion(ctx, tx, 170)
@@ -690,72 +538,6 @@ var commitLinkSelect = `WITH trailer_owners AS (SELECT key AS trailer_id,value A
  -- Trailers first stored after session deletion stay hidden because no project survives to scope them.
  AND (s.id IS NOT NULL OR l.project<>'') AND `
 
-// StoreTrailerCommitLinks adds or updates one repository's trailer evidence.
-// Existing evidence is retained; an empty result leaves it unchanged.
-// The stored session_id is the trailer's agent:ID, independent of archive owners.
-// It returns the number of inserted or changed trailer rows.
-func (d *DB) StoreTrailerCommitLinks(ctx context.Context, repo, origin string, commits []gitlog.TrailerCommit) (int, error) {
-	normOrigin := ""
-	if normalized, err := NormalizeCommitOrigin(origin); err == nil {
-		normOrigin = normalized
-	}
-	var stored int
-	err := d.Update(ctx, func(tx *sql.Tx) error {
-		changed := map[string]bool{}
-		if d.ArchiveContent().UsageOnly() {
-			commits = nil
-		}
-		for _, c := range commits {
-			sha := strings.ToLower(strings.TrimSpace(c.SHA))
-			if !IsFullCommitSHA(sha) {
-				continue
-			}
-			for _, value := range c.Sessions {
-				agent, _, ok := strings.Cut(value, ":")
-				_, known := parser.AgentByPrefix(strings.TrimPrefix(agent+":", "claude:"))
-				if !ok || !known {
-					continue
-				}
-				result, err := tx.ExecContext(ctx, `INSERT INTO commit_trailers(session_id,sha,branch,subject,repository,origin,committed_at) VALUES(?,?,?,?,?,?,?)
- ON CONFLICT(session_id,sha) DO UPDATE SET branch=COALESCE(NULLIF(commit_trailers.branch,''),excluded.branch),subject=excluded.subject,repository=COALESCE(NULLIF(commit_trailers.repository,''),excluded.repository),origin=COALESCE(NULLIF(commit_trailers.origin,''),excluded.origin),committed_at=excluded.committed_at
- WHERE (commit_trailers.branch='' AND excluded.branch<>'') OR commit_trailers.subject<>excluded.subject OR (commit_trailers.repository='' AND excluded.repository<>'') OR (commit_trailers.origin='' AND excluded.origin<>'') OR commit_trailers.committed_at<>excluded.committed_at`, value, sha, c.Branch, c.Subject, repo, normOrigin, c.CommittedAt)
-				if err != nil {
-					return err
-				}
-				n, err := result.RowsAffected()
-				if err != nil {
-					return err
-				}
-				if n > 0 {
-					stored += int(n)
-					changed[value] = true
-				}
-			}
-		}
-		if len(changed) == 0 {
-			return nil
-		}
-		identities := make([]string, 0, len(changed))
-		for id := range changed {
-			identities = append(identities, id)
-		}
-		owners, err := trailerIdentityOwners(identities)
-		if err != nil {
-			return err
-		}
-		// Trailer changes can arrive without a transcript write. Advance the same
-		// session cursor that makes transcript changes eligible for mirror pushes.
-		_, err = tx.ExecContext(ctx, `UPDATE sessions SET local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id IN (SELECT value FROM json_each(?))`, owners)
-		return err
-	})
-	if err != nil {
-		return 0, err
-	}
-	return stored, nil
-}
-
-type TrailerRepository struct{ Machine, Cwd string }
-
 // Preserve the resolved owner's current project before its session is purged.
 func retainTrailerProjectsTx(ctx context.Context, tx *sql.Tx, ids []string) error {
 	if len(ids) == 0 {
@@ -763,9 +545,9 @@ func retainTrailerProjectsTx(ctx context.Context, tx *sql.Tx, ids []string) erro
 	}
 	var identities []string
 	for _, id := range ids {
-		identities = append(identities, sessionTrailerIdentities(id)...)
+		identities = append(identities, SessionTrailerIdentities(id)...)
 	}
-	owners, err := trailerIdentityOwners(identities)
+	owners, err := TrailerIdentityOwners(identities)
 	if err != nil {
 		return err
 	}
@@ -779,41 +561,8 @@ func retainTrailerProjectsTx(ctx context.Context, tx *sql.Tx, ids []string) erro
 	return err
 }
 
-func (d *DB) TrailerRepositories(ctx context.Context) ([]TrailerRepository, error) {
-	rows, err := d.Reader().QueryContext(ctx, `SELECT DISTINCT machine,cwd FROM sessions WHERE cwd<>''`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var repos []TrailerRepository
-	for rows.Next() {
-		var r TrailerRepository
-		if err := rows.Scan(&r.Machine, &r.Cwd); err != nil {
-			return nil, err
-		}
-		repos = append(repos, r)
-	}
-	return repos, rows.Err()
-}
-
-func readCommitLinks(ctx context.Context, tx *sql.Tx, owners, where string, args ...any) ([]CommitLink, error) {
-	rows, err := sessionCommitLinkRows(ctx, tx, owners, where, args...)
-	if err != nil {
-		return nil, err
-	}
-	links := make([]CommitLink, 0, len(rows))
-	for _, r := range rows {
-		l := r.CommitLink
-		if !l.Missing && r.TurnOrdinal != nil {
-			l.Turn = &CommitTurn{Heuristic: l.Source == "trailer", Ordinal: *r.TurnOrdinal, Text: r.TurnText}
-		}
-		links = append(links, l)
-	}
-	return links, nil
-}
-
 // Resolve in the read snapshot so imports and restores apply without a Git scan.
-func resolveTrailerOwners(ctx context.Context, tx *sql.Tx, where string, args ...any) (string, error) {
+func ResolveTrailerOwners(ctx context.Context, tx *sql.Tx, where string, args ...any) (string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM commit_trailers WHERE `+where, args...)
 	if err != nil {
 		return "", err
@@ -832,10 +581,10 @@ func resolveTrailerOwners(ctx context.Context, tx *sql.Tx, where string, args ..
 	if err != nil {
 		return "", err
 	}
-	return trailerIdentityOwners(identities)
+	return TrailerIdentityOwners(identities)
 }
 
-func trailerIdentityOwners(identities []string) (string, error) {
+func TrailerIdentityOwners(identities []string) (string, error) {
 	owners := make(map[string]string, len(identities))
 	for _, value := range identities {
 		agent, id, ok := strings.Cut(value, ":")
@@ -849,114 +598,12 @@ func trailerIdentityOwners(identities []string) (string, error) {
 }
 
 // Enumerate the trailer identities for this archive ID.
-func sessionTrailerIdentities(id string) []string {
+func SessionTrailerIdentities(id string) []string {
 	identities := []string{"claude:" + id}
 	if def, ok := parser.AgentByPrefix(id); ok && def.IDPrefix != "" {
 		identities = append(identities, id)
 	}
 	return identities
-}
-
-func (d *DB) SessionCommitLinks(ctx context.Context, id string) (*SessionCommitList, error) {
-	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	identities, err := json.Marshal(sessionTrailerIdentities(id))
-	if err != nil {
-		return nil, err
-	}
-	owners, err := resolveTrailerOwners(ctx, tx, `session_id IN (SELECT value FROM json_each(?))`, string(identities))
-	if err != nil {
-		return nil, err
-	}
-	links, err := readCommitLinks(ctx, tx, owners, "l.session_id=?", id)
-	if err != nil {
-		return nil, err
-	}
-	return &SessionCommitList{Commits: links}, tx.Commit()
-}
-
-func (d *DB) CommitSessionLinks(ctx context.Context, shas []string, origin string) (*CommitSessionList, error) {
-	queries, err := NormalizeCommitSHAs(shas)
-	if err != nil {
-		return nil, err
-	}
-	normOrigin, err := NormalizeCommitOrigin(origin)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	out := &CommitSessionList{Commits: make([]CommitSessionMatch, 0, len(shas))}
-	for _, q := range queries {
-		var shaFilter string
-		var args []any
-		if IsFullCommitSHA(q) {
-			shaFilter = "sha=?"
-			args = []any{q}
-		} else {
-			shaFilter = "(sha>=? AND sha<?)"
-			args = []any{q, q + "g"}
-		}
-		owners, err := resolveTrailerOwners(ctx, tx, shaFilter, args...)
-		if err != nil {
-			return nil, err
-		}
-		where := strings.ReplaceAll(shaFilter, "sha", "l.sha")
-		readArgs := slices.Clone(args)
-		if normOrigin != "" {
-			where += " AND l.origin=?"
-			readArgs = append(readArgs, normOrigin)
-		}
-		links, err := readCommitLinks(ctx, tx, owners, where, readArgs...)
-		if err != nil {
-			return nil, err
-		}
-		MarkCommitAmbiguity(links)
-		out.Commits = append(out.Commits, CommitSessionMatch{SHA: q, Links: links})
-	}
-	return out, tx.Commit()
-}
-
-// NormalizeCommitSHAs validates and lowercases lookup queries.
-func NormalizeCommitSHAs(shas []string) ([]string, error) {
-	if len(shas) == 0 || len(shas) > MaxCommitSHAs {
-		return nil, fmt.Errorf("provide 1 to %d commit SHAs: %w", MaxCommitSHAs, ErrInvalidCommitSHA)
-	}
-	queries := make([]string, len(shas))
-	for i, sha := range shas {
-		queries[i] = strings.ToLower(sha)
-		if !commitSHARE.MatchString(queries[i]) {
-			return nil, ErrInvalidCommitSHA
-		}
-	}
-	return queries, nil
-}
-
-// MarkCommitAmbiguity marks matches that span more than one full commit ID.
-func MarkCommitAmbiguity(links []CommitLink) {
-	if len(links) < 2 {
-		for i := range links {
-			links[i].Ambiguous = false
-		}
-		return
-	}
-	first := links[0].SHA
-	ambiguous := false
-	for _, link := range links[1:] {
-		if link.SHA != first {
-			ambiguous = true
-			break
-		}
-	}
-	for i := range links {
-		links[i].Ambiguous = ambiguous
-	}
 }
 
 // CommitLinkRow carries a prompt copied with its commit link for replica reads.
@@ -967,94 +614,7 @@ type CommitLinkRow struct {
 	Project     string
 }
 
-func (d *DB) SessionCommitLinkRows(ctx context.Context, id string) ([]CommitLinkRow, error) {
-	rows, err := d.SessionCommitLinkRowsBySession(ctx, []string{id})
-	return rows[id], err
-}
-
-// SessionCommitLinkRowsBySession reads mirror links in one archive snapshot.
-func (d *DB) SessionCommitLinkRowsBySession(ctx context.Context, ids []string) (map[string][]CommitLinkRow, error) {
-	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var identities []string
-	for _, id := range ids {
-		identities = append(identities, sessionTrailerIdentities(id)...)
-	}
-	encoded, err := json.Marshal(identities)
-	if err != nil {
-		return nil, err
-	}
-	owners, err := resolveTrailerOwners(ctx, tx, `session_id IN (SELECT value FROM json_each(?))`, string(encoded))
-	if err != nil {
-		return nil, err
-	}
-	selected, err := json.Marshal(ids)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := sessionCommitLinkRows(ctx, tx, owners, `l.session_id IN (SELECT value FROM json_each(?))`, string(selected))
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string][]CommitLinkRow)
-	for _, row := range rows {
-		out[row.SessionID] = append(out[row.SessionID], row)
-	}
-	return out, tx.Commit()
-}
-
-// ListScopedCommitLinkRows returns live commit links for all sessions matching
-// the project filter scope, keyed by session ID.
-func (d *DB) ListScopedCommitLinkRows(
-	ctx context.Context, projects, excludeProjects []string,
-) (map[string][]CommitLinkRow, error) {
-	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	owners, err := resolveTrailerOwners(ctx, tx, "1=1")
-	if err != nil {
-		return nil, err
-	}
-	where := "s.id IS NOT NULL"
-	projWhere, args := projectScopeWhere("s.project", projects, excludeProjects)
-	if projWhere != "" {
-		where += " AND " + projWhere
-	}
-	rows, err := sessionCommitLinkRows(ctx, tx, owners, where, args...)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string][]CommitLinkRow)
-	for _, row := range rows {
-		out[row.SessionID] = append(out[row.SessionID], row)
-	}
-	return out, tx.Commit()
-}
-
-// RetainedCommitLinkRows returns links whose sessions were permanently deleted.
-func (d *DB) RetainedCommitLinkRows(ctx context.Context) ([]CommitLinkRow, error) {
-	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	owners, err := resolveTrailerOwners(ctx, tx, "1=1")
-	if err != nil {
-		return nil, err
-	}
-	rows, err := sessionCommitLinkRows(ctx, tx, owners, "s.id IS NULL")
-	if err != nil {
-		return nil, err
-	}
-	return rows, tx.Commit()
-}
-
-func sessionCommitLinkRows(ctx context.Context, q MessageRowsQuerier, owners, where string, args ...any) ([]CommitLinkRow, error) {
+func SessionCommitLinkRows(ctx context.Context, q MessageRowsQuerier, owners, where string, args ...any) ([]CommitLinkRow, error) {
 	args = append([]any{owners}, args...)
 	rows, err := q.QueryContext(ctx, commitLinkSelect+where+" ORDER BY l.session_id,l.message_ordinal,julianday(l.committed_at),l.call_index,l.sha", args...)
 	if err != nil {

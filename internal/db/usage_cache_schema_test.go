@@ -216,7 +216,7 @@ func TestUsageCacheGenerationChangesWithFormatAndDatabaseID(t *testing.T) {
 func TestUsageCacheGenerationPublishesConcurrently(t *testing.T) {
 	t.Parallel()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
-	managers := []*usageCacheManager{
+	managers := []*UsageCacheManager{
 		newUsageCacheManager(archivePath), newUsageCacheManager(archivePath),
 	}
 	t.Cleanup(func() {
@@ -230,7 +230,7 @@ func TestUsageCacheGenerationPublishesConcurrently(t *testing.T) {
 	paths := make(chan string, len(managers))
 	temporary := make(chan bool, len(managers))
 	for _, manager := range managers {
-		go func(manager *usageCacheManager) {
+		go func(manager *UsageCacheManager) {
 			defer wait.Done()
 			cache, err := manager.Generation(t.Context(), "database-id")
 			if err == nil {
@@ -489,14 +489,14 @@ func TestUsageCacheRetirementWaitsForActiveGeneration(t *testing.T) {
 	cache, release, err := database.UsageCache.AcquireGeneration(
 		t.Context(), databaseID)
 	require.NoError(t, err)
-	fill, rollup := cache.Fill, cache.rollup
+	fill, rollup := cache.Fill, cache.Rollup
 
 	retired := make(chan error, 1)
 	go func() {
 		retired <- database.UsageCache.RetireExcept("replacement-database-id")
 	}()
 	select {
-	case <-fill.ctx.Done():
+	case <-fill.Ctx.Done():
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "generation retirement did not cancel background work")
 	}
@@ -506,7 +506,7 @@ func TestUsageCacheRetirementWaitsForActiveGeneration(t *testing.T) {
 	default:
 	}
 	assert.Same(t, fill, cache.Fill)
-	assert.Same(t, rollup, cache.rollup)
+	assert.Same(t, rollup, cache.Rollup)
 	require.NoError(t, cache.DB.PingContext(t.Context()))
 
 	release()
@@ -564,7 +564,7 @@ func TestUsageCacheRetirementWaitsForDetachedFill(t *testing.T) {
 	go func() {
 		retireDone <- database.UsageCache.RetireExcept("replacement-database-id")
 	}()
-	<-cache.Fill.ctx.Done()
+	<-cache.Fill.Ctx.Done()
 	select {
 	case <-cache.retired:
 		assert.Fail(t, "retirement ignored detached fill")
@@ -599,14 +599,14 @@ func TestUsageCacheRetirementWaitsForDetachedRollup(t *testing.T) {
 		releaseOnce.Do(func() { close(releaseWork) })
 	}
 	t.Cleanup(releaseDetachedWork)
-	cache.rollup.observer.beforeEnsure = func() {
+	cache.Rollup.observer.beforeEnsure = func() {
 		close(started)
 		<-releaseWork
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	rollupDone := make(chan error, 1)
 	go func() {
-		_, _, rollupErr := cache.rollup.Ensure(
+		_, _, rollupErr := cache.Rollup.Ensure(
 			ctx,
 			snapshot,
 			fills,
@@ -628,7 +628,7 @@ func TestUsageCacheRetirementWaitsForDetachedRollup(t *testing.T) {
 	go func() {
 		retireDone <- database.UsageCache.RetireExcept("replacement-database-id")
 	}()
-	<-cache.rollup.ctx.Done()
+	<-cache.Rollup.ctx.Done()
 	select {
 	case <-cache.retired:
 		assert.Fail(t, "retirement ignored detached rollup")
@@ -640,7 +640,7 @@ func TestUsageCacheRetirementWaitsForDetachedRollup(t *testing.T) {
 	require.Error(t, cache.DB.PingContext(t.Context()))
 }
 
-func usageCacheActiveUsers(cache *usageCache) int {
+func usageCacheActiveUsers(cache *UsageCache) int {
 	cache.lifecycleMu.Lock()
 	defer cache.lifecycleMu.Unlock()
 	return cache.users

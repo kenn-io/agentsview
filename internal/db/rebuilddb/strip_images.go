@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 )
@@ -348,7 +349,7 @@ func (store *Rebuild) rewriteStoredToolResultRows(
 	// Re-scan the projected transcript inside the same transaction. Keeping
 	// old offsets would make --reveal point at the wrong bytes; clearing all
 	// findings would hide detections in text that image removal preserved.
-	findings, leakCount, err := db.ScanStoredSecretFindingsTx(ctx, tx, sessionID)
+	findings, leakCount, err := annotationdb.ScanStoredSecretFindingsTx(ctx, tx, sessionID)
 	if err != nil {
 		return false, err
 	}

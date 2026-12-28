@@ -294,7 +294,7 @@ func (db *DB) GetHourlyUsageUncached(ctx context.Context, filter UsageFilter) (H
 	var facts []usageRollupFact
 	var sessions map[string]*UsageQuerySession
 	snapshot, resolver, err := db.runUsageCacheWindow(ctx, filter, kind, true, "",
-		func(cache *usageCache, prepared usagePreparedWindow, resolver *export.PricingResolver) (usageQuerySnapshot, bool, error) {
+		func(cache *UsageCache, prepared UsagePreparedWindow, resolver *export.PricingResolver) (usageQuerySnapshot, bool, error) {
 			return cache.readHourlyUsageFacts(ctx, prepared, filter, resolver, &facts, &sessions)
 		},
 	)
@@ -304,8 +304,8 @@ func (db *DB) GetHourlyUsageUncached(ctx context.Context, filter UsageFilter) (H
 	return aggregateHourlyUsageFacts(ctx, facts, sessions, snapshot, filter, resolver)
 }
 
-func (cache *usageCache) readHourlyUsageFacts(
-	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
+func (cache *UsageCache) readHourlyUsageFacts(
+	ctx context.Context, prepared UsagePreparedWindow, filter UsageFilter,
 	resolver *export.PricingResolver,
 	outFacts *[]usageRollupFact, outSessions *map[string]*UsageQuerySession,
 ) (usageQuerySnapshot, bool, error) {

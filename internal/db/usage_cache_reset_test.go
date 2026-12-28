@@ -107,10 +107,10 @@ func TestUsageResetRejectsOldPublications(t *testing.T) {
 		built, release := make(chan struct{}), make(chan struct{})
 		unblock := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(unblock)
-		cache.rollup.observer.beforeInstall = func([]usageRollupBuild) { close(built); <-release }
+		cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) { close(built); <-release }
 		done := make(chan error, 1)
 		go func() {
-			_, _, err := cache.rollup.Ensure(t.Context(), snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
+			_, _, err := cache.Rollup.Ensure(t.Context(), snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
 			done <- err
 		}()
 		select {
@@ -121,7 +121,7 @@ func TestUsageResetRejectsOldPublications(t *testing.T) {
 		require.NoError(t, cache.resetRewoundUsage(t.Context(), 0))
 		unblock()
 		require.ErrorIs(t, <-done, errUsageCacheSourceChanged)
-		_, err = cache.usageRollupQuery(t.Context(), usagePreparedWindow{snapshot: snapshot}, UsageFilter{Timezone: "UTC"}, export.NewPricingResolver(snapshot.PricingRows), 0)
+		_, err = cache.UsageRollupQuery(t.Context(), UsagePreparedWindow{Snapshot: snapshot}, UsageFilter{Timezone: "UTC"}, export.NewPricingResolver(snapshot.PricingRows), 0)
 		require.ErrorIs(t, err, errUsageCacheSourceChanged)
 	})
 }

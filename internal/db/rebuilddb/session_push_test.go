@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -95,12 +97,12 @@ func TestSessionPushRebuildPreservesReceiptsAndCuration(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, created)
 		require.NoError(t, source.RenameSession(ctx, id, coretest.Ptr("local title")))
-		_, err = source.StarSession(ctx, id)
+		_, err = annotationdb.New(source.DB).StarSession(ctx, id)
 		require.NoError(t, err)
 		messages, err := source.GetAllMessages(ctx, id)
 		require.NoError(t, err)
 		require.Len(t, messages, 1)
-		_, err = source.PinMessage(ctx, id, messages[0].ID, coretest.Ptr("saved note"))
+		_, err = annotationdb.New(source.DB).PinMessage(ctx, id, messages[0].ID, coretest.Ptr("saved note"))
 		require.NoError(t, err)
 	}
 	require.NoError(t, source.SoftDeleteSession(ctx, "trashed"))
@@ -127,12 +129,12 @@ func TestSessionPushRebuildPreservesReceiptsAndCuration(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, session)
 		assert.Equal(t, coretest.Ptr("local title"), session.DisplayName)
-		pins, err := destination.ListPinnedMessages(ctx, id, "")
+		pins, err := annotationdb.New(destination.DB).ListPinnedMessages(ctx, id, "")
 		require.NoError(t, err)
 		require.Len(t, pins, 1)
 		assert.Equal(t, coretest.Ptr("saved note"), pins[0].Note)
 	}
-	stars, err := destination.ListStarredSessionIDs(ctx)
+	stars, err := annotationdb.New(destination.DB).ListStarredSessionIDs(ctx)
 	require.NoError(t, err)
 	assert.Contains(t, stars, "live")
 }

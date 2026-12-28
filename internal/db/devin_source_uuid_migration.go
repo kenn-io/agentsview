@@ -5,19 +5,19 @@ import (
 	"fmt"
 )
 
-// devinSourceUUIDScopeVersion is the data version at which the Devin
+// DevinSourceUUIDScopeVersion is the data version at which the Devin
 // parser began emitting session-scoped message source identities.
 // Earlier archives store bare node_id/step_id values, which are only
 // unique within a session and collide across sessions in usage
 // deduplication.
-const devinSourceUUIDScopeVersion = 111
+const DevinSourceUUIDScopeVersion = 111
 
 // scopeLegacyDevinSourceUUIDsLocked rewrites stored Devin message source
 // identities from the bare pre-111 form to the session-scoped form the
 // parser now emits, so an archive written by an older binary holds the
 // same values a fresh parse produces. It runs once, before the full
 // resync that the version bump triggers, on archives still below
-// devinSourceUUIDScopeVersion. Rewriting in place means every consumer
+// DevinSourceUUIDScopeVersion. Rewriting in place means every consumer
 // of source_uuid (pin restore, orphan copies, recall evidence, usage
 // facts, mirror pushes) sees one identity form and needs no translation.
 //
@@ -53,7 +53,7 @@ func scopeLegacyDevinSourceUUIDsLocked(
 		return fmt.Errorf("probing data version: %w", err)
 	}
 	version, _ = DecodeUserVersion(version)
-	if version >= devinSourceUUIDScopeVersion {
+	if version >= DevinSourceUUIDScopeVersion {
 		return nil
 	}
 

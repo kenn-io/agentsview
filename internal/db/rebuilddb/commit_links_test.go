@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -18,7 +20,7 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 	t.Parallel()
 	source := testDB(t)
 	coretest.InsertSession(t, source.DB, "s1", "project-a")
-	_, err := source.StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
+	_, err := annotationdb.New(source.DB).StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
 		{SHA: coretest.TestFullSHA1, Branch: "main", Subject: "Valid", CommittedAt: coretest.TsZero, Sessions: []string{"claude:s1"}},
 	})
 	require.NoError(t, err)
@@ -40,7 +42,7 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	assert.Equal(t, []string{coretest.TestFullSHA1}, storedSHAs)
-	got, err := rebuilt.SessionCommitLinks(t.Context(), "s1")
+	got, err := annotationdb.New(rebuilt.DB).SessionCommitLinks(t.Context(), "s1")
 	require.NoError(t, err)
 	require.Len(t, got.Commits, 1)
 	assert.Equal(t, coretest.TestFullSHA1, got.Commits[0].SHA)
@@ -50,7 +52,7 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 	usageOnly := testDB(t)
 	usageOnly.SetArchiveContent(config.ArchiveContentUsage)
 	coretest.InsertSession(t, usageOnly.DB, "s1", "project-a")
-	n, err := usageOnly.StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
+	n, err := annotationdb.New(usageOnly.DB).StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
 		{SHA: coretest.TestFullSHA1, Branch: "main", Subject: "Skipped", CommittedAt: coretest.TsZero, Sessions: []string{"claude:s1"}},
 	})
 	require.NoError(t, err)
@@ -62,12 +64,12 @@ func TestCommitLinkMirrorRows(t *testing.T) {
 	d := testDB(t)
 	coretest.InsertSession(t, d.DB, "s1", "project-a")
 	coretest.InsertMessages(t, d.DB, db.Message{SessionID: "s1", Ordinal: 0, Role: "user", Content: "![image](data:image/png;base64,AAEC)\n\nRecord the parser fix", Timestamp: "2026-01-01T00:00:00Z"})
-	_, err := d.StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
+	_, err := annotationdb.New(d.DB).StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
 		{SHA: coretest.TestFullSHA1, Branch: "main", Subject: "Fix parser", CommittedAt: "2026-01-01T00:01:00Z", Sessions: []string{"claude:s1"}},
 	})
 	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "s1"))
-	rows, err := d.SessionCommitLinkRows(t.Context(), "s1")
+	rows, err := annotationdb.New(d.DB).SessionCommitLinkRows(t.Context(), "s1")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.NotNil(t, rows[0].TurnOrdinal)
@@ -75,7 +77,7 @@ func TestCommitLinkMirrorRows(t *testing.T) {
 	assert.Equal(t, "Record the parser fix", rows[0].TurnText)
 	assert.Equal(t, "project-a", rows[0].Project)
 	assert.Equal(t, "github.com/org/repo", rows[0].Origin)
-	retained, err := d.RetainedCommitLinkRows(t.Context())
+	retained, err := annotationdb.New(d.DB).RetainedCommitLinkRows(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, retained)
 	snapshot, err := d.LoadSessionMirrorSnapshot(t.Context(), "s1")
@@ -83,7 +85,7 @@ func TestCommitLinkMirrorRows(t *testing.T) {
 	assert.Equal(t, rows, snapshot.CommitLinks)
 
 	require.NoError(t, d.DeleteSession(t.Context(), "s1"))
-	retained, err = d.RetainedCommitLinkRows(t.Context())
+	retained, err = annotationdb.New(d.DB).RetainedCommitLinkRows(t.Context())
 	require.NoError(t, err)
 	require.Len(t, retained, 1)
 	assert.Equal(t, coretest.TestFullSHA1, retained[0].SHA)
@@ -93,7 +95,7 @@ func TestCommitLinkMirrorRows(t *testing.T) {
 
 	old := testDB(t)
 	coretest.InsertSession(t, old.DB, "s1", "project-a")
-	_, err = old.StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
+	_, err = annotationdb.New(old.DB).StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
 		{SHA: coretest.TestFullSHA1, Branch: "main", Subject: "Fix parser", CommittedAt: "2026-01-01T00:01:00Z", Sessions: []string{"claude:s1"}},
 	})
 	require.NoError(t, err)
@@ -106,7 +108,7 @@ func TestCommitLinkMirrorRows(t *testing.T) {
 	fresh := testDB(t)
 	require.NoError(t, fresh.CopyExcludedSessionsFrom(t.Context(), old.Path()))
 	require.NoError(t, fresh.CopyCommitTrailersFrom(t.Context(), old.Path()))
-	retained, err = fresh.RetainedCommitLinkRows(t.Context())
+	retained, err = annotationdb.New(fresh.DB).RetainedCommitLinkRows(t.Context())
 	require.NoError(t, err)
 	require.Len(t, retained, 1)
 	assert.Equal(t, "project-b", retained[0].Project)
@@ -131,22 +133,22 @@ func TestTrailerCommitProjectSurvivesPurge(t *testing.T) {
 			} else {
 				coretest.InsertMessages(t, d.DB, coretest.UserMsg(id, 0, "Save the edit"))
 			}
-			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: strings.Repeat("a", 40), Sessions: []string{"claude:editor"}, CommittedAt: coretest.TsZero}})
+			_, err := annotationdb.New(d.DB).StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: strings.Repeat("a", 40), Sessions: []string{"claude:editor"}, CommittedAt: coretest.TsZero}})
 			require.NoError(t, err)
 			if tt.storeAfter {
-				links, err := d.SessionCommitLinks(t.Context(), id)
+				links, err := annotationdb.New(d.DB).SessionCommitLinks(t.Context(), id)
 				require.NoError(t, err)
 				assert.Empty(t, links.Commits)
-				matches, err := d.CommitSessionLinks(t.Context(), []string{strings.Repeat("a", 40)}, "")
+				matches, err := annotationdb.New(d.DB).CommitSessionLinks(t.Context(), []string{strings.Repeat("a", 40)}, "")
 				require.NoError(t, err)
 				require.Len(t, matches.Commits, 1)
 				assert.Empty(t, matches.Commits[0].Links)
-				rows, err := d.RetainedCommitLinkRows(t.Context())
+				rows, err := annotationdb.New(d.DB).RetainedCommitLinkRows(t.Context())
 				require.NoError(t, err)
 				assert.Empty(t, rows, "a trailer without project evidence cannot be scoped for publication")
 				return
 			}
-			rows, err := d.SessionCommitLinkRows(t.Context(), id)
+			rows, err := annotationdb.New(d.DB).SessionCommitLinkRows(t.Context(), id)
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			snapshot, err := d.LoadSessionMirrorSnapshot(t.Context(), id)
@@ -162,7 +164,7 @@ func TestTrailerCommitProjectSurvivesPurge(t *testing.T) {
 					require.NoError(t, archive.CopyExcludedSessionsFrom(t.Context(), d.Path()))
 					require.NoError(t, archive.CopyCommitTrailersFrom(t.Context(), d.Path()))
 				}
-				rows, err := archive.RetainedCommitLinkRows(t.Context())
+				rows, err := annotationdb.New(archive.DB).RetainedCommitLinkRows(t.Context())
 				require.NoError(t, err)
 				require.Len(t, rows, 1)
 				assert.Equal(t, "project-b", rows[0].Project)
@@ -204,7 +206,7 @@ func TestCopyCommitTrailersFromUpgradedColumnOrder(t *testing.T) {
 	coretest.InsertSession(t, dst.DB, "editor", "project-a")
 	require.NoError(t, dst.CopyCommitTrailersFrom(t.Context(), srcPath))
 
-	got, err := dst.CommitSessionLinks(t.Context(), []string{coretest.TestFullSHA1}, "github.com/org/repo")
+	got, err := annotationdb.New(dst.DB).CommitSessionLinks(t.Context(), []string{coretest.TestFullSHA1}, "github.com/org/repo")
 	require.NoError(t, err)
 	require.Len(t, got.Commits[0].Links, 1)
 	link := got.Commits[0].Links[0]

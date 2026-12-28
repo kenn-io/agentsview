@@ -1,4 +1,4 @@
-package db
+package annotationdb
 
 import (
 	"strings"
@@ -7,13 +7,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestReplaceSessionSecretFindings(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	findings := []SecretFinding{
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	findings := []db.SecretFinding{
 		{
 			SessionID: "s1", RuleName: "aws-access-key", Confidence: "definite",
 			LocationKind: "message", MessageOrdinal: 0, MatchStart: 5, MatchEnd: 25,
@@ -21,7 +23,7 @@ func TestReplaceSessionSecretFindings(t *testing.T) {
 		},
 		{
 			SessionID: "s1", RuleName: "high-entropy-assignment", Confidence: "candidate",
-			LocationKind: "tool_result", MessageOrdinal: 1, CallIndex: Ptr(0),
+			LocationKind: "tool_result", MessageOrdinal: 1, CallIndex: coretest.Ptr(0),
 			MatchStart: 0, MatchEnd: 24, MatchIndex: 0, RedactedMatch: "…abcd",
 		},
 	}
@@ -53,11 +55,11 @@ func TestReplaceSessionMessagesResetsSecretState(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []db.Message{
 		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "key AKIA7QHWN2DKR4FYPLJM"},
 	}), "seed messages")
-	findings := []SecretFinding{{
+	findings := []db.SecretFinding{{
 		SessionID: "s1", RuleName: "aws-access-key", Confidence: "definite",
 		LocationKind: "message", MessageOrdinal: 0, MatchStart: 4, MatchEnd: 24,
 		MatchIndex: 0, RedactedMatch: "AKIA…MPLE",
@@ -65,7 +67,7 @@ func TestReplaceSessionMessagesResetsSecretState(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "s1", findings, 1, "rulesvX"),
 		"seed findings")
 
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []db.Message{
 		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "nothing secret here"},
 	}), "replace messages")
 
@@ -87,12 +89,12 @@ func TestReplaceSessionMessagesPreservesSecretStateWhenTranscriptIsUnchanged(
 ) {
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	messages := []Message{{
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	messages := []db.Message{{
 		SessionID: "s1", Ordinal: 0, Role: "user", Content: "same content",
 	}}
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", messages), "seed messages")
-	findings := []SecretFinding{{
+	findings := []db.SecretFinding{{
 		SessionID: "s1", RuleName: "test-rule", Confidence: "definite",
 		LocationKind: "message", MessageOrdinal: 0, MatchStart: 0, MatchEnd: 4,
 		MatchIndex: 0, RedactedMatch: "same",
@@ -121,16 +123,16 @@ func TestReplaceSessionMessagesPreservesSecretStateWhenTranscriptIsUnchanged(
 func TestListSecretFindings(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "alpha", func(s *Session) { s.Agent = "claude" })
-	insertSession(t, d, "s2", "beta", func(s *Session) { s.Agent = "codex" })
-	_ = d.ReplaceSessionSecretFindings(t.Context(), "s1", []SecretFinding{
+	coretest.InsertSession(t, d.DB, "s1", "alpha", func(s *db.Session) { s.Agent = "claude" })
+	coretest.InsertSession(t, d.DB, "s2", "beta", func(s *db.Session) { s.Agent = "codex" })
+	_ = d.ReplaceSessionSecretFindings(t.Context(), "s1", []db.SecretFinding{
 		{
 			SessionID: "s1", RuleName: "aws-access-key", Confidence: "definite",
 			LocationKind: "message", MessageOrdinal: 0, MatchStart: 0, MatchEnd: 20,
 			MatchIndex: 0, RedactedMatch: "AKIA…MPLE",
 		},
 	}, 1, "v1")
-	_ = d.ReplaceSessionSecretFindings(t.Context(), "s2", []SecretFinding{
+	_ = d.ReplaceSessionSecretFindings(t.Context(), "s2", []db.SecretFinding{
 		{
 			SessionID: "s2", RuleName: "jwt", Confidence: "candidate",
 			LocationKind: "message", MessageOrdinal: 0, MatchStart: 0, MatchEnd: 10,
@@ -165,10 +167,10 @@ func TestListSecretFindings(t *testing.T) {
 func TestListSecretFindingsPagination(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "proj", func(s *Session) { s.Agent = "claude" })
-	var findings []SecretFinding
+	coretest.InsertSession(t, d.DB, "s1", "proj", func(s *db.Session) { s.Agent = "claude" })
+	var findings []db.SecretFinding
 	for i := range 5 {
-		findings = append(findings, SecretFinding{
+		findings = append(findings, db.SecretFinding{
 			SessionID: "s1", RuleName: "aws-access-key", Confidence: "definite",
 			LocationKind: "message", MessageOrdinal: 0,
 			MatchStart: i * 10, MatchEnd: i*10 + 5, MatchIndex: i,
@@ -205,13 +207,13 @@ func TestListSecretFindingsPagination(t *testing.T) {
 func TestListSecretFindingsDateFilter(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "dated", "proj", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "dated", "proj", func(s *db.Session) {
 		s.Agent = "claude"
-		s.StartedAt = Ptr("2026-03-15T10:00:00Z")
+		s.StartedAt = coretest.Ptr("2026-03-15T10:00:00Z")
 	})
-	insertSession(t, d, "empty", "proj", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "empty", "proj", func(s *db.Session) {
 		s.Agent = "claude"
-		s.StartedAt = Ptr("")
+		s.StartedAt = coretest.Ptr("")
 	})
 	// Pin the empty session's created_at so the assertions are deterministic.
 	_, err := d.Writer().Exec(t.Context(),
@@ -219,7 +221,7 @@ func TestListSecretFindingsDateFilter(t *testing.T) {
 		"2026-05-10T00:00:00Z")
 	require.NoError(t, err, "stamp created_at")
 	for _, id := range []string{"dated", "empty"} {
-		require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), id, []SecretFinding{{
+		require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), id, []db.SecretFinding{{
 			SessionID: id, RuleName: "aws-access-key", Confidence: "definite",
 			LocationKind: "message", MessageOrdinal: 0, MatchStart: 0,
 			MatchEnd: 20, MatchIndex: 0, RedactedMatch: "AKIA…MPLE",
@@ -246,8 +248,8 @@ func TestUpdateSessionSignalsPreservesSecretColumns(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "s1", []SecretFinding{{
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "s1", []db.SecretFinding{{
 		SessionID: "s1", RuleName: "aws-access-key", Confidence: "definite",
 		LocationKind: "message", MessageOrdinal: 0, MatchStart: 0, MatchEnd: 20,
 		MatchIndex: 0, RedactedMatch: "AKIA…MPLE",
@@ -255,7 +257,7 @@ func TestUpdateSessionSignalsPreservesSecretColumns(t *testing.T) {
 	// A signals-only recompute carries zero secret fields; it must not reset
 	// the secret summary while findings still exist.
 	require.NoError(t, d.UpdateSessionSignals(ctx,
-		"s1", SessionSignalUpdate{Outcome: "success"},
+		"s1", db.SessionSignalUpdate{Outcome: "success"},
 	), "UpdateSessionSignals")
 	s, err := d.GetSession(ctx, "s1")
 	require.NoError(t, err, "GetSession")
@@ -274,9 +276,9 @@ func TestUpdateSessionSignalsPreservesSecretColumns(t *testing.T) {
 
 func TestSecretScanCandidates(t *testing.T) {
 	d := testDB(t)
-	insertSession(t, d, "scanned", "proj", func(s *Session) { s.MessageCount = 1 })
-	insertSession(t, d, "stale", "proj", func(s *Session) { s.MessageCount = 1 })
-	insertSession(t, d, "empty", "proj", func(s *Session) { s.MessageCount = 0 })
+	coretest.InsertSession(t, d.DB, "scanned", "proj", func(s *db.Session) { s.MessageCount = 1 })
+	coretest.InsertSession(t, d.DB, "stale", "proj", func(s *db.Session) { s.MessageCount = 1 })
+	coretest.InsertSession(t, d.DB, "empty", "proj", func(s *db.Session) { s.MessageCount = 0 })
 	// Mark "scanned" at the current version; the others stay at "".
 	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "scanned", nil, 0, "vCur"),
 		"mark scanned")
@@ -302,7 +304,7 @@ func TestSecretScanCandidates(t *testing.T) {
 		{"elsewhere", "other", old},
 		{"excluded", "excluded", old},
 	} {
-		insertSession(t, d, tc.id, tc.project, func(s *Session) { s.MessageCount = 1; s.EndedAt = &tc.ended })
+		coretest.InsertSession(t, d.DB, tc.id, tc.project, func(s *db.Session) { s.MessageCount = 1; s.EndedAt = &tc.ended })
 	}
 	cutoff := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -325,12 +327,12 @@ func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"never", "inline", "current", "other"} {
-		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
+		coretest.InsertSession(t, d.DB, id, "proj", func(s *db.Session) { s.MessageCount = 1 })
 	}
 	ctx := t.Context()
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "inline", nil, 0, "vInline"))
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "current", nil, 0, "vCur"))
-	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "other", []SecretFinding{{
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "other", []db.SecretFinding{{
 		SessionID: "other", RuleName: "r", Confidence: "definite",
 		LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
 		RulesVersion: "vOther",
@@ -362,13 +364,13 @@ func TestSecretScanCandidatesIndexedNewestFirst(t *testing.T) {
 	// A database created before this index must gain it on the next writable open.
 	_, err := d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_secret_scan_version`)
 	require.NoError(t, err)
-	require.NoError(t, applySchemaColumnMigrations(ctx, d.Writer(), nil))
+	require.NoError(t, db.ApplySchemaColumnMigrations(ctx, d.Writer(), nil))
 	for _, item := range []struct{ id, ended, version string }{
 		{"old", "2020-01-01T00:00:00Z", ""},
 		{"new", "2022-01-01T00:00:00Z", "old"},
 		{"current", "2023-01-01T00:00:00Z", "current"},
 	} {
-		insertSession(t, d, item.id, "proj", func(s *Session) { s.MessageCount = 1; s.EndedAt = &item.ended })
+		coretest.InsertSession(t, d.DB, item.id, "proj", func(s *db.Session) { s.MessageCount = 1; s.EndedAt = &item.ended })
 		if item.version != "" {
 			require.NoError(t, d.ReplaceSessionSecretFindings(ctx, item.id, nil, 0, item.version))
 		}
@@ -400,8 +402,8 @@ func TestSecretScanCandidatesIndexedNewestFirst(t *testing.T) {
 func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "human", "proj", func(s *Session) { s.MessageCount = 1 })
-	insertSession(t, d, "bot", "proj", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "human", "proj", func(s *db.Session) { s.MessageCount = 1 })
+	coretest.InsertSession(t, d.DB, "bot", "proj", func(s *db.Session) {
 		s.MessageCount = 1
 		s.IsAutomated = true
 	})
@@ -420,12 +422,12 @@ func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
 
 func TestSecretFindingSource(t *testing.T) {
 	d := testDB(t)
-	insertSession(t, d, "s1", "proj", func(s *Session) { s.Agent = "claude" })
-	msgs := []Message{{
+	coretest.InsertSession(t, d.DB, "s1", "proj", func(s *db.Session) { s.Agent = "claude" })
+	msgs := []db.Message{{
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
 		Content:   "key AKIA7QHWN2DKR4FYPLJM here",
 		Timestamp: "2026-05-20T12:00:00Z",
-		ToolCalls: []ToolCall{
+		ToolCalls: []db.ToolCall{
 			{
 				ToolName: "Bash", Category: "Bash", ToolUseID: "tu0",
 				InputJSON:     `{"command":"printenv"}`,
@@ -433,7 +435,7 @@ func TestSecretFindingSource(t *testing.T) {
 			},
 			{
 				ToolName: "Bash", Category: "Bash", ToolUseID: "tu1",
-				ResultEvents: []ToolResultEvent{{
+				ResultEvents: []db.ToolResultEvent{{
 					Source: "stdout", Status: "ok",
 					Content: "event-secret-value", EventIndex: 0,
 				}},
@@ -445,45 +447,45 @@ func TestSecretFindingSource(t *testing.T) {
 	ctx := t.Context()
 	cases := []struct {
 		name string
-		f    SecretFinding
+		f    db.SecretFinding
 		want string
 		ok   bool
 	}{
-		{"message", SecretFinding{
+		{"message", db.SecretFinding{
 			SessionID: "s1", LocationKind: "message",
 			MessageOrdinal: 0,
 		}, "key AKIA7QHWN2DKR4FYPLJM here", true},
-		{"tool_input", SecretFinding{
+		{"tool_input", db.SecretFinding{
 			SessionID: "s1", LocationKind: "tool_input",
-			MessageOrdinal: 0, CallIndex: Ptr(0),
+			MessageOrdinal: 0, CallIndex: coretest.Ptr(0),
 		}, `{"command":"printenv"}`, true},
-		{"tool_result", SecretFinding{
+		{"tool_result", db.SecretFinding{
 			SessionID: "s1", LocationKind: "tool_result",
-			MessageOrdinal: 0, CallIndex: Ptr(0),
+			MessageOrdinal: 0, CallIndex: coretest.Ptr(0),
 		}, "AWS_SECRET=topsecretvalue123", true},
-		{"tool_result_event", SecretFinding{
+		{"tool_result_event", db.SecretFinding{
 			SessionID:    "s1",
 			LocationKind: "tool_result_event", MessageOrdinal: 0,
-			CallIndex: Ptr(1), EventIndex: Ptr(0),
+			CallIndex: coretest.Ptr(1), EventIndex: coretest.Ptr(0),
 		}, "event-secret-value", true},
-		{"missing ordinal", SecretFinding{
+		{"missing ordinal", db.SecretFinding{
 			SessionID: "s1", LocationKind: "message",
 			MessageOrdinal: 99,
 		}, "", false},
-		{"call index out of range", SecretFinding{
+		{"call index out of range", db.SecretFinding{
 			SessionID:    "s1",
-			LocationKind: "tool_input", MessageOrdinal: 0, CallIndex: Ptr(9),
+			LocationKind: "tool_input", MessageOrdinal: 0, CallIndex: coretest.Ptr(9),
 		}, "", false},
-		{"event index not found", SecretFinding{
+		{"event index not found", db.SecretFinding{
 			SessionID:    "s1",
 			LocationKind: "tool_result_event", MessageOrdinal: 0,
-			CallIndex: Ptr(1), EventIndex: Ptr(99),
+			CallIndex: coretest.Ptr(1), EventIndex: coretest.Ptr(99),
 		}, "", false},
 		// Call 1 has result events, so the scanner used those, not
 		// result_content; a stale tool_result finding there must not resolve.
-		{"tool_result skipped when events present", SecretFinding{
+		{"tool_result skipped when events present", db.SecretFinding{
 			SessionID:    "s1",
-			LocationKind: "tool_result", MessageOrdinal: 0, CallIndex: Ptr(1),
+			LocationKind: "tool_result", MessageOrdinal: 0, CallIndex: coretest.Ptr(1),
 		}, "", false},
 	}
 	for _, tc := range cases {

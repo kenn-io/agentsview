@@ -13,53 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDeleteSession_LargeSessionFTSDelete(t *testing.T) {
-	t.Parallel()
-	d := openBulkFTSDeleteFixtureDB(t, true)
-	requireFTS(t, d)
-
-	schemaBefore := readSchemaVersion(t, d)
-	require.NoError(t, d.DeleteSession(t.Context(), largeSessionFixtureID), "DeleteSession")
-
-	requireSessionGone(t, d, largeSessionFixtureID)
-	assertNoFTSLeak(t, d, largeSessionFixtureToken)
-	assert.Equal(t, schemaBefore, readSchemaVersion(t, d),
-		"deleting a session should not run DDL or bump schema_version")
-
-	var neighborPins int
-	err := d.Reader().QueryRow(t.Context(),
-		"SELECT count(*) FROM pinned_messages WHERE session_id LIKE ?",
-		largeSessionNeighborPrefix+"-%",
-	).Scan(&neighborPins)
-	require.NoError(t, err, "neighbor pins count")
-	assert.Equal(t, smallCrossSessionNeighbors, neighborPins,
-		"neighbor pins count")
-}
-
-func BenchmarkDeleteSessionLargeFTS(b *testing.B) {
-	routeDBBenchLogs(b)
-	parentDir := b.TempDir()
-	b.ReportAllocs()
-	for b.Loop() {
-		func() {
-			b.StopTimer()
-			d, cleanup := openLargeSessionFixtureDB(b, parentDir, true)
-			defer cleanup()
-			requireFTS(b, d)
-			schemaBefore := readSchemaVersion(b, d)
-			b.StartTimer()
-			require.NoError(b, d.DeleteSession(b.Context(), largeSessionFixtureID))
-			b.StopTimer()
-			requireSessionGone(b, d, largeSessionFixtureID)
-			assertNoFTSLeak(b, d, largeSessionFixtureToken)
-			assert.Equal(b, schemaBefore, readSchemaVersion(b, d),
-				"deleting a session should not run DDL or bump schema_version")
-			cleanup()
-			b.StartTimer()
-		}()
-	}
-}
-
 func TestFindSessionIDsByPartial(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

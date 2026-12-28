@@ -638,7 +638,7 @@ func (db *DB) ReplaceSessionSignalsIfInputsMatch(ctx context.Context,
 		update = usageOnlySignalUpdate()
 		findings = nil
 		state = SessionSignalState{}
-		if err := settleUsageOnlySignalsTx(tx, sessionID); err != nil {
+		if err := SettleUsageOnlySignalsTx(tx, sessionID); err != nil {
 			return false, err
 		}
 	}

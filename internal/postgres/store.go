@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 // Compile-time check: *Store satisfies archivedb.Store.
@@ -256,8 +257,8 @@ type pgInsightRowScanner interface {
 	Scan(...any) error
 }
 
-func scanPGInsight(rs pgInsightRowScanner) (db.Insight, error) {
-	var s db.Insight
+func scanPGInsight(rs pgInsightRowScanner) (annotationdb.Insight, error) {
+	var s annotationdb.Insight
 	var project, model, prompt sql.NullString
 	var createdAt time.Time
 	err := rs.Scan(
@@ -295,7 +296,7 @@ func mapPGWriteError(action string, err error) error {
 }
 
 func buildPGInsightFilter(
-	f db.InsightFilter, pb *paramBuilder,
+	f annotationdb.InsightFilter, pb *paramBuilder,
 ) string {
 	var preds []string
 	add := func(expr string, val any) {
@@ -322,7 +323,7 @@ func buildPGInsightFilter(
 }
 
 // InsertInsight stores a dashboard insight in PG.
-func (s *Store) InsertInsight(ctx context.Context, insight db.Insight) (int64, error) {
+func (s *Store) InsertInsight(ctx context.Context, insight annotationdb.Insight) (int64, error) {
 	var id int64
 	err := s.pg.QueryRowContext(ctx,
 		`INSERT INTO insights (
@@ -364,8 +365,8 @@ func (s *Store) DeleteInsight(ctx context.Context, id int64) error {
 
 // ListInsights returns dashboard insights in created_at order.
 func (s *Store) ListInsights(
-	ctx context.Context, f db.InsightFilter,
-) ([]db.Insight, error) {
+	ctx context.Context, f annotationdb.InsightFilter,
+) ([]annotationdb.Insight, error) {
 	pb := &paramBuilder{}
 	where := buildPGInsightFilter(f, pb)
 	rows, err := s.pg.QueryContext(ctx,
@@ -386,7 +387,7 @@ func (s *Store) ListInsights(
 	}
 	defer rows.Close()
 
-	insights := make([]db.Insight, 0)
+	insights := make([]annotationdb.Insight, 0)
 	for rows.Next() {
 		row, err := scanPGInsight(rows)
 		if err != nil {
@@ -400,7 +401,7 @@ func (s *Store) ListInsights(
 // GetInsight returns a single insight by ID.
 func (s *Store) GetInsight(
 	ctx context.Context, id int64,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	row := s.pg.QueryRowContext(ctx,
 		`SELECT id, type, date_from, date_to,
 			project, agent, model, prompt, content,
@@ -425,7 +426,7 @@ func (s *Store) GetInsight(
 // GetCachedInsight returns the newest insight with the cache key.
 func (s *Store) GetCachedInsight(
 	ctx context.Context, cacheKey string,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	if strings.TrimSpace(cacheKey) == "" {
 		return nil, nil
 	}

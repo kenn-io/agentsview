@@ -613,26 +613,26 @@ func TestUsageRollupQueryRejectsDifferentInstallOrPricing(t *testing.T) {
 	fills, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 	resolver := export.NewPricingResolver(snapshot.PricingRows)
-	installs, _, err := cache.rollup.Ensure(t.Context(), snapshot, fills, resolver)
+	installs, _, err := cache.Rollup.Ensure(t.Context(), snapshot, fills, resolver)
 	require.NoError(t, err)
 	required := installs["session-a"]
 	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_installs
 		SET install_revision = install_revision + 1 WHERE id = ?`, required.ID)
 	require.NoError(t, err)
 
-	_, err = cache.usageRollupQuery(t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
+	_, err = cache.UsageRollupQuery(t.Context(), UsagePreparedWindow{Snapshot: snapshot, Installs: installs}, filter, resolver, 0)
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
 	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_installs
 		SET install_revision = ? WHERE id = ?`,
 		required.InstallRevision-1, required.ID)
 	require.NoError(t, err)
-	_, err = cache.usageRollupQuery(t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
+	_, err = cache.UsageRollupQuery(t.Context(), UsagePreparedWindow{Snapshot: snapshot, Installs: installs}, filter, resolver, 0)
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
 	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_installs
 		SET install_revision = ?, pricing_hash = 'changed' WHERE id = ?`,
 		required.InstallRevision, required.ID)
 	require.NoError(t, err)
-	_, err = cache.usageRollupQuery(t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
+	_, err = cache.UsageRollupQuery(t.Context(), UsagePreparedWindow{Snapshot: snapshot, Installs: installs}, filter, resolver, 0)
 	assert.ErrorIs(t, err, errUsageCacheSourceChanged)
 }
 
@@ -660,13 +660,13 @@ func getDailyUsageRollupForTest(
 	require.NoError(t, err)
 	snapshot.DropDeleted(fills)
 	resolver := export.NewPricingResolver(snapshot.PricingRows)
-	installs, _, err := cache.rollup.Ensure(
+	installs, _, err := cache.Rollup.Ensure(
 		t.Context(), snapshot, fills, resolver)
 	require.NoError(t, err)
-	result, err := cache.usageRollupQuery(
-		t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
+	result, err := cache.UsageRollupQuery(
+		t.Context(), UsagePreparedWindow{Snapshot: snapshot, Installs: installs}, filter, resolver, 0)
 	require.NoError(t, err)
-	daily, err := database.assembleDailyUsageFacts(
+	daily, err := database.AssembleDailyUsageFacts(
 		t.Context(), filter, result, resolver)
 	require.NoError(t, err)
 	return daily

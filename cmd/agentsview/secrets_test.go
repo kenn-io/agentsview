@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -166,7 +167,7 @@ func TestPrintSecretFindingsHuman(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
 	res := &service.SecretFindingList{
-		Findings: []db.SecretFindingRow{},
+		Findings: []annotationdb.SecretFindingRow{},
 	}
 	require.NoError(t, printSecretFindingsHuman(&buf, res))
 	assert.Contains(t, buf.String(), "(no findings)",

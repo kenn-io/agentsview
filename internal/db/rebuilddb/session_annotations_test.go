@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -166,9 +168,9 @@ func TestVSCodeLegacyReplyPinConversion(t *testing.T) {
 				stored, err := d.GetAllMessages(t.Context(), "s1")
 				require.NoError(t, err)
 				note := "Release notes"
-				_, err = d.PinMessage(t.Context(), "s1", stored[1].ID, &note)
+				_, err = annotationdb.New(d.DB).PinMessage(t.Context(), "s1", stored[1].ID, &note)
 				require.NoError(t, err)
-				beforePins, err := d.ListPinnedMessages(t.Context(), "", "")
+				beforePins, err := annotationdb.New(d.DB).ListPinnedMessages(t.Context(), "", "")
 				require.NoError(t, err)
 				require.Len(t, beforePins, 1)
 				if writer == "copy" {
@@ -182,7 +184,7 @@ func TestVSCodeLegacyReplyPinConversion(t *testing.T) {
 				} else {
 					require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", incoming))
 				}
-				pins, err := d.ListPinnedMessages(t.Context(), "", "")
+				pins, err := annotationdb.New(d.DB).ListPinnedMessages(t.Context(), "", "")
 				require.NoError(t, err)
 				if scenario != "shifted" {
 					assert.Empty(t, pins)
