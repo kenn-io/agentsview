@@ -44,12 +44,12 @@ func (db *DB) followArchive() {
 			swap()
 		},
 		PricingChanged:  dropKept,
-		SessionsChanged: db.UsageCache.NotifySessions,
+		SessionsChanged: func(ids []string) { db.UsageCache.NotifySessions(ids) },
 		Pause:           db.StopUsageCacheBackfill,
-		Retire:          db.UsageCache.RetireExcept,
+		Retire:          func(databaseID string) error { return db.UsageCache.RetireExcept(databaseID) },
 		Resume:          db.RestartUsageCacheBackfillIfEnabled,
 		Stop:            db.usageFlights.Stop,
-		Close:           db.UsageCache.Close,
+		Close:           func() error { return db.UsageCache.Close() },
 	})
 }
 

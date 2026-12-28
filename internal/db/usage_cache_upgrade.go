@@ -80,12 +80,12 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		}
 		return false, fmt.Errorf("copying prior usage cache: %w", err)
 	}
-	db, err := openUsageCacheDatabase(ctx, candidate)
+	cacheDB, err := openUsageCacheDatabase(ctx, candidate)
 	if err != nil {
 		return false, err
 	}
-	defer db.Close()
-	conn, err := db.Conn(ctx)
+	defer cacheDB.Close()
+	conn, err := cacheDB.Conn(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -154,7 +154,7 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 	if err := conn.Close(); err != nil {
 		return false, err
 	}
-	if err := db.Close(); err != nil {
+	if err := cacheDB.Close(); err != nil {
 		return false, err
 	}
 	upgraded := ProbeUsageCache(ctx, candidate)
