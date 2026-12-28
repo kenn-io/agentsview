@@ -193,7 +193,7 @@ func TestListSessions_LegacyCursorRecent(t *testing.T) {
 	}
 	page1, err := d.ListSessions(t.Context(), db.SessionFilter{Limit: 2})
 	require.NoError(t, err)
-	require.Equal(t, []string{"rc4", "rc3"}, idsOf(page1.Sessions))
+	require.Equal(t, []string{"rc4", "rc3"}, coretest.CollectIDs(page1.Sessions))
 
 	// Mint a legacy-shaped cursor by hand: no Sort/Desc/Value fields, just the
 	// activity timestamp + id + total a pre-sort build would have produced.
@@ -211,15 +211,7 @@ func TestListSessions_LegacyCursorRecent(t *testing.T) {
 		Limit: 2, Cursor: legacy,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"rc2", "rc1"}, idsOf(page2.Sessions))
-}
-
-func idsOf(sessions []db.Session) []string {
-	ids := make([]string, len(sessions))
-	for i, s := range sessions {
-		ids[i] = s.ID
-	}
-	return ids
+	assert.Equal(t, []string{"rc2", "rc1"}, coretest.CollectIDs(page2.Sessions))
 }
 
 func TestListSessions_SortPaginationWalkInstants(t *testing.T) {
@@ -247,7 +239,7 @@ func TestListSessions_SortPaginationWalkInstants(t *testing.T) {
 			for _, id := range want {
 				page, err := d.ListSessions(t.Context(), f)
 				require.NoError(t, err)
-				require.Equal(t, []string{id}, idsOf(page.Sessions), "%s desc=%v", key, desc)
+				require.Equal(t, []string{id}, coretest.CollectIDs(page.Sessions), "%s desc=%v", key, desc)
 				f.Cursor = page.NextCursor
 			}
 			require.Empty(t, f.Cursor)

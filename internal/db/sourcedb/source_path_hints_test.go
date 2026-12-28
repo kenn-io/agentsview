@@ -274,7 +274,7 @@ func TestListSessionSummaryIdentitiesUnderPathScopesAndRetainsSessions(t *testin
 	coretest.InsertSessionWithSourcePath(t, d.DB, "antigravity-cli:missing", "antigravity-cli", missingPath, func(s *db.Session) {
 		s.FileHash = new("hash-missing.digest")
 	})
-	baselineSessionSource(t, d, coretest.DefaultMachine, "antigravity-cli", missingPath)
+	coretest.BaselineSessionSource(t, d, coretest.DefaultMachine, "antigravity-cli", missingPath)
 	marked, err := d.MarkSessionSourceMissing(t.Context(), coretest.DefaultMachine, "antigravity-cli", "antigravity-cli:missing", missingPath)
 	require.NoError(t, err)
 	require.True(t, marked)
@@ -691,8 +691,8 @@ func TestMarkSessionSourceMissingRequiresExactCurrentOwner(t *testing.T) {
 	newPath := filepath.Join(root, "new.jsonl")
 	coretest.InsertSessionWithSourcePath(t, d.DB, "same-id", "claude", newPath)
 	coretest.InsertSessionWithSourcePath(t, d.DB, "other-agent", "codex", oldPath)
-	baselineSessionSource(t, d, coretest.DefaultMachine, "claude", newPath)
-	baselineSessionSource(t, d, coretest.DefaultMachine, "codex", oldPath)
+	coretest.BaselineSessionSource(t, d, coretest.DefaultMachine, "claude", newPath)
+	coretest.BaselineSessionSource(t, d, coretest.DefaultMachine, "codex", oldPath)
 
 	deleted, err := d.MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "claude", "same-id", oldPath,
@@ -727,7 +727,7 @@ func TestSourceMissingOwnershipDoesNotSatisfyFreshnessLookups(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "user-deleted"))
-	baselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
+	coretest.BaselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
 
 	changed, err := d.MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "claude", "session", path,
@@ -942,7 +942,7 @@ func TestSourceMissingStateClearsThroughEverySessionUpsert(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "session.jsonl")
 			coretest.InsertSessionWithSourcePath(t, d.DB, "session", "claude", path)
-			baselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
+			coretest.BaselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
 			changed, err := d.MarkSessionSourceMissing(
 				t.Context(), coretest.DefaultMachine, "claude", "session", path,
 			)
@@ -999,7 +999,7 @@ func TestWriteSessionBatchSourceMissingRevivalReplacesRetainedMessages(
 	}
 
 	write("old content")
-	baselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
+	coretest.BaselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
 	changed, err := d.MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "claude", "session", path,
 	)
@@ -1028,27 +1028,6 @@ func sourcePathsFromSeeds(seeds []storedSourcePathSeed) []db.SessionSourcePath {
 		})
 	}
 	return paths
-}
-
-func baselineSessionSource(
-	t *testing.T, d *Source, machine string, agent string, path string,
-) {
-	t.Helper()
-	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), machine,
-		[]db.SessionSourcePath{{Agent: agent, FilePath: path}},
-	))
-}
-
-// totalWriterChanges reads the writer connection's cumulative count of rows
-// inserted, updated, or deleted. The writer pool holds a single connection,
-// so deltas measure exactly the rows a write path touched.
-func totalWriterChanges(t *testing.T, d *Source) int64 {
-	t.Helper()
-	var n int64
-	require.NoError(t,
-		d.Writer().QueryRow(t.Context(), "SELECT total_changes()").Scan(&n))
-	return n
 }
 
 // listBaselineOwnership returns every local_session_source_baselines row as
@@ -1142,21 +1121,21 @@ func TestReplaceActiveSessionSourceBaselinesWarmPassWritesBounded(t *testing.T) 
 			))
 			require.Len(t, listBaselineOwnership(t, d, coretest.DefaultMachine), total)
 
-			before := totalWriterChanges(t, d)
+			before := coretest.TotalWriterChanges(t, d.DB)
 			require.NoError(t, d.ReplaceActiveSessionSourceBaselines(
 				t.Context(), coretest.DefaultMachine, sources, sources,
 			))
-			assert.Zero(t, totalWriterChanges(t, d)-before,
+			assert.Zero(t, coretest.TotalWriterChanges(t, d.DB)-before,
 				"a warm no-op pass must not rewrite unchanged baseline rows")
 
 			// One rejected source and one tombstoned session: the pass must
 			// withdraw exactly those two proofs, independent of archive size.
 			require.NoError(t, d.SoftDeleteSession(t.Context(), seeds[1].id))
-			before = totalWriterChanges(t, d)
+			before = coretest.TotalWriterChanges(t, d.DB)
 			require.NoError(t, d.ReplaceActiveSessionSourceBaselines(
 				t.Context(), coretest.DefaultMachine, sources, sources[1:],
 			))
-			assert.Equal(t, int64(2), totalWriterChanges(t, d)-before,
+			assert.Equal(t, int64(2), coretest.TotalWriterChanges(t, d.DB)-before,
 				"proof withdrawal must write only the changed rows")
 			ownership := listBaselineOwnership(t, d, coretest.DefaultMachine)
 			assert.Len(t, ownership, total-2)

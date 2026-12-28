@@ -1,8 +1,6 @@
 package usagedb
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json/jsontext"
 	"fmt"
 	"strings"
@@ -13,32 +11,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-type capturedSessionExportQuery struct {
-	query string
-	args  []any
-}
-
-type sessionExportQueryCapture struct {
-	inner   db.SessionExportQuerier
-	queries []capturedSessionExportQuery
-}
-
-func (c *sessionExportQueryCapture) QueryContext(
-	ctx context.Context, query string, args ...any,
-) (*sql.Rows, error) {
-	c.queries = append(c.queries, capturedSessionExportQuery{
-		query: query,
-		args:  append([]any(nil), args...),
-	})
-	return c.inner.QueryContext(ctx, query, args...)
-}
-
-func (c *sessionExportQueryCapture) QueryRowContext(
-	ctx context.Context, query string, args ...any,
-) *sql.Row {
-	return c.inner.QueryRowContext(ctx, query, args...)
-}
 
 func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 	t.Parallel()
@@ -88,37 +60,37 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 		message("empty-request", "message-001", ""),
 	)
 
-	capture := &sessionExportQueryCapture{inner: d.Reader()}
+	capture := &coretest.SessionExportQueryCapture{Inner: d.Reader()}
 	peers, err := sessionExportClaudeSnapshotPeers(
 		ctx, capture, pageRows, []string{"page-owned"},
 	)
 	require.NoError(t, err)
 	// Two chunked covering-index probes + one session-meta lookup + one peer-row hydration.
-	require.Len(t, capture.queries, 4)
-	require.Len(t, capture.queries[0].args, db.MaxSQLVars)
-	require.Len(t, capture.queries[1].args, 2)
+	require.Len(t, capture.Queries, 4)
+	require.Len(t, capture.Queries[0].Args, db.MaxSQLVars)
+	require.Len(t, capture.Queries[1].Args, 2)
 
 	for i := range 2 {
-		captured := capture.queries[i]
-		assert.Contains(t, captured.query, "m.claude_message_id != ''")
-		assert.Contains(t, captured.query,
+		captured := capture.Queries[i]
+		assert.Contains(t, captured.Query, "m.claude_message_id != ''")
+		assert.Contains(t, captured.Query,
 			"(m.claude_message_id, m.claude_request_id) IN (VALUES")
 
 		planRows, planErr := d.Reader().QueryContext(
-			ctx, "EXPLAIN QUERY PLAN "+captured.query, captured.args...,
+			ctx, "EXPLAIN QUERY PLAN "+captured.Query, captured.Args...,
 		)
 		require.NoError(t, planErr)
 		defer planRows.Close()
 		details := coretest.ExplainQueryPlanDetails(t, planRows)
 		plan := strings.Join(details, "\n")
 		t.Logf("captured production probe %d: args=%d plan=%s",
-			i+1, len(captured.args), strings.Join(details, " | "))
+			i+1, len(captured.Args), strings.Join(details, " | "))
 		assert.Regexp(t,
 			`SEARCH m USING (COVERING )?INDEX idx_messages_claude_snapshot \(claude_message_id=\? AND claude_request_id=\?\)`, plan,
 			"probe %d must use both Claude snapshot identity columns", i)
 	}
 	hydratePlanRows, hydratePlanErr := d.Reader().QueryContext(
-		ctx, "EXPLAIN QUERY PLAN "+capture.queries[3].query, capture.queries[3].args...,
+		ctx, "EXPLAIN QUERY PLAN "+capture.Queries[3].Query, capture.Queries[3].Args...,
 	)
 	require.NoError(t, hydratePlanErr)
 	defer hydratePlanRows.Close()

@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func stageCheckpointForCopyTest(
+func StageCheckpointForCopyTest(
 	tb testing.TB,
 	database *Artifact,
 	landing ArtifactCheckpointLanding,

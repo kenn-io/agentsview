@@ -14,7 +14,7 @@ func TestSessionPushEnumerationKeepsSourceStateLocal(t *testing.T) {
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	coretest.InsertSessionWithSourcePath(t, d.DB, "session", "claude", path)
-	baselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
+	coretest.BaselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
 	changed, err := d.MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "claude", "session", path,
 	)

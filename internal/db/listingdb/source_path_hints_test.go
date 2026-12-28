@@ -19,7 +19,7 @@ func TestSourceMissingTombstoneIsNotUserTrash(t *testing.T) {
 	userPath := filepath.Join(root, "user.jsonl")
 	coretest.InsertSessionWithSourcePath(t, d.DB, "missing", "claude", missingPath)
 	coretest.InsertSessionWithSourcePath(t, d.DB, "user", "claude", userPath)
-	baselineSessionSource(t, d.DB, coretest.DefaultMachine, "claude", missingPath)
+	coretest.BaselineSessionSource(t, sourcedb.New(d.DB), coretest.DefaultMachine, "claude", missingPath)
 	changed, err := sourcedb.New(d.DB).MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "claude", "missing", missingPath,
 	)

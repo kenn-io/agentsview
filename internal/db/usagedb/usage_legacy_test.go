@@ -51,7 +51,7 @@ func TestDailyUsageFactsMatchesLegacy(t *testing.T) {
 				name += "/journaled"
 			}
 			t.Run(name, func(t *testing.T) {
-				database := openDailyUsageFixtureDB(t)
+				database := New(dailyUsageFixture.Open(t))
 				if journaled {
 					warmJournaledUsage(t, database, test.filter)
 				}

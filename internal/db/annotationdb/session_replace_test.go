@@ -53,17 +53,6 @@ func replaceWrite(contents ...string) db.SessionBatchWrite {
 	return write
 }
 
-func trashedSessionIDs(t *testing.T, d *Annotation) []string {
-	t.Helper()
-	trashed, err := listingdb.New(d.DB).ListTrashedSessions(t.Context())
-	require.NoError(t, err)
-	var ids []string
-	for _, s := range trashed {
-		ids = append(ids, s.ID)
-	}
-	return ids
-}
-
 func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -81,7 +70,7 @@ func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 	copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, replaceWrite("new first", "new second"))
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(copyID, "replace:replaced:"), copyID)
-	assert.Equal(t, []string{copyID}, trashedSessionIDs(t, d))
+	assert.Equal(t, []string{copyID}, coretest.TrashedSessionIDs(t, listingdb.New(d.DB)))
 
 	live, err := d.GetAllMessages(ctx, "replace")
 	require.NoError(t, err)
@@ -186,7 +175,7 @@ func TestReplaceSessionKeepingTrashedCopyRollsBack(t *testing.T) {
 				require.ErrorContains(t, err, "replacement rejected")
 			}
 
-			assert.Empty(t, trashedSessionIDs(t, d))
+			assert.Empty(t, coretest.TrashedSessionIDs(t, listingdb.New(d.DB)))
 			after, err := d.GetAllMessages(ctx, "replace")
 			require.NoError(t, err)
 			assert.Equal(t, before, after)
@@ -209,7 +198,7 @@ func TestReplaceSessionKeepingTrashedCopyOnlyOnPinLoss(t *testing.T) {
 	copyID, err := d.ReplaceSessionKeepingTrashedCopy(t.Context(), write)
 	require.NoError(t, err)
 	assert.Empty(t, copyID)
-	assert.Empty(t, trashedSessionIDs(t, d))
+	assert.Empty(t, coretest.TrashedSessionIDs(t, listingdb.New(d.DB)))
 	pins, err := d.ListPinnedMessages(t.Context(), "replace", "")
 	require.NoError(t, err)
 	require.Len(t, pins, 2)
@@ -227,7 +216,7 @@ func TestReplaceSessionKeepingTrashedCopyRefusals(t *testing.T) {
 		write.Messages = seedReplaceSession(t, d)
 		_, err := d.ReplaceSessionKeepingTrashedCopy(t.Context(), write)
 		require.ErrorIs(t, err, db.ErrReplaceUnchanged)
-		assert.Empty(t, trashedSessionIDs(t, d))
+		assert.Empty(t, coretest.TrashedSessionIDs(t, listingdb.New(d.DB)))
 	})
 	t.Run("trashed", func(t *testing.T) {
 		d := testDB(t)
@@ -235,7 +224,7 @@ func TestReplaceSessionKeepingTrashedCopyRefusals(t *testing.T) {
 		require.NoError(t, d.SoftDeleteSession(t.Context(), "replace"))
 		_, err := d.ReplaceSessionKeepingTrashedCopy(t.Context(), replaceWrite("first"))
 		require.ErrorIs(t, err, db.ErrSessionTrashed)
-		assert.Equal(t, []string{"replace"}, trashedSessionIDs(t, d))
+		assert.Equal(t, []string{"replace"}, coretest.TrashedSessionIDs(t, listingdb.New(d.DB)))
 	})
 }
 
@@ -401,7 +390,7 @@ func TestRewindCopyNotifications(t *testing.T) {
 				_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
 			}
 			require.NoError(t, err)
-			ids := trashedSessionIDs(t, d)
+			ids := coretest.TrashedSessionIDs(t, listingdb.New(d.DB))
 			require.Len(t, ids, 1)
 			pins, err := d.ListPinnedMessages(ctx, ids[0], "")
 			require.NoError(t, err)

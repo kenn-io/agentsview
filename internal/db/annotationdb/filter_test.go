@@ -10,42 +10,6 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-func TestSidebarSessionIndexStarredIncludesStarredDescendantRoot(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-
-	coretest.InsertSession(t, d.DB, "unstarred-newer", "proj", func(s *db.Session) {
-		s.EndedAt = new("2024-01-20T00:00:00Z")
-		s.MessageCount = 5
-		s.UserMessageCount = 2
-	})
-	rootID := "root"
-	coretest.InsertSession(t, d.DB, rootID, "proj", func(s *db.Session) {
-		s.EndedAt = new("2024-01-01T00:00:00Z")
-		s.MessageCount = 5
-		s.UserMessageCount = 2
-	})
-	coretest.InsertSession(t, d.DB, "starred-child", "proj", func(s *db.Session) {
-		s.EndedAt = new("2024-01-10T00:00:00Z")
-		s.MessageCount = 2
-		s.UserMessageCount = 1
-		s.ParentSessionID = &rootID
-		s.RelationshipType = "subagent"
-	})
-	ok, err := d.StarSession(t.Context(), "starred-child")
-	require.NoError(t, err, "StarSession")
-	require.True(t, ok, "starred-child should exist")
-
-	index, err := listingdb.New(d.DB).GetSidebarSessionIndex(t.Context(), db.SessionFilter{
-		Starred: true,
-		Limit:   1,
-	})
-	coretest.RequireNoError(t, err, "GetSidebarSessionIndex")
-	require.Empty(t, index.NextCursor)
-	require.Equal(t, 1, index.Total, "total starred root groups")
-	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "starred-child"})
-}
-
 func TestListSessionsHasSecret(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

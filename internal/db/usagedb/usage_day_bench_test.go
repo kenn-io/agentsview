@@ -9,35 +9,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/money"
 )
-
-func warmUsageCacheForBench(b *testing.B, d *Usage, from, to string) {
-	b.Helper()
-	_, err := d.GetDailyUsage(b.Context(), UsageFilter{From: from, To: to, Timezone: "UTC", SkipSessionCounts: true})
-	require.NoError(b, err)
-	require.NoError(b, d.StartUsageCacheBackfill(b.Context()))
-	require.NoError(b, d.WaitUsageCacheBackfill(b.Context()))
-	d.StopUsageCacheBackfill()
-}
-
-var benchUsagePricing = []db.ModelPricing{
-	{
-		ModelPattern: "bench-sonnet", InputPerMTok: money.Money{Microdollars: 3_000_000},
-		OutputPerMTok:    money.Money{Microdollars: 15_000_000},
-		CacheReadPerMTok: money.Money{Microdollars: 300_000}, CacheCreationPerMTok: money.Money{Microdollars: 3_750_000},
-	},
-	{
-		ModelPattern: "bench-opus", InputPerMTok: money.Money{Microdollars: 15_000_000},
-		OutputPerMTok:    money.Money{Microdollars: 75_000_000},
-		CacheReadPerMTok: money.Money{Microdollars: 1_500_000}, CacheCreationPerMTok: money.Money{Microdollars: 18_750_000},
-	},
-}
 
 func seedUncachedDailyBenchDB(b *testing.B, sessions int) *Usage {
 	b.Helper()
 	d := testDB(b)
-	require.NoError(b, d.UpsertModelPricing(benchUsagePricing))
+	require.NoError(b, d.UpsertModelPricing(coretest.BenchUsagePricing))
 
 	agents := []string{"claude", "codex", "antigravity"}
 	models := []string{"bench-sonnet", "bench-opus"}
@@ -68,7 +45,9 @@ func seedUncachedDailyBenchDB(b *testing.B, sessions int) *Usage {
 		_, err := d.WriteSessionBatchAtomic(b.Context(), writes)
 		require.NoError(b, err)
 	}
-	warmUsageCacheForBench(b, d, "2026-08-04", "2026-08-10")
+	_, err := d.GetDailyUsage(b.Context(), UsageFilter{From: "2026-08-04", To: "2026-08-10", Timezone: "UTC", SkipSessionCounts: true})
+	require.NoError(b, err)
+	coretest.BackfillUsageCache(b, d)
 	return d
 }
 

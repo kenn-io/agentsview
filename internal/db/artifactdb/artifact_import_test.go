@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-func artifactImportTestWork(origin string, sequence int) ArtifactImportWork {
+func ArtifactImportTestWork(origin string, sequence int) ArtifactImportWork {
 	return ArtifactImportWork{
 		Origin: origin,
 		Kind:   "checkpoints",
@@ -28,7 +28,7 @@ func TestArtifactImportQueueExactClaims(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	work := artifactImportTestWork("peer-a1b2c3", 2)
+	work := ArtifactImportTestWork("peer-a1b2c3", 2)
 	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
 	// Older builds deferred this checkpoint until a decoder upgrade.
 	_, err := database.Writer().ExecContext(ctx, "UPDATE artifact_import_queue SET required_manifest_version = 99")
@@ -54,7 +54,7 @@ func TestArtifactImportQueueIdentityAndSequenceAuthority(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	work := artifactImportTestWork("peer-a1b2c3", 1)
+	work := ArtifactImportTestWork("peer-a1b2c3", 1)
 
 	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
 	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
@@ -65,12 +65,12 @@ func TestArtifactImportQueueIdentityAndSequenceAuthority(t *testing.T) {
 	require.ErrorIs(t, err, ErrArtifactImportConflict)
 
 	for sequence := 2; sequence <= 3; sequence++ {
-		next := artifactImportTestWork(work.Origin, sequence)
+		next := ArtifactImportTestWork(work.Origin, sequence)
 		next.SHA256 = strings.Repeat(string(rune('a'+sequence)), 64)
 		require.NoError(t, database.EnqueueArtifactImport(ctx, next))
 	}
 	require.NoError(t, database.EnqueueArtifactImport(
-		ctx, artifactImportTestWork(work.Origin, 2),
+		ctx, ArtifactImportTestWork(work.Origin, 2),
 	))
 
 	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
@@ -90,7 +90,7 @@ func TestArtifactImportQueueAttemptAndStaleAcknowledgement(t *testing.T) {
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.EnqueueArtifactImport(
-		ctx, artifactImportTestWork("peer-a1b2c3", 1),
+		ctx, ArtifactImportTestWork("peer-a1b2c3", 1),
 	))
 
 	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
@@ -143,7 +143,7 @@ func TestArtifactImportQuarantineIntentIsDurableAndExact(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	work := artifactImportTestWork("peer-a1b2c3", 1)
+	work := ArtifactImportTestWork("peer-a1b2c3", 1)
 	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
 	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
 	require.NoError(t, err)
@@ -183,7 +183,7 @@ func TestArtifactImportQueuePaginationDoesNotRetryAttemptedPage(t *testing.T) {
 	database := testDB(t)
 	ctx := t.Context()
 	for i := 1; i <= 3; i++ {
-		work := artifactImportTestWork(fmt.Sprintf("peer-%04d", i), 1)
+		work := ArtifactImportTestWork(fmt.Sprintf("peer-%04d", i), 1)
 		work.SHA256 = fmt.Sprintf("%064x", i)
 		require.NoError(t, database.EnqueueArtifactImport(ctx, work))
 	}
@@ -212,7 +212,7 @@ func TestArtifactImportQueueStatsAndLimits(
 ) {
 	database := testDB(t)
 	ctx := t.Context()
-	work := artifactImportTestWork("peer-a1b2c3", 1)
+	work := ArtifactImportTestWork("peer-a1b2c3", 1)
 	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
 
 	count, oldest, err := database.ArtifactImportQueueStats(ctx)
@@ -294,7 +294,7 @@ func TestArtifactImportQueueRejectsInvalidClaims(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			work := artifactImportTestWork("peer-a1b2c3", 1)
+			work := ArtifactImportTestWork("peer-a1b2c3", 1)
 			tc.mutate(&work)
 			err := database.EnqueueArtifactImport(ctx, work)
 			require.Error(t, err)
@@ -911,7 +911,7 @@ func TestPruneArtifactCheckpointStagesIsBoundedAndKeepsCurrentLanding(
 	require.NoError(t, database.RecordArtifactCheckpointLandingFromStage(ctx, first))
 	unlanded := first
 	unlanded.Sequence = 2
-	stageCheckpointForCopyTest(t, database, unlanded, nil, 0, true)
+	StageCheckpointForCopyTest(t, database, unlanded, nil, 0, true)
 
 	current := ArtifactCheckpointLanding{
 		Origin: origin, Sequence: 3,
@@ -977,6 +977,6 @@ func landCheckpointForTest(
 			Origin: landing.Origin, GID: gid, ManifestHash: hash, ImportedSessionID: gid,
 		}))
 	}
-	stageCheckpointForCopyTest(tb, database, landing, entries, 0, true)
+	StageCheckpointForCopyTest(tb, database, landing, entries, 0, true)
 	require.NoError(tb, database.RecordArtifactCheckpointLandingFromStage(ctx, landing))
 }

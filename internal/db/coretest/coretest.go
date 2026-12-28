@@ -45,11 +45,11 @@ func MkdirTempWithCleanup(tb testing.TB) string {
 // Open creates a temporary archive and closes it when the test completes.
 func Open(tb testing.TB) *db.DB {
 	tb.Helper()
-	routeBenchmarkLogs(tb)
+	RouteBenchmarkLogs(tb)
 	return OpenAt(tb, filepath.Join(MkdirTempWithCleanup(tb), "test.db"))
 }
 
-// routeBenchmarkLogs sends the package's global log output through the
+// RouteBenchmarkLogs sends the package's global log output through the
 // benchmark's own output for its duration. go test prints a benchmark's
 // name before the timed loop and its numbers after, so a log line
 // written straight to stderr in between (the slow InsertMessages
@@ -58,7 +58,7 @@ func Open(tb testing.TB) *db.DB {
 // b.Output is printed after the result line instead. Tests are left
 // alone: parallel tests share the one global logger, so a per-test swap
 // could point it at a test that has already finished.
-func routeBenchmarkLogs(tb testing.TB) {
+func RouteBenchmarkLogs(tb testing.TB) {
 	tb.Helper()
 	b, ok := tb.(*testing.B)
 	if !ok {

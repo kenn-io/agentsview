@@ -25,7 +25,7 @@ func TestActivityReportTerminalLookupIndex(t *testing.T) {
 					s.StartedAt = coretest.Ptr("2026-06-15T23:59:00Z")
 					s.EndedAt = coretest.Ptr("2026-06-15T23:59:30Z")
 				})
-				timingInsertToolResultEvent(t, d, status, 0, 0,
+				coretest.TimingInsertToolResultEvent(t, d.DB, status, 0, 0,
 					"call", status, "2026-06-16T00:01:00Z", 0)
 			}
 			if upgrade {

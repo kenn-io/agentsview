@@ -32,13 +32,13 @@ func TestDeleteSession_LargeSessionFTSDelete(t *testing.T) {
 }
 
 func BenchmarkDeleteSessionLargeFTS(b *testing.B) {
-	routeDBBenchLogs(b)
+	coretest.RouteBenchmarkLogs(b)
 	parentDir := b.TempDir()
 	b.ReportAllocs()
 	for b.Loop() {
 		func() {
 			b.StopTimer()
-			d, cleanup := openLargeSessionFixtureDB(b, parentDir, true)
+			d, cleanup := openLargeSessionFixtureDB(b, parentDir, &largeSessionPoisonFixture)
 			defer cleanup()
 			coretest.RequireFTS(b, d.DB)
 			schemaBefore := readSchemaVersion(b, d)

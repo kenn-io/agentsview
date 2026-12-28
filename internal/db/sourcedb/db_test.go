@@ -42,7 +42,7 @@ func TestSoftDeleteKeepsSourceMissingStateIndependent(t *testing.T) {
 			s.Agent = "claude"
 			s.FilePath = &path
 		})
-		baselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
+		coretest.BaselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
 		changed, err := d.MarkSessionSourceMissing(
 			ctx, coretest.DefaultMachine, "claude", id, path,
 		)

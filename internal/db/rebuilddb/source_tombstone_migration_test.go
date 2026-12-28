@@ -18,7 +18,7 @@ func TestSourceMissingStateSurvivesRebuildOrphanCopy(t *testing.T) {
 	source := coretest.OpenUnmanaged(t, sourcePath, "source archive")
 	physicalPath := filepath.Join(dir, "missing.jsonl")
 	coretest.InsertSessionWithSourcePath(t, source, "session", "claude", physicalPath)
-	baselineSessionSource(t, source, coretest.DefaultMachine, "claude", physicalPath)
+	coretest.BaselineSessionSource(t, sourcedb.New(source), coretest.DefaultMachine, "claude", physicalPath)
 	changed, err := sourcedb.New(source).MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "claude", "session", physicalPath,
 	)
@@ -44,7 +44,7 @@ func TestRebuildMetadataDoesNotRehideReappearedSource(t *testing.T) {
 	physicalPath := filepath.Join(dir, "session.jsonl")
 	source := coretest.OpenUnmanaged(t, sourcePath, "source archive")
 	coretest.InsertSessionWithSourcePath(t, source, "session", "claude", physicalPath)
-	baselineSessionSource(t, source, coretest.DefaultMachine, "claude", physicalPath)
+	coretest.BaselineSessionSource(t, sourcedb.New(source), coretest.DefaultMachine, "claude", physicalPath)
 	changed, err := sourcedb.New(source).MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "claude", "session", physicalPath,
 	)

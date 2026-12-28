@@ -2474,12 +2474,6 @@ func assertNoBannedJSONKeys(t *testing.T, v any) {
 	}
 }
 
-func sortableInt(v int) string {
-	return string(rune('a'+(v/100)%10)) +
-		string(rune('a'+(v/10)%10)) +
-		string(rune('a'+v%10))
-}
-
 func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) {
 	t.Parallel()
 	d := New(analyticsdb.New(usagedb.New(coretest.TestSessionExportDB(t))))

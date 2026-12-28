@@ -111,7 +111,7 @@ func seedActivityRunSessions(t *testing.T, d *Analytics, rng *rand.Rand, hot []t
 			default:
 				ts = at.Add(time.Duration(rng.Int64N(int64(900 * time.Second))))
 			}
-			timingInsertToolResultEvent(t, d, id, rng.IntN(max(1, len(messages))), rng.IntN(2),
+			coretest.TimingInsertToolResultEvent(t, d.DB, id, rng.IntN(max(1, len(messages))), rng.IntN(2),
 				fmt.Sprintf("call-%d", e), "completed", format(ts), e)
 		}
 	}

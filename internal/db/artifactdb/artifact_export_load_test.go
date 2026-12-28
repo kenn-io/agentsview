@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-func smallArtifactExportLoadLimits() ArtifactExportLoadLimits {
+func SmallArtifactExportLoadLimits() ArtifactExportLoadLimits {
 	return ArtifactExportLoadLimits{
 		Messages: 2, UsageEvents: 2,
 		MessageToolCalls: 2, ToolResultEvents: 2,
@@ -30,7 +30,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			artifactExportLoadMessage(1),
 		}))
 		data, err := database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.NoError(t, err)
 		assert.Len(t, data.Messages, 2)
@@ -41,7 +41,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			artifactExportLoadMessage(2),
 		}))
 		_, err = database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
 	})
@@ -54,7 +54,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			artifactExportLoadUsageEvent(1),
 		}))
 		data, err := database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.NoError(t, err)
 		assert.Len(t, data.UsageEvents, 2)
@@ -65,7 +65,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			artifactExportLoadUsageEvent(2),
 		}))
 		_, err = database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
 	})
@@ -80,7 +80,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			},
 		}}))
 		data, err := database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.NoError(t, err)
 		require.Len(t, data.Messages, 1)
@@ -95,7 +95,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			},
 		}}))
 		_, err = database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
 	})
@@ -116,7 +116,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			},
 		}))
 		data, err := database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.NoError(t, err)
 		require.Len(t, data.Messages, 2)
@@ -140,7 +140,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			},
 		}))
 		_, err = database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
 	})
@@ -157,7 +157,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			ToolCalls: []db.ToolCall{call},
 		}}))
 		data, err := database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.NoError(t, err)
 		require.Len(t, data.Messages, 1)
@@ -172,7 +172,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			ToolCalls: []db.ToolCall{call},
 		}}))
 		_, err = database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
 	})
@@ -191,7 +191,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			ToolCalls: []db.ToolCall{first, second},
 		}}))
 		data, err := database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.NoError(t, err)
 		require.Len(t, data.Messages, 1)
@@ -207,7 +207,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 			ToolCalls: []db.ToolCall{first, second},
 		}}))
 		_, err = database.LoadArtifactExportData(
-			t.Context(), "session", smallArtifactExportLoadLimits(),
+			t.Context(), "session", SmallArtifactExportLoadLimits(),
 		)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
 	})
@@ -223,7 +223,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		_, err = database.Writer().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=? WHERE session_id='session'`, encoded)
 		require.NoError(t, err)
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		limits.MessageBytes = 512
 		_, err = database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
@@ -233,7 +233,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 		content := strings.Repeat("x", 600)
 		message := db.Message{SessionID: "session", Role: "user", Content: content, DialogueText: &content}
 		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{message}))
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		limits.MessageBytes = 1000
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
@@ -253,7 +253,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 			SessionID: "session", Role: "user", Content: content,
 			ThinkingText: "plan", DialogueText: &dialogue, HasThinking: true,
 		}}))
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		// Four role bytes, 38 content bytes, and four thinking bytes.
 		limits.MessageBytes = 46
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
@@ -273,7 +273,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Role: "assistant", Content: content, DialogueText: new(dialogue),
 		}}))
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		limits.MessageBytes = 1200
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
@@ -293,7 +293,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "user", Content: "abcd",
 		}}))
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		limits.MessageBytes = 8
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
@@ -310,7 +310,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 			SessionID: "session", Ordinal: 0, Role: "user", Content: "abcd",
 			PromptSource: "typed",
 		}}))
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		limits.MessageBytes = 13
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
@@ -326,7 +326,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 		require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{{
 			SessionID: "session", Source: "src", Model: "model",
 		}}))
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		limits.UsageBytes = 8
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
@@ -345,7 +345,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 				ToolName: "Read", Category: "file", InputJSON: "abcd",
 			}},
 		}}))
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		limits.MessageBytes = 12
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
@@ -367,7 +367,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 				}},
 			}},
 		}}))
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		limits.MessageBytes = 8
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
@@ -391,7 +391,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 				}},
 			}},
 		}}))
-		limits := smallArtifactExportLoadLimits()
+		limits := SmallArtifactExportLoadLimits()
 		limits.MessageBytes = 20
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
@@ -426,7 +426,7 @@ func TestLoadArtifactExportDataDoesNotHydrateMismatchedNestedRows(t *testing.T) 
 	require.NoError(t, err)
 
 	data, err := database.LoadArtifactExportData(
-		t.Context(), "session", smallArtifactExportLoadLimits(),
+		t.Context(), "session", SmallArtifactExportLoadLimits(),
 	)
 	require.NoError(t, err)
 	require.Len(t, data.Messages, 1)
@@ -435,7 +435,7 @@ func TestLoadArtifactExportDataDoesNotHydrateMismatchedNestedRows(t *testing.T) 
 }
 
 func BenchmarkLoadArtifactExportDataPreflightLimit(b *testing.B) {
-	limits := smallArtifactExportLoadLimits()
+	limits := SmallArtifactExportLoadLimits()
 	for _, count := range []int{3, 10_000} {
 		b.Run("messages_"+strconv.Itoa(count), func(b *testing.B) {
 			database := artifactExportLoadTestDB(b)

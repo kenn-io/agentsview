@@ -5,15 +5,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestSessionSource(t *testing.T) {
-	d := testSessionExportDB(t)
+	d := New(coretest.TestSessionExportDB(t))
 	ctx := t.Context()
 	_, found, err := d.SessionSourceRevision(ctx, "missing")
 	require.NoError(t, err)
 	require.False(t, found)
-	insertExportSession(t, d, db.Session{ID: "source", Project: "demo"})
+	coretest.InsertExportSession(t, d.DB, db.Session{ID: "source", Project: "demo"})
 	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
 	revision, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
@@ -35,8 +36,8 @@ func TestSessionSource(t *testing.T) {
 func TestSessionSourceMissingIdentity(t *testing.T) {
 	for _, key := range []string{db.ArchiveMetadataArchiveIDKey, db.ArchiveMetadataDatabaseIDKey} {
 		t.Run(key, func(t *testing.T) {
-			d := testSessionExportDB(t)
-			insertExportSession(t, d, db.Session{ID: "source", Project: "demo"})
+			d := New(coretest.TestSessionExportDB(t))
+			coretest.InsertExportSession(t, d.DB, db.Session{ID: "source", Project: "demo"})
 			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
 			_, found, err := d.SessionSourceRevision(t.Context(), "source")
 			require.NoError(t, err)
@@ -50,9 +51,9 @@ func TestSessionSourceMissingIdentity(t *testing.T) {
 }
 
 func TestSessionSourceIdentityChanges(t *testing.T) {
-	d := testSessionExportDB(t)
+	d := New(coretest.TestSessionExportDB(t))
 	ctx := t.Context()
-	insertExportSession(t, d, db.Session{ID: "source", Project: "demo"})
+	coretest.InsertExportSession(t, d.DB, db.Session{ID: "source", Project: "demo"})
 	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
 	before, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
@@ -72,8 +73,8 @@ func TestSessionSourceIdentityChanges(t *testing.T) {
 }
 
 func TestSessionSourceZeroRevision(t *testing.T) {
-	d := testSessionExportDB(t)
-	insertExportSession(t, d, db.Session{ID: "source", Project: "demo"})
+	d := New(coretest.TestSessionExportDB(t))
+	coretest.InsertExportSession(t, d.DB, db.Session{ID: "source", Project: "demo"})
 	_, err := d.Writer().ExecContext(t.Context(), "UPDATE sessions SET transcript_revision=0 WHERE id='source'")
 	require.NoError(t, err)
 	_, found, err := d.SessionSourceRevision(t.Context(), "source")

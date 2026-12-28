@@ -1,8 +1,6 @@
 package exportdb
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"fmt"
 	"testing"
@@ -247,7 +245,7 @@ func TestReportingDigestMatchesCapturedBaseline(t *testing.T) {
 	canonical, err := export.MarshalCanonical(day)
 	require.NoError(t, err)
 	assert.Len(t, canonical, reportingBaselineByteCount)
-	assert.Equal(t, reportingBaselineSHA256, reportingBaselineDigest(canonical))
+	assert.Equal(t, reportingBaselineSHA256, coretest.HexSHA256(canonical))
 	assert.Len(t, day.Hours, 24)
 	assert.Equal(t, 2, stats.ActivityHistoryRows)
 	assert.Equal(t, 3, stats.PaddedUsageRows)
@@ -273,11 +271,6 @@ const (
 	reportingBaselineByteCount = 98677
 	reportingBaselineSHA256    = "3a6a869c18380c2fdcab1165022968c761385737a3416dc26f98efdf40694f2e"
 )
-
-func reportingBaselineDigest(value []byte) string {
-	sum := sha256.Sum256(value)
-	return hex.EncodeToString(sum[:])
-}
 
 func testReportingDateCountName(days int) string {
 	return fmt.Sprintf("dates-%d", days)

@@ -3922,3 +3922,28 @@ func TestRefreshExtractedSessionCoveragePreservesRevisionWhenUnchanged(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 }
+
+func TestReplaceSessionContentEndsScanStamped(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	seedExtractCandidate(t, d.DB, "sess-1", 2*time.Hour, nil)
+	msgs := []db.Message{{SessionID: "sess-1", Ordinal: 0, Role: "user", Content: "hi"}}
+	require.NoError(t, d.InsertMessages(ctx, msgs))
+
+	// The full-replace path persists messages, signals, and findings in one
+	// transaction; the mid-transaction invalidation must not leak out.
+	require.NoError(t, annotationdb.New(d.DB).ReplaceSessionContent(ctx, "sess-1",
+		[]db.Message{
+			{SessionID: "sess-1", Ordinal: 0, Role: "user", Content: "hello"},
+		},
+		db.SessionSignalUpdate{SecretsRulesVersion: "rules-v2"},
+		nil,
+	))
+	session, err := d.GetSession(ctx, "sess-1")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, "rules-v2", session.SecretsRulesVersion,
+		"an atomic content replace carries its own scan stamp")
+}

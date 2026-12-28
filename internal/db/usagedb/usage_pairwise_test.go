@@ -15,7 +15,7 @@ import (
 
 func TestDailyUsagePairwiseSharedSessions(t *testing.T) {
 	t.Parallel()
-	d := openDailyUsageFixtureDB(t)
+	d := New(dailyUsageFixture.Open(t))
 	d.SetCustomPricing(map[string]config.CustomModelRate{
 		"model-a": {InputMicrodollarsPerMTok: 2000000, OutputMicrodollarsPerMTok: 10000000},
 		"gpt-5":   {InputMicrodollarsPerMTok: 2500000, OutputMicrodollarsPerMTok: 10000000},

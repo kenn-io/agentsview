@@ -1,16 +1,13 @@
 package annotationdb
 
 import (
-	"context"
 	"database/sql"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,14 +27,21 @@ const (
 )
 
 var (
-	largeSessionTemplateBuildMu sync.Mutex
+	largeSessionOnlyFixture = coretest.Fixture{Name: "large-session-only", Seed: seedLargeSession}
 
-	largeSessionOnlyOnce sync.Once
-	largeSessionOnlyPath string
-
-	largeSessionPoisonOnce sync.Once
-	largeSessionPoisonPath string
+	largeSessionPoisonFixture = coretest.Fixture{Name: "large-session-poison", Seed: func(tb testing.TB, d *db.DB) {
+		tb.Helper()
+		seedLargeSession(tb, d)
+		seedCrossSessionFKGrowth(tb, New(d), largeSessionNeighborPrefix, crossSessionNeighborCount, crossSessionToolCallsPerNeighbor)
+	}}
 )
+
+func seedLargeSession(tb testing.TB, d *db.DB) {
+	tb.Helper()
+	coretest.InsertSession(tb, d, largeSessionFixtureID, "proj")
+	coretest.InsertMessages(tb, d,
+		largeSessionMessages(largeSessionFixtureID, largeSessionFixtureToken)...)
+}
 
 func largeSessionMessages(sessionID, blobToken string) []db.Message {
 	const n = 1000
@@ -76,83 +80,18 @@ func openBulkFTSDeleteFixtureDB(t *testing.T, withFKPoison bool) *Annotation {
 	return d
 }
 
-func openLargeSessionFixtureDB(b *testing.B, parentDir string, withFKPoison bool) (*Annotation, func()) {
+func openLargeSessionFixtureDB(b *testing.B, parentDir string, fixture *coretest.Fixture) (*Annotation, func()) {
 	b.Helper()
-
-	var src string
-	if withFKPoison {
-		largeSessionPoisonOnce.Do(func() {
-			largeSessionPoisonPath = buildLargeSessionFixtureTemplate(b, true)
-		})
-		src = largeSessionPoisonPath
-	} else {
-		largeSessionOnlyOnce.Do(func() {
-			largeSessionOnlyPath = buildLargeSessionFixtureTemplate(b, false)
-		})
-		src = largeSessionOnlyPath
-	}
 
 	iterDir := filepath.Join(parentDir, "iter")
 	require.NoError(b, os.RemoveAll(iterDir))
 	require.NoError(b, os.MkdirAll(iterDir, 0o700), "create large-session iteration dir")
-	dst := filepath.Join(iterDir, "test.db")
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		require.NoError(b,
-			coretest.CopyTemplateDBFile(src+suffix, dst+suffix, suffix == ""),
-			"copy large-session fixture %q", suffix)
-	}
-	d, err := db.OpenPreparedTestDB(dst)
-	if err != nil {
-		_ = os.RemoveAll(iterDir)
-		require.NoError(b, err, "open large-session fixture")
-	}
+	d := fixture.OpenAt(b, filepath.Join(iterDir, "test.db"))
 	cleanup := sync.OnceFunc(func() {
 		require.NoError(b, d.Close())
 		_ = os.RemoveAll(iterDir)
 	})
 	return New(d), cleanup
-}
-
-func routeDBBenchLogs(b *testing.B) {
-	b.Helper()
-	prev := log.Writer()
-	log.SetOutput(b.Output())
-	b.Cleanup(func() { log.SetOutput(prev) })
-}
-
-func buildLargeSessionFixtureTemplate(
-	tb testing.TB, withFKPoison bool,
-) string {
-	tb.Helper()
-
-	largeSessionTemplateBuildMu.Lock()
-	defer largeSessionTemplateBuildMu.Unlock()
-
-	dirName := "large-session-only"
-	if withFKPoison {
-		dirName = "large-session-poison"
-	}
-	dir := filepath.Join(coretest.FixtureDir, dirName)
-	require.NoError(tb, os.MkdirAll(dir, 0o700), "create large-session fixture dir")
-	var err error
-	path := filepath.Join(dir, "test.db")
-	require.NoError(tb, coretest.CopyTemplate(tb, path),
-		"copy base db template for large-session fixture")
-
-	d, err := db.OpenPreparedTestDB(path)
-	require.NoError(tb, err, "open large-session template")
-	coretest.InsertSession(tb, d, largeSessionFixtureID, "proj")
-	coretest.InsertMessages(tb, d,
-		largeSessionMessages(largeSessionFixtureID, largeSessionFixtureToken)...)
-	if withFKPoison {
-		seedCrossSessionFKGrowth(tb, New(d), largeSessionNeighborPrefix, crossSessionNeighborCount, crossSessionToolCallsPerNeighbor)
-	}
-	ctx, cancel := context.WithTimeout(tb.Context(), 10*time.Second)
-	defer cancel()
-	require.NoError(tb, d.CheckpointWALTruncate(ctx),
-		"checkpoint large-session template")
-	require.NoError(tb, d.Close(), "close large-session template")
-	return path
 }
 
 func seedCrossSessionFKGrowth(tb testing.TB, d *Annotation, sessionID string, neighbors, toolCallsEach int) {
@@ -252,7 +191,7 @@ func TestReplaceSessionMessages_LargeSession(t *testing.T) {
 }
 
 func BenchmarkReplaceSessionMessagesLarge(b *testing.B) {
-	routeDBBenchLogs(b)
+	coretest.RouteBenchmarkLogs(b)
 	parentDir := b.TempDir()
 	repl := make([]db.Message, 0, 10)
 	for i := range 10 {
@@ -262,7 +201,7 @@ func BenchmarkReplaceSessionMessagesLarge(b *testing.B) {
 	for b.Loop() {
 		func() {
 			b.StopTimer()
-			d, cleanup := openLargeSessionFixtureDB(b, parentDir, false)
+			d, cleanup := openLargeSessionFixtureDB(b, parentDir, &largeSessionOnlyFixture)
 			defer cleanup()
 			coretest.RequireFTS(b, d.DB)
 			b.StartTimer()
@@ -320,7 +259,7 @@ func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
 }
 
 func BenchmarkWriteSessionBatchReplaceMessagesLarge(b *testing.B) {
-	routeDBBenchLogs(b)
+	coretest.RouteBenchmarkLogs(b)
 	parentDir := b.TempDir()
 	repl := make([]db.Message, 0, 10)
 	for i := range 10 {
@@ -343,7 +282,7 @@ func BenchmarkWriteSessionBatchReplaceMessagesLarge(b *testing.B) {
 	for b.Loop() {
 		func() {
 			b.StopTimer()
-			d, cleanup := openLargeSessionFixtureDB(b, parentDir, true)
+			d, cleanup := openLargeSessionFixtureDB(b, parentDir, &largeSessionPoisonFixture)
 			defer cleanup()
 			coretest.RequireFTS(b, d.DB)
 			schemaBefore := readSchemaVersion(b, d)

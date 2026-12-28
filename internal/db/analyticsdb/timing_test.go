@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // TestAssembleTiming_HermesBackfilledEndedAtStopsReportingRunning is proof
@@ -68,7 +69,7 @@ func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 		"go", "2026-04-26T10:00:00Z", false)
 	timingInsertMessage(t, d, "solo", 1, "assistant",
 		"running test", "2026-04-26T10:00:01Z", true)
-	timingInsertToolCall(t, d, "solo", timingMsgID(t, d, "solo", 1),
+	timingInsertToolCall(t, d, "solo", coretest.MessageID(t, d.DB, "solo", 1),
 		"tu_1", "Bash", "Bash", "")
 	timingInsertMessage(t, d, "solo", 2, "user",
 		"PreToolUse hook output", "2026-04-26T10:00:02Z", false)
@@ -84,12 +85,12 @@ func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 		"run", "2026-04-26T10:00:00Z", false)
 	timingInsertMessage(t, d, "completed-call", 1, "assistant",
 		"finishing", "2026-04-26T10:00:01Z", true)
-	completedCallMsgID := timingMsgID(t, d, "completed-call", 1)
+	completedCallMsgID := coretest.MessageID(t, d.DB, "completed-call", 1)
 	timingInsertToolCall(t, d, "completed-call", completedCallMsgID,
 		"tu_done", "task_complete", "Other", "")
-	timingInsertToolResultEvent(t, d, "completed-call", 1, 0,
+	coretest.TimingInsertToolResultEvent(t, d.DB, "completed-call", 1, 0,
 		"tu_done", "started", "2026-04-26T10:00:01.100Z", 0)
-	timingInsertToolResultEvent(t, d, "completed-call", 1, 0,
+	coretest.TimingInsertToolResultEvent(t, d.DB, "completed-call", 1, 0,
 		"tu_done", "completed", "2026-04-26T10:00:04.825Z", 1)
 	timingInsertMessage(t, d, "completed-call", 2, "user",
 		"next request", "2026-04-26T22:38:05Z", false)
@@ -101,7 +102,7 @@ func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 	timingInsertMessage(t, d, "fallback", 1, "assistant",
 		"doing", "2026-04-26T10:00:10Z", true)
 	timingInsertToolCall(t, d, "fallback",
-		timingMsgID(t, d, "fallback", 1),
+		coretest.MessageID(t, d.DB, "fallback", 1),
 		"tu_1", "Bash", "Bash", "")
 
 	timingInsertSession(t, d, "running",
@@ -111,7 +112,7 @@ func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 	timingInsertMessage(t, d, "running", 1, "assistant",
 		"doing", "2026-04-26T10:00:10Z", true)
 	timingInsertToolCall(t, d, "running",
-		timingMsgID(t, d, "running", 1),
+		coretest.MessageID(t, d.DB, "running", 1),
 		"tu_1", "Bash", "Bash", "")
 
 	timingInsertSession(t, d, "non-monotonic",
@@ -121,7 +122,7 @@ func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 	timingInsertMessage(t, d, "non-monotonic", 1, "assistant",
 		"broken", "2026-04-26T10:00:25Z", true)
 	timingInsertToolCall(t, d, "non-monotonic",
-		timingMsgID(t, d, "non-monotonic", 1),
+		coretest.MessageID(t, d.DB, "non-monotonic", 1),
 		"tu_1", "Bash", "Bash", "")
 	timingInsertMessage(t, d, "non-monotonic", 2, "user",
 		"ok", "2026-04-26T10:00:00Z", false)
@@ -163,7 +164,7 @@ func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 	timingInsertMessage(t, d, "parent", 1, "assistant",
 		"spawning", "2026-04-26T10:00:01Z", true)
 	timingInsertToolCall(t, d, "parent",
-		timingMsgID(t, d, "parent", 1),
+		coretest.MessageID(t, d.DB, "parent", 1),
 		"tu_a", "Agent", "Task", "child")
 	timingInsertMessage(t, d, "parent", 2, "user",
 		"done", "2026-04-26T10:02:16Z", false)
@@ -283,12 +284,12 @@ func TestGetSessionTiming_LegacyPrefixAndChildPrecedence(t *testing.T) {
 		"run", "2026-04-26T10:00:00Z", false)
 	timingInsertMessage(t, d, "prefix-child", 1, "assistant",
 		"spawning", "2026-04-26T10:00:01Z", true)
-	callMessageID := timingMsgID(t, d, "prefix-child", 1)
+	callMessageID := coretest.MessageID(t, d.DB, "prefix-child", 1)
 	timingInsertToolCall(t, d, "prefix-child", callMessageID,
 		"tu_child", "Agent", "Task", "prefix-child-child")
-	timingInsertToolResultEvent(t, d, "prefix-child", 1, 0,
+	coretest.TimingInsertToolResultEvent(t, d.DB, "prefix-child", 1, 0,
 		"tu_child", "started", "2026-04-26T10:00:01Z", 0)
-	timingInsertToolResultEvent(t, d, "prefix-child", 1, 0,
+	coretest.TimingInsertToolResultEvent(t, d.DB, "prefix-child", 1, 0,
 		"tu_child", "completed", "2026-04-26T10:00:01.500Z", 1)
 	timingInsertMessage(t, d, "prefix-child", 2, "user",
 		"This session is being continued from another session.",
@@ -459,20 +460,6 @@ func timingInsertMessage(
 	require.NoError(t, err, "timingInsertMessage %s/%d", sessionID, ordinal)
 }
 
-func timingMsgID(
-	t *testing.T, d *Analytics, sessionID string, ordinal int,
-) int64 {
-	t.Helper()
-	var id int64
-	err := d.Reader().QueryRowContext(t.Context(),
-		`SELECT id FROM messages
-		 WHERE session_id = ? AND ordinal = ?`,
-		sessionID, ordinal,
-	).Scan(&id)
-	require.NoError(t, err, "timingMsgID %s/%d", sessionID, ordinal)
-	return id
-}
-
 func timingInsertToolCall(
 	t *testing.T, d *Analytics,
 	sessionID string, messageID int64,
@@ -490,22 +477,6 @@ func timingInsertToolCall(
 		VALUES (?, ?, ?, ?, ?, '{}', ?, 0)
 	`, sessionID, messageID, toolUseID, toolName, category, sub)
 	require.NoError(t, err, "timingInsertToolCall %s/%d", sessionID, messageID)
-}
-
-func timingInsertToolResultEvent(
-	t *testing.T, d *Analytics, sessionID string, messageOrdinal, callIndex int,
-	toolUseID, status, timestamp string, eventIndex int,
-) {
-	t.Helper()
-	_, err := d.Writer().ExecContext(t.Context(), `
-		INSERT INTO tool_result_events
-			(session_id, tool_call_message_ordinal, call_index,
-			 tool_use_id, source, status, content, timestamp, event_index)
-		VALUES (?, ?, ?, ?, 'tool_execution', ?, '', ?, ?)
-	`, sessionID, messageOrdinal, callIndex, toolUseID, status, timestamp,
-		eventIndex)
-	require.NoError(t, err, "timingInsertToolResultEvent %s/%d", sessionID,
-		eventIndex)
 }
 
 func TestAssembleTimingPatchPaths(t *testing.T) {

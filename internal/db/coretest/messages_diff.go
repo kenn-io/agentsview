@@ -74,3 +74,14 @@ func StripRowIdentity(msgs []db.Message) []db.Message {
 	}
 	return out
 }
+
+// MessageID returns the row ID of one message.
+func MessageID(t *testing.T, d *db.DB, sessionID string, ordinal int) int64 {
+	t.Helper()
+	var id int64
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(),
+		`SELECT id FROM messages WHERE session_id = ? AND ordinal = ?`,
+		sessionID, ordinal,
+	).Scan(&id), "message ID %s/%d", sessionID, ordinal)
+	return id
+}

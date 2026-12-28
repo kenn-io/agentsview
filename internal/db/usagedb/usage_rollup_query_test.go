@@ -73,7 +73,7 @@ func TestVerifyUsageRollupQueryChecksEveryChunk(t *testing.T) {
 
 func TestUsageRollupDailyMatchesFacts(t *testing.T) {
 	t.Parallel()
-	database := openDailyUsageFixtureDB(t)
+	database := New(dailyUsageFixture.Open(t))
 	for _, filter := range []UsageFilter{
 		{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"},
 		{
@@ -85,8 +85,8 @@ func TestUsageRollupDailyMatchesFacts(t *testing.T) {
 			ExcludeAgent: "codex",
 		},
 	} {
-		facts := getDailyUsageLegacyForRollupTest(t, database, filter)
-		rollup := getDailyUsageRollupForTest(t, database, filter)
+		facts := GetDailyUsageLegacyForRollupTest(t, database, filter)
+		rollup := GetDailyUsageRollupForTest(t, database, filter)
 		assert.Equal(t, facts, rollup)
 	}
 }
@@ -127,8 +127,8 @@ func TestUsageRollupDailyMatchesFactsForCrossSessionSnapshots(t *testing.T) {
 			Project: "project-b",
 		},
 	} {
-		facts := getDailyUsageLegacyForRollupTest(t, database, filter)
-		rollup := getDailyUsageRollupForTest(t, database, filter)
+		facts := GetDailyUsageLegacyForRollupTest(t, database, filter)
+		rollup := GetDailyUsageRollupForTest(t, database, filter)
 		assert.Equal(t, facts, rollup)
 	}
 }
@@ -159,8 +159,8 @@ func TestUsageRollupDailyMatchesCursorAutomatedScope(t *testing.T) {
 			AutomatedScope: "automated",
 		},
 	} {
-		legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-		rollup := getDailyUsageRollupForTest(t, database, filter)
+		legacy := GetDailyUsageLegacyForRollupTest(t, database, filter)
+		rollup := GetDailyUsageRollupForTest(t, database, filter)
 		assert.Equal(t, legacy, rollup)
 	}
 }
@@ -190,8 +190,8 @@ func TestUsageRollupDailyMatchesLastCopilotReportedCost(t *testing.T) {
 	))
 	for _, filter := range []UsageFilter{{}, {Model: " , "}, {ExcludeModel: " , "}, {Model: " , ", ExcludeModel: " , "}} {
 		filter.From, filter.To, filter.Timezone = "2026-08-10", "2026-08-10", "UTC"
-		legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-		rollup := getDailyUsageRollupForTest(t, database, filter)
+		legacy := GetDailyUsageLegacyForRollupTest(t, database, filter)
+		rollup := GetDailyUsageRollupForTest(t, database, filter)
 		assert.Equal(t, money.MustParseDollars("3.00"), legacy.Totals.TotalCost)
 		assert.Equal(t, legacy, rollup)
 		legacyTop, err := database.getTopSessionsByCostLegacy(t.Context(), filter, 10)
@@ -239,8 +239,8 @@ func TestUsageRollupUniqueClaudeSessionStoresNoExceptions(t *testing.T) {
 	require.NoError(t, database.InsertMessages(t.Context(), messages))
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
 
-	legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-	rollup := getDailyUsageRollupForTest(t, database, filter)
+	legacy := GetDailyUsageLegacyForRollupTest(t, database, filter)
+	rollup := GetDailyUsageRollupForTest(t, database, filter)
 
 	assert.Equal(t, legacy, rollup)
 	assert.Equal(t, 42, rollup.Totals.OutputTokens)
@@ -261,8 +261,8 @@ func TestUsageRollupSameDaySnapshotDuplicateAggregates(t *testing.T) {
 	}}))
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
 
-	legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-	rollup := getDailyUsageRollupForTest(t, database, filter)
+	legacy := GetDailyUsageLegacyForRollupTest(t, database, filter)
+	rollup := GetDailyUsageRollupForTest(t, database, filter)
 
 	assert.Equal(t, legacy, rollup)
 	assert.Equal(t, 25, rollup.Totals.OutputTokens,
@@ -277,15 +277,15 @@ func TestUsageRollupSiblingArrivalInvalidatesFinalizedAggregate(t *testing.T) {
 	seedUsageSnapshotSession(t, database, "original", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
-	warm := getDailyUsageRollupForTest(t, database, filter)
+	warm := GetDailyUsageRollupForTest(t, database, filter)
 	require.Equal(t, 10, warm.Totals.OutputTokens)
 	require.Zero(t, countUsageRollupExceptionRows(t, database))
 
 	seedUsageSnapshotSession(t, database, "sibling", "project-b",
 		"2026-08-10T10:00:00Z", 0, 20, "model-a")
 
-	legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-	rollup := getDailyUsageRollupForTest(t, database, filter)
+	legacy := GetDailyUsageLegacyForRollupTest(t, database, filter)
+	rollup := GetDailyUsageRollupForTest(t, database, filter)
 	assert.Equal(t, legacy, rollup,
 		"a new cross-session sibling must invalidate the finalized aggregate")
 	assert.Equal(t, 20, rollup.Totals.OutputTokens)
@@ -299,7 +299,7 @@ func TestUsageRollupSiblingRemovalRestoresFinalizedAggregate(t *testing.T) {
 	seedUsageSnapshotSession(t, database, "sibling", "project-b",
 		"2026-08-10T10:00:00Z", 0, 20, "model-a")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
-	warm := getDailyUsageRollupForTest(t, database, filter)
+	warm := GetDailyUsageRollupForTest(t, database, filter)
 	require.Equal(t, 20, warm.Totals.OutputTokens)
 	require.Positive(t, countUsageRollupExceptionRows(t, database))
 
@@ -310,8 +310,8 @@ func TestUsageRollupSiblingRemovalRestoresFinalizedAggregate(t *testing.T) {
 		ClaudeMessageID: "unrelated-message", ClaudeRequestID: "unrelated-request",
 	}}))
 
-	legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-	rollup := getDailyUsageRollupForTest(t, database, filter)
+	legacy := GetDailyUsageLegacyForRollupTest(t, database, filter)
+	rollup := GetDailyUsageRollupForTest(t, database, filter)
 	assert.Equal(t, legacy, rollup)
 	assert.Equal(t, 30, rollup.Totals.OutputTokens,
 		"both requests must count once the identities no longer collide")
@@ -327,13 +327,13 @@ func TestUsageRollupSessionDeletionRestoresFinalizedAggregate(t *testing.T) {
 	seedUsageSnapshotSession(t, database, "sibling", "project-b",
 		"2026-08-10T10:00:00Z", 0, 20, "model-a")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
-	warm := getDailyUsageRollupForTest(t, database, filter)
+	warm := GetDailyUsageRollupForTest(t, database, filter)
 	require.Equal(t, 20, warm.Totals.OutputTokens)
 
 	require.NoError(t, database.DeleteSession(t.Context(), "sibling"))
 
-	legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-	rollup := getDailyUsageRollupForTest(t, database, filter)
+	legacy := GetDailyUsageLegacyForRollupTest(t, database, filter)
+	rollup := GetDailyUsageRollupForTest(t, database, filter)
 	assert.Equal(t, legacy, rollup)
 	assert.Equal(t, 10, rollup.Totals.OutputTokens,
 		"a deleted sibling must stop competing immediately")
@@ -569,8 +569,8 @@ func TestUsageRollupSeededRandomParitySweep(t *testing.T) {
 			Project: "project-a", Model: "model-a",
 		},
 	} {
-		legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-		rollup := getDailyUsageRollupForTest(t, database, filter)
+		legacy := GetDailyUsageLegacyForRollupTest(t, database, filter)
+		rollup := GetDailyUsageRollupForTest(t, database, filter)
 		assert.Equal(t, legacy, rollup, "required filter %#v", filter)
 	}
 
@@ -596,8 +596,8 @@ func TestUsageRollupSeededRandomParitySweep(t *testing.T) {
 		if filter.From != "" && filter.To != "" && filter.From > filter.To {
 			filter.From, filter.To = filter.To, filter.From
 		}
-		legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-		rollup := getDailyUsageRollupForTest(t, database, filter)
+		legacy := GetDailyUsageLegacyForRollupTest(t, database, filter)
+		rollup := GetDailyUsageRollupForTest(t, database, filter)
 		assert.Equal(t, legacy, rollup, "iteration %d filter %#v", iteration, filter)
 	}
 }
@@ -638,7 +638,7 @@ func TestUsageRollupQueryRejectsDifferentInstallOrPricing(t *testing.T) {
 	assert.ErrorIs(t, err, errUsageCacheSourceChanged)
 }
 
-func getDailyUsageLegacyForRollupTest(
+func GetDailyUsageLegacyForRollupTest(
 	t *testing.T, database *Usage, filter UsageFilter,
 ) DailyUsageResult {
 	t.Helper()
@@ -647,7 +647,7 @@ func getDailyUsageLegacyForRollupTest(
 	return daily
 }
 
-func getDailyUsageRollupForTest(
+func GetDailyUsageRollupForTest(
 	t *testing.T, database *Usage, filter UsageFilter,
 ) DailyUsageResult {
 	t.Helper()

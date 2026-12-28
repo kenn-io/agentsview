@@ -371,7 +371,7 @@ func TestUsageChangeJournalSpawnEdgeUpdates(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"owner", "child-a", "child-b"} {
-		keptActivitySession(t, d, id, "project-a", "2026-06-14")
+		coretest.KeptActivitySession(t, d.DB, id, "project-a", "2026-06-14")
 	}
 	result, err := d.Writer().ExecContext(ctx, `INSERT INTO tool_calls (message_id, session_id, tool_name, category, subagent_session_id)
 		SELECT id, 'owner', 'Task', 'Task', 'child-a' FROM messages WHERE session_id = 'owner' AND ordinal = 0`)

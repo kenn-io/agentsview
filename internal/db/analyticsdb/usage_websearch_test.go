@@ -15,8 +15,9 @@ import (
 func TestPositUsagePremiumLeavesWebSearchFeeUnadjusted(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := webSearchUsageDBForAgent(
-		t, "claude-websearch-test", 2, "posit-assistant")
+	d := testDB(t)
+	coretest.SeedWebSearchUsage(
+		t, d.DB, d, "claude-websearch-test", 2, "posit-assistant")
 
 	usage, err := d.GetSessionUsage(ctx, "sess-ws", true)
 	require.NoError(t, err)
@@ -43,7 +44,8 @@ func TestPositUsagePremiumLeavesWebSearchFeeUnadjusted(t *testing.T) {
 func TestAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := webSearchUsageDB(t, "claude-websearch-test", 2)
+	d := testDB(t)
+	coretest.SeedWebSearchUsage(t, d.DB, d, "claude-websearch-test", 2, "claude")
 	coretest.InsertMessages(t, d.DB, db.Message{
 		SessionID: "sess-ws", Ordinal: 2,
 		Role:      "assistant",
@@ -90,7 +92,8 @@ func TestAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
 func TestActivityReportBillsWebSearchRequests(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := webSearchUsageDB(t, "claude-websearch-test", 2)
+	d := testDB(t)
+	coretest.SeedWebSearchUsage(t, d.DB, d, "claude-websearch-test", 2, "claude")
 
 	report, err := d.GetActivityReport(ctx,
 		db.AnalyticsFilter{Timezone: "UTC"},
@@ -103,7 +106,8 @@ func TestActivityReportBillsWebSearchRequests(t *testing.T) {
 func TestSessionUsageRowsCarryWebSearchRequests(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := webSearchUsageDB(t, "claude-websearch-test", 2)
+	d := testDB(t)
+	coretest.SeedWebSearchUsage(t, d.DB, d, "claude-websearch-test", 2, "claude")
 
 	rowSet, err := d.GetSessionUsageRows(ctx, []string{"sess-ws"})
 	require.NoError(t, err)

@@ -13,8 +13,6 @@ import (
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 )
 
-const testFullSHA1 = "abc1234567890123456789012345678901234567890123456789012345678901"
-
 func TestCommitLinksTranscriptStdoutIgnored(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -23,7 +21,7 @@ func TestCommitLinksTranscriptStdoutIgnored(t *testing.T) {
 	coretest.InsertMessages(t, d.DB, coretest.CommitMessages(
 		"s1",
 		`{"command":"git commit -m short && git commit -m full40 && git commit -m full64"}`,
-		"[main abc1234] Short\n[main "+sha1Full+"] Full40\n[main "+testFullSHA1+"] Full64",
+		"[main abc1234] Short\n[main "+sha1Full+"] Full40\n[main "+coretest.TestFullSHA1+"] Full64",
 	)...)
 
 	got, err := d.SessionCommitLinks(t.Context(), "s1")
@@ -104,7 +102,7 @@ func TestCommitLinksLookupAndLifecycle(t *testing.T) {
 		coretest.InsertMessages(t, d.DB, db.Message{SessionID: id, Ordinal: 0, Role: "user", Content: "Fix the parser", Timestamp: "2026-01-01T00:00:00Z"})
 	}
 	_, err := d.StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
-		{SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", CommittedAt: "2026-01-01T00:01:00Z", Sessions: []string{"claude:s1", "claude:s2"}},
+		{SHA: coretest.TestFullSHA1, Branch: "main", Subject: "Fix parser", CommittedAt: "2026-01-01T00:01:00Z", Sessions: []string{"claude:s1", "claude:s2"}},
 	})
 	require.NoError(t, err)
 
@@ -127,7 +125,7 @@ func TestCommitLinksLookupAndLifecycle(t *testing.T) {
 
 	// Permanently deleting retains the trailer link with Missing=true and nil Turn.
 	require.NoError(t, d.DeleteSession(t.Context(), "s1"))
-	deleted, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1[:12]}, "")
+	deleted, err := d.CommitSessionLinks(t.Context(), []string{coretest.TestFullSHA1[:12]}, "")
 	require.NoError(t, err)
 	require.Len(t, deleted.Commits[0].Links, 2)
 	assert.Equal(t, "s1", deleted.Commits[0].Links[0].SessionID)
@@ -142,7 +140,7 @@ func TestCommitLinksLookupAndLifecycle(t *testing.T) {
 	rewritten, err := d.SessionCommitLinks(t.Context(), "s2")
 	require.NoError(t, err)
 	require.Len(t, rewritten.Commits, 1)
-	assert.Equal(t, testFullSHA1, rewritten.Commits[0].SHA)
+	assert.Equal(t, coretest.TestFullSHA1, rewritten.Commits[0].SHA)
 }
 
 func TestCommitLinksBackfill(t *testing.T) {
@@ -154,7 +152,7 @@ func TestCommitLinksBackfill(t *testing.T) {
 		coretest.InsertSession(t, d.DB, "legacy", "project-a")
 		coretest.InsertSession(t, d.DB, "valid", "project-a")
 		_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
-			{SHA: testFullSHA1, Branch: "main", Subject: "Valid trailer", CommittedAt: coretest.TsZero, Sessions: []string{"claude:valid"}},
+			{SHA: coretest.TestFullSHA1, Branch: "main", Subject: "Valid trailer", CommittedAt: coretest.TsZero, Sessions: []string{"claude:valid"}},
 		})
 		require.NoError(t, err)
 		_, err = d.Writer().ExecContext(t.Context(), `
@@ -188,7 +186,7 @@ func TestCommitLinksBackfill(t *testing.T) {
 		validLinks, err := reopened.SessionCommitLinks(t.Context(), "valid")
 		require.NoError(t, err)
 		require.Len(t, validLinks.Commits, 1)
-		assert.Equal(t, testFullSHA1, validLinks.Commits[0].SHA)
+		assert.Equal(t, coretest.TestFullSHA1, validLinks.Commits[0].SHA)
 
 		var version int
 		require.NoError(t, reopened.Reader().QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
@@ -396,12 +394,12 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 			require.NoError(t, err)
 		}
 		_, err := d.StoreTrailerCommitLinks(t.Context(), item.repo, origin, []gitlog.TrailerCommit{{
-			SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", CommittedAt: coretest.TsZero, Sessions: []string{"claude:" + item.id},
+			SHA: coretest.TestFullSHA1, Branch: "main", Subject: "Fix parser", CommittedAt: coretest.TsZero, Sessions: []string{"claude:" + item.id},
 		}})
 		require.NoError(t, err)
 	}
 
-	all, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "")
+	all, err := d.CommitSessionLinks(t.Context(), []string{coretest.TestFullSHA1}, "")
 	require.NoError(t, err)
 	require.Len(t, all.Commits[0].Links, 8)
 
@@ -419,7 +417,7 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		{"repo-idn", "git.परीक्षा/team/app", []string{"https://git.परीक्षा/team/app.git", "git.परीक्षा/team/app"}},
 	} {
 		for _, q := range tc.queries {
-			got, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, q)
+			got, err := d.CommitSessionLinks(t.Context(), []string{coretest.TestFullSHA1}, q)
 			require.NoError(t, err)
 			require.Len(t, got.Commits[0].Links, 1, "origin query %q", q)
 			assert.Equal(t, tc.wantID, got.Commits[0].Links[0].SessionID)
@@ -427,6 +425,6 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		}
 	}
 
-	_, err = d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "/local/only")
+	_, err = d.CommitSessionLinks(t.Context(), []string{coretest.TestFullSHA1}, "/local/only")
 	require.ErrorIs(t, err, ErrInvalidCommitOrigin)
 }

@@ -29,7 +29,8 @@ func TestBulkReadEntryPointsWaitInLane(t *testing.T) {
 
 func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	t.Helper()
-	database := usageCandidateFixture(t)
+	database := testDB(t)
+	coretest.SeedUsageCandidates(t, database.DB, database)
 	message := coretest.AsstMsgAt("inside-message", 1, "skill call", "2026-08-10T10:01:00Z")
 	message.HasToolUse = true
 	message.ToolCalls = []db.ToolCall{
