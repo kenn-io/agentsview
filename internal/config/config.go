@@ -4603,27 +4603,6 @@ func IsEnvDependentURL(s string) bool {
 		bareEnvPattern.MatchString(strings.TrimSpace(s))
 }
 
-// PGURLEnvNames lists the variables that expandBracedEnv would read from the
-// configured PostgreSQL URLs. It returns names only and never looks them up.
-func (c *Config) PGURLEnvNames() []string {
-	urls := []string{c.PG.URL, c.pgEnvOverrides.URL}
-	for _, target := range c.PGTargets {
-		urls = append(urls, target.URL)
-	}
-	var names []string
-	for _, url := range urls {
-		matches := bracedEnvPattern.FindAllStringSubmatch(url, -1)
-		if bare := bareEnvPattern.FindStringSubmatch(url); bare != nil {
-			matches = append(matches, bare)
-		}
-		for _, match := range matches {
-			names = append(names, match[1])
-		}
-	}
-	slices.Sort(names)
-	return slices.Compact(names)
-}
-
 // bareEnvWarned tracks which bare $VAR names have already been warned
 // about, so each distinct variable triggers a warning at most once.
 var bareEnvWarned sync.Map

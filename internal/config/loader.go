@@ -75,11 +75,6 @@ func LoadReadOnlyAt(dataDir string) (Config, error) {
 	return Loader{}.LoadReadOnlyAt(dataDir)
 }
 
-// HasDataDirOverride reports whether the process environment sets the data directory.
-func HasDataDirOverride() bool {
-	return dataDirFromEnv(environ.Env{}) != ""
-}
-
 // ResolveDataDir is Loader.ResolveDataDir for the process environment.
 func ResolveDataDir() (string, error) {
 	return Loader{}.ResolveDataDir()

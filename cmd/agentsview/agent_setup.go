@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -142,21 +143,13 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 	if !withMCP {
 		return []agentsetup.Item{skill, hooks}, nil
 	}
-	server, err := agentsviewMCPServer(agent)
-	if err != nil {
-		return nil, err
-	}
-	mcp := agentsetup.MCP(agent, "agentsview", server)
+	server := agentsviewMCPServer()
 	if agent == "codex" {
-		commands := mcp.Commands
-		mcp.Commands = func() (agenthook.Commands, error) {
-			result, err := commands()
-			if errors.Is(err, agentmcp.ErrCommandUnavailable) {
-				err = fmt.Errorf("%w; run agentsview agent setup --agent codex instead", err)
-			}
-			return result, err
+		if server.Env, server.EnvVars, err = codexMCPEnv(); err != nil {
+			return nil, err
 		}
 	}
+	mcp := agentsetup.MCP(agent, "agentsview", server)
 	checkMCP := mcp.Check
 	mcp.Check = func(ctx context.Context) (agentsetup.Status, error) {
 		status, err := checkMCP(ctx)
@@ -295,49 +288,31 @@ var setupHooks = agentsetup.Hooks
 // moves it to the first.
 var setupMCPArgs = [][]string{{"mcp"}, {"mcp", "--profile", "memory"}}
 
-func agentsviewMCPServer(agent string) (agentmcp.Server, error) {
-	server := agentsviewMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
-	if agent != "codex" {
-		return server, nil
-	}
-	server.EnvVars = codexMCPEnvVars()
-	if !config.HasDataDirOverride() {
-		return server, nil
-	}
-	dir, err := config.ResolveDataDir()
-	if err != nil {
-		return agentmcp.Server{}, err
-	}
-	dir, err = filepath.Abs(dir)
-	if err != nil {
-		return agentmcp.Server{}, fmt.Errorf("resolving MCP data directory: %w", err)
-	}
-	server.Env = map[string]string{"AGENTSVIEW_DATA_DIR": dir}
-	return server, nil
+func agentsviewMCPServer() agentmcp.Server {
+	return agentsviewMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
 }
 
-// codexMCPEnvVars names the variables Codex must pass to the MCP server,
-// including those the configured PostgreSQL URLs refer to. A config that fails
-// to load adds none.
-func codexMCPEnvVars() []string {
-	names := []string{
-		"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
-		"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
-		"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "AGENTSVIEW_PG_SCHEMA",
-		"AGENTSVIEW_MODE", "AGENTSVIEW_AUTH_TOKEN", "AGENTSVIEW_AUTH_TOKEN_FILE",
-		"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGTARGETSESSIONATTRS",
-		"PGSERVICE", "PGSERVICEFILE", "PGSSLMODE", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGSSLPASSWORD",
-	}
-	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
-	if err != nil {
-		return names
-	}
-	for _, name := range cfg.PGURLEnvNames() {
-		if !slices.Contains(names, name) {
+// codexMCPEnv returns what the Codex entry needs to read the archive this shell
+// reads, since Codex starts MCP servers with a short list of variables. It
+// gives the data folder by path and the shell's other AgentsView and PostgreSQL
+// variables by name only, because their values can hold credentials.
+func codexMCPEnv() (map[string]string, []string, error) {
+	var names []string
+	for _, item := range os.Environ() {
+		name, value, _ := strings.Cut(item, "=")
+		if value != "" && name != "AGENTSVIEW_DATA_DIR" &&
+			(strings.HasPrefix(name, "AGENTSVIEW_") || strings.HasPrefix(name, "PG")) {
 			names = append(names, name)
 		}
 	}
-	return names
+	if os.Getenv("AGENTSVIEW_DATA_DIR") == "" && os.Getenv("AGENT_VIEWER_DATA_DIR") == "" {
+		return nil, names, nil
+	}
+	dir, err := config.ResolveDataDir()
+	if err == nil {
+		dir, err = filepath.Abs(dir)
+	}
+	return map[string]string{"AGENTSVIEW_DATA_DIR": dir}, names, err
 }
 
 func agentsviewMCPServerRunning(command string) agentmcp.Server {
