@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // TestEngineClassifyKimiPaths covers provider changed-path classification for
@@ -49,16 +51,20 @@ func TestEngineClassifyKimiPaths(t *testing.T) {
 		require.NoError(t, os.WriteFile(p, []byte("{}"), 0o644))
 	}
 
-	eng := withTestSources(&Engine{
-		db: openTestDB(t),
-		providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-			parser.AgentKimi: parser.ProviderMigrationProviderAuthoritative,
+	eng := withTestSources(bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
+			DB: openTestDB(t),
 		},
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+		files: sourcefile.Processor{
+			ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+				parser.AgentKimi: parser.ProviderMigrationProviderAuthoritative,
+			},
+		},
+	}), &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentKimi: {dir},
 		},
-		providerFactories: providerFactoryMap(providers.Factories()),
+		ProviderFactories: sessionwrite.ProviderFactoryMap(providers.Factories()),
 	})
 
 	tests := []struct {
