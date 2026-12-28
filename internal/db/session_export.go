@@ -439,8 +439,14 @@ func (db *DB) normalizeSessionExportRequest(
 		if opts.UseCursorFilter {
 			opts.Filter = sessionExportFilterFromCursor(cursor.Filters)
 			filters = cursor.Filters
-		} else if !sessionExportFiltersEqual(cursor.Filters, filters) {
-			return opts, "", cursor, filters, fmt.Errorf("%w: filters changed", ErrSessionExportCursorConflict)
+		} else {
+			equal, err := sessionExportFiltersEqual(cursor.Filters, filters)
+			if err != nil {
+				return opts, "", cursor, filters, err
+			}
+			if !equal {
+				return opts, "", cursor, filters, fmt.Errorf("%w: filters changed", ErrSessionExportCursorConflict)
+			}
 		}
 	}
 	return opts, order, cursor, filters, nil
@@ -770,7 +776,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 		next := ""
 		if end < len(rows) {
 			last := pageRows[len(pageRows)-1]
-			next = db.encodeSessionExportCursor(sessionExportCursorPayload{
+			next, err = db.encodeSessionExportCursor(sessionExportCursorPayload{
 				DatabaseID:       databaseID,
 				Filters:          filters,
 				Order:            sessionExportOrder,
@@ -781,6 +787,9 @@ func (db *DB) exportAllSessionSummariesBulk(
 				LastID:           last.ID,
 				Limit:            opts.Limit,
 			})
+			if err != nil {
+				return nil, err
+			}
 		}
 		pagePricing := pricing
 		pageProjects := projects
@@ -1130,7 +1139,7 @@ func (db *DB) exportSessionSummariesTx(
 					return SessionExportResult{}, err
 				}
 			}
-			next = db.encodeSessionExportCursor(sessionExportCursorPayload{
+			next, err = db.encodeSessionExportCursor(sessionExportCursorPayload{
 				SchemaVersion:    0,
 				DatabaseID:       databaseID,
 				Filters:          filters,
@@ -1146,6 +1155,9 @@ func (db *DB) exportSessionSummariesTx(
 				PrefixCount:      prefixCount,
 				PrefixDigest:     prefixDigest,
 			})
+			if err != nil {
+				return SessionExportResult{}, err
+			}
 		}
 	} else {
 		if watermark == "" {
@@ -1217,7 +1229,7 @@ func (db *DB) exportSessionSummariesTx(
 			if order == sessionExportIDOrder {
 				cursorVersion = opts.SchemaVersion
 			}
-			next = db.encodeSessionExportCursor(sessionExportCursorPayload{
+			next, err = db.encodeSessionExportCursor(sessionExportCursorPayload{
 				SchemaVersion:    cursorVersion,
 				DatabaseID:       databaseID,
 				Filters:          filters,
@@ -1233,6 +1245,9 @@ func (db *DB) exportSessionSummariesTx(
 				PrefixCount:      prefixCount,
 				PrefixDigest:     prefixDigest,
 			})
+			if err != nil {
+				return SessionExportResult{}, err
+			}
 		}
 	}
 	if opts.wants("assistant_message_count") {
@@ -2862,7 +2877,7 @@ const (
 	sessionExportIDFolderCursorVersion = 10
 )
 
-func (db *DB) encodeSessionExportCursor(c sessionExportCursorPayload) string {
+func (db *DB) encodeSessionExportCursor(c sessionExportCursorPayload) (string, error) {
 	if len(c.Filters.StartFolders) > 0 {
 		if c.Order == sessionExportIDOrder {
 			c.SchemaVersion = sessionExportIDFolderCursorVersion
@@ -2870,7 +2885,10 @@ func (db *DB) encodeSessionExportCursor(c sessionExportCursorPayload) string {
 			c.SchemaVersion = sessionExportFolderCursorVersion
 		}
 	}
-	data, _ := json.Marshal(c)
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", fmt.Errorf("encode session export cursor: %w", err)
+	}
 
 	db.cursorMu.RLock()
 	mac := hmac.New(sha256.New, db.cursorSecret)
@@ -2879,7 +2897,7 @@ func (db *DB) encodeSessionExportCursor(c sessionExportCursorPayload) string {
 	mac.Write(data)
 	sig := mac.Sum(nil)
 	return base64.RawURLEncoding.EncodeToString(data) + "." +
-		base64.RawURLEncoding.EncodeToString(sig)
+		base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 func (db *DB) decodeSessionExportCursor(
@@ -3051,10 +3069,16 @@ func canonicalStringSliceFilter(values []string) []string {
 
 func sessionExportFiltersEqual(
 	a, b sessionExportCursorFilters,
-) bool {
-	aj, _ := json.Marshal(a)
-	bj, _ := json.Marshal(b)
-	return string(aj) == string(bj)
+) (bool, error) {
+	aj, err := json.Marshal(a)
+	if err != nil {
+		return false, fmt.Errorf("encode session export filters: %w", err)
+	}
+	bj, err := json.Marshal(b)
+	if err != nil {
+		return false, fmt.Errorf("encode session export filters: %w", err)
+	}
+	return string(aj) == string(bj), nil
 }
 
 func sessionExportLastActivityExpr() string {

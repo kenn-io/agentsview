@@ -1299,11 +1299,11 @@ func TestEmbeddingsBuildIncludeAutomatedFlagThreadsToDaemonRequest(t *testing.T)
 			gotIncludeAutomated.Store(req.IncludeAutomated)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.MarshalWrite(w, map[string]bool{"started": true})
+			testutil.RespondJSON(t, w, map[string]bool{"started": true})
 		},
 		"GET /api/v1/embeddings/status": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.MarshalWrite(w, vector.BuildStatus{Running: false})
+			testutil.RespondJSON(t, w, vector.BuildStatus{Running: false})
 		},
 	})
 
@@ -1328,11 +1328,11 @@ func TestRecallEmbeddingsBuildNormalizesIncludeAutomatedForDaemon(t *testing.T) 
 			gotIncludeAutomated.Store(req.IncludeAutomated)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.MarshalWrite(w, map[string]bool{"started": true})
+			testutil.RespondJSON(t, w, map[string]bool{"started": true})
 		},
 		"GET /api/v1/embeddings/status": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.MarshalWrite(w, vector.BuildStatus{Running: false})
+			testutil.RespondJSON(t, w, vector.BuildStatus{Running: false})
 		},
 	})
 
@@ -1377,11 +1377,11 @@ max_retries = 1
 			gotIncludeAutomated.Store(req.IncludeAutomated)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.MarshalWrite(w, map[string]bool{"started": true})
+			testutil.RespondJSON(t, w, map[string]bool{"started": true})
 		},
 		"GET /api/v1/embeddings/status": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.MarshalWrite(w, vector.BuildStatus{Running: false})
+			testutil.RespondJSON(t, w, vector.BuildStatus{Running: false})
 		},
 	})
 
@@ -1543,7 +1543,7 @@ func TestEmbeddingsListDispatchesToDaemon(t *testing.T) {
 		"GET /api/v1/embeddings/generations": func(w http.ResponseWriter, r *http.Request) {
 			listCalled.Store(true)
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.MarshalWrite(w, map[string]any{
+			testutil.RespondJSON(t, w, map[string]any{
 				"generations": []vector.GenerationInfo{{
 					ID: 1, State: "active", Model: "daemon-model", Dimension: 3,
 					Fingerprint: "abcdef0123456789", Embedded: 7, SearchEndpoint: "https://example.com/v1",
@@ -1589,12 +1589,12 @@ func TestEmbeddingsBuildDispatchesToDaemon(t *testing.T) {
 				"--repair-invalid must pass through to the daemon")
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.MarshalWrite(w, map[string]bool{"started": true})
+			testutil.RespondJSON(t, w, map[string]bool{"started": true})
 		},
 		"GET /api/v1/embeddings/status": func(w http.ResponseWriter, r *http.Request) {
 			statusCalled.Store(true)
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.MarshalWrite(w, vector.BuildStatus{
+			testutil.RespondJSON(t, w, vector.BuildStatus{
 				Running: false,
 				LastResult: &vector.BuildResult{
 					Activated: true,
@@ -1698,7 +1698,7 @@ recall = %t
 					if len(requests) > 0 && store == tc.failedStore {
 						status.LastError = "build failed"
 					}
-					_ = json.MarshalWrite(w, status)
+					testutil.RespondJSON(t, w, status)
 				},
 				"POST /api/v1/embeddings/build": func(w http.ResponseWriter, r *http.Request) {
 					var req vector.BuildRequest
@@ -2415,7 +2415,7 @@ func TestBuildViaDaemonConflictThenPolls(t *testing.T) {
 	mux.HandleFunc("/api/v1/embeddings/build", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
-		_ = json.MarshalWrite(w, map[string]string{
+		testutil.RespondJSON(t, w, map[string]string{
 			"error": "an embeddings build is already running",
 		})
 	})
@@ -2429,7 +2429,7 @@ func TestBuildViaDaemonConflictThenPolls(t *testing.T) {
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.MarshalWrite(w, status)
+		testutil.RespondJSON(t, w, status)
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -2460,11 +2460,11 @@ func TestBuildViaDaemonAlwaysSendsIncludeAutomated(t *testing.T) {
 				assert.NoError(t, json.UnmarshalRead(r.Body, &body))
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusAccepted)
-				_ = json.MarshalWrite(w, map[string]bool{"started": true})
+				testutil.RespondJSON(t, w, map[string]bool{"started": true})
 			})
 			mux.HandleFunc("/api/v1/embeddings/status", func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.MarshalWrite(w, vector.BuildStatus{Running: false})
+				testutil.RespondJSON(t, w, vector.BuildStatus{Running: false})
 			})
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
@@ -2491,11 +2491,11 @@ func TestBuildViaDaemonLastErrorReturnsNonZero(t *testing.T) {
 	mux.HandleFunc("/api/v1/embeddings/build", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
-		_ = json.MarshalWrite(w, map[string]bool{"started": true})
+		testutil.RespondJSON(t, w, map[string]bool{"started": true})
 	})
 	mux.HandleFunc("/api/v1/embeddings/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.MarshalWrite(w, vector.BuildStatus{
+		testutil.RespondJSON(t, w, vector.BuildStatus{
 			Running:   false,
 			LastError: "encoder rejected input",
 			LastResult: &vector.BuildResult{
