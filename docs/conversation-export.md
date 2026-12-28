@@ -497,6 +497,7 @@ For Claude Code and Codex, a session that starts in `app` and runs
   itself, here-document text, bare names such as `ls payments`, paths inside
   long options such as `--file=../payments/x`, Git Bash paths such as
   `/c/work`, and commands you enter with `!`.
+- AgentsView doesn't read command lists passed to PowerShell or `cmd /c`.
 - AgentsView assumes each `cd` with a literal path succeeds and changes the
   directory for later commands, even inside a pipeline. If a `cd` fails, gets
   skipped, or runs in a pipeline, AgentsView can miss a later relative path or

@@ -75,3 +75,23 @@ func TestShellPaths(t *testing.T) {
 		assert.Equal(t, []string{join(base, want)}, ShellPaths(commands[0], base, join), input)
 	}
 }
+
+func TestShellPathsCommandOptions(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	join := func(dir, path string) string { return filepath.Join(dir, path) }
+	for _, input := range []string{
+		`{"command":"env bash -lc 'cd payments && ls'"}`,
+		`{"command":["timeout","60","bash","-c","git -C payments log"]}`,
+		`{"command":"timeout 30 git -C payments log"}`,
+		`{"command":"git --no-pager -C payments log"}`,
+		`{"command":"git -c color.ui=false -C payments log"}`,
+		`{"command":"/usr/bin/git -C payments log"}`,
+	} {
+		commands, ok := ShellInputCommands(input)
+		require.True(t, ok)
+		require.Len(t, commands, 1)
+		assert.Equal(t, []string{join(base, "payments")}, ShellPaths(commands[0], base, join), input)
+	}
+	assert.Equal(t, []string{join(base, "team"), join(base, "team/payments")}, ShellPaths("git -C team --no-pager -C payments log", base, join))
+}

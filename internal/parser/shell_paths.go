@@ -27,9 +27,7 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 		if word == "" || word == "-" || !filepath.IsAbs(path) {
 			return ""
 		}
-		if !slices.Contains(paths, path) {
-			paths = append(paths, path)
-		}
+		paths = append(paths, path)
 		return path
 	}
 	var walk func(syntax.Node, string, int)
@@ -38,10 +36,8 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 			local := false
 			switch n := node.(type) {
 			case *syntax.Stmt:
-				for _, redirect := range n.Redirs {
-					if redirect.Hdoc == nil {
-						walk(redirect, base, depth)
-					}
+				for _, redirect := range slices.DeleteFunc(n.Redirs, func(r *syntax.Redirect) bool { return r.Hdoc != nil }) {
+					walk(redirect, base, depth)
 				}
 				n.Redirs = nil
 				local = n.Background
@@ -58,31 +54,33 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 				}
 				words := make([]string, len(n.Args))
 				for i, arg := range n.Args {
-					for _, part := range arg.Parts {
-						walk(part, base, depth)
-					}
+					walk(&syntax.DblQuoted{Parts: arg.Parts}, base, depth)
 					words[i], _ = expand.Literal(cfg, arg)
 					arg.Parts = []syntax.WordPart{&syntax.SglQuoted{Value: words[i]}}
 				}
-				dir, start := base, 0
-				switch {
-				case len(words) > 0 && words[0] == "cd":
-					base = ""
-					if len(words) > 1 {
-						base = add(dir, words[len(words)-1])
-					}
+				args := unwrapPRCommand(n.Args, nil)
+				if args == nil {
+					args = n.Args
+				}
+				dir, start := base, len(n.Args)-len(args)
+				if len(words) > 0 && words[0] == "cd" {
+					base = add(dir, strings.Join(words[max(1, len(words)-1):], ""))
 					return false
-				case len(words) > 0 && words[0] == "git":
-					for start = 1; start+1 < len(words) && words[start] == "-C"; start += 2 {
-						dir = add(dir, words[start+1])
-					}
-				default:
-					if script, ok := shellCommand(n.Args); ok && depth < 8 {
-						if file, err := syntax.NewParser().Parse(strings.NewReader(script), ""); err == nil {
-							walk(file, base, depth+1)
+				}
+				if len(args) > 0 && filepath.Base(words[start]) == "git" {
+					for start++; start+1 < len(words) && strings.HasPrefix(words[start], "-"); start++ {
+						if words[start] == "-C" {
+							dir = add(dir, words[start+1])
+							start++
+						} else if words[start] == "-c" {
+							start++
 						}
-						start = slices.Index(words[2:], script) + 3
 					}
+				} else if script, ok := shellCommand(args); ok && depth < 8 {
+					if file, err := syntax.NewParser().Parse(strings.NewReader(script), ""); err == nil {
+						walk(file, base, depth+1)
+					}
+					start += slices.Index(words[start+2:], script) + 3
 				}
 				for _, arg := range n.Args[start:] {
 					walk(arg, dir, depth)
