@@ -10,6 +10,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const deepSeekTUIPrefix = "deepseek-tui:"
@@ -322,8 +323,7 @@ func deepSeekTUIResultRaw(content gjson.Result) string {
 	// so extract the known string field and store it as a plain string.
 	if content.IsObject() {
 		if text, ok := deepSeekTUIObjectText(content); ok {
-			quoted, _ := json.Marshal(text)
-			return string(quoted)
+			return stringutil.QuoteJSON(text)
 		}
 	}
 	if content.Raw == "" {

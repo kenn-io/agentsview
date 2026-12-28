@@ -29,6 +29,7 @@ import (
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -90,8 +91,7 @@ func newStubRawSyncHub(t *testing.T, expectedDevice, expectedCred string) (*http
 			}
 			hub.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			resp, _ := json.Marshal(map[string]any{"missing": missing})
-			_, _ = w.Write(resp)
+			testutil.RespondJSON(t, w, map[string]any{"missing": missing})
 
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/raw-sync/uploads":
 			var req struct {
