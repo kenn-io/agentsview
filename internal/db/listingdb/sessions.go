@@ -20,8 +20,11 @@ import (
 var ErrInvalidCursor = errors.New("invalid cursor")
 
 // EncodeCursor returns a base64-encoded, HMAC-signed cursor string.
-func (store *Listing) EncodeCursor(c db.SessionCursor) string {
-	data, _ := json.Marshal(c)
+func (store *Listing) EncodeCursor(c db.SessionCursor) (string, error) {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", fmt.Errorf("encode session cursor: %w", err)
+	}
 
 	store.CursorMu.RLock()
 	mac := hmac.New(sha256.New, store.CursorSecret)
@@ -31,7 +34,7 @@ func (store *Listing) EncodeCursor(c db.SessionCursor) string {
 	sig := mac.Sum(nil)
 
 	return base64.RawURLEncoding.EncodeToString(data) + "." +
-		base64.RawURLEncoding.EncodeToString(sig)
+		base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 // DecodeCursor parses a base64-encoded cursor string.
@@ -253,7 +256,10 @@ func (store *Listing) ListSessions(
 	}
 
 	exclusions.LoadChildren(ctx, store.Reader(), f, dialect, total)
-	page := BuildSessionPage(sessions, total, f, rs, store.EncodeCursor)
+	page, err := BuildSessionPage(sessions, total, f, rs, store.EncodeCursor)
+	if err != nil {
+		return SessionPage{}, err
+	}
 	if err := LoadSessionModels(ctx, store.Reader(), dialect, page.Sessions); err != nil {
 		return SessionPage{}, err
 	}
@@ -703,9 +709,13 @@ func (store *Listing) getSidebarSessionIndexPage(
 	if len(roots) > f.Limit {
 		selected = roots[:f.Limit]
 		last := selected[f.Limit-1]
-		index.NextCursor = store.EncodeCursor(db.SessionCursor{
+		next, err := store.EncodeCursor(db.SessionCursor{
 			EndedAt: last.activity, ID: last.id, Total: total,
 		})
+		if err != nil {
+			return SidebarSessionIndex{}, err
+		}
+		index.NextCursor = next
 	}
 
 	cteParts := make([]string, 0, len(selected))

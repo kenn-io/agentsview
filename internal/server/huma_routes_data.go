@@ -293,7 +293,7 @@ func (s *Server) humaDataCompact(
 		if err != nil {
 			return nil, err
 		}
-		return jsonStreamResponse(result), nil
+		return jsonStreamResponse(result)
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		if _, ok := hctx.BodyWriter().(interface {

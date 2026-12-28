@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type deepSeekHarnessTurnStep struct {
@@ -1216,9 +1217,9 @@ func normalizeDeepSeekHarnessContentImages(
 			if _, ok := fields["attachment"]; !ok {
 				return nil, fmt.Errorf("%s block has no attachment", blockType)
 			}
-			block, _ = json.Marshal(map[string]any{
-				"type": "text", "text": "[" + blockType + "]",
-			}, json.Deterministic(true))
+			block = jsontext.Value(stringutil.JSONObject(
+				[2]string{"text", "[" + blockType + "]"}, [2]string{"type", "text"},
+			))
 		case "tool-result":
 			content, ok := fields["content"]
 			if !ok {
@@ -1229,7 +1230,10 @@ func normalizeDeepSeekHarnessContentImages(
 				return nil, err
 			}
 			fields["content"] = nested
-			block, _ = json.Marshal(fields, json.Deterministic(true))
+			block, err = json.Marshal(fields, json.Deterministic(true))
+			if err != nil {
+				return nil, fmt.Errorf("encode tool-result block: %w", err)
+			}
 		}
 		normalized = append(normalized, block)
 	}
@@ -1294,7 +1298,11 @@ func deepSeekHarnessToolResultData(
 		if rawIsError, ok := messageFields["isError"]; ok {
 			block["isError"] = rawIsError
 		}
-		content, _ = json.Marshal([]any{block})
+		content, err = json.Marshal([]any{block})
+		if err != nil {
+			return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
+				fmt.Errorf("encode tool result content: %w", err)
+		}
 	}
 	var rawBlocks []jsontext.Value
 	if err := json.Unmarshal(content, &rawBlocks); err != nil || len(rawBlocks) != 1 {
@@ -1630,10 +1638,16 @@ func buildDeepSeekHarnessPartialMessage(
 		default:
 			continue
 		}
-		encoded, _ := json.Marshal(value)
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return parser.ParsedMessage{}, fmt.Errorf("encode streamed block: %w", err)
+		}
 		blocks = append(blocks, encoded)
 	}
-	encoded, _ := json.Marshal(blocks)
+	encoded, err := json.Marshal(blocks)
+	if err != nil {
+		return parser.ParsedMessage{}, fmt.Errorf("encode streamed blocks: %w", err)
+	}
 	message, err := parseDeepSeekHarnessContent(encoded, response.FirstChunkTime, false)
 	if err != nil {
 		return parser.ParsedMessage{}, err

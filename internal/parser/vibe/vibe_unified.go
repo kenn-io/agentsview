@@ -19,6 +19,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // The unified harness session store (store format
@@ -780,22 +781,22 @@ func vibeUnifiedToolResultContent(toolName string, content gjson.Result, structu
 		}
 		return text + footer
 	}
-	var blocks []map[string]string
+	var blocks []string
 	for _, block := range content.Array() {
 		if block.Get("type").Str == "image" {
-			blocks = append(blocks, map[string]string{
-				"type": "input_image", "image_url": "data:" + block.Get("mimeType").Str + ";base64," + block.Get("data").Str,
-			})
+			blocks = append(blocks, stringutil.JSONObject(
+				[2]string{"image_url", "data:" + block.Get("mimeType").Str + ";base64," + block.Get("data").Str},
+				[2]string{"type", "input_image"},
+			))
 		} else {
 			text := vibeUnifiedContentText(gjson.Parse("["+block.Raw+"]"), "")
-			blocks = append(blocks, map[string]string{"type": "text", "text": text})
+			blocks = append(blocks, stringutil.JSONObject([2]string{"text", text}, [2]string{"type", "text"}))
 		}
 	}
 	if footer != "" {
-		blocks = append(blocks, map[string]string{"type": "text", "text": footer})
+		blocks = append(blocks, stringutil.JSONObject([2]string{"text", footer}, [2]string{"type", "text"}))
 	}
-	encoded, _ := json.Marshal(blocks, json.Deterministic(true))
-	return string(encoded)
+	return "[" + strings.Join(blocks, ",") + "]"
 }
 
 // vibeUnifiedStructuredResult renders structured_content, the only output of
