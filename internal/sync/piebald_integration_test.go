@@ -2,7 +2,6 @@ package sync_test
 
 import (
 	"database/sql"
-	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func createLegacyPiebaldDB(t *testing.T, dir string) *syncenv.PiebaldTestDB {
@@ -203,16 +203,13 @@ func TestSyncPiebaldFullSyncSuppressesStableParseFailure(t *testing.T) {
 	// The engine logs parse failures from background goroutines (signal
 	// recompute retries), so the capture buffer must be safe for
 	// concurrent writes and resets.
-	var logs lockedLogBuffer
-	previousWriter := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previousWriter) })
+	logs := testutil.CaptureLog(t)
 
 	first := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, first.Failed)
 	require.Contains(t, logs.String(), "sync piebald parse")
 
-	logs.Reset()
+	logs.Take()
 	second := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, second.Failed)
 	require.True(t, second.ProcessingComplete())
@@ -264,7 +261,7 @@ func TestSyncPiebaldFullSyncSuppressesStableParseFailure(t *testing.T) {
 		return err
 	}))
 
-	logs.Reset()
+	logs.Take()
 	recovered := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, recovered.Failed)
 	require.Equal(t, 1, recovered.Synced)
@@ -327,20 +324,17 @@ func TestResyncBuildPiebaldFailureBypassesMemo(t *testing.T) {
 
 	// Background goroutines (signal recompute retries) log while this
 	// test resets and reads the capture buffer.
-	var logs lockedLogBuffer
-	previousWriter := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previousWriter) })
+	logs := testutil.CaptureLog(t)
 
 	first := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, first.Failed)
-	logs.Reset()
+	logs.Take()
 	second := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, second.Failed)
 	require.True(t, second.ProcessingComplete())
 	assert.NotContains(t, logs.String(), "sync piebald parse")
 
-	logs.Reset()
+	logs.Take()
 	tempPath, rebuild, rebuildErr := env.Engine.ResyncBuild(t.Context(), nil)
 	defer os.Remove(tempPath)
 	require.NoError(t, rebuildErr)

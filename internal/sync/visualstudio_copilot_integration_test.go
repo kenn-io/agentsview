@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +20,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
-	"go.kenn.io/kit/stacktest"
 )
 
 // vsCopilotTraceLine builds one OpenTelemetry trace JSONL line carrying a
@@ -127,13 +125,13 @@ func TestReconcileWatchRootsVisualStudioCopilotManyMembersUsesOneBoundedScan(t *
 	const overlapTarget = 2
 	sync.SetWorkerCount(engine, overlapTarget)
 
-	probe := newVSRetainedOverlapProbe(parser.AgentVSCopilot, overlapTarget)
-	ctx := parser.WithReconciliationRetainedMemberObserver(t.Context(), probe.observe)
+	probe := syncfixture.NewRetainedOverlapProbe(parser.AgentVSCopilot, overlapTarget)
+	ctx := parser.WithReconciliationRetainedMemberObserver(t.Context(), probe.Observe)
 	done := make(chan error, 1)
 	go func() {
 		done <- engine.ReconcileWatchRoots(ctx, []string{root}, false)
 	}()
-	probe.waitAndRelease(t)
+	probe.WaitAndRelease(t)
 	require.NoError(t, <-done)
 
 	result := engine.LastReconciliationResult()
@@ -141,8 +139,8 @@ func TestReconcileWatchRootsVisualStudioCopilotManyMembersUsesOneBoundedScan(t *
 	assert.Equal(t, 1, result.Metrics.SharedContainerScans)
 	assert.Equal(t, sync.PageSizeForTest, result.Metrics.MaxSpoolPageRows)
 	assert.Positive(t, result.Metrics.MaxProviderRetainedBytes)
-	assert.GreaterOrEqual(t, probe.maxActive.Load(), int32(overlapTarget))
-	assert.GreaterOrEqual(t, result.Metrics.MaxProviderRetainedBytes, probe.maxBytes.Load(),
+	assert.GreaterOrEqual(t, probe.MaxActive.Load(), int32(overlapTarget))
+	assert.GreaterOrEqual(t, result.Metrics.MaxProviderRetainedBytes, probe.MaxBytes.Load(),
 		"aggregate metric must include every concurrently retained worker member")
 	assert.Less(t, result.Metrics.MaxProviderRetainedBytes, int64(data.Len())/2,
 		"concurrent provider retention must stay bounded by members, not the container")
@@ -150,79 +148,6 @@ func TestReconcileWatchRootsVisualStudioCopilotManyMembersUsesOneBoundedScan(t *
 	stored, err := database.GetSession(t.Context(), lastID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
-}
-
-type vsRetainedOverlapProbe struct {
-	provider  parser.AgentType
-	target    int
-	arrived   chan struct{}
-	release   chan struct{}
-	active    atomic.Int32
-	liveBytes atomic.Int64
-	maxActive atomic.Int32
-	maxBytes  atomic.Int64
-}
-
-func newVSRetainedOverlapProbe(
-	provider parser.AgentType, target int,
-) *vsRetainedOverlapProbe {
-	return &vsRetainedOverlapProbe{
-		provider: provider, target: target,
-		arrived: make(chan struct{}, target), release: make(chan struct{}),
-	}
-}
-
-func (probe *vsRetainedOverlapProbe) observe(provider parser.AgentType, retained int64) {
-	if provider != probe.provider || retained <= 0 {
-		return
-	}
-	active := probe.active.Add(1)
-	liveBytes := probe.liveBytes.Add(retained)
-	vsAtomicMaxInt32(&probe.maxActive, active)
-	vsAtomicMaxInt64(&probe.maxBytes, liveBytes)
-	select {
-	case probe.arrived <- struct{}{}:
-	case <-probe.release:
-	}
-	<-probe.release
-	probe.liveBytes.Add(-retained)
-	probe.active.Add(-1)
-}
-
-func (probe *vsRetainedOverlapProbe) waitAndRelease(t *testing.T) {
-	t.Helper()
-	defer func() {
-		select {
-		case <-probe.release:
-		default:
-			close(probe.release)
-		}
-	}()
-	for range probe.target {
-		select {
-		case <-probe.arrived:
-		case <-time.After(30 * time.Second):
-			stacktest.Dump(t)
-			require.FailNow(t, "timed out waiting for concurrent retained members")
-		}
-	}
-	close(probe.release)
-}
-
-func vsAtomicMaxInt32(value *atomic.Int32, candidate int32) {
-	for current := value.Load(); candidate > current; current = value.Load() {
-		if value.CompareAndSwap(current, candidate) {
-			return
-		}
-	}
-}
-
-func vsAtomicMaxInt64(value *atomic.Int64, candidate int64) {
-	for current := value.Load(); candidate > current; current = value.Load() {
-		if value.CompareAndSwap(current, candidate) {
-			return
-		}
-	}
 }
 
 // TestSyncEngineVisualStudioCopilotMultipleConversationsPerFile verifies that a

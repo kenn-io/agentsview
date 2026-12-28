@@ -1,7 +1,6 @@
 package sync_test
 
 import (
-	"log"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func storedPRURLs(t *testing.T, d *db.DB, id string) []string {
@@ -25,10 +25,7 @@ func storedPRURLs(t *testing.T, d *db.DB, id string) []string {
 }
 
 func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	env := syncenv.Setup(t)
 	prLink := func(n string) string {
 		return `{"type":"pr-link","prNumber":` + n +
@@ -55,7 +52,7 @@ func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
 		"https://github.com/owner/repo/pull/2",
 	}, storedPRURLs(t, env.DB, "pr-link-append"))
 	syncenv.AssertSessionMessageCount(t, env.DB, "pr-link-append", 2)
-	logs.Reset()
+	logs.Take()
 	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("Continue", "2024-01-01T00:00:03Z"))
 	env.Engine.SyncPaths([]string{path})
 	assert.NotContains(t, logs.String(), "full parse claude")
