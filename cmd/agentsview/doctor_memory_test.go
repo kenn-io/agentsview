@@ -265,6 +265,8 @@ func setDoctorMemoryTestEnvironment(t *testing.T, home string) {
 	setTestHome(t, home)
 	t.Setenv("PATH", t.TempDir())
 	for _, name := range []string{
+		"AGENTSVIEW_DATA_DIR",
+		"AGENT_VIEWER_DATA_DIR",
 		"AGENTSVIEW_MEMORY_SERVER",
 		"AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
 		"AGENTSVIEW_MEMORY_PG",

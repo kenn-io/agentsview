@@ -87,10 +87,14 @@ func newSkillsInstallCommand() *cobra.Command {
 				if _, err := exec.LookPath(agent); err != nil {
 					continue
 				}
+				server, err := agentsviewMCPServer()
+				if err != nil {
+					continue
+				}
 				planned, err := agentmcp.PlanInstall(agentmcp.Agent(agent),
 					agentmcp.InstallOptions{
 						Name:   "agentsview",
-						Server: agentsviewMCPServer(),
+						Server: server,
 					})
 				if err == nil && planned.Changed {
 					fmt.Fprintln(cmd.OutOrStdout(), "Set up MCP with agentsview agent setup")

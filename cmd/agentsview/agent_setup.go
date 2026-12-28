@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/skills"
 )
 
@@ -141,7 +142,11 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 	if !withMCP {
 		return []agentsetup.Item{skill, hooks}, nil
 	}
-	mcp := setupMCP(agent)
+	server, err := agentsviewMCPServer()
+	if err != nil {
+		return nil, err
+	}
+	mcp := agentsetup.MCP(agent, "agentsview", server)
 	checkMCP := mcp.Check
 	mcp.Check = func(ctx context.Context) (agentsetup.Status, error) {
 		status, err := checkMCP(ctx)
@@ -166,7 +171,7 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 	installMCP := mcp.Install
 	mcp.Install = func(ctx context.Context) error {
 		if force {
-			return forceMCP(ctx, agentmcp.Agent(agent), installMCP)
+			return forceMCP(ctx, agentmcp.Agent(agent), server, installMCP)
 		}
 		own, err := ownMCPEntry(agentmcp.Agent(agent))
 		if err != nil {
@@ -273,10 +278,6 @@ func sameFile(a, b string) bool {
 
 var setupHooks = agentsetup.Hooks
 
-func setupMCP(agent string) agentsetup.Item {
-	return agentsetup.MCP(agent, "agentsview", agentsviewMCPServer())
-}
-
 // setupMCPArgs lists the arguments of every MCP entry setup has written. The
 // first is what setup writes now: the full tool set, since Claude Code and
 // Codex load tool definitions on demand. The second is the memory profile that
@@ -284,8 +285,21 @@ func setupMCP(agent string) agentsetup.Item {
 // moves it to the first.
 var setupMCPArgs = [][]string{{"mcp"}, {"mcp", "--profile", "memory"}}
 
-func agentsviewMCPServer() agentmcp.Server {
-	return agentsviewMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
+func agentsviewMCPServer() (agentmcp.Server, error) {
+	server := agentsviewMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
+	if os.Getenv("AGENTSVIEW_DATA_DIR") == "" && os.Getenv("AGENT_VIEWER_DATA_DIR") == "" {
+		return server, nil
+	}
+	dir, err := config.ResolveDataDir()
+	if err != nil {
+		return agentmcp.Server{}, err
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return agentmcp.Server{}, fmt.Errorf("resolving MCP data directory: %w", err)
+	}
+	server.Env = map[string]string{"AGENTSVIEW_DATA_DIR": dir}
+	return server, nil
 }
 
 func agentsviewMCPServerRunning(command string) agentmcp.Server {
@@ -295,7 +309,7 @@ func agentsviewMCPServerRunning(command string) agentmcp.Server {
 // forceMCP takes over a different agentsview entry. An entry with arguments
 // setup wrote is recorded as ours first, so the update keeps the settings the
 // user added to it. Any other entry is replaced.
-func forceMCP(ctx context.Context, agent agentmcp.Agent, install func(context.Context) error) error {
+func forceMCP(ctx context.Context, agent agentmcp.Agent, server agentmcp.Server, install func(context.Context) error) error {
 	if own := setupMCPEntry(agent); own.Command != "" {
 		_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: own})
 		if err == nil {
@@ -305,7 +319,7 @@ func forceMCP(ctx context.Context, agent agentmcp.Agent, install func(context.Co
 			return err
 		}
 	}
-	_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: agentsviewMCPServer(), ReplaceForeign: true})
+	_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: server, ReplaceForeign: true})
 	return err
 }
 

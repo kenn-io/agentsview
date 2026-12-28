@@ -39,6 +39,7 @@ func TestAgentSetupReplacesExistingMCP(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
 			fakeAgent(t, tc.agent, "")
+			t.Setenv("AGENTSVIEW_DATA_DIR", home)
 			path := filepath.Join(home, tc.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
@@ -57,15 +58,16 @@ func TestAgentSetupReplacesExistingMCP(t *testing.T) {
 			self, err = filepath.Abs(self)
 			require.NoError(t, err)
 			require.Equal(t,
-				mcpEntry{Command: self, Args: []string{"mcp"}},
+				mcpEntry{Command: self, Args: []string{"mcp"}, Env: map[string]string{"AGENTSVIEW_DATA_DIR": home}},
 				readMCPEntry(t, tc.agent, path))
 		})
 	}
 }
 
 type mcpEntry struct {
-	Command string   `json:"command" toml:"command"`
-	Args    []string `json:"args" toml:"args"`
+	Command string            `json:"command" toml:"command"`
+	Args    []string          `json:"args" toml:"args"`
+	Env     map[string]string `json:"env" toml:"env"`
 }
 
 // bare is the entry setup writes now when PATH finds agentsview, and legacy is
@@ -303,6 +305,45 @@ func TestAgentSetupFormatJSON(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
 	require.NotEmpty(t, report.Rows)
+}
+
+func TestAgentSetupMCPDataDir(t *testing.T) {
+	home := t.TempDir()
+	setDoctorMemoryTestEnvironment(t, home)
+	fakeAgent(t, "codex", "")
+	t.Chdir(home)
+	path := filepath.Join(home, ".codex", "config.toml")
+	setup := func(flags ...string) string {
+		t.Helper()
+		out, err := executeCommand(newRootCommand(), append([]string{"agent", "setup", "--agent", "codex"}, flags...)...)
+		require.NoError(t, err, out)
+		return out
+	}
+	setup()
+	require.Empty(t, readMCPEntry(t, "codex", path).Env)
+
+	t.Setenv("AGENT_VIEWER_DATA_DIR", "~/archive")
+	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "example-secret")
+	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex", "--check", "--json")
+	require.Error(t, err, out)
+	require.Contains(t, out, "outdated")
+	archive := filepath.Join(home, "archive")
+	require.Contains(t, setup("--print"), "AGENTSVIEW_DATA_DIR="+archive)
+	require.Empty(t, readMCPEntry(t, "codex", path).Env)
+	setup()
+	require.Equal(t, map[string]string{"AGENTSVIEW_DATA_DIR": archive}, readMCPEntry(t, "codex", path).Env)
+	requireMCPCheckOK(t, "codex")
+
+	t.Setenv("AGENTSVIEW_DATA_DIR", "moved")
+	setup()
+	moved, err := filepath.Abs("moved")
+	require.NoError(t, err)
+	want := map[string]string{"AGENTSVIEW_DATA_DIR": moved}
+	require.Equal(t, want, readMCPEntry(t, "codex", path).Env)
+	t.Setenv("AGENTSVIEW_DATA_DIR", "")
+	t.Setenv("AGENT_VIEWER_DATA_DIR", "")
+	setup()
+	require.Equal(t, want, readMCPEntry(t, "codex", path).Env)
 }
 
 func TestAgentSetupPreservesCodexOptions(t *testing.T) {
