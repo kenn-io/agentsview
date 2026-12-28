@@ -127,7 +127,7 @@ func (e *Engine) storedOriginCheckout(
 		return export.ProjectIdentityObservation{}, false
 	}
 	root, _, exact := sourceRecordedRoot(pw, s)
-	obs.PathExact = exact && root == obs.RootPath
+	obs.PathExact = exact && lexicalPathContains(obs.RootPath, root)
 	obs.Project, obs.OriginImported = s.Project, true
 	obs.NormalizedRemote, obs.KeySource, obs.Key = "", "", ""
 	if branch := strings.TrimSpace(s.GitBranch); branch != "" {

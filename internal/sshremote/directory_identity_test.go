@@ -300,11 +300,14 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 		`SELECT recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`,
 		env.sessionAt(t, codexPath).ID).Scan(&recorded))
 	assert.Equal(t, widgetsRemote, recorded)
-	var exact bool
-	require.NoError(t, env.database.Reader().QueryRow(t.Context(),
-		`SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`,
-		env.sessionAt(t, mainPath).ID).Scan(&exact))
-	assert.True(t, exact, "the transcript names the main checkout itself")
+	// One session ran in a subfolder of the worktree, one in a main checkout.
+	for _, path := range []string{codexPath, mainPath} {
+		var exact bool
+		require.NoError(t, env.database.Reader().QueryRow(t.Context(),
+			`SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`,
+			env.sessionAt(t, path).ID).Scan(&exact))
+		assert.True(t, exact, path)
+	}
 }
 
 // requireOnlyFolder checks the folders that exports and replica pushes read
