@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
@@ -59,7 +60,7 @@ type daemonIngestion struct {
 	// attached drains configured archive sources after an idle pause.
 	attached *archivesource.Manager
 	// rawSync uploads from the same session folders. Nil when it is off.
-	rawSync *daemonRawSync
+	rawSync *rawsynccmd.DaemonRawSync
 	// scheduled runs the periodic reconciliation pass. A pause that skipped
 	// one runs it when the pause ends.
 	scheduled func(context.Context)

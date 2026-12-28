@@ -14,12 +14,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestDBMigrateJSONRequiresYes(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 
 	cmd := newDBMigrateCommand()
 	cmd.SetArgs(nil)
@@ -33,7 +34,7 @@ func TestDBMigrateJSONRequiresYes(t *testing.T) {
 }
 
 func TestDBMigratePreviewClassifies(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	seedMigrateCommandArchive(t)
 
 	cmd := newDBMigrateCommand()
@@ -61,7 +62,7 @@ func TestDBMigratePreviewClassifies(t *testing.T) {
 // report decodes with the expected session and payload counts, and the archive
 // really carries an asset:// reference afterward.
 func TestDBMigrateJSONApply(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	seedMigrateCommandArchive(t)
 
 	cmd := newDBMigrateCommand()
@@ -88,7 +89,7 @@ func TestDBMigrateJSONApply(t *testing.T) {
 // Declining leaves the archive and the assets directory untouched, which is what
 // docs/commands.md promises, and both runs state the backup obligation.
 func TestDBMigrateInteractiveConfirmation(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	seedMigrateCommandArchive(t)
 	assetsDir := filepath.Join(dataDir, "assets")
 	const backupLine = "Migrated images require a backup of the assets directory beside the archive."
@@ -132,7 +133,7 @@ func TestDBStripAndMigratePartialFailureReportsCommittedWork(t *testing.T) {
 		{"migrate", newDBMigrateCommand, "Image migration"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			testDataDir(t)
+			clitest.DataDir(t)
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			database, err := db.Open(t.Context(), cfg.DBPath)
@@ -186,7 +187,7 @@ func TestDBStripAndMigratePartialFailureReportsCommittedWork(t *testing.T) {
 
 // The archive reference and digest must identify the bytes in the asset store.
 func TestDBMigrateReferenceMatchesAssetsPut(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	seedMigrateCommandArchive(t)
 
 	cmd := newDBMigrateCommand()
@@ -217,7 +218,7 @@ func TestDBMigrateReferenceMatchesAssetsPut(t *testing.T) {
 // sessions regardless of deletion state, and that a true orphan tool_result_events
 // row (no matching tool_calls row) is also migrated and counted.
 func TestDBMigrateReachesTrashedAndOrphanRows(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database, err := db.Open(t.Context(), cfg.DBPath)

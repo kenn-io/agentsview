@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/archivepush"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -34,7 +41,7 @@ import (
 // embedPushReplica is a PostgreSQL-named replica whose pusher exports the
 // vector source the push hands it, the way the real vector phase does.
 type embedPushReplica struct {
-	recipeProvider
+	clitest.RecipeProvider
 	mu           stdsync.Mutex
 	events       []string
 	opens        int
@@ -58,7 +65,7 @@ func (r *embedPushReplica) record(event string) {
 func (r *embedPushReplica) setGenerations(gens []storage.VectorGenerationInfo) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.gens = gens
+	r.Gens = gens
 }
 
 func (r *embedPushReplica) VectorGenerations(
@@ -66,7 +73,7 @@ func (r *embedPushReplica) VectorGenerations(
 ) ([]storage.VectorGenerationInfo, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.gens, nil
+	return r.Gens, nil
 }
 
 func (r *embedPushReplica) OpenStore(context.Context, storage.ReplicaTarget) (storage.ReplicaStore, error) {
@@ -157,14 +164,14 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 	for _, adopted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("adopted=%v", adopted), func(t *testing.T) {
 			replica := &embedPushReplica{}
-			endpoint := newEmbeddingsStubServer(t, 4)
+			endpoint := clitest.NewEmbeddingsStubServer(t, 4)
 			handler := endpoint.Config.Handler
 			endpoint.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Len(t, replica.sessions, 3, "sessions land before embedding requests")
 				handler.ServeHTTP(w, r)
 			})
 			t.Cleanup(endpoint.Close)
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			server := config.VectorEmbeddingsServerConfig{
 				Endpoint: endpoint.URL + "/v1", BatchSize: 16, Concurrency: 1,
 				Timeout: "10s", MaxRetries: 1,
@@ -173,10 +180,10 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 			if adopted {
 				cfg.Vector.Embed.BackstopInterval = "24h"
 				cfg.DeploymentEmbeddings = &server
-				replica.gens = []storage.VectorGenerationInfo{published}
+				replica.Gens = []storage.VectorGenerationInfo{published}
 			} else {
-				cfg.Vector = vectorTestConfig(cfg.DataDir).Vector
-				cfg.Vector.Embeddings = publishedRecipeConfig("published-model")
+				cfg.Vector = clitest.VectorTestConfig(cfg.DataDir).Vector
+				cfg.Vector.Embeddings = clitest.PublishedRecipeConfig("published-model")
 				cfg.Vector.Embeddings.Servers = map[string]config.VectorEmbeddingsServerConfig{"local": server}
 			}
 			backend := &localArchiveWriteBackend{
@@ -185,7 +192,7 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 			}
 			var result storage.PushResult
 			var err error
-			captureStdout(t, func() {
+			clitest.CaptureStdout(t, func() {
 				result, err = backend.ReplicaPush(t.Context(), replica, embedTarget(), ReplicaPushConfig{Embed: true}, nil, nil)
 			})
 			require.NoError(t, err)
@@ -208,11 +215,11 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 			replica.reopen = true
 			replica.beforeReopen = func() {
 				// A second build would fail on the write lock held here.
-				held, err := tryAcquireNamedLock(cfg.DataDir, vectorsWriteLockFile)
+				held, err := runtimestate.TryAcquireNamedLock(cfg.DataDir, runtimestate.VectorsWriteLockFile)
 				require.NoError(t, err)
 				t.Cleanup(func() { assert.NoError(t, held.Close()) })
 			}
-			captureStdout(t, func() {
+			clitest.CaptureStdout(t, func() {
 				result, err = backend.ReplicaPush(t.Context(), replica, embedTarget(), ReplicaPushConfig{Full: true, Embed: true}, nil, nil)
 			})
 			require.NoError(t, err)
@@ -223,8 +230,8 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 		})
 	}
 	t.Run("build failure follows session push", func(t *testing.T) {
-		cfg := testConfigWithClaudeFixture(t)
-		cfg.Vector = vectorTestConfig(cfg.DataDir).Vector
+		cfg := clitest.ConfigWithClaudeFixture(t)
+		cfg.Vector = clitest.VectorTestConfig(cfg.DataDir).Vector
 		replica := &embedPushReplica{}
 		backend := &localArchiveWriteBackend{
 			appCfg: cfg, database: dbtest.OpenTestDBAt(t, cfg.DBPath),
@@ -232,7 +239,7 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 		}
 		var result storage.PushResult
 		var err error
-		captureStdout(t, func() {
+		clitest.CaptureStdout(t, func() {
 			result, err = backend.ReplicaPush(t.Context(), replica, embedTarget(), ReplicaPushConfig{Embed: true}, nil, nil)
 		})
 		require.ErrorContains(t, err, "building embeddings")
@@ -240,15 +247,15 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 		assert.Equal(t, 3, result.SessionsPushed)
 		cfg.PG = config.PGConfig{URL: embedTarget().Target.URL, MachineName: "test-machine"}
 		replica.Replica = pgReplica{}
-		output := captureStdout(t, func() {
+		output := clitest.CaptureStdout(t, func() {
 			err = runReplicaPushTarget(t.Context(), replica, backend, cfg, ReplicaPushConfig{Embed: true}, storage.ReplicaTargetRef{})
 		})
 		require.ErrorContains(t, err, "building embeddings")
 		assert.Contains(t, output, "Pushed 3 sessions, 0 messages")
 	})
 	t.Run("published recipes=0 fails before local work", func(t *testing.T) {
-		cfg := testConfigWithClaudeFixture(t)
-		cfg.DeploymentEmbeddings = deploymentRecipeConfig().DeploymentEmbeddings
+		cfg := clitest.ConfigWithClaudeFixture(t)
+		cfg.DeploymentEmbeddings = clitest.DeploymentRecipeConfig().DeploymentEmbeddings
 		replica := &embedPushReplica{}
 		archive := dbtest.OpenTestDBAt(t, cfg.DBPath)
 		backend := &localArchiveWriteBackend{
@@ -257,7 +264,7 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 		}
 		var result storage.PushResult
 		var err error
-		captureStdout(t, func() {
+		clitest.CaptureStdout(t, func() {
 			result, err = backend.ReplicaPush(t.Context(), replica, embedTarget(), ReplicaPushConfig{Embed: true}, nil, nil)
 		})
 		require.ErrorContains(t, err, "semantic recipe adoption requires exactly one")
@@ -270,8 +277,8 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 }
 
 func TestReplicaWatchEmbedRetriesAfterWriteLockClears(t *testing.T) {
-	cfg := vectorTestConfig(t.TempDir())
-	endpoint := newEmbeddingsStubServer(t, cfg.Vector.Embeddings.Dimension)
+	cfg := clitest.VectorTestConfig(t.TempDir())
+	endpoint := clitest.NewEmbeddingsStubServer(t, cfg.Vector.Embeddings.Dimension)
 	t.Cleanup(endpoint.Close)
 	server := cfg.Vector.Embeddings.Servers["local"]
 	server.Endpoint = endpoint.URL + "/v1"
@@ -284,7 +291,7 @@ func TestReplicaWatchEmbedRetriesAfterWriteLockClears(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, archive, "s1", "project",
 		[]db.Message{dbtest.UserMsg("s1", 0, "content after the lock clears")},
 		func(s *db.Session) { s.EndedAt = new("2026-01-01T00:00:00Z") })
-	held, err := tryAcquireNamedLock(cfg.DataDir, vectorsWriteLockFile)
+	held, err := runtimestate.TryAcquireNamedLock(cfg.DataDir, runtimestate.VectorsWriteLockFile)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, held.Close()) })
 	embedder, err := newReplicaEmbedder(cfg, &embedPushReplica{}, embedTarget(), archive)
@@ -292,11 +299,11 @@ func TestReplicaWatchEmbedRetriesAfterWriteLockClears(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, embedder.Close()) })
 	// With an hour-long lock retry, only a start that skips the retry
 	// returns within the hang guard.
-	oldRetryTimeout := vectorsWriteLockRetryTimeout
-	vectorsWriteLockRetryTimeout = time.Hour
-	t.Cleanup(func() { vectorsWriteLockRetryTimeout = oldRetryTimeout })
+	oldRetryTimeout := daemonctl.VectorsWriteLockRetryTimeout
+	daemonctl.VectorsWriteLockRetryTimeout = time.Hour
+	t.Cleanup(func() { daemonctl.VectorsWriteLockRetryTimeout = oldRetryTimeout })
 	var startErr error
-	requireReturns(t, "a start against a held lock", func() {
+	clitest.RequireReturns(t, "a start against a held lock", func() {
 		startErr = embedder.startScheduler(t.Context())
 	})
 	require.ErrorIs(t, startErr, errEmbedWriteLockHeld,
@@ -316,9 +323,9 @@ func TestReplicaWatchEmbedRetriesAfterWriteLockClears(t *testing.T) {
 
 func TestReplicaPushEmbedSettleAfter(t *testing.T) {
 	ctx := t.Context()
-	endpoint := newEmbeddingsStubServer(t, 4)
+	endpoint := clitest.NewEmbeddingsStubServer(t, 4)
 	t.Cleanup(endpoint.Close)
-	cfg := deploymentRecipeConfig()
+	cfg := clitest.DeploymentRecipeConfig()
 	cfg.DataDir = t.TempDir()
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
 	cfg.DeploymentEmbeddings.Endpoint = endpoint.URL + "/v1"
@@ -327,7 +334,7 @@ func TestReplicaPushEmbedSettleAfter(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, archive, "s1", "project",
 		[]db.Message{dbtest.UserMsg("s1", 0, "initial")},
 		func(s *db.Session) { s.EndedAt = new("2026-01-01T00:00:00Z") })
-	replica := &embedPushReplica{gens: []storage.VectorGenerationInfo{publishedRecipe()}}
+	replica := &embedPushReplica{Gens: []storage.VectorGenerationInfo{publishedRecipe()}}
 	prepare := func() *replicaEmbedder {
 		t.Helper()
 		e, err := newReplicaEmbedder(cfg, replica, embedTarget(), archive)
@@ -351,9 +358,9 @@ func TestReplicaPushEmbedSettleAfter(t *testing.T) {
 }
 
 func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
-	endpoint := newEmbeddingsStubServer(t, 4)
+	endpoint := clitest.NewEmbeddingsStubServer(t, 4)
 	t.Cleanup(endpoint.Close)
-	cfg := deploymentRecipeConfig()
+	cfg := clitest.DeploymentRecipeConfig()
 	cfg.DataDir = t.TempDir()
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
 	cfg.DeploymentEmbeddings.Endpoint = endpoint.URL + "/v1"
@@ -382,7 +389,7 @@ func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 	require.NoError(t, pusher.push(t.Context(), reasonChange, false))
 	require.NoError(t, embedder.startScheduler(t.Context()))
 	require.NotNil(t, embedder.serving.Scheduler)
-	assert.Equal(t, time.Second, embedder.serving.Scheduler.backstop)
+	assert.Equal(t, time.Second, embedder.serving.Scheduler.Backstop)
 	require.Eventually(t, func() bool {
 		export, ok, err := embedder.BeginExport(t.Context(), nil)
 		if err != nil || !ok {
@@ -402,7 +409,7 @@ func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 	require.NoError(t, archive.ReplaceSessionMessages(t.Context(), "s1",
 		[]db.Message{dbtest.UserMsg("s1", 0, "edited content")}))
 	require.Eventually(t, func() bool {
-		manager := embedder.serving.manager
+		manager := embedder.serving.Manager
 		gens, err := manager.Generations(t.Context())
 		status := manager.Status()
 		return err == nil && len(gens) == 1 && gens[0].Missing == 1 &&
@@ -411,7 +418,7 @@ func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 }
 
 func TestReplicaWatchEmbedSpacesRecipeLookups(t *testing.T) {
-	cfg := deploymentRecipeConfig()
+	cfg := clitest.DeploymentRecipeConfig()
 	cfg.DataDir = t.TempDir()
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
 	archive := dbtest.OpenTestDBAt(t, cfg.DBPath)
@@ -438,7 +445,7 @@ func TestReplicaWatchEmbedSpacesRecipeLookups(t *testing.T) {
 }
 
 func TestReplicaWatchEmbedRunsRecallScheduler(t *testing.T) {
-	cfg := vectorTestConfig(t.TempDir())
+	cfg := clitest.VectorTestConfig(t.TempDir())
 	cfg.Vector.Embed.Recall = true
 	archive := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	embedder, err := newReplicaEmbedder(cfg, &embedPushReplica{}, embedTarget(), archive)
@@ -446,14 +453,14 @@ func TestReplicaWatchEmbedRunsRecallScheduler(t *testing.T) {
 	require.NoError(t, embedder.startScheduler(t.Context()))
 	recall := embedder.serving.RecallScheduler
 	require.NotNil(t, recall)
-	require.Eventually(t, func() bool { return len(recall.dirty) == 0 },
+	require.Eventually(t, func() bool { return len(recall.Dirty) == 0 },
 		10*time.Second, 10*time.Millisecond, "the recall scheduler consumes its startup signal")
 	require.NoError(t, embedder.Close())
 }
 
 func TestReplicaEmbedderEmitNotifiesRecall(t *testing.T) {
 	t.Parallel()
-	cfg := vectorTestConfig(t.TempDir())
+	cfg := clitest.VectorTestConfig(t.TempDir())
 	embedder, err := newReplicaEmbedder(cfg, &embedPushReplica{}, embedTarget(), nil)
 	require.NoError(t, err)
 	notified := 0
@@ -470,14 +477,14 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 		}
 		t.Run(name, func(t *testing.T) {
 			replica := &embedPushReplica{}
-			endpoint := newEmbeddingsStubServer(t, 4)
+			endpoint := clitest.NewEmbeddingsStubServer(t, 4)
 			t.Cleanup(endpoint.Close)
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			cfg.Vector.Embed.BackstopInterval = "24h"
 			if notReady {
 				cfg.Vector.Embed.BackstopInterval = "1s"
 			}
-			cfg.DeploymentEmbeddings = deploymentRecipeConfig().DeploymentEmbeddings
+			cfg.DeploymentEmbeddings = clitest.DeploymentRecipeConfig().DeploymentEmbeddings
 			cfg.DeploymentEmbeddings.Endpoint = endpoint.URL + "/v1"
 			archive := dbtest.OpenTestDBAt(t, cfg.DBPath)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -588,7 +595,7 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 					},
 				},
 			}
-			captureStdout(t, func() {
+			clitest.CaptureStdout(t, func() {
 				require.NoError(t, backend.ReplicaPushWatch(ctx, replica, embedTarget(), ReplicaPushConfig{Full: true, Embed: true}, nil, nil, time.Hour, time.Hour))
 			})
 		})
@@ -604,12 +611,12 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
 	}))
 	t.Cleanup(endpoint.Close)
-	cfg := testConfigWithClaudeFixture(t)
-	cfg.DeploymentEmbeddings = deploymentRecipeConfig().DeploymentEmbeddings
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	cfg.DeploymentEmbeddings = clitest.DeploymentRecipeConfig().DeploymentEmbeddings
 	cfg.DeploymentEmbeddings.Endpoint = endpoint.URL + "/v1"
 	cfg.Vector.Embed.BackstopInterval = "1s"
 	archive := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	replica := &embedPushReplica{gens: []storage.VectorGenerationInfo{publishedRecipe()}}
+	replica := &embedPushReplica{Gens: []storage.VectorGenerationInfo{publishedRecipe()}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var push func(context.Context, pushReason, *filewatch.WatchBatch) error
@@ -659,18 +666,18 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 					require.NoError(t, err)
 					require.NotNil(t, session)
 					embedder := replica.source.(*replicaEmbedder)
-					require.Len(t, embedder.serving.Scheduler.dirty, 1)
-					release := <-embedder.serving.Scheduler.dirty
+					require.Len(t, embedder.serving.Scheduler.Dirty, 1)
+					release := <-embedder.serving.Scheduler.Dirty
 					release()
 					require.NoError(t, push(ctx, reasonInterval, nil))
-					assert.Empty(t, embedder.serving.Scheduler.dirty, "interval pushes must leave the build debounce alone")
+					assert.Empty(t, embedder.serving.Scheduler.Dirty, "interval pushes must leave the build debounce alone")
 					assert.Equal(t, []string{"connect", "push", "push", "push"}, replica.events)
 				}
 				return func() {}, func() {}, nil
 			},
 		},
 	}
-	captureStdout(t, func() {
+	clitest.CaptureStdout(t, func() {
 		pushDone := make(chan error, 1)
 		go func() {
 			pushDone <- backend.ReplicaPushWatch(ctx, replica, embedTarget(), ReplicaPushConfig{Embed: true}, nil, nil, time.Hour, time.Hour)
@@ -703,13 +710,13 @@ func TestReplicaPushEmbedUsesLocalWriterWithoutDaemon(t *testing.T) {
 		isolateDeploymentEnv(t)
 		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 		t.Setenv("AGENTSVIEW_NO_DAEMON", "")
-		clearConfiguredAgentEnvVars(t)
-		isolateDefaultAgentDirs(t, dataDir)
+		clitest.ClearConfiguredAgentEnvVars(t)
+		clitest.IsolateDefaultAgentDirs(t, dataDir)
 		restoreTestLogOutput(t)
 		starts := 0
-		stubStartBackgroundServeForTransport(t, func(
+		daemontest.StubStartBackgroundServeForTransport(t, func(
 			context.Context, *config.Config, time.Duration, bool,
-		) (*DaemonRuntime, error) {
+		) (*runtimestate.DaemonRuntime, error) {
 			starts++
 			return nil, errors.New("pg push --embed must not start a daemon")
 		})
@@ -718,9 +725,9 @@ func TestReplicaPushEmbedUsesLocalWriterWithoutDaemon(t *testing.T) {
 
 	t.Run("push connects through the local writer", func(t *testing.T) {
 		dataDir, starts := setup(t)
-		endpoint := newEmbeddingsStubServer(t, 3)
+		endpoint := clitest.NewEmbeddingsStubServer(t, 3)
 		t.Cleanup(endpoint.Close)
-		writeTestConfig(t, dataDir, fmt.Sprintf(`
+		clitest.WriteTestConfig(t, dataDir, fmt.Sprintf(`
 [pg]
 url = "postgres://agentsview@127.0.0.1:1/agentsview?connect_timeout=1"
 allow_insecure = true
@@ -740,18 +747,18 @@ endpoint = %q
 			func(s *db.Session) { s.EndedAt = new("2026-01-01T00:00:00Z") })
 
 		var err error
-		captureStdout(t, func() {
+		clitest.CaptureStdout(t, func() {
 			err = runReplicaPush(t.Context(), pgReplica{}, ReplicaPushConfig{Embed: true}, "")
 		})
 		require.Error(t, err, "the unreachable hub fails before building")
 		require.NotErrorIs(t, err, errEmbedNeedsLocalArchive)
 		assert.Zero(t, *starts, "no daemon is started")
-		assert.Nil(t, FindDaemonRuntime(t.Context(), dataDir, ""), "no daemon runtime file appears")
+		assert.Nil(t, runtimestate.FindDaemonRuntime(t.Context(), dataDir, ""), "no daemon runtime file appears")
 	})
 
 	t.Run("watch resolves the local writer", func(t *testing.T) {
 		dataDir, starts := setup(t)
-		writeTestConfig(t, dataDir, `
+		clitest.WriteTestConfig(t, dataDir, `
 [pg]
 url = "postgres://agentsview@127.0.0.1:1/agentsview"
 allow_insecure = true
@@ -762,31 +769,31 @@ allow_insecure = true
 		require.Error(t, err)
 		require.NotErrorIs(t, err, errEmbedNeedsLocalArchive)
 		assert.Zero(t, *starts)
-		assert.Nil(t, FindDaemonRuntime(t.Context(), dataDir, ""))
+		assert.Nil(t, runtimestate.FindDaemonRuntime(t.Context(), dataDir, ""))
 	})
 
 	for _, watch := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stale live daemon watch=%v", watch), func(t *testing.T) {
 			dataDir, starts := setup(t)
-			writeTestConfig(t, dataDir, `
+			clitest.WriteTestConfig(t, dataDir, `
 [pg]
 url = "postgres://agentsview@127.0.0.1:1/agentsview"
 allow_insecure = true
 `)
-			setTestVersion(t, "v1.1.0-2-g123456")
+			clitest.SetTestVersion(t, "v1.1.0-2-g123456")
 			pushed := 0
 			daemon := pushRuntimeServer(t, "/api/v1/push/pg", func(w http.ResponseWriter, _ *http.Request) {
 				pushed++
 				writeTestJSON(t, w, storage.PushResult{})
 			})
-			host, port := splitTestServerURL(t, daemon.URL)
-			writeDaemonRuntimeForTest(t, dataDir, host, port, "v1.1.0-3-gabcdef", false)
+			host, port := clitest.SplitTestServerURL(t, daemon.URL)
+			runtimetest.WriteDaemonRuntime(t, dataDir, host, port, "v1.1.0-3-gabcdef", false)
 
 			var err error
 			if watch {
 				err = runReplicaPushWatch(t.Context(), pgReplica{}, ReplicaPushConfig{Embed: true}, "")
 			} else {
-				captureStdout(t, func() {
+				clitest.CaptureStdout(t, func() {
 					err = runReplicaPush(t.Context(), pgReplica{}, ReplicaPushConfig{Embed: true}, "")
 				})
 			}
@@ -838,7 +845,7 @@ func TestReplicaPushEmbedFlagValidation(t *testing.T) {
 		})
 	}
 
-	enabled := vectorTestConfig(t.TempDir())
+	enabled := clitest.VectorTestConfig(t.TempDir())
 	disabled := enabled
 	disabled.Vector.Enabled = false
 	usageOnly := enabled
@@ -870,9 +877,9 @@ func TestReplicaPushEmbedFlagValidation(t *testing.T) {
 }
 
 func TestReplicaEmbedderExportsOnlyTheRecipeGeneration(t *testing.T) {
-	cfg := vectorTestConfig(t.TempDir())
+	cfg := clitest.VectorTestConfig(t.TempDir())
 	cfg.Vector.Embed.Recall = false
-	endpoint := newEmbeddingsStubServer(t, cfg.Vector.Embeddings.Dimension)
+	endpoint := clitest.NewEmbeddingsStubServer(t, cfg.Vector.Embeddings.Dimension)
 	t.Cleanup(endpoint.Close)
 	server := cfg.Vector.Embeddings.Servers["local"]
 	server.Endpoint = endpoint.URL + "/v1"
@@ -881,7 +888,7 @@ func TestReplicaEmbedderExportsOnlyTheRecipeGeneration(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, archive, "s1", "project",
 		[]db.Message{dbtest.UserMsg("s1", 0, "content embedded under the old recipe")},
 		func(s *db.Session) { s.EndedAt = new("2026-01-01T00:00:00Z") })
-	require.NoError(t, runEmbeddingsBuildDirect(t.Context(), io.Discard, cfg, vector.BuildRequest{}))
+	require.NoError(t, vectors.RunEmbeddingsBuildDirect(t.Context(), io.Discard, cfg, vector.BuildRequest{}))
 
 	current, err := newReplicaEmbedder(cfg, &embedPushReplica{}, embedTarget(), archive)
 	require.NoError(t, err)
@@ -901,4 +908,12 @@ func TestReplicaEmbedderExportsOnlyTheRecipeGeneration(t *testing.T) {
 		"an older active generation is not the recipe's vectors")
 	assert.False(t, ok)
 	assert.Nil(t, export)
+}
+
+func publishedRecipe() storage.VectorGenerationInfo {
+	gen := vectors.VectorGeneration(clitest.PublishedRecipeConfig("published-model"))
+	return storage.VectorGenerationInfo{
+		Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions,
+		Params: maps.Clone(gen.Params),
+	}
 }

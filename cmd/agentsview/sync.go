@@ -18,6 +18,11 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -27,23 +32,7 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-// SyncConfig holds parsed CLI options for the sync command.
-type SyncConfig struct {
-	Full bool
-	// Rescan runs a full discovery pass through a running daemon instead of
-	// syncing only the changes its file watchers collected.
-	Rescan bool
-	Host   string
-	Target string
-	// CPUProfile, MemProfile, and Trace are hidden flags that capture a
-	// pprof CPU profile, allocation snapshot, and runtime trace for the
-	// sync pass. Empty strings disable each independently.
-	CPUProfile string
-	MemProfile string
-	Trace      string
-}
-
-func runSync(ctx context.Context, cfg SyncConfig) {
+func runSync(ctx context.Context, cfg syncutil.Config) {
 	if doSync(ctx, cfg) {
 		os.Exit(1)
 	}
@@ -52,23 +41,23 @@ func runSync(ctx context.Context, cfg SyncConfig) {
 // doSync reports whether a remote host or S3 listing failed. It owns the deferred cleanup (profile stop,
 // db close) so runSync can translate the result into a non-zero
 // exit code without skipping that cleanup.
-func doSync(ctx context.Context, cfg SyncConfig) bool {
+func doSync(ctx context.Context, cfg syncutil.Config) bool {
 	if err := validateArtifactSyncConfig(cfg); err != nil {
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
-		fatal("loading config: %v", err)
+		cli.Fatal("loading config: %v", err)
 	}
 	if appCfg.HostedRawMode() {
-		fatal("%v", config.ErrHostedRawMode)
+		cli.Fatal("%v", config.ErrHostedRawMode)
 	}
-	archiveOnly, err := archiveModeAfterRecovery(ctx, appCfg)
+	archiveOnly, err := daemonctl.ArchiveModeAfterRecovery(ctx, appCfg)
 	if err != nil {
-		fatal("reading archive mode: %v", err)
+		cli.Fatal("reading archive mode: %v", err)
 	}
 	if archiveOnly {
-		fatal("%v", db.ErrArchiveOnly)
+		cli.Fatal("%v", db.ErrArchiveOnly)
 	}
 
 	remoteHosts := appCfg.RemoteHosts
@@ -82,23 +71,23 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			}
 		}
 		if len(remoteHosts) == 0 {
-			fatal("unknown remote host %q; add an entry in [[remote_hosts]]", cfg.Host)
+			cli.Fatal("unknown remote host %q; add an entry in [[remote_hosts]]", cfg.Host)
 		}
 	}
 	if err := (config.Config{RemoteHosts: remoteHosts}).ValidateRemoteHosts(); err != nil {
-		fatal("invalid remote host: %v", err)
+		cli.Fatal("invalid remote host: %v", err)
 	}
 
 	if err := os.MkdirAll(appCfg.DataDir, 0o755); err != nil {
-		fatal("creating data dir: %v", err)
+		cli.Fatal("creating data dir: %v", err)
 	}
 
 	setupLogFile(appCfg.DataDir)
 
-	stopProfile := startSyncProfile(cfg)
+	stopProfile := syncutil.StartProfile(cfg)
 	defer stopProfile()
 
-	applyClassifierConfig(appCfg)
+	cli.ApplyClassifierConfig(appCfg)
 
 	if includeLocal || len(remoteHosts) > 0 {
 		operation := "sync"
@@ -110,13 +99,13 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 		// includeLocal is true. A remote-only request still needs a newly
 		// launched daemon to populate its existing local archive at startup.
 		appCfg.SkipInitialSync = includeLocal
-		tr, err := ensureTransportContext(
-			ctx, &appCfg, transportIntentArchiveWrite, 0,
+		tr, err := daemonctl.EnsureTransport(
+			ctx, &appCfg, daemonctl.IntentArchiveWrite, 0,
 		)
 		if err != nil {
-			fatal("detecting daemon: %v", err)
+			cli.Fatal("detecting daemon: %v", err)
 		}
-		if tr.Mode == transportHTTP {
+		if tr.Mode == daemonctl.TransportHTTP {
 			useDaemon := useDaemonForSync(tr)
 			if useDaemon {
 				fmt.Printf("Server: %s\n", tr.URL)
@@ -135,7 +124,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 				if _, listing := sync.AsListingError(err); listing {
 					fmt.Fprintln(os.Stderr, err)
 				} else if err != nil {
-					fatal("daemon remote sync: %v", err)
+					cli.Fatal("daemon remote sync: %v", err)
 				}
 				if cfg.Target != "" {
 					result, err := runDaemonArtifactExchange(
@@ -146,7 +135,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 						cfg.Full,
 					)
 					if err != nil {
-						fatal("%v", err)
+						cli.Fatal("%v", err)
 					}
 					printArtifactSyncSummary(os.Stdout, result)
 				}
@@ -155,14 +144,14 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			if useDaemon {
 				start := time.Now()
 				var onProgress sync.ProgressFunc
-				var progress *resyncProgressPrinter
+				var progress *syncutil.ResyncProgressPrinter
 				if cfg.Full {
 					fmt.Println("Running full resync via daemon...")
-					progress = newResyncProgressPrinter(os.Stdout, time.Now)
+					progress = syncutil.NewResyncProgressPrinter(os.Stdout, time.Now)
 					onProgress = progress.Print
 				} else {
 					fmt.Println("Running sync via daemon...")
-					onProgress = newSyncProgressPrinter(os.Stdout)
+					onProgress = syncutil.NewProgressPrinter(os.Stdout)
 				}
 				stats, err := runDaemonSync(
 					ctx, tr, appCfg.AuthToken, cfg.Full, !cfg.Rescan,
@@ -184,7 +173,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 					fmt.Println(
 						"Archive data version changed; running full resync via daemon...",
 					)
-					progress = newResyncProgressPrinter(os.Stdout, time.Now)
+					progress = syncutil.NewResyncProgressPrinter(os.Stdout, time.Now)
 					stats, err = runDaemonSync(
 						ctx, tr, appCfg.AuthToken, true, false,
 						progress.Print,
@@ -198,9 +187,9 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 				if _, listing := sync.AsListingError(err); listing {
 					fmt.Fprintln(os.Stderr, err)
 				} else if err != nil {
-					fatal("daemon sync: %v", err)
+					cli.Fatal("daemon sync: %v", err)
 				} else {
-					printSyncSummary(stats, start)
+					syncutil.PrintSummary(stats, start)
 				}
 				if cfg.Target != "" {
 					result, err := runDaemonArtifactExchange(
@@ -211,12 +200,12 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 						cfg.Full,
 					)
 					if err != nil {
-						fatal("%v", errors.Join(stats.RebuildError(), err))
+						cli.Fatal("%v", errors.Join(stats.RebuildError(), err))
 					}
 					printArtifactSyncSummary(os.Stdout, result)
 				}
 				if err := stats.RebuildError(); err != nil {
-					fatal("%v", err)
+					cli.Fatal("%v", err)
 				}
 				return err != nil
 			}
@@ -226,18 +215,18 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			// writing imported remote sessions.
 		}
 		if tr.DirectReadOnly {
-			fatal(
+			cli.Fatal(
 				"local daemon owns the SQLite archive but is not " +
 					"responding; refusing to sync directly",
 			)
 		}
 	}
 
-	database, writeLock, err := openWriteDB(ctx, appCfg)
+	database, writeLock, err := daemonctl.OpenWriteDB(ctx, appCfg)
 	if err != nil {
-		fatal("opening database: %v", err)
+		cli.Fatal("opening database: %v", err)
 	}
-	defer closeWriteDB(database, writeLock)
+	defer daemonctl.CloseWriteDB(database, writeLock)
 
 	if cfg.Host != "" {
 		if err := runRemoteSyncOnce(ctx, appCfg, database, remoteHosts[0], cfg.Full); err != nil {
@@ -250,16 +239,16 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 	if len(appCfg.RemoteHosts) == 0 {
 		if cfg.Target == "" {
 			if _, err := runLocalSync(ctx, appCfg, database, cfg.Full); err != nil {
-				fatal("local sync: %v", err)
+				cli.Fatal("local sync: %v", err)
 			}
 			return false
 		}
 		_, err := runLocalAndArtifactFolderSync(ctx, appCfg, database, cfg)
 		_, skipped := sync.AsListingError(err)
 		if skipped {
-			fatal("local sync: %v", err)
+			cli.Fatal("local sync: %v", err)
 		} else if err != nil {
-			fatal("%v", err)
+			cli.Fatal("%v", err)
 		}
 		return false
 	}
@@ -280,25 +269,25 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			)
 			return true
 		}
-		fatal("local sync: %v", blocked)
+		cli.Fatal("local sync: %v", blocked)
 	}
 	if cfg.Target != "" {
 		result, err := runArtifactFolderSync(
 			ctx, appCfg, database, cfg,
 		)
 		if err != nil {
-			fatal("%v", err)
+			cli.Fatal("%v", err)
 		}
 		printArtifactSyncSummary(os.Stdout, result)
 	}
 	if skipped {
-		fatal("local sync: %v", listing)
+		cli.Fatal("local sync: %v", listing)
 	}
 	return len(failures) > 0
 }
 
-func useDaemonForSync(tr transport) bool {
-	if tr.Mode != transportHTTP {
+func useDaemonForSync(tr daemonctl.Transport) bool {
+	if tr.Mode != daemonctl.TransportHTTP {
 		return false
 	}
 	if tr.ReadOnly {
@@ -323,7 +312,7 @@ func newRemoteProgressPrinter(
 	w io.Writer, now func() time.Time,
 ) *remoteProgressPrinter {
 	return &remoteProgressPrinter{
-		w: w, now: now, terminal: isTerminalWriter(w),
+		w: w, now: now, terminal: cli.IsTerminalWriter(w),
 	}
 }
 
@@ -362,7 +351,7 @@ func (p *remoteProgressPrinter) Print(progress sync.Progress) {
 		}
 		p.inPlace = p.terminal
 		if p.terminal {
-			fmt.Fprintf(p.w, "\r  %s\x1b[K", formatSyncProgress(progress))
+			fmt.Fprintf(p.w, "\r  %s\x1b[K", runtimestate.FormatSyncProgress(progress))
 		}
 		return
 	}
@@ -377,7 +366,7 @@ func (p *remoteProgressPrinter) Print(progress sync.Progress) {
 		}
 		p.inPlace = p.terminal
 		if p.terminal {
-			fmt.Fprintf(p.w, "\r  %s\x1b[K", formatSyncProgress(progress))
+			fmt.Fprintf(p.w, "\r  %s\x1b[K", runtimestate.FormatSyncProgress(progress))
 		}
 		return
 	}
@@ -400,7 +389,7 @@ func (p *remoteProgressPrinter) printFinalInPlaceProgress(
 	if progress.Detail == "" {
 		progress.Detail = p.label
 	}
-	fmt.Fprintf(p.w, "\r  %s\x1b[K", formatSyncProgress(progress))
+	fmt.Fprintf(p.w, "\r  %s\x1b[K", runtimestate.FormatSyncProgress(progress))
 }
 
 func (p *remoteProgressPrinter) Finish() {
@@ -564,7 +553,7 @@ var runRemoteHostSync = func(
 	progress sync.ProgressFunc,
 ) (remotesync.SyncStats, error) {
 	source, err := remotesource.For(rh, remotesource.Options{
-		Version: version, DataDir: appCfg.DataDir,
+		Version: buildinfo.Version, DataDir: appCfg.DataDir,
 	})
 	if err != nil {
 		return remotesync.SyncStats{}, err
@@ -814,7 +803,7 @@ func prepareConfiguredRemoteHosts(
 	syncs := make([]remotesync.RemoteSync, 0, len(hosts))
 	for _, host := range hosts {
 		source, err := remotesource.For(host, remotesource.Options{
-			Version: version, DataDir: appCfg.DataDir,
+			Version: buildinfo.Version, DataDir: appCfg.DataDir,
 		})
 		if err != nil {
 			return nil, &remotesync.HostError{Host: host.Host, Operation: "configure", Err: err}
@@ -940,14 +929,14 @@ func runLocalSyncResult(
 ) (bool, sync.SyncStats, error) {
 	didResync := full || database.NeedsResync()
 	var progress sync.ProgressFunc
-	var resyncProgress *resyncProgressPrinter
+	var resyncProgress *syncutil.ResyncProgressPrinter
 	if didResync {
 		fmt.Println("Data version changed, running full resync...")
-		resyncProgress = newResyncProgressPrinter(os.Stdout, time.Now)
+		resyncProgress = syncutil.NewResyncProgressPrinter(os.Stdout, time.Now)
 		progress = resyncProgress.Print
 	} else {
 		fmt.Println("Running initial sync...")
-		progress = newSyncProgressPrinter(os.Stdout)
+		progress = syncutil.NewProgressPrinter(os.Stdout)
 	}
 	started := time.Now()
 	didResync, stats, err := coordinateLocalSyncRunner(
@@ -1043,7 +1032,7 @@ func coordinateLocalSync(
 
 	cleanResyncTemp(appCfg.DBPath)
 
-	engine := sync.NewEngine(ctx, database, localSyncEngineConfig(appCfg))
+	engine := sync.NewEngine(ctx, database, syncutil.EngineConfig(appCfg))
 	defer engine.Close()
 	attached, err := archivesource.NewManager(ctx, appCfg, database, engine, nil)
 	if err != nil {
@@ -1097,30 +1086,10 @@ func coordinateLocalSync(
 	return didResync, stats, err
 }
 
-func localSyncEngineConfig(appCfg config.Config) sync.EngineConfig {
-	return sync.EngineConfig{
-		AgentDirs: appCfg.AgentDirs,
-		RebuildSources: func(ctx context.Context) (sync.RebuildOptions, error) {
-			return archivesource.RebuildContributors(ctx, appCfg)
-		},
-		SourceMachines:          appCfg.SourceMachines,
-		SourceIdentities:        appCfg.SourceIdentities,
-		ProviderMetadata:        appCfg.ProviderMetadata,
-		DisabledAgents:          appCfg.DisabledAgents,
-		IncludeCwdPrefixes:      appCfg.SyncIncludeCwdPrefixes,
-		ScanProtectedPaths:      appCfg.ScanProtectedPaths,
-		Machine:                 appCfg.LocalSessionMachine(),
-		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
-		ArchiveContent:          appCfg.ArchiveContent,
-		FrictionEnabled:         appCfg.Friction.Enabled,
-		NoTrailerScan:           appCfg.NoTrailerScan,
-	}
-}
-
 // backfillFrictionBeforePush brings stale findings current so a replica push
 // sends them. Plain syncs leave this to the daemon's reconcile tick.
 func backfillFrictionBeforePush(ctx context.Context, appCfg config.Config, database *db.DB) {
-	engine := sync.NewEngine(ctx, database, localSyncEngineConfig(appCfg))
+	engine := sync.NewEngine(ctx, database, syncutil.EngineConfig(appCfg))
 	defer engine.Close()
 	drainStaleFriction(ctx, engine)
 }
@@ -1140,7 +1109,7 @@ func printDirectSyncResult(
 	stats sync.SyncStats,
 	started time.Time,
 ) {
-	printSyncSummary(stats, started)
+	syncutil.PrintSummary(stats, started)
 	fmt.Println()
 	databaseStats, err := database.GetStats(
 		ctx, false, false,
@@ -1169,7 +1138,7 @@ type daemonSyncError struct {
 // cover the archive.
 func runDaemonSync(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	full, changesOnly bool,
 	onProgress sync.ProgressFunc,
@@ -1229,7 +1198,7 @@ func runDaemonSync(
 
 func runDaemonRemoteSync(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	hosts []config.RemoteHost,
 	full bool,
