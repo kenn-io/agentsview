@@ -495,14 +495,16 @@ For Claude Code and Codex, a session that starts in `app` and runs
   `project` already identifies it.
 - AgentsView reads commands without running them. It misses paths built from
   variables other than `$HOME` or from command output, files a script opens
-  itself, here-document text, bare names such as `ls payments`, paths inside
-  long options such as `--file=../payments/x`, Git Bash paths such as
-  `/c/work`, and commands you enter with `!`.
+  itself, here-document text, bare names such as `ls payments`, folder names
+  with wildcards or braces such as `../pay*/x` or `../{payments,vault}/x`,
+  paths inside long options such as `--file=../payments/x`, Git Bash paths such
+  as `/c/work`, text typed into a running shell, such as Codex `write_stdin`
+  input, and commands you enter with `!`.
 - AgentsView doesn't read command lists passed to PowerShell or `cmd /c`.
 - AgentsView assumes each `cd` with a literal path succeeds and changes the
-  directory for later commands, even inside a pipeline. If a `cd` fails, gets
-  skipped, or runs in a pipeline, AgentsView can miss a later relative path or
-  list it under the wrong repository.
+  directory for later commands. A `cd` in one side of a pipeline affects only
+  that side. If a `cd` fails or gets skipped, AgentsView can miss a later
+  relative path or list it under the wrong repository.
 - AgentsView misses relative paths that depend on a `cd` in an earlier tool call
   or follow `cd -`, a bare `cd`, or a `cd` to an unknown directory.
 - AgentsView treats a leading `~` in a Codex argument list as your home
