@@ -3366,6 +3366,7 @@
   "meaning_ollama": "オン · Ollama",
   "meaning_turning_on": "有効化中",
   "meaning_turn_on": "有効にする",
+  "meaning_turn_off": "無効にする",
   "meaning_download": "{size} を一度ダウンロードし、すべての Kenn アプリで共有します",
   "meaning_downloaded": "このコンピューターに保存済み",
   "meaning_configured": "設定済みのサーバーを使用",
