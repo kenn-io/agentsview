@@ -180,22 +180,26 @@ func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWr
 	return nil
 }
 
-// uploadedInto reports whether file is <dir>/<project>/<name>. A data folder set
-// as a relative path gave uploads relative paths too, so both are made absolute
-// first. dir can still have another spelling, or its former place when the data
-// folder was moved. A moved folder still has the uploaded file in it, with the
-// size that the archive recorded. With another size, the session was read from a
-// transcript that went on elsewhere.
+// uploadedInto reports whether file is <dir>/<project>/<name>. dir can have
+// another spelling, or its former place when the data folder was moved. A moved
+// folder still has the uploaded file in it, with the size that the archive
+// recorded. With another size, the session was read from a transcript that went
+// on elsewhere.
 func uploadedInto(dir, file string, size int64) bool {
-	// Without a path, or with an address such as s3://bucket/key, a session did
-	// not come from a file on this computer.
-	if file == "" || strings.Contains(file, "://") {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
 		return false
 	}
-	dir, dirErr := filepath.Abs(dir)
-	file, fileErr := filepath.Abs(file)
-	if dirErr != nil || fileErr != nil {
-		return false
+	if !filepath.IsAbs(file) {
+		// A data folder set as a relative path gave uploads relative paths. Other
+		// sources store addresses, such as s3://bucket/key or host:/path, so the
+		// path counts only if the file is there.
+		if file, err = filepath.Abs(file); err != nil {
+			return false
+		}
+		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
+			return false
+		}
 	}
 	if rel, err := filepath.Rel(dir, file); err == nil && filepath.IsLocal(rel) {
 		return true

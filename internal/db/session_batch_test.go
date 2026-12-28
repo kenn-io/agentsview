@@ -1020,15 +1020,15 @@ func TestUploadedInto(t *testing.T) {
 	assert.False(t, uploadedInto(uploads, filepath.Join(root, "moved", "uploads", "project", "s.jsonl"), 60),
 		"the session went on in another folder")
 	// The server can be started inside its uploads folder.
-	for _, path := range []string{"", "s3://bucket/uploads/project/s.jsonl"} {
-		assert.False(t, uploadedInto(".", path, 6), "%q is not a file on this computer", path)
+	for _, address := range []string{"", "s3://bucket/uploads/project/s.jsonl", "host:/uploads/project/s.jsonl"} {
+		assert.False(t, uploadedInto(".", address, 6), "%q is not a file on this computer", address)
 	}
-	moved := filepath.Join("moved", "uploads", "project", "s.jsonl")
-	assert.True(t, uploadedInto(uploads, moved, 6), "a relative data folder was renamed")
-	relative := filepath.Join("archive", "uploads")
-	absolute, err := filepath.Abs(relative)
+	working, err := os.Getwd()
 	require.NoError(t, err)
-	assert.True(t, uploadedInto(absolute, filepath.Join(relative, "project", "s.jsonl"), 6))
-	assert.True(t, uploadedInto(relative, filepath.Join(absolute, "project", "s.jsonl"), 6))
-	assert.False(t, uploadedInto(absolute, filepath.Join("other", "uploads", "project", "s.jsonl"), 6))
+	if relative, err := filepath.Rel(working, uploads); err == nil { // Windows has no relative path to another drive.
+		assert.True(t, uploadedInto(uploads, filepath.Join(relative, "project", "s.jsonl"), 6))
+		assert.True(t, uploadedInto(relative, filepath.Join(uploads, "project", "s.jsonl"), 6))
+		assert.True(t, uploadedInto(relative, filepath.Join(relative, "project", "s.jsonl"), 6))
+		assert.False(t, uploadedInto(uploads, filepath.Join(relative, "project", "t.jsonl"), 6))
+	}
 }
