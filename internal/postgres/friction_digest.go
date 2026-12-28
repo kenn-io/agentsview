@@ -478,18 +478,6 @@ func (s *Store) UpdateFrictionDigestRender(
 	return nil
 }
 
-func (s *Store) FrictionUsageForSessions(
-	ctx context.Context, sessionIDs []string,
-) (map[string]db.FrictionSessionUsage, error) {
-	return db.FrictionUsageForSessionsFrom(ctx, s, sessionIDs)
-}
-
-func (s *Store) FrictionArchiveSpend(
-	ctx context.Context, from, to string, loc *time.Location,
-) (*db.FrictionArchiveSpendSummary, error) {
-	return db.FrictionArchiveSpendFrom(ctx, s, from, to, loc)
-}
-
 // FrictionDigestDates lists stored dates without loading their snapshots.
 func (s *Store) FrictionDigestDates(ctx context.Context, first, last string) ([]string, error) {
 	rows, err := s.pg.QueryContext(ctx, `SELECT date FROM friction_digests WHERE date >= $1 AND date <= $2 ORDER BY date`, first, last)
