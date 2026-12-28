@@ -287,7 +287,7 @@ var setupMCPArgs = [][]string{{"mcp"}, {"mcp", "--profile", "memory"}}
 
 func agentsviewMCPServer() (agentmcp.Server, error) {
 	server := agentsviewMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
-	if os.Getenv("AGENTSVIEW_DATA_DIR") == "" && os.Getenv("AGENT_VIEWER_DATA_DIR") == "" {
+	if !config.HasDataDirOverride() {
 		return server, nil
 	}
 	dir, err := config.ResolveDataDir()
