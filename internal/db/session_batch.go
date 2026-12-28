@@ -187,6 +187,9 @@ func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWr
 // from a transcript that went on elsewhere. A data folder set as a relative path
 // gave uploads relative paths too.
 func uploadedInto(dir, file string, size int64) bool {
+	if file == "" {
+		return false
+	}
 	absDir, dirErr := filepath.Abs(dir)
 	absFile, fileErr := filepath.Abs(file)
 	if dirErr == nil && fileErr == nil {

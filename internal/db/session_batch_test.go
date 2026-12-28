@@ -1019,6 +1019,7 @@ func TestUploadedInto(t *testing.T) {
 	}
 	assert.False(t, uploadedInto(uploads, filepath.Join(root, "moved", "uploads", "project", "s.jsonl"), 60),
 		"the session went on in another folder")
+	assert.False(t, uploadedInto(".", "", 6), "a session without a path did not come from an upload")
 	relative := filepath.Join("archive", "uploads")
 	absolute, err := filepath.Abs(relative)
 	require.NoError(t, err)
