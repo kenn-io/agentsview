@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -1903,8 +1904,8 @@ func TestQueryRecallEntriesVectorExpandsPastFilteredCandidates(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	coretest.InsertSession(t, d.DB, "s1", "agentsview")
-	hits := make([]db.RecallVectorHit, 0, db.SemanticOverfetchMin+1)
-	for i := range db.SemanticOverfetchMin {
+	hits := make([]db.RecallVectorHit, 0, searchdb.SemanticOverfetchMin+1)
+	for i := range searchdb.SemanticOverfetchMin {
 		id := fmt.Sprintf("excluded-%03d", i)
 		_, err := d.InsertRecallEntry(ctx, RecallEntry{
 			ID: id, Type: "fact", Scope: "project", Status: "accepted",
@@ -1932,7 +1933,7 @@ func TestQueryRecallEntriesVectorExpandsPastFilteredCandidates(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.RecallEntries, 1)
 	assert.Equal(t, "matching-project", page.RecallEntries[0].ID)
-	assert.Equal(t, []int{db.SemanticOverfetchMin, db.SemanticOverfetchMin * 2}, searcher.limits)
+	assert.Equal(t, []int{searchdb.SemanticOverfetchMin, searchdb.SemanticOverfetchMin * 2}, searcher.limits)
 }
 
 func TestQueryRecallEntriesVectorStopsAtExhaustionBelowCandidateCeiling(t *testing.T) {
@@ -1940,8 +1941,8 @@ func TestQueryRecallEntriesVectorStopsAtExhaustionBelowCandidateCeiling(t *testi
 	d := testDB(t)
 	ctx := t.Context()
 	coretest.InsertSession(t, d.DB, "s1", "agentsview")
-	hits := make([]db.RecallVectorHit, 0, db.SemanticOverfetchMin+1)
-	for i := range db.SemanticOverfetchMin + 1 {
+	hits := make([]db.RecallVectorHit, 0, searchdb.SemanticOverfetchMin+1)
+	for i := range searchdb.SemanticOverfetchMin + 1 {
 		id := fmt.Sprintf("excluded-%03d", i)
 		_, err := d.InsertRecallEntry(ctx, RecallEntry{
 			ID: id, Type: "fact", Scope: "project", Status: "accepted",
@@ -1961,7 +1962,7 @@ func TestQueryRecallEntriesVectorStopsAtExhaustionBelowCandidateCeiling(t *testi
 
 	require.NoError(t, err)
 	assert.Empty(t, page.RecallEntries)
-	assert.Equal(t, []int{db.SemanticOverfetchMin, db.SemanticOverfetchMin * 2}, searcher.limits)
+	assert.Equal(t, []int{searchdb.SemanticOverfetchMin, searchdb.SemanticOverfetchMin * 2}, searcher.limits)
 }
 
 func TestQueryRecallEntriesVectorStopsAtSearcherCandidateCeiling(t *testing.T) {

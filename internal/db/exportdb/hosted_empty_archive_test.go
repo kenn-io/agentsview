@@ -3,6 +3,8 @@ package exportdb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/searchdb"
+
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 
 	"github.com/stretchr/testify/assert"
@@ -36,7 +38,7 @@ func TestOpenEmptyReadOnlyEnforcesReadOnlyAndSupportsComplexReads(t *testing.T) 
 	require.Error(t, err)
 
 	// Multi-word content search uses temporary state / FTS and must return empty.
-	searchPage, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: "alpha beta", Mode: "fts", Limit: 10})
+	searchPage, err := searchdb.New(d.DB).SearchContent(ctx, db.ContentSearchFilter{Pattern: "alpha beta", Mode: "fts", Limit: 10})
 	require.NoError(t, err)
 	assert.Empty(t, searchPage.Matches)
 

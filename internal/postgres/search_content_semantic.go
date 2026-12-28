@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // searchContentSemanticPG runs mode "semantic" on the PostgreSQL store,
@@ -28,7 +29,7 @@ func (s *Store) searchContentSemanticPG(
 		return db.ContentSearchPage{}, s.semanticUnavailableError()
 	}
 
-	k := max(f.Limit*4, db.SemanticOverfetchMin)
+	k := max(f.Limit*4, searchdb.SemanticOverfetchMin)
 	surviving, err := s.survivingVectorHitsPG(ctx, f, searcher, k)
 	if err != nil {
 		return db.ContentSearchPage{}, err
@@ -36,7 +37,7 @@ func (s *Store) searchContentSemanticPG(
 	if len(surviving) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
-	surviving = db.ApplySubordinatePenalty(surviving)
+	surviving = searchdb.ApplySubordinatePenalty(surviving)
 
 	meta, err := s.enrichSemanticHitsPG(ctx, surviving)
 	if err != nil {
@@ -85,7 +86,7 @@ func (s *Store) searchContentSemanticPG(
 func (s *Store) survivingVectorHitsPG(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) ([]db.VectorHit, error) {
-	return db.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDsPG)
+	return searchdb.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDsPG)
 }
 
 // semanticAllowedSessionIDsPG returns activity eligibility for ids passing

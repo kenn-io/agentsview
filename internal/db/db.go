@@ -76,13 +76,13 @@ const (
 	walCheckpointInterval   = 5 * time.Minute
 	WalCheckpointAttempts   = 3
 	WalCheckpointRetryDelay = 250 * time.Millisecond
-	sqliteCacheSizeKiB      = -8 * 1024
+	SQLiteCacheSizeKiB      = -8 * 1024
 	BulkReadSlots           = 3
 	quickReadReserve        = 2
-	ftsSearchSlots          = 3
-	contentScanSlots        = 3
-	readAheadSlots          = 16
-	readerMaxOpenConns      = BulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
+	FTSSearchSlots          = 3
+	ContentScanSlots        = 3
+	ReadAheadSlots          = 16
+	readerMaxOpenConns      = BulkReadSlots + FTSSearchSlots + ContentScanSlots + quickReadReserve + ReadAheadSlots
 	UsageCacheReaderConns   = 4
 	readerConnMaxIdleTime   = 5 * time.Minute
 )
@@ -149,7 +149,7 @@ END;
 
 const cjkFTSRuntimeMatchesSQL = `EXISTS (
     SELECT 1 FROM main.stats
-    WHERE key = '` + cjkFTSFingerprintStatsKey + `'
+    WHERE key = '` + CjkFTSFingerprintStatsKey + `'
       AND CAST(value AS TEXT) = agentsview_cjk_fts_fingerprint()
 )`
 
@@ -322,15 +322,14 @@ type DB struct {
 	followers  []Follower
 	// cacheGeneration advances when a pricing change or a reopen makes kept
 	// results stale.
-	cacheGeneration atomic.Uint64
-	searchState
+	cacheGeneration      atomic.Uint64
 	conversationTestHook func()
 	repairBatchHook      func()
 	TrendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
 	usageKept            kept.Memo[DailyUsageResult]
 	usageFlights         kept.Flights[DailyUsageResult]
-	heldFills            readerLane // analytics fills running past their requests
+	heldFills            ReaderLane // analytics fills running past their requests
 	usageRollupMu        sync.Mutex
 	usageRollupReaders   int
 	usageRollupIdle      chan struct{}
@@ -369,8 +368,8 @@ type DB struct {
 	configuredWorktrees atomic.Pointer[configuredWorktreeMappings]
 	// Rebuilds reserve attached IDs before their session rows are restored.
 	ArchiveRebuildProvenance   atomic.Pointer[map[string]ArchiveSessionProvenance]
-	messageFTSRepairPending    atomic.Bool
-	searchIndexRepairPending   atomic.Bool
+	MessageFTSRepairPending    atomic.Bool
+	SearchIndexRepairPending   atomic.Bool
 	toolSubstringRepairPending atomic.Bool
 	recallFTSRepairPending     atomic.Bool
 	deferredMaintenancePending atomic.Bool
@@ -424,10 +423,10 @@ type DB struct {
 
 	cjkFTSUnavailableLog sync.Once
 
-	BulkReads    readerLane
-	ftsSearches  readerLane
-	contentScans readerLane
-	readAheads   readerLane
+	BulkReads    ReaderLane
+	FTSSearches  ReaderLane
+	ContentScans ReaderLane
+	ReadAheads   ReaderLane
 
 	// memberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
 	// calls so tests can pin how many pages a sync pass reads. Serving readers
@@ -816,7 +815,7 @@ func MakeDSN(path string, readOnly bool) string {
 	params := url.Values{}
 	params.Set("_busy_timeout", "5000")
 	params.Set("_foreign_keys", "ON")
-	params.Set("_cache_size", strconv.Itoa(sqliteCacheSizeKiB))
+	params.Set("_cache_size", strconv.Itoa(SQLiteCacheSizeKiB))
 	if readOnly {
 		params.Set("mode", "ro")
 	} else {
@@ -834,7 +833,7 @@ func configureReaderPool(reader *sql.DB) {
 	// Keep burst readers warm. The database/sql default retains only two,
 	// which makes concurrent sync checks repeatedly reopen SQLite and parse
 	// the full schema.
-	reader.SetMaxIdleConns(readerMaxOpenConns - readAheadSlots)
+	reader.SetMaxIdleConns(readerMaxOpenConns - ReadAheadSlots)
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 
@@ -873,15 +872,15 @@ func (db *DB) waitForUsageRollups(ctx context.Context) error {
 	}
 }
 
-type readerLane struct {
+type ReaderLane struct {
 	once         sync.Once
 	Slots        chan struct{}
-	waitMu       sync.Mutex
-	waitCount    int64
-	waitDuration time.Duration
+	WaitMu       sync.Mutex
+	WaitCount    int64
+	WaitDuration time.Duration
 }
 
-func (lane *readerLane) tryAcquire(size int) (func(), bool) {
+func (lane *ReaderLane) TryAcquire(size int) (func(), bool) {
 	lane.once.Do(func() {
 		lane.Slots = make(chan struct{}, size)
 	})
@@ -893,26 +892,26 @@ func (lane *readerLane) tryAcquire(size int) (func(), bool) {
 	}
 }
 
-func (lane *readerLane) acquire(ctx context.Context, size int, recordWait bool) (func(), error) {
+func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if release, ok := lane.tryAcquire(size); ok {
+	if release, ok := lane.TryAcquire(size); ok {
 		return release, nil
 	}
 	started := time.Now()
 	defer func() {
 		waited := time.Since(started)
-		if budget, ok := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget); ok && budget != nil {
-			budget.mu.Lock()
-			budget.wait += waited
-			budget.mu.Unlock()
+		if budget, ok := ctx.Value(ContentScanBudgetKey{}).(*ContentScanBudget); ok && budget != nil {
+			budget.Mu.Lock()
+			budget.Wait += waited
+			budget.Mu.Unlock()
 		}
 		if recordWait {
-			lane.waitMu.Lock()
-			lane.waitCount++
-			lane.waitDuration += waited
-			lane.waitMu.Unlock()
+			lane.WaitMu.Lock()
+			lane.WaitCount++
+			lane.WaitDuration += waited
+			lane.WaitMu.Unlock()
 		}
 	}()
 	select {
@@ -930,7 +929,7 @@ func (db *DB) HoldFill() (func(), bool) {
 	if db.readPause.Load() != nil {
 		return nil, false
 	}
-	return db.heldFills.tryAcquire(BulkReadSlots - 1)
+	return db.heldFills.TryAcquire(BulkReadSlots - 1)
 }
 
 // cancelHeldFills stops held fills so they release their connections.
@@ -943,24 +942,24 @@ func (db *DB) cancelHeldFills() {
 }
 
 func (db *DB) TryAcquireBulkRead() (func(), bool) {
-	return db.BulkReads.tryAcquire(BulkReadSlots)
+	return db.BulkReads.TryAcquire(BulkReadSlots)
 }
 
 func (db *DB) AcquireBulkRead(ctx context.Context) (func(), error) {
 	return db.BulkReads.acquire(ctx, BulkReadSlots, true)
 }
 
-func (db *DB) acquireFTSLane(ctx context.Context) (func(), error) {
-	return db.ftsSearches.acquire(ctx, ftsSearchSlots, false)
+func (db *DB) AcquireFTSLane(ctx context.Context) (func(), error) {
+	return db.FTSSearches.acquire(ctx, FTSSearchSlots, false)
 }
 
-func (db *DB) acquireContentScanLane(ctx context.Context) (func(), error) {
-	return db.contentScans.acquire(ctx, contentScanSlots, true)
+func (db *DB) AcquireContentScanLane(ctx context.Context) (func(), error) {
+	return db.ContentScans.acquire(ctx, ContentScanSlots, true)
 }
 
 // TryHoldContentScanSlotForTest holds a content scan slot until released.
 func (db *DB) TryHoldContentScanSlotForTest() (func(), bool) {
-	return db.contentScans.tryAcquire(contentScanSlots)
+	return db.ContentScans.TryAcquire(ContentScanSlots)
 }
 
 // Open creates or opens a SQLite database at the given path.
@@ -1349,16 +1348,16 @@ func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressF
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
 	w := db.Writer()
-	pending, err := prepareToolSubstringIndex(ctx, w)
+	pending, err := PrepareToolSubstringIndex(ctx, w)
 	if err != nil || !pending {
 		return err
 	}
 	if !deferBuild {
 		progress.report("Building tool search index")
 		log.Print("building SQLite tool search index; scanning tool text")
-		builder := newToolSubstringBuilder()
+		builder := NewToolSubstringBuilder()
 		for {
-			done, err := buildToolSubstringBatch(ctx, w, builder)
+			done, err := BuildToolSubstringBatch(ctx, w, builder)
 			if err != nil {
 				return err
 			}
@@ -1391,7 +1390,7 @@ func (db *DB) QueueToolIndexRepair(ctx context.Context) error {
 	db.Mu.Lock()
 	missing, err := ensureSubstringIndex(ctx, db.Writer(), nil, true)
 	if missing || err != nil {
-		db.searchIndexRepairPending.Store(true)
+		db.SearchIndexRepairPending.Store(true)
 		db.signalSearchRepair()
 	}
 	db.Mu.Unlock()
@@ -1860,7 +1859,6 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		UsageCache: newUsageCacheManager(path),
 		usageKept:  newDailyUsageMemo(),
 	}
-	db.followArchive()
 	db.dataStale.Store(dataStale)
 	db.UsageCache.attachArchive(db)
 	db.reader.Store(reader)
@@ -3584,7 +3582,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if deferred {
-		db.searchIndexRepairPending.Store(true)
+		db.SearchIndexRepairPending.Store(true)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -5445,10 +5443,9 @@ func openAndInitDSN(
 		searchRepairQueued: make(chan struct{}, 1),
 		usageKept:          newDailyUsageMemo(),
 	}
-	db.followArchive()
 	var reader *sql.DB
 	if readerDSN != "" {
-		reader = db.openReaderDSN(readerDSN)
+		reader = db.OpenReaderDSN(readerDSN)
 	} else {
 		reader = db.openReader(path)
 	}
@@ -5579,12 +5576,12 @@ func (db *DB) StartWALCheckpointLoop() {
 		defer close(done)
 		ticker := time.NewTicker(walCheckpointInterval)
 		defer ticker.Stop()
-		var diag walDiagnostics
+		var diag WalDiagnostics
 		for {
 			select {
 			case <-ticker.C:
 				// Ticks have no caller; stopWALCheckpointLoop ends the loop.
-				db.walMaintenanceTick(context.Background(), &diag)
+				db.WalMaintenanceTick(context.Background(), &diag)
 			case <-stop:
 				return
 			}
@@ -5624,8 +5621,8 @@ func (db *DB) DropFTS(ctx context.Context) error {
 		"DROP TABLE IF EXISTS messages_cjk_fts",
 	}
 	stmts = append(stmts, messageFTSDrops...)
-	stmts = append(stmts, dropSubstringIndexSQL...)
-	stmts = append(stmts, dropToolSubstringSQL()...)
+	stmts = append(stmts, DropSubstringIndexSQL...)
+	stmts = append(stmts, DropToolSubstringSQL()...)
 	// One transaction, so an interrupted drop cannot leave the index without
 	// its triggers while the corpus marker still says it is current.
 	tx, err := db.Writer().BeginTx(ctx, nil)
@@ -5639,7 +5636,7 @@ func (db *DB) DropFTS(ctx context.Context) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx,
-		"DELETE FROM stats WHERE key IN (?, ?, ?)", cjkFTSFingerprintStatsKey, searchCorpusVersionStatsKey, toolSubstringStateKey,
+		"DELETE FROM stats WHERE key IN (?, ?, ?)", CjkFTSFingerprintStatsKey, SearchCorpusVersionStatsKey, ToolSubstringStateKey,
 	); err != nil {
 		return fmt.Errorf("clearing FTS versions: %w", err)
 	}
@@ -5660,11 +5657,11 @@ func (db *DB) RebuildFTS(ctx context.Context) error {
 		if err := rebuildMessageFTS(ctx, w, nil, false); err != nil {
 			return false, err
 		}
-		db.messageFTSRepairPending.Store(false)
+		db.MessageFTSRepairPending.Store(false)
 		if err := rebuildSubstringIndex(ctx, w); err != nil {
 			return false, err
 		}
-		pending, err := prepareToolSubstringIndex(ctx, w)
+		pending, err := PrepareToolSubstringIndex(ctx, w)
 		if err != nil {
 			return false, err
 		}
@@ -5672,7 +5669,7 @@ func (db *DB) RebuildFTS(ctx context.Context) error {
 		if _, err := ensureCJKFTS(ctx, w, true, false); err != nil {
 			return false, fmt.Errorf("rebuild CJK fts index: %w", err)
 		}
-		db.searchIndexRepairPending.Store(false)
+		db.SearchIndexRepairPending.Store(false)
 		return pending, nil
 	}()
 	if err != nil {
@@ -5826,7 +5823,7 @@ func (db *DB) CanSuspendFTSForImport(ctx context.Context) bool {
 
 // HasFTS checks if Full Text Search is available.
 func (db *DB) HasFTS(ctx context.Context) bool {
-	if db.messageFTSRepairPending.Load() {
+	if db.MessageFTSRepairPending.Load() {
 		return false
 	}
 	// We need to actually query the table, because it might exist in
@@ -5853,9 +5850,9 @@ func (db *DB) HasCJKFTS(ctx context.Context) (available bool) {
 	var storedFingerprint string
 	if err := db.Reader().QueryRow(ctx,
 		"SELECT CAST(value AS TEXT) FROM stats WHERE key = ?",
-		cjkFTSFingerprintStatsKey,
+		CjkFTSFingerprintStatsKey,
 	).Scan(&storedFingerprint); err != nil ||
-		storedFingerprint != SimpleFTSRuntimeConfig.fingerprint {
+		storedFingerprint != SimpleFTSRuntimeConfig.Fingerprint {
 		return false
 	}
 	var hasPendingSessions bool
@@ -5956,10 +5953,10 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 		}
 		if needsRepair {
 			if deferMessageFTSRepair {
-				if err := prepareMessageFTSRepair(ctx, w); err != nil {
+				if err := PrepareMessageFTSRepair(ctx, w); err != nil {
 					return err
 				}
-				db.messageFTSRepairPending.Store(true)
+				db.MessageFTSRepairPending.Store(true)
 			} else if err := rebuildMessageFTS(ctx, w, progress, false); err != nil {
 				return err
 			}
@@ -5971,7 +5968,7 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 		return fmt.Errorf("initializing CJK FTS: %w", err)
 	}
 	if deferred {
-		db.searchIndexRepairPending.Store(true)
+		db.SearchIndexRepairPending.Store(true)
 	}
 
 	deferredRecall, err := EnsureRecallFTSLocked(ctx, w, deferMessageFTSRepair)
@@ -6366,7 +6363,7 @@ func (db *DB) reopenLocked() error {
 // other caller clears the barrier.
 func (db *DB) ReopenLockedWithBarrier(keepWriterBarrier bool) error {
 	writer := openArchiveWriter(db.path)
-	if err := installCJKFTSTriggers(writer, db.searchIndexRepairPending.Load()); err != nil {
+	if err := installCJKFTSTriggers(writer, db.SearchIndexRepairPending.Load()); err != nil {
 		writer.Close()
 		return fmt.Errorf("configuring reopened writer: %w", err)
 	}
@@ -6493,7 +6490,7 @@ func (db *DB) ReopenWriter() error {
 	defer db.Mu.Unlock()
 
 	writer := openArchiveWriter(db.path)
-	if err := installCJKFTSTriggers(writer, db.searchIndexRepairPending.Load()); err != nil {
+	if err := installCJKFTSTriggers(writer, db.SearchIndexRepairPending.Load()); err != nil {
 		writer.Close()
 		return fmt.Errorf("configuring reopened writer: %w", err)
 	}

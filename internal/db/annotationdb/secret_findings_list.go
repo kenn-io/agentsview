@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // SecretFindingFilter narrows a findings listing. Empty fields = no filter.
@@ -42,8 +43,8 @@ type SecretFindingPage struct {
 func (store *Annotation) ListSecretFindings(
 	ctx context.Context, f SecretFindingFilter,
 ) (SecretFindingPage, error) {
-	if f.Limit <= 0 || f.Limit > db.MaxContentSearchLimit {
-		f.Limit = db.DefaultContentSearchLimit
+	if f.Limit <= 0 || f.Limit > searchdb.MaxContentSearchLimit {
+		f.Limit = searchdb.DefaultContentSearchLimit
 	}
 	var preds []string
 	var args []any

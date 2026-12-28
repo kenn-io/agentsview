@@ -36,59 +36,13 @@ func archiveSchema(t *testing.T, d *DB) map[string]string {
 	return schema
 }
 
-func TestImportIndexesReturnAfterFirstImport(t *testing.T) {
-	t.Parallel()
-	for name, end := range map[string]func(*testing.T, *DB) *DB{
-		"finished": func(t *testing.T, d *DB) *DB {
-			t.Helper()
-			require.NoError(t, d.ResumeImportIndexes(t.Context()))
-			return d
-		},
-		"killed": func(t *testing.T, d *DB) *DB {
-			t.Helper()
-			require.NoError(t, d.Close())
-			return openDaemonArchive(t, d.Path())
-		},
-		"writer closed at the end": func(t *testing.T, d *DB) *DB {
-			t.Helper()
-			require.NoError(t, d.CloseWriter())
-			require.ErrorIs(t, d.ResumeImportIndexes(t.Context()), ErrWriterClosed)
-			require.NoError(t, d.ReopenWriter())
-			return d
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ctx := t.Context()
-			d := openDaemonArchive(t, filepath.Join(t.TempDir(), "archive.db"))
-			require.NoError(t, d.RepairMessageFTS(ctx))
-			before := archiveSchema(t, d)
-
-			require.NoError(t, d.SuspendImportIndexes(ctx))
-			seedSearchSession(t, d, "s", "project", [][2]string{{"user", "find the needleword"}})
-			require.False(t, d.hasSubstringIndex(ctx, d.Reader()))
-			filter := ContentSearchFilter{Pattern: "eedlewor", Sources: []string{"messages"}, Limit: 10}
-			assert.Len(t, substringHits(t, d, filter), 1, "search scans while the index is missing")
-
-			d = end(t, d)
-			require.True(t, d.SearchRepairPending())
-			require.NoError(t, d.RepairMessageFTS(ctx))
-			assert.Equal(t, before, archiveSchema(t, d))
-			requireSubstringIndexMatchesMessages(t, d)
-			assert.Len(t, substringHits(t, d, filter), 1)
-			assert.Equal(t, defaultWALAutocheckpoint, writerPragma(t, d, "wal_autocheckpoint"))
-			assert.Equal(t, sqliteCacheSizeKiB, writerPragma(t, d, "cache_size"))
-		})
-	}
-}
-
 func TestFirstImportKeepsMessageIndexOfExistingArchive(t *testing.T) {
 	t.Parallel()
 	d := openDaemonArchive(t, filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
 	seedSearchSession(t, d, "s", "project", [][2]string{{"user", "find the needleword"}})
 	require.NoError(t, d.SuspendImportIndexes(t.Context()))
-	assert.True(t, d.hasSubstringIndex(t.Context(), d.Reader()))
+	assert.True(t, d.HasSubstringIndex(t.Context(), d.Reader()))
 	require.NoError(t, d.ResumeImportIndexes(t.Context()))
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
 	requireSubstringIndexMatchesMessages(t, d)
@@ -146,10 +100,10 @@ func TestSubstringIndexBuildSurvivesChangesBetweenBatches(t *testing.T) {
 			}
 			batches := 1
 			d.SetRepairBatchHookForTest(func() {
-				if !d.searchIndexRepairPending.Load() {
+				if !d.SearchIndexRepairPending.Load() {
 					return
 				}
-				assert.False(t, d.hasSubstringIndex(ctx, d.Reader()), "an unfinished index must stay hidden")
+				assert.False(t, d.HasSubstringIndex(ctx, d.Reader()), "an unfinished index must stay hidden")
 				if batches++; batches <= 3 {
 					change(d, batches)
 				}

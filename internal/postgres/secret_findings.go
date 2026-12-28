@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // ListSecretFindings returns findings joined to their sessions, filtered.
@@ -14,8 +15,8 @@ import (
 func (s *Store) ListSecretFindings(
 	ctx context.Context, f annotationdb.SecretFindingFilter,
 ) (annotationdb.SecretFindingPage, error) {
-	if f.Limit <= 0 || f.Limit > db.MaxContentSearchLimit {
-		f.Limit = db.DefaultContentSearchLimit
+	if f.Limit <= 0 || f.Limit > searchdb.MaxContentSearchLimit {
+		f.Limit = searchdb.DefaultContentSearchLimit
 	}
 
 	pb := &paramBuilder{}

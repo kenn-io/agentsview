@@ -610,7 +610,7 @@ func (db *DB) GetMessages(
 // holds a reader connection, and a DB read paused by an archive swap would
 // keep that connection from draining until the swap gives up.
 type MessageSnapshot struct {
-	tx *sql.Tx
+	Tx *sql.Tx
 }
 
 // BeginMessageSnapshot starts a MessageSnapshot. Close it when done.
@@ -619,7 +619,7 @@ func (db *DB) BeginMessageSnapshot(ctx context.Context) (*MessageSnapshot, error
 	if err != nil {
 		return nil, fmt.Errorf("beginning message snapshot: %w", err)
 	}
-	return &MessageSnapshot{tx: tx}, nil
+	return &MessageSnapshot{Tx: tx}, nil
 }
 
 // GetMessages works like DB.GetMessages, reading from the snapshot.
@@ -627,14 +627,14 @@ func (s *MessageSnapshot) GetMessages(
 	ctx context.Context,
 	sessionID string, from, limit int, asc bool,
 ) ([]Message, error) {
-	return getMessagesWith(ctx, s.tx, sessionID, from, limit, asc)
+	return getMessagesWith(ctx, s.Tx, sessionID, from, limit, asc)
 }
 
 // GetUsageEvents works like DB.GetUsageEvents, reading from the snapshot.
 func (s *MessageSnapshot) GetUsageEvents(
 	ctx context.Context, sessionID string,
 ) ([]UsageEvent, error) {
-	return UsageEventsWithQuerier(ctx, s.tx, sessionID, 0)
+	return UsageEventsWithQuerier(ctx, s.Tx, sessionID, 0)
 }
 
 // SortedUsageEventFingerprints works like DB.SortedUsageEventFingerprints,
@@ -644,19 +644,19 @@ func (s *MessageSnapshot) SortedUsageEventFingerprints(
 	normalizeTimestamp func(string) string,
 ) (map[string]string, error) {
 	return usageEventFingerprintsWithQuerier(
-		ctx, s.tx, sessionIDs, normalizeTimestamp, true,
+		ctx, s.Tx, sessionIDs, normalizeTimestamp, true,
 	)
 }
 
 // LegacyVSCodeReplyAnchors reads request anchors from the publication snapshot.
 func (s *MessageSnapshot) LegacyVSCodeReplyAnchors(sessionID string) ([]LegacyVSCodeReplyAnchor, error) {
-	return LoadLegacyVSCodeReplyAnchorsTx(s.tx, "main", sessionID)
+	return LoadLegacyVSCodeReplyAnchorsTx(s.Tx, "main", sessionID)
 }
 
 // Close ends the snapshot. A snapshot whose context already ended has
 // nothing left to release.
 func (s *MessageSnapshot) Close() error {
-	if err := s.tx.Rollback(); !errors.Is(err, sql.ErrTxDone) {
+	if err := s.Tx.Rollback(); !errors.Is(err, sql.ErrTxDone) {
 		return err
 	}
 	return nil

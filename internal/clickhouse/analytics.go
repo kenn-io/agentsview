@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/readbase"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -352,7 +353,7 @@ func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, o
 	}
 	defer rows.Close()
 	scanned, err := readbase.ScanAnalyticsVelocityMessages(
-		rows, "clickhouse", formatDBTime, loc, make(map[string][]db.TimingMessage))
+		rows, "clickhouse", formatDBTime, loc, make(map[string][]searchdb.TimingMessage))
 	if err != nil {
 		return err
 	}

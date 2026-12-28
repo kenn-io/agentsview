@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
@@ -937,7 +938,7 @@ func (b *httpBackend) Search(
 	}
 	results := out.Results
 	if results == nil {
-		results = []db.SearchResult{}
+		results = []searchdb.SearchResult{}
 	}
 	return &service.SessionSearchResult{Results: results, NextCursor: int(out.Next)}, nil
 }
@@ -1095,8 +1096,8 @@ func (b *httpBackend) SearchContent(
 		return nil, err
 	}
 	if response.HTTPResponse != nil {
-		if deadline, parseErr := time.Parse(time.RFC3339Nano, response.HTTPResponse.Header.Get(db.ContentScanDeadlineHeader)); parseErr == nil {
-			db.SetContentScanDeadline(ctx, deadline)
+		if deadline, parseErr := time.Parse(time.RFC3339Nano, response.HTTPResponse.Header.Get(searchdb.ContentScanDeadlineHeader)); parseErr == nil {
+			searchdb.SetContentScanDeadline(ctx, deadline)
 		}
 	}
 	out := response.JSON200

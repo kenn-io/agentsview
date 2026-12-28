@@ -19,6 +19,7 @@ import (
 	frictiondb "go.kenn.io/agentsview/internal/db/frictiondb"
 	rebuilddb "go.kenn.io/agentsview/internal/db/rebuilddb"
 	recalldb "go.kenn.io/agentsview/internal/db/recalldb"
+	searchdb "go.kenn.io/agentsview/internal/db/searchdb"
 	export "go.kenn.io/agentsview/internal/export"
 	kata "go.kenn.io/agentsview/internal/kata"
 	money "go.kenn.io/agentsview/internal/money"
@@ -33960,7 +33961,7 @@ func (d DBScopedDistributionPair) Validate() error {
 	return errors
 }
 
-type DBSearchResult = db.SearchResult
+type DBSearchResult = searchdb.SearchResult
 
 type DBSecretFindingRow struct {
 	Agent          string `json:"agent" validate:"required"`

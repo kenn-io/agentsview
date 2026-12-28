@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -56,7 +57,7 @@ func (s *deadlineSearchStore) SearchContent(ctx context.Context, f db.ContentSea
 		close(s.searched)
 		return db.ContentSearchPage{}, nil
 	}
-	db.SetContentScanDeadline(ctx, time.Now().Add(-time.Second))
+	searchdb.SetContentScanDeadline(ctx, time.Now().Add(-time.Second))
 	if s.phase == "context" {
 		return db.ContentSearchPage{Matches: []db.ContentMatch{{SessionID: "s1", Ordinal: 1}}}, nil
 	}
@@ -81,9 +82,9 @@ func TestLocalContentSearchDeadlineCoversReads(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			store := &deadlineSearchStore{phase: tc.phase}
 			backend := &directBackend{db: store, local: d}
-			ctx := db.WithContentScanBudget(t.Context())
+			ctx := searchdb.WithContentScanBudget(t.Context())
 			if tc.phase == "machine" {
-				db.SetContentScanDeadline(ctx, time.Now().Add(-time.Second))
+				searchdb.SetContentScanDeadline(ctx, time.Now().Add(-time.Second))
 			}
 			req := ContentSearchRequest{Pattern: "needle", Mode: tc.mode}
 			if tc.phase == "machine" {

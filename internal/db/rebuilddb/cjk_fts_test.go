@@ -3,6 +3,8 @@ package rebuilddb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/searchdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -31,7 +33,7 @@ func TestCJKFTSSurvivesCompaction(t *testing.T) {
 	require.NoError(t, err, "compaction must not fail on an archive with a CJK index")
 
 	assert.True(t, d.HasCJKFTS(t.Context()), "CJK FTS still live after compaction")
-	page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+	page, err := searchdb.New(d.DB).SearchContent(t.Context(), db.ContentSearchFilter{
 		Pattern: "中文索引",
 		Mode:    "fts",
 		Sources: []string{"messages"},

@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1147,9 +1148,9 @@ func (b *directBackend) Search(
 	// path, which clamps before calling the store.)
 	limit := req.Limit
 	if limit <= 0 {
-		limit = db.DefaultSearchLimit
-	} else if limit > db.MaxSearchLimit {
-		limit = db.MaxSearchLimit
+		limit = searchdb.DefaultSearchLimit
+	} else if limit > searchdb.MaxSearchLimit {
+		limit = searchdb.MaxSearchLimit
 	}
 	page, err := b.db.Search(ctx, db.SearchFilter{
 		DateFrom: req.DateFrom,
@@ -1168,7 +1169,7 @@ func (b *directBackend) Search(
 		return nil, err
 	}
 	// The store may keep this page for other callers.
-	results := append([]db.SearchResult{}, page.Results...)
+	results := append([]searchdb.SearchResult{}, page.Results...)
 	for i := range results {
 		results[i].Name = secrets.Redact(results[i].Name)
 		results[i].Snippet = maskSnippet(results[i].Snippet)

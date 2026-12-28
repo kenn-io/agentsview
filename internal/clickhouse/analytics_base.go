@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
 )
@@ -462,7 +463,7 @@ func (s analyticsSQL) TrendsSQL(f, sessionFilter db.AnalyticsFilter, ordered boo
 	sessionPred, args := chAnalyticsSessionSet(sessionFilter).in("m.session_id")
 	query, args := readbase.AnalyticsTrendsSQL(
 		f, chAnalyticsMessageWindowPred,
-		db.ClickHouseSystemPrefixSQL("m.content", "m.role"), db.ClickHouseQueryDialect(),
+		searchdb.ClickHouseSystemPrefixSQL("m.content", "m.role"), db.ClickHouseQueryDialect(),
 		sessionPred, args, ordered, false)
 	return query + systemPrefixSettings, args
 }
@@ -484,7 +485,7 @@ func (s analyticsSQL) TrendSessionWindow(f db.AnalyticsFilter, set string, args 
 }
 
 func (s analyticsSQL) TrendMessagesSQL(set string, args []any) (string, []any) {
-	query, args := readbase.AnalyticsTrendsSQL(db.AnalyticsFilter{}, chAnalyticsMessageWindowPred, db.ClickHouseSystemPrefixSQL("m.content", "m.role"), db.ClickHouseQueryDialect(), "m.session_id IN "+set, args, false, true)
+	query, args := readbase.AnalyticsTrendsSQL(db.AnalyticsFilter{}, chAnalyticsMessageWindowPred, searchdb.ClickHouseSystemPrefixSQL("m.content", "m.role"), db.ClickHouseQueryDialect(), "m.session_id IN "+set, args, false, true)
 	return query + systemPrefixSettings, args
 }
 

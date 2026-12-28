@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/vector"
@@ -1074,7 +1075,7 @@ func TestSearcherAdapterActivityCandidateExpansion(t *testing.T) {
 	assert.True(t, exhausted)
 	t.Run("engine ceiling", func(t *testing.T) {
 		encodes = 0
-		hits, err := db.SelectSurvivingVectorHits(t.Context(), db.ContentSearchFilter{
+		hits, err := searchdb.SelectSurvivingVectorHits(t.Context(), db.ContentSearchFilter{
 			Pattern: "query", Limit: 4, ExcludeActiveSince: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		}, adapter, 5000, func(_ context.Context, _ db.ContentSearchFilter, ids []string) (map[string]bool, error) {
 			allowed := make(map[string]bool, len(ids))

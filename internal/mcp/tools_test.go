@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
@@ -2087,7 +2088,7 @@ func TestSearchContent_ScopeRejectedForFTS(t *testing.T) {
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{
 		Pattern: new("needle"), Mode: "fts", Scope: "top", IncludeActive: true,
 	})
-	require.EqualError(t, err, db.ContentSearchScopeUnsupportedMsg)
+	require.EqualError(t, err, searchdb.ContentSearchScopeUnsupportedMsg)
 	assert.Empty(t, fake.lastReq.Pattern,
 		"a rejected request must not reach the service")
 }
@@ -2250,7 +2251,7 @@ func TestSearchContentListingUsesHTTPDeadline(t *testing.T) {
 			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if tc.deadline {
-					w.Header().Set(db.ContentScanDeadlineHeader, time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano))
+					w.Header().Set(searchdb.ContentScanDeadlineHeader, time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano))
 				}
 				_, _ = w.Write([]byte(`{"matches":[{"session_id":"session-a","ordinal":0}]}`))
 			}))
@@ -3464,7 +3465,7 @@ func (s *deadlineContentService) SearchContent(ctx context.Context, req service.
 	s.deadlines = append(s.deadlines, d)
 	s.bounded = append(s.bounded, ok)
 	if s.local && req.Mode == "hybrid" && len(s.deadlines) == 1 {
-		_, cancel := db.WithContentScanDeadline(ctx)
+		_, cancel := searchdb.WithContentScanDeadline(ctx)
 		cancel()
 	}
 	if s.oversized {

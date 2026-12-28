@@ -218,7 +218,7 @@ func TestSearchRepairPrecedesUsageCounterFill(t *testing.T) {
  CREATE TRIGGER abort_counter_fill BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'fill failed'); END;`)
 	require.NoError(t, err)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return SetUsageCounterFillVersion(t.Context(), tx, true) }))
-	d.messageFTSRepairPending.Store(true)
+	d.MessageFTSRepairPending.Store(true)
 	err = d.RepairMessageFTS(t.Context())
 	require.ErrorContains(t, err, "filling message usage counters")
 	assert.True(t, d.HasFTS(t.Context()))

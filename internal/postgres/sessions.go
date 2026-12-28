@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
 	"golang.org/x/sync/semaphore"
@@ -79,10 +80,10 @@ type storeRuntime struct {
 	usageIdentityDenied atomic.Bool
 	dailyUsage          kept.Reads[db.DailyUsageResult]
 	analytics           kept.Reads[[]byte]
-	search              kept.Reads[db.SearchPage]
+	search              kept.Reads[searchdb.SearchPage]
 	planUsage           kept.Reads[*db.PlanUsageCountSummary]
 	topUsage            kept.Reads[[]db.TopSessionEntry]
-	standbySearch       kept.Flights[snapshotResult[db.SearchPage]]
+	standbySearch       kept.Flights[snapshotResult[searchdb.SearchPage]]
 	standbyDaily        kept.Flights[snapshotResult[db.DailyUsageResult]]
 	standbyPlan         kept.Flights[snapshotResult[*db.PlanUsageCountSummary]]
 	standbyTop          kept.Flights[snapshotResult[[]db.TopSessionEntry]]

@@ -142,18 +142,18 @@ func readerPoolWaitDelta(
 		current.WaitDuration - previous.WaitDuration
 }
 
-// walDiagnostics is the periodic maintenance loop's state between ticks.
-type walDiagnostics struct {
+// WalDiagnostics is the periodic maintenance loop's state between ticks.
+type WalDiagnostics struct {
 	stall        walStallTracker
 	readerStats  sql.DBStats
-	bulkStats    sql.DBStats
-	contentStats sql.DBStats
+	BulkStats    sql.DBStats
+	ContentStats sql.DBStats
 }
 
-// walMaintenanceTick runs one periodic pass: it logs a WAL that is not
+// WalMaintenanceTick runs one periodic pass: it logs a WAL that is not
 // draining and a reader pool that requests are queueing for, then truncates
 // the WAL if it has grown past the threshold.
-func (db *DB) walMaintenanceTick(ctx context.Context, diag *walDiagnostics) {
+func (db *DB) WalMaintenanceTick(ctx context.Context, diag *WalDiagnostics) {
 	progress, err := db.checkpointWALPassive(ctx)
 	switch {
 	case errors.Is(err, ErrWriterClosed):
@@ -192,17 +192,17 @@ func (db *DB) walMaintenanceTick(ctx context.Context, diag *walDiagnostics) {
 	}
 
 	for _, lane := range []struct {
-		lane     *readerLane
+		lane     *ReaderLane
 		previous *sql.DBStats
 		slots    int
 		name     string
 	}{
-		{&db.BulkReads, &diag.bulkStats, BulkReadSlots, "bulk read"},
-		{&db.contentScans, &diag.contentStats, contentScanSlots, "content scan"},
+		{&db.BulkReads, &diag.BulkStats, BulkReadSlots, "bulk read"},
+		{&db.ContentScans, &diag.ContentStats, ContentScanSlots, "content scan"},
 	} {
-		lane.lane.waitMu.Lock()
-		current := sql.DBStats{WaitCount: lane.lane.waitCount, WaitDuration: lane.lane.waitDuration}
-		lane.lane.waitMu.Unlock()
+		lane.lane.WaitMu.Lock()
+		current := sql.DBStats{WaitCount: lane.lane.WaitCount, WaitDuration: lane.lane.WaitDuration}
+		lane.lane.WaitMu.Unlock()
 		waits, waited := readerPoolWaitDelta(*lane.previous, current)
 		*lane.previous = current
 		if waited >= readerPoolWaitLogThreshold {

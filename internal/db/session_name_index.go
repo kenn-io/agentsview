@@ -14,10 +14,10 @@ import (
 // It holds folded text and, like the substring index, only has to return a
 // superset: search still matches each candidate.
 const (
-	sessionNameIndexTable    = "session_name_trigram_fts"
-	sessionNameIndexStateKey = "session_name_index_ready"
-	sessionNameIndexVersion  = "2"
-	sessionNameIndexReady    = sessionNameIndexVersion + ":ready"
+	SessionNameIndexTable    = "session_name_trigram_fts"
+	SessionNameIndexStateKey = "session_name_index_ready"
+	SessionNameIndexVersion  = "2"
+	sessionNameIndexReady    = SessionNameIndexVersion + ":ready"
 )
 
 // display_name hides session_name, so only the shown name is indexed.
@@ -49,7 +49,7 @@ func dropSessionNameIndexTx(ctx context.Context, tx *sql.Tx) error {
 		"DROP TRIGGER IF EXISTS session_name_trigram_fts_ai",
 		"DROP TRIGGER IF EXISTS session_name_trigram_fts_ad",
 		"DROP TRIGGER IF EXISTS session_name_trigram_fts_au",
-		"DROP TABLE IF EXISTS " + sessionNameIndexTable,
+		"DROP TABLE IF EXISTS " + SessionNameIndexTable,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("dropping session title index: %w", err)
@@ -67,13 +67,13 @@ func prepareSessionNameIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?),
 		EXISTS(SELECT 1 FROM sessions),
 		(SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`,
-		sessionNameIndexTable, sessionNameIndexStateKey,
+		SessionNameIndexTable, SessionNameIndexStateKey,
 	).Scan(&exists, &hasSessions, &state); err != nil {
 		return false, err
 	}
 	version, _, _ := strings.Cut(state.String, ":")
 	older := state.Valid && version == "1"
-	if state.Valid && !older && version != sessionNameIndexVersion {
+	if state.Valid && !older && version != SessionNameIndexVersion {
 		return false, nil
 	}
 	if older {
@@ -85,52 +85,52 @@ func prepareSessionNameIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 	}
 	value := sessionNameIndexReady
 	if hasSessions {
-		value = sessionNameIndexVersion + ":0"
+		value = SessionNameIndexVersion + ":0"
 	}
 	if _, err := tx.ExecContext(ctx, sessionNameIndexDDL); err != nil {
 		return false, fmt.Errorf("creating session title index: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT OR REPLACE INTO stats(key,value) VALUES(?, ?)", sessionNameIndexStateKey, value,
+		"INSERT OR REPLACE INTO stats(key,value) VALUES(?, ?)", SessionNameIndexStateKey, value,
 	); err != nil {
 		return false, err
 	}
 	return hasSessions, nil
 }
 
-// buildSessionNameBatchTx indexes the next toolSubstringBatchRows sessions. It
+// buildSessionNameBatchTx indexes the next ToolSubstringBatchRows sessions. It
 // reports false when the title index has nothing left to build. The caller
 // holds the write lock.
 func buildSessionNameBatchTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 	var state sql.NullString
-	if err := tx.QueryRowContext(ctx, "SELECT (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)", sessionNameIndexStateKey).Scan(&state); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)", SessionNameIndexStateKey).Scan(&state); err != nil {
 		return false, err
 	}
-	if !strings.HasPrefix(state.String, sessionNameIndexVersion+":") || state.String == sessionNameIndexReady {
+	if !strings.HasPrefix(state.String, SessionNameIndexVersion+":") || state.String == sessionNameIndexReady {
 		return false, nil
 	}
 	var after int64
-	if _, err := fmt.Sscanf(state.String, sessionNameIndexVersion+":%d", &after); err != nil {
+	if _, err := fmt.Sscanf(state.String, SessionNameIndexVersion+":%d", &after); err != nil {
 		return false, fmt.Errorf("invalid session title cursor %q", state.String)
 	}
 	var last sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
 		"SELECT max(rowid) FROM (SELECT rowid FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?)",
-		after, toolSubstringBatchRows,
+		after, ToolSubstringBatchRows,
 	).Scan(&last); err != nil {
 		return false, err
 	}
 	value := sessionNameIndexReady
 	if last.Valid {
-		value = fmt.Sprintf("%s:%d", sessionNameIndexVersion, last.Int64)
+		value = fmt.Sprintf("%s:%d", SessionNameIndexVersion, last.Int64)
 		// Triggers may already have listed sessions written since the build began.
 		if _, err := tx.ExecContext(ctx,
-			"DELETE FROM "+sessionNameIndexTable+" WHERE rowid > ? AND rowid <= ?", after, last.Int64,
+			"DELETE FROM "+SessionNameIndexTable+" WHERE rowid > ? AND rowid <= ?", after, last.Int64,
 		); err != nil {
 			return false, err
 		}
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO "+sessionNameIndexTable+`(rowid, name, first_message)
+			"INSERT INTO "+SessionNameIndexTable+`(rowid, name, first_message)
 			SELECT rowid, agentsview_fold_text(COALESCE(display_name, session_name, '')),
 				agentsview_fold_text(COALESCE(first_message, ''))
 			FROM sessions WHERE rowid > ? AND rowid <= ?`, after, last.Int64,
@@ -138,29 +138,29 @@ func buildSessionNameBatchTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 			return false, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=? WHERE key=?", value, sessionNameIndexStateKey); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=? WHERE key=?", value, SessionNameIndexStateKey); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func hasSessionNameIndex(ctx context.Context, q RecallQueryRower) bool {
-	return hasBuiltIndex(ctx, q, sessionNameIndexStateKey, sessionNameIndexReady, sessionNameIndexTable)
+func HasSessionNameIndex(ctx context.Context, q RecallQueryRower) bool {
+	return hasBuiltIndex(ctx, q, SessionNameIndexStateKey, sessionNameIndexReady, SessionNameIndexTable)
 }
 
-// sessionNameCandidates returns the title index query for literal, or "" when
+// SessionNameCandidates returns the title index query for literal, or "" when
 // search should read every session: the index is not ready, the literal has no
 // trigram, or it lists more than a substringIndexMaxShare share of sessions.
-func (db *DB) sessionNameCandidates(ctx context.Context, tx *sql.Tx, literal string) (string, error) {
-	query, ok := substringIndexQuery(textmatch.Fold(literal))
-	if !ok || !hasSessionNameIndex(ctx, tx) {
+func (db *DB) SessionNameCandidates(ctx context.Context, tx *sql.Tx, literal string) (string, error) {
+	query, ok := SubstringIndexQuery(textmatch.Fold(literal))
+	if !ok || !HasSessionNameIndex(ctx, tx) {
 		return "", nil
 	}
 	var sessions int64
 	if err := tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='session_count'").Scan(&sessions); err != nil {
 		return "", fmt.Errorf("sizing session title search: %w", err)
 	}
-	selective, err := db.substringIndexSelective(ctx, tx, sessionNameIndexTable, query, sessions)
+	selective, err := db.SubstringIndexSelective(ctx, tx, SessionNameIndexTable, query, sessions)
 	if err != nil || !selective {
 		return "", err
 	}

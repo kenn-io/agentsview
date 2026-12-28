@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // MessageScope groups model-matched messages by session. Nil means no model filter.
-type MessageScope map[string][]db.ScopedMessage
+type MessageScope map[string][]searchdb.ScopedMessage
 
 // UsageOutput stores request output by session and model.
 type UsageOutput map[string]map[string]int
@@ -28,8 +29,8 @@ func (s UsageOutput) Add(f db.ScopeFilter, source, id, model string, tokens int,
 	s[id][model] += tokens
 }
 
-func (s MessageScope) stats(id string, output UsageOutput) db.MessageStats {
-	stat := db.ScopeStats(s[id])
+func (s MessageScope) stats(id string, output UsageOutput) searchdb.MessageStats {
+	stat := searchdb.ScopeStats(s[id])
 	for _, tokens := range output[id] {
 		stat.OutputTokens += tokens
 		stat.HasOutputTokens = true
@@ -120,12 +121,12 @@ func (store *Analytics) readMessageScope(ctx context.Context, sessionIDs []strin
 	flt := f.MessageScopeFilter()
 	loc := f.Location()
 	bySession := make(MessageScope, len(unique))
-	emit := func(m db.ScopedMessage) {
+	emit := func(m searchdb.ScopedMessage) {
 		bySession[m.SessionID] = append(bySession[m.SessionID], m)
 	}
 
 	if err := db.QueryChunked(unique, func(chunk []string) error {
-		reducer := db.NewScopeReducer(flt, emit)
+		reducer := searchdb.NewScopeReducer(flt, emit)
 		ph, args := db.InPlaceholders(chunk)
 		rows, err := store.Reader().QueryContext(ctx, analyticsScopeSQL(ph, includeContent, projection),
 			args...,
@@ -149,7 +150,7 @@ func (store *Analytics) readMessageScope(ctx context.Context, sessionIDs []strin
 				return fmt.Errorf("scanning analytics candidate message: %w", err)
 			}
 			parsed, has := db.LocalTime(ts, loc)
-			if err := reducer.Push(db.MessageInput{
+			if err := reducer.Push(searchdb.MessageInput{
 				SessionID:       sessionID,
 				Ordinal:         ordinal,
 				Role:            role,
@@ -181,8 +182,8 @@ func (store *Analytics) readMessageScope(ctx context.Context, sessionIDs []strin
 }
 
 // StatsBySession aggregates matched rows per session.
-func (s MessageScope) StatsBySession(output UsageOutput) map[string]db.MessageStats {
-	out := make(map[string]db.MessageStats, len(s))
+func (s MessageScope) StatsBySession(output UsageOutput) map[string]searchdb.MessageStats {
+	out := make(map[string]searchdb.MessageStats, len(s))
 	for id := range s {
 		out[id] = s.stats(id, output)
 	}
@@ -190,10 +191,10 @@ func (s MessageScope) StatsBySession(output UsageOutput) map[string]db.MessageSt
 }
 
 // TimingBySession projects matched rows into the velocity timing view.
-func (s MessageScope) TimingBySession() map[string][]db.TimingMessage {
-	out := make(map[string][]db.TimingMessage, len(s))
+func (s MessageScope) TimingBySession() map[string][]searchdb.TimingMessage {
+	out := make(map[string][]searchdb.TimingMessage, len(s))
 	for id, rows := range s {
-		out[id] = db.ScopeTiming(rows)
+		out[id] = searchdb.ScopeTiming(rows)
 	}
 	return out
 }
@@ -209,7 +210,7 @@ func (scope MessageScope) RankTopSessions(sessions []TopSession, metric string, 
 		}
 		session.MessageCount = stat.Messages
 		session.OutputTokens = stat.OutputTokens
-		session.ActiveDurationMin = db.ScopeActiveSeconds(rows) / 60
+		session.ActiveDurationMin = searchdb.ScopeActiveSeconds(rows) / 60
 		out = append(out, session)
 	}
 	if metric != "duration" {

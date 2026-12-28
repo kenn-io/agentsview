@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -5796,7 +5797,7 @@ func TestGetAnalyticsSignalSessionsBlockedFailure(t *testing.T) {
 
 func TestVelocityAcrossAttachedText(t *testing.T) {
 	start := time.Unix(100, 0)
-	v := ComputeSessionVelocity([]db.TimingMessage{
+	v := ComputeSessionVelocity([]searchdb.TimingMessage{
 		{Role: "user", Time: start, Valid: true},
 		{Role: "tool", Time: start, Valid: true},
 		{Role: "assistant", Time: start.Add(5 * time.Second), Valid: true},

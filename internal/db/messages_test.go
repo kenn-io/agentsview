@@ -250,7 +250,7 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	// predate the substring index, which reads the column.
 	conn, err := sql.Open(SQLiteArchiveDriverName, path)
 	require.NoError(t, err, "raw open")
-	for _, stmt := range dropSubstringIndexSQL {
+	for _, stmt := range DropSubstringIndexSQL {
 		_, err = conn.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)
 	}

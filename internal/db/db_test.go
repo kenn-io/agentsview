@@ -1937,56 +1937,6 @@ func TestIsSystemPersisted(t *testing.T) {
 		"msgs[1].IsSystem want true")
 }
 
-func TestSearchBasic(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-
-	insertSession(t, d, "s1", "p", func(s *Session) {
-		s.MessageCount = 2
-	})
-
-	m1 := userMsg("s1", 0, "Fix the authentication bug")
-	m2 := asstMsgAt("s1", 1, "Looking at the auth module",
-		tsZeroS1)
-
-	insertMessages(t, d, m1, m2)
-
-	page, err := d.Search(t.Context(), SearchFilter{
-		Query: "authentication",
-		Limit: 10,
-	})
-	requireNoError(t, err, "Search")
-	require.Len(t, page.Results, 1, "len")
-	assert.Equal(t, "s1", page.Results[0].SessionID, "session_id")
-}
-
-func TestSearchExcludesSystemMessages(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-
-	insertSession(t, d, "s1", "p", func(s *Session) {
-		s.MessageCount = 3
-	})
-
-	m1 := userMsg("s1", 0, "unique searchterm here")
-	m2 := userMsg("s1", 1, "system unique searchterm notice")
-	m2.IsSystem = true
-	m3 := asstMsg("s1", 2, "response to user")
-
-	insertMessages(t, d, m1, m2, m3)
-
-	page, err := d.Search(t.Context(), SearchFilter{
-		Query: "searchterm",
-		Limit: 10,
-	})
-	requireNoError(t, err, "Search")
-	// Only the non-system message should appear
-	require.Len(t, page.Results, 1, "got")
-	assert.Equal(t, 0, page.Results[0].Ordinal, "ordinal")
-}
-
 func TestGetProjects(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -4191,52 +4141,6 @@ func TestClaudeLinearParseRoundTrip(t *testing.T) {
 	info, ok = d.GetSessionForIncremental(t.Context(), "/tmp/s-legacy.jsonl", "claude")
 	require.True(t, ok)
 	assert.Nil(t, info.ClaudeLinearParse)
-}
-
-func TestFTSBackfill(t *testing.T) {
-	t.Parallel()
-	dCheck := testDB(t)
-	requireFTS(t, dCheck)
-	dCheck.Close()
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, "backfill.db")
-
-	// 1. Create DB and drop FTS to simulate "old" DB or broken state
-	d1, err := Open(t.Context(), path)
-	requireNoError(t, err, "Open 1")
-	// Use writer directly to ensure it happens
-	w := d1.Writer()
-	_, err = w.Exec(t.Context(), "DROP TABLE IF EXISTS messages_fts")
-	require.NoError(t, err, "dropping fts")
-	// Also drop triggers, otherwise inserts will fail
-	for _, tr := range []string{"messages_ai", "messages_ad", "messages_au"} {
-		_, err := w.Exec(t.Context(), "DROP TRIGGER IF EXISTS "+tr)
-		require.NoError(t, err, "dropping trigger %s", tr)
-	}
-
-	// 2. Insert messages while FTS is missing
-	insertSession(t, d1, "s1", "proj")
-	insertMessages(t, d1, userMsg("s1", 0, "unique_keyword"))
-
-	err = d1.Close()
-	require.NoError(t, err, "Close 1")
-
-	// 3. Re-open. This should detect missing FTS, create it, and backfill.
-	d2, err := Open(t.Context(), path)
-	requireNoError(t, err, "Open 2")
-	defer d2.Close()
-
-	require.True(t, d2.HasFTS(t.Context()), "FTS should be available after re-open")
-
-	// 4. Verify search finds the message
-	page, err := d2.Search(t.Context(), SearchFilter{
-		Query: "unique_keyword",
-		Limit: 1,
-	})
-	requireNoError(t, err, "Search")
-	require.Len(t, page.Results, 1, "len")
-	assert.Equal(t, "s1", page.Results[0].SessionID, "result session_id")
 }
 
 func TestCheckFTSModuleLoadsDoesNotReadContent(t *testing.T) {

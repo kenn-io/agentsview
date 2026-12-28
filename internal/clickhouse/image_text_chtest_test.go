@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -74,7 +75,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	search := func(t *testing.T, read interface {
-		Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error)
+		Search(ctx context.Context, f db.SearchFilter) (searchdb.SearchPage, error)
 		SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error)
 	}, query, pattern string,
 	) (global, substring, regex []searchHit) {

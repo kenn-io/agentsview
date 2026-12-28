@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func TestBuildHeatmapResponse(t *testing.T) {
@@ -70,7 +71,7 @@ func TestTrendAccumulator(t *testing.T) {
 
 func TestMessageScopeProjections(t *testing.T) {
 	t.Parallel()
-	rows := []db.ScopedMessage{
+	rows := []searchdb.ScopedMessage{
 		{SessionID: "session", Role: "user", Timestamp: "2026-01-01T00:00:00Z"},
 		{
 			SessionID: "session", Role: "assistant", Timestamp: "2026-01-01T00:00:01.123Z",
@@ -78,8 +79,8 @@ func TestMessageScopeProjections(t *testing.T) {
 		},
 	}
 	scope := analyticsdb.MessageScope{"session": rows}
-	assert.Equal(t, db.ScopeStats(rows), scope.StatsBySession(nil)["session"])
-	assert.Equal(t, db.ScopeTiming(rows), scope.TimingBySession()["session"])
+	assert.Equal(t, searchdb.ScopeStats(rows), scope.StatsBySession(nil)["session"])
+	assert.Equal(t, searchdb.ScopeTiming(rows), scope.TimingBySession()["session"])
 	hour := 12
 	filter := db.AnalyticsFilter{Model: " a, b, a, ,", Hour: &hour}.MessageScopeFilter()
 	assert.Equal(t, map[string]struct{}{"a": {}, "b": {}}, filter.Models)

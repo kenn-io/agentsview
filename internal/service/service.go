@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // ErrSearchUnavailable is returned by Search when the backing store has
@@ -190,8 +191,8 @@ type SearchRequest struct {
 // SessionSearchResult mirrors db.SearchPage for transport: ranked
 // session hits plus the next pagination cursor.
 type SessionSearchResult struct {
-	Results    []db.SearchResult `json:"results"`
-	NextCursor int               `json:"next_cursor,omitempty"`
+	Results    []searchdb.SearchResult `json:"results"`
+	NextCursor int                     `json:"next_cursor,omitempty"`
 }
 
 // ContentSearchRequest is the transport-neutral content-search input.

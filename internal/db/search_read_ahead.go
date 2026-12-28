@@ -22,13 +22,13 @@ var (
 
 const readAheadRowSQL = `SELECT m.role, s.deleted_at FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.id = ?`
 
-// readAhead warms message and session pages without affecting search results.
-func (db *DB) readAhead(ctx context.Context, q MessageRowsQuerier, idsSQL string, args ...any) {
+// ReadAhead warms message and session pages without affecting search results.
+func (db *DB) ReadAhead(ctx context.Context, q MessageRowsQuerier, idsSQL string, args ...any) {
 	db.ReadAheadRows(ctx, q, readAheadRowSQL, idsSQL, args...)
 }
 
 func (db *DB) ReadAheadRows(ctx context.Context, q MessageRowsQuerier, rowSQL, idsSQL string, args ...any) {
-	firstRelease, ok := db.readAheads.tryAcquire(readAheadSlots)
+	firstRelease, ok := db.ReadAheads.TryAcquire(ReadAheadSlots)
 	if !ok {
 		return
 	}
@@ -72,11 +72,11 @@ func (db *DB) ReadAheadRows(ctx context.Context, q MessageRowsQuerier, rowSQL, i
 		release func()
 	}
 	var workers []worker
-	for i := range min(readAheadSlots, len(ids)/samples) {
+	for i := range min(ReadAheadSlots, len(ids)/samples) {
 		var release func()
 		if i > 0 {
 			var ok bool
-			release, ok = db.readAheads.tryAcquire(readAheadSlots)
+			release, ok = db.ReadAheads.TryAcquire(ReadAheadSlots)
 			if !ok {
 				break
 			}

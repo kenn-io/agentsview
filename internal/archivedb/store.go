@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -49,7 +50,7 @@ type Store interface {
 	HasFTS(ctx context.Context) bool
 	HasSemantic() bool
 	// Search pages may be shared; callers must not modify them.
-	Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error)
+	Search(ctx context.Context, f db.SearchFilter) (searchdb.SearchPage, error)
 	SearchSession(ctx context.Context, sessionID, query string) ([]int, error)
 	SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error)
 	ListSecretFindings(ctx context.Context, f annotationdb.SecretFindingFilter) (annotationdb.SecretFindingPage, error)

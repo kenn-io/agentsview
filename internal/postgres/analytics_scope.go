@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // resolveAnalyticsMessageScope streams candidate messages for sessionIDs and
@@ -41,7 +42,7 @@ func (s *Store) readMessageScope(ctx context.Context, sessionIDs []string, f db.
 	flt := f.MessageScopeFilter()
 	loc := analyticsLocation(f)
 	bySession := make(analyticsdb.MessageScope, len(unique))
-	emit := func(m db.ScopedMessage) {
+	emit := func(m searchdb.ScopedMessage) {
 		bySession[m.SessionID] = append(bySession[m.SessionID], m)
 	}
 
@@ -51,7 +52,7 @@ func (s *Store) readMessageScope(ctx context.Context, sessionIDs []string, f db.
 	}
 
 	if err := pgQueryChunked(unique, func(chunk []string) error {
-		reducer := db.NewScopeReducer(flt, emit)
+		reducer := searchdb.NewScopeReducer(flt, emit)
 		pb := &paramBuilder{}
 		placeholders := pgInPlaceholders(chunk, pb)
 		rows, err := s.pg.QueryContext(ctx, `
@@ -93,7 +94,7 @@ func (s *Store) readMessageScope(ctx context.Context, sessionIDs []string, f db.
 				tsStr = FormatISO8601(*ts)
 			}
 			parsed, has := db.LocalTime(tsStr, loc)
-			if err := reducer.Push(db.MessageInput{
+			if err := reducer.Push(searchdb.MessageInput{
 				SessionID:       sessionID,
 				Ordinal:         ordinal,
 				Role:            role,

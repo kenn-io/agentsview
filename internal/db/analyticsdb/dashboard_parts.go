@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -268,7 +269,7 @@ func (store *Analytics) fillDashboardMessageParts(ctx context.Context, f db.Anal
 	defer rows.Close()
 	loc := f.Location()
 	var current string
-	var timings []db.TimingMessage
+	var timings []searchdb.TimingMessage
 	finish := func() {
 		if current != "" {
 			p := parts[current]
@@ -303,8 +304,8 @@ func (store *Analytics) fillDashboardMessageParts(ctx context.Context, f db.Anal
 			}
 			v.Hours[((int(t.Weekday())+6)%7)*24+t.Hour()]++
 		}
-		if !parser.IsClaudeHookSubtype(subtype) && !db.HiddenUsageRow(role, system, length) {
-			timings = append(timings, db.TimingMessage{Role: role, Time: t, Valid: valid, ContentLength: length})
+		if !parser.IsClaudeHookSubtype(subtype) && !searchdb.HiddenUsageRow(role, system, length) {
+			timings = append(timings, searchdb.TimingMessage{Role: role, Time: t, Valid: valid, ContentLength: length})
 		}
 		parts[id] = p
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/kit/textcut"
@@ -92,13 +93,13 @@ func (store *Analytics) getAnalyticsModelScopedMessages(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string][]db.ScopedMessage, error) {
+) (map[string][]searchdb.ScopedMessage, error) {
 	scope, err := store.resolveAnalyticsMessageScope(ctx, sessionIDs, f, true)
 	if err != nil {
 		return nil, err
 	}
 	if scope == nil {
-		return map[string][]db.ScopedMessage{}, nil
+		return map[string][]searchdb.ScopedMessage{}, nil
 	}
 	return scope, nil
 }
@@ -107,13 +108,13 @@ func (store *Analytics) getAnalyticsFilteredMessageStats(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string]db.MessageStats, error) {
+) (map[string]searchdb.MessageStats, error) {
 	scope, err := store.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
 	}
 	if scope == nil {
-		return map[string]db.MessageStats{}, nil
+		return map[string]searchdb.MessageStats{}, nil
 	}
 	return scope.StatsBySession(nil), nil
 }
@@ -122,7 +123,7 @@ func (store *Analytics) summaryMessageStats(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string]db.MessageStats, error) {
+) (map[string]searchdb.MessageStats, error) {
 	scope, err := store.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
@@ -2834,7 +2835,7 @@ func (store *Analytics) queryVelocityMsgs(
 	q db.MessageRowsQuerier,
 	chunk []string,
 	loc *time.Location,
-	sessionMsgs map[string][]db.TimingMessage,
+	sessionMsgs map[string][]searchdb.TimingMessage,
 ) error {
 	ph, args := db.InPlaceholders(chunk)
 	// COALESCE the nullable timestamp column to '' so a NULL (only present
@@ -2872,7 +2873,7 @@ func (store *Analytics) queryVelocityMsgs(
 		}
 		t, ok := db.LocalTime(ts, loc)
 		sessionMsgs[sid] = append(sessionMsgs[sid],
-			db.TimingMessage{
+			searchdb.TimingMessage{
 				Role: role, Time: t, Valid: ok,
 				ContentLength: cl,
 			})
@@ -2884,8 +2885,8 @@ func (store *Analytics) getAnalyticsVelocityMessages(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string][]db.TimingMessage, error) {
-	sessionMsgs := make(map[string][]db.TimingMessage, len(sessionIDs))
+) (map[string][]searchdb.TimingMessage, error) {
+	sessionMsgs := make(map[string][]searchdb.TimingMessage, len(sessionIDs))
 	if len(sessionIDs) == 0 {
 		return sessionMsgs, nil
 	}
@@ -2979,7 +2980,7 @@ type SessionVelocity struct {
 
 // ComputeSessionVelocity reduces one session's timing rows, in ordinal
 // order, to its velocity contribution.
-func ComputeSessionVelocity(msgs []db.TimingMessage) SessionVelocity {
+func ComputeSessionVelocity(msgs []searchdb.TimingMessage) SessionVelocity {
 	const maxCycleSec = 1800.0
 	// Shared with the Top Sessions "active duration" SQL so the two
 	// "active" definitions stay in lockstep.
@@ -2988,7 +2989,7 @@ func ComputeSessionVelocity(msgs []db.TimingMessage) SessionVelocity {
 	v := SessionVelocity{Messages: len(msgs)}
 
 	// Turn cycles: user→assistant transitions
-	var last db.TimingMessage
+	var last searchdb.TimingMessage
 	for _, cur := range msgs {
 		if cur.Role == "tool" {
 			continue
@@ -3008,7 +3009,7 @@ func ComputeSessionVelocity(msgs []db.TimingMessage) SessionVelocity {
 
 	// First response: first user → first assistant after it.
 	// Scan by ordinal (conversation order), not timestamp.
-	var firstUser, firstAsst *db.TimingMessage
+	var firstUser, firstAsst *searchdb.TimingMessage
 	firstUserIdx := -1
 	for i := range msgs {
 		if msgs[i].Role == "user" && msgs[i].Valid {
@@ -3276,7 +3277,7 @@ type VelocitySession struct {
 
 // SessionVelocities reduces each session's timing rows to its velocity
 // contribution.
-func SessionVelocities(msgs map[string][]db.TimingMessage) map[string]SessionVelocity {
+func SessionVelocities(msgs map[string][]searchdb.TimingMessage) map[string]SessionVelocity {
 	out := make(map[string]SessionVelocity, len(msgs))
 	for sid, timings := range msgs {
 		out[sid] = ComputeSessionVelocity(timings)

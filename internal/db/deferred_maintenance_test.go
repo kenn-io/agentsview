@@ -3,7 +3,6 @@ package db
 import (
 	"database/sql"
 	"encoding/json/jsontext"
-	"fmt"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -1054,30 +1053,6 @@ func TestDeferredConversationUsageKeyRestoreThenTokenUpdatePublishesRevision(t *
 		`SELECT usage_revision FROM conversation_messages WHERE session_id = 'conv-restore-1' AND message_id = 'm0'`,
 	).Scan(&usageRev))
 	assert.Positive(t, usageRev, "token-only update after trash restore must publish a usage_revision")
-}
-
-func TestVectorUnavailableErrorSurfacesOnSemanticAndHybridSearch(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := testDB(t)
-
-	startingErr := fmt.Errorf("%w: search by meaning is still starting; try again in a few seconds", ErrSemanticTransient)
-	d.SetVectorUnavailableError(startingErr)
-
-	_, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: "hello", Mode: "semantic"})
-	require.ErrorIs(t, err, ErrSemanticTransient)
-
-	_, err = d.SearchContent(ctx, ContentSearchFilter{Pattern: "hello", Mode: "hybrid"})
-	require.ErrorIs(t, err, ErrSemanticTransient)
-
-	// Internal keyword leg must keep working while vector startup is pending.
-	_, err = d.SearchContent(ctx, ContentSearchFilter{Pattern: "hello", Mode: "hybrid", KeywordOnly: true})
-	require.NoError(t, err)
-
-	// Clearing the error restores the default unconfigured error.
-	d.SetVectorUnavailableError(nil)
-	_, err = d.SearchContent(ctx, ContentSearchFilter{Pattern: "hello", Mode: "semantic"})
-	require.ErrorIs(t, err, ErrSemanticUnavailable)
 }
 
 func pendingUsageRewriteFixture(t *testing.T) (*DB, Session, []Message, map[int]string) {

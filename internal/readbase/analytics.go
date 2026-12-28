@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 const topSessionsLimit = 10
@@ -135,7 +136,7 @@ func (s *Analytics) getAnalyticsFilteredMessageStats(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string]db.MessageStats, error) {
+) (map[string]searchdb.MessageStats, error) {
 	scope, err := s.ResolveMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
@@ -951,13 +952,13 @@ func (s *Analytics) GetTrendsTerms(
 		startedAt any
 		createdAt any
 	}
-	emit := func(m db.ScopedMessage) {
+	emit := func(m searchdb.ScopedMessage) {
 		if !m.HasLocalTime {
 			return
 		}
 		acc.Add(m.Content, m.LocalTime)
 	}
-	reducer := db.NewScopeReducer(flt, emit)
+	reducer := searchdb.NewScopeReducer(flt, emit)
 	for rows.Next() {
 		var row trendRow
 		var ordinal int
@@ -978,7 +979,7 @@ func (s *Analytics) GetTrendsTerms(
 		ts := cmp.Or(s.backend.FormatTime(row.msgTS), s.backend.FormatTime(row.startedAt), s.backend.FormatTime(row.createdAt))
 		local, has := analyticsLocalTime(ts, loc)
 
-		if err := reducer.Push(db.MessageInput{
+		if err := reducer.Push(searchdb.MessageInput{
 			SessionID:    row.sessionID,
 			Ordinal:      ordinal,
 			Role:         row.role,

@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 )
@@ -231,7 +232,7 @@ func (store *Analytics) readSessionStatsFacts(ctx context.Context, filter StatsF
 	if err = loadSessionStatsCountsAndMix(ctx, tx, missing, facts); err != nil {
 		return nil, nil, nil, err
 	}
-	msgs := map[string][]db.TimingMessage{}
+	msgs := map[string][]searchdb.TimingMessage{}
 	err = db.QueryChunked(rootMiss, func(chunk []string) error { return store.queryVelocityMsgs(ctx, tx, chunk, time.UTC, msgs) })
 	if err != nil {
 		return nil, nil, nil, err

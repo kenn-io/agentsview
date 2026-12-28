@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -1119,7 +1120,7 @@ func (store *Recall) queryRecallEntriesVector(
 	limit := RecallLimit(q.Limit)
 	ceiling := searcher.MaxRecallSearchCandidates()
 	k := db.ClampRecallVectorCandidates(
-		max(RecallLimit(q.Limit)*4, db.SemanticOverfetchMin), ceiling,
+		max(RecallLimit(q.Limit)*4, searchdb.SemanticOverfetchMin), ceiling,
 	)
 	for {
 		hits, exhausted, snapshot, err := searcher.SearchRecall(ctx, q.Text, k)
@@ -1213,11 +1214,11 @@ func (store *Recall) queryRecallEntriesHybrid(
 	if err != nil {
 		return RecallPage{}, err
 	}
-	legs := [][]db.RankedUnit{
+	legs := [][]searchdb.RankedUnit{
 		recallResultRankedUnits(lexical.RecallEntries),
 		recallResultRankedUnits(vector.RecallEntries),
 	}
-	merged := db.RRFMerge(legs)
+	merged := searchdb.RRFMerge(legs)
 	byID := make(map[string]RecallResult,
 		len(lexical.RecallEntries)+len(vector.RecallEntries))
 	for _, result := range lexical.RecallEntries {
@@ -1265,10 +1266,10 @@ func (store *Recall) queryRecallEntriesHybrid(
 	return page, nil
 }
 
-func recallResultRankedUnits(results []RecallResult) []db.RankedUnit {
-	ranked := make([]db.RankedUnit, 0, len(results))
+func recallResultRankedUnits(results []RecallResult) []searchdb.RankedUnit {
+	ranked := make([]searchdb.RankedUnit, 0, len(results))
 	for _, result := range results {
-		ranked = append(ranked, db.RankedUnit{Key: result.ID})
+		ranked = append(ranked, searchdb.RankedUnit{Key: result.ID})
 	}
 	return ranked
 }

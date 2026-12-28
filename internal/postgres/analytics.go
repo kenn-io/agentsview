@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -231,13 +232,13 @@ func (s *Store) getAnalyticsModelScopedMessages(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string][]db.ScopedMessage, error) {
+) (map[string][]searchdb.ScopedMessage, error) {
 	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, true)
 	if err != nil {
 		return nil, err
 	}
 	if scope == nil {
-		return map[string][]db.ScopedMessage{}, nil
+		return map[string][]searchdb.ScopedMessage{}, nil
 	}
 	return scope, nil
 }
@@ -246,13 +247,13 @@ func (s *Store) getAnalyticsFilteredMessageStats(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string]db.MessageStats, error) {
+) (map[string]searchdb.MessageStats, error) {
 	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
 	}
 	if scope == nil {
-		return map[string]db.MessageStats{}, nil
+		return map[string]searchdb.MessageStats{}, nil
 	}
 	return scope.StatsBySession(nil), nil
 }
@@ -261,7 +262,7 @@ func (s *Store) summaryMessageStats(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string]db.MessageStats, error) {
+) (map[string]searchdb.MessageStats, error) {
 	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err

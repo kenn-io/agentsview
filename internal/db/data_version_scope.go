@@ -512,7 +512,7 @@ func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
 	return nil
 }
 
-func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
+func AdvanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 	return advanceDataVersionForArchive(ctx, tx, target, false)
 }
 

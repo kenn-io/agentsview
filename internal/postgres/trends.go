@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func (s *Store) GetTrendsTerms(
@@ -78,7 +79,7 @@ func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms
 		WHERE ` + strings.Join(preds, " AND ") + `
 			AND m.role IN ('user', 'assistant')
 			AND m.is_system = FALSE
-			AND ` + db.PostgresSystemPrefixSQL("m.content", "m.role") + tail
+			AND ` + searchdb.PostgresSystemPrefixSQL("m.content", "m.role") + tail
 
 	rows, err := s.pg.QueryContext(ctx, query, pb.args...)
 	if err != nil {
@@ -96,12 +97,12 @@ func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms
 		startedAt string
 		createdAt string
 	}
-	emit := func(m db.ScopedMessage) {
+	emit := func(m searchdb.ScopedMessage) {
 		if m.HasLocalTime {
 			acc.Add(m.Content, m.LocalTime)
 		}
 	}
-	reducer := db.NewScopeReducer(flt, emit)
+	reducer := searchdb.NewScopeReducer(flt, emit)
 
 	for rows.Next() {
 		var row trendRow
@@ -127,7 +128,7 @@ func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms
 		}
 
 		msgTime, has := trendMessageLocalTime(row.msgTS, row.startedAt, row.createdAt, loc)
-		if err := reducer.Push(db.MessageInput{
+		if err := reducer.Push(searchdb.MessageInput{
 			SessionID:    row.sessionID,
 			Ordinal:      ordinal,
 			Role:         row.role,

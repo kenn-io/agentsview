@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/searchdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -67,11 +69,11 @@ func TestTranscriptArchiveRedactsQuotedToolRenderingFromDialogue(t *testing.T) {
 						Pattern: "archiveargumentsecret", Mode: mode, Sources: []string{"messages"},
 						SessionID: "quoted-tool", IncludeOneShot: true, IncludeAutomated: true, IncludeChildren: true,
 					}
-					page, err := destination.SearchContent(t.Context(), filter)
+					page, err := searchdb.New(destination.DB).SearchContent(t.Context(), filter)
 					require.NoError(t, err)
 					assert.Empty(t, page.Matches, mode)
 					filter.Pattern = "prose"
-					page, err = destination.SearchContent(t.Context(), filter)
+					page, err = searchdb.New(destination.DB).SearchContent(t.Context(), filter)
 					require.NoError(t, err)
 					assert.Len(t, page.Matches, 1, mode)
 				}

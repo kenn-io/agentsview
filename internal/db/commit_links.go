@@ -506,7 +506,7 @@ func markCommitLinksBackfilled(ctx context.Context, tx *sql.Tx) error {
 	if version, _, err := ReadUserVersion(ctx, tx); err != nil || version < CodexThreadIdentityDataVersion || version >= 170 {
 		return err
 	}
-	return advanceDataVersion(ctx, tx, 170)
+	return AdvanceDataVersion(ctx, tx, 170)
 }
 
 // The time fallback adapts Pando's turnThatWrote; see

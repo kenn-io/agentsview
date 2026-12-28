@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/searchdb"
+
 	"go.kenn.io/agentsview/internal/db/recalldb"
 
 	"github.com/stretchr/testify/assert"
@@ -197,15 +199,15 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			return err
 		}, &StatsInputError{}, false},
 		{"invalid regex", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, db.ContentSearchFilter{Pattern: "[", Mode: "regex"})
+			_, err := searchdb.New(database.DB).SearchContent(ctx, db.ContentSearchFilter{Pattern: "[", Mode: "regex"})
 			return err
 		}, &db.SearchInputError{}, false},
 		{"invalid terms scope", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, db.ContentSearchFilter{Pattern: "question", Mode: "terms", Scope: "invalid"})
+			_, err := searchdb.New(database.DB).SearchContent(ctx, db.ContentSearchFilter{Pattern: "question", Mode: "terms", Scope: "invalid"})
 			return err
 		}, &db.SearchInputError{}, false},
 		{"invalid substring source", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, db.ContentSearchFilter{Pattern: "skill", Mode: "substring", Sources: []string{"invalid"}})
+			_, err := searchdb.New(database.DB).SearchContent(ctx, db.ContentSearchFilter{Pattern: "skill", Mode: "substring", Sources: []string{"invalid"}})
 			return err
 		}, &db.SearchInputError{}, false},
 	} {
@@ -255,7 +257,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 		t.Run("session-scoped "+tc.mode+" search bypasses lane", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
-			page, err := database.SearchContent(ctx, db.ContentSearchFilter{Pattern: tc.pattern, Mode: tc.mode, SessionID: tc.sessionID, Sources: []string{"messages"}, IncludeOneShot: true})
+			page, err := searchdb.New(database.DB).SearchContent(ctx, db.ContentSearchFilter{Pattern: tc.pattern, Mode: tc.mode, SessionID: tc.sessionID, Sources: []string{"messages"}, IncludeOneShot: true})
 			require.NoError(t, err)
 			require.Len(t, page.Matches, 1)
 			assert.Equal(t, tc.sessionID, page.Matches[0].SessionID)
@@ -267,7 +269,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	t.Run("fts search bypasses lane", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		page, err := database.SearchContent(ctx, db.ContentSearchFilter{Pattern: "skill", Mode: "fts", Sources: []string{"messages"}})
+		page, err := searchdb.New(database.DB).SearchContent(ctx, db.ContentSearchFilter{Pattern: "skill", Mode: "fts", Sources: []string{"messages"}})
 		require.NoError(t, err)
 		require.Len(t, page.Matches, 1)
 		assert.Equal(t, "inside-message", page.Matches[0].SessionID)

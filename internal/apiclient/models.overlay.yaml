@@ -56,10 +56,10 @@ actions:
         name: analyticsdb
   - target: $.components.schemas.DbSearchResult
     update:
-      x-go-type: db.SearchResult
+      x-go-type: searchdb.SearchResult
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/searchdb
+        name: searchdb
   - target: $.components.schemas.DbSession
     update:
       x-go-type: db.Session

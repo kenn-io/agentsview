@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func hostedMapped[T any](ctx context.Context, h *HostedStore, read func(*HostedStore) (T, error), collect func(*T, *hostedRefs)) (T, error) {
@@ -25,8 +26,8 @@ func hostedMapped[T any](ctx context.Context, h *HostedStore, read func(*HostedS
 	})
 }
 
-func (h *HostedStore) Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error) {
-	return hostedMapped(ctx, h, func(h *HostedStore) (db.SearchPage, error) { return h.physical.Search(ctx, f) }, func(p *db.SearchPage, r *hostedRefs) {
+func (h *HostedStore) Search(ctx context.Context, f db.SearchFilter) (searchdb.SearchPage, error) {
+	return hostedMapped(ctx, h, func(h *HostedStore) (searchdb.SearchPage, error) { return h.physical.Search(ctx, f) }, func(p *searchdb.SearchPage, r *hostedRefs) {
 		p.Results = slices.Clone(p.Results)
 		for i := range p.Results {
 			r.add(&p.Results[i].SessionID)

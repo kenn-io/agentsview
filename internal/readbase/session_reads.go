@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func (s Sessions) ListStarredSessionIDs(ctx context.Context) ([]string, error) {
@@ -79,8 +80,8 @@ func (s Sessions) getMachineMetadata(ctx context.Context, prefix string) (map[st
 func (s Sessions) ListSecretFindings(
 	ctx context.Context, f annotationdb.SecretFindingFilter,
 ) (annotationdb.SecretFindingPage, error) {
-	if f.Limit <= 0 || f.Limit > db.MaxContentSearchLimit {
-		f.Limit = db.DefaultContentSearchLimit
+	if f.Limit <= 0 || f.Limit > searchdb.MaxContentSearchLimit {
+		f.Limit = searchdb.DefaultContentSearchLimit
 	}
 	query, args := s.backend.ListSecretFindingsSQL(f)
 	rows, err := s.backend.QueryContext(ctx, query, args...)

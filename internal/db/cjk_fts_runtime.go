@@ -18,7 +18,7 @@ import (
 const simpleFTSDirEnv = "AGENTSVIEW_SIMPLE_DIR"
 
 const (
-	cjkFTSFingerprintStatsKey = "messages_cjk_fts_fingerprint_v1"
+	CjkFTSFingerprintStatsKey = "messages_cjk_fts_fingerprint_v1"
 	cjkFTSSchemaVersion       = "messages-cjk-fts-v3"
 )
 
@@ -64,11 +64,11 @@ END;
 type simpleFTSRuntime struct {
 	libraryPath    string
 	dictionaryPath string
-	fingerprint    string
+	Fingerprint    string
 }
 
 func (c simpleFTSRuntime) Available() bool {
-	return c.libraryPath != "" && c.dictionaryPath != "" && c.fingerprint != ""
+	return c.libraryPath != "" && c.dictionaryPath != "" && c.Fingerprint != ""
 }
 
 func checkSimpleFTSRuntimeConfig() error {
@@ -162,7 +162,7 @@ func validateSimpleFTSRuntime(
 	return simpleFTSRuntime{
 		libraryPath:    libraryPath,
 		dictionaryPath: dictionaryPath,
-		fingerprint:    fingerprint,
+		Fingerprint:    fingerprint,
 	}, nil
 }
 
@@ -178,7 +178,7 @@ func fingerprintSimpleFTSRuntime(
 	libraryPath, dictionaryPath string,
 ) (string, error) {
 	h := sha256.New()
-	_, _ = io.WriteString(h, cjkFTSSchemaVersion+"\n"+searchCorpusVersion+"\n")
+	_, _ = io.WriteString(h, cjkFTSSchemaVersion+"\n"+SearchCorpusVersion+"\n")
 
 	type fingerprintFile struct {
 		name string
@@ -295,7 +295,7 @@ func ensureCJKFTS(
 		tableExists || pendingTableExists
 	if !trackFreshness {
 		if _, err := tx.ExecContext(
-			ctx, "DELETE FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey,
+			ctx, "DELETE FROM stats WHERE key = ?", CjkFTSFingerprintStatsKey,
 		); err != nil {
 			return false, fmt.Errorf("clearing orphaned CJK FTS fingerprint: %w", err)
 		}
@@ -322,7 +322,7 @@ func ensureCJKFTS(
 			}
 		}
 		if _, err := tx.ExecContext(
-			ctx, "DELETE FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey,
+			ctx, "DELETE FROM stats WHERE key = ?", CjkFTSFingerprintStatsKey,
 		); err != nil {
 			return false, fmt.Errorf("clearing CJK FTS fingerprint: %w", err)
 		}
@@ -335,13 +335,13 @@ func ensureCJKFTS(
 	var storedFingerprint string
 	fingerprintErr := tx.QueryRowContext(ctx,
 		"SELECT CAST(value AS TEXT) FROM stats WHERE key = ?",
-		cjkFTSFingerprintStatsKey,
+		CjkFTSFingerprintStatsKey,
 	).Scan(&storedFingerprint)
 	if fingerprintErr != nil && !errors.Is(fingerprintErr, sql.ErrNoRows) {
 		return false, fmt.Errorf("reading CJK FTS fingerprint: %w", fingerprintErr)
 	}
 	current := tableExists && fingerprintErr == nil && pendingSessions == 0 &&
-		storedFingerprint == SimpleFTSRuntimeConfig.fingerprint
+		storedFingerprint == SimpleFTSRuntimeConfig.Fingerprint
 
 	if deferRebuild && !current {
 		hasContent := tableExists
@@ -351,7 +351,7 @@ func ensureCJKFTS(
 			}
 		}
 		if hasContent {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey); err != nil {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ?", CjkFTSFingerprintStatsKey); err != nil {
 				return false, fmt.Errorf("clearing deferred CJK FTS fingerprint: %w", err)
 			}
 			if err := tx.Commit(); err != nil {
@@ -379,8 +379,8 @@ func ensureCJKFTS(
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO stats (key, value) VALUES (?, ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			cjkFTSFingerprintStatsKey,
-			SimpleFTSRuntimeConfig.fingerprint,
+			CjkFTSFingerprintStatsKey,
+			SimpleFTSRuntimeConfig.Fingerprint,
 		); err != nil {
 			return false, fmt.Errorf("storing CJK FTS fingerprint: %w", err)
 		}

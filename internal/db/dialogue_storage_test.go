@@ -2,7 +2,6 @@ package db
 
 import (
 	"database/sql"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,41 +61,4 @@ func TestDuplicateDialogueStoredOnceAndRestoredOnRead(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, single)
 	assert.Equal(t, new("plainneedle"), single.DialogueText)
-}
-
-func TestOpenMovesExistingDuplicateDialogue(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "archive.db")
-	d := testDBAtPath(t, path, "source")
-	insertSession(t, d, "s", "proj")
-	insertMessages(t, d, dialogueStorageMessages("s")...)
-	// Rebuild the shape an older release wrote: the copy in dialogue_text and
-	// no marker column.
-	_, err := d.Writer().Exec(t.Context(), `UPDATE messages SET dialogue_text = content WHERE dialogue_is_content = 1;
- ALTER TABLE messages DROP COLUMN dialogue_is_content;`)
-	require.NoError(t, err)
-	require.NoError(t, d.Close())
-
-	d, err = Open(t.Context(), path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-
-	assert.Equal(t, []sql.NullString{
-		{}, {}, {String: "thinkcopy", Valid: true}, {String: "said\ndone", Valid: true},
-	}, storedDialogueColumn(t, d, "s"))
-	assert.Equal(t, []*string{new("plainneedle"), nil, new("thinkcopy"), new("said\ndone")}, dialogueValues(t, d, "s"))
-	found, err := d.Search(t.Context(), SearchFilter{Query: "plainneedle"})
-	require.NoError(t, err)
-	assert.Len(t, found.Results, 1)
-
-	// The full-text update trigger is back: a later edit reaches the index.
-	_, err = d.Writer().Exec(t.Context(),
-		"UPDATE messages SET content = 'freshneedle', dialogue_text = 'freshneedle', dialogue_is_content = 0 WHERE session_id = 's' AND ordinal = 0")
-	require.NoError(t, err)
-	found, err = d.Search(t.Context(), SearchFilter{Query: "freshneedle"})
-	require.NoError(t, err)
-	assert.Len(t, found.Results, 1)
-	found, err = d.Search(t.Context(), SearchFilter{Query: "plainneedle"})
-	require.NoError(t, err)
-	assert.Empty(t, found.Results)
 }

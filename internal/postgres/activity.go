@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // GetSessionActivity returns time-bucketed message counts for a
@@ -26,7 +26,7 @@ func (s *Store) GetSessionActivity(
 
 	// 2. Visible-message filter (same as SQLite).
 	visFilter := "m.is_system = FALSE AND " +
-		db.PostgresSystemPrefixSQL("m.content", "m.role")
+		searchdb.PostgresSystemPrefixSQL("m.content", "m.role")
 
 	// 3. Get min/max timestamps from visible messages.
 	// PG stores timestamp as TIMESTAMPTZ, so scan into *time.Time.

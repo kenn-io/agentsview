@@ -93,26 +93,6 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 	}
 }
 
-func TestPromptImageSearchUsesTypedText(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "session", "project")
-	content := "![image](asset://uniqueneedle.png)\n\nhello typedword"
-	insertMessages(t, d, Message{SessionID: "session", Role: "user", Content: content, DialogueText: new("hello typedword")})
-	for _, query := range []string{"uniqueneedle", "asset"} {
-		page, err := d.Search(t.Context(), SearchFilter{Query: query})
-		require.NoError(t, err)
-		assert.Empty(t, page.Results)
-		ordinals, err := d.SearchSession(t.Context(), "session", query)
-		require.NoError(t, err)
-		assert.Empty(t, ordinals)
-	}
-	page, err := d.Search(t.Context(), SearchFilter{Query: "typedword"})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	assert.NotContains(t, page.Results[0].Snippet, "asset://")
-}
-
 func TestDropPushedPromptImages(t *testing.T) {
 	d := testDB(t)
 	content := "![image](data:image/png;base64,aGVsbG8=)\n\nSee this:"

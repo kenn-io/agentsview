@@ -229,7 +229,7 @@ func TestScopedUpgradeFromOldestVersion(t *testing.T) {
 		if err := WriteUserVersion(t.Context(), tx, oldest); err != nil {
 			return err
 		}
-		return advanceDataVersion(t.Context(), tx, DataVersion)
+		return AdvanceDataVersion(t.Context(), tx, DataVersion)
 	}), "upgrading from version %d", oldest)
 }
 
@@ -244,7 +244,7 @@ func TestCommitLinkUpgradeScope(t *testing.T) {
 		if err := WriteUserVersion(t.Context(), tx, 169); err != nil {
 			return err
 		}
-		return advanceDataVersion(t.Context(), tx, 170)
+		return AdvanceDataVersion(t.Context(), tx, 170)
 	}))
 	assert.Equal(t, 169, d.GetSessionDataVersion(t.Context(), "codex"))
 	assert.Equal(t, 170, d.GetSessionDataVersion(t.Context(), "claude"))
@@ -268,7 +268,7 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 		if err := WriteUserVersion(t.Context(), tx, 172); err != nil {
 			return err
 		}
-		return advanceDataVersion(t.Context(), tx, ImageTextDataVersion)
+		return AdvanceDataVersion(t.Context(), tx, ImageTextDataVersion)
 	}))
 	assert.Equal(t, ImageTextDataVersion, d.GetSessionDataVersion(t.Context(), "complete"))
 	assert.Equal(t, 171, d.GetSessionDataVersion(t.Context(), "retry"))
@@ -414,7 +414,7 @@ func TestAdvanceScopedDataVersion(t *testing.T) {
 			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return WriteUserVersion(ctx, tx, 130) }))
 			clearArtifactExportQueue(t, d)
 			err = d.Update(ctx, func(tx *sql.Tx) error {
-				if err := advanceDataVersion(ctx, tx, 131); err != nil {
+				if err := AdvanceDataVersion(ctx, tx, 131); err != nil {
 					return err
 				}
 				if rollback {
@@ -477,7 +477,7 @@ func TestConditionedUpgradeInvalidatesStaleSourceCaches(t *testing.T) {
 		if err := WriteUserVersion(ctx, tx, 130); err != nil {
 			return err
 		}
-		return advanceDataVersion(ctx, tx, 132)
+		return AdvanceDataVersion(ctx, tx, 132)
 	}))
 	delete(skips, "/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1")
 	delete(skips, "/transcript?agent=codebuff")
@@ -516,7 +516,7 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 		if err := WriteUserVersion(ctx, tx, 130); err != nil {
 			return err
 		}
-		return advanceDataVersion(ctx, tx, 132)
+		return AdvanceDataVersion(ctx, tx, 132)
 	}))
 	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "matched"))
 	assert.Equal(t, 132, d.GetSessionDataVersion(ctx, "unmatched"))

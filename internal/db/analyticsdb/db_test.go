@@ -3,6 +3,8 @@ package analyticsdb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/searchdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -25,7 +27,7 @@ func TestCanceledContext(t *testing.T) {
 		skip bool
 	}{
 		{"Search", func() error {
-			_, err := d.Search(ctx, db.SearchFilter{
+			_, err := searchdb.New(d.DB).Search(ctx, db.SearchFilter{
 				Query: "searchable", Limit: 10,
 			})
 			return err

@@ -711,3 +711,13 @@ func RequireFTS(tb testing.TB, d *db.DB) {
 		tb.Skip("no FTS support")
 	}
 }
+
+func CancelWriterTransaction(t *testing.T, d *db.DB) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	tx, err := d.Writer().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, "CREATE TEMP TABLE canceled_write_test (value INTEGER)")
+	require.NoError(t, err)
+	cancel()
+}

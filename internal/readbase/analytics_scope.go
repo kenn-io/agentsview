@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // ResolveMessageScope returns nil without a model filter, preserving session-level reads.
@@ -32,12 +33,12 @@ func (s *Analytics) readMessageScope(ctx context.Context, sessionIDs []string, f
 	if len(unique) == 0 {
 		return bySession, nil
 	}
-	emit := func(m db.ScopedMessage) {
+	emit := func(m searchdb.ScopedMessage) {
 		bySession[m.SessionID] = append(bySession[m.SessionID], m)
 	}
 
 	if err := s.backend.VisitSessionIDSets(ctx, unique, func(ctx context.Context, ph string, args []any) error {
-		reducer := db.NewScopeReducer(flt, emit)
+		reducer := searchdb.NewScopeReducer(flt, emit)
 		query := analyticsCandidateMessagesSQL(ph, includeContent, lengthExpr)
 		rows, err := s.backend.QueryContext(ctx, query, args...)
 		if err != nil {

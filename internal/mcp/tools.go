@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
@@ -1439,7 +1440,7 @@ func (t *toolset) searchContent(
 		scope = "all"
 	}
 	if in.Scope != "" && !db.ContentSearchModeSupportsScope(mode) {
-		return nil, searchContentOut{}, errors.New(db.ContentSearchScopeUnsupportedMsg)
+		return nil, searchContentOut{}, errors.New(searchdb.ContentSearchScopeUnsupportedMsg)
 	}
 	if err := validateSearchDates(in.DateFrom, in.DateTo); err != nil {
 		return nil, searchContentOut{}, err

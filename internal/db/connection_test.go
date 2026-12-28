@@ -107,8 +107,8 @@ func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 		require.NoError(t, conn.Close())
 	}
 	stats := reader.Stats()
-	assert.Equal(t, readerMaxOpenConns-readAheadSlots, stats.Idle)
-	assert.EqualValues(t, readAheadSlots, stats.MaxIdleClosed)
+	assert.Equal(t, readerMaxOpenConns-ReadAheadSlots, stats.Idle)
+	assert.EqualValues(t, ReadAheadSlots, stats.MaxIdleClosed)
 }
 
 func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
@@ -121,8 +121,8 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 		acquire func(context.Context) (func(), error)
 	}{
 		{BulkReadSlots, database.AcquireBulkRead},
-		{ftsSearchSlots, database.acquireFTSLane},
-		{contentScanSlots, database.acquireContentScanLane},
+		{FTSSearchSlots, database.AcquireFTSLane},
+		{ContentScanSlots, database.AcquireContentScanLane},
 	} {
 		for range lane.slots {
 			release, err := lane.acquire(t.Context())

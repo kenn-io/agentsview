@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -1157,7 +1158,7 @@ func messageOrdinals(messages []db.Message) []int {
 	return ordinals
 }
 
-func searchResultIDs(results []db.SearchResult) []string {
+func searchResultIDs(results []searchdb.SearchResult) []string {
 	ids := make([]string, len(results))
 	for i, result := range results {
 		ids[i] = result.SessionID

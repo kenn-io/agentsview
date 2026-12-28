@@ -200,13 +200,13 @@ func (db *DB) SetRecallVectorSearcher(v RecallVectorSearcher) {
 
 // HasSemantic reports whether a VectorSearcher has been wired in.
 func (db *DB) HasSemantic() bool {
-	return db.getVectorSearcher() != nil
+	return db.GetVectorSearcher() != nil
 }
 
 // SemanticReadiness reports the wired searcher's metadata-only readiness.
 // Searchers predating this capability remain usable but have unknown detail.
 func (db *DB) SemanticReadiness(ctx context.Context) (SemanticReadiness, error) {
-	searcher := db.getVectorSearcher()
+	searcher := db.GetVectorSearcher()
 	if searcher == nil {
 		return SemanticReadiness{State: "unavailable", Reason: "not_configured"}, nil
 	}
@@ -217,8 +217,8 @@ func (db *DB) SemanticReadiness(ctx context.Context) (SemanticReadiness, error) 
 	return provider.SemanticReadiness(ctx)
 }
 
-// getVectorSearcher returns the currently wired VectorSearcher, or nil.
-func (db *DB) getVectorSearcher() VectorSearcher {
+// GetVectorSearcher returns the currently wired VectorSearcher, or nil.
+func (db *DB) GetVectorSearcher() VectorSearcher {
 	db.vectorMu.RLock()
 	defer db.vectorMu.RUnlock()
 	return db.vectorSearcher

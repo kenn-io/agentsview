@@ -3,6 +3,8 @@ package recalldb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/searchdb"
+
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 
 	"github.com/stretchr/testify/require"
@@ -84,7 +86,7 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 		require.Len(t, pins, 1)
 		require.Equal(t, before[0].ID, pins[0].MessageID)
 
-		results, err := d.SearchContent(ctx, db.ContentSearchFilter{
+		results, err := searchdb.New(d.DB).SearchContent(ctx, db.ContentSearchFilter{
 			Pattern: "quillword", Sources: []string{"messages"},
 			IncludeOneShot: true, IncludeAutomated: true, Limit: 10,
 		})

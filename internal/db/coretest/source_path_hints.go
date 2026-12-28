@@ -33,3 +33,14 @@ func InsertSessionWithSourcePath(
 		},
 	}, opts...)...)
 }
+
+// TotalWriterChanges reads the writer connection's cumulative count of rows
+// inserted, updated, or deleted. The writer pool holds a single connection,
+// so deltas measure exactly the rows a write path touched.
+func TotalWriterChanges(t *testing.T, d *db.DB) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t,
+		d.Writer().QueryRow(t.Context(), "SELECT total_changes()").Scan(&n))
+	return n
+}

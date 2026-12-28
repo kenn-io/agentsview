@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
@@ -53,9 +54,9 @@ func (s *searchSpy) HasFTS(ctx context.Context) bool { return true }
 
 func (s *searchSpy) Search(
 	_ context.Context, f db.SearchFilter,
-) (db.SearchPage, error) {
+) (searchdb.SearchPage, error) {
 	s.filter = f
-	return db.SearchPage{}, nil
+	return searchdb.SearchPage{}, nil
 }
 
 func TestHandleSearchSortParam(t *testing.T) {

@@ -304,13 +304,13 @@ func withoutSystemReminders(text string) string {
 			break
 		}
 		body := endName + tagEnd + 1
-		end := strings.Index(text[body:], systemReminderCloseTag)
+		end := strings.Index(text[body:], SystemReminderCloseTag)
 		if end < 0 {
 			break
 		}
 		result.WriteString(text[:start])
 		result.WriteByte(' ')
-		text = text[body+end+len(systemReminderCloseTag):]
+		text = text[body+end+len(SystemReminderCloseTag):]
 	}
 	result.WriteString(text)
 	return result.String()
@@ -664,7 +664,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 
 		// Step 1: derive prompt and tool-call PR links.
 		if !db.UsageOnlyStorage() {
-			// Lock before reading the cursor, as buildToolSubstringBatch does.
+			// Lock before reading the cursor, as BuildToolSubstringBatch does.
 			if _, err := tx.ExecContext(ctx, `UPDATE stats SET value = value WHERE key = ?`, prLinksBackfillStateKey); err != nil {
 				return false, err
 			}

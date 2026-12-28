@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 const (
@@ -164,12 +165,12 @@ func (store *Analytics) trendsTerms(ctx context.Context, f db.AnalyticsFilter, t
 		startedAt string
 		createdAt string
 	}
-	emit := func(m db.ScopedMessage) {
+	emit := func(m searchdb.ScopedMessage) {
 		if m.HasLocalTime {
 			acc.Add(m.Content, m.LocalTime)
 		}
 	}
-	reducer := db.NewScopeReducer(flt, emit)
+	reducer := searchdb.NewScopeReducer(flt, emit)
 
 	for rows.Next() {
 		var row trendRow
@@ -194,7 +195,7 @@ func (store *Analytics) trendsTerms(ctx context.Context, f db.AnalyticsFilter, t
 		}
 
 		msgTime, has := trendMessageLocalTime(row.msgTS, row.startedAt, row.createdAt, loc)
-		if err := reducer.Push(db.MessageInput{
+		if err := reducer.Push(searchdb.MessageInput{
 			SessionID:    row.sessionID,
 			Ordinal:      ordinal,
 			Role:         row.role,

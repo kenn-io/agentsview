@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // GetSessionTiming computes the per-session timing summary on the PG
@@ -58,7 +59,7 @@ func (s *Store) queryTurnRows(
 		  SELECT
 		    m.session_id, m.ordinal, m.timestamp, m.has_tool_use,
 		    m.role, m.is_system,
-		    CASE WHEN `+db.PostgresSystemPrefixSQL("m.content", "m.role")+` THEN FALSE ELSE TRUE END AS is_system_prefixed,
+		    CASE WHEN `+searchdb.PostgresSystemPrefixSQL("m.content", "m.role")+` THEN FALSE ELSE TRUE END AS is_system_prefixed,
 		    m.source_subtype, m.content_length, m.direct_skills,
 		    (EXTRACT(EPOCH FROM (
 		      COALESCE(

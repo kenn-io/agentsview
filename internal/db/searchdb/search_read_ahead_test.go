@@ -1,0 +1,191 @@
+package searchdb
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
+)
+
+type countingReadAheadQuerier struct {
+	db.MessageRowsQuerier
+	queries int
+}
+
+func (q *countingReadAheadQuerier) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	q.queries++
+	return q.MessageRowsQuerier.QueryContext(ctx, query, args...)
+}
+
+func TestReadAheadSearchPages(t *testing.T) {
+	rowsRead := coretest.ObserveReadAhead(t)
+	oldCost, oldSamples, oldTier, oldMax := db.ReadAheadMinRowCost, db.ReadAheadSamples, searchTierMatches, searchRankWalkMaxSessions
+	db.ReadAheadMinRowCost, db.ReadAheadSamples, searchTierMatches, searchRankWalkMaxSessions = 0, 4, 12, 0
+	t.Cleanup(func() {
+		db.ReadAheadMinRowCost, db.ReadAheadSamples, searchTierMatches, searchRankWalkMaxSessions = oldCost, oldSamples, oldTier, oldMax
+	})
+	d := testDB(t)
+	for i := range 22 {
+		id := fmt.Sprintf("search-%03d", i)
+		project := "other"
+		if i < 10 {
+			project = "eligible"
+		}
+		coretest.InsertSession(t, d.DB, id, project)
+		coretest.InsertMessages(t, d.DB, coretest.UserMsg(id, 0, "needle"))
+	}
+	t.Run("recency", func(t *testing.T) {
+		f := db.SearchFilter{Query: "needle", Sort: "recency", Limit: 5}
+		db.ReadAheadMinRowCost = time.Hour
+		want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+		require.NoError(t, err)
+		db.ReadAheadMinRowCost = 0
+		before := rowsRead.Load()
+		got, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+		assert.Greater(t, rowsRead.Load(), before)
+	})
+	t.Run("filtered relevance fallback", func(t *testing.T) {
+		before := rowsRead.Load()
+		page, _, _, err := d.searchAttempt(t.Context(), db.SearchFilter{Query: "needle", Sort: "relevance", Project: "eligible", Limit: 5, Cursor: 5}, false, 0)
+		require.NoError(t, err)
+		assert.Len(t, page.Results, 5)
+		assert.EqualValues(t, searchTierMatches+1, rowsRead.Load()-before)
+	})
+}
+
+func TestReadAheadLaneAndPause(t *testing.T) {
+	rowsRead := coretest.ObserveReadAhead(t)
+	oldCost, oldSamples := db.ReadAheadMinRowCost, db.ReadAheadSamples
+	db.ReadAheadMinRowCost, db.ReadAheadSamples = 0, 4
+	t.Cleanup(func() { db.ReadAheadMinRowCost, db.ReadAheadSamples = oldCost, oldSamples })
+	d := testDB(t)
+	coretest.InsertSession(t, d.DB, "session", "project")
+	msgs := make([]db.Message, 8)
+	for i := range msgs {
+		msgs[i] = coretest.UserMsg("session", i, "needle")
+	}
+	coretest.InsertMessages(t, d.DB, msgs...)
+	const ids = "SELECT id FROM messages"
+	t.Run("lane and pause", func(t *testing.T) {
+		tx, err := d.Reader().BeginTx(t.Context(), nil)
+		require.NoError(t, err)
+		defer tx.Rollback()
+		var releases []func()
+		for range db.ReadAheadSlots {
+			release, ok := d.ReadAheads.TryAcquire(db.ReadAheadSlots)
+			require.True(t, ok)
+			releases = append(releases, release)
+		}
+		q := &countingReadAheadQuerier{MessageRowsQuerier: tx}
+		d.ReadAhead(t.Context(), q, ids)
+		assert.Zero(t, q.queries)
+		assert.Zero(t, rowsRead.Load())
+		for _, release := range releases {
+			release()
+		}
+		resume := d.PauseReadsLocked()
+		d.ReadAhead(t.Context(), tx, ids)
+		resume()
+		assert.Zero(t, rowsRead.Load())
+		db.ReadAheadMinRowCost = time.Hour
+		d.ReadAhead(t.Context(), tx, ids)
+		assert.Zero(t, rowsRead.Load())
+		db.ReadAheadMinRowCost = 0
+		var workers atomic.Int64
+		db.ReadAheadStarted = func() { workers.Add(1) }
+		d.ReadAhead(t.Context(), tx, ids)
+		assert.Positive(t, rowsRead.Load())
+		assert.EqualValues(t, 2, workers.Load())
+		db.ReadAheadStarted = nil
+	})
+	t.Run("drain for swap", func(t *testing.T) {
+		before := rowsRead.Load()
+		started, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		db.ReadAheadStarted = func() { once.Do(func() { close(started); <-release }) }
+		searchDone := make(chan error, 1)
+		go func() {
+			_, _, _, err := d.searchAttempt(t.Context(), db.SearchFilter{Query: "needle", Sort: "recency", Limit: 5}, false, 0)
+			searchDone <- err
+		}()
+		<-started
+		swapPaused := make(chan struct{})
+		swapDone := make(chan error, 1)
+		go func() {
+			swapDone <- d.WithArchiveSwap(t.Context(), func(s *db.ArchiveSwap) error {
+				close(swapPaused)
+				if err := s.Close(t.Context()); err != nil {
+					return err
+				}
+				return s.Reopen()
+			})
+		}()
+		<-swapPaused
+		close(release)
+		require.NoError(t, <-searchDone)
+		require.NoError(t, <-swapDone)
+		assert.Zero(t, rowsRead.Load()-before)
+	})
+}
+
+func TestReadAheadContentPages(t *testing.T) {
+	rowsRead := coretest.ObserveReadAhead(t)
+	oldCost, oldSamples, oldBatch, oldNarrow := db.ReadAheadMinRowCost, db.ReadAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches
+	db.ReadAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches = 4, 1, 1
+	t.Cleanup(func() {
+		db.ReadAheadMinRowCost, db.ReadAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches = oldCost, oldSamples, oldBatch, oldNarrow
+	})
+	d := testDB(t)
+	for i := range 12 {
+		id := fmt.Sprintf("content-%03d", i)
+		ended := "2026-01-01T00:00:00Z"
+		if i < 4 {
+			ended = "2026-06-01T00:00:00Z"
+		}
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.StartedAt, s.EndedAt = &ended, &ended })
+		var msgs []db.Message
+		for j := range 5 {
+			content := "ordinary filler"
+			if i >= 4 && j == 0 {
+				content = "old needle phrase"
+			}
+			msgs = append(msgs, coretest.UserMsg(id, j, content))
+		}
+		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, msgs))
+	}
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET message_count = 5, user_message_count = 5`)
+	require.NoError(t, err)
+	for _, mode := range []string{"substring", "regex"} {
+		for _, filtered := range []bool{false, true} {
+			f := db.ContentSearchFilter{Pattern: "needle", Mode: mode, Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true, Limit: 5}
+			if filtered {
+				f.Project, f.DateFrom = "project", "2026-01-01"
+			}
+			var want db.ContentSearchPage
+			if mode == "substring" && !filtered {
+				db.ReadAheadMinRowCost = time.Hour
+				var err error
+				want, err = d.SearchContent(t.Context(), f)
+				require.NoError(t, err)
+			}
+			db.ReadAheadMinRowCost = 0
+			before := rowsRead.Load()
+			got, err := d.SearchContent(t.Context(), f)
+			require.NoError(t, err)
+			if mode == "substring" && !filtered {
+				assert.Equal(t, want, got)
+			}
+			assert.Greater(t, rowsRead.Load(), before)
+		}
+	}
+}

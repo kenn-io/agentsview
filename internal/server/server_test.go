@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -1550,9 +1551,9 @@ type messageListResponse struct {
 }
 
 type searchResponse struct {
-	Query   string            `json:"query"`
-	Results []db.SearchResult `json:"results"`
-	Count   int               `json:"count"`
+	Query   string                  `json:"query"`
+	Results []searchdb.SearchResult `json:"results"`
+	Count   int                     `json:"count"`
 }
 
 type projectListResponse struct {
@@ -2601,7 +2602,7 @@ func TestSearch_Limits(t *testing.T) {
 	// Seed enough distinct sessions to prove clamping at the maximum.
 	// Under session-grouped search, each session produces exactly one result,
 	// so limit/pagination operates at the session level.
-	const totalSessions = db.MaxSearchLimit + 1
+	const totalSessions = searchdb.MaxSearchLimit + 1
 	writes := make([]db.SessionBatchWrite, 0, totalSessions)
 	content := "common search term"
 	for i := range totalSessions {
@@ -2638,12 +2639,12 @@ func TestSearch_Limits(t *testing.T) {
 		queryVal  string
 		wantCount int
 	}{
-		{"DefaultLimit", "", db.DefaultSearchLimit},
+		{"DefaultLimit", "", searchdb.DefaultSearchLimit},
 		{"ExplicitLimit", "limit=10", 10},
-		{"ZeroLimit", "limit=0", db.DefaultSearchLimit},
-		{"LargeLimit", "limit=1000", db.MaxSearchLimit},
-		{"ExactMax", fmt.Sprintf("limit=%d", db.MaxSearchLimit), db.MaxSearchLimit},
-		{"JustOver", fmt.Sprintf("limit=%d", db.MaxSearchLimit+1), db.MaxSearchLimit},
+		{"ZeroLimit", "limit=0", searchdb.DefaultSearchLimit},
+		{"LargeLimit", "limit=1000", searchdb.MaxSearchLimit},
+		{"ExactMax", fmt.Sprintf("limit=%d", searchdb.MaxSearchLimit), searchdb.MaxSearchLimit},
+		{"JustOver", fmt.Sprintf("limit=%d", searchdb.MaxSearchLimit+1), searchdb.MaxSearchLimit},
 	}
 
 	for _, tt := range tests {
