@@ -376,18 +376,18 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		if fileMtimeChangedAt.IsZero() {
 			*fileMtimeChangedAt = time.Now()
 		}
-	}
-
-	if fileMtimeChangedAt.IsZero() {
+	} else if fileMtimeChangedAt.IsZero() {
 		return changed
 	}
 	refresh, delay := w.engine.SyncSingleSessionContext, syncFallbackDelay()
 	var next time.Time
 	if agent, ok := parser.AgentByPrefix(sessionID); ok && ingest.IsOpenCodeFormatSQLiteVirtualPath(agent.Type, *sourcePath) {
-		refresh, delay = w.engine.RefreshSessionWithSubagentsContext, min(delay, time.Second)
-		// A newer message may still be waiting for its text when the previous refresh is due.
+		refresh = w.engine.RefreshSessionWithSubagentsContext
+		// Let the archive watcher batch streaming replies, then pick up any trailing text.
 		if newer {
 			next = time.Now()
+		} else {
+			delay = min(delay, time.Second)
 		}
 	}
 	if time.Since(*fileMtimeChangedAt) < delay {

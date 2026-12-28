@@ -827,20 +827,32 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	require.False(t, pending.IsZero())
 	pending = pending.Add(-time.Second)
 
-	// The next message starts just as the previous reply is due for refresh.
+	// While replies keep arriving, let the archive watcher batch them.
 	const next = at + 1000
 	seed.AddMessage("m4", "ses_watch", next, next, `{"role":"assistant"}`)
-	require.True(t, poll())
-	require.Equal(t, 3, count)
 	seed.AddPart("p4", "m4", "ses_watch", next, next, `{"type":"text","text":"Next reply"}`)
+	emitted.Store(false)
+	require.False(t, poll())
+	require.False(t, emitted.Load())
+	require.Equal(t, 2, count)
+
+	// A new message starts when the original fallback is due. Its text
+	// still needs a follow-up even though the timestamp won't advance.
+	pending = pending.Add(-SyncFallbackDelay)
+	const last = next + 1000
+	seed.AddMessage("m5", "ses_watch", last, last, `{"role":"assistant"}`)
+	require.True(t, poll())
+	require.Equal(t, 4, count)
+	seed.AddPart("p5", "m5", "ses_watch", last, last, `{"type":"text","text":"Last reply"}`)
 	require.False(t, pending.IsZero())
 	pending = pending.Add(-time.Second)
 	assert.True(t, poll())
 	msgs, err := archive.GetMessages(ctx, id, 0, 10, true)
 	require.NoError(t, err)
-	require.Len(t, msgs, 4)
+	require.Len(t, msgs, 5)
 	assert.Equal(t, "Split reply", msgs[2].Content)
 	assert.Equal(t, "Next reply", msgs[3].Content)
+	assert.Equal(t, "Last reply", msgs[4].Content)
 	require.True(t, pending.IsZero())
 	require.False(t, poll())
 }
