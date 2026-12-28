@@ -2021,7 +2021,7 @@ func (db *DB) searchContentWords(
 			}
 			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 			filter.where += " AND NOT (" + substringContainsPredicate(b, "COALESCE(m.dialogue_text, m.content)", f.Pattern) + ")"
-			filter.args = append(filter.args, b.args...)
+			filter.args = append(filter.args, b.Args()...)
 		}
 		if len(matches) > f.Limit {
 			return matches, nil
