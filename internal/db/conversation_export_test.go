@@ -360,6 +360,53 @@ func TestConversationExportReadsTextFromArchivedMessage(t *testing.T) {
 	require.ErrorIs(t, err, ErrConversationRevisionChanged)
 }
 
+func TestConversationExportUpgradeWithdrawsRewoundMessages(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		open func(context.Context, string) (*DB, error)
+	}{
+		{"open", func(ctx context.Context, path string) (*DB, error) { return OpenIsolated(ctx, path) }},
+		{"daemon", func(ctx context.Context, path string) (*DB, error) {
+			d, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			if err != nil {
+				return nil, err
+			}
+			return d, d.RunDeferredMaintenance(ctx)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "archive.db")
+			d, err := OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "gemini:chat", Project: "sample", Machine: "local", Agent: "gemini"}))
+			require.NoError(t, d.InsertMessages(ctx, []Message{
+				{SessionID: "gemini:chat", Ordinal: 0, Role: "user", Content: "kept", SourceUUID: "a"},
+				{SessionID: "gemini:chat", Ordinal: 1, Role: "user", Content: "rewound", SourceUUID: "b"},
+			}))
+			before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+			require.NoError(t, err)
+			// Older versions marked the message and left its export row live.
+			_, err = d.getWriter().Exec(ctx, `UPDATE messages SET is_system=1,source_subtype='withdrawn' WHERE ordinal=1`)
+			require.NoError(t, err)
+			_, err = d.getWriter().Exec(ctx, `DELETE FROM archive_metadata WHERE key='conversation_withdrawn_repaired'`)
+			require.NoError(t, err)
+			require.NoError(t, d.Close())
+
+			upgraded, err := tt.open(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
+			after, err := upgraded.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: before.Checkpoint})
+			require.NoError(t, err)
+			require.Len(t, after.Changes, 1)
+			assert.Equal(t, 1, after.Changes[0].Ordinal)
+			assert.True(t, after.Changes[0].Deleted)
+		})
+	}
+}
+
 func TestConversationExportUpgradeRetiresStoredBodies(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

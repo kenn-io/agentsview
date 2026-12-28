@@ -958,7 +958,7 @@ func TestRebuildLockRejectsUnreadableComment(t *testing.T) {
 // server restart can change the answer, so later schema steps and pushes on
 // the same server reuse it. An answer recorded before the server started, or
 // by another server and copied in by a restore, is probed again.
-// No t.Parallel: reads the server-wide UNSUPPORTED_METHOD count that other tests raise.
+// Count only this database's errors because other tests share the server.
 func TestTableExchangeProbedOncePerServerStart(t *testing.T) {
 	ctx := t.Context()
 	local, _ := seedUsagePriceFixture(t)
@@ -967,9 +967,11 @@ func TestTableExchangeProbedOncePerServerStart(t *testing.T) {
 	conn := chtest.Open(t, dsn, database)
 	unsupported := func() uint64 {
 		t.Helper()
+		_, err := conn.ExecContext(ctx, "SYSTEM FLUSH LOGS query_log")
+		require.NoError(t, err)
 		var count uint64
 		require.NoError(t, conn.QueryRowContext(ctx,
-			"SELECT sum(value) FROM system.errors WHERE name = 'UNSUPPORTED_METHOD'").Scan(&count))
+			"SELECT count() FROM system.query_log WHERE exception_code = 1 AND current_database = ?", database).Scan(&count))
 		return count
 	}
 	before := unsupported()

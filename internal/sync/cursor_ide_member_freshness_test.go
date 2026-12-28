@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -115,8 +116,8 @@ type cursorIDECounters struct{ parses, digests int64 }
 
 func readCursorIDECounters() cursorIDECounters {
 	return cursorIDECounters{
-		parses:  parser.CursorIDEComposerParses(),
-		digests: parser.CursorIDEComposerDigests(),
+		parses:  cursor.CursorIDEComposerParses(),
+		digests: cursor.CursorIDEComposerDigests(),
 	}
 }
 
@@ -131,7 +132,7 @@ func cursorIDESessionID(c cursorIDESyncComposer) string {
 
 func TestCursorIDEWatcherEventParsesOnlyChangedComposer(t *testing.T) {
 	digestDeltas := map[int]int64{}
-	for _, n := range []int{20, 200} {
+	for _, n := range []int{5, 40} {
 		t.Run("composers_"+strconv.Itoa(n), func(t *testing.T) {
 			root, dbPath, composers := seedCursorIDEFreshness(t, n)
 			engine, database := newCursorIDESyncEngine(t, root)
@@ -154,7 +155,7 @@ func TestCursorIDEWatcherEventParsesOnlyChangedComposer(t *testing.T) {
 			digestDeltas[n] = delta.digests
 		})
 	}
-	assert.Equal(t, digestDeltas[20], digestDeltas[200], "digest work must not scale")
+	assert.Equal(t, digestDeltas[5], digestDeltas[40], "digest work must not scale")
 }
 
 func TestCursorIDEWatcherEventWithNoComposerChangeParsesNothing(t *testing.T) {

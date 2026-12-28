@@ -42,7 +42,7 @@ func heldLoopbackPortWithFallback(t *testing.T) (net.Listener, int, net.Listener
 	var held net.Listener
 	var heldPort int
 	// Start above the privileged port range so the fixture needs no elevated rights.
-	for port := 1024; port <= 65535; port++ {
+	for port := 1024; port <= 65535; port++ { //nolint:kennlint // benchtest: port search, stops at the first usable pair
 		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err != nil {
 			continue

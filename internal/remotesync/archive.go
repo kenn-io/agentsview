@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 )
 
 func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
@@ -184,12 +185,12 @@ func writeWindsurfArchiveFiles(ctx context.Context,
 		}
 		seen[path] = struct{}{}
 		switch filepath.Base(path) {
-		case parser.WindsurfStateDBName:
+		case windsurf.WindsurfStateDBName:
 			if err := writeSanitizedWindsurfStateDB(ctx, tw, path); err != nil {
 				return err
 			}
-		case parser.WindsurfStateDBName + "-wal",
-			parser.WindsurfStateDBName + "-shm":
+		case windsurf.WindsurfStateDBName + "-wal",
+			windsurf.WindsurfStateDBName + "-shm":
 			continue
 		case "workspace.json":
 			if err := writeOptionalArchiveFile(tw, path); err != nil {
@@ -218,8 +219,8 @@ func writeSanitizedWindsurfStateDB(ctx context.Context, tw *tar.Writer, dbPath s
 		return fmt.Errorf("create windsurf export temp dir: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
-	tmpPath := filepath.Join(tmpDir, parser.WindsurfStateDBName)
-	if err := parser.WriteSanitizedWindsurfStateDB(ctx, tmpPath, dbPath); err != nil {
+	tmpPath := filepath.Join(tmpDir, windsurf.WindsurfStateDBName)
+	if err := windsurf.WriteSanitizedWindsurfStateDB(ctx, tmpPath, dbPath); err != nil {
 		return fmt.Errorf("sanitize windsurf state db %q: %w", dbPath, err)
 	}
 	mtime := windsurfArchiveModTime(info, dbPath)

@@ -349,7 +349,7 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 			if state != "current" {
 				filter := ContentSearchFilter{Pattern: "deploy window", Limit: 50, Sources: []string{"messages"}}
 				_, err := d.SearchContent(t.Context(), filter)
-				require.ErrorIs(t, err, errFTSUnavailable)
+				require.ErrorIs(t, err, ErrSearchRebuilding)
 				filter.Pattern = `"deploy window"`
 				page, err := d.SearchContent(t.Context(), filter)
 				require.NoError(t, err)

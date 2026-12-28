@@ -223,11 +223,16 @@ func RedactJSONString(value string) string {
 }
 
 func redactJSONString(value string, secretKey bool) string {
-	trimmed := strings.TrimSpace(value)
-	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+	if looksLikeJSON(value) {
 		return redactJSON(value, secretKey)
 	}
 	return redactWithContext(value, secretKey)
+}
+
+// looksLikeJSON reports whether a decoded string holds a JSON object or array.
+func looksLikeJSON(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
 }
 
 // isJSONValue reports whether text is exactly one JSON value.
@@ -276,4 +281,76 @@ func anySecret(inherited, keys []bool) bool {
 		}
 	}
 	return false
+}
+
+// ScanField keeps finding coordinates relative to the stored field. Tool
+// inputs can hide word boundaries and even parts of a key behind JSON escapes.
+func ScanField(location, text string, scan func(string) []Match) []Match {
+	if location != "tool_input" || !strings.Contains(text, `\`) {
+		return scan(text)
+	}
+	dec := jsontext.NewDecoder(strings.NewReader(text), JSONScanOptions()...)
+	var matches []Match
+	for {
+		prev := int(dec.InputOffset())
+		tok, err := dec.ReadToken()
+		if errors.Is(err, io.EOF) {
+			return matches
+		}
+		if err != nil {
+			for _, m := range scan(text[prev:]) {
+				m.Start += prev
+				m.End += prev
+				m.Index = len(matches)
+				matches = append(matches, m)
+			}
+			return matches
+		}
+		if tok.Kind() != '"' {
+			continue
+		}
+		end := int(dec.InputOffset())
+		start := prev + strings.IndexByte(text[prev:end], '"') + 1
+		raw, value := text[start:end-1], tok.String()
+		var found []Match
+		if looksLikeJSON(value) {
+			found = ScanField(location, value, scan)
+		} else {
+			found = scan(value)
+		}
+		// Matches are sorted by start but may overlap.
+		rawPos, decodedPos := 0, 0
+		for _, m := range found {
+			rawPos += rawStringOffset(raw[rawPos:], value[decodedPos:], m.Start-decodedPos)
+			decodedPos = m.Start
+			m.End = start + rawPos + rawStringOffset(raw[rawPos:], value[decodedPos:], m.End-decodedPos)
+			m.Start = start + rawPos
+			m.Index = len(matches)
+			matches = append(matches, m)
+		}
+	}
+}
+
+// rawStringOffset maps a decoded byte boundary back into a JSON string
+// without its quotes. A four-byte rune written with \u needs a surrogate pair.
+func rawStringOffset(raw, value string, pos int) int {
+	if len(raw) == len(value) && raw[:pos] == value[:pos] {
+		return pos
+	}
+	i := 0
+	for j := 0; j < pos; {
+		_, n := utf8.DecodeRuneInString(value[j:])
+		if raw[i] != '\\' {
+			_, width := utf8.DecodeRuneInString(raw[i:])
+			i += width
+		} else if raw[i+1] != 'u' {
+			i += 2
+		} else if n == 4 {
+			i += 12
+		} else {
+			i += 6
+		}
+		j += n
+	}
+	return i
 }

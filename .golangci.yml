@@ -139,6 +139,14 @@ linters:
             enabled: true
           errtext:
             include-tests: false
+          enable: [packagesize]
+          packagesize:
+            max-lines: 100000
+            # Larger packages. Lower a ceiling when a package shrinks; do not raise it.
+            ceilings:
+              - go.kenn.io/agentsview/cmd/agentsview=163000
+              - go.kenn.io/agentsview/internal/db=302000
+              - go.kenn.io/agentsview/internal/sync=153000
   exclusions:
     generated: lax
     presets:
@@ -166,6 +174,10 @@ linters:
           - forbidigo
         path: ^(cmd/|main\.go)
         text: use of `exec\.Command`
+      # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
+      - linters:
+          - errcheck
+        source: '(^|[\s;])<-[\w.]+(:|;|\s*$|\s\})'
       - linters:
           - modernize
         text: "omitzero:"

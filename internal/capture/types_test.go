@@ -134,7 +134,3 @@ func TestResultMarksIncompleteTokenAndCostProvenance(t *testing.T) {
 	assert.Contains(t, result.Assurance.Reasons, ReasonUsageUnavailable)
 	assert.Contains(t, result.Assurance.Reasons, ReasonCostUnavailable)
 }
-
-func TestBoundedMetadataDoesNotSplitUTF8(t *testing.T) {
-	assert.Equal(t, "ab", bounded("ab€", 4))
-}

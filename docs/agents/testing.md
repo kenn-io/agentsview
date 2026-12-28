@@ -19,6 +19,10 @@ Read this file before adding or changing tests.
 - Do not add `if got != want { t.Fatalf(...) }` comparisons.
 - Test helpers must use testify for their own assertions.
 - Use the existing `testDB(t)` helper for database tests.
+- Write property tests with Hegel (`hegel.dev/go/hegel`), not `testing/quick`
+  or another library. Hegel has no engine for macOS amd64, so put them in a
+  `*_property_test.go` file with the build constraint the existing ones use,
+  and keep deterministic tests in files that build on every platform.
 - Use `t.TempDir()` for temporary directories.
 - Register `t.Cleanup` to close a Docbank vault, artifact repository, or raw
   archive right after opening it, even when the test also closes it
@@ -80,6 +84,10 @@ go run ./internal/testutil/cmd/testpool -tags fts5 ./cmd/agentsview ./internal/d
 The output is `go test -json` events, which `gotestsum --raw-command` can print.
 The seed that CI prints as `-shuffle` reproduces the same batches when `-p` also
 matches.
+
+Keep each line that a test logs or prints under 4 KiB. Another test's result
+line can land inside a longer one, and testpool then fails that other test with
+"did not run".
 
 For ClickHouse read tests that need the standard populated mirror, use
 `newClonedReadStore(t)`. Choose the fixture for each test using the

@@ -73,9 +73,10 @@ func (t *toolset) frictionDigest(
 // --- list_friction_patterns ---
 
 type listFrictionPatternsIn struct {
-	Kind  string `json:"kind,omitempty" jsonschema:"correction, error, workaround, deferral, pattern, frustration or interruption."`
-	Since string `json:"since,omitempty" jsonschema:"Only patterns last seen on or after this date (YYYY-MM-DD)."`
-	Limit int    `json:"limit,omitempty" jsonschema:"Maximum patterns (default 20, max 100)."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"From next_cursor."`
+	Kind   string `json:"kind,omitempty" jsonschema:"correction, error, workaround, deferral, pattern, frustration or interruption."`
+	Since  string `json:"since,omitempty" jsonschema:"Only patterns last seen on or after this date (YYYY-MM-DD)."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum patterns (default 20, max 100)."`
 }
 
 type frictionPatternOut struct {
@@ -94,7 +95,8 @@ type frictionPatternOut struct {
 }
 
 type listFrictionPatternsOut struct {
-	Patterns []frictionPatternOut `json:"patterns"`
+	NextCursor string               `json:"next_cursor,omitempty"`
+	Patterns   []frictionPatternOut `json:"patterns"`
 }
 
 func (t *toolset) listFrictionPatterns(
@@ -105,13 +107,13 @@ func (t *toolset) listFrictionPatterns(
 		return nil, listFrictionPatternsOut{}, errors.New("friction patterns are not available from this backend")
 	}
 	page, err := fs.FrictionPatterns(ctx, service.FrictionPatternFilter{
-		Kind: in.Kind, Since: in.Since,
+		Kind: in.Kind, Since: in.Since, Cursor: in.Cursor,
 		Limit: clampLimit(in.Limit, defaultFrictionPatternLimit, maxFrictionPatternLimit),
 	})
 	if err != nil {
 		return nil, listFrictionPatternsOut{}, err
 	}
-	out := listFrictionPatternsOut{Patterns: make([]frictionPatternOut, 0, len(page.Patterns))}
+	out := listFrictionPatternsOut{NextCursor: page.NextCursor, Patterns: make([]frictionPatternOut, 0, len(page.Patterns))}
 	for _, v := range page.Patterns {
 		out.Patterns = append(out.Patterns, frictionPatternOut{
 			Fingerprint: v.Fingerprint, Kind: v.Kind, Title: v.Title,

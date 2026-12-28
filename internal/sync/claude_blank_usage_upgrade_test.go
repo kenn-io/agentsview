@@ -39,7 +39,7 @@ func TestClaudeBlankThinkingUsageUpgradeRestoresUsage(t *testing.T) {
 	// Model version 149, which dropped the blank record and its usage,
 	// without changing the source fingerprint.
 	previousVersion := 149
-	raw, err := sql.Open("sqlite3", archivePath)
+	raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(ctx, fmt.Sprintf(`
 		DELETE FROM messages WHERE session_id = 'blank' AND ordinal = 1;

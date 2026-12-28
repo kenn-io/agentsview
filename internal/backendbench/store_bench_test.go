@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	dockercontainer "github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -243,6 +244,7 @@ func openPostgresStore(ctx context.Context, b *testing.B, local *db.DB) db.Store
 		tcpostgres.WithDatabase("agentsview_bench"),
 		tcpostgres.WithUsername("agentsview_bench"),
 		tcpostgres.WithPassword("agentsview_bench"),
+		testcontainers.WithConfigModifier(func(c *dockercontainer.Config) { c.User = "postgres" }),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).

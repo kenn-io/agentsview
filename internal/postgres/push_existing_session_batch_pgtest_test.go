@@ -24,23 +24,24 @@ func newExistingSessionBatchSync(
 	t *testing.T, pgURL, schema string, local *db.DB, sequential bool,
 ) (*Sync, *latencyProxy) {
 	t.Helper()
-	proxy := startLatencyProxy(t, pgURL, roundTripCountDelay)
-	syncer, err := New(t.Context(), proxy.url(t, pgURL), schema, local, "latency", true, storage.PusherOptions{})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
-	require.NoError(t, syncer.EnsureSchema(t.Context()))
-	syncer.pushBatchSize = 5
+	syncer, proxy := newLatencyProxySync(t, pgURL, schema, local)
 	syncer.sequentialExistingSessions = sequential
 	return syncer, proxy
 }
 
 func TestPGPushExistingMetadataUpdateTakesFewRoundTrips(t *testing.T) {
 	t.Parallel()
-	const sessions, messages = 100, 10
+	const messages = 4
 	ctx := t.Context()
 	pgURL := testPGURL(t)
 
 	for _, sequential := range []bool{false, true} {
+		// Every round trip waits, so one statement at a time gets few sessions.
+		// The batched push needs more than one 50-session chunk.
+		sessions := 60
+		if sequential {
+			sessions = 10
+		}
 		local := testDB(t)
 		schema := fmt.Sprintf("existing_round_trips_seq_%t", sequential)
 		dropLatencySchema(t, pgURL, schema)
@@ -54,7 +55,7 @@ func TestPGPushExistingMetadataUpdateTakesFewRoundTrips(t *testing.T) {
 		require.Zero(t, initial.Errors)
 
 		// Simulate a post-upgrade signal/data version metadata refresh across
-		// all 100 sessions without altering any message content.
+		// every session without altering any message content.
 		for i := range sessions {
 			id := fmt.Sprintf("meta-%d", i)
 			require.NoError(t, local.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{

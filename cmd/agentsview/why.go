@@ -59,7 +59,7 @@ func newWhyCommand() *cobra.Command {
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if (len(args) == 1) == cmd.Flags().Changed("commit") {
-				return errors.New("provide exactly one path or --commit SHA")
+				return cliUsageError(errors.New("provide exactly one path or --commit SHA"), "")
 			}
 			result := whyResult{}
 			shas := []string{commit}

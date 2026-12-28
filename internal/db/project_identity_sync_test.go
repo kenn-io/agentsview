@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"testing"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -95,7 +96,7 @@ func TestPlanProjectIdentityObservationSync(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			plan := PlanProjectIdentityObservationSync(tt.observations)
+			plan := db.PlanProjectIdentityObservationSync(tt.observations)
 
 			var gotReal []string
 			for _, obs := range plan.RealRemote {
@@ -135,8 +136,8 @@ func TestCanonicalPushScope(t *testing.T) {
 		{name: "included only", projects: []string{"b", "a"}, reorderedProjects: []string{"a", "b"}},
 	} {
 		t.Run(scope.name, func(t *testing.T) {
-			got := CanonicalPushScope(scope.projects, scope.excluded)
-			assert.Equal(t, got, CanonicalPushScope(scope.reorderedProjects, scope.reorderedExcluded))
+			got := db.CanonicalPushScope(scope.projects, scope.excluded)
+			assert.Equal(t, got, db.CanonicalPushScope(scope.reorderedProjects, scope.reorderedExcluded))
 			if len(scope.projects)+len(scope.excluded) == 0 {
 				assert.Empty(t, got)
 			} else {
@@ -144,6 +145,6 @@ func TestCanonicalPushScope(t *testing.T) {
 			}
 		})
 	}
-	assert.NotEqual(t, CanonicalPushScope([]string{"a"}, nil), CanonicalPushScope([]string{"a", "b"}, nil))
-	assert.NotEqual(t, CanonicalPushScope([]string{"a"}, nil), CanonicalPushScope(nil, []string{"a"}))
+	assert.NotEqual(t, db.CanonicalPushScope([]string{"a"}, nil), db.CanonicalPushScope([]string{"a", "b"}, nil))
+	assert.NotEqual(t, db.CanonicalPushScope([]string{"a"}, nil), db.CanonicalPushScope(nil, []string{"a"}))
 }

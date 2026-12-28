@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -350,7 +350,7 @@ func recordToolCalls(
 		}
 		detail := ToolEffectivenessCitedCall{
 			Ordinal: row.MessageOrdinal, CallIndex: row.CallIndex, ToolUseID: row.ToolUseID, ToolName: row.ToolName,
-			InputPreview:    strings.Clone(stringutil.SafeTruncate(row.InputJSON, toolCitationPreviewBytes)),
+			InputPreview:    strings.Clone(textcut.PrefixBytes(row.InputJSON, toolCitationPreviewBytes)),
 			Outcome:         string(outcome),
 			CallFingerprint: row.Fingerprint(),
 		}
@@ -379,7 +379,7 @@ func keepText(text string, limit int) keptText {
 	if limit < 0 || len(text) <= limit {
 		return keptText{text: text}
 	}
-	return keptText{text: stringutil.SafeTruncate(text, limit), original: len(text)}
+	return keptText{text: textcut.PrefixBytes(text, limit), original: len(text)}
 }
 
 // fitToolEvidence cuts call inputs and results to fit budget, records how
@@ -598,7 +598,7 @@ const toolEffectivenessCorrectionReserve = 2 << 10
 // failed validation, naming what was wrong.
 func ToolEffectivenessCorrectionPrompt(prompt string, rejected error) string {
 	return prompt + "\n## Correction\n\nYour previous reply was rejected: " +
-		stringutil.SafeTruncate(rejected.Error(), 512) +
+		textcut.PrefixBytes(rejected.Error(), 512) +
 		"\nReply again with the complete JSON object, corrected.\n"
 }
 

@@ -39,7 +39,6 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
-	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/docbank/document/glmocr"
 	"go.kenn.io/kit/stacktest"
 )
@@ -129,8 +128,8 @@ func TestDeferredMessageFTSHTTP(t *testing.T) {
 		handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:0"+path, nil))
 		return response
 	}
-	assert.Equal(t, http.StatusNotImplemented, get("/api/v1/search?q=searchneedle").Code)
-	assert.Equal(t, http.StatusInternalServerError, get("/api/v1/search/content?pattern=deploy%20window").Code)
+	assert.Equal(t, http.StatusServiceUnavailable, get("/api/v1/search?q=searchneedle").Code)
+	assert.Equal(t, http.StatusServiceUnavailable, get("/api/v1/search/content?pattern=deploy%20window").Code)
 }
 
 type usageCacheBackfillRecorder struct {
@@ -416,7 +415,6 @@ func TestServeLegacyImageTextAfterRestart(t *testing.T) {
 		INSERT INTO messages(id, session_id, ordinal, role, content) VALUES (1, 'replacement', 0, 'user', 'old transcript'), (2, 'retained-image', 0, 'assistant', 'answer');
 		INSERT INTO tool_calls(message_id, session_id, tool_name, category, result_content) VALUES (2, 'retained-image', 'Read', 'file', '[{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgppbWFnZQ=="}]');`)
 	require.NoError(t, err)
-	testutil.LegacyImageTextSchema(t, conn, testutil.LegacyImageTextLayoutB831F99CC)
 	require.NoError(t, conn.Close())
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
@@ -1527,7 +1525,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 	originalHTTP := runRemoteHostSync
 	httpCalls := 0
 	runRemoteHostSync = func(
-		ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool,
+		ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, _ agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
 		release, err := agentsync.HoldWriteTurn(ctx)
 		if err != nil {
@@ -1548,7 +1546,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 			rh config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
-				ctx, cfg, database, rh, full, false,
+				ctx, cfg, database, rh, full, false, nil,
 			)
 		},
 	)
@@ -1622,7 +1620,7 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 			rh config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
-				ctx, cfg, database, rh, full, false,
+				ctx, cfg, database, rh, full, false, nil,
 			)
 		},
 	)
@@ -1743,7 +1741,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 				ctx context.Context, cfg config.Config, d *db.DB,
 				rh config.RemoteHost, full bool,
 			) (remotesync.SyncStats, error) {
-				stats, err := runRemoteSyncTransportWithCleanup(ctx, cfg, d, rh, full, false)
+				stats, err := runRemoteSyncTransportWithCleanup(ctx, cfg, d, rh, full, false, nil)
 				lastStats = stats
 				return stats, err
 			},
@@ -3384,6 +3382,48 @@ func staleExportArchive(t *testing.T) (dataDir, path string) {
 var staleArchiveExportCommands = [][]string{
 	{"export", "day", "2026-06-01"},
 	{"export", "conversations", "changes"},
+}
+
+func busyExportDaemon(t *testing.T) testDaemonEndpoint {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(ts.Close)
+	return serverEndpoint(t, ts)
+}
+
+func TestConversationExportStaleArchiveAdvice(t *testing.T) {
+	const retry = "Try again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`"
+	for _, tc := range []struct {
+		name   string
+		daemon func(*testing.T) testDaemonEndpoint
+		opts   []runtimeRecordOption
+		want   string
+	}{
+		{name: "no daemon", want: "daemon restart"},
+		{name: "busy daemon", daemon: busyExportDaemon, want: retry},
+		{name: "read-only daemon", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeReadOnly(true)}, want: "daemon restart"},
+		{name: "older daemon", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeAPIVersion(14)}, want: "daemon restart"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir, _ := staleExportArchive(t)
+			if tc.daemon != nil {
+				startExternalLockHolderForHardKill(t, daemonOwnerLockPath(dataDir))
+				writeRuntimeRecordFixture(t, dataDir, runtimeRecordForEndpoint(tc.daemon(t), tc.opts...))
+			} else if runtime.GOOS != "windows" {
+				require.NoError(t, os.Chmod(dataDir, 0o750))
+			}
+			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+			require.ErrorContains(t, err, tc.want)
+			assert.Empty(t, stdout)
+			if tc.daemon == nil && runtime.GOOS != "windows" {
+				info, err := os.Stat(dataDir)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o750), info.Mode().Perm())
+			}
+		})
+	}
 }
 
 func TestExportDuringDaemonStartingSaysToWait(t *testing.T) {

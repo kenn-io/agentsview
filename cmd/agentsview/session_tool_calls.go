@@ -6,12 +6,12 @@ package main
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
 	"io"
-	"text/tabwriter"
+	"strconv"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 func newSessionToolCallsCommand() *cobra.Command {
@@ -46,22 +46,22 @@ func newSessionToolCallsCommand() *cobra.Command {
 	}
 }
 
-// printToolCallsHuman writes a tabwriter-aligned table. Timestamp
+// printToolCallsHuman writes an aligned table. Timestamp
 // is trimmed to 19 chars (YYYY-MM-DDTHH:MM:SS). Session-derived
 // fields are sanitized for terminal safety.
 func printToolCallsHuman(w io.Writer, list *service.ToolCallList) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ORDINAL\tTIMESTAMP\tTOOL\tCATEGORY")
+	rows := [][]string{{"ORDINAL", "TIMESTAMP", "TOOL", "CATEGORY"}}
 	for _, tc := range list.ToolCalls {
 		ts := tc.Timestamp
 		if len(ts) >= 19 {
 			ts = ts[:19]
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n",
-			tc.Ordinal,
-			sanitizeTerminal(ts),
-			sanitizeTerminal(tc.ToolName),
-			sanitizeTerminal(tc.Category))
+		rows = append(rows, []string{
+			strconv.Itoa(tc.Ordinal),
+			ts,
+			tc.ToolName,
+			tc.Category,
+		})
 	}
-	return tw.Flush()
+	return termtext.WriteTable(w, rows)
 }

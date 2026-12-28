@@ -121,6 +121,30 @@ describe("session find interaction regressions", () => {
     expect(store.currentOccurrence("5:text:0")).toBe(0);
   });
 
+  it("applies a pending query before toggling whole word", async () => {
+    const { store, source, view } = setup();
+    source.messages = [message(5, "needles"), message(9, "needle")];
+    await search(store);
+    expect(store.currentOrdinal).toBe(5);
+    vi.mocked(view.selectOrdinal).mockClear();
+    store.query = "zebra";
+    store.toggleWholeWord();
+    await settle();
+    expect(store.debouncedQuery).toBe("zebra");
+    expect(store.total).toBe(0);
+    expect(view.selectOrdinal).not.toHaveBeenCalled();
+  });
+
+  it("moves to the first whole-word match when no query is pending", async () => {
+    const { store, source, view } = setup();
+    source.messages = [message(5, "needles"), message(9, "needle")];
+    await search(store);
+    store.toggleWholeWord();
+    await settle();
+    expect(store.currentOrdinal).toBe(9);
+    expect(view.selectOrdinal).toHaveBeenLastCalledWith(9);
+  });
+
   it("clearing the input cancels old navigation immediately", async () => {
     const { store } = setup();
     await search(store);

@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
 	"go.kenn.io/agentsview/internal/sync"
 
 	"github.com/stretchr/testify/assert"
@@ -94,9 +95,9 @@ func TestReconcileWatchRootsPreservesVisualStudioCopilotSessionBehindSymlinkedVS
 		"authoritative reconciliation must preserve a session behind a directory symlink")
 }
 
-func TestReconcileWatchRootsVisualStudioCopilot300MembersUsesOneBoundedScan(t *testing.T) {
+func TestReconcileWatchRootsVisualStudioCopilotManyMembersUsesOneBoundedScan(t *testing.T) {
 	t.Parallel()
-	const members = 300
+	const members = 40
 	root := t.TempDir()
 	tracePath := filepath.Join(
 		root, "20260714T120000_00000000_VSGitHubCopilot_traces.jsonl",
@@ -120,11 +121,11 @@ func TestReconcileWatchRootsVisualStudioCopilot300MembersUsesOneBoundedScan(t *t
 		Machine:   "local",
 	})
 	t.Cleanup(engine.Close)
+	// Two workers hold few conversations at once, so a small trace is enough to
+	// tell memory bounded by conversations from memory bounded by the trace.
+	const overlapTarget = 2
+	sync.SetWorkerCount(engine, overlapTarget)
 
-	// Production uses at least two workers and caps above this desired overlap,
-	// so this target cannot exceed the workers available on low-CPU hosts.
-	overlapTarget := min(4, max(runtime.NumCPU(), 2))
-	require.GreaterOrEqual(t, overlapTarget, 2)
 	probe := newVSRetainedOverlapProbe(parser.AgentVSCopilot, overlapTarget)
 	ctx := parser.WithReconciliationRetainedMemberObserver(t.Context(), probe.observe)
 	done := make(chan error, 1)
@@ -137,7 +138,7 @@ func TestReconcileWatchRootsVisualStudioCopilot300MembersUsesOneBoundedScan(t *t
 	result := engine.LastReconciliationResult()
 	assert.True(t, result.Complete)
 	assert.Equal(t, 1, result.Metrics.SharedContainerScans)
-	assert.Equal(t, 256, result.Metrics.MaxSpoolPageRows)
+	assert.Equal(t, sync.PageSizeForTest, result.Metrics.MaxSpoolPageRows)
 	assert.Positive(t, result.Metrics.MaxProviderRetainedBytes)
 	assert.GreaterOrEqual(t, probe.maxActive.Load(), int32(overlapTarget))
 	assert.GreaterOrEqual(t, result.Metrics.MaxProviderRetainedBytes, probe.maxBytes.Load(),
@@ -938,7 +939,7 @@ func TestSyncEngineVisualStudioCopilotPreservesSessionWhenSiblingDeleted(t *test
 	// sees only the first turn; the archived two-turn transcript must be
 	// preserved rather than force-replaced with the partial one.
 	require.NoError(t, os.Remove(sibling))
-	currentSize, currentMtime := parser.VisualStudioCopilotTraceFingerprint(
+	currentSize, currentMtime := visualstudio.VisualStudioCopilotTraceFingerprint(
 		primary,
 	)
 
@@ -954,6 +955,54 @@ func TestSyncEngineVisualStudioCopilotPreservesSessionWhenSiblingDeleted(t *test
 	require.NotNil(t, sess.FileMtime)
 	assert.Equal(t, currentMtime, *sess.FileMtime)
 	assert.Equal(t, db.CurrentDataVersion(), sess.DataVersion)
+}
+
+// TestResyncAllVisualStudioCopilotPreservesMessagesWhenSiblingDeleted covers the
+// same loss for a full rebuild, which writes into an empty replacement database
+// and must read the earlier messages from the archive it replaces.
+func TestResyncAllVisualStudioCopilotPreservesMessagesWhenSiblingDeleted(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+	tracesDir := t.TempDir()
+	conversationID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
+	sessionID := "visualstudio-copilot:" + conversationID
+	writeTrace := func(name, spanID, start, end, prompt string) string {
+		path := filepath.Join(tracesDir, name)
+		require.NoError(t, os.WriteFile(path, []byte(
+			vsCopilotTraceLine(conversationID, spanID, "chat gpt-5.5", start, end,
+				map[string]string{
+					"gen_ai.operation.name": "chat",
+					"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"` + prompt + `"}]}]`,
+				})+"\n"), 0o644))
+		return path
+	}
+	writeTrace("20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl", "a1",
+		"1781293600000000000", "1781293610000000000", "First task.")
+	sibling := writeTrace("20260612T145205_bbbb2222_VSGitHubCopilot_traces.jsonl", "b1",
+		"1781293620000000000", "1781293630000000000", "Second task.")
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentVSCopilot: {tracesDir},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
+	assertSessionMessageCount(t, database, sessionID, 2)
+
+	require.NoError(t, os.Remove(sibling))
+	stats := engine.ResyncAll(t.Context(), nil)
+	require.True(t, stats.ArchiveRebuilt, "warnings: %v", stats.Warnings)
+
+	assertSessionMessageCount(t, database, sessionID, 2)
+	messages := fetchMessages(t, database, sessionID)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "First task.", messages[0].Content)
+	assert.Equal(t, "Second task.", messages[1].Content)
 }
 
 // TestSyncEngineVisualStudioCopilotPreservesToolResultsWhenTraceShrinks verifies
@@ -1085,7 +1134,7 @@ func TestSyncEngineVisualStudioCopilotMergesRicherMatchedMessageWhenTraceShrinks
 	), 0o644))
 	later := time.Unix(1781293800, 0)
 	require.NoError(t, os.Chtimes(primary, later, later))
-	currentSize, currentMtime := parser.VisualStudioCopilotTraceFingerprint(
+	currentSize, currentMtime := visualstudio.VisualStudioCopilotTraceFingerprint(
 		primary,
 	)
 
@@ -1384,7 +1433,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenCompositeGrows(t *test
 				"gen_ai.operation.name": "chat",
 				"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"Archived prompt."}]}]`,
 			})+"\n"), 0o644))
-	storedSize, _ := parser.VisualStudioCopilotTraceFingerprint(primary)
+	storedSize, _ := visualstudio.VisualStudioCopilotTraceFingerprint(primary)
 
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -1408,7 +1457,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenCompositeGrows(t *test
 				"gen_ai.operation.name": "chat",
 				"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"` + newPrompt + `"}]}]`,
 			})+"\n"), 0o644))
-	currentSize, _ := parser.VisualStudioCopilotTraceFingerprint(primary)
+	currentSize, _ := visualstudio.VisualStudioCopilotTraceFingerprint(primary)
 	require.Greater(t, currentSize, storedSize,
 		"test setup must grow the composite trace size")
 	later := time.Unix(1781293800, 0)

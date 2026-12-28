@@ -1,8 +1,10 @@
 import { Setting, type SettingCodec } from "@kenn-io/kit-ui";
+import { joinCsvParts } from "./usageUrl.js";
 import { parseLocalDate, rollingRange } from "../utils/dates.js";
 import {
   SESSION_LABEL_PARAM,
   SESSION_PR_PARAM,
+  isValidWindowDays,
   joinLabelFilterParam,
   normalizeLabelFilters,
   splitLabelFilterParam,
@@ -21,6 +23,7 @@ export interface Filters {
   dateTo: string;
   recentlyActive: boolean;
   hideUnknownProject: boolean;
+  excludeProjects: string[];
   minMessages: number;
   maxMessages: number;
   minUserMessages: number;
@@ -31,6 +34,12 @@ export interface Filters {
   labels: string[];
   /** Pull request reference: owner/repo or owner/repo#123. */
   pr: string;
+}
+
+export function shouldExcludeUnknownProject(
+  filters: Pick<Filters, "hideUnknownProject" | "project">,
+): boolean {
+  return filters.hideUnknownProject && filters.project !== "unknown";
 }
 
 export function defaultFilters(): Filters {
@@ -45,6 +54,7 @@ export function defaultFilters(): Filters {
     dateTo: "",
     recentlyActive: false,
     hideUnknownProject: false,
+    excludeProjects: [],
     minMessages: 0,
     maxMessages: 0,
     minUserMessages: 0,
@@ -66,11 +76,6 @@ const SESSION_FILTERS_VERSION = 2;
 interface SavedFilters {
   filters: Filters;
   windowDays: number | null;
-}
-
-function validWindowDays(value: unknown): value is number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) return false;
-  return parseLocalDate(rollingRange(value).from) !== null;
 }
 
 let legacyLoaded = false;
@@ -102,7 +107,7 @@ const filtersCodec: SettingCodec<SavedFilters> = {
         legacyLoaded = true;
         return { filters, windowDays: null };
       }
-      if (validWindowDays(windowDays)) {
+      if (isValidWindowDays(windowDays)) {
         const range = rollingRange(windowDays);
         filters.date = "";
         filters.dateFrom = range.from;
@@ -154,7 +159,8 @@ export function filtersToParams(f: Filters): Record<string, string> {
   if (f.dateFrom) p["date_from"] = f.dateFrom;
   if (f.dateTo) p["date_to"] = f.dateTo;
   if (f.recentlyActive) p["active_since"] = "true";
-  if (f.hideUnknownProject) p["exclude_project"] = "unknown";
+  const excluded = joinCsvParts(...f.excludeProjects, f.hideUnknownProject ? "unknown" : "");
+  if (excluded) p["exclude_project"] = excluded;
   if (f.minMessages > 0) p["min_messages"] = String(f.minMessages);
   if (f.maxMessages > 0) p["max_messages"] = String(f.maxMessages);
   if (f.minUserMessages > 0) {
@@ -176,7 +182,7 @@ export function hasDateFilters(f: Filters): boolean {
 
 export function splitExcludeProjectParam(raw: string | undefined): {
   hideUnknownProject: boolean;
-  usageExcludedProjects: string;
+  excludeProjects: string[];
 } {
   const projects: string[] = [];
   const seen = new Set<string>();
@@ -194,7 +200,7 @@ export function splitExcludeProjectParam(raw: string | undefined): {
   }
   return {
     hideUnknownProject,
-    usageExcludedProjects: projects.join(","),
+    excludeProjects: projects,
   };
 }
 
@@ -205,7 +211,9 @@ export function parseFiltersFromParams(params: Record<string, string>): Filters 
   const maxMsgs = parseInt(params["max_messages"] ?? "", 10);
   const minUserMsgs = parseInt(params["min_user_messages"] ?? "", 10);
 
-  const { hideUnknownProject: hideUnknown } = splitExcludeProjectParam(params["exclude_project"]);
+  const { hideUnknownProject: hideUnknown, excludeProjects } = splitExcludeProjectParam(
+    params["exclude_project"],
+  );
   let project = params["project"] ?? "";
   if (hideUnknown && project === "unknown") {
     project = "";
@@ -225,6 +233,7 @@ export function parseFiltersFromParams(params: Record<string, string>): Filters 
     dateTo: params["date_to"] ?? "",
     recentlyActive: params["active_since"] === "true",
     hideUnknownProject: hideUnknown,
+    excludeProjects,
     minMessages: Number.isFinite(minMsgs) ? minMsgs : 0,
     maxMessages: Number.isFinite(maxMsgs) ? maxMsgs : 0,
     minUserMessages: Number.isFinite(minUserMsgs) ? minUserMsgs : 0,

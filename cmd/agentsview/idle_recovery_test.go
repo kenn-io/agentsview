@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -251,7 +252,7 @@ func TestIdleCatchupSkipsSourceDeletedAfterDiscovery(t *testing.T) {
 	root := t.TempDir()
 	writeReloadGeminiSession(t, root, "vanished")
 	path := reloadGeminiSessionPath(root, "vanished")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	factory, ok := providers.FactoryByType(parser.AgentGemini)
 	require.True(t, ok)
 	cfg := config.Config{Host: "127.0.0.1", SkipInitialSync: true, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
@@ -293,7 +294,7 @@ func TestDaemonIngestionFailedCatchupClearsPending(t *testing.T) {
 	assert.False(t, f.ingestion.Pending(), "a finished wake pass clears pending even when a source fails")
 	// The watcher can finish before the wake flush starts, leaving the failed
 	// file waiting for retry. Its callback reports the failure in either order.
-	assert.Contains(t, logs.String(), "watcher callback: changed-path sync incomplete: 1 source or archive failures")
+	assert.Contains(t, logs.String(), "watcher callback: changed-path sync incomplete: 1 source or archive failure")
 }
 
 func TestIdleManualWakeRunsOneFullPass(t *testing.T) {

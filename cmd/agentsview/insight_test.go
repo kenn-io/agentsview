@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -282,6 +283,42 @@ func TestInsightGenerateCommand_StreamsAndSaves(t *testing.T) {
 	assert.Contains(t, stderr, "agent started")
 	assert.Contains(t, stderr, "agent finished")
 	assert.NotContains(t, stdout, "agent started")
+}
+
+func TestInsightGenerateCommand_DefaultTimezone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"session", []string{"--type", "agent_analysis", "--session-id", "session-1"}, localTimezone()},
+		{"session with blank zone", []string{"--type", "agent_analysis", "--session-id", "session-1", "--timezone", "   "}, localTimezone()},
+		{"date range", []string{"--date-from", "2026-09-01", "--date-to", "2026-09-15"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ts := httptest.NewServer(http.HandlerFunc(func(
+				w http.ResponseWriter, r *http.Request,
+			) {
+				var body insightGenerateRequest
+				if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
+					return
+				}
+				assert.Equal(t, tc.want, body.Timezone)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, err := io.WriteString(w, insightSSEEvent(t, "done", testInsight(99)))
+				assert.NoError(t, err)
+			}))
+			t.Cleanup(ts.Close)
+
+			_, _, err := runInsightCommand(t, append(
+				[]string{"insight", "generate", "--server", ts.URL, "--json"},
+				tc.args...,
+			)...)
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestInsightGenerateCommand_ErrorEvent(t *testing.T) {
@@ -609,6 +646,33 @@ func TestInsightHTTPErrorPreservesServerMessage(t *testing.T) {
 	assert.Equal(t, "access denied", err.Error())
 }
 
+func TestInsightRejectedValuesExitWithValidationCode(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusInternalServerError} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":"invalid timezone: Nope/Nowhere"}`))
+		}))
+		t.Cleanup(srv.Close)
+		want := cliValidationExitCode
+		if status == http.StatusInternalServerError {
+			want = 1
+		}
+		for _, args := range [][]string{
+			{"insight", "list", "--type", "bogus"},
+			{"insight", "generate", "--timezone", "Nope/Nowhere"},
+		} {
+			t.Run(fmt.Sprintf("%s %d", args[1], status), func(t *testing.T) {
+				var stdout, stderr bytes.Buffer
+				err := executeCLIWithLegacyFlagCompat(append(args, "--server", srv.URL), &stdout, &stderr)
+				require.Error(t, err)
+				assert.Equal(t, want, reportCLIError(err, &stderr))
+				assert.Empty(t, stdout.String())
+				assert.Contains(t, stderr.String(), "invalid timezone: Nope/Nowhere")
+			})
+		}
+	}
+}
+
 func TestInsightContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -632,8 +696,8 @@ func TestInsightHumanOutputSanitizesStoredFields(t *testing.T) {
 	require.NoError(t, printInsightHuman(&out, &value))
 	assert.NotContains(t, out.String(), "\x1b")
 	assert.NotContains(t, out.String(), "\r")
-	assert.Contains(t, out.String(), "project[31m")
-	assert.Contains(t, out.String(), "safe[2Jcontent")
+	assert.Contains(t, out.String(), "Project:  project\n")
+	assert.Contains(t, out.String(), "safecontent")
 }
 
 func TestInsightHumanOutputOmitsNilAndEmptyModelPrompt(t *testing.T) {

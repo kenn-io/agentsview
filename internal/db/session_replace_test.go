@@ -357,3 +357,62 @@ func TestReplaceSessionKeepingTrashedCopyWhenRowsGainSourceUUIDs(t *testing.T) {
 	require.NotNil(t, copyPins[0].Note)
 	assert.Equal(t, "note", *copyPins[0].Note)
 }
+
+func TestRewindCopyNotifications(t *testing.T) {
+	for _, path := range []string{"artifact", "atomic", "stale"} {
+		t.Run(path, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			const id = "peer~session"
+			write := messageCountWrite(id, 2)
+			write.Session.Machine = "peer"
+			_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+			require.NoError(t, err)
+			msgs, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, id, msgs[1].ID, Ptr("local note"))
+			require.NoError(t, err)
+			fill := &usageFillCoordinator{archive: d, ctx: ctx}
+			old := d.usageCache
+			d.usageCache = &usageCacheManager{generations: map[string]*usageCache{"test": {fill: fill}}}
+			defer func() { d.usageCache = old }()
+			write = messageCountWrite(id, 1)
+			write.Session.Machine = "peer"
+			write.KeepTrashedCopyOnlyOnPinLoss = path != "artifact"
+			switch path {
+			case "stale":
+				_, err = d.getWriter().Exec(ctx, "UPDATE sessions SET data_version = ? WHERE id = ?", CurrentDataVersion()-1, id)
+				require.NoError(t, err)
+				write.ReplaceMessages = false
+				write.ReplaceIfStale = true
+				_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{write})
+			case "artifact":
+				_, err = d.ApplyArtifactImportedSession(ctx, ArtifactImportedSession{
+					Origin: "peer", GID: id, ImportedSessionID: id, ManifestHash: strings.Repeat("a", 64),
+				}, write)
+			case "atomic":
+				_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+			}
+			require.NoError(t, err)
+			ids := trashedSessionIDs(t, d)
+			require.Len(t, ids, 1)
+			pins, err := d.ListPinnedMessages(ctx, ids[0], "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, Ptr("local note"), pins[0].Note)
+			assert.Contains(t, fill.overflow, ids[0])
+		})
+	}
+}
+
+func TestSessionCopyDetachesSubagents(t *testing.T) {
+	msgs := []Message{{ToolCalls: []ToolCall{{
+		SubagentSessionID: "child", ResultEvents: []ToolResultEvent{{SubagentSessionID: "child"}},
+	}}}}
+	copied := sessionCopyWrite(Session{}, "copy", msgs).Messages[0].ToolCalls[0]
+	assert.Empty(t, copied.SubagentSessionID)
+	require.Len(t, copied.ResultEvents, 1)
+	assert.Empty(t, copied.ResultEvents[0].SubagentSessionID)
+	assert.Equal(t, "child", msgs[0].ToolCalls[0].SubagentSessionID)
+	assert.Equal(t, "child", msgs[0].ToolCalls[0].ResultEvents[0].SubagentSessionID)
+}

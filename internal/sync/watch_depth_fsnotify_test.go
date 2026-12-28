@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // depthLimitedTree builds root/{a,b} plus root/a/deep/deeper and returns root.
@@ -280,7 +281,7 @@ func TestFSNotifyBackendAntigravityCLIContainerWatchPlan(t *testing.T) {
 			backend := testFSNotifyBackend(t)
 			container, parentChain, sessionRoot := tc.setupRoot(t, t.TempDir())
 
-			provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{
+			provider, ok := providers.New(parser.AgentAntigravityCLI, parser.ProviderConfig{
 				Roots: []string{container},
 			})
 			require.True(t, ok)

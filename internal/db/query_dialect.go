@@ -35,6 +35,7 @@ const (
 // table schemas.
 type QueryDialect struct {
 	position           func(haystack, needle string) string
+	sidebarParentEdges string
 	parentRelation     func(childAlias, parentAlias string) string
 	machinePredicate   func(sessionIDExpr, machineExpr string, placeholders []string) string
 	name               string
@@ -59,6 +60,7 @@ type QueryDialect struct {
 	terminationKind             timestampKind
 	messageMembership           func(string, string) string
 	signedWindowCounts          bool
+	fileActivityCopy            bool
 	fileActivityTimestamp       func(string) string
 	caseInsensitiveLike         string
 	caseInsensitiveLikeEsc      string
@@ -677,33 +679,74 @@ func BuildSessionBaseFilterSQL(
 ) (string, []any) {
 	f = f.withSelectionDefaults(f.HasAnnotationFilter())
 	b := NewQueryBuilder(dialect, 0)
+	return sessionBaseMatch(f, b, "", true), b.Args()
+}
+
+func sessionBaseMatch(f SessionFilter, b *QueryBuilder, prefix string, annotations bool) string {
+	q := func(col string) string { return prefix + col }
 	preds := []string{
-		"message_count > 0",
-		"deleted_at IS NULL",
+		b.dialect.nonEmptyPredicateSQL(q("message_count")),
+		q("deleted_at") + " IS NULL",
 	}
 	if f.IncludeEmpty {
 		preds = preds[1:]
 	}
-	filterPreds, oneShotPred := sessionFilterPredicates(f, b, func(col string) string { return col })
+	filterPreds, oneShotPred := sessionFilterPredicates(f, b, q)
 	preds = append(preds, filterPreds...)
 	if oneShotPred != "" {
 		preds = append(preds, oneShotPred)
 	}
 	// Callers select roots themselves, so label and pull request filters
 	// keep a root whose tree holds a match.
-	if pred := annotationTreePredicate(f, b, "id"); pred != "" {
-		preds = append(preds, pred)
+	if annotations {
+		if pred := annotationTreePredicate(f, b, q("id")); pred != "" {
+			preds = append(preds, pred)
+		}
 	}
-	return strings.Join(preds, " AND "), b.Args()
+	return strings.Join(preds, " AND ")
+}
+
+// BuildSidebarRootSQL selects the sessions that start visible groups.
+func BuildSidebarRootSQL(f SessionFilter, dialect QueryDialect) (string, []any) {
+	f = f.withSelectionDefaults(f.HasAnnotationFilter())
+	b := NewQueryBuilder(dialect, 0)
+	return sidebarRootPredicate(f, b, "sessions", sessionBaseMatch(f, b, "", true)), b.Args()
+}
+
+// A nested parent can carry a continuation even when the parent itself
+// fails a row filter. Only group starts need to match that filter.
+func sidebarRootPredicate(f SessionFilter, b *QueryBuilder, alias, match string) string {
+	d := b.dialect
+	canonical := BuildCanonicalRootWhere(d, alias, f.IncludeOrphans)
+	if !f.IncludeOrphans {
+		return match + " AND " + canonical
+	}
+	// A matching descendant already supplies the parent's annotation.
+	member := SessionTreeMemberPredicate(f, d, "p")
+	nested := "NOT " + BuildCanonicalRootWhere(d, "p", false) + " AND " + hasParent(d, "p", "g", "g.deleted_at IS NULL")
+	visible := member + " AND (" + nested + " OR (" + sessionBaseMatch(f, b, "p.", false) + "))"
+	return match + " AND (" + canonical + " OR (" + alias + ".relationship_type = 'continuation' AND NOT " + hasParent(d, alias, "p", visible) + "))"
+}
+
+// hasParent is true when child has a parent, aliased parent, passing where.
+func hasParent(d QueryDialect, child, parent, where string) string {
+	sessions := "sessions " + parent
+	switch {
+	case d.name == "sqlite":
+		return "EXISTS (SELECT 1 FROM " + sessions + " WHERE " + d.ParentRelation(child, parent) + " AND " + where + ")"
+	case d.sidebarParentEdges != "":
+		return child + ".id IN (SELECT edge.child_id FROM " + d.sidebarParentEdges + " edge JOIN " + sessions + " ON " + parent + ".id=edge.parent_id WHERE " + where + ")"
+	}
+	return child + ".parent_session_id IN (SELECT " + parent + ".id FROM " + sessions + " WHERE " + where + ")"
 }
 
 // StatsRootCountSQL counts the same canonical roots as an unfiltered sidebar.
-// Its separate scan excludes continuation segments from the session count.
 func StatsRootCountSQL(dialect QueryDialect, excludeOneShot, excludeAutomated bool) (string, []any) {
-	where, args := BuildSessionBaseFilterSQL(SessionFilter{
+	where, args := BuildSidebarRootSQL(SessionFilter{
+		SidebarTree:    true,
+		IncludeOrphans: true,
 		ExcludeOneShot: excludeOneShot, ExcludeAutomated: excludeAutomated,
 	}, dialect)
-	where += " AND " + BuildCanonicalRootWhere(dialect, "sessions", true)
 	return "(SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + where + ")", args
 }
 
@@ -738,6 +781,12 @@ func SidebarOrphanPredicate(sessionAlias, parentAlias string) string {
 			FROM sessions ` + parentAlias + `
 			WHERE ` + parentAlias + `.id = ` + sessionAlias + `.parent_session_id
 		)`
+}
+
+// WithSidebarParentEdges uses the hosted parent links for sidebar traversal.
+func (d QueryDialect) WithSidebarParentEdges(table string) QueryDialect {
+	d.sidebarParentEdges = table
+	return d
 }
 
 func (d QueryDialect) WithParentRelation(relation func(string, string) string) QueryDialect {
@@ -867,27 +916,14 @@ func buildSessionFilterWithBuilder(
 	// The model applies to each returned session, not to the tree root.
 	rootF := f
 	rootF.Model = ""
+	rootF.IncludeEmpty = false
 	// buildTree renders the tree CTE. It runs once per use because ClickHouse
 	// placeholders are positional, so each copy needs its own arguments.
 	buildTree := func() string {
-		rootFilter, oneShotPred := sessionFilterPredicates(rootF, b, func(col string) string {
-			return "root_session." + col
-		})
-		rootMatchParts := append([]string{}, rootFilter...)
-		if oneShotPred != "" {
-			rootMatchParts = append(rootMatchParts, oneShotPred)
-		}
-		if pred := annotationTreePredicate(f, b, "root_session.id"); pred != "" {
-			rootMatchParts = append(rootMatchParts, pred)
-		}
-		rootMatchParts = append(rootMatchParts,
-			BuildCanonicalRootWhere(b.dialect, "root_session", f.IncludeOrphans))
-		rootMatch := strings.Join(rootMatchParts, " AND ")
+		rootMatch := sidebarRootPredicate(rootF, b, "root_session", sessionBaseMatch(rootF, b, "root_session.", true))
 		return "WITH RECURSIVE tree(id) AS (" +
 			"SELECT root_session.id FROM sessions root_session" +
-			" WHERE " + b.dialect.nonEmptyPredicateSQL("root_session.message_count") +
-			" AND root_session.deleted_at IS NULL AND " +
-			rootMatch +
+			" WHERE " + rootMatch +
 			" " + b.dialect.RecursiveUnionSQL() + " " +
 			"SELECT s.id " + b.dialect.recursiveChildJoinSQL() + b.dialect.ParentRelation("s", "t") +
 			" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "s") +
@@ -993,12 +1029,11 @@ func sessionFilterPredicates(
 	if f.ProjectLabels != nil {
 		preds = append(preds,
 			inPredicate(q("project"), f.ProjectLabels, b))
-	} else if f.Project != "" {
-		preds = append(preds, q("project")+" = "+b.Add(f.Project))
+	} else if pred := b.ProjectPredicate(q("project"), f.Project, true); pred != "" {
+		preds = append(preds, pred)
 	}
-	if f.ExcludeProject != "" {
-		preds = append(preds,
-			q("project")+" != "+b.Add(f.ExcludeProject))
+	if pred := b.ProjectPredicate(q("project"), f.ExcludeProject, false); pred != "" {
+		preds = append(preds, pred)
 	}
 	if f.Machine != "" {
 		preds = append(preds,
@@ -1054,7 +1089,7 @@ func sessionFilterPredicates(
 		preds = append(preds,
 			q("user_message_count")+" >= "+b.Add(f.MinUserMessages))
 	}
-	if pred := terminationPredicate(f.Termination, b, q); pred != "" {
+	if pred := terminationPredicate(f, b, q); pred != "" {
 		preds = append(preds, pred)
 	}
 
@@ -1168,10 +1203,14 @@ func annotationTreePredicate(
 	if len(preds) == 0 {
 		return ""
 	}
+	return matchingAncestorPredicate(f, b, idExpr, strings.Join(preds, " AND "))
+}
+
+func matchingAncestorPredicate(f SessionFilter, b *QueryBuilder, idExpr, match string) string {
 	return idExpr + " IN (WITH RECURSIVE annotated(id) AS (" +
 		"SELECT annotated_session.id FROM sessions annotated_session" +
 		" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "annotated_session") +
-		" AND " + strings.Join(preds, " AND ") +
+		" AND " + match +
 		" " + b.dialect.RecursiveUnionSQL() + " " +
 		"SELECT annotated_parent.id FROM sessions annotated_parent" +
 		" JOIN sessions annotated_child ON " +
@@ -1250,7 +1289,7 @@ func oneShotPredicate(
 // predicates (message_count > 0, deleted_at IS NULL) plus user-facing filter
 // predicates (project, machine, agent, date, etc.) WITHOUT the relationship_type
 // exclusion. Callers that handle root-vs-child discrimination externally (e.g.
-// via buildCanonicalRootWhere) should use this instead of buildSessionFilter.
+// via BuildCanonicalRootWhere) should use this instead of buildSessionFilter.
 func buildSessionBaseFilter(f SessionFilter) (string, []any) {
 	return BuildSessionBaseFilterSQL(f, SQLiteQueryDialect())
 }
@@ -1260,6 +1299,24 @@ func inPredicate(col string, values []string, b *QueryBuilder) string {
 		return "1 = 0"
 	}
 	return b.ValuesPredicate(col, values, true)
+}
+
+// ProjectPredicate prefers an existing project name to a comma-separated list.
+func (b *QueryBuilder) ProjectPredicate(col, raw string, include bool) string {
+	if !strings.Contains(raw, ",") {
+		if strings.TrimSpace(raw) == "" {
+			return ""
+		}
+		return b.ValuesPredicate(col, []string{raw}, include)
+	}
+	values := CSVFilterValues(raw)
+	exact := col + " = " + b.Add(raw)
+	members := inPredicate(col, values, b)
+	pred := "(" + exact + " OR (" + members + " AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = " + b.Add(raw) + " AND deleted_at IS NULL)))"
+	if !include {
+		return "NOT " + pred
+	}
+	return pred
 }
 
 // ValuesPredicate renders membership and ignores empty optional filters.
@@ -1501,10 +1558,14 @@ func nonEmpty(values []string) []string {
 	return out
 }
 
-func terminationPredicate(
-	status string, b *QueryBuilder, q func(string) string,
-) string {
-	return renderTerminationPredicate(status, b.dialect.terminationExpr, q("termination_status"), b.terminationParam)
+func terminationPredicate(f SessionFilter, b *QueryBuilder, q func(string) string) string {
+	activeSince := func(cutoff time.Time) string {
+		activity := b.dialect.terminationExpr + " > "
+		own := activity + b.terminationParam(cutoff)
+		tree := matchingAncestorPredicate(f, b, q("id"), activity+b.terminationParam(cutoff))
+		return "(" + own + " OR " + tree + ")"
+	}
+	return renderTerminationPredicate(f.Termination, q("termination_status"), activeSince)
 }
 
 // TerminationUsesTime reports whether a termination filter compares
@@ -1519,7 +1580,7 @@ func TerminationUsesTime(status string) bool {
 	return false
 }
 
-func renderTerminationPredicate(status, activityExpr, statusExpr string, param func(time.Time) string) string {
+func renderTerminationPredicate(status, statusExpr string, activeSince func(time.Time) string) string {
 	if status == "" || status == "all" {
 		return ""
 	}
@@ -1534,12 +1595,12 @@ func renderTerminationPredicate(status, activityExpr, statusExpr string, param f
 	for _, p := range parts {
 		switch strings.TrimSpace(p) {
 		case "active":
-			preds = append(preds, activityExpr+" > "+param(activeCutoff))
+			preds = append(preds, activeSince(activeCutoff))
 		case "stale":
-			pred := activityExpr + " > " + param(staleCutoff) + " AND " + activityExpr + " <= " + param(activeCutoff)
+			pred := activeSince(staleCutoff) + " AND NOT (" + activeSince(activeCutoff) + ")"
 			preds = append(preds, "("+pred+" AND "+flagged+")")
 		case "unclean":
-			pred := activityExpr + " <= " + param(staleCutoff)
+			pred := "NOT (" + activeSince(staleCutoff) + ")"
 			preds = append(preds, "("+pred+" AND "+flagged+")")
 		case "clean":
 			preds = append(preds,

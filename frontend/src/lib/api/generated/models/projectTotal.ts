@@ -11,4 +11,5 @@ export interface ProjectTotal {
   outputTokens: number;
   project: string;
   project_key: string;
+  unpriced?: boolean;
 }

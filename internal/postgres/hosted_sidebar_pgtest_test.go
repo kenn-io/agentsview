@@ -95,3 +95,19 @@ func TestHostedSidebarPagesKeepMixedParentGraphs(t *testing.T) {
 	checkHostedSidebarPages(t, h, db.SessionFilter{Starred: true}, 2,
 		[]string{"codex:portable", "codex:child", "legacy-root", "legacy-child"})
 }
+
+func TestHostedSidebarTrashedParent(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	_, err := f.runtime.ExecContext(t.Context(), `INSERT INTO sessions
+ (id,project,machine,agent,parent_session_id,relationship_type,message_count,user_message_count,started_at,deleted_at) VALUES
+ ('older','legacy','legacy','claude',NULL,'',4,2,'2026-01-01','2026-01-03'),
+ ('newer','legacy','legacy','claude','older','continuation',4,2,'2026-01-02',NULL)`)
+	require.NoError(t, err)
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	checkHostedSidebarPages(t, h, db.SessionFilter{}, 1, []string{"newer"})
+	stats, err := h.GetStats(t.Context(), false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionCount)
+}

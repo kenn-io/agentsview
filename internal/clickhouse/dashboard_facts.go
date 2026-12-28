@@ -17,7 +17,7 @@ import (
 // at this version and scan messages for the rest, so a row from an older
 // writer stays correct. Bump it when a fact's definition changes; the next
 // push from each archive then republishes every session.
-const dashboardFactsVersion = 3
+const dashboardFactsVersion = 5
 
 // chFactsKnown selects sessions rows whose dashboard facts are current.
 var chFactsKnown = "dashboard_facts_version = " + strconv.Itoa(dashboardFactsVersion)
@@ -40,6 +40,20 @@ type dashboardFacts struct {
 	// velocity is the session's velocity contribution over its messages
 	// without Claude hooks, with timestamps at the stored precision.
 	velocity db.SessionVelocity
+}
+
+func dashboardToolCalls(m db.Message) int {
+	if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+		return 0
+	}
+	patches := signals.SeenPatches{}
+	count := 0
+	for _, call := range m.ToolCalls {
+		if !patches.Duplicate(int64(m.Ordinal), call.ToolName, call.ToolUseID) {
+			count++
+		}
+	}
+	return count
 }
 
 func computeDashboardFacts(msgs []db.Message) dashboardFacts {
@@ -66,7 +80,7 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		if m.HasThinking {
 			f.thinkingMessages++
 		}
-		f.toolCalls += len(m.ToolCalls)
+		f.toolCalls += dashboardToolCalls(m)
 		if slices.Contains(hooks, m.SourceSubtype) || (m.Role == "assistant" && m.IsSystem && m.ContentLength == 0) {
 			continue
 		}

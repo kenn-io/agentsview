@@ -302,6 +302,9 @@ func newRecallExtractRunCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "session"); err != nil {
+				return err
+			}
 			if limit < 0 {
 				// A negative limit would reach the DB's "<= 0 means all"
 				// rule and scan the entire eligible archive — a surprise

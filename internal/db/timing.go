@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -277,6 +280,21 @@ func (db *DB) queryCallRows(
 	return out, rows.Err()
 }
 
+func visibleTimingRows(turns []TurnRow, calls []CallRow) ([]TurnRow, []CallRow) {
+	withdrawn := map[int64]bool{}
+	for _, turn := range turns {
+		if turn.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			withdrawn[turn.MessageID] = true
+		}
+	}
+	if len(withdrawn) == 0 {
+		return turns, calls
+	}
+	turns = slices.DeleteFunc(slices.Clone(turns), func(t TurnRow) bool { return withdrawn[t.MessageID] })
+	calls = slices.DeleteFunc(slices.Clone(calls), func(c CallRow) bool { return withdrawn[c.MessageID] })
+	return turns, calls
+}
+
 // AssembleTiming stitches scanned per-turn and per-call rows plus
 // session metadata into a SessionTiming. Pure logic — shared by the
 // SQLite and PostgreSQL backends. `now` is captured by the caller so
@@ -284,13 +302,13 @@ func (db *DB) queryCallRows(
 func AssembleTiming(
 	sess *Session, turns []TurnRow, calls []CallRow, now time.Time,
 ) *SessionTiming {
-	running := sess.EndedAt == nil || *sess.EndedAt == ""
+	turns, calls = visibleTimingRows(turns, calls)
 
 	out := &SessionTiming{
 		SessionID:  sess.ID,
 		ByCategory: []CategoryTotal{},
 		Turns:      []TurnTiming{},
-		Running:    running,
+		Running:    sess.EndedAt == nil || *sess.EndedAt == "",
 	}
 
 	switch {
@@ -308,8 +326,29 @@ func AssembleTiming(
 
 	intervals := assembleTurnActivity(out, sess, turns, calls, now)
 	callsByMsg := map[int64][]CallTiming{}
+	// A patch has one row per file but is one call that lists every file.
+	type patchCall struct {
+		message int64
+		id      string
+	}
+	patches := map[patchCall]int{}
 	for i, r := range calls {
-		pos := len(callsByMsg[r.MessageID])
+		preview := makeInputPreview(r.Category, r.ToolName, r.InputJSON, r.FilePath)
+		msgCalls, exists := callsByMsg[r.MessageID]
+		if !exists {
+			msgCalls = []CallTiming{}
+		}
+		pos := len(msgCalls)
+		if id := signals.PatchID(r.ToolName, r.ToolUseID); id != "" {
+			key := patchCall{r.MessageID, id}
+			if first, ok := patches[key]; ok {
+				if preview != "" {
+					msgCalls[first].InputPreview += ", " + preview
+				}
+				continue
+			}
+			patches[key] = pos
+		}
 		callIndex := max(pos, r.CallIndex)
 		c := CallTiming{
 			CallIndex:         callIndex,
@@ -318,16 +357,17 @@ func AssembleTiming(
 			Category:          r.Category,
 			SkillName:         r.SkillName,
 			SubagentSessionID: r.SubagentSessionID,
-			InputPreview:      makeInputPreview(r.Category, r.ToolName, r.InputJSON, r.FilePath),
+			InputPreview:      preview,
 		}
 		if interval := intervals[i]; interval != nil {
 			v := interval.end - interval.start
 			c.DurationMs = &v
 		}
-		callsByMsg[r.MessageID] = append(callsByMsg[r.MessageID], c)
+		callsByMsg[r.MessageID] = append(msgCalls, c)
 	}
 
 	out.PromptSkills = promptSkills(turns, callsByMsg)
+	boundaries := completedCallBoundaries(calls)
 	for _, t := range turns {
 		if !t.HasToolUse {
 			continue
@@ -337,9 +377,9 @@ func AssembleTiming(
 		if turnCalls == nil {
 			turnCalls = []CallTiming{}
 		}
-		if completedAt, ok := completedCallBoundary(calls, t.MessageID); ok {
-			if start, valid := timingTimestamp(t.Timestamp); valid && completedAt >= start {
-				v := completedAt - start
+		if completed := boundaries[t.MessageID]; completed.ok {
+			if start, valid := timingTimestamp(t.Timestamp); valid && completed.at >= start {
+				v := completed.at - start
 				t.DurationMs = &v
 			}
 		}
@@ -366,23 +406,26 @@ func AssembleTiming(
 	return out
 }
 
-func completedCallBoundary(calls []CallRow, messageID int64) (int64, bool) {
-	var boundary int64
-	matched := false
+type callBoundary struct {
+	at int64
+	ok bool
+}
+
+// completedCallBoundaries maps each message to the end of its last call. A
+// message with any call that lacks a closed interval has no boundary.
+func completedCallBoundaries(calls []CallRow) map[int64]callBoundary {
+	out := make(map[int64]callBoundary)
 	for _, call := range calls {
-		if call.MessageID != messageID {
-			continue
-		}
 		interval, ok := executionInterval(call)
-		if !ok {
-			return 0, false
+		held, seen := out[call.MessageID]
+		switch {
+		case !ok:
+			out[call.MessageID] = callBoundary{}
+		case !seen || held.ok && interval.end > held.at:
+			out[call.MessageID] = callBoundary{at: interval.end, ok: true}
 		}
-		if !matched || interval.end > boundary {
-			boundary = interval.end
-		}
-		matched = true
 	}
-	return boundary, matched
+	return out
 }
 
 func primaryTimingCategory(calls []CallTiming) string {

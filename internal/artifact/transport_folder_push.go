@@ -13,8 +13,11 @@ import (
 	"sync"
 )
 
+// transportStorePageSize bounds one page of publications or stored objects. It
+// is a variable so tests can cross a page with a few records.
+var transportStorePageSize = 512
+
 const (
-	transportStorePageSize  = 512
 	folderPublishTempPrefix = ".agentsview-artifact-publish-"
 	folderCopyBufferSize    = 32 << 10
 )

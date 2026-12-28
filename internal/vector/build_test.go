@@ -480,7 +480,7 @@ func TestBuildMatchingClassifierAuditEmbedsLateWorker(t *testing.T) {
 			gen := fakeGeneration("fake-model")
 			_, err := ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{})
 			require.NoError(t, err)
-			raw, err := sql.Open("sqlite3", archive.Path())
+			raw, err := sql.Open("agentsview_archive_sqlite3", archive.Path())
 			require.NoError(t, err)
 			defer raw.Close()
 			_, err = raw.ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, session_kind, ended_at, user_message_count, is_automated)

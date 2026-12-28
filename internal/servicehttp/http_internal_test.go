@@ -424,3 +424,14 @@ func TestSyncClassifiesOnlyNeverStartedConflict(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchTimezoneOldServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"api_version":78,"results":[]}`)
+	}))
+	defer srv.Close()
+	backend := NewHTTPBackend(srv.URL, "", false, "")
+	_, err := backend.Search(t.Context(), service.SearchRequest{Query: "needle", DateFrom: "2024-06-01", Timezone: "America/New_York"})
+	require.ErrorContains(t, err, "server API version 78")
+}

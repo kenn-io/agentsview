@@ -18,6 +18,12 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/hermes"
+	"go.kenn.io/agentsview/internal/parser/trae"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/kit/daemon"
 )
@@ -59,8 +65,8 @@ func newSessionExportCommand() *cobra.Command {
 		Short: "Export provider-specific source content for a local session",
 		Long: "Export provider-specific source content for one locally archived session. " +
 			"Aider emits the selected run as Markdown; Windsurf and Trae reconstruct session JSON; supported shared or database sources emit only the selected session as JSONL. " +
-			"Other file sources are copied as bytes. " +
-			"Detected secrets are masked by default; --reveal writes the source unchanged. " +
+			"Other file sources are written as text, with compressed files decompressed. " +
+			"Detected secrets are masked by default. --reveal writes the source unchanged and is required for binary files, such as SQLite databases. " +
 			"Local source access is required, and usage-only archives cannot export it. " +
 			"--server, --pg, --json, and --format are rejected. " +
 			"Use the top-level export group for normalized archive reports.",
@@ -133,8 +139,16 @@ func newSessionExportCommand() *cobra.Command {
 				unmasked = new(bytes.Buffer)
 				out = unmasked
 			}
-			if err := writeSessionSource(cmd.Context(), out, cfg.AgentDirs, session, id, storedPath); err != nil || unmasked == nil {
+			if err := writeSessionSource(cmd.Context(), out, cfg.AgentDirs, session, id, storedPath, reveal); err != nil || unmasked == nil {
 				return err
+			}
+			// Masking edits text. Inside a database or other binary file it
+			// would damage the file and could still miss a value.
+			if strings.HasPrefix(unmasked.String(), "SQLite format 3\x00") || strings.HasSuffix(storedPath, ".pb") {
+				return fmt.Errorf(
+					"the source of session %s is a binary file, so secrets in it cannot be masked; "+
+						"pass --reveal to write it unchanged", id,
+				)
 			}
 			_, err = io.WriteString(cmd.OutOrStdout(), secrets.RedactJSONLines(unmasked.String()))
 			return err
@@ -144,10 +158,11 @@ func newSessionExportCommand() *cobra.Command {
 	return command
 }
 
-// writeSessionSource writes the provider source content for one session.
+// writeSessionSource writes the provider source content for one session. With
+// raw set, a compressed source is written as stored; otherwise it is decoded.
 func writeSessionSource(
 	ctx context.Context, out io.Writer, agentDirs map[parser.AgentType][]string,
-	session *db.Session, id, storedPath string,
+	session *db.Session, id, storedPath string, raw bool,
 ) error {
 	// Aider stores many repo runs in one Markdown history file,
 	// with sessions keyed by a <history>#<idx> virtual path.
@@ -161,7 +176,7 @@ func writeSessionSource(
 				id,
 			)
 		}
-		if got, ok := parser.AiderRawIDAt(historyPath, idx); !ok || got != rawID {
+		if got, ok := aider.AiderRawIDAt(historyPath, idx); !ok || got != rawID {
 			if _, statErr := os.Stat(historyPath); statErr != nil {
 				if os.IsNotExist(statErr) {
 					return fmt.Errorf(
@@ -170,7 +185,7 @@ func writeSessionSource(
 				}
 				return statErr
 			}
-			resolved, found := parser.AiderVirtualPathForRawID(
+			resolved, found := aider.AiderVirtualPathForRawID(
 				historyPath, rawID,
 			)
 			if !found {
@@ -181,7 +196,7 @@ func writeSessionSource(
 			}
 			historyPath, idx, _ = parser.ParseAiderVirtualPath(resolved)
 		}
-		err := parser.WriteAiderRunMarkdown(
+		err := aider.WriteAiderRunMarkdown(
 			out, historyPath, idx,
 		)
 		if errors.Is(err, os.ErrNotExist) {
@@ -194,8 +209,8 @@ func writeSessionSource(
 	// A Visual Studio Copilot trace file holds spans for several
 	// conversations, so streaming the whole file would disclose
 	// unrelated conversations. Filter to the requested conversation.
-	if tracePath, conversationID, ok := parser.SplitVisualStudioCopilotVirtualPath(storedPath); ok {
-		err := parser.WriteVisualStudioCopilotConversationJSONL(
+	if tracePath, conversationID, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(storedPath); ok {
+		err := visualstudio.WriteVisualStudioCopilotConversationJSONL(
 			out, tracePath, conversationID,
 		)
 		if errors.Is(err, os.ErrNotExist) {
@@ -208,7 +223,7 @@ func writeSessionSource(
 	switch session.Agent {
 	case string(parser.AgentWindsurf):
 		if dbPath, sessionID, ok := parser.SplitWindsurfVirtualPath(storedPath); ok {
-			err := parser.WriteWindsurfSessionJSON(
+			err := windsurf.WriteWindsurfSessionJSON(
 				ctx, out, dbPath, sessionID,
 			)
 			if errors.Is(err, os.ErrNotExist) {
@@ -219,8 +234,8 @@ func writeSessionSource(
 			return err
 		}
 	case string(parser.AgentTrae):
-		if dbPath, sessionID, ok := parser.SplitTraeVirtualPath(storedPath); ok {
-			err := parser.WriteTraeSessionJSON(ctx,
+		if dbPath, sessionID, ok := trae.SplitTraeVirtualPath(storedPath); ok {
+			err := trae.WriteTraeSessionJSON(ctx,
 				out, dbPath, sessionID,
 			)
 			if errors.Is(err, os.ErrNotExist) {
@@ -248,7 +263,7 @@ func writeSessionSource(
 		// IDs are a separate namespace from Hermes, so falling back
 		// to Hermes roots could export an unrelated session that
 		// happens to share the raw ID.
-		err := parser.WriteHermesSessionJSONL(ctx,
+		err := hermes.WriteHermesSessionJSONL(ctx,
 			out,
 			storedPath,
 			agentDirs[agent],
@@ -262,6 +277,14 @@ func writeSessionSource(
 		return err
 	}
 	path := parser.ResolveSourceFilePath(storedPath)
+	if path != storedPath {
+		// The path names one session inside a file that holds others.
+		return fmt.Errorf(
+			"session %s shares its source file with other sessions, so it cannot be exported alone; "+
+				"use `agentsview session messages %s --local` to read it", id, id,
+		)
+	}
+	path = codex.CodexCurrentRolloutPath(path)
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -272,8 +295,19 @@ func writeSessionSource(
 		return err
 	}
 	defer f.Close()
-	_, err = io.Copy(out, f)
-	return err
+	if raw {
+		_, err = io.Copy(out, f)
+		return err
+	}
+	text, err := parser.DecodeSource(path, f)
+	if err != nil {
+		return fmt.Errorf("decode %s: %w", path, err)
+	}
+	defer text.Close()
+	if _, err := io.Copy(out, text); err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	return nil
 }
 
 func rawAiderSessionID(sessionID string) (string, bool) {

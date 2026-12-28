@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -12,6 +13,7 @@ import (
 const artifactImportDrainLimit = 128
 
 type ImportResult struct {
+	Omitted     []SessionOmission
 	Sessions    int
 	Messages    int
 	Deferred    int
@@ -39,10 +41,6 @@ type StoreImportCoordinator struct {
 	// Finalize call. Tests lower it to cross page boundaries cheaply.
 	drainLimit int
 	checkpoint *retainedImportCheckpoint
-	// Future requirements stay provisional until the active attempt has
-	// visited every staged row. Attempt generations are durable, so a
-	// restarted coordinator re-observes them before raising the queue gate.
-	future map[importClaimKey]db.ArtifactImportVersions
 
 	runMu                   sync.Mutex
 	signalMu                sync.Mutex
@@ -50,14 +48,6 @@ type StoreImportCoordinator struct {
 	completed               uint64
 	activeAttemptGeneration int64
 	activeSignalGeneration  uint64
-}
-
-type importClaimKey struct {
-	origin     string
-	name       string
-	sha256     string
-	size       int64
-	enqueuedAt string
 }
 
 type retainedImportCheckpoint struct {
@@ -140,10 +130,7 @@ func (c *StoreImportCoordinator) RecordChanged(
 	err = c.database.EnqueueArtifactImport(ctx, db.ArtifactImportWork{
 		Origin: entry.Ref.Origin, Kind: string(entry.Ref.Kind),
 		Name: entry.Ref.Name, SHA256: entry.Identity.SHA256,
-		Size:                      entry.Identity.Size,
-		RequiredCheckpointVersion: checkpointFormatVersion,
-		RequiredManifestVersion:   manifestFormatVersion,
-		RequiredSegmentVersion:    messageSegmentFormatVersion,
+		Size: entry.Identity.Size,
 	})
 	if err != nil {
 		return err
@@ -196,11 +183,6 @@ func (c *StoreImportCoordinator) Finalize(
 	}
 	work, err := c.database.PendingArtifactImports(
 		ctx,
-		db.ArtifactImportVersions{
-			Checkpoint: checkpointFormatVersion,
-			Manifest:   manifestFormatVersion,
-			Segment:    messageSegmentFormatVersion,
-		},
 		c.activeAttemptGeneration,
 		c.drainLimit,
 	)
@@ -259,7 +241,6 @@ func (c *StoreImportCoordinator) processImportClaim(
 		return err
 	}
 	if found && head.Sequence > sequence {
-		c.discardFutureRequirements(work)
 		_, err := c.database.AcknowledgeArtifactImport(ctx, work)
 		return err
 	}
@@ -273,7 +254,6 @@ func (c *StoreImportCoordinator) processImportClaim(
 		landing.Sequence == sequence &&
 		landing.CheckpointSHA256 == work.SHA256 &&
 		landing.CheckpointSize == work.Size {
-		c.discardFutureRequirements(work)
 		_, err := c.database.AcknowledgeArtifactImport(ctx, work)
 		return err
 	}
@@ -312,15 +292,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 	checkpoint, sessionsRaw, err := c.loadImportCheckpoint(ctx, work, entry)
 	if err != nil {
 		if future, ok := errors.AsType[*futureArtifactVersionError](err); ok {
-			updated := work
-			updated.RequiredCheckpointVersion = max(
-				updated.RequiredCheckpointVersion, future.Version,
-			)
-			if err := c.deferImportClaim(ctx, updated); err != nil {
-				return err
-			}
-			result.Deferred++
-			return nil
+			return c.deferFutureCheckpoint(ctx, work, future, result)
 		}
 		if isInvalidImportDependencyError(err) {
 			c.discardRetainedCheckpoint(work)
@@ -382,15 +354,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 		)
 		if decodeErr != nil {
 			if future, ok := errors.AsType[*futureArtifactVersionError](decodeErr); ok {
-				updated := work
-				updated.RequiredCheckpointVersion = max(
-					updated.RequiredCheckpointVersion, future.Version,
-				)
-				if err := c.deferImportClaim(ctx, updated); err != nil {
-					return err
-				}
-				result.Deferred++
-				return nil
+				return c.deferFutureCheckpoint(ctx, work, future, result)
 			}
 			if errors.Is(decodeErr, ErrArtifactInvalid) {
 				return c.quarantineCheckpoint(ctx, work, ref, result)
@@ -434,6 +398,17 @@ func (c *StoreImportCoordinator) processImportClaim(
 	return c.importCheckpointSessions(
 		ctx, work, landingIdentity, sessionBudget, result,
 	)
+}
+
+func (c *StoreImportCoordinator) deferFutureCheckpoint(
+	ctx context.Context, work db.ArtifactImportWork, future *futureArtifactVersionError, result *ImportResult,
+) error {
+	if err := c.deferImportClaim(ctx, work); err != nil {
+		return err
+	}
+	result.Omitted = append(result.Omitted, SessionOmission{Reason: fmt.Sprintf("%s/%s: upgrade AgentsView: %s", work.Origin, work.Name, future)})
+	result.Deferred++
+	return nil
 }
 
 func (c *StoreImportCoordinator) loadImportCheckpoint(
@@ -519,9 +494,7 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 		)
 		if err != nil {
 			if future, ok := errors.AsType[*futureArtifactVersionError](err); ok {
-				if err := c.rememberFutureRequirement(work, future); err != nil {
-					return err
-				}
+				result.Omitted = append(result.Omitted, SessionOmission{staged.GID, "upgrade AgentsView: " + future.Error()})
 				deferred = true
 				if err := c.markCheckpointSessionAttempted(
 					ctx, landing, staged,
@@ -532,18 +505,15 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 			}
 			return err
 		}
-		switch outcome {
-		case importClosureDeferred:
-			deferred = true
-			if err := c.markCheckpointSessionAttempted(
-				ctx, landing, staged,
-			); err != nil {
-				return err
+		if outcome.reason != "" {
+			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, outcome.reason})
+		}
+		switch outcome.state {
+		case importClosureDeferred, importClosureInvalid:
+			if outcome.quarantined {
+				result.Quarantined++
 			}
-			continue
-		case importClosureInvalid:
 			deferred = true
-			result.Quarantined++
 			if err := c.markCheckpointSessionAttempted(
 				ctx, landing, staged,
 			); err != nil {
@@ -553,6 +523,11 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 		case importClosureComplete:
 		default:
 			return errors.New("artifact import closure returned invalid outcome")
+		}
+		for _, parent := range []*string{write.Session.ParentSessionID, write.ExternalParentSessionID} {
+			if parent != nil {
+				*parent = strings.TrimPrefix(*parent, c.localOrigin+"~")
+			}
 		}
 		applied, err := c.database.ApplyStagedArtifactImportedSession(
 			ctx, landing, staged,
@@ -564,6 +539,7 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 			write,
 		)
 		if errors.Is(err, db.ErrSessionTrashed) {
+			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, "session is in the trash"})
 			deferred = true
 			if err := c.markCheckpointSessionAttempted(
 				ctx, landing, staged,
@@ -574,6 +550,9 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 		}
 		if err != nil {
 			return err
+		}
+		if applied.SuppressionReason != "" {
+			result.Omitted = append(result.Omitted, SessionOmission{staged.GID, applied.SuppressionReason})
 		}
 		if applied.Written {
 			result.Sessions++
@@ -603,7 +582,7 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 			return nil
 		}
 		if err := c.deferImportClaim(
-			ctx, c.takeFutureRequirements(work),
+			ctx, work,
 		); err != nil {
 			return err
 		}
@@ -625,7 +604,6 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 		if !found || head.Sequence <= landing.Sequence {
 			return err
 		}
-		c.discardFutureRequirements(work)
 		if _, ackErr := c.database.AcknowledgeArtifactImport(
 			ctx, work,
 		); ackErr != nil {
@@ -639,61 +617,8 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 			return err
 		}
 	}
-	c.discardFutureRequirements(work)
 	_, err = c.database.AcknowledgeArtifactImport(ctx, work)
 	return err
-}
-
-func (c *StoreImportCoordinator) rememberFutureRequirement(
-	work db.ArtifactImportWork,
-	future *futureArtifactVersionError,
-) error {
-	if future == nil {
-		return errors.New("future artifact version is required")
-	}
-	if c.future == nil {
-		c.future = make(map[importClaimKey]db.ArtifactImportVersions)
-	}
-	key := artifactImportClaimKey(work)
-	requirements := c.future[key]
-	switch future.Kind {
-	case KindManifests:
-		requirements.Manifest = max(requirements.Manifest, future.Version)
-	case KindSegments:
-		requirements.Segment = max(requirements.Segment, future.Version)
-	default:
-		return fmt.Errorf("unsupported future artifact kind %s", future.Kind)
-	}
-	c.future[key] = requirements
-	return nil
-}
-
-func (c *StoreImportCoordinator) takeFutureRequirements(
-	work db.ArtifactImportWork,
-) db.ArtifactImportWork {
-	key := artifactImportClaimKey(work)
-	requirements := c.future[key]
-	delete(c.future, key)
-	work.RequiredManifestVersion = max(
-		work.RequiredManifestVersion, requirements.Manifest,
-	)
-	work.RequiredSegmentVersion = max(
-		work.RequiredSegmentVersion, requirements.Segment,
-	)
-	return work
-}
-
-func (c *StoreImportCoordinator) discardFutureRequirements(
-	work db.ArtifactImportWork,
-) {
-	delete(c.future, artifactImportClaimKey(work))
-}
-
-func artifactImportClaimKey(work db.ArtifactImportWork) importClaimKey {
-	return importClaimKey{
-		origin: work.Origin, name: work.Name, sha256: work.SHA256,
-		size: work.Size, enqueuedAt: work.EnqueuedAt,
-	}
 }
 
 func (c *StoreImportCoordinator) markCheckpointSessionAttempted(
@@ -719,9 +644,6 @@ func (c *StoreImportCoordinator) markCheckpointSessionAttempted(
 func (c *StoreImportCoordinator) deferImportClaim(
 	ctx context.Context, work db.ArtifactImportWork,
 ) error {
-	if err := c.database.EnqueueArtifactImport(ctx, work); err != nil {
-		return err
-	}
 	marked, err := c.database.MarkArtifactImportAttempted(
 		ctx, work, c.activeAttemptGeneration,
 	)
@@ -763,17 +685,16 @@ func (c *StoreImportCoordinator) finishCheckpointQuarantine(
 	ref Ref,
 	result *ImportResult,
 ) error {
-	err := c.store.Quarantine(
-		ctx, ref, "invalid import checkpoint",
-	)
+	const reason = "invalid import checkpoint"
+	err := c.store.Quarantine(ctx, ref, reason)
 	if err != nil && !errors.Is(err, ErrArtifactNotFound) {
 		return err
 	}
-	c.discardFutureRequirements(work)
 	_, err = c.database.AcknowledgeArtifactImportAndDiscardStage(ctx, work)
 	if err != nil {
 		return err
 	}
 	result.Quarantined++
+	result.Omitted = append(result.Omitted, SessionOmission{Reason: fmt.Sprintf("%s/%s: %s", work.Origin, work.Name, reason)})
 	return nil
 }

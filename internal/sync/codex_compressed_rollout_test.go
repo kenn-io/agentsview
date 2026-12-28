@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -337,7 +338,7 @@ func TestCodexReconciliationPrefersRestoredPlain(t *testing.T) {
 	compressed := writeCompressedCodexRollout(t, root, "01", codexCompressedName, content)
 	database := openTestDB(t)
 	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -346,7 +347,7 @@ func TestCodexReconciliationPrefersRestoredPlain(t *testing.T) {
 	candidate, ok := e.reconciliationCandidate(t.Context(), provider, sources[0], []string{root}, nil)
 	require.True(t, ok)
 	plain := writeCodexRollout(t, root, "01", compressedRolloutPlain, content)
-	files, err := e.rehydrateReconciliationPage(
+	files, _, err := e.rehydrateReconciliationPage(
 		t.Context(), []reconciliationCandidate{candidate},
 		map[parser.AgentType]parser.Provider{parser.AgentCodex: provider}, false,
 	)

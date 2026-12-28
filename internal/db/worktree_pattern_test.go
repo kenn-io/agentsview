@@ -1,9 +1,10 @@
-package db
+package db_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestResolveWorktreePattern(t *testing.T) {
@@ -33,8 +34,8 @@ func TestResolveWorktreePattern(t *testing.T) {
 		{"regex characters do not match other text", "/code", "{repo}+(*)", "/code/sample-appp1", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			project, ok := ResolveWorktreeProjectFromMappings([]WorktreeProjectMapping{
-				{PathPrefix: tc.prefix, Layout: WorktreeMappingLayoutPattern, Pattern: tc.pattern, Enabled: true},
+			project, ok := db.ResolveWorktreeProjectFromMappings([]db.WorktreeProjectMapping{
+				{PathPrefix: tc.prefix, Layout: db.WorktreeMappingLayoutPattern, Pattern: tc.pattern, Enabled: true},
 			}, tc.cwd, "original")
 			if tc.project == "" {
 				assert.False(t, ok)
@@ -55,11 +56,11 @@ func TestRepoDotWorktreesLayoutMatchesItsPattern(t *testing.T) {
 		"/code/.worktrees/feature",
 	} {
 		t.Run(cwd, func(t *testing.T) {
-			layoutProject, layoutOK := ResolveWorktreeProjectFromMappings([]WorktreeProjectMapping{
-				{PathPrefix: "/code", Layout: WorktreeMappingLayoutRepoDotWorktrees, Enabled: true},
+			layoutProject, layoutOK := db.ResolveWorktreeProjectFromMappings([]db.WorktreeProjectMapping{
+				{PathPrefix: "/code", Layout: db.WorktreeMappingLayoutRepoDotWorktrees, Enabled: true},
 			}, cwd, "original")
-			patternProject, patternOK := ResolveWorktreeProjectFromMappings([]WorktreeProjectMapping{
-				{PathPrefix: "/code", Layout: WorktreeMappingLayoutPattern, Pattern: "{repo}.worktrees/*", Enabled: true},
+			patternProject, patternOK := db.ResolveWorktreeProjectFromMappings([]db.WorktreeProjectMapping{
+				{PathPrefix: "/code", Layout: db.WorktreeMappingLayoutPattern, Pattern: "{repo}.worktrees/*", Enabled: true},
 			}, cwd, "original")
 			assert.Equal(t, layoutOK, patternOK)
 			assert.Equal(t, layoutProject, patternProject)

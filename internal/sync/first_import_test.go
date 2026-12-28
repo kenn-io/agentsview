@@ -18,6 +18,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -272,10 +274,10 @@ func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
 	}
 	require.NoError(t, os.Chtimes(path, time.Unix(101, 0), time.Unix(101, 0)))
 	archive := openTestDB(t)
-	warp, ok := parser.ProviderFactoryByType(parser.AgentWarp)
+	warp, ok := providers.FactoryByType(parser.AgentWarp)
 	require.True(t, ok)
 	provider := &firstImportFailingProvider{warp.NewProvider(parser.ProviderConfig{})}
-	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claude, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	engine := NewEngine(t.Context(), archive, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentWarp: {t.TempDir()}}, Machine: "local", DeferStartupMaintenance: true,
@@ -387,9 +389,9 @@ func TestFirstImportClearsMarkerAfterSourceFailure(t *testing.T) {
 	zcode := filepath.Join(t.TempDir(), ".zcode", "cli")
 	writeProcessProviderZCodeDB(t, zcode)
 	archive := openTestDB(t)
-	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claude, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
+	factory, ok := providers.FactoryByType(parser.AgentZCode)
 	require.True(t, ok)
 	var broken atomic.Bool
 	broken.Store(true)
@@ -464,12 +466,22 @@ func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provide
 	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.discovered, f.parses, f.wait, f.waitExcept}
 }
 
+// useSmallImportWave lets a few sessions cross a wave. The test must not run in
+// parallel, because other tests read the size.
+func useSmallImportWave(t *testing.T) {
+	t.Helper()
+	wave := firstImportWaveSize
+	firstImportWaveSize = 16
+	t.Cleanup(func() { firstImportWaveSize = wave })
+}
+
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
-	t.Parallel()
+	useSmallImportWave(t)
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
-	const count = 250
+	// Each provider alone has more sessions than one wave.
+	const count, forgeCount = 40, 40
 	for i := range count {
 		writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
 	}
@@ -479,16 +491,16 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NoError(t, err)
 	forgeTx, err := forge.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	for i := 2; i <= 502; i++ {
+	for i := 2; i <= forgeCount; i++ {
 		id := fmt.Sprintf("conv-%03d", i)
 		_, err = forgeTx.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id = 'conv-001'`, id, id)
 		require.NoError(t, err)
 	}
 	require.NoError(t, forgeTx.Commit())
 	require.NoError(t, forge.Close())
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
-	forgeFactory, ok := parser.ProviderFactoryByType(parser.AgentForge)
+	forgeFactory, ok := providers.FactoryByType(parser.AgentForge)
 	require.True(t, ok)
 	factories := []parser.ProviderFactory{claudeFactory, forgeFactory}
 	archive := openTestDB(t)
@@ -499,7 +511,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	engine.workerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	require.Equal(t, count+502, initial.Synced)
+	require.Equal(t, count+forgeCount, initial.Synced)
 	forge, err = sql.Open("sqlite3", forgePath)
 	require.NoError(t, err)
 	_, err = forge.ExecContext(t.Context(), `UPDATE conversations SET context = REPLACE(context, 'Run provider process.', 'Refreshed database.'), updated_at = '2030-01-01 00:00:00' WHERE conversation_id IN ('conv-001', 'conv-002')`)
@@ -513,7 +525,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		require.NoError(t, os.Chtimes(path, mtime, mtime))
 	}
 	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-230') OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-020') OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
 		if err != nil {
 			return err
 		}
@@ -525,7 +537,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	firstCollected := make(chan struct{})
 	engine = NewEngine(t.Context(), archive, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, Machine: "local", DeferStartupMaintenance: true,
-		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: claudeFactory, wait: firstCollected, waitExcept: "session-249.jsonl"}, forgeFactory},
+		ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: claudeFactory, wait: firstCollected, waitExcept: "session-039.jsonl"}, forgeFactory},
 		Emitter: emitterFunc(func(scope string) {
 			if scope == "sessions" {
 				select {
@@ -578,12 +590,12 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	err = archive.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE content IN ('Refreshed database.', 'refreshed')`).Scan(&refreshed)
 	require.NoError(t, err)
 	assert.Equal(t, 10, refreshed)
-	for _, id := range []string{"forge:conv-001", "forge:conv-002", "session-249"} {
+	for _, id := range []string{"forge:conv-001", "forge:conv-002", "session-039"} {
 		session, err := archive.GetSession(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, session)
 		require.NotNil(t, session.FirstMessage)
-		if id == "session-249" {
+		if id == "session-039" {
 			assert.Equal(t, "refreshed", *session.FirstMessage)
 		} else {
 			assert.Equal(t, "Refreshed database.", *session.FirstMessage)
@@ -601,7 +613,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 			finalProgress = p
 		}
 	})
-	assert.Equal(t, count+502, finalProgress.SessionsTotal)
+	assert.Equal(t, count+forgeCount, finalProgress.SessionsTotal)
 	assert.Equal(t, finalProgress.SessionsTotal, finalProgress.SessionsDone)
 	assert.False(t, retry.Aborted)
 	assert.Zero(t, retry.Failed)
@@ -623,7 +635,7 @@ func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
 		_, err = source.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id='conv-001'`, id, id)
 		require.NoError(t, err)
 	}
-	factory, ok := parser.ProviderFactoryByType(parser.AgentForge)
+	factory, ok := providers.FactoryByType(parser.AgentForge)
 	require.True(t, ok)
 	var discovered atomic.Int32
 	var broken atomic.Bool
@@ -716,7 +728,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 			_, err = conn.ExecContext(t.Context(), "INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES ('msg-1', 'ses-1', '{}', ?, ?)", childWrite, childWrite)
 			require.NoError(t, err)
 			root := filepath.Dir(dbPath)
-			provider, ok := parser.NewProvider(parser.AgentOpenCode, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+			provider, ok := providers.New(parser.AgentOpenCode, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: dbPath, WatchRoot: root, AllowWatermarkOnlySources: true})
 			require.NoError(t, err)
@@ -724,7 +736,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 			return []parser.DiscoveredFile{{Agent: parser.AgentOpenCode, Path: sources[0].DisplayPath, ProviderSource: &sources[0], ProviderProcess: true}}
 		}, check: func(t *testing.T, files []parser.DiscoveredFile) {
 			t.Helper()
-			carried, ok := parser.SourceWatermarkOnlyMTimeNS(*files[0].ProviderSource)
+			carried, ok := opencode.SourceWatermarkOnlyMTimeNS(*files[0].ProviderSource)
 			require.True(t, ok)
 			assert.Equal(t, carried, discoveredFileOrderingMtime(t.Context(), files[0]))
 		}},
@@ -777,9 +789,9 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	var committed []int
 	done := false
 	firstCollected := make(chan struct{})
-	forgeFactory, ok := parser.ProviderFactoryByType(parser.AgentForge)
+	forgeFactory, ok := providers.FactoryByType(parser.AgentForge)
 	require.True(t, ok)
-	zcodeFactory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
+	zcodeFactory, ok := providers.FactoryByType(parser.AgentZCode)
 	require.True(t, ok)
 	cfg.ProviderFactories = []parser.ProviderFactory{countingDBFactory{ProviderFactory: forgeFactory, wait: firstCollected}, zcodeFactory}
 	cfg.Emitter = emitterFunc(func(scope string) {
@@ -830,7 +842,7 @@ func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	writeProcessProviderZCodeDB(t, root)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
+	factory, ok := providers.FactoryByType(parser.AgentZCode)
 	require.True(t, ok)
 	var parses atomic.Int32
 	archive := openTestDB(t)
@@ -877,14 +889,16 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	assert.LessOrEqual(t, len(commits), 3)
 }
 
-const toolIndexObjects = `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name GLOB 'tool_*_trigram_fts') OR (type='trigger' AND name GLOB 'tool_*_trigram_fts_a?')`
+const textIndexObjects = `SELECT count(*) FROM sqlite_master WHERE
+	(type='table' AND (name GLOB 'tool_*_trigram_fts' OR name IN ('message_trigram_fts', 'thinking_trigram_fts'))) OR
+	(type='trigger' AND (name GLOB 'tool_*_trigram_fts_a?' OR name GLOB 'messages_trigram_a?'))`
 
-func TestFirstImportToolIndex(t *testing.T) {
-	t.Parallel()
+func TestFirstImportTextIndexes(t *testing.T) {
+	useSmallImportWave(t)
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.Mkdir(project, 0o700))
-	const count = firstImportWaveSize + 1
+	count := firstImportWaveSize + 1
 	session := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2026-01-01T00:00:00Z", "run pwd").
 		AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
@@ -902,7 +916,6 @@ func TestFirstImportToolIndex(t *testing.T) {
 		{"complete", false, false}, {"resume", true, true}, {"resume before the index is built", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
 			open := func() *db.DB {
@@ -936,11 +949,13 @@ func TestFirstImportToolIndex(t *testing.T) {
 				}
 				paused = true
 				var tables int
-				require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
+				require.NoError(t, raw.QueryRowContext(ctx, textIndexObjects).Scan(&tables))
 				assert.Zero(t, tables)
-				page, err := archive.SearchContent(ctx, db.ContentSearchFilter{Sources: []string{"tool_result"}, Pattern: "findoutput", Limit: count, IncludeOneShot: true})
-				require.NoError(t, err)
-				assert.Len(t, page.Matches, firstImportWaveSize)
+				for source, pattern := range map[string]string{"tool_result": "findoutput", "messages": "un pw"} {
+					page, err := archive.SearchContent(ctx, db.ContentSearchFilter{Sources: []string{source}, Pattern: pattern, Limit: count, IncludeOneShot: true})
+					require.NoError(t, err)
+					assert.Len(t, page.Matches, firstImportWaveSize, source)
+				}
 				if tc.interrupt {
 					cancel()
 				}
@@ -968,7 +983,7 @@ func TestFirstImportToolIndex(t *testing.T) {
 						return
 					}
 					var tables int
-					require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
+					require.NoError(t, raw.QueryRowContext(ctx, textIndexObjects).Scan(&tables))
 					deferred = deferred || tables == 0
 				}))
 				assert.Equal(t, !tc.built, deferred)
@@ -979,8 +994,8 @@ func TestFirstImportToolIndex(t *testing.T) {
 			}
 			require.NoError(t, archive.RepairMessageFTS(ctx))
 			var objects int
-			require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
-			assert.Equal(t, 12, objects)
+			require.NoError(t, raw.QueryRowContext(ctx, textIndexObjects).Scan(&objects))
+			assert.Equal(t, 17, objects)
 		})
 	}
 }

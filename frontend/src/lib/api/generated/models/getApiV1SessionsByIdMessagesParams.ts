@@ -5,6 +5,10 @@ import type { GetApiV1SessionsByIdMessagesDirection } from "./getApiV1SessionsBy
 
 export type GetApiV1SessionsByIdMessagesParams = {
   /**
+   * Include a digest for each message
+   */
+  include_digests?: boolean;
+  /**
    * Include classified dialogue text keyed by message ordinal
    */
   include_dialogue?: boolean;

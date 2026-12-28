@@ -34,6 +34,11 @@ func embeddingFailureCause(err error) string {
 	return "embedding request failed; check endpoint connectivity and configuration"
 }
 
+// Revisit sessions stamped before standalone tool output was excluded.
+func hostedVectorScope(automated bool) string {
+	return "dialogue|" + strconv.FormatBool(automated)
+}
+
 // EmbedBatch drains one pass of pending hosted sessions.
 func EmbedBatch(ctx context.Context, pg *sql.DB, generation storage.VectorGenerationInfo, encode kitvec.EncodeFunc, maxInputChars, concurrency int, includeAutomated bool, batch ...kitvec.BatchOption) error {
 	id, _, ok, err := LookupVectorGeneration(ctx, pg, generation.Fingerprint)
@@ -54,7 +59,7 @@ func EmbedBatch(ctx context.Context, pg *sql.DB, generation storage.VectorGenera
 	for {
 		type pending struct{ id, revision string }
 		page, err := func() ([]pending, error) {
-			rows, err := pg.QueryContext(ctx, `SELECT s.id, s.raw_content_revision FROM sessions s LEFT JOIN vector_push_state p ON p.generation_id=$1 AND p.session_id=s.id WHERE s.provenance_kind='raw' AND s.id>$2 AND (p.session_id IS NULL OR p.doc_agg_hash <> s.raw_content_revision || '|' || $3) ORDER BY s.id LIMIT 16`, id, cursor, strconv.FormatBool(includeAutomated))
+			rows, err := pg.QueryContext(ctx, `SELECT s.id, s.raw_content_revision FROM sessions s LEFT JOIN vector_push_state p ON p.generation_id=$1 AND p.session_id=s.id WHERE s.provenance_kind='raw' AND s.id>$2 AND (p.session_id IS NULL OR p.doc_agg_hash <> s.raw_content_revision || '|' || $3) ORDER BY s.id LIMIT 16`, id, cursor, hostedVectorScope(includeAutomated))
 			if err != nil {
 				return nil, err
 			}
@@ -185,7 +190,7 @@ func writeHostedVectors(ctx context.Context, pg *sql.DB, scope vectorPushScope, 
 	if current != revision {
 		return nil
 	}
-	stamp := revision + "|" + strconv.FormatBool(automated)
+	stamp := revision + "|" + hostedVectorScope(automated)
 	_, err = writeSessionVectorsKeeping(ctx, tx, scope, id, stamp, docs, covered, loadChunks)
 	if err != nil {
 		return err

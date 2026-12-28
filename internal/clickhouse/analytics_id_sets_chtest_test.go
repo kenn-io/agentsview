@@ -133,6 +133,7 @@ func TestAnalyticsIDSetReadsMatchSQLite(t *testing.T) {
 			got, err := store.GetAnalyticsSummary(ctx, tc.filter)
 			require.NoError(t, err)
 			assert.Equal(t, want.Models, got.Models)
+			assert.InDelta(t, want.Concentration, got.Concentration, 0)
 			assert.Len(t, got.Models, tc.models)
 			if tc.name == "model_and_hour_filter" {
 				assert.Equal(t, want.TotalSessions, got.TotalSessions)

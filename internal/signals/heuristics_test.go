@@ -2,12 +2,9 @@ package signals
 
 import (
 	"fmt"
-	"math/rand"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
-	"testing/quick"
 	"unicode"
 
 	"github.com/stretchr/testify/assert"
@@ -244,90 +241,6 @@ func BenchmarkCountDuplicatePromptsDistinct(b *testing.B) {
 			}
 		})
 	}
-}
-
-func TestCountDuplicatePromptsMatchesPairwiseReference(t *testing.T) {
-	vocabulary := []string{
-		"alpha", "beta", "gamma", "delta", "epsilon", "zeta",
-		"eta", "theta", "iota", "kappa", "lambda", "mu",
-	}
-	trial := 0
-	config := &quick.Config{
-		MaxCount: 100,
-		Rand:     rand.New(rand.NewSource(1)),
-		Values: func(args []reflect.Value, rng *rand.Rand) {
-			count := 1 + rng.Intn(60)
-			prompts := make([]promptInfo, 0, count)
-			for i := range count {
-				tokenCount := 4 + rng.Intn(12)
-				tokens := make([]string, tokenCount)
-				for j := range tokenCount {
-					tokens[j] = vocabulary[rng.Intn(len(vocabulary))]
-				}
-				normalized := fmt.Sprintf(
-					"synthetic prompt trial %d item %d", trial, i,
-				)
-				if i > 0 && rng.Intn(8) == 0 {
-					normalized = prompts[rng.Intn(i)].Normalized
-				}
-				prompts = append(prompts, promptInfo{
-					Normalized: normalized,
-					Tokens:     tokens,
-				})
-			}
-			args[0] = reflect.ValueOf(prompts)
-			trial++
-		},
-	}
-	assert.NoError(t, quick.Check(func(prompts []promptInfo) bool {
-		return assert.Equal(t,
-			countDuplicatePromptsPairwise(prompts),
-			countDuplicatePrompts(prompts),
-			"trial %d", trial-1,
-		)
-	}, config))
-}
-
-func countDuplicatePromptsPairwise(prompts []promptInfo) int {
-	seen := make([]promptInfo, 0, len(prompts))
-	repeats := 0
-	for _, p := range prompts {
-		if IsControlPrompt(p.Normalized) ||
-			len(p.Normalized) < 20 || len(p.Tokens) < 4 {
-			continue
-		}
-		duplicate := false
-		for _, previous := range seen {
-			if p.Normalized == previous.Normalized ||
-				pairwiseJaccard(p.Tokens, previous.Tokens) >= 0.85 {
-				duplicate = true
-				break
-			}
-		}
-		if duplicate {
-			repeats++
-			continue
-		}
-		seen = append(seen, p)
-	}
-	return repeats
-}
-
-func pairwiseJaccard(current, previous []string) float64 {
-	currentSet := make(map[string]struct{}, len(current))
-	for _, token := range current {
-		currentSet[token] = struct{}{}
-	}
-	intersections := 0
-	union := len(currentSet)
-	for _, token := range previous {
-		if _, ok := currentSet[token]; ok {
-			intersections++
-		} else {
-			union++
-		}
-	}
-	return float64(intersections) / float64(union)
 }
 
 func TestAnalyzeHeuristics_CodeContext(t *testing.T) {
@@ -634,5 +547,22 @@ func TestStripCodeFencesMatchesRegexp(t *testing.T) {
 	}
 	for _, input := range inputs {
 		assert.Equal(t, codeFenceRe.ReplaceAllString(input, " "), stripCodeFences(input), "%q", input)
+	}
+}
+
+func TestShellReadBeforeEdit(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{
+		`{"CommandLine":"cat a.go"}`,
+		`{"command":["bash","-lc","cat a.go"]}`,
+		`{"command":["bash","-l","-c","cat a.go"]}`,
+		`{"command":["bash","-ec","cat a.go"]}`,
+		`{"command":["cat","a.go"]}`,
+	} {
+		got := AnalyzeHeuristics(HeuristicInput{
+			Messages: []HeuristicMessage{{Role: "user", Content: "Fix the backend test failure in the codebase."}},
+			ToolRows: []ToolCallRow{{Category: "Bash", InputJSON: input}, {Category: "Edit", FilePath: "a.go"}},
+		})
+		assert.Zero(t, got.NoCodeContextCount, input)
 	}
 }

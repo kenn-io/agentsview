@@ -149,7 +149,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	assert.Equal(t, 1, result.SessionsPushed, "OCR alone republishes the session")
 	assertRows(t)
 	assertSearch(t, "invoice", `invoice \d+`, 1, "Read")
-	assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
+	assertSearch(t, "receipt", `rec.ipt 99`, 3, "View")
 	page, err := store.Search(ctx, db.SearchFilter{Query: "invoice", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
@@ -160,6 +160,23 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, page.Results, want, "project %s", project)
 	}
+
+	t.Run("snippet keeps whole characters", func(t *testing.T) {
+		// Both edges of the 200-character window land inside a joined emoji.
+		const coder = "\U0001f469\u200d\U0001f4bb"
+		window := strings.Repeat("y", 99) + "wholecharterm" + strings.Repeat("z", 86)
+		text := strings.Repeat("x", 100) + coder + window + coder + "tail"
+		require.NoError(t, local.SaveImageText(ctx, callHash, identity, text, false))
+		_, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		page, err := store.Search(ctx, db.SearchFilter{Query: "wholecharterm", Limit: 5})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, window, page.Results[0].Snippet)
+		require.NoError(t, local.SaveImageText(ctx, callHash, identity, "invoice 4827", false))
+		_, err = syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+	})
 
 	t.Run("unchanged push keeps rows", func(t *testing.T) {
 		result, err := syncer.Push(ctx, false, nil)
@@ -199,7 +216,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		require.NoError(t, err)
 		assertRows(t)
 		assertSearch(t, "invoice", `invoice \d+`, -1, "")
-		assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
+		assertSearch(t, "receipt", `rec.ipt 99`, 3, "View")
 	})
 
 	t.Run("session deleted", func(t *testing.T) {

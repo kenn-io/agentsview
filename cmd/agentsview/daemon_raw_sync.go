@@ -28,9 +28,11 @@ type daemonRawSync struct {
 	board       *rawwatch.StatusBoard
 	idleTracker *server.IdleTracker
 
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu      sync.Mutex
+	cancel  context.CancelFunc
+	done    chan struct{}
+	restart func()
+	stopped bool
 }
 
 func newDaemonRawSync(
@@ -51,20 +53,45 @@ func (d *daemonRawSync) Start(ctx context.Context) {
 		return
 	}
 	d.mu.Lock()
-	if d.done != nil {
-		d.mu.Unlock()
-		return
+	defer d.mu.Unlock()
+	if d.done == nil && !d.stopped {
+		d.startLocked(ctx)
 	}
+}
+
+func (d *daemonRawSync) startLocked(ctx context.Context) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	d.cancel = cancel
 	d.done = done
-	d.mu.Unlock()
-
+	d.restart = func() { d.startLocked(ctx) }
 	go func() {
 		defer close(done)
 		d.run(runCtx)
 	}()
+}
+
+// Reload captures from the session folders in next instead of the ones known at
+// start. Connection settings keep their startup values until the daemon restarts.
+func (d *daemonRawSync) Reload(next config.Config) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next.RawSync = d.cfg.RawSync
+	running := d.done != nil && !d.stopped
+	if running {
+		d.cancel()
+		<-d.done
+	}
+	d.cfg = next
+	if running {
+		d.board.SetState(rawwatch.StateStarting, "")
+		d.board.ClearError()
+		d.board.SetCaptureError("")
+		d.restart()
+	}
 }
 
 // Stop cancels daemon raw capture and waits for the background watcher,
@@ -74,13 +101,11 @@ func (d *daemonRawSync) Stop() {
 		return
 	}
 	d.mu.Lock()
-	cancel, done := d.cancel, d.done
-	d.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if done != nil {
-		<-done
+	defer d.mu.Unlock()
+	d.stopped = true
+	if d.done != nil {
+		d.cancel()
+		<-d.done
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // SortProjectIdentityObservations orders observations by archive, project,
@@ -98,6 +99,23 @@ func FilterIdentityScope(
 		}
 	}
 	return out
+}
+
+// ProjectFilterNames returns the labels that configured project names can have
+// in the archive. Import stores a folder such as my-app as my_app, so a name
+// taken from the folder also selects that label. The typed name stays in the
+// list, because labels from other sources can keep their hyphens.
+func ProjectFilterNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	labels := slices.Clone(names)
+	for _, name := range names {
+		if label := parser.NormalizeName(name); !slices.Contains(labels, label) {
+			labels = append(labels, label)
+		}
+	}
+	return labels
 }
 
 // ProjectMatchesPushScope reports whether project passes the push's include

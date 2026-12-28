@@ -1,9 +1,11 @@
 package sessionwatch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -657,4 +659,95 @@ func TestCheckDBForChangesKiroSubagentAppendFallsBackToSync(t *testing.T) {
 		contents = append(contents, message.Content)
 	}
 	assert.Equal(t, []string{"working", "subtask done"}, contents)
+}
+
+func TestEventsSyncOnlyWatchedFileOnce(t *testing.T) {
+	t.Cleanup(SetTimingsForTest(time.Hour, time.Hour))
+	root := t.TempDir()
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		Machine:   "test",
+	})
+	t.Cleanup(engine.Close)
+	b := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "initial")
+	write := func() {
+		for _, id := range []string{"watched", "other"} {
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(b.String()))
+		}
+	}
+	write()
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	b.AddClaudeAssistant("2026-01-01T00:00:01Z", "reply")
+	write()
+	ctx, cancel := context.WithCancel(t.Context())
+	events := New(database, engine).Events(ctx, "watched")
+	defer func() {
+		cancel()
+		for range events {
+		}
+	}()
+	waitForReply := func(count int, content string) {
+		t.Helper()
+		select {
+		case _, ok := <-events:
+			require.True(t, ok, "watch closed")
+		case <-time.After(5 * time.Second):
+			require.Failf(t, "watch timed out", "no update for %q", content)
+		}
+		msgs, err := database.GetMessages(ctx, "watched", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, count)
+		assert.Equal(t, content, msgs[count-1].Content)
+	}
+	waitForReply(2, "reply")
+	path := filepath.Join(root, "project", "watched.jsonl")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	b.AddClaudeAssistant("2026-01-01T00:00:02Z", "second reply")
+	write()
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+	waitForReply(3, "second reply")
+	count, _, ok := database.GetSessionVersion(ctx, "other")
+	require.True(t, ok)
+	assert.Equal(t, 1, count)
+}
+
+func TestWatchSourceMoved(t *testing.T) {
+	w := testWatcher(t)
+	path := filepath.Join(t.TempDir(), "moved.jsonl")
+	dbtest.WriteTestFile(t, path, []byte("{}\n"))
+	dbtest.SeedSession(t, w.db.(*db.DB), "moved", "proj", func(s *db.Session) {
+		s.FilePath = &path
+	})
+	count, version, ok := w.db.GetSessionVersion(t.Context(), "moved")
+	require.True(t, ok)
+	old := filepath.Join(t.TempDir(), "moved.jsonl")
+	mtime := int64(1)
+	var pending time.Time
+	w.checkDBForChanges(t.Context(), "moved", &count, &version, &old, &mtime, &pending, false, nil)
+	assert.Equal(t, path, old)
+}
+
+func TestWatchSourcePersistentError(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	path := filepath.Join(t.TempDir(), "watched.jsonl")
+	dbtest.WriteTestFile(t, path, []byte("{}\n"))
+	dbtest.SeedSession(t, database, "watched", "proj", func(s *db.Session) {
+		s.FilePath = &path
+	})
+	require.NoError(t, database.EnableArchiveOnly(t.Context()))
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Machine: "test"})
+	t.Cleanup(engine.Close)
+	w := New(database, engine)
+	require.Equal(t, path, engine.FindSourceFile(t.Context(), "watched"))
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	for range w.Events(ctx, "watched") {
+		assert.Fail(t, "unexpected update")
+	}
+	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("watch sync error:")), logs.String())
 }

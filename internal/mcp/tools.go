@@ -21,8 +21,10 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // toolset holds the dependencies shared by every tool handler. now is
@@ -38,6 +40,21 @@ func (t *toolset) clock() time.Time {
 		return t.now()
 	}
 	return time.Now()
+}
+
+func toolTimezone(name string) (string, error) {
+	if strings.TrimSpace(name) == "" {
+		return timeutil.LocalTimezoneOrUTC(), nil
+	}
+	return db.NormalizeSessionTimezone(name)
+}
+
+// The service otherwise defaults the end date to today in UTC.
+func (t *toolset) reportEnd(to, zone string) string {
+	if to != "" {
+		return to
+	}
+	return t.clock().In(db.LoadLocationOr(zone, time.UTC)).Format(time.DateOnly)
 }
 
 func strval(p *string) string {
@@ -175,6 +192,7 @@ func (t *toolset) resolveOptionalSessionID(ctx context.Context, id string) (stri
 // --- search_sessions ---
 
 type searchSessionsIn struct {
+	Timezone      string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	DateFrom      string `json:"date_from,omitempty" jsonschema:"Only sessions on or after this date (YYYY-MM-DD)."`
 	DateTo        string `json:"date_to,omitempty" jsonschema:"Only sessions on or before this date (YYYY-MM-DD)."`
 	Query         string `json:"query,omitempty" jsonschema:"Search terms; required unless session_id is set. Every term must appear (AND); quote the whole query for an exact phrase. Punctuation is handled safely."`
@@ -199,6 +217,7 @@ type sessionHit struct {
 }
 
 type searchSessionsOut struct {
+	Timezone       string                      `json:"timezone,omitempty"`
 	Results        []sessionHit                `json:"results"`
 	NextCursor     *int                        `json:"next_cursor,omitempty"`
 	ExcludedActive int                         `json:"excluded_active,omitempty"`
@@ -227,7 +246,12 @@ func (t *toolset) searchSessions(
 			EndedAt:   ended,
 		}}}, nil
 	}
+	zone, err := toolTimezone(in.Timezone)
+	if err != nil {
+		return nil, searchSessionsOut{}, err
+	}
 	res, err := t.svc.Search(ctx, service.SearchRequest{
+		Timezone:   zone,
 		DateFrom:   in.DateFrom,
 		DateTo:     in.DateTo,
 		Query:      in.Query,
@@ -242,7 +266,7 @@ func (t *toolset) searchSessions(
 	}
 	now := t.clock()
 	activity := make(map[string]string)
-	out := searchSessionsOut{Results: make([]sessionHit, 0, len(res.Results))}
+	out := searchSessionsOut{Timezone: zone, Results: make([]sessionHit, 0, len(res.Results))}
 	for _, r := range res.Results {
 		if !in.IncludeActive {
 			act := r.SessionEndedAt
@@ -383,6 +407,7 @@ func (t *toolset) listRecall(ctx context.Context, _ *mcp.CallToolRequest, in lis
 // --- list_sessions ---
 
 type listSessionsIn struct {
+	Timezone         string   `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	Project          string   `json:"project,omitempty" jsonschema:"Filter by project name."`
 	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
 	Agent            string   `json:"agent,omitempty" jsonschema:"Filter by agent (e.g. claude, codex, gemini, antigravity)."`
@@ -410,7 +435,7 @@ type sessionRow struct {
 	Name             string      `json:"name"`
 	StartedAt        string      `json:"started_at"`
 	EndedAt          string      `json:"ended_at"`
-	MessageCount     int         `json:"message_count" jsonschema:"Total stored messages for the session across all roles, including system messages. get_messages always drops system messages, so no roles filter makes its returned count match this; reconcile instead via message_count = returned + filtered summed over a full get_messages pagination sweep."`
+	MessageCount     int         `json:"message_count" jsonschema:"Total stored messages across all roles, including system messages. get_messages always drops system messages, so no roles filter makes its returned count match this; reconcile instead via message_count = returned + filtered summed over a full get_messages pagination sweep."`
 	UserMessageCount int         `json:"user_message_count" jsonschema:"Stored user-role messages, excluding those flagged as system-injected."`
 	OutputTokens     int64       `json:"output_tokens,omitempty"`
 	Outcome          string      `json:"outcome,omitempty"`
@@ -424,6 +449,7 @@ type sessionRow struct {
 }
 
 type listSessionsOut struct {
+	Timezone   string       `json:"timezone"`
 	Sessions   []sessionRow `json:"sessions"`
 	Total      int          `json:"total"`
 	NextCursor string       `json:"next_cursor,omitempty"`
@@ -434,9 +460,13 @@ type listSessionsOut struct {
 func (t *toolset) listSessions(
 	ctx context.Context, _ *mcp.CallToolRequest, in listSessionsIn,
 ) (*mcp.CallToolResult, listSessionsOut, error) {
+	zone, err := toolTimezone(in.Timezone)
+	if err != nil {
+		return nil, listSessionsOut{}, err
+	}
 	// A project_key already selects one project, so the plain branch name
 	// narrows it to that branch.
-	gitBranch, err := in.GitBranch, error(nil)
+	gitBranch := in.GitBranch
 	// The service trims the key, so a blank key selects no project.
 	if in.Project != "" || strings.TrimSpace(in.ProjectKey) == "" {
 		gitBranch, err = mcpBranchToken(in.Project, in.GitBranch)
@@ -450,6 +480,7 @@ func (t *toolset) listSessions(
 		Agent:              in.Agent,
 		Machine:            in.Machine,
 		GitBranch:          gitBranch,
+		Timezone:           zone,
 		DateFrom:           in.DateFrom,
 		DateTo:             in.DateTo,
 		ActiveSince:        in.ActiveSince,
@@ -468,6 +499,7 @@ func (t *toolset) listSessions(
 		return nil, listSessionsOut{}, err
 	}
 	out := listSessionsOut{
+		Timezone:        zone,
 		Sessions:        make([]sessionRow, 0, len(res.Sessions)),
 		Total:           res.Total,
 		NextCursor:      res.NextCursor,
@@ -484,7 +516,7 @@ func toSessionRow(s db.Session) sessionRow {
 	if name == "" {
 		name = strval(s.FirstMessage)
 	}
-	name, _ = truncate(name, nameMaxChars)
+	name, _ = truncate(secrets.Redact(name), nameMaxChars)
 	return sessionRow{
 		SessionID:        s.ID,
 		WebURL:           s.WebURL,
@@ -771,7 +803,7 @@ func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int
 	if !ok {
 		return messageOut{}, false
 	}
-	content, cut := truncate(text, maxChars)
+	content, cut := truncatePage(text, maxChars)
 	mo := messageOut{
 		Ordinal:    m.Ordinal,
 		Role:       m.Role,
@@ -1148,7 +1180,7 @@ func (t *toolset) getMessageBodyContinuation(
 	if cursor.Offset >= len(runes) {
 		return nil, getMessagesOut{}, errors.New("invalid body_cursor offset")
 	}
-	end := min(cursor.Offset+maxChars, len(runes))
+	end := cursor.Offset + utf8.RuneCountInString(wholePrefix(string(runes[cursor.Offset:]), maxChars))
 	mo := messageOut{
 		Ordinal: message.Ordinal, Role: message.Role, Content: string(runes[cursor.Offset:end]),
 		Timestamp: message.Timestamp, Model: message.Model, HasToolUse: message.HasToolUse,
@@ -1178,6 +1210,7 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
+	Timezone         string   `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	Operation        string   `json:"operation,omitempty" jsonschema:"Only calls that read or wrote files: read or write. Searches tool input; not with failed."`
 	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
@@ -1208,10 +1241,11 @@ type searchContentIn struct {
 // contextMessage is a truncated view of a service-level db.Message, used
 // for search_content's inline context_before/context_after.
 type contextMessage struct {
-	Ordinal  int    `json:"ordinal"`
-	Role     string `json:"role"`
-	Content  string `json:"content"`
-	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
+	Truncated bool   `json:"truncated,omitzero"`
+	Ordinal   int    `json:"ordinal"`
+	Role      string `json:"role"`
+	Content   string `json:"content"`
+	IsSystem  bool   `json:"is_system,omitzero"`
 }
 
 // toContextMessages converts a match's context window. With excludeSystem it
@@ -1223,9 +1257,9 @@ func toContextMessages(msgs []db.Message, excludeSystem bool) []contextMessage {
 		if excludeSystem && (m.IsSystem || db.IsSystemPrefixed(m.Content, m.Role)) {
 			continue
 		}
-		content, _ := truncate(m.Content, contextMessageMaxChars)
+		content, truncated := truncate(m.Content, contextMessageMaxChars)
 		out = append(out, contextMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem,
+			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem, Truncated: truncated,
 		})
 	}
 	if len(out) == 0 {
@@ -1247,7 +1281,7 @@ type contentMatch struct {
 	Ordinal         int      `json:"ordinal"`
 	Timestamp       string   `json:"timestamp"`
 	Snippet         string   `json:"snippet"`
-	MatchedWords    int      `json:"matched_words" jsonschema:"Retained query words the match holds in ranked word search, after dropping unquoted stop words. Zero for other searches."`
+	MatchedWords    int      `json:"matched_words" jsonschema:"Query words matched in ranked word search, else zero. Unquoted stop words count only in default SQLite CJK searches."`
 	Score           *float64 `json:"score,omitempty" jsonschema:"Relevance score for semantic/hybrid modes; omitted for substring/regex/fts."`
 	OrdinalRange    [2]int   `json:"ordinal_range" jsonschema:"[start, end] ordinals of the match's conversation unit; both equal ordinal for single-message units."`
 	Subordinate     bool     `json:"subordinate,omitzero" jsonschema:"True for a match in a sidechain run or subagent/fork session."`
@@ -1265,6 +1299,7 @@ type contentMatch struct {
 }
 
 type searchContentOut struct {
+	Timezone       string                      `json:"timezone"`
 	Note           string                      `json:"note,omitempty"`
 	Hints          []service.ContentSearchHint `json:"hints,omitempty"`
 	Matches        []contentMatch              `json:"matches"`
@@ -1326,9 +1361,10 @@ func validateSearchDates(from, to string) error {
 }
 
 func (t *toolset) countContentMatches(ctx context.Context, req service.ContentSearchRequest, legacy bool, keep func(db.ContentMatch) bool) (int, bool, error) {
-	req.Context, req.Limit = 0, maxContentSearchLimit
+	req.Context = 0
 	cursor, total, scanned := 0, 0, 0
 	for {
+		req.Limit = contentTotalCap - scanned
 		req.Cursor = cursor
 		res, err := t.svc.SearchContent(ctx, req)
 		if err != nil {
@@ -1363,6 +1399,10 @@ func searchPattern(in searchContentIn) (string, error) {
 func (t *toolset) searchContent(
 	ctx context.Context, _ *mcp.CallToolRequest, in searchContentIn,
 ) (*mcp.CallToolResult, searchContentOut, error) {
+	zone, err := toolTimezone(in.Timezone)
+	if err != nil {
+		return nil, searchContentOut{}, err
+	}
 	if in.Cursor < 0 {
 		return nil, searchContentOut{}, errors.New("cursor must not be negative")
 	}
@@ -1444,6 +1484,7 @@ func (t *toolset) searchContent(
 		FailedOnly:         in.Failed,
 		Tool:               in.Tool,
 		Operation:          in.Operation,
+		Timezone:           zone,
 		DateFrom:           in.DateFrom,
 		DateTo:             in.DateTo,
 		Limit:              limit,
@@ -1476,6 +1517,7 @@ func (t *toolset) searchContent(
 	}
 	legacy := cutoff != "" && !res.ActiveFilterApplied
 	out := searchContentOut{
+		Timezone:       zone,
 		Matches:        make([]contentMatch, 0, len(res.Matches)),
 		ActivityCutoff: cutoff,
 		EffectiveMode:  cmp.Or(res.EffectiveMode, mode, "substring"),
@@ -1597,6 +1639,7 @@ func isContentSearchTimeout(err error) bool {
 // --- get_usage_summary ---
 
 type usageSummaryIn struct {
+	Timezone  string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	From      string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD)."`
 	To        string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD)."`
 	Project   string `json:"project,omitempty" jsonschema:"Filter by project."`
@@ -1606,9 +1649,14 @@ type usageSummaryIn struct {
 	ByBranch  bool   `json:"by_branch,omitempty" jsonschema:"Add cost per (project, branch) in branchTotals and each day's branchBreakdowns."`
 }
 
+type usageSummaryOut struct {
+	Timezone                    string `json:"timezone"`
+	*service.UsageSummaryResult `json:",inline"`
+}
+
 func (t *toolset) usageSummary(
 	ctx context.Context, _ *mcp.CallToolRequest, in usageSummaryIn,
-) (*mcp.CallToolResult, *service.UsageSummaryResult, error) {
+) (*mcp.CallToolResult, *usageSummaryOut, error) {
 	// The usage filter accepts a comma-separated project list, but a branch
 	// token binds to exactly one project; encoding a CSV project into the
 	// token would AND contradictory predicates and silently return zeros.
@@ -1620,9 +1668,13 @@ func (t *toolset) usageSummary(
 	if err != nil {
 		return nil, nil, err
 	}
+	zone, err := toolTimezone(in.Timezone)
+	if err != nil {
+		return nil, nil, err
+	}
 	res, err := t.svc.UsageSummary(ctx, service.UsageRequest{
-		From:      in.From,
-		To:        in.To,
+		From: in.From,
+		To:   t.reportEnd(in.To, zone), Timezone: zone,
 		Project:   in.Project,
 		Agent:     in.Agent,
 		Machine:   in.Machine,
@@ -1637,7 +1689,7 @@ func (t *toolset) usageSummary(
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, res, nil
+	return nil, &usageSummaryOut{Timezone: zone, UsageSummaryResult: res}, nil
 }
 
 type fileReferencesIn struct {

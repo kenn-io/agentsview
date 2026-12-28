@@ -22,6 +22,7 @@ import (
 
 var (
 	ErrSourceChanged       = errors.New("rawcapture: source changed during capture")
+	ErrSourceUnreadable    = errors.New("rawcapture: no permission to read a source file")
 	ErrUnsupportedSnapshot = errors.New("rawcapture: provider snapshot requirement is not implemented")
 	ErrUnsupportedProvider = errors.New("rawcapture: provider does not support raw capture")
 	errCleanupIncomplete   = errors.New("rawcapture: cleanup incomplete")
@@ -95,9 +96,14 @@ type Capturer struct {
 
 // New constructs a capturer over one durable checkpoint store.
 func New(store *rawcheckpoint.Store) *Capturer {
+	return NewWithLimits(store, rawsync.DefaultManifestLimits())
+}
+
+// NewWithLimits constructs a capturer for custody with other manifest limits.
+func NewWithLimits(store *rawcheckpoint.Store, limits rawsync.ManifestLimits) *Capturer {
 	return &Capturer{
 		store: store, files: defaultFileOperations(),
-		manifestLimits: rawsync.DefaultManifestLimits(),
+		manifestLimits: limits,
 		sqliteBackup:   sqliteOnlineBackup,
 		discardObjects: store.DiscardUnreferencedObjects,
 	}
@@ -617,9 +623,7 @@ func (c *Capturer) observePlan(
 			if errors.Is(err, os.ErrNotExist) || statErr != nil || !os.SameFile(rootedInfo, currentInfo) {
 				return nil, 0, ErrSourceChanged
 			}
-			return nil, 0, fmt.Errorf(
-				"rawcapture: open %q: %w", entry.planned.Path, sanitizeFilesystemError(err),
-			)
+			return nil, 0, openSourceError(entry.planned.Path, err)
 		}
 		info, err := file.Stat()
 		if err != nil {
@@ -657,6 +661,14 @@ func (c *Capturer) observePlan(
 	return observed, sourceBytes, nil
 }
 
+func openSourceError(path string, err error) error {
+	cause := sanitizeFilesystemError(err)
+	if errors.Is(err, os.ErrPermission) {
+		cause = fmt.Errorf("%w: %w", ErrSourceUnreadable, cause)
+	}
+	return fmt.Errorf("rawcapture: open %q: %w", path, cause)
+}
+
 func (c *Capturer) openObservedFile(observed observedCaptureEntry) (*os.File, error) {
 	file, err := c.files.openRoot(observed.root, observed.relative)
 	if err != nil {
@@ -664,9 +676,7 @@ func (c *Capturer) openObservedFile(observed observedCaptureEntry) (*os.File, er
 		if errors.Is(err, os.ErrNotExist) || statErr != nil || !os.SameFile(observed.info, current) {
 			return nil, ErrSourceChanged
 		}
-		return nil, fmt.Errorf(
-			"rawcapture: open %q: %w", observed.planned.Path, sanitizeFilesystemError(err),
-		)
+		return nil, openSourceError(observed.planned.Path, err)
 	}
 	info, err := file.Stat()
 	if err != nil {

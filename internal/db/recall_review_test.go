@@ -88,7 +88,7 @@ func TestReviewRecallEntryTransitions(t *testing.T) {
 				GitBranch: "feature", Agent: "codex",
 				SourceSessionID: "review-session", SourceEpisodeID: "episode-1",
 				SourceRunID: "run-1", ExtractorMethod: "turns-v1", Model: "model-1",
-				Transferable: true, ProvenanceOK: tt.provenance,
+				ProvenanceOK: tt.provenance,
 				Evidence: []RecallEvidence{{
 					SessionID: "review-session", MessageStartOrdinal: 3,
 					MessageEndOrdinal: 4, Snippet: "Use the shorter command.",
@@ -133,7 +133,7 @@ func TestReviewRecallEntryTransitions(t *testing.T) {
 			assert.Equal(t, before.SourceRunID, got.SourceRunID)
 			assert.Equal(t, before.ExtractorMethod, got.ExtractorMethod)
 			assert.Equal(t, before.Model, got.Model)
-			assert.Equal(t, before.Transferable, got.Transferable)
+			assert.Equal(t, tt.action == RecallReviewApprove, got.Transferable)
 			assert.Equal(t, before.ProvenanceOK, got.ProvenanceOK)
 			assert.Equal(t, before.CreatedAt, got.CreatedAt)
 			assert.NotEqual(t, before.UpdatedAt, got.UpdatedAt)

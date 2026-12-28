@@ -19,6 +19,7 @@ import (
 	gosync "sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -27,6 +28,27 @@ import (
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/codebuff"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/cowork"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/gemini"
+	"go.kenn.io/agentsview/internal/parser/hermes"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
+	"go.kenn.io/agentsview/internal/parser/openclaw"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/qoder"
+	"go.kenn.io/agentsview/internal/parser/reasonix"
+	"go.kenn.io/agentsview/internal/parser/shelley"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
+	"go.kenn.io/agentsview/internal/parser/zcode"
+	"go.kenn.io/agentsview/internal/parser/zed"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/sync/failurecache"
 	"go.kenn.io/kit/atomicfile"
@@ -200,7 +222,8 @@ func (metrics *reconciliationRuntimeMetrics) snapshot(
 func isIntentionalSessionSkip(err error) bool {
 	return errors.Is(err, db.ErrSessionExcluded) ||
 		errors.Is(err, db.ErrSessionTrashed) ||
-		errors.Is(err, db.ErrSessionPushConflict)
+		errors.Is(err, db.ErrSessionPushConflict) ||
+		errors.Is(err, db.ErrLongerCopyStored)
 }
 
 // Emitter is notified after a sync pass writes data. Implementations
@@ -389,6 +412,9 @@ type Engine struct {
 	// During a resync/rebuild it points at the original DB while
 	// e.db points at the fresh one; nil means e.db is the archive.
 	archiveStore db.Store
+	// longerArchived collects the IDs of sessions that a rebuild wrote from a
+	// shorter copy than the archived one; see restoreLongerCopies.
+	longerArchived *gosync.Map
 	// archiveRebuildIndex snapshots source ownership in the original archive
 	// for one rebuild; nil outside a rebuild, where e.db is queried instead.
 	archiveRebuildIndex *archiveRebuildIndex
@@ -476,8 +502,8 @@ type Engine struct {
 	// archive audit sets it to catch same-stat in-place rewrites that
 	// append-trust would otherwise keep stale.
 	checkpointAudit atomic.Bool
-	// soleArchiveWriter permits a pass-start freshness snapshot while startup
-	// holds the archive write lock and no other archive writer can run.
+	// soleArchiveWriter permits a pass-start freshness snapshot while the engine
+	// has exclusive write access to the archive.
 	soleArchiveWriter atomic.Bool
 	// idPrefix and pathRewriter support remote sync:
 	// prefix all session IDs to avoid collisions, rewrite
@@ -808,7 +834,7 @@ func NewEngine(ctx context.Context,
 	}
 	skipHashKeys, _ := normalizeSourceHashSkipCache(skipCache, nil)
 
-	providerFactories := parser.ProviderFactories()
+	providerFactories := providers.Factories()
 	if cfg.ProviderFactories != nil {
 		providerFactories = append([]parser.ProviderFactory(nil), cfg.ProviderFactories...)
 	}
@@ -1214,13 +1240,13 @@ func (e *Engine) newPendingProviderStatHash(
 		digest:       digest,
 	}
 	if agent == parser.AgentClaude {
-		if metaPath, ok := parser.ClaudeSubagentMetaPath(physicalPath); ok {
+		if metaPath, ok := claude.ClaudeSubagentMetaPath(physicalPath); ok {
 			if e.pathRewriter != nil {
 				h.metaTargetKey = e.pathRewriter(metaPath)
-				h.metaDigest = parser.ClaudeSubagentMetaContentHash(ctx, physicalPath)
+				h.metaDigest = claude.ClaudeSubagentMetaContentHash(ctx, physicalPath)
 			} else {
 				h.metaTargetKey = metaPath
-				h.metaDigest = parser.ClaudeSubagentMetaStatHash(ctx, physicalPath)
+				h.metaDigest = claude.ClaudeSubagentMetaStatHash(ctx, physicalPath)
 			}
 		}
 	}
@@ -1248,7 +1274,7 @@ func (e *Engine) capturePendingProviderStatHash(
 	if e.providerStatDigestEligible(agent) {
 		var digest uint64
 		if agent == parser.AgentClaude {
-			digest = parser.ClaudeMultiFileStatHash(ctx, physicalPath)
+			digest = claude.ClaudeMultiFileStatHash(ctx, physicalPath)
 		} else {
 			digest = hasher.ComputeMultiFileStatHash(physicalPath)
 		}
@@ -1411,7 +1437,7 @@ func migrateLegacyCodexExecSkips(ctx context.Context,
 	var legacy []string
 	for path, mtime := range skipCache {
 		if strings.HasSuffix(path, ".jsonl") &&
-			parser.IsCodexExecSessionFile(path) {
+			codex.IsCodexExecSessionFile(path) {
 			legacy = append(legacy, path)
 			continue
 		}
@@ -1519,7 +1545,7 @@ func IsVisualStudioCopilotSkipPath(path string) bool {
 	if parser.IsVisualStudioCopilotTraceFile(path) {
 		return true
 	}
-	_, _, ok := parser.SplitVisualStudioCopilotVirtualPath(path)
+	_, _, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(path)
 	return ok
 }
 
@@ -1621,8 +1647,8 @@ func (e *Engine) Machine() string {
 	return e.machine
 }
 
-// SetSoleArchiveWriter permits a pass-start snapshot while the startup worker
-// owns the archive write lock and the daemon has not opened the archive.
+// SetSoleArchiveWriter permits a pass-start snapshot while the caller
+// owns the archive write lock and no other writer can run.
 func (e *Engine) SetSoleArchiveWriter(enabled bool) { e.soleArchiveWriter.Store(enabled) }
 
 // SetCheckpointAudit enables or disables the checkpoint-bypassing content
@@ -1653,10 +1679,11 @@ func (j *syncJob) containerResultPath() string {
 	return j.path
 }
 
-const (
-	reconciliationRetryPathLimit     = 256
-	reconciliationRetryPathByteLimit = 64 * 1024
-)
+const reconciliationRetryPathLimit = 256
+
+// reconciliationRetryPathByteLimit is a variable so tests can cross it with a
+// short path.
+var reconciliationRetryPathByteLimit = 64 * 1024
 
 func reconciliationRetryPathBytes(paths []string) int {
 	bytes := 0
@@ -1784,16 +1811,16 @@ func (e *Engine) syncChangedPathsLocked(
 		Phase:  PhaseDiscovering,
 		Detail: "Preparing changed session paths",
 	})
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
+	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
-	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx = codex.WithCodexParentInventoryBatch(ctx)
 	ctx = withSettleUnresolvedCodexForks(ctx)
 	paths = e.appendWaitingCodexForkPaths(ctx, paths)
 	e.invalidateNativeTitleCache(paths)
 	summary := e.beginChangedPathPass(paths)
 	prepared := e.prepareChangedPathSync(ctx, paths)
 	summary.sources = len(prepared.files)
-	defer func() { log.Print(summary.finish(e, stats)) }()
+	defer summary.log(ctx, e, &stats)
 	if len(prepared.missingPaths) > 0 && ctx.Value(pollScanSyncContextKey{}) != nil {
 		return SyncStats{}, 0, errPollScanPathMissing
 	}
@@ -1942,10 +1969,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 		return stats, tombstoned, err
 	}
 	if !complete {
-		incompleteErr := fmt.Errorf(
-			"changed-path sync incomplete: %d source or archive failures",
-			stats.Failed,
-		)
+		incompleteErr := stats.sourceFailureError("changed-path sync incomplete")
 		if stats.Deferred > 0 {
 			incompleteErr = &incompleteReconciliationError{
 				deferred:    stats.Deferred,
@@ -2038,7 +2062,7 @@ func omitMissingPersistentContainerPaths(
 	return slices.DeleteFunc(missingPaths, func(missingPath string) bool {
 		for _, file := range files {
 			if file.ProviderSource == nil ||
-				!parser.IsOmnigentContainerSource(*file.ProviderSource) {
+				!omnigent.IsOmnigentContainerSource(*file.ProviderSource) {
 				continue
 			}
 			container := providerDiscoveredPath(*file.ProviderSource)
@@ -2368,7 +2392,7 @@ func (e *Engine) classifyProviderChangedPathWithSummaryFailures(
 				if eventKind == "remove" &&
 					filepath.Clean(sourcePath) == filepath.Clean(path) &&
 					!parser.IsRegularFile(sourcePath) &&
-					!parser.IsOmnigentContainerSource(source) &&
+					!omnigent.IsOmnigentContainerSource(source) &&
 					!providerDeletedPhysicalSQLiteSource(agent, sourcePath) &&
 					!providerVirtualSourceContainerExists(sourcePath) {
 					continue
@@ -2424,7 +2448,7 @@ func (e *Engine) expandOmnigentInheritedMetadataSources(
 		if sourcePath != "" {
 			seenSources[sourcePath] = struct{}{}
 		}
-		rawID, found := parser.OmnigentMemberSessionID(source)
+		rawID, found := omnigent.OmnigentMemberSessionID(source)
 		if !found {
 			continue
 		}
@@ -2638,7 +2662,7 @@ func providerChangedPathForceParse(
 		// events keep the force so deletion still re-emits.
 		if eventKind != "remove" &&
 			agent == parser.AgentGemini &&
-			parser.IsGeminiProjectMetadataFile(eventPath) {
+			gemini.IsGeminiProjectMetadataFile(eventPath) {
 			return false
 		}
 		// A Hermes/Augure Desktop state.db event's orphan-transcript
@@ -2679,7 +2703,7 @@ func providerVirtualSourceBackedByEvent(sourcePath, eventPath string) bool {
 	return eventPath == dbPath ||
 		eventPath == dbPath+"-wal" ||
 		eventPath == dbPath+"-shm" ||
-		(filepath.Base(dbPath) == parser.WindsurfStateDBName &&
+		(filepath.Base(dbPath) == windsurf.WindsurfStateDBName &&
 			eventPath == filepath.Join(filepath.Dir(dbPath), "workspace.json"))
 }
 
@@ -2720,8 +2744,8 @@ func providerVirtualSourceContainerExists(path string) bool {
 // the container hash and parser data version instead of a stored-row check,
 // and container parses are cached only after their member writes commit.
 func providerPersistentSharedContainerSource(source parser.SourceRef) bool {
-	return parser.IsOmnigentContainerSource(source) ||
-		parser.IsCursorIDEContainerSource(source)
+	return omnigent.IsOmnigentContainerSource(source) ||
+		cursor.IsCursorIDEContainerSource(source)
 }
 
 func providerDeletedPhysicalSQLiteSource(
@@ -2731,7 +2755,7 @@ func providerDeletedPhysicalSQLiteSource(
 	case parser.AgentZed:
 		return filepath.Base(path) == "threads.db"
 	case parser.AgentZCode:
-		return filepath.Base(path) == parser.ZCodeDBName
+		return filepath.Base(path) == zcode.ZCodeDBName
 	case parser.AgentGoose:
 		return filepath.Base(path) == parser.GooseDBName
 	case parser.AgentShelley:
@@ -3518,6 +3542,7 @@ func protectedFileSessionCount(ctx context.Context,
 		parser.AgentOpenCode,
 		parser.AgentKilo,
 		parser.AgentMiMoCode,
+		parser.AgentZed,
 	} {
 		count -= countRootSessionsForAgent(ctx,
 			database, agent, machine, idPrefix, scoped,
@@ -3548,7 +3573,7 @@ func protectedFileSessionCount(ctx context.Context,
 		}
 		def, ok := parser.AgentByType(providerAgent)
 		if !ok || (!def.FileBased && agent != parser.AgentDevin) ||
-			isOpenCodeFormatStorageAgent(agent) {
+			isOpenCodeFormatStorageAgent(agent) || agent == parser.AgentZed {
 			continue
 		}
 		count -= countRootSessionsForAgent(ctx,
@@ -3671,10 +3696,9 @@ func (e *Engine) syncThenRunLocked(
 			return stats, resyncErr
 		}
 		if stats.Aborted && ctx.Err() == nil {
-			stats = e.syncAllLocked(
-				ctx, onProgress, time.Time{}, nil,
-				writeMode, true, false,
-			)
+			reason := withFileFailure(stats.FileFailure, passAbortCause(ctx, stats))
+			stats = e.syncAllLocked(ctx, onProgress, time.Time{}, nil, writeMode, true, false)
+			stats.RebuildRefused = reason
 		}
 	} else {
 		stats = e.syncAllLocked(
@@ -4156,6 +4180,11 @@ func (e *Engine) lockSync(try bool) error {
 		e.syncMu.Lock()
 	}
 	return nil
+}
+
+// LiveSyncWaiting reports whether a live sync is next in line for the sync lock.
+func (e *Engine) LiveSyncWaiting() bool {
+	return e.syncMu.liveWaiting()
 }
 
 func (e *Engine) lockLiveSync(try bool) error {
@@ -4710,31 +4739,18 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
 	_, incomplete := errors.AsType[*incompleteReconciliationError](err)
-	if len(stats.vanishedSources) > 0 && stats.Failed > 0 {
-		stats.Aborted = true
-		if incomplete {
-			// Discard the narrow retry scope because pages remain unprocessed.
-			err = errors.New("watch root reconciliation stopped after a source vanished with failed files: " + err.Error())
-		} else if err == nil {
-			err = errors.New("watch root reconciliation stopped after a source vanished with failed files")
-		}
-	}
-	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
+	if len(stats.vanishedSources) > 0 && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
 		accumulated := new(SyncStats)
 		*accumulated = stats
+		e.forgetFileFailures(ctx, accumulated)
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
 		mergeReconciliationSyncStats(accumulated, retry)
 		stats = *accumulated
 		stats.providerFailures = retry.providerFailures
 		tombstoned += retryTombstoned
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr
-		if len(retry.vanishedSources) > 0 {
-			// Unwrapped, so the retry covers every root, not only deferred paths.
-			stats.Aborted = true
-			err = errors.New("watch root reconciliation stopped after another source vanished")
-		}
 	}
 	if len(wakePaths) > 0 && ctx.Err() == nil && !stats.Aborted {
 		wakeStats, wakeTombstoned, wakeErr := e.syncChangedPathsLocked(ctx, wakePaths)
@@ -4768,6 +4784,20 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		e.operationDiagnostics.active.Load().recordStats(titleStats)
 	}
 	return stats, tombstoned, eligibility, err
+}
+
+// forgetFileFailures drops a scan's failed files and their cached failures, so
+// the rescan reads them again and its result alone says which still fail. Past
+// the retry path limit the names are gone, so the earlier count stays.
+func (e *Engine) forgetFileFailures(ctx context.Context, stats *SyncStats) {
+	if stats.fileRetryOverflow {
+		return
+	}
+	for _, path := range stats.fileRetryPaths {
+		e.clearSkip(ctx, path)
+	}
+	stats.Failed -= stats.fileFailures
+	stats.fileFailures, stats.FileFailure, stats.fileRetryPaths = 0, "", nil
 }
 
 // ReconcileWatchRootsAfterLostEvents is the watcher-overflow entrypoint. It is
@@ -4927,6 +4957,10 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		return SyncStats{Aborted: true}, metrics, 0, eligibility, nil, err
 	}
 	ctx = e.parsePolicyContext(ctx)
+	if force {
+		// Lost events can hide a rewrite that append-trust would keep stale.
+		defer e.checkpointAudit.Store(e.checkpointAudit.Swap(true))
+	}
 	op := e.operationDiagnostics.active.Load()
 	op.beginReconciliation()
 	defer func() { op.reconciled(stats) }()
@@ -4954,9 +4988,11 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		stats.Aborted = true
 		return stats, metrics, 0, eligibility, nil, err
 	}
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
+	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
-	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx = codex.WithCodexParentInventoryBatch(ctx)
+	ctx, listings := parser.WithS3ListingErrors(ctx)
+	defer func() { stats.recordS3ListingErrors(listings()) }()
 	ctx = withSettleUnresolvedCodexForks(ctx)
 	// Share S3 Codex parent downloads across every reconciliation page.
 	ctx, closeS3ParentCache := withS3CodexParentCache(ctx)
@@ -5082,18 +5118,15 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			break
 		}
 		op.setPhase("rehydration")
-		files, err := e.rehydrateReconciliationPage(
+		baselineTracker := newReconciliationBaselineTracker()
+		files, vanished, err := e.rehydrateReconciliationPage(
 			ctx, page, providers, force,
 		)
+		stats.vanishedSources = append(stats.vanishedSources, vanished...)
+		for _, source := range vanished {
+			baselineTracker.addFailedPath(source.FilePath)
+		}
 		if err != nil {
-			if missing, ok := errors.AsType[*vanishedReconciliationSourceError](err); ok {
-				for _, candidate := range page {
-					if candidate.Path == missing.path {
-						stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
-					}
-				}
-				break
-			}
 			stats.Aborted = ctx.Err() != nil
 			stats.providerFailures++
 			retErr = err
@@ -5106,7 +5139,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		if verifiedPass != 0 {
 			e.markVerifiedDiscoveredSources(files)
 		}
-		baselineTracker := newReconciliationBaselineTracker()
 		pageCtx := context.WithValue(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
@@ -5138,14 +5170,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 				),
 				cleanupErr,
 			)
-			break
-		}
-		if len(stats.vanishedSources) > 0 {
-			if err := e.revokeRejectedReconciliationBaselines(ctx, baselineTracker.listRejected(), baselineTracker.listRejectedExactOwnerships()); err != nil {
-				stats.RecordFailed()
-				stats.Aborted = true
-				retErr = err
-			}
 			break
 		}
 		authority := newReconciliationAuthority(authoritativeProviders, providers, completedScopes, spool)
@@ -5281,7 +5305,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		}
 	}
 	canTombstoneCompletedScopes :=
-		retErr == nil && len(stats.vanishedSources) == 0 &&
+		retErr == nil &&
 			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
@@ -5305,6 +5329,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			roots:       retryRoots,
 			paths:       retryPaths,
 			overflow:    overflow,
+			fileFailure: stats.FileFailure,
 			fileOnly:    failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
 			completed:   completedScopes,
 			cause:       discoveryErr,
@@ -5651,7 +5676,9 @@ func (e *Engine) streamReconciliationCandidates(
 	containerListsWatermarkOnly := e.sqliteContainerListsWatermarkOnly(
 		preContainerStates,
 	)
+	state := handoffPassFrom(ctx)
 	for _, plan := range plans {
+		writes := parser.ReconciliationCacheWrites(ctx)
 		agent := plan.agent
 		if plan.err != nil {
 			failures++
@@ -5757,6 +5784,13 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 			}
 			err = discover(ctx, func(source parser.SourceRef) error {
+				// A handoff empties the pass cache. Aider, Visual Studio
+				// Copilot, and other providers fill it while listing and read
+				// it back before they finish, so emptying it mid-listing loses
+				// conversations or renumbers them.
+				if canHandoffLive(ctx, state) && parser.ReconciliationCacheWrites(ctx) == writes && e.handoffLive(ctx) {
+					writes = parser.ReconciliationCacheWrites(ctx)
+				}
 				emitted = true
 				candidate, ok := e.reconciliationCandidate(ctx,
 					provider, source, rankingRoots, watchRoots,
@@ -5991,23 +6025,24 @@ type reconciliationProviderScope struct {
 }
 
 type incompleteReconciliationError struct {
-	failures  int
-	deferred  int
-	roots     []string
-	paths     []string
-	overflow  bool
-	completed []reconciliationProviderScope
-	cause     error
-	deferOnly bool
-	yieldOnly bool
-	fileOnly  bool
+	failures    int
+	deferred    int
+	roots       []string
+	paths       []string
+	overflow    bool
+	completed   []reconciliationProviderScope
+	cause       error
+	deferOnly   bool
+	yieldOnly   bool
+	fileOnly    bool
+	fileFailure string
 	// retryCauses is a bounded sample of why results need retry.
 	retryCauses string
 }
 
 func (e *incompleteReconciliationError) Error() string {
 	if e.fileOnly {
-		return "watch root reconciliation could not read session files"
+		return withFileFailure(e.fileFailure, "watch root reconciliation could not read session files")
 	}
 	if e.failures == 0 {
 		msg := fmt.Sprintf(
@@ -6361,24 +6396,25 @@ func (e *Engine) markVanishedSourcesMissing(ctx context.Context, agent string, r
 	return errors.Join(err, e.revokeRejectedReconciliationBaselines(ctx, nil, rejected))
 }
 
-type vanishedReconciliationSourceError struct{ path string }
-
-func (e *vanishedReconciliationSourceError) Error() string {
-	return "reconciliation source vanished: " + e.path
-}
-
+// rehydrateReconciliationPage returns the page's loaded files and the
+// candidates whose files are gone.
 func (e *Engine) rehydrateReconciliationPage(
 	ctx context.Context, page []reconciliationCandidate,
 	providers map[parser.AgentType]parser.Provider,
 	force bool,
-) ([]parser.DiscoveredFile, error) {
+) ([]parser.DiscoveredFile, []db.SessionSourcePath, error) {
 	e.refreshReconciliationPageContainerCaptures(page)
 	files := make([]parser.DiscoveredFile, 0, len(page))
+	var vanished []db.SessionSourcePath
 	for _, candidate := range page {
-		forceCandidate := force
+		// A forced pass verifies Codex-format content through the checkpoint
+		// audit, so re-parsing is only needed where that finds a change. Other
+		// providers can rewrite a source without moving what their checks
+		// compare.
+		forceCandidate := force && !isCodexFormatAgent(candidate.Provider)
 		provider := providers[candidate.Provider]
 		if provider == nil {
-			return nil, fmt.Errorf("rehydrate %s source: provider unavailable", candidate.Provider)
+			return nil, nil, fmt.Errorf("rehydrate %s source: provider unavailable", candidate.Provider)
 		}
 		if resolver, ok := provider.(parser.ReconciliationSourceResolver); ok {
 			var source parser.SourceRef
@@ -6395,7 +6431,7 @@ func (e *Engine) rehydrateReconciliationPage(
 				)
 			}
 			if err != nil {
-				return nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
+				return nil, nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
 			}
 			if found && reconciliationSourceIdentity(candidate.Provider, source) == candidate.Identity {
 				if e.applyReconciliationSourceStateIfValid(ctx,
@@ -6426,7 +6462,7 @@ func (e *Engine) rehydrateReconciliationPage(
 			Path: candidate.Path, EventKind: "write", WatchRoot: candidate.WatchRoot,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
+			return nil, nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
 		}
 		var matched *parser.SourceRef
 		for i := range sources {
@@ -6438,9 +6474,10 @@ func (e *Engine) rehydrateReconciliationPage(
 		}
 		if matched == nil {
 			if e.sourcePathMissing(parser.DiscoveredFile{Path: candidate.Path}) {
-				return nil, &vanishedReconciliationSourceError{path: candidate.Path}
+				vanished = append(vanished, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
+				continue
 			}
-			return nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
+			return nil, nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
 		}
 		source := *matched
 		_ = e.applyReconciliationSourceStateIfValid(ctx,
@@ -6467,7 +6504,7 @@ func (e *Engine) rehydrateReconciliationPage(
 		e.noteSQLiteContainerDiscovery(membershipFile)
 		files = append(files, file)
 	}
-	return files, nil
+	return files, vanished, nil
 }
 
 // refreshReconciliationPageContainerCaptures invalidates SQLite container
@@ -6784,6 +6821,9 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Synced += src.Synced
 	dst.Skipped += src.Skipped
 	dst.Failed += src.Failed
+	if dst.FileFailure == "" {
+		dst.FileFailure = src.FileFailure
+	}
 	dst.fileFailures += src.fileFailures
 	if src.fileRetryOverflow {
 		dst.fileRetryOverflow = true
@@ -7009,9 +7049,11 @@ func (e *Engine) syncAllLocked(
 		}
 	}()
 	ctx = e.parsePolicyContext(ctx)
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
+	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
-	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx = codex.WithCodexParentInventoryBatch(ctx)
+	ctx, listings := parser.WithS3ListingErrors(ctx)
+	defer func() { stats.recordS3ListingErrors(listings()) }()
 	e.refreshSourceIdentities(ctx)
 
 	if recordSyncState {
@@ -7109,7 +7151,7 @@ func (e *Engine) syncAllLocked(
 		// any copy passes the cutoff; otherwise prefer the newest survivor.
 		labeled := make(map[string]parser.DiscoveredFile)
 		for _, file := range all {
-			if file.Agent == parser.AgentCodex && parser.CodexSourceLabelForRoots(e.sources().agentDirs[file.Agent], file.Path) != "" {
+			if file.Agent == parser.AgentCodex && codex.CodexSourceLabelForRoots(e.sources().agentDirs[file.Agent], file.Path) != "" {
 				labeled[discoveredFileKey(file)] = file
 			}
 		}
@@ -7217,16 +7259,18 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	ctx = e.withStorageGateSnapshot(ctx, all)
-	// Promote pending scoped upgrades (CLI or startup) and sole-writer startup
-	// passes (soleArchiveWriter is only set for startup worker runs) to batched
+	// Promote pending scoped upgrades (CLI or startup), sole-writer
+	// passes (startup or first import), and forced
+	// full passes, such as the first import from a remote host, to batched
 	// writes. WriteSessionBatchContext isolates per-session SQL errors via
 	// savepoints, and writeBatchBulkWithOutcomeContext isolates per-session
 	// preparation failures.
+	fullPass := since.IsZero() && scope == nil
 	if writeMode == syncWriteDefault &&
-		(pendingUpgrade || (since.IsZero() && scope == nil && e.soleArchiveWriter.Load())) {
+		(pendingUpgrade || (fullPass && (e.soleArchiveWriter.Load() || e.forceFullParse))) {
 		writeMode = syncWriteBatched
 	}
-	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true}
+	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true || pendingUpgrade}
 	if writeTurnFrom(ctx) != nil {
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}
@@ -7508,6 +7552,7 @@ func (e *Engine) syncAllLocked(
 	if since.IsZero() && scope == nil && e.archiveRebuildIndex == nil {
 		stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
 	}
+	stats.recordS3ListingErrors(listings())
 	// Store the anomaly-folded stats so LastSyncStats (UI) matches the
 	// value returned to the CLI summary. The deferred applyTo only reads
 	// the accumulator, so folding a separate copy here does not
@@ -7549,14 +7594,7 @@ func (e *Engine) recoverVanishedAgent(ctx context.Context, agent parser.AgentTyp
 	ctx = context.WithValue(ctx, recoveryAttemptKey{}, true)
 	ctx = context.WithValue(ctx, recoveryMissingSourcesKey{}, &recoveryMissingSources{agent: string(agent), roots: roots, stats: stats})
 	recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, agent, roots, false, false, nil)
-	if len(recovered.vanishedSources) > 0 {
-		recovered.Aborted = true
-		err = errors.New("watch root reconciliation stopped after another source vanished")
-		if e.onRebuildDeferred != nil && ctx.Err() == nil {
-			e.onRebuildDeferred(WatchBatch{FullSync: true})
-		}
-	}
-	if recovered.Failed > 0 {
+	if recovered.Failed > 0 && (!recovered.OnlyFileFailures() || ctx.Value(startupReconciliationKey{}) == true) {
 		recovered.Aborted = true
 	}
 	incomplete, deferredOnly := err.(*incompleteReconciliationError) //nolint:errorlint // Only a direct deferred error is retryable here.
@@ -7785,7 +7823,7 @@ func codebuffCompositeMtime(path string) (int64, error) {
 		mtime = ct
 	}
 	dir := filepath.Dir(path)
-	for _, name := range parser.CodebuffCompanionFilenames {
+	for _, name := range codebuff.CodebuffCompanionFilenames {
 		companion := filepath.Join(dir, name)
 		if ci, err := os.Stat(companion); err == nil {
 			ts := ci.ModTime().UnixNano()
@@ -7997,7 +8035,7 @@ func (e *Engine) discoveredFileEffectiveMtime(
 	// directory mtimes so deletions remain visible without hashing every
 	// unchanged transcript during each polling pass.
 	if usesCompositeSidecarFreshness(file.Agent, file.Path) {
-		return parser.ClaudeLayoutCompositeMtime(file.Path)
+		return claude.ClaudeLayoutCompositeMtime(file.Path)
 	}
 	// Watermark-only shared-container sources carry their session-row
 	// watermark from discovery. Consulting the provider Fingerprint instead
@@ -8011,7 +8049,7 @@ func (e *Engine) discoveredFileEffectiveMtime(
 	// carried watermark, so the stale value cannot decide the cutoff — fall
 	// through and resolve the live composite instead.
 	if file.ProviderSource != nil {
-		if wm, ok := parser.SourceWatermarkOnlyMTimeNS(*file.ProviderSource); ok {
+		if wm, ok := opencode.SourceWatermarkOnlyMTimeNS(*file.ProviderSource); ok {
 			if dbPath, _, ok := sqliteContainerSourceForFile(file); ok && e.sqliteContainerPassCaptureValid(dbPath) {
 				return wm, nil
 			}
@@ -8052,7 +8090,7 @@ func (e *Engine) discoveredFileEffectiveMtime(
 // into the incremental-sync cutoff check without altering persisted file_mtime
 // or transcript-only hashes.
 func claudeSubagentMetaEffectiveMtime(ctx context.Context, path string, mtime int64) (int64, error) {
-	metaPaths, err := parser.ClaudeSubagentMetaPaths(ctx, path)
+	metaPaths, err := claude.ClaudeSubagentMetaPaths(ctx, path)
 	if err != nil {
 		return 0, err
 	}
@@ -8134,7 +8172,7 @@ func discoveredFileMtime(ctx context.Context,
 	}
 	if file.Agent == parser.AgentKiro {
 		if _, _, ok := parseKiroSQLiteVirtualPath(file.Path); ok {
-			return parser.KiroSQLiteSourceMtime(ctx, file.Path)
+			return kiro.KiroSQLiteSourceMtime(ctx, file.Path)
 		}
 	}
 	if isOpenCodeFormatStorageAgent(file.Agent) {
@@ -8170,14 +8208,14 @@ func discoveredFileMtime(ctx context.Context,
 		return info.ModTime().UnixNano(), nil
 	}
 	if file.Agent == parser.AgentAntigravityCLI {
-		info, err := parser.AntigravityCLIFileInfo(file.Path)
+		info, err := antigravity.AntigravityCLIFileInfo(file.Path)
 		if err != nil {
 			return 0, err
 		}
 		return info.ModTime().UnixNano(), nil
 	}
 	if file.Agent == parser.AgentAntigravity {
-		info, err := parser.AntigravityFileInfo(file.Path)
+		info, err := antigravity.AntigravityFileInfo(file.Path)
 		if err != nil {
 			return 0, err
 		}
@@ -8188,7 +8226,7 @@ func discoveredFileMtime(ctx context.Context,
 		if err != nil {
 			return 0, err
 		}
-		return parser.CoworkSessionMtime(
+		return cowork.CoworkSessionMtime(
 			file.Path, info.ModTime().UnixNano(),
 		), nil
 	}
@@ -8475,7 +8513,13 @@ func (e *Engine) syncProviderDBBacked(
 			}
 		}
 		if cached != nil {
-			_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
+			path := e.effectiveSourcePath(providerDiscoveredPath(source))
+			_, version, active, found := cached.after.State(string(agent), path)
+			if !utf8.ValidString(path) {
+				// The snapshot leaves such a path out.
+				_, version, _, _, found = e.db.GetSourceRepairStateByAgentPath(ctx, path, string(agent))
+				active = found
+			}
 			if found && active && version >= db.CurrentDataVersion() {
 				return queueBaseline(source)
 			}
@@ -9560,6 +9604,9 @@ func (e *Engine) collectAndBatchWithOptions(
 			if options.skipVanishedSources && errors.Is(r.err, os.ErrNotExist) && e.sourcePathMissing(parser.DiscoveredFile{Path: r.path}) {
 				stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(r.agent), FilePath: r.path})
 				stats.RecordSkip()
+				if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
+					tracker.addFailedPath(r.path)
+				}
 				e.noteSQLiteContainerResult(r.containerResultPath(), false)
 				r.releaseAll()
 				maybeLogProgress(i + 1)
@@ -9568,13 +9615,16 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.RecordFailed()
 			if !isS3SourcePath(r.path) {
 				stats.fileFailures++
+				if stats.FileFailure == "" {
+					stats.FileFailure = r.err.Error()
+					if !strings.Contains(stats.FileFailure, r.path) {
+						stats.FileFailure = r.path + ": " + stats.FileFailure
+					}
+				}
 				stats.retainFailedPath(r.path)
 			}
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
-				if tracker.failedPaths == nil {
-					tracker.failedPaths = make(map[string]struct{})
-				}
-				tracker.failedPaths[r.path] = struct{}{}
+				tracker.addFailedPath(r.path)
 			}
 			if r.sourceCwdChanged && e.deferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)
@@ -10980,11 +11030,11 @@ func (e *Engine) providerSourceUnchangedInDB(
 func (e *Engine) claudeSubagentMetaTitleChanged(
 	ctx context.Context, path string,
 ) bool {
-	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
+	metaPath, ok := claude.ClaudeSubagentMetaPath(path)
 	if !ok {
 		return false
 	}
-	if _, err := parser.ClaudeSubagentMetaPaths(ctx, path); err != nil {
+	if _, err := claude.ClaudeSubagentMetaPaths(ctx, path); err != nil {
 		return true
 	}
 	if e.db.ArchiveContent().UsageOnly() {
@@ -10994,9 +11044,9 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 	var currentDigest uint64
 	if e.pathRewriter != nil {
 		lookupMetaPath = e.pathRewriter(metaPath)
-		currentDigest = parser.ClaudeSubagentMetaContentHash(ctx, path)
+		currentDigest = claude.ClaudeSubagentMetaContentHash(ctx, path)
 	} else if e.providerStatDigestEligible(parser.AgentClaude) {
-		currentDigest = parser.ClaudeSubagentMetaStatHash(ctx, path)
+		currentDigest = claude.ClaudeSubagentMetaStatHash(ctx, path)
 	}
 	if currentDigest != 0 && lookupMetaPath != "" {
 		storedDigest, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(
@@ -11018,7 +11068,7 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 			return true
 		}
 	}
-	descs := parser.ClaudeSubagentMetaDescriptions(ctx, path)
+	descs := claude.ClaudeSubagentMetaDescriptions(ctx, path)
 	if !slices.ContainsFunc(descs, func(d string) bool { return d != "" }) {
 		return false
 	}
@@ -11340,7 +11390,7 @@ func (e *Engine) providerStatFreshnessMtime(
 ) int64 {
 	switch agent {
 	case parser.AgentCodebuff, parser.AgentFreebuff:
-		return parser.CodebuffCompanionMtime(lookupPath, chatInfo)
+		return codebuff.CodebuffCompanionMtime(lookupPath, chatInfo)
 	case parser.AgentCodex:
 		return e.codexMetadata().EffectiveMtime(
 			lookupPath, chatInfo.ModTime().UnixNano(),
@@ -11560,7 +11610,7 @@ func (e *Engine) providerSourceFreshBeforeFingerprint(
 	}
 	switch file.Agent {
 	case parser.AgentCowork:
-		mtime := parser.CoworkSessionMtime(path, info.ModTime().UnixNano())
+		mtime := cowork.CoworkSessionMtime(path, info.ModTime().UnixNano())
 		effectiveInfo := fakeSnapshotInfo{
 			fSize:  info.Size(),
 			fMtime: mtime,
@@ -11784,7 +11834,7 @@ func (e *Engine) providerSourceFreshnessByDB(ctx context.Context,
 func (e *Engine) classifyReasonixPath(
 	path string,
 ) (parser.DiscoveredFile, bool) {
-	path, ok := parser.ReasonixCheckpoint(path)
+	path, ok := reasonix.ReasonixCheckpoint(path)
 	if !ok {
 		return parser.DiscoveredFile{}, false
 	}
@@ -12044,7 +12094,8 @@ func (e *Engine) recomputeSignalsFromDBWithHook(
 			)
 		}
 		projectedSession, msgs := e.db.ProjectSessionForStorage(*sess, msgs)
-		update, findings := e.computeSignalsAndSecretsForStorage(projectedSession, msgs)
+		// Offsets must index the saved text, so no image policy applies here.
+		update, findings := computeSignalsAndSecrets(projectedSession, msgs)
 		heapBytes := recomputeHeapBytes(msgs, findings)
 		var state db.SessionSignalState
 		if isCodexFormatAgent(parser.AgentType(sess.Agent)) {
@@ -12475,7 +12526,7 @@ func (e *Engine) preserveUnavailableSourceProjects(
 		return batch, nil
 	}
 
-	snapshots, err := e.db.ListSessionProjectIdentitySnapshotsByID(
+	snapshots, err := e.historyDB().ListSessionProjectIdentitySnapshotsByID(
 		ctx, ids,
 	)
 	if err != nil {
@@ -12489,17 +12540,21 @@ func (e *Engine) preserveUnavailableSourceProjects(
 		}
 	}
 	for id, snapshot := range snapshots {
-		if snapshot.Project == "" ||
-			snapshot.RemoteResolution != export.ProjectResolutionResolved ||
-			snapshot.GitRemote == "" {
+		hasRemote := snapshot.RemoteResolution == export.ProjectResolutionResolved && snapshot.GitRemote != ""
+		hasCheckout := snapshot.WorktreeRelationship == export.WorktreeMain || snapshot.WorktreeRelationship == export.WorktreeLinked
+		if snapshot.Project == "" {
 			continue
 		}
 		for _, i := range indexes[id] {
 			sess := &batch[i].sess
+			cwd := sourceProjectPreservationCwd(batch[i])
 			if !e.sameLocalMachineAttribution(snapshot.Machine, sess.Machine) ||
-				!e.snapshotRootContainsCwd(
-					snapshot.RootPath, sourceProjectPreservationCwd(batch[i]),
-				) {
+				!e.snapshotRootContainsCwd(snapshot.RootPath, cwd) {
+				continue
+			}
+			if !hasRemote && !hasCheckout && snapshot.Project != parser.ExtractProjectFromCwdWithBranchContext(
+				parser.WithoutFilesystemProjectDiscovery(ctx), cwd, sess.GitBranch,
+			) {
 				continue
 			}
 			sess.Project = snapshot.Project
@@ -12696,8 +12751,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			return outcome
 		}
-		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || revisesEarlierMessages(pw.sess.Agent) {
-			// Keep contributing paths and content in the same transaction.
+		if pw.requiresAtomicWrite(claudeSources) || revisesEarlierMessages(pw.sess.Agent) {
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
 			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || stale)
@@ -12725,6 +12779,9 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			case sessionWriteOK, sessionWritePreserved:
 			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
+			case sessionWriteLongerCopyKept:
+				outcome.resolved[i] = true
+				e.cacheLongerCopyKept(pw)
 			case sessionWritePreservedNeedsFullReparse:
 				if err := e.markPreservedTruncatedClaudeForFullReparse(
 					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
@@ -12813,11 +12870,11 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				}
 				werr = e.db.ReplaceSessionContentWithCheckpointAndToolResultImages(ctx,
 					s.ID, msgs, update, findings, cp, blobs,
-					e.toolResultImages,
+					prepared.imagePolicy,
 				)
 			} else {
 				werr = e.db.ReplaceSessionContentWithToolResultImages(ctx,
-					s.ID, msgs, update, findings, e.toolResultImages,
+					s.ID, msgs, update, findings, prepared.imagePolicy,
 				)
 			}
 		} else if replaceMessages {
@@ -12825,7 +12882,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				msgs = []db.Message{}
 			}
 			werr = e.db.ReplaceSessionMessagesWithToolResultImages(ctx,
-				s.ID, msgs, e.toolResultImages,
+				s.ID, msgs, prepared.imagePolicy,
 			)
 		} else {
 			if !e.disableSignalRecompute && ctx.Err() != nil {
@@ -12963,6 +13020,7 @@ const (
 	sessionWritePreserved
 	sessionWritePreservedNeedsFullReparse
 	sessionWriteCwdFiltered
+	sessionWriteLongerCopyKept
 )
 
 func (e *Engine) prepareSessionWrite(
@@ -13032,6 +13090,15 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err := e.applyRemoteRewritesContext(ctx, &s, msgs); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
+	if appendOnlyTranscripts(pw.sess.Agent) {
+		kept, err := e.keepLongerCopy(ctx, &s)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if kept {
+			return preparedSessionWrite{}, sessionWriteLongerCopyKept, nil
+		}
+	}
 	if e.archiveSessionPolicy != nil {
 		keep, err := e.archiveSessionPolicy(ctx, &s, pw.sess.ID)
 		if err != nil || !keep {
@@ -13096,7 +13163,14 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	candidate.Messages, _ = e.projectToolResultImagesForPrepare(candidate.Messages)
+	// Drop already ran when the transcript was read. What reconciliation took
+	// from the archive keeps its images, so neither project nor write under Drop.
+	imagePolicy := e.toolResultImages
+	if imagePolicy != config.ToolResultImagesDrop {
+		candidate.Messages, _ = e.projectToolResultImagesForPrepare(candidate.Messages)
+	} else if history.PriorContributed || (forkState != nil && forkState.PreserveHistory) {
+		imagePolicy = config.ToolResultImagesKeep
+	}
 	if err := ctx.Err(); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
@@ -13109,7 +13183,10 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	prepared := preparedSessionWrite{PreparedSession: rows, codexForkState: forkState, stagedToolKeys: stagedToolKeys}
+	prepared := preparedSessionWrite{
+		PreparedSession: rows, codexForkState: forkState,
+		stagedToolKeys: stagedToolKeys, imagePolicy: imagePolicy,
+	}
 	if forkState != nil {
 		// Totals describe the sanitized message and independent event rows that
 		// will be committed. Session-summary events are not additive usage.
@@ -13140,18 +13217,9 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
-	if candidate.Parsed.Session.Agent == parser.AgentFx && filepath.Base(candidate.Parsed.Session.File.Path) == "log.jsonl" {
-		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
-		if err != nil {
+	if keepsArchivedUsage(candidate.Parsed.Session) {
+		if err := e.keepArchivedUsage(ctx, &prepared.PreparedSession); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
-		}
-		for _, event := range events {
-			if strings.HasSuffix(event.DedupKey, "|v2") || slices.ContainsFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }) {
-				continue
-			}
-			prepared.UsageEvents = append(prepared.UsageEvents, event)
-			prepared.Session.TotalOutputTokens += event.OutputTokens
-			prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
 		}
 	}
 	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
@@ -13166,13 +13234,22 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	if derive && pw.staged == nil && !e.disableSignalRecompute {
 		prepared.Signals, prepared.Findings = e.computeSignalsAndSecretsForStorage(
-			prepared.Session, prepared.Messages,
+			prepared.Session, prepared.Messages, imagePolicy,
 		)
 	}
 	if recordAnomalies {
 		e.recordPreparedSessionAnomalies(pw, prepared)
 	}
 	return prepared, sessionWriteOK, ctx.Err()
+}
+
+// keepsArchivedUsage reports whether archived usage records survive a parse
+// that no longer contains them: Fx logs, and Qwen transcripts, which can be cut
+// short while the archive keeps their replies. Records without a key cannot be
+// matched to the parse, so the parse replaces them.
+func keepsArchivedUsage(s parser.ParsedSession) bool {
+	return s.Agent == parser.AgentQwen ||
+		(s.Agent == parser.AgentFx && filepath.Base(s.File.Path) == "log.jsonl")
 }
 
 func (e *Engine) recordPreparedSessionAnomalies(
@@ -13187,7 +13264,7 @@ func (e *Engine) recordPreparedSessionAnomalies(
 	// carries an "agy-schema:" source_version; count it as an early warning
 	// that a new agy build may have broken the heuristic decode. Reuse the
 	// single-source-of-truth rule so the agent gate stays in one place.
-	if parser.DecodeConfidence(s.Agent, s.SourceVersion) == parser.DecodeConfidenceLow {
+	if antigravity.DecodeConfidence(s.Agent, s.SourceVersion) == antigravity.DecodeConfidenceLow {
 		e.anomalies.recordUnknownSchemaSession(s.Agent)
 	}
 	// An Antigravity session whose gen_metadata table carried rows but decoded
@@ -13222,6 +13299,30 @@ func (e *Engine) archivedUsageEvents(ctx context.Context, id string) ([]db.Usage
 		return nil, fmt.Errorf("keep token counts of %s: the archive cannot read usage events", id)
 	}
 	return reader.GetUsageEvents(ctx, id)
+}
+
+// keepArchivedUsage adds back the archived records the parse no longer
+// contains, and restores the model of a parsed record that lost it, such as a
+// Qwen child's after its .meta.json is deleted.
+func (e *Engine) keepArchivedUsage(ctx context.Context, prepared *ingest.PreparedSession) error {
+	s := &prepared.Session
+	events, err := e.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		if event.DedupKey == "" || strings.HasSuffix(event.DedupKey, "|v2") {
+			continue
+		}
+		if i := slices.IndexFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }); i >= 0 {
+			prepared.UsageEvents[i].Model = cmp.Or(prepared.UsageEvents[i].Model, event.Model)
+			continue
+		}
+		prepared.UsageEvents = append(prepared.UsageEvents, event)
+		s.TotalOutputTokens += event.OutputTokens
+		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
+	}
+	return nil
 }
 
 func (e *Engine) keepGrokUsage(
@@ -13318,6 +13419,13 @@ func (e *Engine) keepCodexCloudUsage(
 	return nil
 }
 
+func (e *Engine) historyDB() *db.DB {
+	if archive, ok := e.archiveStore.(*db.DB); ok {
+		return archive
+	}
+	return e.db
+}
+
 func (e *Engine) historyStore() db.Store {
 	if e.archiveStore != nil {
 		return e.archiveStore
@@ -13398,7 +13506,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentGrok:
+		case parser.AgentGrok, parser.AgentQwenPaw, parser.AgentForge, parser.AgentDeepSeekTUI:
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -13434,7 +13542,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 				}
 				break
 			}
-			if !parser.IsOpenClawSessionFile(filepath.Base(path)) || candidate.Session.FilePath == nil {
+			if !openclaw.IsOpenClawSessionFile(filepath.Base(path)) || candidate.Session.FilePath == nil {
 				break
 			}
 			store := e.historyStore()
@@ -13473,20 +13581,26 @@ func (e *Engine) reconcileProviderHistoryContext(
 			messages, err := store.GetAllMessages(
 				ctx, candidate.Session.ID,
 			)
-			if err == nil && len(messages) > 0 {
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if len(messages) > 0 {
 				prior = &ingest.PriorSession{
 					Session: candidate.Session, Messages: messages,
 				}
 			}
 		case parser.AgentVSCopilot:
-			stored, err := e.db.GetSessionFull(
-				ctx, candidate.Session.ID,
-			)
-			if err == nil && stored != nil {
-				messages, messagesErr := e.db.GetAllMessages(
-					ctx, candidate.Session.ID,
-				)
-				if messagesErr == nil && len(messages) > 0 {
+			store := e.historyStore()
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil {
+				messages, err := store.GetAllMessages(ctx, candidate.Session.ID)
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if len(messages) > 0 {
 					prior = &ingest.PriorSession{
 						Session: *stored, Messages: messages,
 					}
@@ -13498,11 +13612,17 @@ func (e *Engine) reconcileProviderHistoryContext(
 				stored, err := store.GetSessionFull(
 					ctx, candidate.Session.ID,
 				)
-				if err == nil && stored != nil {
-					messages, messagesErr := store.GetAllMessages(
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if stored != nil {
+					messages, err := store.GetAllMessages(
 						ctx, candidate.Session.ID,
 					)
-					if messagesErr == nil && len(messages) > 0 {
+					if err != nil {
+						return ingest.HistoryResult{}, err
+					}
+					if len(messages) > 0 {
 						prior = &ingest.PriorSession{
 							Session: *stored, Messages: messages,
 						}
@@ -13614,6 +13734,10 @@ func (e *Engine) writeStagedFullParse(
 		}
 		positions = sourcePositions
 	}
+	imagePolicy := e.toolResultImages
+	if write != nil {
+		imagePolicy = *write.ToolResultImages
+	}
 	var closure db.StagedSignalsFunc
 	if !e.disableSignalRecompute {
 		closure = func(verdicts map[string]db.StagedToolVerdict) (
@@ -13628,7 +13752,7 @@ func (e *Engine) writeStagedFullParse(
 				}
 				verdicts = finalVerdicts
 			}
-			update, findings, err := e.computeFullSignalsAndSecretsForStorage(s, msgs, verdicts)
+			update, findings, err := e.computeFullSignalsAndSecretsForStorage(s, msgs, verdicts, imagePolicy)
 			if err != nil {
 				return db.SessionSignalUpdate{}, nil, err
 			}
@@ -13867,7 +13991,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				PlanUsage:           prepared.PlanUsage,
 				SessionTotal:        prepared.SessionTotal,
 				ReplaceSessionTotal: true,
-				ToolResultImages:    &e.toolResultImages,
+				ToolResultImages:    &prepared.imagePolicy,
 				ResultsFiltered:     true,
 				IdentityObservation: identityObservationOrZero(
 					identityObservation, hasIdentityObservation,
@@ -13880,7 +14004,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
 				CompleteStoredRows:           revisesEarlierMessages(pw.sess.Agent),
-				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
+				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
 				ClaudeSubagentSources:        claudeSources,
@@ -13900,19 +14024,19 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			hasUnresolvedPersistedToolResult(pw.msgs) {
 			return true
 		}
-		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) {
+		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) ||
+			agent == parser.AgentQwenPaw && pw.sess.SourceVersion == "qwenpaw-2" {
 			return true
 		}
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
-		if agent == parser.AgentGrok &&
-			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
-			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
-				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })) {
-			return true
+		if agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI {
+			return hasCompactBoundary(pw.msgs)
 		}
-		return false
+		return agent == parser.AgentGrok &&
+			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
+			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary || hasCompactBoundary(pw.msgs))
 	}
 
 	prepWorkers := 1
@@ -14032,6 +14156,9 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				case sessionWriteOK, sessionWritePreserved:
 				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
+				case sessionWriteLongerCopyKept:
+					outcome.resolved[pendingIndex] = true
+					e.cacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:
 					if err := e.markPreservedTruncatedClaudeForFullReparse(
 						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
@@ -14121,7 +14248,13 @@ func revisesEarlierMessages(agent parser.AgentType) bool {
 		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
 		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
 		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp,
+		parser.AgentQClaw, parser.AgentHermes, parser.AgentDeepSeekTUI,
+		parser.AgentPositAssistant, parser.AgentOpenHands,
 	}, agent)
+}
+
+func hasCompactBoundary(messages []parser.ParsedMessage) bool {
+	return slices.ContainsFunc(messages, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })
 }
 
 func shouldReplaceFullParseMessages(
@@ -14177,12 +14310,21 @@ func shouldReplaceFullParseMessages(
 		// Resuming Command Code v2 rewrites it as v3 and merges tool/user
 		// turns. Ordinals shrink, so appending would lose new turns.
 		pw.sess.Agent == parser.AgentCommandCode ||
+		// A CodeWhale compaction shortens the source. Its archived messages
+		// are merged back first, so appending by ordinal would lose new ones.
+		(pw.sess.Agent == parser.AgentDeepSeekTUI && hasCompactBoundary(pw.msgs)) ||
 		// Grok CLI 2.x (agent-host) sessions emit a complete reconciled
 		// projection from ReconcileProviderHistory: summary-only refreshes and
 		// compacted snapshots merge retained archive rows, while complete
 		// transcripts and renamed summary stubs replace stored rows cleanly.
 		(pw.sess.Agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path))
+}
+
+func (pw pendingWrite) requiresAtomicWrite(claudeSources []string) bool {
+	return claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift ||
+		pw.sess.Agent == parser.AgentClaude ||
+		(pw.sess.Agent == parser.AgentQwen && len(pw.usageEvents) > 0)
 }
 
 // writeSessionFull upserts a session and does a full
@@ -14218,7 +14360,7 @@ func (e *Engine) writeSessionFullWithResolver(
 	if err != nil {
 		return err
 	}
-	if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift {
+	if pw.requiresAtomicWrite(claudeSources) {
 		outcome := e.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{pw}, true)
 		if outcome.err != nil {
 			return outcome.err
@@ -14279,7 +14421,7 @@ func (e *Engine) writeSessionFullWithResolver(
 			msgs = []db.Message{}
 		}
 		if err := e.db.ReplaceSessionMessagesWithToolResultImages(ctx,
-			s.ID, msgs, e.toolResultImages,
+			s.ID, msgs, prepared.imagePolicy,
 		); err != nil {
 			log.Printf(
 				"replace messages for %s: %v",
@@ -14309,7 +14451,7 @@ func (e *Engine) writeSessionFullWithResolver(
 		}
 		if err := e.db.ReplaceSessionContentWithCheckpointAndToolResultImages(ctx,
 			s.ID, msgs, update, prepared.Findings, checkpoint, checkpointBlobs,
-			e.toolResultImages,
+			prepared.imagePolicy,
 		); err != nil {
 			log.Printf(
 				"replace messages for %s: %v",
@@ -14423,7 +14565,7 @@ func (e *Engine) FindSourceFile(ctx context.Context, sessionID string) string {
 	// falls through below -- it's a real, individually-owned file, not a
 	// shared container.
 	if (def.Type == parser.AgentHermes || def.Type == parser.AgentAugureDesktop) &&
-		parser.HermesStoredPathIsAggregateArchive(storedPath) {
+		hermes.HermesStoredPathIsAggregateArchive(storedPath) {
 		return ""
 	}
 
@@ -14446,7 +14588,7 @@ func (e *Engine) FindSourceFile(ctx context.Context, sessionID string) string {
 			// still recomputes to the requested raw ID; otherwise fall
 			// through. The provider facade, tried first above, owns raw-ID
 			// re-resolution.
-			if got, ok := parser.AiderRawIDAt(historyPath, idx); ok && got == bareID {
+			if got, ok := aider.AiderRawIDAt(historyPath, idx); ok && got == bareID {
 				return fp
 			}
 		} else if _, err := os.Stat(parser.ResolveSourceFilePath(fp)); err == nil {
@@ -14745,7 +14887,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		return 0
 	}
 	if usesCompositeSidecarFreshness(def.Type, path) {
-		mtime, err := parser.ClaudeLayoutCompositeMtime(path)
+		mtime, err := claude.ClaudeLayoutCompositeMtime(path)
 		if err != nil {
 			return 0
 		}
@@ -14809,7 +14951,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		ctime, _ := fileChangeTime(path, ci)
 		writeTuple(ci.Size(), ci.ModTime().UnixNano(), ctime)
 		// Companion files (run-state.json, chat-meta.json).
-		for _, name := range parser.CodebuffCompanionFilenames {
+		for _, name := range codebuff.CodebuffCompanionFilenames {
 			companion := filepath.Join(dir, name)
 			if ci, err := os.Stat(companion); err == nil {
 				ctime, _ := fileChangeTime(companion, ci)
@@ -14847,7 +14989,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 	}
 	if def.Type == parser.AgentKiro {
 		if _, _, ok := parseKiroSQLiteVirtualPath(path); ok {
-			mtime, err := parser.KiroSQLiteSourceMtime(ctx, path)
+			mtime, err := kiro.KiroSQLiteSourceMtime(ctx, path)
 			if err != nil {
 				return 0
 			}
@@ -14856,7 +14998,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 	}
 	if def.Type == parser.AgentZed {
 		if _, _, ok := parser.ParseVirtualSourcePathForBase(path, "threads.db"); ok {
-			mtime, err := parser.ZedSQLiteSourceMtimeContext(ctx, path)
+			mtime, err := zed.ZedSQLiteSourceMtimeContext(ctx, path)
 			if err != nil {
 				return 0
 			}
@@ -14865,7 +15007,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 	}
 	if def.Type == parser.AgentShelley {
 		if _, _, ok := parser.ParseVirtualSourcePathForBase(path, shelleyDBFile); ok {
-			mtime, err := parser.ShelleySourceMtime(ctx, path)
+			mtime, err := shelley.ShelleySourceMtime(ctx, path)
 			if err != nil {
 				return 0
 			}
@@ -14873,14 +15015,14 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		}
 	}
 	if def.Type == parser.AgentAntigravityCLI {
-		info, err := parser.AntigravityCLIFileInfo(path)
+		info, err := antigravity.AntigravityCLIFileInfo(path)
 		if err != nil {
 			return 0
 		}
 		return info.ModTime().UnixNano()
 	}
 	if def.Type == parser.AgentAntigravity {
-		info, err := parser.AntigravityFileInfo(path)
+		info, err := antigravity.AntigravityFileInfo(path)
 		if err != nil {
 			return 0
 		}
@@ -14891,7 +15033,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		if err != nil {
 			return 0
 		}
-		return parser.CoworkSessionMtime(path, info.ModTime().UnixNano())
+		return cowork.CoworkSessionMtime(path, info.ModTime().UnixNano())
 	}
 	if def.Type == parser.AgentCommandCode {
 		info, err := os.Stat(path)
@@ -14904,7 +15046,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		// A conversation's transcript is rebuilt from every sibling trace
 		// file, so the watcher fallback must compare a composite mtime
 		// spanning all of them, not just the representative trace file.
-		_, mtime := parser.VisualStudioCopilotTraceFingerprint(
+		_, mtime := visualstudio.VisualStudioCopilotTraceFingerprint(
 			parser.ResolveSourceFilePath(path),
 		)
 		return mtime
@@ -14970,6 +15112,9 @@ func (e *Engine) SyncSingleSessionContext(
 	return e.syncSingleSessionContext(ctx, sessionID, false, false, true)
 }
 
+// ErrRemoteSessionSync indicates that a remote session cannot be refreshed locally.
+var ErrRemoteSessionSync = errors.New("cannot sync remote session")
+
 // ErrSourceFileNotFound indicates that a session's source could not be found.
 var ErrSourceFileNotFound = errors.New("source file not found")
 
@@ -14989,7 +15134,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 		)
 	}
 	ctx = e.parsePolicyContext(ctx)
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
+	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	if err := e.lockLiveSync(try); err != nil {
 		return fmt.Errorf("%w: %w", ErrSessionRefreshNotStarted, err)
 	}
@@ -15011,14 +15156,15 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	e.resetSourceClaims()
 	e.refreshSourceIdentities(ctx)
 
-	if strings.HasPrefix(e.db.GetSessionFilePath(ctx, sessionID), "archive://") {
+	storedPath := e.db.GetSessionFilePath(ctx, sessionID)
+	if strings.HasPrefix(storedPath, "archive://") {
 		return errors.New("reparse attached archive sessions with agentsview source sync --full")
 	}
-	host, _ := parser.StripHostPrefix(sessionID)
-	if host != "" && !isS3SourcePath(e.db.GetSessionFilePath(ctx, sessionID)) {
-		return fmt.Errorf(
-			"cannot sync remote session %s locally", sessionID,
-		)
+	if host, _ := parser.StripHostPrefix(sessionID); host != "" && !isS3SourcePath(storedPath) {
+		if storedPath == "" {
+			return fmt.Errorf("%w %s locally", ErrRemoteSessionSync, sessionID)
+		}
+		return fmt.Errorf("%w %s locally; run agentsview source sync --host %s", ErrRemoteSessionSync, sessionID, host)
 	}
 
 	def, ok := parser.AgentByPrefix(sessionID)
@@ -15043,7 +15189,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	if exhaustive && def.Type == parser.AgentCodex && e.db.GetSessionFilePath(ctx, sessionID) != "" {
 		raw := strings.TrimPrefix(sessionID, def.IDPrefix)
 		if found := e.findProviderSourceFile(ctx, def, sessionID, raw, ""); found != "" &&
-			parser.CodexLabeledSource(e.sources().agentDirs[def.Type], found) {
+			codex.CodexLabeledSource(e.sources().agentDirs[def.Type], found) {
 			path = found
 		}
 	}
@@ -15103,11 +15249,11 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 			if !ok {
 				continue
 			}
-			projDir, ok := parser.ParseCursorTranscriptRelPath(rel)
+			projDir, ok := cursor.ParseCursorTranscriptRelPath(rel)
 			if !ok {
 				continue
 			}
-			file.Project = parser.DecodeCursorProjectDir(projDir)
+			file.Project = cursor.DecodeCursorProjectDir(projDir)
 			break
 		}
 		if file.Project == "" {
@@ -15169,7 +15315,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 			}
 			parts := strings.Split(rel, string(filepath.Separator))
 			if len(parts) == 2 || len(parts) == 4 && parts[2] == "subagents" {
-				file.Project = parser.DecodeQoderProjectDir(parts[0])
+				file.Project = qoder.DecodeQoderProjectDir(parts[0])
 				break
 			}
 		}
@@ -15701,9 +15847,9 @@ func (e *Engine) emit(scope string) {
 	}
 }
 
-func (e *Engine) codexMetadata() parser.CodexMetadata {
-	if provider, ok := e.sources().providerStatHashers[parser.AgentCodex].(parser.CodexMetadataProvider); ok {
+func (e *Engine) codexMetadata() codex.CodexMetadata {
+	if provider, ok := e.sources().providerStatHashers[parser.AgentCodex].(codex.CodexMetadataProvider); ok {
 		return provider.Metadata()
 	}
-	return parser.CodexMetadata{}
+	return codex.CodexMetadata{}
 }

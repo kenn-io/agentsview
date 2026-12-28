@@ -10,7 +10,6 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -113,7 +112,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		_ = store.Close()
 		return replicaServeStartup{}, errors.New("hosted store has no database")
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
 	warmer := newQueryWarmer(ctx)
 	var runtime *pgRawRuntime
 	var embeddingRuntime *pgRawRuntime

@@ -3,6 +3,7 @@
   import StatCard from "../analytics/StatCard.svelte";
   import { usage } from "../../stores/usage.svelte.js";
   import { m } from "../../i18n/index.js";
+  import { inclusiveDayCount, today } from "../../utils/dates.js";
   import { formatCount } from "../../utils/format.js";
   import { ZERO_MONEY, compareMoney, divideMoney, formatMoney } from "../../money.js";
   import {
@@ -56,21 +57,18 @@
     usage.summary?.totals.cacheReadTokens ?? 0,
   );
 
-  const dailyBurnCost = $derived.by(() => {
+  const elapsedDays = $derived.by(() => {
     const s = usage.summary;
-    if (!s || !s.daily || s.daily.length === 0) return ZERO_MONEY;
-    return divideMoney(s.totals.totalCost, s.daily.length);
+    if (!s) return 0;
+    const now = today();
+    return inclusiveDayCount(s.from, s.to < now ? s.to : now);
   });
 
-  const dailyBurnTokens = $derived.by(() => {
-    const daily = usage.summary?.daily;
-    if (!daily || daily.length === 0) return 0;
-    return daily.reduce(
-      (total, day) =>
-        total + breakdownTokens(day),
-      0,
-    ) / daily.length;
-  });
+  const dailyBurnCost = $derived(
+    usage.summary && elapsedDays ? divideMoney(usage.summary.totals.totalCost, elapsedDays) : ZERO_MONEY,
+  );
+
+  const dailyBurnTokens = $derived(elapsedDays ? totalTokens / elapsedDays : 0);
 
   const peakCost = $derived.by(() => {
     const s = usage.summary;
@@ -153,11 +151,38 @@
     });
   });
 
+  const unpricedModels = $derived(usage.summary?.unpricedModels ?? []);
+
+  function costSub(): string {
+    const excluded = unpricedModels.length
+      ? m.usage_summary_excludes_unpriced({ models: unpricedModels.join(", ") })
+      : "";
+    // One fact per line.
+    return [vsPrior, excluded].filter(Boolean).join("\n");
+  }
+
   // Saved totals stay readable beside the error when the exact refresh fails.
   const hideValues = $derived(!!usage.errors.summary && !usage.catchingUp);
 
   function fmtCredits(v: number): string {
     return String(v.toFixed(0));
+  }
+
+  // Names the models whose requests the credit total leaves out.
+  function partialCreditsNote(): string {
+    const models = usage.summary?.totals.copilotUnpricedModels ?? [];
+    return models.length
+      ? m.usage_summary_copilot_ai_credits_partial({ models: models.join(", ") })
+      : "";
+  }
+
+  // True when the range has credits, or it or the selection lacks a model rate.
+  function showsCredits(): boolean {
+    return !!(
+      usage.colorSummary?.totals.copilotAICredits ||
+      usage.colorSummary?.totals.copilotUnpricedModels?.length ||
+      partialCreditsNote()
+    );
   }
 
   function hiddenNote() {
@@ -193,6 +218,7 @@
     label: () => string;
     value: () => string;
     sub?: () => string;
+    subLines?: 1 | 2;
     featured?: boolean;
     note?: () => { prefix?: string; action: string; title: string; onAction: () => void } | undefined;
     /** Context counts (projects, models, days) read one step quieter. */
@@ -262,15 +288,18 @@
       {
         label: () => m.usage_summary_total_cost(),
         value: () => formatMoney(usage.summary?.totals.totalCost ?? ZERO_MONEY),
-        sub: () => vsPrior ?? "",
+        sub: costSub,
+        subLines: unpricedModels.length ? 2 : 1,
         note: hiddenNote,
         featured: true,
       },
-      ...(usage.colorSummary?.totals.copilotAICredits
+      ...(showsCredits()
         ? [
             {
               label: () => m.usage_summary_copilot_ai_credits(),
               value: () => fmtCredits(usage.summary?.totals.copilotAICredits ?? 0),
+              sub: partialCreditsNote,
+              subLines: (partialCreditsNote() ? 2 : 1) as 1 | 2,
             },
           ]
         : []),
@@ -335,6 +364,7 @@
       value={card.value()}
       label={card.label()}
       sub={card.sub?.() ?? ""}
+      subLines={card.subLines}
       tier={card.featured ? "lead" : card.context ? "context" : "standard"}
       featured={card.featured}
       note={card.note?.()}
@@ -359,6 +389,9 @@
     flex-wrap: wrap;
   }
 
-
-
+  /* At least as wide as its text, up to the row's width, so
+     "Excludes unpriced: <model>" stays on one line. */
+  .summary-cards :global(.stat-card.sub-two-lines) {
+    min-width: fit-content;
+  }
 </style>

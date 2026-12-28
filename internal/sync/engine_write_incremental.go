@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -231,6 +232,7 @@ func (e *Engine) writeIncremental(ctx context.Context,
 			SubagentLinks:            subagentLinks,
 			ToolCallResultUpdates:    toolCallResultUpdates,
 			MessageTokenUsageUpdates: messageUsageUpdates,
+			SessionTotal:             ingest.ConvertSessionTotal(inc.sessionTotal),
 			Checkpoint:               inc.checkpoint,
 			CheckpointBlobs:          inc.checkpointBlobs,
 			BlockedResultCategories:  e.blockedResultCategories,

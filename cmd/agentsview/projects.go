@@ -96,6 +96,6 @@ func writeProjects(projects []db.ProjectInfo, jsonOutput bool) {
 		if name == "" {
 			name = "(none)"
 		}
-		fmt.Printf("%-40s %d\n", name, p.SessionCount)
+		fmt.Printf("%s %d\n", padCell(name, 40), p.SessionCount)
 	}
 }

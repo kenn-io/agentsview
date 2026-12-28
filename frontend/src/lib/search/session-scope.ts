@@ -10,6 +10,7 @@
 import type { DbMessage as Message } from "../api/generated/index.js";
 import type { BlockType } from "../stores/ui.svelte.js";
 import { hasVisibleSegments } from "../utils/content-parser.js";
+import { foldDeliveries } from "../utils/deliveries.js";
 import { buildDisplayItems, type DisplayItem } from "../utils/display-items.js";
 import { isSkillInvocationMessage, isSystemMessage } from "../utils/messages.js";
 import { filterDisplayItemsByTranscriptMode } from "../utils/transcript-mode.js";
@@ -92,7 +93,8 @@ export function projectSessionScope(input: SessionScopeInput): SessionScope {
   const hasBlockFilters = input.hasBlockFilters ?? false;
   const transcriptMode = input.transcriptMode ?? "normal";
 
-  const baseMessages = input.messages.filter((message) => !isSystemMessage(message));
+  const rows = foldDeliveries(input.messages);
+  const baseMessages = rows.filter((message) => !isSystemMessage(message));
   const baseItems = buildDisplayItems(baseMessages);
   const filteredItems = buildDisplayItems(baseMessages, {
     skipToolGrouping: !isVisible("tool"),
@@ -156,7 +158,7 @@ export function projectSessionScope(input: SessionScopeInput): SessionScope {
   const revealed =
     input.revealOrdinal === undefined
       ? undefined
-      : input.messages.find((message) => message.ordinal === input.revealOrdinal);
+      : rows.find((message) => message.ordinal === input.revealOrdinal);
   const revealBlocks =
     !!revealed &&
     (!normalItems.some((item) => item.ordinals.includes(revealed.ordinal)) ||

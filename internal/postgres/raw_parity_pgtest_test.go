@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawderive"
@@ -728,7 +729,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			"display_name": true, "source_display_name": true, "session_name": true,
 			"deleted_at": true, "source_deleted_at": true, "deletion_cause": true,
 			"trash_includes_codex_pages": true, "source_trash_includes_codex_pages": true,
-			"labels": true, "project_assigned": true,
+			"labels": true, "project_assigned": true, "offered_curation": true,
 			"prompt_evidence_discarded": true, "automation_audit_hash": true,
 			// Version stamps, recency gates, and session-ID-dependent hashes
 			"data_version": true, "quality_signal_version": true,
@@ -864,7 +865,7 @@ func captureAndProjectToHostedAsDevice(
 	)
 	require.NoError(t, err)
 
-	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -888,7 +889,7 @@ func captureAndProjectToHostedAsDevice(
 	service, err := rawsync.NewService(objects, metadata, limits, version)
 	require.NoError(t, err)
 
-	dispatch, err := rawderive.NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := rawderive.NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 	sink, err := NewRawProjectionStore(t.Context(), f.runtime, RawProjectionOptions{Tenant: f.tenant})
 	require.NoError(t, err)

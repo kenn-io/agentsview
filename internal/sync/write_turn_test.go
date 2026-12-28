@@ -209,6 +209,7 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 					}
 				}, nil
 			})
+			writeTurnFrom(turnCtx).grace = 50 * time.Millisecond
 			turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
 			stats := remote.collectAndBatchWithOptions(turnCtx, results, 1, 1, nil, syncWriteDefault, collectAndBatchOptions{afterWrite: func() { written = true }})
 			require.True(t, written)

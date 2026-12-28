@@ -20,6 +20,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/atomicfile"
 )
@@ -506,6 +508,11 @@ func (hs RemoteSync) prepare(
 		return nil, err
 	}
 	logRemoteTargets(hs.Host, targets)
+	if len(targets.UnsupportedAgents) > 0 {
+		detail := fmt.Sprintf("Skipped %s on %s: not supported by remote sync", strings.Join(targets.UnsupportedAgents, ", "), hs.Host)
+		hs.reportProgressDetail(detail)
+		log.Print(detail)
+	}
 	if err := serialize(ctx, func() error { return hs.DB.RecordRemoteMachineOrigin(ctx, hs.Host, targets.InstallationID) }); err != nil {
 		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
 	}
@@ -1169,8 +1176,8 @@ func (hs RemoteSync) prepareMirror(
 	// their association. Journal transcript paths so replay uses the current
 	// provider metadata, including titles from remaining homes.
 	for _, indexPath := range delta.codexIndexes {
-		parser.EvictCodexSessionIndex(indexPath)
-		for uuid := range parser.CodexSessionIndexTitles(indexPath) {
+		codex.EvictCodexSessionIndex(indexPath)
+		for uuid := range codex.CodexSessionIndexTitles(indexPath) {
 			threadID := hs.Host + "~codex:" + uuid
 			// Revert pages (codex:<thread>_<rollout>) carry the thread's title.
 			pageIDs, err := hs.DB.CodexRevertPageSessionIDs(ctx, threadID)
@@ -1490,8 +1497,8 @@ func originTargetDirsKey(targets TargetSet) string {
 const antigravityTitleVerificationVersion = 2
 
 type antigravityTitleVerification struct {
-	Version int                                     `json:"version"`
-	States  map[string]parser.AntigravityTitleState `json:"states"`
+	Version int                                          `json:"version"`
+	States  map[string]antigravity.AntigravityTitleState `json:"states"`
 }
 
 func loadAntigravityTitleVerification(root string) antigravityTitleVerification {
@@ -1515,16 +1522,16 @@ func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
 	if !p.hasAntigravityTitleTargets() || p.sync.DB.ArchiveContent().UsageOnly() {
 		return false, nil
 	}
-	current := make(map[string]parser.AntigravityTitleState)
+	current := make(map[string]antigravity.AntigravityTitleState)
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
 		for _, remoteRoot := range p.targets.Dirs[agent] {
 			root, err := safeRemappedRemotePath(p.root, remoteRoot)
 			if err != nil {
 				return false, err
 			}
-			expand := parser.ExpandAntigravityRoot
+			expand := antigravity.ExpandAntigravityRoot
 			if agent == parser.AgentAntigravityCLI {
-				expand = parser.ExpandAntigravityCLIRoot
+				expand = antigravity.ExpandAntigravityCLIRoot
 			}
 			roots, err := expand(root)
 			if err != nil {
@@ -1532,12 +1539,12 @@ func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
 			}
 			for _, leaf := range roots {
 				store := filepath.Join(leaf, parser.AntigravitySummariesDBName)
-				var state parser.AntigravityTitleState
+				var state antigravity.AntigravityTitleState
 				if summary, ok := parser.StatSQLiteContainerState(store); ok {
 					state.Summary = summary
 				}
-				state.Annotations = parser.StatAntigravityAnnotationsState(leaf)
-				if state != (parser.AntigravityTitleState{}) {
+				state.Annotations = antigravity.StatAntigravityAnnotationsState(leaf)
+				if state != (antigravity.AntigravityTitleState{}) {
 					current[store] = state
 				}
 			}

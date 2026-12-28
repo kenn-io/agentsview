@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kit/httpencoding"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/remotesync"
 )
 
@@ -178,7 +179,7 @@ func (s *Server) remoteSyncArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-tar")
-	addVaryHeader(w.Header(), "Accept-Encoding")
+	httputil.AddVaryHeader(w.Header(), "Accept-Encoding")
 	archiveWriter := &streamErrorAwareResponseWriter{ResponseWriter: w}
 	out := io.Writer(archiveWriter)
 	var compressor io.WriteCloser

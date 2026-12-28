@@ -19,6 +19,8 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/hermes"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
 
@@ -78,7 +80,7 @@ func TestHermesProviderFingerprintAggregatesDirectTranscripts(t *testing.T) {
 
 	wantSize, wantMtime := hermesArchiveAggregateFileInfo(t, stateDB)
 
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 		Roots:   []string{filepath.Join(root, "sessions")},
 		Machine: "local",
 	})
@@ -106,7 +108,7 @@ func TestHermesProviderFingerprintChangesWhenTranscriptRemoved(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(transcriptPath), 0o755))
 	require.NoError(t, os.WriteFile(transcriptPath, []byte("{}\n{}\n"), 0o644))
 
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 		Roots:   []string{filepath.Join(root, "sessions")},
 		Machine: "local",
 	})
@@ -285,7 +287,7 @@ func TestProcessFileHermesArchiveSkipCacheUsesAggregateMtime(t *testing.T) {
 		},
 		Machine: "local",
 	})
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 		Roots: []string{filepath.Join(root, "sessions")},
 	})
 	require.True(t, ok)
@@ -511,7 +513,7 @@ func TestReconcileHermesStateMemberDetectsSameStatTranscriptRewrite(t *testing.T
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), nil, true))
 	assertMessages("original prompt", "Done.")
 
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 		Roots: []string{sessionsDir},
 	})
 	require.True(t, ok)
@@ -1317,7 +1319,7 @@ func TestHermesIncrementalSyncBoundsSiblingWrites(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop} {
 		for _, mode := range []string{"full sync", "state event", "WAL event", "transcript event"} {
 			t.Run(string(agent)+"/"+mode, func(t *testing.T) {
-				for _, members := range []int{2, 30} {
+				for _, members := range []int{2, 8} {
 					t.Run(strconv.Itoa(members), func(t *testing.T) {
 						root := t.TempDir()
 						stateDB := writeHermesArchiveStateDB(t, root)
@@ -1390,7 +1392,7 @@ func TestHermesIncrementalSyncBoundsSiblingWrites(t *testing.T) {
 						// TestHermesStateEventSurfacesTranscriptAfterRowRemoved)
 						// adds one fixed extra state.db open to check
 						// transcript membership. That's a constant cost, not
-						// one that scales with archive size: 2 and 30
+						// one that scales with archive size: 2 and 8
 						// members both land on the same count, which is what
 						// this assertion must keep proving as the bound
 						// grows with future fixed overhead.
@@ -1432,11 +1434,11 @@ func TestHermesFingerprintSeedingDoesNotParseSiblingTranscripts(t *testing.T) {
 			t.Cleanup(engine.Close)
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 
-			before := parser.HermesTranscriptParses()
+			before := hermes.HermesTranscriptParses()
 			stats := engine.SyncAll(t.Context(), nil)
 			assert.Zero(t, stats.Synced, "an unchanged full sync must not resync any sibling")
 			assert.Zero(t, stats.Failed)
-			after := parser.HermesTranscriptParses()
+			after := hermes.HermesTranscriptParses()
 			assert.Zero(t, after-before,
 				"fingerprint-cache seeding must not decode any sibling transcript on an unchanged full sync")
 		})
@@ -1508,7 +1510,7 @@ func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 						(session_id, role, content, timestamp)
 						VALUES ('sibling', 'user', 'sibling message', 1778767310)`)
 
-					provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{archiveRoot}})
+					provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{archiveRoot}})
 					require.True(t, ok)
 					sources, err := provider.Discover(t.Context())
 					require.NoError(t, err)
@@ -2658,4 +2660,120 @@ func TestHermesCompactionArchivalClearsImportedMessagesOnResync(t *testing.T) {
 			assert.Equal(t, 0, sess.UserMessageCount)
 		})
 	}
+}
+
+func TestHermesCompactionKeepsCompactedMessagesAndClearsRolledBackOnResync(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	sessionsDir := filepath.Join(root, "sessions")
+	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+	stateDB := filepath.Join(root, "state.db")
+
+	conn, err := sql.Open("sqlite3", stateDB)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(t.Context(), `
+		CREATE TABLE sessions (
+			id TEXT PRIMARY KEY,
+			source TEXT NOT NULL,
+			model TEXT,
+			parent_session_id TEXT,
+			started_at REAL NOT NULL,
+			ended_at REAL,
+			message_count INTEGER DEFAULT 0,
+			input_tokens INTEGER DEFAULT 0,
+			output_tokens INTEGER DEFAULT 0,
+			cache_read_tokens INTEGER DEFAULT 0,
+			cache_write_tokens INTEGER DEFAULT 0,
+			reasoning_tokens INTEGER DEFAULT 0,
+			estimated_cost_usd REAL,
+			actual_cost_usd REAL,
+			cost_status TEXT,
+			cost_source TEXT,
+			title TEXT,
+			api_call_count INTEGER DEFAULT 0
+		);
+		CREATE TABLE messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			role TEXT NOT NULL,
+			content TEXT,
+			tool_call_id TEXT,
+			tool_calls TEXT,
+			timestamp REAL NOT NULL,
+			finish_reason TEXT,
+			reasoning TEXT,
+			reasoning_content TEXT,
+			reasoning_details TEXT,
+			codex_reasoning_items TEXT,
+			codex_message_items TEXT,
+			active INTEGER NOT NULL DEFAULT 1,
+			compacted INTEGER NOT NULL DEFAULT 0,
+			display_order INTEGER,
+			display_metadata TEXT
+		);
+		INSERT INTO sessions (id, source, model, started_at, ended_at, message_count, input_tokens, output_tokens)
+		VALUES ('compacted', 'cli', 'gpt-5.4', 1778767200.0, 1778767205.0, 2, 200, 50);
+		INSERT INTO messages (session_id, role, content, timestamp, active, compacted, display_order, display_metadata) VALUES
+			('compacted', 'user', 'earlier question', 1778767201.0, 1, 0, 1, NULL),
+			('compacted', 'assistant', 'earlier answer', 1778767202.0, 1, 0, 2, NULL);
+	`)
+	require.NoError(t, err)
+
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentHermes: {sessionsDir},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	// Compact earlier turns (active=0, compacted=1), add a superseded copy (active=0, compacted=0),
+	// a compaction summary boundary, and a follow-up turn.
+	_, err = conn.ExecContext(t.Context(), `
+		UPDATE messages SET active = 0, compacted = 1 WHERE session_id = 'compacted';
+		INSERT INTO messages (session_id, role, content, timestamp, active, compacted, display_order, display_metadata) VALUES
+			('compacted', 'user', 'superseded duplicate', 1778767203.0, 0, 0, 3, NULL),
+			('compacted', 'user', '[CONTEXT COMPACTION — REFERENCE ONLY] Earlier summary', 1778767204.0, 1, 0, 4, NULL),
+			('compacted', 'user', 'follow-up question', 1778767205.0, 1, 0, 5, NULL),
+			('compacted', 'assistant', 'follow-up answer', 1778767206.0, 1, 0, 6, NULL);
+		UPDATE sessions SET ended_at = 1778767206.0, message_count = 3, input_tokens = 350, output_tokens = 90 WHERE id = 'compacted';
+	`)
+	require.NoError(t, err)
+	nextTime := time.Now().Add(2 * time.Second).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(stateDB, nextTime, nextTime))
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	afterCompact, err := database.GetMessages(t.Context(), "hermes:compacted", 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, afterCompact, 5)
+	assert.Equal(t, "earlier question", afterCompact[0].Content)
+	assert.Equal(t, "earlier answer", afterCompact[1].Content)
+	assert.True(t, afterCompact[2].IsCompactBoundary)
+	assert.Equal(t, "follow-up question", afterCompact[3].Content)
+	assert.Equal(t, "follow-up answer", afterCompact[4].Content)
+
+	sess, err := database.GetSession(t.Context(), "hermes:compacted")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, 5, sess.MessageCount)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	require.NotNil(t, sess.FirstMessage)
+	assert.Equal(t, "earlier question", *sess.FirstMessage)
+
+	// Rolling back all messages (active=0, compacted=0) clears the imported transcript.
+	_, err = conn.ExecContext(t.Context(), `
+		UPDATE messages SET active = 0, compacted = 0 WHERE session_id = 'compacted';
+	`)
+	require.NoError(t, err)
+	nextTime = nextTime.Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(stateDB, nextTime, nextTime))
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	afterRollback, err := database.GetMessages(t.Context(), "hermes:compacted", 0, 10, true)
+	require.NoError(t, err)
+	assert.Empty(t, afterRollback)
 }

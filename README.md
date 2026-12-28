@@ -1,31 +1,70 @@
-# agentsview
+<p align="center">
+  <img src="https://agentsview.io/favicon.svg" width="160" height="160" alt="agentsview logo">
+</p>
 
-Browse, search, and track costs across your AI coding agents. Your session
-archive stays on your machine unless you choose a feature that shares it.
+<h1 align="center">agentsview</h1>
 
-This README and the [documentation](https://agentsview.io/docs/) follow `main`.
-The latest release is **v0.52.0**. Check the
-[changelog](https://agentsview.io/docs/changelog/) for what it includes.
+<p align="center">
+  <a href="https://go.dev"><img src="https://img.shields.io/badge/Go-1.27.5+-00ADD8?logo=go" alt="Go 1.27.5+"></a>
+  <a href="https://github.com/kenn-io/agentsview/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <a href="https://agentsview.io/docs/"><img src="https://img.shields.io/badge/Docs-agentsview.io-blue" alt="Docs"></a>
+  <a href="https://discord.gg/nEB7VaAnU9"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+</p>
 
-Version 0.52 adds Git branch filtering and grouping across sessions,
-[Activity](https://agentsview.io/docs/activity/), and
-[Usage](https://agentsview.io/docs/token-usage/#usage-dashboard), Granite 30M as
-the built-in [semantic search](https://agentsview.io/docs/semantic-search/)
-model,
-[daemon-managed hosted raw capture and upload](https://agentsview.io/docs/hosted-raw-sync/#laptop-raw-watch-daemon),
-[saved default remote hub routing](https://agentsview.io/docs/configuration/#default-remote-reads),
-Codex and retained-archive
-[`agentsview session materialize`](https://agentsview.io/docs/commands/#agentsview-session),
-in-app setup for
-[Recall extraction](https://agentsview.io/docs/recall/#turn-on-extraction-in-settings)
-and [Chrome Sync](https://agentsview.io/docs/chat-import/), Usage hidden-spend
-callouts, model filtering on session lists, selective
-[`--fields` and `--start-folder` session exports](https://agentsview.io/docs/session-export/),
-and major search and sidebar speedups.
+<p align="center">
+  <a href="https://agentsview.io/docs/">Documentation</a> ·
+  <a href="https://agentsview.io/docs/quickstart/">Setup Guide</a> ·
+  <a href="https://agentsview.io/docs/usage/">Usage Guide</a>
+</p>
+
+**Browse, search, and track costs across your AI coding agents.**
+
+agentsview finds the sessions your coding agents already record, syncs them into
+a local SQLite archive, and serves them in a web UI, desktop app, and CLI. Your
+session archive stays on your machine unless you choose a feature that shares
+it.
 
 <p align="center">
   <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">
 </p>
+
+## What you can do
+
+- **Full-text search.** Search all message content (FTS5), with project and date
+  filters in the command palette and optional CJK character and phrase search
+  for Chinese, Japanese, and Korean text in SQLite, including Chinese word
+  segmentation through `simple`/cppjieba.
+- **Semantic search (opt-in).** Search by meaning using local embeddings by
+  default. Choose Settings → Search by meaning → Turn on or run
+  `agentsview index embeddings build` to set it up. Agents use keyword search
+  until indexing is ready; content-search matches cite the conversation unit
+  they came from. Configure other providers in
+  [Semantic Search](https://agentsview.io/semantic-search/#enabling-vector).
+- **Token usage and cost dashboard.** Per-session and per-model cost breakdowns,
+  total and uncached input counts, and daily spend charts with Smooth, Lines,
+  and Bars views.
+- **Analytics dashboard.** Activity heatmaps, tool usage, velocity metrics,
+  project breakdowns, message roles, and Git outcome totals.
+- **Activity dashboard.** Concurrency, user-message and assistant-message
+  frequency, active time, and cost over the selected dates.
+- **Tool sequences.** Follow errors, retries, tool switches, and recovery back
+  to the recorded calls, with no model calls or token charges.
+- **Recent Edits feed.** The files your agents changed most recently across
+  every session, grouped by project and path, each linking to the message that
+  made the change.
+- **Project mapping.** Manage worktree rules from Data. An
+  [opt-in workspace](https://agentsview.io/docs/data/#enable-the-project-workspace)
+  adds folder suggestions, session previews, and bulk corrections.
+- **Recall corpus browser.** Approve or archive experimental extracted knowledge
+  and jump from entries to their supporting transcript evidence.
+- **Conversation memory.** Claude Code and Codex setup lets agents search past
+  decisions and cite source messages; see
+  [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route).
+- **Export.** Save sessions as HTML or publish to GitHub Gist.
+
+This README and the [documentation](https://agentsview.io/docs/) follow `main`.
+The [changelog](https://agentsview.io/docs/changelog/) lists what each release
+includes.
 
 ## Install
 
@@ -82,8 +121,8 @@ agentsview report usage daily     # print daily cost summary
 ```
 
 On first run, agentsview discovers sessions from every supported agent on your
-machine, syncs them into a local SQLite database, and serves a web UI at
-`http://127.0.0.1:8080`.
+machine, syncs them into a local SQLite database, and serves a web UI. Open the
+URL that `serve` prints, usually `http://127.0.0.1:8080`.
 
 The daemon is the server: the web UI, API, session sync, and file watchers share
 one process. Choose `serve` for a foreground process or `daemon start` for a
@@ -139,11 +178,10 @@ agentsview serve --public-url http://127.0.0.1:18080
 agentsview serve --public-url https://your-workspace.exe.dev
 ```
 
-`--public-url` also selects the URL opened on startup; it does not configure a
-listener or external proxy. Use `--no-browser` on a headless server, or use
-`--public-origin` (repeatable or comma-separated) on its own for trust-only
-configuration. If you expose the UI beyond loopback, also enable
-`--require-auth`. See
+`--public-url` also sets the browser URL printed on startup; it does not
+configure a listener or external proxy. Use `--public-origin` (repeatable or
+comma-separated) on its own for trust-only configuration. If you expose the UI
+beyond loopback, also enable `--require-auth`. See
 [Remote Access](https://agentsview.io/remote-access/#public-url-and-trusted-origins)
 for the listener, browser URL, and managed Caddy port rules.
 
@@ -153,10 +191,10 @@ The image runs the `agentsview` binary directly. With no command it starts
 `agentsview serve`; set `AGENTSVIEW_MODE=pg-serve` (or pass `pg serve`) to read
 PostgreSQL instead. The older `PG_SERVE=1` selector still works.
 
-The image listens on `0.0.0.0` inside the container, does not open a browser,
-and requires bearer-token authentication. Those defaults come from environment
-variables, so flags you pass, such as `--port 9000`, keep them. On first start
-the image generates a token and stores it in `/data/config.toml`; read it with
+The image listens on `0.0.0.0` inside the container and requires bearer-token
+authentication. Those defaults come from environment variables, so flags you
+pass, such as `--port 9000`, keep them. On first start the image generates a
+token and stores it in `/data/config.toml`; read it with
 `docker cp <container>:/data/config.toml - | tar -xO | grep auth_token`, or
 supply your own through a mounted secret file named by
 `AGENTSVIEW_AUTH_TOKEN_FILE`. See the
@@ -311,42 +349,11 @@ agentsview report stats --include-git-outcomes
 | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | ![Search](https://agentsview.io/assets/generated/screenshots/search-results.png) | ![Heatmap](https://agentsview.io/assets/generated/screenshots/heatmap.png) |
 
-- **Full-text search** across all message content (FTS5), with project and date
-  filters in the command palette and optional CJK character and phrase search
-  for Chinese, Japanese, and Korean text in SQLite, including Chinese word
-  segmentation through `simple`/cppjieba
-- **Semantic search** (opt-in) -- search by meaning using local embeddings by
-  default. Choose Settings → Search by meaning → Turn on or run
-  `agentsview index embeddings build` to set it up. Agents use keyword search
-  until indexing is ready; content-search matches cite the conversation unit
-  they came from. Configure other providers in
-  [Semantic Search](https://agentsview.io/semantic-search/#enabling-vector)
-- **Token usage and cost dashboard** -- per-session and per-model cost
-  breakdowns, total and uncached input counts, and daily spend charts with
-  Smooth, Lines, and Bars views
-- **Analytics dashboard** -- activity heatmaps, tool usage, velocity metrics,
-  project breakdowns, message roles, and Git outcome totals
-- **Activity dashboard** -- concurrency, user-message and assistant-message
-  frequency, active time, and cost over the selected dates
-- **Tool sequences** -- follow errors, retries, tool switches, and recovery back
-  to the recorded calls, with no model calls or token charges
-- **Recent Edits feed** -- the files your agents changed most recently across
-  every session, grouped by project and path, each linking to the message that
-  made the change
-- **Project mapping** -- manage worktree rules from Data. An
-  [opt-in workspace](https://agentsview.io/docs/data/#enable-the-project-workspace)
-  adds folder suggestions, session previews, and bulk corrections
-- **Recall corpus browser** -- approve or archive experimental extracted
-  knowledge and jump from entries to their supporting transcript evidence
-- **Conversation memory** -- Claude Code and Codex setup lets agents search past
-  decisions and cite source messages; see
-  [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route)
 - **Eight interface languages** -- Azerbaijani, English, French, Japanese,
   Korean, Spanish, Simplified Chinese, and Traditional Chinese
 - **Live updates** via SSE as active sessions receive new messages
 - **Keyboard-first** navigation (`j`/`k`/`[`/`]`, `Ctrl/Cmd+K` search,
   `Ctrl/Cmd+G` to open a session by ID or UUID, `?` for all shortcuts)
-- **Export** sessions as HTML or publish to GitHub Gist
 
 ## Supported Agents
 
@@ -498,7 +505,7 @@ which runs every 15 minutes.
 
 Because the format is Markdown-derived, roles are reconstructed from line
 prefixes and there are no per-message timestamps; a run's start time comes from
-its `# aider chat started at ...` header (written in local time, assumed UTC).
+its `# aider chat started at ...` header, read in your computer's time zone.
 
 ### JetBrains Copilot via exporter
 
@@ -810,8 +817,8 @@ non-default socket, export `DOCKER_HOST` for that socket before running the
 benchmark.
 
 Pre-commit and pre-push hooks via [prek](https://github.com/j178/prek): run
-`make lint-tools` and `make install-hooks` after cloning (requires `uv` and a
-`prek` version that meets the minimum in [prek.toml](prek.toml)).
+`make install-hooks` after cloning (requires `uv` and a `prek` version that
+meets the minimum in [prek.toml](prek.toml)).
 
 ### Shared Go build cache
 

@@ -83,14 +83,13 @@ func TestRenderSessionUsageHuman_NoCost(t *testing.T) {
 	out := &sessionUsageOutput{
 		SessionID: "claude:s2", Agent: "claude-code",
 		HasTokenData: true, HasCost: false,
-		UnpricedModels: []string{"local-llama-99"},
+		UnpricedModels: []string{"local-llama-99", "custom\rmodel"},
 	}
 	var b strings.Builder
 	require.NoError(t, renderSessionUsageHuman(&b, out))
 	s := b.String()
 	assert.NotContains(t, s, "$", "no-cost output should not contain '$'")
-	assert.Contains(t, s, "local-llama-99",
-		"output should note unpriced model")
+	assert.Contains(t, s, "n/a (unpriced: local-llama-99, custommodel)")
 }
 
 func TestRenderSessionUsageHuman_CopilotWithAICredits(t *testing.T) {

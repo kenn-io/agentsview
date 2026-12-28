@@ -109,23 +109,24 @@ runner noise and fail loudly:
   warm/cold parsing remains equivalent at safe offsets.
 - `TestCodexForkInventoryFindsNewAndMovedPages` and
   `TestCodexForkInventoryChangedDayTracksAddedAndRemovedPage`
-  (`internal/parser`) — page creation and archival moves refresh the inventory
-  through directory identity and modification time.
-  `BenchmarkCodexForkParentInventory` and `BenchmarkCodexForkInventoryChangedDay`
-  measure unchanged-file allocations (measured manually, outside
-  `BENCH_GATE_PACKAGES`).
+  (`internal/parser/codex`) — page creation and archival moves refresh the
+  inventory through directory identity and modification time.
+  `BenchmarkCodexForkParentInventory` and
+  `BenchmarkCodexForkInventoryChangedDay` measure unchanged-file allocations
+  (measured manually, outside `BENCH_GATE_PACKAGES`).
 - `TestCodexForkInventoryParsesAndValidatesBatch` and
-  `TestCodexForkInventoryCompletionChecksOnlyUsedParents` (`internal/parser`) —
-  each new sync batch reuses the thread index, including its completion check.
-  `BenchmarkCodexForkInventoryFreshBatch` measures fresh-batch allocations as
-  unrelated filenames grow (measured manually).
-- `TestCodexForkParentTurnsCombinesPages` (`internal/parser`) — parsing another
-  fork combines turn IDs from unchanged parent rollouts, including a parent with
-  more than 64 rollouts. `BenchmarkCodexForkParentTurns` measures that parse and
-  combined-set reuse allocations.
-- `TestCodexForkInventoryBatchRechecksParentFiles` (`internal/parser`) — parent
-  file changes invalidate cached turns and batch completion detects new pages.
-  `BenchmarkCodexForkInventoryBatchDatedDirectories` and
+  `TestCodexForkInventoryCompletionChecksOnlyUsedParents`
+  (`internal/parser/codex`) — each new sync batch reuses the thread index,
+  including its completion check. `BenchmarkCodexForkInventoryFreshBatch`
+  measures fresh-batch allocations as unrelated filenames grow (measured
+  manually).
+- `TestCodexForkParentTurnsCombinesPages` (`internal/parser/codex`) — parsing
+  another fork combines turn IDs from unchanged parent rollouts, including a
+  parent with more than 64 rollouts. `BenchmarkCodexForkParentTurns` measures
+  that parse and combined-set reuse allocations.
+- `TestCodexForkInventoryBatchRechecksParentFiles` (`internal/parser/codex`) —
+  parent file changes invalidate cached turns and batch completion detects new
+  pages. `BenchmarkCodexForkInventoryBatchDatedDirectories` and
   `BenchmarkCodexForkParentDatedDirectories` measure dated-directory scaling
   between 10 and 1,000 directories.
 - `TestCodexParentInventoryBatchRetriesUnchangedForks` (`internal/sync`) — a
@@ -356,8 +357,8 @@ benefit.
 The detailed architecture and oracle requirements are in
 [Usage Aggregate Cache](usage-aggregate-cache.md).
 
-`BenchmarkCodexIncrementalCursor` lives in `internal/parser` and compares cold
-prefix reconstruction with an exact warm cursor. It is outside the local
+`BenchmarkCodexIncrementalCursor` lives in `internal/parser/codex` and compares
+cold prefix reconstruction with an exact warm cursor. It is outside the local
 comparison target; the [Makefile](../../Makefile) owns `BENCH_GATE_PACKAGES`.
 
 ### 3. Macro ratio gate (run manually, build tag `macrobench`)
@@ -427,7 +428,7 @@ checks the correctness fixture and bounds JSONL append-time growth between 1,000
 and 10,000 sessions. The growth check skips under `-short`. Full simulator runs
 are opt-in; their process-wide allocation samples include background work.
 
-`BenchmarkCodexStreamingDiscovery` in `internal/parser` is a diagnostic
+`BenchmarkCodexStreamingDiscovery` in `internal/parser/codex` is a diagnostic
 benchmark, like `BenchmarkCodexIncrementalCursor`, outside the default gate
 package list. The sync candidate-lookup and unchanged-cache work regressions
 also run as deterministic tests in the regular suite.

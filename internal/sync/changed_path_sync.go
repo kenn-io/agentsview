@@ -3,11 +3,12 @@ package sync
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 // ChangedPathSyncResult describes bounded, non-destructive processing of a
@@ -170,9 +171,9 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}
 	e.beginSQLiteContainerPass(files, preContainerStates)
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
-	processingCtx = parser.WithClaudeSubagentIndex(processingCtx, parser.NewLazyClaudeSubagentIndex())
+	processingCtx = claude.WithClaudeSubagentIndex(processingCtx, claude.NewLazyClaudeSubagentIndex())
 	processingCtx = parser.WithProjectRootMemo(processingCtx)
-	processingCtx = parser.WithCodexParentInventoryBatch(processingCtx)
+	processingCtx = codex.WithCodexParentInventoryBatch(processingCtx)
 	processingCtx = e.withPassGate(processingCtx, syncWriteDefault)
 	results := e.startWorkers(processingCtx, files)
 	affectedSessionIDs := make(changedSessionLinks)
@@ -259,10 +260,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}
 	if !processingComplete {
 		result.IncompleteOnly = processErr == nil
-		return result, errors.Join(processErr, fmt.Errorf(
-			"changed-path plan sync incomplete: %d source or archive failures",
-			stats.Failed,
-		))
+		return result, errors.Join(processErr, stats.sourceFailureError("changed-path plan sync incomplete"))
 	}
 	return result, processErr
 }

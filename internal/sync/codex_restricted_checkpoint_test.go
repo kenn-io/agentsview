@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -45,7 +46,7 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 			if content == config.ArchiveContentUsage {
 				// Usage archives skip the Codex checkpoint gate, not just its rows.
-				provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+				provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 					Roots: []string{root}, Machine: "local",
 				})
 				require.True(t, ok)

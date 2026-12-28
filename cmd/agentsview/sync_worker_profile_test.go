@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"golang.org/x/exp/trace"
 )
 
 // TestSyncWorkerProfilesActualPass runs the real sync-worker command in a
@@ -135,9 +137,6 @@ func TestSyncWorkerProfilesActualPass(t *testing.T) {
 // for the final heap profile happens after tracing stops, so profiling cleanup
 // does not appear as work done by the measured operation.
 func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
-	if testing.Short() {
-		t.Skip("parses the trace with the Go toolchain; skipped in -short")
-	}
 	dir := t.TempDir()
 	tracePath := filepath.Join(dir, "runtime.trace")
 	memPath := filepath.Join(dir, "memory.pprof")
@@ -145,13 +144,22 @@ func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
 	stop()
 
 	require.FileExists(t, memPath, "heap snapshot must still be written")
-	cmd := exec.CommandContext(t.Context(), "go", "tool", "trace", "-d=parsed", tracePath)
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, string(output))
-	// The parsed dump prints each event's stack; a runtime.GC frame means the
-	// forced collection ran while tracing was still active.
-	assert.NotContains(t, string(output), "\truntime.GC @",
-		"the trace must end before the heap snapshot's forced GC")
+	recorded, err := os.Open(tracePath)
+	require.NoError(t, err)
+	defer recorded.Close()
+	reader, err := trace.NewReader(recorded)
+	require.NoError(t, err)
+	for {
+		event, err := reader.ReadEvent()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err, "the trace must decode to its end")
+		for frame := range event.Stack().Frames() {
+			require.NotEqual(t, "runtime.GC", frame.Func,
+				"the trace must end before the heap snapshot's forced GC")
+		}
+	}
 }
 
 // TestHeapSnapshotsLeaveProfileBeforeStop checks that a worker which never

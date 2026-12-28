@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -70,19 +71,22 @@ type SyncResult struct {
 // produced at least one session — used by ResyncAll to compare
 // against Failed on the same unit.
 type SyncStats struct {
-	TotalSessions     int `json:"total_sessions"`
-	Synced            int `json:"synced"`
-	Skipped           int `json:"skipped"`
-	Failed            int `json:"failed"`
+	TotalSessions     int    `json:"total_sessions"`
+	Synced            int    `json:"synced"`
+	Skipped           int    `json:"skipped"`
+	Failed            int    `json:"failed"`
+	RebuildRefused    string `json:"rebuild_refused,omitempty"` // Reason for falling back to an ordinary sync.
+	FileFailure       string `json:"-"`                         // First local file error, carried separately by the rebuild worker.
 	fileFailures      int
 	fileRetryPaths    []string
 	fileRetryOverflow bool
 	// Deferred counts provider results retained for a later retry. It is
 	// run-local completion state, not a durable or API field.
-	Deferred       int      `json:"-"`
-	OrphanedCopied int      `json:"orphaned_copied,omitempty"`
-	Warnings       []string `json:"warnings,omitempty"`
-	Aborted        bool     `json:"aborted,omitempty"`
+	Deferred        int      `json:"-"`
+	OrphanedCopied  int      `json:"orphaned_copied,omitempty"`
+	S3ListingErrors []string `json:"s3_listing_errors,omitempty" hidden:"true"`
+	Warnings        []string `json:"warnings,omitempty"`
+	Aborted         bool     `json:"aborted,omitempty"`
 	// ChangesOnly marks a sync that applied only the changes the daemon's
 	// file watchers collected. It runs no discovery pass, so it leaves the
 	// session counts unset.
@@ -510,6 +514,57 @@ func (s *SyncStats) RecordFailed() {
 	s.Failed++
 }
 
+// RebuildError reports a refused rebuild even when its fallback succeeded.
+func (s *SyncStats) RebuildError() error {
+	if s.RebuildRefused != "" {
+		return errors.New("full rebuild refused: " + s.RebuildRefused)
+	}
+	return nil
+}
+
+// FileReadError identifies a failed sync with a known unreadable source.
+type FileReadError struct{ message string }
+
+func (e *FileReadError) Error() string { return e.message }
+
+func (s *SyncStats) sourceFailureError(message string) error {
+	message = withFileFailure(s.FileFailure, message+": "+countNoun(s.Failed, "source or archive failure", "source or archive failures"))
+	if s.FileFailure != "" && s.OnlyFileFailures() {
+		return &FileReadError{message: message}
+	}
+	return errors.New(message)
+}
+
+func withFileFailure(detail, message string) string {
+	if detail != "" {
+		return message + " (first failed file: " + detail + ")"
+	}
+	return message
+}
+
+// ProcessingError describes a pass whose processing check failed.
+func (s *SyncStats) ProcessingError() error {
+	if err := s.RebuildFileError(); err != nil {
+		return err
+	}
+	message := withFileFailure(s.FileFailure, "local sync processing incomplete")
+	if s.FileFailure != "" {
+		return &FileReadError{message: message}
+	}
+	return errors.New(message)
+}
+
+// RebuildFileError reports unreadable files in an installed rebuild, even when queued for retry.
+func (s *SyncStats) RebuildFileError() error {
+	if s.ArchiveRebuilt && s.Failed > 0 && s.FileFailure != "" {
+		if s.Failed > 1 {
+			return fmt.Errorf("the archive was rebuilt with %d failures, including %s", s.Failed, s.FileFailure)
+		}
+		return errors.New("the archive was rebuilt with 1 failure: " + s.FileFailure)
+	}
+	return nil
+}
+
 // OnlyFileFailures reports whether every failure can be retried as a file.
 func (s *SyncStats) OnlyFileFailures() bool {
 	return s.Failed > 0 && s.Failed == s.fileFailures
@@ -691,7 +746,7 @@ func (s *SyncStats) AbortCause() string {
 func (s *SyncStats) IncompleteCause() string {
 	var parts []string
 	if s.Failed > 0 {
-		parts = append(parts, countNoun(s.Failed, "session file", "session files")+" could not be read")
+		parts = append(parts, withFileFailure(s.FileFailure, countNoun(s.Failed, "session file", "session files")+" could not be read"))
 	}
 	if s.Deferred > 0 {
 		parts = append(parts, countNoun(s.Deferred, "session waits", "sessions wait")+" for a retry")
@@ -796,3 +851,44 @@ func (p Progress) Percent() float64 {
 
 // ProgressFunc is called with progress updates during sync.
 type ProgressFunc func(Progress)
+
+func (s *SyncStats) recordS3ListingErrors(messages []string) {
+	for _, message := range messages {
+		if !slices.Contains(s.S3ListingErrors, message) {
+			s.S3ListingErrors = append(s.S3ListingErrors, message)
+			s.addUniqueWarning(message)
+			log.Printf("S3 listing failed: %s", message)
+		}
+	}
+}
+
+// ListingError marks a skipped S3 root that need not block folder exchange.
+type ListingError string
+
+func (e ListingError) Error() string { return string(e) }
+
+// AsListingError returns err's ListingError only when nothing else failed.
+func AsListingError(err error) (ListingError, bool) {
+	for {
+		joined, ok := err.(interface{ Unwrap() []error })
+		if !ok {
+			if errors.Unwrap(err) != nil {
+				return "", false
+			}
+			return errors.AsType[ListingError](err)
+		}
+		causes := joined.Unwrap()
+		if len(causes) != 1 {
+			return "", false
+		}
+		err = causes[0]
+	}
+}
+
+// S3ListingError reports skipped roots after a manual sync finishes.
+func (s *SyncStats) S3ListingError() error {
+	if len(s.S3ListingErrors) == 0 {
+		return nil
+	}
+	return ListingError("S3 listing failed: " + strings.Join(s.Warnings, "; "))
+}

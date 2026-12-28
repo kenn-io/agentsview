@@ -136,6 +136,7 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		)
 	}
 	queries = append(queries,
+		`UPDATE usage_rollup_timezones SET change_revision = NULL`,
 		fmt.Sprintf(`UPDATE usage_cache_metadata SET value = '%d' WHERE key = 'format_version'`, usageCacheUpgradeTo),
 	)
 	for _, query := range queries {

@@ -93,6 +93,17 @@ func TestSearchSessions_ReturnsHitsWithOrdinal(t *testing.T) {
 	assert.Zero(t, out.ExcludedActive)
 }
 
+func TestSearchSessions_SessionIDLookupMasksSecrets(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s1", "proj-a", func(s *db.Session) {
+		s.FirstMessage = new("use " + "AKIA" + "7QHWN2DKR4FYPLJM")
+	})
+	_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: "s1"})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, "use AKIA…PLJM", out.Results[0].Name)
+}
+
 func TestSearchSessions_SessionIDLookup(t *testing.T) {
 	ts, d := newTestToolset(t)
 	active := fixedNow.Add(-time.Minute).Format(time.RFC3339)
@@ -1020,7 +1031,7 @@ func TestGetMessages_VisibleBodyCursorRejectsDialogueOnlyChanges(t *testing.T) {
 				assert.Equal(t, "visible_text_unavailable", first.Messages[0].Gap)
 			}
 			// Update only the projection; the ordinary transcript revision is unchanged.
-			raw, err := sql.Open("sqlite3", d.Path())
+			raw, err := sql.Open("agentsview_archive_sqlite3", d.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, raw.Close()) })
 			_, err = raw.ExecContext(t.Context(), `UPDATE messages SET dialogue_text=? WHERE session_id=? AND ordinal=0`, tc.updated, id)
@@ -2728,7 +2739,7 @@ func TestSearchSessions_DateRange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, query := range []string{"message", "name"} {
-				args := map[string]any{"query": query, "project": "project-a", "limit": 1}
+				args := map[string]any{"query": query, "project": "project-a", "limit": 1, "timezone": "UTC"}
 				if tc.from != "" {
 					args["date_from"] = tc.from
 				}
@@ -3121,9 +3132,14 @@ type pagedContentSearchService struct {
 	service.SessionService
 	matches []db.ContentMatch
 	legacy  bool
+	calls   int
 }
 
 func (f *pagedContentSearchService) SearchContent(_ context.Context, req service.ContentSearchRequest) (*service.ContentSearchResult, error) {
+	f.calls++
+	if f.legacy {
+		req.Limit = min(req.Limit, 20)
+	}
 	start := min(req.Cursor, len(f.matches))
 	end := min(start+req.Limit, len(f.matches))
 	result := &service.ContentSearchResult{Matches: f.matches[start:end], ActiveFilterApplied: !f.legacy}
@@ -3170,6 +3186,9 @@ func TestSearchContent_BudgetTotal(t *testing.T) {
 			assert.True(t, fitsResponse(t.Context(), out))
 			assert.Equal(t, tc.want, out.Total)
 			assert.Equal(t, tc.capped, out.TotalCapped)
+			if tc.capped {
+				assert.Equal(t, 2, fake.calls, "one page for display and one for the total")
+			}
 			if tc.mode != "" {
 				assert.Positive(t, out.Omitted)
 				assert.Contains(t, out.Note, "Reduce limit")
@@ -3641,4 +3660,28 @@ func TestServerSearchLongTokenSnippet(t *testing.T) {
 	}
 	require.NoError(t, ct.Close())
 	require.NoError(t, st.Wait())
+}
+
+func TestSearchContentContextTruncated(t *testing.T) {
+	for _, suffix := range []string{"", " Correction: two checks failed."} {
+		ts, d := newTestToolset(t)
+		prefix := strings.Repeat("x", 481) + " All checks passed."
+		dbtest.SeedSessionWithMessages(t, d, "demo", "proj", []db.Message{
+			dbtest.UserMsg("demo", 0, prefix+suffix),
+			dbtest.UserMsg("demo", 1, "BUILD123"),
+			dbtest.AsstMsg("demo", 2, prefix+suffix),
+		})
+		_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
+			SessionID: "demo", Pattern: new("BUILD123"), Context: 1, IncludeActive: true, IncludeOneShot: true, IncludeAutomated: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, out.Matches, 1)
+		for _, window := range [][]contextMessage{out.Matches[0].ContextBefore, out.Matches[0].ContextAfter} {
+			require.Len(t, window, 1)
+			assert.Equal(t, prefix, window[0].Content)
+			data, err := json.Marshal(window[0])
+			require.NoError(t, err)
+			assert.Equal(t, suffix != "", strings.Contains(string(data), `"truncated":true`))
+		}
+	}
 }

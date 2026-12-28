@@ -14,7 +14,7 @@ func NormalizeToolCategory(rawName string) string {
 		return "Edit"
 	case "Write", "NotebookEdit":
 		return "Write"
-	case "Bash":
+	case "Bash", "PowerShell":
 		return "Bash"
 	case "Grep":
 		return "Grep"
@@ -33,7 +33,7 @@ func NormalizeToolCategory(rawName string) string {
 		return "Read"
 	case "apply_patch":
 		return "Edit"
-	case "spawn_agent", "spawn_subagent":
+	case "spawn_agent", "spawn_subagent", "invoke_agent":
 		return "Task"
 
 	// Gemini tools
@@ -43,7 +43,7 @@ func NormalizeToolCategory(rawName string) string {
 		return "Write"
 	case "edit_file", "replace":
 		return "Edit"
-	case "run_command", "run_commands", "execute_command", "run_shell_command", "execute_bash", "execute_cmd":
+	case "run_command", "run_commands", "execute_command", "run_shell_command", "execute_bash", "execute_cmd", "sys_os_shell":
 		return "Bash"
 	case "search_files", "grep", "grep_search":
 		return "Grep"

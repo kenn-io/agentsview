@@ -24,9 +24,9 @@ func SeedHourlyParity(t *testing.T, local *db.DB, prefix string) {
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{
 		{
 			ModelPattern: "claude-hourly", InputPerMTok: money.Money{Microdollars: 3_000_000},
-			OutputPerMTok: money.Money{Microdollars: 15_000_000},
+			OutputPerMTok:        money.Money{Microdollars: 15_000_000},
 			CacheCreationPerMTok: money.Money{Microdollars: 3_750_000},
-			CacheReadPerMTok: money.Money{Microdollars: 300_000},
+			CacheReadPerMTok:     money.Money{Microdollars: 300_000},
 		},
 		{ModelPattern: "copilot-hourly", InputPerMTok: money.Money{Microdollars: 1_000_000}, OutputPerMTok: money.Money{Microdollars: 3_000_000}},
 		{ModelPattern: "cursor-hourly", InputPerMTok: money.Money{Microdollars: 2_000_000}, OutputPerMTok: money.Money{Microdollars: 6_000_000}},
@@ -50,6 +50,9 @@ func SeedHourlyParity(t *testing.T, local *db.DB, prefix string) {
 		ID: copilotID, Project: "proj-beta", Machine: "local",
 		Agent: "copilot", StartedAt: &copilotStart, UserMessageCount: 3, MessageCount: 3,
 	}))
+	partialID := prefix + "-partial"
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: partialID, Project: "proj-beta", Machine: "local", Agent: "copilot", StartedAt: &copilotStart, UserMessageCount: 1, MessageCount: 1}))
+	require.NoError(t, local.ReplaceSessionUsageEvents(ctx, partialID, []db.UsageEvent{{Source: "turn", Model: "demo-preview", InputTokens: 100, OccurredAt: "2026-08-10T21:15:00Z", DedupKey: prefix + "-partial"}}))
 	authCost := money.Money{Microdollars: 100_004}
 	require.NoError(t, local.ReplaceSessionUsageEvents(ctx, copilotID, []db.UsageEvent{
 		{Source: "turn", Model: "copilot-hourly", InputTokens: 333, OutputTokens: 111, OccurredAt: "2026-08-10T21:10:00Z", DedupKey: prefix + "-c-1"},
@@ -145,6 +148,7 @@ func CheckHourlyParity(t *testing.T, local, remote db.Store) {
 
 func assertHourlyMatchesDaily(t *testing.T, daily db.DailyUsageResult, hourly db.HourlyUsageResult) {
 	t.Helper()
+	assert.Equal(t, daily.Totals.CopilotUnpricedModels, hourly.Totals.CopilotUnpricedModels)
 	assert.Equal(t, daily.Totals.InputTokens, hourly.Totals.InputTokens)
 	assert.Equal(t, daily.Totals.OutputTokens, hourly.Totals.OutputTokens)
 	assert.Equal(t, daily.Totals.CacheCreationTokens, hourly.Totals.CacheCreationTokens)

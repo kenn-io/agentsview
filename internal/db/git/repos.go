@@ -24,7 +24,22 @@ import (
 	gitenv "go.kenn.io/kit/git/env"
 	gitrepo "go.kenn.io/kit/git/repo"
 	"go.kenn.io/kit/pathresolve"
+	"golang.org/x/sync/errgroup"
 )
+
+// ForEachCheckout runs independent checkout lookups with bounded concurrency.
+// Callers store results by index to preserve discovery order.
+func ForEachCheckout(n int, lookup func(int)) {
+	var group errgroup.Group
+	group.SetLimit(8)
+	for i := range n {
+		group.Go(func() error {
+			lookup(i)
+			return nil
+		})
+	}
+	_ = group.Wait()
+}
 
 // DiscoverRepos resolves each cwd to its enclosing git repository toplevel and
 // returns one group of checkout paths per repository. Cwds with no enclosing
@@ -47,12 +62,17 @@ func DiscoverRepos(ctx context.Context, cwds []string) [][]string {
 	seen := map[string]struct{}{}
 	position := map[string]int{}
 	out := [][]string{}
+	var paths []string
 	for _, cwd := range cwds {
 		if _, ok := seenCwds[cwd]; ok {
 			continue
 		}
 		seenCwds[cwd] = struct{}{}
-		root := findRepoRoot(ctx, cwd)
+		paths = append(paths, cwd)
+	}
+	ForEachCheckout(len(paths), func(i int) { paths[i] = findRepoRoot(ctx, paths[i]) })
+	roots := paths[:0]
+	for _, root := range paths {
 		if root == "" {
 			continue
 		}
@@ -60,7 +80,12 @@ func DiscoverRepos(ctx context.Context, cwds []string) [][]string {
 			continue
 		}
 		seen[root] = struct{}{}
-		key := repoIdentity(ctx, root)
+		roots = append(roots, root)
+	}
+	keys := make([]string, len(roots))
+	ForEachCheckout(len(roots), func(i int) { keys[i] = repoIdentity(ctx, roots[i]) })
+	for i, root := range roots {
+		key := keys[i]
 		at, ok := position[key]
 		if !ok {
 			position[key] = len(out)

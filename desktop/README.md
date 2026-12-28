@@ -136,5 +136,6 @@ Optional escape hatch:
     - `CODEX_SESSIONS_DIR=wsl:Ubuntu:/home/me/.codex/sessions` (becomes
       `\\wsl.localhost\Ubuntu\home\me\.codex\sessions` in desktop wrapper env)
 - On Windows, this file resolves to `%USERPROFILE%\\.agentsview\\desktop.env`.
-- Force a custom PATH with `AGENTSVIEW_DESKTOP_PATH`.
+- Force a custom PATH with `AGENTSVIEW_DESKTOP_PATH`. On Windows, the user PATH
+    is still appended to it.
 - Skip login-shell env loading with `AGENTSVIEW_DESKTOP_SKIP_LOGIN_SHELL_ENV=1`.

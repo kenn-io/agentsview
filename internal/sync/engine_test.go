@@ -24,10 +24,16 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -189,7 +195,14 @@ func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 		statErr       error
 		idPrefix      string
 		emptyMachine  bool
+		localOnly     export.WorktreeRelationship
 	}{
+		{
+			name: "main checkout without remote", localOnly: export.WorktreeMain, parsedProject: "fallback",
+		},
+		{
+			name: "plain folder", localOnly: export.WorktreeNone, parsedProject: "fallback",
+		},
 		{
 			name:          "missing source",
 			parsedProject: "parser-fallback",
@@ -241,12 +254,20 @@ func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 				Machine: attributedMachine,
 				Agent:   string(parser.AgentClaude), Cwd: cwd,
 			}))
+			remote, resolution := "https://example.com/team/project.git", export.ProjectResolutionResolved
+			want := originalProject
+			if tc.localOnly != "" {
+				remote, resolution = "", export.ProjectResolutionUnknown
+				if tc.localOnly == export.WorktreeNone {
+					want = tc.parsedProject
+				}
+			}
 			require.NoError(t, database.UpsertProjectIdentityObservationWithSnapshotProject(
 				t.Context(), export.ProjectIdentityObservation{
 					SessionID: storedSessionID, Project: originalProject,
 					Machine: snapshotMachine, RootPath: root,
-					GitRemote:        "https://example.com/team/project.git",
-					RemoteResolution: export.ProjectResolutionResolved,
+					GitRemote: remote, WorktreeRelationship: tc.localOnly,
+					RemoteResolution: resolution,
 					ObservedAt: time.Date(
 						2026, 7, 31, 12, 0, 0, 0, time.UTC,
 					),
@@ -273,7 +294,7 @@ func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 			require.NoError(t, err)
 			require.Len(t, result, 1)
 			assert.True(t, result[0].sourceProjectResolved)
-			assert.Equal(t, originalProject, result[0].sess.Project)
+			assert.Equal(t, want, result[0].sess.Project)
 			assert.Equal(t, sessionID, result[0].sess.ID,
 				"snapshot lookup must not mutate the parser session id")
 		})
@@ -913,7 +934,7 @@ func TestSyncAllBaselinesSuccessfulSkipDespiteUnrelatedProviderFailure(t *testin
 			String()),
 		0o644,
 	))
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	failing := failingDBBackedProvider{
 		Def: parser.AgentDef{
@@ -965,7 +986,7 @@ func TestOmitMissingPersistentContainerPathsSkipsOmnigentDatabase(t *testing.T) 
 	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "chat.db")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentOmnigent)
+	factory, ok := providers.FactoryByType(parser.AgentOmnigent)
 	require.True(t, ok)
 	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}})
 	sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{
@@ -1672,6 +1693,17 @@ func (provider *manyStreamingProvider) SourceForReconciliation(
 	return parser.SourceRef{}, false, nil
 }
 
+func (provider *manyStreamingProvider) SourcesForChangedPath(
+	_ context.Context, req parser.ChangedPathRequest,
+) ([]parser.SourceRef, error) {
+	for _, source := range provider.sources {
+		if source.DisplayPath == req.Path {
+			return []parser.SourceRef{source}, nil
+		}
+	}
+	return nil, nil
+}
+
 func (*manyStreamingProvider) WatchPlan(context.Context) (parser.WatchPlan, error) {
 	return parser.WatchPlan{}, nil
 }
@@ -1830,7 +1862,7 @@ func TestReconcileUnsupportedSourceMarkersStayPageBounded(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
 	const agent parser.AgentType = "unsupported-streaming"
-	const sourceCount = reconciliationPageSize*2 + 17
+	sourceCount := reconciliationPageSize*2 + 17
 	sources := make([]parser.SourceRef, sourceCount)
 	for i := range sources {
 		path := filepath.Join(root, fmt.Sprintf("container-%03d", i), "state.vscdb")
@@ -1932,19 +1964,31 @@ func TestStartupVanishedSourceDiscoveryFailure(t *testing.T) {
 func TestStartupVanishedSourceRetrySecondVanish(t *testing.T) {
 	t.Parallel()
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-	root, sources, provider, engine := fixture.root, fixture.sources, fixture.provider, fixture.engine
-	provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}, sources[9].Key: {pass: 2, action: "vanish"}}
-	err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
-	require.True(t, provider.faults[sources[7].Key].fired.Load())
-	require.True(t, provider.faults[sources[9].Key].fired.Load())
-	require.Error(t, err)
-	assert.False(t, engine.LastReconciliationResult().Complete)
-	assert.True(t, engine.LastReconciliationResult().Aborted)
-	_, scoped := errors.AsType[interface {
-		error
-		ReconciliationRetryPaths() []string
-	}](err)
-	assert.False(t, scoped)
+	database, root, sources, provider, engine := fixture.database, fixture.root, fixture.sources, fixture.provider, fixture.engine
+	deferred := provider.parseOutcomes[fixture.deferredPath]
+	deferred.Results[0].DataVersion = parser.DataVersionCurrent
+	deferred.Results[0].Result.Session.ParentSessionID = ""
+	deferred.Results[0].Result.Session.ID = "session-008"
+	provider.parseOutcomes[fixture.deferredPath] = deferred
+	engine.reconcilePageSize = 2
+	// Archive the sources to be deleted, leaving the later ones for the pass
+	// under test to import.
+	provider.sources = sources[:4]
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	provider.sources = sources
+	provider.faults = map[string]*streamingFault{sources[1].Key: {pass: 2, action: "vanish", refresh: true}, sources[3].Key: {pass: 3, action: "vanish", refresh: true}}
+	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
+	require.True(t, provider.faults[sources[1].Key].fired.Load())
+	require.True(t, provider.faults[sources[3].Key].fired.Load())
+	assert.True(t, engine.LastReconciliationResult().Complete)
+	last, err := database.GetSession(t.Context(), "session-009")
+	require.NoError(t, err)
+	assert.NotNil(t, last)
+	for _, id := range []string{"session-001", "session-003"} {
+		kept, err := database.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, kept, id)
+	}
 }
 
 type manyStreamingFactory struct{ provider *manyStreamingProvider }
@@ -2246,7 +2290,7 @@ func TestSyncProviderDBBackedBaselinesOnlyCompleteSuccessfulSources(t *testing.T
 
 func TestSyncProviderDBBackedBatchesWarmSourceAttributionLookup(t *testing.T) {
 	t.Parallel()
-	for _, sourceCount := range []int{1, 100} {
+	for _, sourceCount := range []int{1, PageSizeForTest} {
 		t.Run(fmt.Sprintf("sources-%d", sourceCount), func(t *testing.T) {
 			t.Parallel()
 			const agent parser.AgentType = "warm-db-backed"
@@ -2401,7 +2445,7 @@ func TestSyncProviderDBBackedAgentFlushesEachSourceBeforeParsingNext(t *testing.
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	const sourceCount = reconciliationPageSize + 1
+	sourceCount := reconciliationPageSize + 1
 	sources := make([]parser.SourceRef, sourceCount)
 	for i := range sources {
 		path := filepath.Join(root, fmt.Sprintf("session-%02d.db", i))
@@ -2631,7 +2675,7 @@ func TestReconcileWatchRootsRehydratesJSONLSourcesWithLinearTraversal(t *testing
 		require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
 	}
 	var includeCalls atomic.Int32
-	factory := parser.NewSourceSetFactory(
+	factory := sourceset.NewSourceSetFactory(
 		parser.AgentDef{Type: agent, IDPrefix: string(agent) + ":", FileBased: true},
 		parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources:    parser.CapabilitySupported,
@@ -2639,13 +2683,13 @@ func TestReconcileWatchRootsRehydratesJSONLSourcesWithLinearTraversal(t *testing
 			WatchSources:       parser.CapabilitySupported,
 			FindSource:         parser.CapabilitySupported,
 		}},
-		func(cfg parser.ProviderConfig) parser.SourceSet {
-			return parser.NewJSONLSourceSet(agent, cfg.Roots,
-				parser.WithInclude(func(string, os.FileInfo) bool {
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
+			return sourceset.NewJSONLSourceSet(agent, cfg.Roots,
+				sourceset.WithInclude(func(string, os.FileInfo) bool {
 					includeCalls.Add(1)
 					return true
 				}),
-				parser.WithParseFile(func(
+				sourceset.WithParseFile(func(
 					_ context.Context, path string, _ parser.ParseRequest,
 				) ([]parser.ParseResult, []string, error) {
 					started := time.Unix(1704067200, 0)
@@ -2719,6 +2763,7 @@ func TestReconcileWatchRootsParseFailureCannotAcknowledgeComplete(t *testing.T) 
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 
 	require.ErrorContains(t, err, "watch root reconciliation could not read session files")
+	require.ErrorContains(t, err, path)
 	result := engine.LastReconciliationResult()
 	assert.False(t, result.Complete)
 	assert.True(t, result.Aborted)
@@ -3179,7 +3224,7 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
 	const agent parser.AgentType = "paged-write-failure"
-	sources := make([]parser.SourceRef, 300)
+	sources := make([]parser.SourceRef, PageSizeForTest+4)
 	for i := range sources {
 		path := filepath.Join(root, fmt.Sprintf("session-%03d.fixture", i))
 		require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
@@ -3209,7 +3254,8 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 		batch []pendingWrite, mode syncWriteMode, force bool,
 	) (int, int, int, int) {
 		writeCalls++
-		if writeCalls == 4 {
+		// Each page fits one write batch, so this is the second page.
+		if writeCalls == 2 {
 			return 0, 0, len(batch), 0
 		}
 		return engine.writeBatch(batch, mode, force)
@@ -3218,14 +3264,14 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 
 	require.Error(t, err)
-	assert.Equal(t, 4, writeCalls, "failure must occur in the second spool page")
+	assert.Equal(t, 2, writeCalls, "failure must occur in the second spool page")
 	result := engine.LastReconciliationResult()
 	assert.True(t, result.Aborted)
 	assert.False(t, result.Complete)
 	firstPage, getErr := database.GetSession(t.Context(), "session-000")
 	require.NoError(t, getErr)
 	require.NotNil(t, firstPage, "completed first-page writes must be durable")
-	failedPage, getErr := database.GetSession(t.Context(), "session-256")
+	failedPage, getErr := database.GetSession(t.Context(), fmt.Sprintf("session-%03d", PageSizeForTest))
 	require.NoError(t, getErr)
 	assert.Nil(t, failedPage, "failed second-page batch must not be acknowledged")
 }
@@ -3306,7 +3352,7 @@ func TestStartupReconcilesCursorDeletedAfterDiscovery(t *testing.T) {
 	path := filepath.Join(root, "project-a", "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(`{"role":"user","message":{"content":"hello"}}`+"\n"), 0o644))
-	factory, ok := parser.ProviderFactoryByType(parser.AgentCursor)
+	factory, ok := providers.FactoryByType(parser.AgentCursor)
 	require.True(t, ok)
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -3707,7 +3753,7 @@ func TestTombstoneMissingWatchSourcesPaginatesLargeArchive(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	total := db.WatchReconcileSourcePageSize*3 + 17
+	total := db.WatchReconcileSourcePageSize*2 + 1
 	sources := make([]db.SessionSourcePath, 0, total)
 	for i := range total {
 		path := filepath.Join(root, fmt.Sprintf("source-%04d.jsonl", i))
@@ -7342,11 +7388,11 @@ func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 				func(
 					_ string,
 					inc *db.IncrementalInfo,
-				) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *string, []byte, error) {
+				) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *parser.ParsedSessionTotal, *string, []byte, error) {
 					return []parser.ParsedMessage{{
 						Role: parser.RoleAssistant, Content: "appended",
 						Ordinal: inc.NextOrdinal,
-					}}, nil, nil, nil, appendedInfo.ModTime(), int64(len(appended)), nil, nil, nil
+					}}, nil, nil, nil, appendedInfo.ModTime(), int64(len(appended)), nil, nil, nil, nil
 				},
 				nil, "", nil, "", false, false, nil,
 			)
@@ -7446,9 +7492,9 @@ func TestProjectIdentityLegacyMappedSnapshotReparsesBeforeIncrementalAppend(
 		func(
 			_ string,
 			_ *db.IncrementalInfo,
-		) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *string, []byte, error) {
+		) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *parser.ParsedSessionTotal, *string, []byte, error) {
 			parseCalled = true
-			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil
+			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, nil
 		},
 		nil, "", nil, "", false, false, nil,
 	)
@@ -8087,7 +8133,7 @@ func TestProcessFileSkipCacheReparsesStaleCodexProject(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8149,7 +8195,7 @@ func TestProcessFileSkipCacheReparsesStaleCodexDataVersion(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8443,7 +8489,7 @@ func TestProcessFileCodexDBFreshSkipIsNotCached(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	// Missing optimization state must not force an unchanged remote source
@@ -8566,7 +8612,7 @@ func TestProcessCodexAppendedStaleProjectDoesFullReparse(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8664,7 +8710,7 @@ func TestProcessCodexAppendedStaleProjectCarriesForceReplace(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8804,9 +8850,9 @@ func TestProviderProcessCacheKeyOmnigentContainerIncludesDataVersion(t *testing.
 
 	legacy := container + "?agent=omnigent?source_hash=container-content-hash"
 	assert.Equal(t,
-		legacy+"&data_version="+strconv.Itoa(db.AgentDataVersion(parser.AgentOmnigent)),
+		legacy+"&data_version="+strconv.Itoa(db.AgentCacheDataVersion(parser.AgentOmnigent)),
 		containerKey,
-		"whole-container cache identity must include the parser data version",
+		"whole-container cache identity must include the cache data version",
 	)
 	assert.Equal(t,
 		memberPath+"?agent=omnigent?source_hash=member-hash", memberKey,
@@ -9111,7 +9157,7 @@ func writeAiderHistory(t *testing.T) string {
 	t.Helper()
 	repo := filepath.Join(t.TempDir(), "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
-	path := filepath.Join(repo, parser.AiderHistoryFileName())
+	path := filepath.Join(repo, aider.AiderHistoryFileName())
 	content := "# aider chat started at 2026-06-09 14:01:00\n" +
 		"#### first prompt  \nanswer one\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
@@ -9139,7 +9185,7 @@ func newAiderProviderTestEngine(
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentAider: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 }
 
@@ -9370,8 +9416,8 @@ func TestFindSourceFileProviderAuthoritativePrefersProviderOverStoredPath(t *tes
 // file rather than the run-scoped virtual path.
 func TestStripVirtualSourceSuffixAider(t *testing.T) {
 	t.Parallel()
-	historyPath := "/home/user/myrepo/" + parser.AiderHistoryFileName()
-	virtual := parser.AiderVirtualPath(historyPath, 3)
+	historyPath := "/home/user/myrepo/" + aider.AiderHistoryFileName()
+	virtual := aider.AiderVirtualPath(historyPath, 3)
 	assert.Equal(t, historyPath, stripVirtualSourceSuffix(virtual),
 		"the run-index suffix must strip to the physical history path")
 }
@@ -9658,7 +9704,7 @@ func TestPrepareSessionWriteReclampsMessageDerivedTokenTotals(t *testing.T) {
 	}
 
 	// Message-derived totals (the parser accumulated them via
-	// accumulateMessageTokenUsage): sum of output and peak context, raw.
+	// AccumulateMessageTokenUsage): sum of output and peak context, raw.
 	sess := newSess()
 	sess.TotalOutputTokens = 1_000_000 + 1_500_000 + 999_999_999
 	sess.HasTotalOutputTokens = true
@@ -10813,7 +10859,7 @@ func TestEngine_ClassifyPathsOpenCodeSQLiteWALFile(
 
 	files := requireClassifyPaths(t, engine, []string{walPath})
 	require.Len(t, files, 1)
-	assert.Equal(t, parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_wal"),
+	assert.Equal(t, opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_wal"),
 		files[0].Path,
 	)
 	assert.Equal(t, parser.AgentOpenCode, files[0].Agent)
@@ -12264,7 +12310,7 @@ func seedCodexRenameCase(t *testing.T, database *db.DB) codexRenameFixture {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err, "stat codex fixture")
-	effectiveMtime := parser.CodexEffectiveMtime(path, info.ModTime().UnixNano())
+	effectiveMtime := codex.CodexEffectiveMtime(path, info.ModTime().UnixNano())
 	require.Equal(t, origIndexMtime.UnixNano(), effectiveMtime,
 		"folded watermark should be the index mtime")
 
@@ -12316,11 +12362,11 @@ func TestCodexIndexSessionNameChangedDetectsTitleRenameBelowStoredMtime(t *testi
 	// skip; the mtime-independent title check must catch the rename.
 	writeCodexIndexForTest(t, f.root, f.uuid, "Renamed Title",
 		time.Unix(0, f.effectiveMtime))
-	renamedEff := parser.CodexEffectiveMtime(f.path, f.info.ModTime().UnixNano())
+	renamedEff := codex.CodexEffectiveMtime(f.path, f.info.ModTime().UnixNano())
 	require.LessOrEqual(t, renamedEff, f.effectiveMtime,
 		"renamed index mtime must be at or below the stored watermark")
 	require.Equal(t, "Renamed Title",
-		parser.LookupCodexThreadName(f.path, f.uuid),
+		codex.LookupCodexThreadName(f.path, f.uuid),
 		"live index must report the renamed title")
 
 	assert.True(t, f.e.codexIndexSessionNameChanged(t.Context(), f.path),
@@ -12810,12 +12856,14 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				}))
 			}
 			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
-			switch fault {
-			case "recovered deferred":
+			if fault == "recovered deferred" || fault == "second vanish" {
 				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 					_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
 					return err
 				}))
+			}
+			switch fault {
+			case "recovered deferred":
 				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
 			case "second vanish":
 				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
@@ -12848,6 +12896,13 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(t, retry.Paths, deferredPath)
 				assert.True(t, engine.StartupReconciled())
+			case "second vanish":
+				require.NoError(t, err)
+				assert.True(t, engine.StartupReconciled(), "stats=%+v", stats)
+				pending, pendingErr := database.ScopedUpgradePending(t.Context())
+				require.NoError(t, pendingErr)
+				assert.False(t, pending)
+				assert.False(t, retry.FullSync)
 			default:
 				assert.False(t, engine.StartupReconciled(), "stats=%+v err=%v", stats, err)
 				switch fault {
@@ -12857,10 +12912,6 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				case "recovery page":
 					assert.True(t, stats.Aborted)
 					assert.Equal(t, 1, stats.Failed)
-				case "second vanish":
-					assert.True(t, stats.Aborted)
-					assert.True(t, retry.FullSync)
-					assert.Equal(t, int32(1), provider.streamCalls.Load())
 				}
 			}
 		})
@@ -13038,4 +13089,319 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 			assert.Equal(t, 100, *s.HealthScore)
 		})
 	}
+}
+
+func qwenPawHistoryFixture(t *testing.T, blocked ...string) (*db.DB, func(string) []db.Message) {
+	t.Helper()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "default", "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	e := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {root}}, Machine: "local",
+		BlockedResultCategories: blocked,
+	})
+	const id = "qwenpaw:default:chat"
+	save := func(data string) []db.Message {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "chat.json"), []byte(data), 0o600))
+		e.SyncAll(ctx, nil)
+		msgs, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		return msgs
+	}
+	t.Cleanup(e.Close)
+
+	return database, save
+}
+
+func TestQwenPawConvertedHistory(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, save := qwenPawHistoryFixture(t)
+	const id = "qwenpaw:default:chat"
+	msgs := save(`{"agent":{"memory":{"content":[
+		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"continue"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"a","name":"read_file"}]},[]],
+		[{"role":"user","timestamp":"2026-05-04 10:00:01","content":[{"type":"file","filename":"a.pdf","source":{"type":"url","url":"/a.pdf"}},{"type":"text","text":"continue"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"b","name":"read_file"}]},[]],
+		[{"role":"user","timestamp":"2026-05-04 10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"first"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"sec\u0000ond"}]},[]]
+	]}}}`)
+	require.Len(t, msgs, 7)
+	_, err := database.PinMessage(ctx, id, msgs[2].ID, nil)
+	require.NoError(t, err)
+	_, err = database.PinMessage(ctx, id, msgs[3].ID, nil)
+	require.NoError(t, err)
+	const window = `{"agent":{"state":{"context":[
+		{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:01","content":[{"type":"text","text":"File 'a.pdf' is available at: /a.pdf"},{"type":"text","text":"continue"}]},
+		{"id":"call","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{}"}]},
+		{"id":"result","name":"user","role":"assistant","created_at":"2026-05-04T10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},
+		{"id":"next","role":"assistant","content":[{"type":"tool_call","id":"c","name":"read_file"}]},
+		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:03","content":[{"type":"text","text":"sec\u0000ond"}]}
+	]}}}`
+	for _, data := range []string{window, strings.Replace(window, "full output", "[scroll folded] old tool result content cleared", 1), `{"agent":{"state":{"context":[]}}}`} {
+		msgs = save(data)
+		require.Len(t, msgs, 8)
+		assert.Equal(t, "call", msgs[3].SourceUUID)
+		assert.Equal(t, "prompt", msgs[2].SourceUUID)
+	}
+	msgs = save(`{"agent":{"state":{"context":[{"id":"again","role":"user","created_at":"2026-05-04T10:00:04","content":[{"type":"text","text":"continue"}]}]}}}`)
+	require.Len(t, msgs, 9)
+	for i, content := range []string{"continue", "", "File 'a.pdf' is available at: /a.pdf\ncontinue", "", "done", "first", "", "second", "continue"} {
+		assert.Equal(t, i, msgs[i].Ordinal)
+		assert.Equal(t, content, msgs[i].Content)
+	}
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[3].ToolCalls, 1)
+	assert.Equal(t, "a", msgs[1].ToolCalls[0].ToolUseID)
+	assert.Equal(t, "b", msgs[3].ToolCalls[0].ToolUseID)
+	assert.Equal(t, "full output", msgs[3].ToolCalls[0].ResultContent)
+	assert.Equal(t, "next", msgs[6].SourceUUID)
+	assert.Equal(t, "reply", msgs[7].SourceUUID)
+	pins, err := database.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 2)
+	assert.ElementsMatch(t, []int64{msgs[2].ID, msgs[3].ID}, []int64{pins[0].MessageID, pins[1].MessageID})
+}
+
+func TestQwenPawConvertedHistoryUsageOnly(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "default", "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	e := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {root}},
+		Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
+	})
+	t.Cleanup(e.Close)
+	const id = "qwenpaw:default:chat"
+	for _, data := range []string{
+		`{"agent":{"memory":{"content":[
+			[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"read"}]},[]],
+			[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"a","name":"read_file"}]},[]]
+		]}}}`,
+		`{"agent":{"state":{"context":[
+			{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"read"}]},
+			{"id":"call","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"tool_call","id":"a","name":"read_file","input":"{}"}]}
+		]}}}`,
+		`{"agent":{"state":{"context":[]}}}`,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "chat.json"), []byte(data), 0o600))
+		e.SyncAll(ctx, nil)
+		session, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, 2, session.MessageCount)
+		assert.Equal(t, 1, session.UserMessageCount)
+		msgs, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "chat.json"), []byte(`{"agent":{"state":{"context":[
+		{"id":"again","role":"user","created_at":"2026-05-04T10:00:02","content":[{"type":"text","text":"again"}]},
+		{"id":"auto","role":"user","metadata":{"qwenpaw_tag":"auto_continue"},"created_at":"2026-05-04T10:00:03","content":[]}
+	]}}}`), 0o600))
+	e.SyncAll(ctx, nil)
+	session, err := database.GetSession(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 4, session.MessageCount)
+	assert.Equal(t, 2, session.UserMessageCount)
+}
+
+func TestQwenPawConvertedHistoryPrefersExactMatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, save := qwenPawHistoryFixture(t)
+	const id = "qwenpaw:default:chat"
+	msgs := save(`{"agent":{"memory":{"content":[
+		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"yes"}]},[]],
+		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"yes\nplease"}]},[]]
+	]}}}`)
+	require.Len(t, msgs, 2)
+	_, err := database.PinMessage(ctx, id, msgs[1].ID, nil)
+	require.NoError(t, err)
+	msgs = save(`{"agent":{"state":{"context":[
+		{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"yes\nplease"}]}
+	]}}}`)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "yes", msgs[0].Content)
+	assert.Equal(t, "prompt", msgs[1].SourceUUID)
+	pins, err := database.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, msgs[1].ID, pins[0].MessageID)
+}
+
+func TestQwenPawDistinctIDsAfterClear(t *testing.T) {
+	t.Parallel()
+	for name, id := range map[string]string{"with ID": "old", "without ID": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, save := qwenPawHistoryFixture(t)
+			require.Len(t, save(`{"agent":{"memory":{"content":[
+				[{"id":"`+id+`","role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"hello"}]},[]]
+			]}}}`), 1)
+			save(`{"agent":{"state":{"context":[]}}}`)
+			msgs := save(`{"agent":{"state":{"context":[
+				{"id":"new","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"hello\nnew"}]}
+			]}}}`)
+			require.Len(t, msgs, 2)
+			assert.Equal(t, id, msgs[0].SourceUUID)
+			assert.Equal(t, "new", msgs[1].SourceUUID)
+		})
+	}
+}
+
+func TestQwenPawConvertedHistoryKeepsThinkingWithoutID(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t)
+	require.Len(t, save(`{"agent":{"memory":{"content":[
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:00","content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"done"}]},[]]
+	]}}}`), 1)
+	msgs := save(`{"agent":{"state":{"context":[
+		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"done"}]}
+	]}}}`)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "reply", msgs[0].SourceUUID)
+	assert.Equal(t, "plan", msgs[0].ThinkingText)
+	assert.True(t, msgs[0].HasThinking)
+}
+
+func TestQwenPawBlockedToolOutputCompletesLater(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t, "Read")
+	const call = `{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file"}]}`
+	require.Len(t, save(`{"agent":{"state":{"context":[`+call+`]}}}`), 1)
+	msgs := save(`{"agent":{"state":{"context":[` + call + `,
+		{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"full output"}]}
+	]}}}`)
+	require.NotEmpty(t, msgs)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	assert.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("full output"), msgs[0].ToolCalls[0].ResultContentLength)
+
+	msgs = save(`{"agent":{"state":{"context":[` + call + `,
+		{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"[scroll folded] old tool result content cleared"}]}
+	]}}}`)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	assert.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("full output"), msgs[0].ToolCalls[0].ResultContentLength)
+}
+
+func TestQwenPawToolOutputGrows(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t)
+	const window = `{"agent":{"state":{"context":[
+		{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file"}]},
+		{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"first"}]}
+	]}}}`
+	for _, output := range []string{"[scroll folded] old tool result content cleared", "first", "first line and more"} {
+		msgs := save(strings.Replace(window, "first", output, 1))
+		require.NotEmpty(t, msgs)
+		require.Len(t, msgs[0].ToolCalls, 1)
+		assert.Equal(t, output, msgs[0].ToolCalls[0].ResultContent)
+	}
+}
+
+func TestQwenPawResyncRestoresHiddenToolContent(t *testing.T) {
+	t.Parallel()
+	transcripts := EngineConfig{ArchiveContent: config.ArchiveContentTranscripts}
+	for name, tc := range map[string]struct {
+		first EngineConfig
+		// compacted is the output the source holds at the resync.
+		compacted string
+	}{
+		"unblocked tool":                    {first: EngineConfig{BlockedResultCategories: []string{"Read"}}},
+		"transcripts to full":               {first: transcripts},
+		"transcripts to full after folding": {first: transcripts, compacted: "[scroll folded]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			root := t.TempDir()
+			write := func(output string) {
+				dbtest.WriteTestFile(t, filepath.Join(root, "default", "sessions", "chat.json"), []byte(`{"agent":{"state":{"context":[
+					{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{\"path\":\"a\"}"}]},
+					{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"`+output+`"}]}
+				]}}}`))
+			}
+			write("full output")
+			sync := func(cfg EngineConfig, run func(*Engine)) db.ToolCall {
+				t.Helper()
+				cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentQwenPaw: {root}}
+				cfg.Machine = "local"
+				// A new handle per run, as after a restart with changed settings.
+				database, err := db.Open(ctx, path)
+				require.NoError(t, err)
+				defer database.Close()
+				e := NewEngine(ctx, database, cfg)
+				defer e.Close()
+				run(e)
+				msgs, err := database.GetAllMessages(ctx, "qwenpaw:default:chat")
+				require.NoError(t, err)
+				require.NotEmpty(t, msgs)
+				require.Len(t, msgs[0].ToolCalls, 1)
+				return msgs[0].ToolCalls[0]
+			}
+			hidden := sync(tc.first, func(e *Engine) { e.SyncAll(ctx, nil) })
+			require.Empty(t, hidden.ResultContent)
+			require.Equal(t, len("full output"), hidden.ResultContentLength)
+
+			want := "full output"
+			if tc.compacted != "" {
+				write(tc.compacted)
+				// Transcript-only storage kept the length but not the output.
+				want = ""
+			}
+			call := sync(EngineConfig{}, func(e *Engine) {
+				require.False(t, e.ResyncAll(ctx, nil).Aborted)
+			})
+			assert.Equal(t, want, call.ResultContent)
+			assert.Equal(t, len("full output"), call.ResultContentLength)
+			assert.JSONEq(t, `{"path":"a"}`, call.InputJSON)
+		})
+	}
+}
+
+func TestQwenPawResyncPreparesSavedHistoriesAlone(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	chats := []string{"one", "two", "three"}
+	write := func(context string) {
+		for _, chat := range chats {
+			dbtest.WriteTestFile(t, filepath.Join(root, "default", "sessions", chat+".json"),
+				[]byte(`{"agent":{"state":{"context":[`+context+`]}}}`))
+		}
+	}
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { database.Close() })
+	e := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(e.Close)
+
+	older := `{"id":"old","role":"user","content":[{"type":"text","text":"older"}]},`
+	newer := `{"id":"new","role":"user","content":[{"type":"text","text":"newer"}]}`
+	write(older + newer)
+	e.SyncAll(ctx, nil)
+	write(newer)
+	require.False(t, e.ResyncAll(ctx, nil).Aborted)
+
+	for _, chat := range chats {
+		msgs, err := database.GetAllMessages(ctx, "qwenpaw:default:"+chat)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+	}
+	// A session prepared alone is written before the next one loads its history.
+	assert.EqualValues(t, len(chats), e.phaseStats.Batches.Load())
 }

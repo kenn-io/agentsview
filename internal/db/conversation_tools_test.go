@@ -62,6 +62,57 @@ func timedCall(category, toolUseID, started, completed string) ToolCall {
 	}}
 }
 
+func TestConversationExportToolSummaryKeepsWithdrawnCalls(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	toolSession(t, d, "chat", ToolCall{ToolName: "Read", Category: "Read"})
+	call := timedCall("Skill", "call", "2026-03-01T10:00:10Z", "2026-03-01T10:00:20Z")
+	call.SkillName = "commit"
+	call.RepositoryTouches = []export.ProjectReference{{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}}}
+	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+		{SessionID: "chat", Ordinal: 2, Role: "user", SourceSubtype: "withdrawn", DirectSkills: SkillInvocations{{SkillName: "review"}}},
+		{
+			SessionID: "chat", Ordinal: 3, Role: "assistant", SourceSubtype: "withdrawn", HasToolUse: true,
+			ToolCalls: []ToolCall{call},
+		},
+	}))
+
+	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true})
+	summary := summaries["chat"].ToolSummary
+	require.NotNil(t, summary)
+	assert.Equal(t, []ConversationToolCategory{
+		{Category: "Read", Calls: 1},
+		{Category: "Skill", Calls: 1, Timed: 1, DurationMs: 10_000},
+	}, summary.Categories)
+	assert.Equal(t, []ConversationSkillUse{{Name: "review", Calls: 1}}, summary.Skills)
+	require.Len(t, summaries["chat"].Repositories, 1)
+	assert.Equal(t, "app", summaries["chat"].Repositories[0].DisplayLabel)
+}
+
+func TestConversationExportToolSummaryCountsPatchOnce(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	var calls []ToolCall
+	for i := range 2 {
+		call := timedCall("Edit", "patch#"+strconv.Itoa(i), "2026-03-01T10:01:00Z", "2026-03-01T10:01:10Z")
+		call.ToolName = "apply_patch"
+		calls = append(calls, call)
+	}
+	calls = append(calls, ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "edit"})
+	toolSession(t, d, "chat", calls...)
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", SessionSignalUpdate{ToolObservations: []ToolObservation{
+		{MessageOrdinal: 1, CallIndex: 0, Outcome: "content", Repeat: "none"},
+		{MessageOrdinal: 1, CallIndex: 1, Outcome: "errored", Repeat: "none"},
+		{MessageOrdinal: 1, CallIndex: 2, Outcome: "content", Repeat: "none"},
+	}}))
+
+	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
+	require.NotNil(t, summaries["chat"].ToolSummary)
+	assert.Equal(t, []ConversationToolCategory{
+		{Category: "Edit", Calls: 2, Observed: 2, Errored: 1, Timed: 1, DurationMs: 10000},
+	}, summaries["chat"].ToolSummary.Categories)
+}
+
 func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

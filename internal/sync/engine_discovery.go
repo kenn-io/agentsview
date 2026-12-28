@@ -14,6 +14,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
 )
 
 func dedupeDiscoveredFiles(
@@ -77,7 +79,7 @@ func preferDiscoveredFile(
 ) bool {
 	if candidate.Agent == current.Agent && isCodexFormatAgent(candidate.Agent) {
 		if candidate.Agent == parser.AgentCodex && candidate.ProviderSource != nil && current.ProviderSource != nil {
-			if preferred, compared := parser.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
+			if preferred, compared := codex.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
 				return preferred
 			}
 		}
@@ -207,7 +209,9 @@ func (e *Engine) discoverProviderSources(
 		}
 		plan.list = func(ctx context.Context, result *discoveryResult) {
 			result.provider = factory.NewProvider(cfg)
+			ctx, listings := parser.WithS3ListingErrors(ctx)
 			result.sources, result.err = result.provider.Discover(ctx)
+			result.s3ListingErrors = listings()
 			if agentType == parser.AgentKiro && scope != nil {
 				result.sources = filterProviderSourcesToScope(result.sources, scope)
 			}
@@ -227,6 +231,7 @@ func (e *Engine) discoverProviderSources(
 	}
 	for i, result := range results {
 		agentType := reqs[i].agent
+		parser.RecordS3ListingErrors(ctx, result.s3ListingErrors...)
 		maps.Copy(preContainerStates, result.pre)
 		provider, sources, err := result.provider, result.sources, result.err
 		// Log only providers whose discovery is slow enough to matter, so a
@@ -384,9 +389,9 @@ func (e *Engine) visualStudioCopilotMissingVS2026PollSources(
 				continue
 			}
 			seenHints[hint] = struct{}{}
-			container, conversationID, ok := parser.SplitVisualStudioCopilotVirtualPath(hint)
+			container, conversationID, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(hint)
 			if !ok ||
-				!parser.IsVisualStudioCopilotVS2026SessionPath(container) {
+				!visualstudio.IsVisualStudioCopilotVS2026SessionPath(container) {
 				continue
 			}
 			if _, ok := currentSources[hint]; ok {

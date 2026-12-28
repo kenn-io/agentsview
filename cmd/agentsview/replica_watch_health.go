@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/storage"
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/textcut"
 )
 
 // replicaWatchErrorLimit bounds the push error kept in the health record.
@@ -195,7 +195,7 @@ func (h *replicaWatchHealth) finish(err error) {
 			h.rec.FailingSince = now
 		}
 		h.rec.LastFailureAt = now
-		h.rec.LastError = stringutil.SafeTruncate(err.Error(), replicaWatchErrorLimit)
+		h.rec.LastError = textcut.PrefixBytes(err.Error(), replicaWatchErrorLimit)
 	}
 	h.writeLocked()
 }

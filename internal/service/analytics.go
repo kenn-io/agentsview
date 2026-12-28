@@ -83,17 +83,7 @@ func BuildAnalyticsFilter(req AnalyticsRequest, now time.Time) (db.AnalyticsFilt
 	if _, err := time.LoadLocation(tz); err != nil {
 		return db.AnalyticsFilter{}, &AnalyticsInputError{Msg: "invalid timezone: " + tz}
 	}
-	from, to := req.From, req.To
-	if to == "" {
-		to = now.UTC().Format(time.DateOnly)
-	}
-	if from == "" {
-		end, err := time.Parse(time.DateOnly, to)
-		if err != nil {
-			end = now.UTC()
-		}
-		from = end.AddDate(0, 0, -30).Format(time.DateOnly)
-	}
+	from, to := DefaultDateRange(req.From, req.To, now.UTC())
 	if !timeutil.IsValidDate(from) || !timeutil.IsValidDate(to) {
 		return db.AnalyticsFilter{}, &AnalyticsInputError{Msg: "invalid date format: use YYYY-MM-DD"}
 	}

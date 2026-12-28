@@ -225,7 +225,7 @@ func TestReconciliationSpoolNonAuthoritativeScopesStayPageBounded(t *testing.T) 
 	_, err = spool.Page(ctx, reconciliationCursor{}, reconciliationPageSize)
 	require.NoError(t, err, "candidate paging must seal the discovery transaction")
 
-	const scopeCount = reconciliationPageSize*3 + 17
+	scopeCount := reconciliationPageSize*3 + 17
 	for start := 0; start < scopeCount; start += reconciliationPageSize {
 		end := min(start+reconciliationPageSize, scopeCount)
 		scopes := make([]reconciliationSourceScope, 0, end-start)

@@ -157,7 +157,6 @@ func TestCopySyncStatePreservesArtifactImportAuthority(t *testing.T) {
 	require.NoError(t, err)
 	pending, err := source.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		attempt,
 		10,
 	)
@@ -234,7 +233,6 @@ func TestCopySyncStatePreservesArtifactImportAuthority(t *testing.T) {
 	assert.Greater(t, nextAttempt, attempt)
 	pending, err = destination.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		nextAttempt,
 		10,
 	)
@@ -898,6 +896,33 @@ func TestCopySkipsSanitizeForSanitizedSource(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCopySessionMetadataAfterReparseKeepsOneRewindCopy(t *testing.T) {
+	ctx := t.Context()
+	source := testDB(t)
+	write := messageCountWrite("rewind", 2)
+	_, err := source.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	msgs, err := source.GetAllMessages(ctx, "rewind")
+	require.NoError(t, err)
+	_, err = source.PinMessage(ctx, "rewind", msgs[1].ID, Ptr("lost reply"))
+	require.NoError(t, err)
+
+	path := filepath.Join(t.TempDir(), "clone.db")
+	_, err = source.getWriter().ExecContext(ctx, "VACUUM INTO ?", path)
+	require.NoError(t, err)
+	clone, err := Open(ctx, path)
+	require.NoError(t, err)
+	defer clone.Close()
+	write = messageCountWrite("rewind", 1)
+	write.KeepTrashedCopyOnlyOnPinLoss = true
+	_, err = clone.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	copies := trashedSessionIDs(t, clone)
+	require.Len(t, copies, 1)
+	require.NoError(t, clone.CopySessionMetadataFrom(ctx, source.Path()))
+	assert.Equal(t, copies, trashedSessionIDs(t, clone))
 }
 
 func TestCopySessionMetadataDoesNotCarryRevisionCounters(t *testing.T) {

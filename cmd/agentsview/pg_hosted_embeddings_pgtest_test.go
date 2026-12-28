@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawtest"
@@ -208,7 +209,7 @@ func TestHostedEmbeddingsRetriesFailedPass(t *testing.T) {
 func TestHostedCaptureSemanticSearch(t *testing.T) {
 	original := newHostedRawParser
 	newHostedRawParser = func(time.Duration) (hostedRawParser, error) {
-		p, err := rawderive.NewProviderParser(parser.ProviderFactories(), "hosted")
+		p, err := rawderive.NewProviderParser(providers.Factories(), "hosted")
 		return testHostedRawParser{p}, err
 	}
 	t.Cleanup(func() { newHostedRawParser = original })

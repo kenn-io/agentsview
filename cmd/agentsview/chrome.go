@@ -69,6 +69,8 @@ func newChromeHostCommand() *cobra.Command {
 	return cmd
 }
 
+var chromeHostRetryDelay = 5 * time.Second
+
 func relayChromeHost(ctx context.Context, socket string, input io.Reader, output io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -139,7 +141,7 @@ func relayChromeHost(ctx context.Context, socket string, input io.Reader, output
 	retry:
 		select {
 		case <-ctx.Done():
-		case <-time.After(5 * time.Second):
+		case <-time.After(chromeHostRetryDelay):
 		}
 	}
 	select {

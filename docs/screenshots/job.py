@@ -14,7 +14,7 @@ import sys
 import tarfile
 
 from capture import run as capture
-from container import interrupt, run as run_container, stop_all
+from container import caller, interrupt, run as run_container, stop_all
 from corpus import canonical, digest, verify
 from prepare import build, capture_source, inventory, immutable_image
 import timing
@@ -45,7 +45,7 @@ def preview(prepared, assets, output, reference_now, label=""):
     source = output / "source"
     preview_source(prepared, source)
     command = ["docker", "run", "--rm", "--network=none", "--platform=linux/amd64",
-               "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp/preview-home"]
+               "--user", "{}:{}".format(*caller()), "-e", "HOME=/tmp/preview-home"]
     for origin, target, readonly in [
         (source, "/src", False), (prepared / "bundle", "/bundle", True),
         (assets, "/screenshots", True), (output, "/out", False), (ROOT, "/capture", True),

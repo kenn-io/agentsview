@@ -1,25 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  truncate,
   pathDisplayValue,
   extractToolParamMeta,
   generateFallbackContent,
   toolCopyText,
 } from "./tool-params.js";
-
-describe("truncate", () => {
-  it("returns short strings unchanged", () => {
-    expect(truncate("hello", 10)).toBe("hello");
-  });
-
-  it("truncates at max and appends ellipsis", () => {
-    expect(truncate("abcdef", 3)).toBe("abc\u2026");
-  });
-
-  it("returns exact-length strings unchanged", () => {
-    expect(truncate("abc", 3)).toBe("abc");
-  });
-});
 
 describe("pathDisplayValue", () => {
   it.each([
@@ -32,7 +17,7 @@ describe("pathDisplayValue", () => {
 
   it("caps long relative paths", () => {
     const path = "src/" + "nested/".repeat(30) + "file.ts";
-    expect(pathDisplayValue(path)).toBe(path.slice(0, 100) + "…");
+    expect(pathDisplayValue(path)).toBe(path.slice(0, 99) + "…");
   });
 });
 
@@ -168,9 +153,9 @@ describe("extractToolParamMeta", () => {
       {
         label: "description",
         value: description,
-        displayValue: `${description.slice(0, 80)}\u2026`,
+        displayValue: `${description.slice(0, 79)}\u2026`,
       },
-      { label: "env", value: envText, displayValue: `${envText.slice(0, 80)}\u2026` },
+      { label: "env", value: envText, displayValue: `${envText.slice(0, 79)}\u2026` },
       { label: "timeout", value: "600000" },
     ]);
   });
@@ -621,16 +606,6 @@ describe("generateFallbackContent - Bash", () => {
     expect(result).not.toContain("…");
   });
 
-  it("caps Bash commands at MAX_DIFF_LINES", () => {
-    const longCommand = Array.from({ length: 250 }, (_, i) => `echo ${i}`).join("\n");
-    const result = generateFallbackContent("Bash", {
-      command: longCommand,
-    })!;
-    expect(result).toContain("lines total)");
-    const lines = result.split("\n");
-    expect(lines.length).toBeLessThanOrEqual(202);
-  });
-
   it("handles run_command tool name (Gemini)", () => {
     const result = generateFallbackContent("run_command", {
       command: "go test ./...",
@@ -654,16 +629,6 @@ describe("generateFallbackContent - generic no-truncation", () => {
     })!;
     expect(result).toBe(`data: ${longValue}`);
     expect(result).not.toContain("…");
-  });
-
-  it("caps generic content at line count", () => {
-    const longValue = Array.from({ length: 250 }, (_, i) => `line ${i}`).join("\n");
-    const result = generateFallbackContent("CustomTool", {
-      data: longValue,
-    })!;
-    expect(result).toContain("lines total)");
-    const lines = result.split("\n");
-    expect(lines.length).toBeLessThanOrEqual(202);
   });
 });
 

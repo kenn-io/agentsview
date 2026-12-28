@@ -67,7 +67,7 @@ type ToolSequences struct {
 // insufficient evidence produces an unknown ending.
 //
 // Repeats and tool switches compare adjacent calls only, and require a later
-// message ordinal. Calls in the same message cannot recover from each other.
+// message ordinal. Any content in a message after the sequence start recovers it.
 // Grep A, Glob, Grep A therefore does not count as a repeat. Both nil and empty
 // input return empty Calls and Sequences slices.
 func ExtractToolSequences(calls []ToolCallRow, complete bool) ToolSequences {
@@ -130,7 +130,7 @@ func SequenceFactFor(call ToolCallRow) ToolSequenceFact {
 	return fact
 }
 
-// Step applies the same adjacent-call and same-message rules for full and tail replay.
+// Step compares repeats and switches with the previous call, and recovery with the sequence start.
 func (s *ToolSequenceContinuation) Step(call ToolSequenceFact) (ToolCallOutcome, *ToolSequenceProgress) {
 	observed := ToolCallOutcome{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, ToolName: call.ToolName, Outcome: call.Outcome, Repeat: ToolRepeatNone}
 	if call.MessageOrdinal > s.Previous.MessageOrdinal {
@@ -152,7 +152,7 @@ func (s *ToolSequenceContinuation) Step(call ToolSequenceFact) (ToolCallOutcome,
 		if startsToolSequence(call.Outcome) {
 			s.Active = &ToolSequenceProgress{Start: call.CallPos}
 		}
-	} else if followup && call.Outcome == ToolOutcomeContent {
+	} else if call.MessageOrdinal > s.Active.Start.MessageOrdinal && call.Outcome == ToolOutcomeContent {
 		recovered = s.Active
 		s.Active = nil
 	}

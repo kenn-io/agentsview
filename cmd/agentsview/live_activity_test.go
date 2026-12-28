@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -107,7 +108,7 @@ func TestStartLiveActivityRunTracksSyncAndWaitsForStop(t *testing.T) {
 				`,"text":"private prompt sentinel"}`+"\n",
 		), 0o644))
 		require.NoError(t, os.WriteFile(rollout, []byte("changed"), 0o644))
-		provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+		provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 			Roots: []string{sessions},
 		})
 		require.True(t, ok)

@@ -46,6 +46,11 @@ func SeedNameSearch(t *testing.T, d *db.DB) {
 	seed("name-search-flagged", "2026-03-04", new("namedneedle flagged"), nil, flagged)
 	seed("name-search-prefixed", "2026-03-05", new("namedneedle prefixed"), nil,
 		UserMsg("", 0, "This session is being continued from a previous conversation"))
+	SeedSession(t, d, "name-search-project", "projectneedle", func(s *db.Session) {
+		s.SessionName = new("plain title")
+		s.MessageCount = 1
+	})
+	SeedMessages(t, d, db.Message{SessionID: "name-search-project", Role: "user", Content: "plain body"})
 }
 
 // AssertNameSearch checks the rows a mirror returns for SeedNameSearch. A
@@ -90,4 +95,11 @@ func AssertNameSearch(t *testing.T, store db.Store) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+	t.Run("project name", func(t *testing.T) {
+		page, err := store.Search(t.Context(), db.SearchFilter{Query: "projectneedle", Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, "name-search-project", page.Results[0].SessionID)
+		assert.Equal(t, -1, page.Results[0].Ordinal)
+	})
 }

@@ -233,6 +233,51 @@ func (p *piebaldTestDB) addChatWithFork(t *testing.T, chatID int64) {
 	p.addTextPart(t, 1201, 201, 0, "Fork answer", false)
 }
 
+func TestPiebaldDisconnectedCycleUpgrade(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	source := createPiebaldDB(t, root)
+	source.addLegacyChat(t, 42, "Cycle", "Prompt", "Answer", "2026-05-01T10:05:00Z")
+	source.mustExec(t, "add disconnected cycle", `
+		UPDATE chats SET message_count = 4;
+		UPDATE messages SET parent_message_id = 4201 WHERE id = 4202;
+		INSERT INTO messages (id, parent_chat_id, parent_message_id, role, created_at, updated_at, status)
+		VALUES (4203, 42, 4204, 'user', '2026-05-01T10:00:04Z', '2026-05-01T10:00:04Z', 'completed'),
+		       (4204, 42, 4203, 'assistant', '2026-05-01T10:00:05Z', '2026-05-01T10:00:05Z', 'completed')`)
+	source.addTextPart(t, 42030, 4203, 0, "Follow-up", false)
+	source.addTextPart(t, 42040, 4204, 0, "Reply", false)
+
+	path := filepath.Join(t.TempDir(), "archive.db")
+	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPiebald: {root}}, Machine: "local"}
+	archive, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	engine := sync.NewEngine(ctx, archive, cfg)
+	stats := engine.SyncAll(ctx, nil)
+	engine.Close()
+	require.Equal(t, 1, stats.Synced)
+	// Recreate the truncated archive while keeping the source fingerprint.
+	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE ordinal >= 2;
+			UPDATE sessions SET message_count = 2, user_message_count = 1, data_version = 285;
+			PRAGMA user_version = 285`)
+		return err
+	}))
+	const id = "piebald:42"
+	assertMessageContent(t, archive, id, "Prompt", "Answer")
+	require.NoError(t, archive.Close())
+
+	reopened, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	upgraded := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(upgraded.Close)
+	require.Zero(t, upgraded.SyncAll(ctx, nil).Failed)
+	assertMessageContent(t, reopened, id, "Prompt", "Answer", "Follow-up", "Reply")
+	assert.Equal(t, source.path+"#42", upgraded.FindSourceFile(ctx, id))
+	assert.Equal(t, []parser.AgentType{parser.AgentPiebald}, db.ScopedDataVersionProviders(285, 286))
+}
+
 func TestSyncPiebaldSingleBulkAndIncremental(t *testing.T) {
 	env := setupSingleAgentTestEnv(t, parser.AgentPiebald)
 	piebald := createPiebaldDB(t, env.piebaldDir)

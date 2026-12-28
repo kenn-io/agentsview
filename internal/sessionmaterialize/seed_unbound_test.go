@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawarchive"
 	syncer "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -133,7 +134,7 @@ func TestMaterializeUnboundSeededNativeSources(t *testing.T) {
 				if scenario == "unowned machine" || scenario == "recorded machine alias" {
 					machine = "old-host"
 				}
-				factory, ok := parser.ProviderFactoryByType(agent)
+				factory, ok := providers.FactoryByType(agent)
 				require.True(t, ok)
 				if scenario == "recorded machine alias" {
 					const priorID = "33333333-3333-4333-8333-333333333333"

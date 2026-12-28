@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"maps"
@@ -76,7 +77,7 @@ func messageRowsFingerprints(messages []db.Message, images []db.ImageTextRow, cu
 	})
 	h := sha256.New()
 	write := func(row []any) error {
-		if err := json.MarshalWrite(h, row); err != nil {
+		if err := json.MarshalWrite(h, row, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return fmt.Errorf("encoding message rows fingerprint: %w", err)
 		}
 		_, _ = h.Write([]byte{'\n'})

@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/piebald"
 )
 
 var (
@@ -889,9 +890,9 @@ func TestPiebaldAuthoritativeRootsSkipUnverifiedStats(t *testing.T) {
 	blocked := filepath.Join(t.TempDir(), "blocked")
 	present := filepath.Join(t.TempDir(), "present")
 	stats := map[string]error{
-		filepath.Join(missing, parser.PiebaldDBFilename): os.ErrNotExist,
-		filepath.Join(blocked, parser.PiebaldDBFilename): errors.New("permission denied"),
-		filepath.Join(present, parser.PiebaldDBFilename): nil,
+		filepath.Join(missing, piebald.PiebaldDBFilename): os.ErrNotExist,
+		filepath.Join(blocked, piebald.PiebaldDBFilename): errors.New("permission denied"),
+		filepath.Join(present, piebald.PiebaldDBFilename): nil,
 	}
 	stat := func(path string) (os.FileInfo, error) {
 		return nil, stats[path]

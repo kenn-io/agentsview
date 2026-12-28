@@ -157,7 +157,7 @@ func newDaemonCommandWithClientDeps(deps, clientDeps daemonCommandDeps) *cobra.C
 		Long: "Manage the writable server for the current data directory.\n\n" +
 			"The daemon is the same server as `agentsview serve`: it provides the\n" +
 			"web UI, API, session sync, and file watchers in one process.\n" +
-			"`daemon start` runs it in the background without opening a browser.\n" +
+			"`daemon start` runs it in the background.\n" +
 			"Stopping it also stops the web UI and sync. These commands also manage\n" +
 			"a writable server started by `serve` or automatically by a CLI command.\n\n" +
 			"Read-only `replica pg serve` and `replica clickhouse serve` processes are managed separately.",
@@ -170,7 +170,7 @@ func newDaemonCommandWithClientDeps(deps, clientDeps daemonCommandDeps) *cobra.C
 	cmd.AddCommand(
 		&cobra.Command{
 			Use: "start", Short: "Start the background server",
-			Long: "Start the writable server in the background using saved configuration, without opening a browser. " +
+			Long: "Start the writable server in the background using saved configuration. " +
 				"It stays running until stopped. " +
 				"Keeps a running daemon in place unless an upgrade is needed. " +
 				"This is also the explicit startup step when automatic startup is disabled.",
@@ -658,6 +658,7 @@ func runDaemonStatus(ctx context.Context, w io.Writer, deps daemonCommandDeps) e
 		return nil
 	}
 	fmt.Fprintln(w, "No agentsview daemon is running.")
+	writeStoppedServeLog(w, cfg.DataDir)
 	return nil
 }
 

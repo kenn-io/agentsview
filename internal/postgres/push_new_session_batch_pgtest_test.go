@@ -29,10 +29,16 @@ const roundTripCountDelay = 5 * time.Millisecond
 
 func TestPGPushNewSessionsTakeFewRoundTrips(t *testing.T) {
 	t.Parallel()
-	const sessions, messages = 100, 20
+	const messages = 4
 	ctx := t.Context()
 	pgURL := testPGURL(t)
 	for _, sequential := range []bool{false, true} {
+		// Every round trip waits, so one statement at a time gets few sessions.
+		// The batched push needs more than one 50-session chunk.
+		sessions := 60
+		if sequential {
+			sessions = 10
+		}
 		local := testDB(t)
 		schema := fmt.Sprintf("round_trips_sequential_%t", sequential)
 		syncer, proxy := newNewSessionBatchSync(t, pgURL, schema, local, sequential)
@@ -150,14 +156,28 @@ func twinNewSessionBatchArchives(t *testing.T) (*db.DB, *db.DB) {
 	return open(first), open(second)
 }
 
-func newNewSessionBatchSync(t *testing.T, pgURL, schema string, local *db.DB, sequential bool) (*Sync, *latencyProxy) {
+// newLatencyProxySync opens a sync whose every round trip waits. It prepares the
+// schema over a direct connection first, because that takes many trips.
+func newLatencyProxySync(t *testing.T, pgURL, schema string, local *db.DB) (*Sync, *latencyProxy) {
 	t.Helper()
+	direct, err := New(t.Context(), pgURL, schema, local, "latency", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	require.NoError(t, direct.EnsureSchema(t.Context()))
+	require.NoError(t, direct.Close())
+
 	proxy := startLatencyProxy(t, pgURL, roundTripCountDelay)
 	syncer, err := New(t.Context(), proxy.url(t, pgURL), schema, local, "latency", true, storage.PusherOptions{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
-	require.NoError(t, syncer.EnsureSchema(t.Context()))
+	syncer.schemaDone = true
+	syncer.deferredContentIndexes = direct.deferredContentIndexes
 	syncer.pushBatchSize = 5
+	return syncer, proxy
+}
+
+func newNewSessionBatchSync(t *testing.T, pgURL, schema string, local *db.DB, sequential bool) (*Sync, *latencyProxy) {
+	t.Helper()
+	syncer, proxy := newLatencyProxySync(t, pgURL, schema, local)
 	syncer.sequentialNewSessions = sequential
 	return syncer, proxy
 }

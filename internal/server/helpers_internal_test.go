@@ -198,25 +198,3 @@ func expiredCtx(
 		t.Context(), time.Now().Add(-1*time.Hour),
 	)
 }
-
-// assertContainsAll checks that got contains every string
-// in wants.
-func assertContainsAll(
-	t *testing.T, got string, wants []string,
-) {
-	t.Helper()
-	for _, want := range wants {
-		assert.Contains(t, got, want)
-	}
-}
-
-// assertContainsNone checks that got does not contain any
-// string in bads.
-func assertContainsNone(
-	t *testing.T, got string, bads []string,
-) {
-	t.Helper()
-	for _, bad := range bads {
-		assert.NotContains(t, got, bad)
-	}
-}

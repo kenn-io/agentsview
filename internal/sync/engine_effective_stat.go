@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cline"
+	"go.kenn.io/agentsview/internal/parser/reasonix"
+	"go.kenn.io/agentsview/internal/parser/vibe"
 )
 
 // roocodeEffectiveStat returns the composite size and latest mtime of
@@ -50,7 +52,7 @@ func clineEffectiveStat(metaPath string, info os.FileInfo) (int64, int64) {
 				continue
 			}
 			name := entry.Name()
-			if parser.IsClineTeammateMessagesFile(sessionID, name) {
+			if cline.IsClineTeammateMessagesFile(sessionID, name) {
 				teammatePath := filepath.Join(dir, name)
 				if tInfo, err := os.Lstat(teammatePath); err == nil && tInfo.Mode().IsRegular() {
 					size += tInfo.Size()
@@ -111,7 +113,7 @@ func copilotEffectiveMtime(eventsPath string, info os.FileInfo) int64 {
 }
 
 func reasonixEffectiveInfo(path string, info os.FileInfo) os.FileInfo {
-	size, mtime := parser.ReasonixSourceStat(path, info)
+	size, mtime := reasonix.ReasonixSourceStat(path, info)
 	return fakeSnapshotInfo{fSize: size, fMtime: mtime}
 }
 
@@ -124,7 +126,7 @@ func vibeEffectiveInfo(path string, info os.FileInfo) os.FileInfo {
 	mtime := info.ModTime().UnixNano()
 	siblings := []string{filepath.Join(filepath.Dir(path), "meta.json")}
 	// A unified session's running turn is appended to its journal segment.
-	if journal, ok := parser.VibeUnifiedJournalPath(path); ok {
+	if journal, ok := vibe.VibeUnifiedJournalPath(path); ok {
 		siblings = append(siblings, journal)
 	}
 	for _, sibling := range siblings {

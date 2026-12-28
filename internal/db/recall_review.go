@@ -92,17 +92,19 @@ func (db *DB) ReviewRecallEntry(
 
 	nextStatus := corerecall.StatusAccepted
 	nextReview := corerecall.ReviewStateHumanReviewed
-	guard := ""
+	set, guard := "", ""
 	if action == RecallReviewArchive {
 		nextStatus = corerecall.StatusArchived
 		nextReview = corerecall.ReviewStateHumanRejected
 	} else {
+		// Approval is the promotion that lets trusted reads serve the entry.
+		set = ", transferable = 1"
 		guard = " AND provenance_ok != 0"
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE recall_entries
 		SET status = ?, review_state = ?,
-			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`+set+`
 		WHERE id = ? AND status = ? AND review_state = ?`+guard,
 		nextStatus, nextReview, id, corerecall.StatusAccepted,
 		corerecall.ReviewStateUnreviewedAuto,

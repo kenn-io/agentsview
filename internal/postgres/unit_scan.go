@@ -17,7 +17,7 @@ func scanHostedUnits(ctx context.Context, pg interface {
 	query := `SELECT m.session_id, m.role, m.source_uuid, m.ordinal, m.content,
        m.is_sidechain, s.relationship_type, s.parent_session_id, s.ended_at::text
 FROM messages m JOIN sessions s ON s.id=m.session_id
-WHERE m.session_id=$1 AND m.role IN ('user','assistant') AND NOT m.is_system AND ` + db.PostgresSystemPrefixSQL("m.content", "m.role")
+WHERE m.session_id=$1 AND m.role IN ('user','assistant') AND NOT m.is_system AND ` + db.DialoguePredicate("m") + " AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
 	if !includeAutomated {
 		query += ` AND NOT s.is_automated`
 	}

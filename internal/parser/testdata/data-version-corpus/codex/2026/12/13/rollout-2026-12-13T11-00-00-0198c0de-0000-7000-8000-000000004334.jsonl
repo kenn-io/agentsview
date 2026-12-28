@@ -1,0 +1,10 @@
+{"type":"session_meta","payload":{"id":"0198c0de-0000-7000-8000-000000004334","cwd":"/project"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"kept"}]}}
+{"type":"event_msg","payload":{"type":"user_message"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"withdrawn"}]}}
+{"type":"event_msg","payload":{"type":"user_message"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"discard"}]}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":50,"output_tokens":12,"total_tokens":62}}}}
+{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"replacement"}]}}
+{"type":"event_msg","payload":{"type":"user_message"}}

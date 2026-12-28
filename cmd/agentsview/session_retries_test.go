@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -285,7 +286,7 @@ func TestSessionRetriesFromRevertPageWithoutRoot(t *testing.T) {
 
 func newSessionRetryLog(t *testing.T, home string) *sql.DB {
 	t.Helper()
-	store, err := sql.Open("sqlite3", filepath.Join(home, parser.CodexRetryLogFilename))
+	store, err := sql.Open("sqlite3", filepath.Join(home, codex.CodexRetryLogFilename))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	_, err = store.ExecContext(t.Context(), `CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER,

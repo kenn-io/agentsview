@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // TestEngineClassifyKimiPaths covers provider changed-path classification for
@@ -57,7 +58,7 @@ func TestEngineClassifyKimiPaths(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentKimi: {dir},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	tests := []struct {

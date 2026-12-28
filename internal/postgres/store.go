@@ -637,7 +637,7 @@ func (s *Store) ListTrashedSessions(
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT "+pgSessionCols+
 			" FROM sessions WHERE deleted_at IS NOT NULL"+
-			" ORDER BY deleted_at DESC, "+db.TrashedWithParentSQL+" LIMIT 500",
+			" ORDER BY deleted_at DESC, "+db.TrashedWithParentSQL,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)

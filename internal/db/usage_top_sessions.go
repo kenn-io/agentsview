@@ -35,13 +35,14 @@ func readUsageTopSessions(ctx context.Context, conn *sql.Conn, timezoneID int64,
 		return nil, err
 	}
 	type ownerTotals struct {
+		Unpriced                             bool
 		ID                                   string `json:"id"`
 		Input, Output, CacheWrite, CacheRead int
 		Cost                                 int64
 	}
 	owners := make([]ownerTotals, len(folded))
 	for i, entry := range folded {
-		owners[i] = ownerTotals{entry.SessionID, entry.InputTokens, entry.OutputTokens, entry.CacheCreationTokens, entry.CacheReadTokens, entry.Cost.Microdollars}
+		owners[i] = ownerTotals{entry.Unpriced, entry.SessionID, entry.InputTokens, entry.OutputTokens, entry.CacheCreationTokens, entry.CacheReadTokens, entry.Cost.Microdollars}
 	}
 	raw, err := json.Marshal(owners)
 	if err != nil {
@@ -52,11 +53,13 @@ func readUsageTopSessions(ctx context.Context, conn *sql.Conn, timezoneID int64,
 	where = `NOT (` + owner + `) AND ` + where
 	contributions := `WITH sessions AS MATERIALIZED (
         SELECT s.session_id, s.project, s.machine, s.group_key, s.group_label, s.agent, s.baked_started_at AS started_at,
-        r.input_tokens AS input, r.output_tokens AS output, r.cache_creation_tokens AS cache_write, r.cache_read_tokens AS cache_read, r.estimated_cost_microdollars AS cost
+        r.input_tokens AS input, r.output_tokens AS output, r.cache_creation_tokens AS cache_write, r.cache_read_tokens AS cache_read, r.estimated_cost_microdollars AS cost,
+        (r.rate_ok=0 AND (r.computed_request_count>0 OR r.computed_aggregate_count>0)
+         AND (r.input_tokens OR r.output_tokens OR r.reasoning_tokens OR r.cache_creation_tokens OR r.cache_read_tokens)) AS unpriced
         FROM usage_daily_rollups r JOIN (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s ON s.id=r.rollup_install_id
         WHERE ` + where + `
         UNION ALL SELECT o.value->>'$.id', s.project, s.machine, s.group_key, s.group_label, s.baked_agent, s.baked_started_at,
-        o.value->>'$.Input', o.value->>'$.Output', o.value->>'$.CacheWrite', o.value->>'$.CacheRead', o.value->>'$.Cost'
+        o.value->>'$.Input', o.value->>'$.Output', o.value->>'$.CacheWrite', o.value->>'$.CacheRead', o.value->>'$.Cost', o.value->>'$.Unpriced'
         FROM json_each(` + b.Add(string(raw)) + `) o JOIN usage_rollup_installs s ON s.timezone_id=` + b.Add(timezoneID) + ` AND s.session_id=o.value->>'$.id'
     )`
 	ranked := `cost`
@@ -71,11 +74,11 @@ func readUsageTopSessions(ctx context.Context, conn *sql.Conn, timezoneID int64,
 		representatives = `substr(MAX(agentsview_top_session_started_order(started_at) || session_id),25) AS started_id,
             substr(MAX(CASE WHEN group_label!='' THEN agentsview_top_session_started_order(started_at) || session_id END),25) AS label_id`
 		agent = `MAX(CASE WHEN member_order=1 THEN agent END)`
-		members = `(SELECT *, ROW_NUMBER() OVER (PARTITION BY ` + unit + ` ORDER BY ranked DESC, session_id) AS member_order FROM (SELECT session_id, project, machine, group_key, group_label, agent, started_at, SUM(input) AS input, SUM(output) AS output, SUM(cache_write) AS cache_write, SUM(cache_read) AS cache_read, SUM(cost) AS cost, SUM(` + ranked + `) AS ranked FROM sessions GROUP BY session_id))`
+		members = `(SELECT *, ROW_NUMBER() OVER (PARTITION BY ` + unit + ` ORDER BY ranked DESC, session_id) AS member_order FROM (SELECT session_id, project, machine, group_key, group_label, agent, started_at, SUM(input) AS input, SUM(output) AS output, SUM(cache_write) AS cache_write, SUM(cache_read) AS cache_read, SUM(cost) AS cost, MAX(unpriced) AS unpriced, SUM(` + ranked + `) AS ranked FROM sessions GROUP BY session_id))`
 	}
 	query := contributions + `, units AS MATERIALIZED (
         SELECT ` + sortID + ` AS sort_id, project, machine, group_key, ` + representatives + `, ` + agent + ` AS agent,
-        SUM(input) AS input, SUM(output) AS output, SUM(cache_write) AS cache_write, SUM(cache_read) AS cache_read, SUM(cost) AS cost, SUM(ranked) AS ranked
+        SUM(input) AS input, SUM(output) AS output, SUM(cache_write) AS cache_write, SUM(cache_read) AS cache_read, SUM(cost) AS cost, MAX(unpriced) AS unpriced, SUM(ranked) AS ranked
         FROM ` + members + ` GROUP BY ` + unit + `
     ), selected AS MATERIALIZED (
         SELECT * FROM units ORDER BY ranked DESC, sort_id, project, group_key, machine LIMIT ` + b.Add(normalizeTopSessionsLimit(limit)) + `
@@ -87,12 +90,13 @@ func readUsageTopSessions(ctx context.Context, conn *sql.Conn, timezoneID int64,
             SUM(output)-(SELECT COALESCE(SUM(output),0) FROM selected),
             SUM(cache_write)-(SELECT COALESCE(SUM(cache_write),0) FROM selected),
             SUM(cache_read)-(SELECT COALESCE(SUM(cache_read),0) FROM selected),
-            SUM(cost)-(SELECT COALESCE(SUM(cost),0) FROM selected), 0, 1
+            SUM(cost)-(SELECT COALESCE(SUM(cost),0) FROM selected),
+            SUM(unpriced)>(SELECT COALESCE(SUM(unpriced),0) FROM selected), 0, 1
             FROM units HAVING COUNT(*)>(SELECT COUNT(*) FROM selected)`
 	}
 	query += `) SELECT u.sort_id, u.project, u.machine, u.group_key,
         COALESCE(u.agent,''), COALESCE(s.baked_started_at,''), COALESCE(l.group_label,''),
-        u.input, u.output, u.cache_write, u.cache_read, u.cost
+        u.input, u.output, u.cache_write, u.cache_read, u.cost,u.unpriced
         FROM returned u
         LEFT JOIN usage_rollup_installs s ON s.timezone_id=` + b.Add(timezoneID) + ` AND s.session_id=u.started_id
         LEFT JOIN usage_rollup_installs l ON l.timezone_id=` + b.Add(timezoneID) + ` AND l.session_id=u.label_id
@@ -106,7 +110,7 @@ func readUsageTopSessions(ctx context.Context, conn *sql.Conn, timezoneID int64,
 	for rows.Next() {
 		var entry TopSessionEntry
 		if err := rows.Scan(&entry.SessionID, &entry.Project, &entry.Machine, &entry.GroupKey, &entry.Agent, &entry.StartedAt, &entry.GroupLabel,
-			&entry.InputTokens, &entry.OutputTokens, &entry.CacheCreationTokens, &entry.CacheReadTokens, &entry.Cost.Microdollars); err != nil {
+			&entry.InputTokens, &entry.OutputTokens, &entry.CacheCreationTokens, &entry.CacheReadTokens, &entry.Cost.Microdollars, &entry.Unpriced); err != nil {
 			return nil, err
 		}
 		entry.TotalTokens = entry.InputTokens + entry.OutputTokens + entry.CacheCreationTokens + entry.CacheReadTokens

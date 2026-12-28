@@ -1,0 +1,1 @@
+{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["renameat2"],"action":"SCMP_ACT_ERRNO","errnoRet":22,"args":[{"index":4,"value":0,"op":"SCMP_CMP_NE"}]}]}

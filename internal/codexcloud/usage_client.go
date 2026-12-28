@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // usageReplyLimit bounds one plan usage reply. A full request of 100 rows
@@ -157,5 +157,5 @@ func serverValue(s string) string {
 	if len(s) <= limit {
 		return strconv.Quote(s)
 	}
-	return strconv.Quote(stringutil.SafeTruncate(s, limit-len(marker))) + marker
+	return strconv.Quote(textcut.PrefixBytes(s, limit-len(marker))) + marker
 }

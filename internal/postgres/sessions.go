@@ -496,13 +496,10 @@ func (s *Store) GetSidebarSessionIndex(
 	f.Cursor = ""
 	rootFilter := f
 	rootFilter.IncludeChildren = false
-	rootWhere, rootArgs := db.BuildSessionBaseFilterSQL(rootFilter, s.sessionDialect())
-	canonicalRootWhere := db.BuildCanonicalRootWhere(
-		s.sessionDialect(), "sessions", f.IncludeOrphans,
-	)
+	rootWhere, rootArgs := db.BuildSidebarRootSQL(rootFilter, s.sessionDialect())
 	var total int
 	countQuery := "SELECT COUNT(*) FROM sessions WHERE " +
-		rootWhere + " AND " + canonicalRootWhere
+		rootWhere
 	if err := s.pg.QueryRowContext(
 		ctx, countQuery, rootArgs...,
 	).Scan(&total); err != nil {
@@ -567,10 +564,10 @@ func (s *Store) getSidebarSessionIndexPage(
 	countPrefix := ""
 	treeFrom := "FROM sessions s JOIN tree t ON " + dialect.ParentRelation("s", "t")
 	if s.hostedRelations {
-		parentEdges := hostedSidebarParentEdgesSQL()
+		parentEdges := "sidebar_parent_edges AS MATERIALIZED (" + hostedSidebarParentEdgesSQL() + ")"
 		recursivePrefix += parentEdges + ", "
 		countPrefix = "WITH " + parentEdges + " "
-		dialect = dialect.WithParentRelation(func(child, parent string) string {
+		dialect = dialect.WithSidebarParentEdges("sidebar_parent_edges").WithParentRelation(func(child, parent string) string {
 			return "EXISTS (SELECT 1 FROM sidebar_parent_edges pe WHERE pe.child_id=" + child + ".id AND pe.parent_id=" + parent + ".id)"
 		})
 		dialect = dialect.WithOrphanPredicate(func(sessionAlias, _ string) string {
@@ -585,8 +582,7 @@ func (s *Store) getSidebarSessionIndexPage(
 	rootFilter.IncludeChildren = false
 	rootFilter.Cursor = ""
 	rootFilter.Starred = false
-	rootWhere, rootArgs := db.BuildSessionBaseFilterSQL(rootFilter, dialect)
-	canonicalRootWhere := db.BuildCanonicalRootWhere(dialect, "sessions", f.IncludeOrphans)
+	rootWhere, rootArgs := db.BuildSidebarRootSQL(rootFilter, dialect)
 	treeMemberWhere := db.SessionTreeMemberPredicate(f, dialect, "s")
 
 	var total int
@@ -606,7 +602,6 @@ func (s *Store) getSidebarSessionIndexPage(
 					SELECT id
 					FROM sessions
 					WHERE ` + rootWhere + `
-					  AND ` + canonicalRootWhere + `
 				),
 				tree(root_id, id) AS (
 					SELECT id, id FROM root_candidates
@@ -623,7 +618,7 @@ func (s *Store) getSidebarSessionIndexPage(
 				SELECT COUNT(*) FROM eligible_roots`
 		} else {
 			countQuery = countPrefix + "SELECT COUNT(*) FROM sessions WHERE " +
-				rootWhere + " AND " + canonicalRootWhere
+				rootWhere
 		}
 	}
 
@@ -638,7 +633,6 @@ func (s *Store) getSidebarSessionIndexPage(
 			SELECT id
 			FROM sessions
 			WHERE ` + rootWhere + `
-			  AND ` + canonicalRootWhere + `
 		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates

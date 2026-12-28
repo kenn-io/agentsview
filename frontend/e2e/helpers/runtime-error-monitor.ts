@@ -1,5 +1,9 @@
 import type { Page } from "@playwright/test";
 
+// Chromium cancels loads in progress when the machine's network interfaces
+// change, then retries them. The app cannot cause this.
+const NETWORK_CHANGED = "Failed to load resource: net::ERR_NETWORK_CHANGED";
+
 /**
  * Captures runtime errors (uncaught exceptions and console.error)
  * from a Playwright page. Attach early in the test, then query
@@ -15,6 +19,9 @@ export class RuntimeErrorMonitor {
     });
     page.on("console", (msg) => {
       if (msg.type() !== "error") {
+        return;
+      }
+      if (msg.text() === NETWORK_CHANGED) {
         return;
       }
       const location = msg.location();

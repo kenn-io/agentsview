@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 type verifiedSourceCountingProvider struct {
@@ -82,7 +83,7 @@ func verifiedSourceFingerprint(path string) (parser.SourceFingerprint, error) {
 	return parser.SourceFingerprint{
 		Key:     path,
 		Size:    info.Size(),
-		MTimeNS: parser.CodexEffectiveMtime(path, info.ModTime().UnixNano()),
+		MTimeNS: codex.CodexEffectiveMtime(path, info.ModTime().UnixNano()),
 		Hash:    "verified:" + filepath.Base(path),
 	}, nil
 }

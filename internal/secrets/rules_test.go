@@ -345,25 +345,31 @@ func TestDefiniteRulesVersionDistinctFromFull(t *testing.T) {
 	}
 }
 
+// verified reports whether Verify accepts a finding in a message field.
+func verified(rule, source string, start, end int) bool {
+	_, ok := Verify(rule, "message", source, start, end)
+	return ok
+}
+
 func TestVerify(t *testing.T) {
 	// Non-grouped rule: the stored span is the full regex match.
 	awsSrc := "export KEY=AKIA7QHWN2DKR4FYPLJM done"
 	s := strings.Index(awsSrc, "AKIA")
 	e := s + len("AKIA7QHWN2DKR4FYPLJM")
-	assert.True(t, Verify("aws-access-key", awsSrc, s, e),
+	assert.True(t, verified("aws-access-key", awsSrc, s, e),
 		"Verify should accept a valid AWS key at its coordinates")
-	assert.False(t, Verify("aws-access-key", awsSrc, 0, 6),
+	assert.False(t, verified("aws-access-key", awsSrc, 0, 6),
 		"Verify should reject coordinates that are not the key")
-	assert.False(t, Verify("nonexistent-rule", awsSrc, s, e),
+	assert.False(t, verified("nonexistent-rule", awsSrc, s, e),
 		"Verify should reject an unknown rule")
-	assert.False(t, Verify("aws-access-key", awsSrc, s, len(awsSrc)+10),
+	assert.False(t, verified("aws-access-key", awsSrc, s, len(awsSrc)+10),
 		"Verify should reject out-of-bounds coordinates")
 	// Grouped rule: the stored span is the captured group (the password),
 	// not the full URL match. Verify must still accept it.
 	urlSrc := "db=postgres://user:s3cretP4ss@host:5432/db"
 	ps := strings.Index(urlSrc, "s3cretP4ss")
 	pe := ps + len("s3cretP4ss")
-	assert.True(t, Verify("basic-auth-url", urlSrc, ps, pe),
+	assert.True(t, verified("basic-auth-url", urlSrc, ps, pe),
 		"Verify should accept a grouped finding at its group coordinates")
 }
 
@@ -376,12 +382,12 @@ func TestVerifyDetectsChangedSource(t *testing.T) {
 	matches := Scan(source)
 	require.NotEmpty(t, matches, "expected at least one match in source")
 	m := matches[0]
-	assert.True(t, Verify(m.Rule, source, m.Start, m.End),
+	assert.True(t, verified(m.Rule, source, m.Start, m.End),
 		"Verify should accept unchanged source at [%d,%d)", m.Start, m.End)
 	// Same length, but the secret at [Start,End) is replaced by a zero-entropy
 	// run that matches no rule, so Verify must reject the stale coordinates.
 	changed := source[:m.Start] + strings.Repeat("X", m.End-m.Start)
-	assert.False(t, Verify(m.Rule, changed, m.Start, m.End),
+	assert.False(t, verified(m.Rule, changed, m.Start, m.End),
 		"Verify should reject when the source changed at those coords")
 }
 
@@ -399,7 +405,7 @@ func TestVerifyRejectsSuppressedCandidate(t *testing.T) {
 	}
 	require.NotEmpty(t, cand.Rule,
 		"precondition: scanRaw should report a basic-auth-url candidate")
-	assert.False(t, Verify("basic-auth-url", src, cand.Start, cand.End),
+	assert.False(t, verified("basic-auth-url", src, cand.Start, cand.End),
 		"Verify must reject a candidate that canonical Scan suppresses")
 }
 

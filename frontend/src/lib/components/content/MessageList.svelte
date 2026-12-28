@@ -1357,7 +1357,7 @@
 
   .layout-compact :global(.message-header) {
     margin-bottom: 4px;
-    gap: 6px;
+    column-gap: 6px;
   }
 
   .layout-compact :global(.role-icon) {

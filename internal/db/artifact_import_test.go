@@ -14,29 +14,28 @@ import (
 
 func artifactImportTestWork(origin string, sequence int) ArtifactImportWork {
 	return ArtifactImportWork{
-		Origin:                    origin,
-		Kind:                      "checkpoints",
-		Name:                      fmt.Sprintf("cp-%010d.json", sequence),
-		SHA256:                    strings.Repeat("a", 64),
-		Size:                      42,
-		RequiredCheckpointVersion: 1,
-		RequiredManifestVersion:   2,
-		RequiredSegmentVersion:    1,
+		Origin: origin,
+		Kind:   "checkpoints",
+		Name:   fmt.Sprintf("cp-%010d.json", sequence),
+		SHA256: strings.Repeat("a", 64),
+		Size:   42,
 	}
 }
 
-func TestArtifactImportQueueExactClaimsAndVersionGates(t *testing.T) {
+func TestArtifactImportQueueExactClaims(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	work := artifactImportTestWork("peer-a1b2c3", 2)
 	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
+	// Older builds deferred this checkpoint until a decoder upgrade.
+	_, err := database.getWriter().ExecContext(ctx, "UPDATE artifact_import_queue SET required_manifest_version = 99")
+	require.NoError(t, err)
 	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
 	require.NoError(t, err)
 
 	pending, err := database.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		attempt,
 		10,
 	)
@@ -44,27 +43,6 @@ func TestArtifactImportQueueExactClaimsAndVersionGates(t *testing.T) {
 	require.Len(t, pending, 1)
 	assert.Equal(t, work.Name, pending[0].Name)
 
-	future := pending[0]
-	future.RequiredManifestVersion = 3
-	require.NoError(t, database.EnqueueArtifactImport(ctx, future))
-	pending, err = database.PendingArtifactImports(
-		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
-		attempt,
-		10,
-	)
-	require.NoError(t, err)
-	assert.Empty(t, pending)
-
-	pending, err = database.PendingArtifactImports(
-		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 3, Segment: 1},
-		attempt,
-		10,
-	)
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	assert.Equal(t, 3, pending[0].RequiredManifestVersion)
 	acknowledged, err := database.AcknowledgeArtifactImport(ctx, pending[0])
 	require.NoError(t, err)
 	assert.True(t, acknowledged)
@@ -97,7 +75,6 @@ func TestArtifactImportQueueIdentityAndSequenceAuthority(t *testing.T) {
 	require.NoError(t, err)
 	pending, err := database.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		attempt,
 		10,
 	)
@@ -118,7 +95,6 @@ func TestArtifactImportQueueAttemptAndStaleAcknowledgement(t *testing.T) {
 	require.NoError(t, err)
 	pending, err := database.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		attempt,
 		10,
 	)
@@ -143,7 +119,6 @@ func TestArtifactImportQueueAttemptAndStaleAcknowledgement(t *testing.T) {
 	assert.True(t, marked)
 	pending, err = database.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		attempt,
 		10,
 	)
@@ -155,7 +130,6 @@ func TestArtifactImportQueueAttemptAndStaleAcknowledgement(t *testing.T) {
 	assert.Greater(t, nextAttempt, attempt)
 	pending, err = database.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		nextAttempt,
 		10,
 	)
@@ -173,7 +147,6 @@ func TestArtifactImportQuarantineIntentIsDurableAndExact(t *testing.T) {
 	require.NoError(t, err)
 	pending, err := database.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		attempt,
 		10,
 	)
@@ -189,7 +162,6 @@ func TestArtifactImportQuarantineIntentIsDurableAndExact(t *testing.T) {
 	require.NoError(t, err)
 	pending, err = database.PendingArtifactImports(
 		ctx,
-		ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1},
 		nextAttempt,
 		10,
 	)
@@ -208,7 +180,7 @@ func TestArtifactImportQueuePaginationDoesNotRetryAttemptedPage(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	for i := 1; i <= 129; i++ {
+	for i := 1; i <= 3; i++ {
 		work := artifactImportTestWork(fmt.Sprintf("peer-%04d", i), 1)
 		work.SHA256 = fmt.Sprintf("%064x", i)
 		require.NoError(t, database.EnqueueArtifactImport(ctx, work))
@@ -216,10 +188,9 @@ func TestArtifactImportQueuePaginationDoesNotRetryAttemptedPage(t *testing.T) {
 
 	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
 	require.NoError(t, err)
-	versions := ArtifactImportVersions{Checkpoint: 1, Manifest: 2, Segment: 1}
-	first, err := database.PendingArtifactImports(ctx, versions, attempt, 128)
+	first, err := database.PendingArtifactImports(ctx, attempt, 2)
 	require.NoError(t, err)
-	require.Len(t, first, 128)
+	require.Len(t, first, 2)
 	for _, claim := range first {
 		marked, markErr := database.MarkArtifactImportAttempted(
 			ctx, claim, attempt,
@@ -228,19 +199,18 @@ func TestArtifactImportQueuePaginationDoesNotRetryAttemptedPage(t *testing.T) {
 		require.True(t, marked)
 	}
 
-	second, err := database.PendingArtifactImports(ctx, versions, attempt, 128)
+	second, err := database.PendingArtifactImports(ctx, attempt, 2)
 	require.NoError(t, err)
 	require.Len(t, second, 1)
 	assert.NotEqual(t, first[0].Origin, second[0].Origin)
 }
 
-func TestArtifactImportQueueStatsIncludeFutureRowsAndLimitsAreBounded(
+func TestArtifactImportQueueStatsAndLimits(
 	t *testing.T,
 ) {
 	database := testDB(t)
 	ctx := t.Context()
 	work := artifactImportTestWork("peer-a1b2c3", 1)
-	work.RequiredManifestVersion = 3
 	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
 
 	count, oldest, err := database.ArtifactImportQueueStats(ctx)
@@ -253,7 +223,6 @@ func TestArtifactImportQueueStatsIncludeFutureRowsAndLimitsAreBounded(
 	for _, limit := range []int{0, 1025} {
 		_, err := database.PendingArtifactImports(
 			ctx,
-			ArtifactImportVersions{Checkpoint: 1, Manifest: 3, Segment: 1},
 			attempt,
 			limit,
 		)
@@ -320,9 +289,6 @@ func TestArtifactImportQueueRejectsInvalidClaims(t *testing.T) {
 		{"bad name", func(work *ArtifactImportWork) { work.Name = "cp-1.json" }},
 		{"bad hash", func(work *ArtifactImportWork) { work.SHA256 = "ABC" }},
 		{"negative size", func(work *ArtifactImportWork) { work.Size = -1 }},
-		{"zero version", func(work *ArtifactImportWork) {
-			work.RequiredSegmentVersion = 0
-		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -516,7 +482,7 @@ func TestApplyArtifactImportedSessionPreservesLocalCollision(t *testing.T) {
 		ctx, imported, peerWrite,
 	)
 	require.NoError(t, err)
-	assert.True(t, applied.Suppressed)
+	assert.Equal(t, "session ID belongs to another source", applied.SuppressionReason)
 	assert.False(t, applied.Written)
 
 	session, err := database.GetSession(ctx, gid)
@@ -549,7 +515,7 @@ func TestApplyArtifactImportedSessionPreservesDeletedPush(t *testing.T) {
 	require.NoError(t, err)
 	result, err := database.ApplyArtifactImportedSession(ctx, imported, write)
 	require.NoError(t, err)
-	assert.True(t, result.Suppressed)
+	assert.Equal(t, "session ID belongs to another source", result.SuppressionReason)
 	session, err := database.GetSession(ctx, gid)
 	require.NoError(t, err)
 	assert.Nil(t, session)

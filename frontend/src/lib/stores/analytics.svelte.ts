@@ -26,6 +26,7 @@ import {
   isAbortError,
   responseTimingOf,
 } from "../api/runtime.js";
+import { shouldExcludeUnknownProject } from "./sessionFilters.js";
 import { sessions } from "./sessions.svelte.js";
 import { perf, type PerfEntryStatus } from "./perf.svelte.js";
 import { rollingRange, today } from "../utils/dates.js";
@@ -85,6 +86,7 @@ class AnalyticsStore {
   selectedDate: string | null = $state(null);
   selectedActivityRange: { from: string; to: string } | null = $state(null);
   project: string = $state("");
+  hideUnknownProject = $state(false);
   machine: string = $state("");
   branch: string = $state("");
   agent: string = $state("");
@@ -211,6 +213,7 @@ class AnalyticsStore {
   private scopes: Partial<Record<Panel, string>> = {};
   private abortControllers: Partial<Record<Panel, AbortController>> = {};
   private fetchStartHandler: (() => void) | undefined;
+  private filterChangeHandler: (() => void) | undefined;
 
   get requestedSkillsGranularity(): Granularity {
     return this.skillsRequestGranularity;
@@ -218,25 +221,6 @@ class AnalyticsStore {
 
   get timezone(): string {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
-  }
-
-  get hasActiveFilters(): boolean {
-    return (
-      this.selectedDate !== null ||
-      this.selectedActivityRange !== null ||
-      this.project !== "" ||
-      this.machine !== "" ||
-      this.branch !== "" ||
-      this.agent !== "" ||
-      this.model !== "" ||
-      this.termination !== "" ||
-      this.minUserMessages > 0 ||
-      !this.includeOneShot ||
-      this.automatedScope !== "human" ||
-      this.recentlyActive ||
-      this.selectedDow !== null ||
-      this.selectedHour !== null
-    );
   }
 
   get isQuerying(): boolean {
@@ -252,48 +236,82 @@ class AnalyticsStore {
     this.fetchStartHandler = handler;
   }
 
+  /** Lets a page that shows one panel reload only that when a filter chip changes. */
+  setFilterChangeHandler(handler: (() => void) | undefined): void {
+    this.filterChangeHandler = handler;
+  }
+
+  private refetchAfterFilterChange(): void {
+    if (this.filterChangeHandler) this.filterChangeHandler();
+    else void this.fetchAll();
+  }
+
   private get effectiveAutomatedScope(): AutomatedScope {
     if (!this.includeAutomated) return "human";
     if (this.automatedScope === "human") return "all";
     return this.automatedScope;
   }
 
-  clearAllFilters() {
+  // Whether the project, agent, or scope in effect is the Sessions one rather
+  // than a pick made on the page.
+  get projectMatchesSessions(): boolean {
+    return this.project === sessions.filters.project;
+  }
+
+  get agentMatchesSessions(): boolean {
+    return this.agent === sessions.filters.agent;
+  }
+
+  get scopeMatchesSessions(): boolean {
+    return this.automatedScope === (sessions.filters.includeAutomated ? "all" : "human");
+  }
+
+  /**
+   * A page with its own pickers passes false: the model stays, and the project,
+   * agent, and scope are cleared only where they match the Sessions filters.
+   */
+  clearAllFilters(includePageFilters = true) {
+    const clearUnknown = includePageFilters || this.excludeUnknownProject;
     const hadActivityRange = this.selectedActivityRange !== null;
-    this.selectedDate = null;
+    this.forgetSelectedDay();
     this.selectedActivityRange = null;
-    this.project = "";
     this.machine = "";
     this.branch = "";
-    this.agent = "";
-    this.model = "";
     this.termination = "";
     this.minUserMessages = 0;
     this.includeOneShot = true;
-    this.includeAutomated = false;
-    this.automatedScope = "human";
     this.recentlyActive = false;
     this.selectedDow = null;
     this.selectedHour = null;
-    sessions.filters.project = "";
+    if (clearUnknown) {
+      this.hideUnknownProject = false;
+      sessions.filters.hideUnknownProject = false;
+    }
+    if (includePageFilters || this.projectMatchesSessions) {
+      this.project = "";
+      sessions.filters.project = "";
+    }
+    if (includePageFilters || this.agentMatchesSessions) {
+      this.agent = "";
+      sessions.filters.agent = "";
+    }
+    if (includePageFilters || this.scopeMatchesSessions) {
+      this.includeAutomated = false;
+      this.automatedScope = "human";
+      sessions.filters.includeAutomated = false;
+    }
+    if (includePageFilters) this.model = "";
     sessions.setSelectedMachines([]);
     sessions.filters.branch = "";
-    sessions.filters.agent = "";
     sessions.filters.termination = "";
     sessions.filters.minUserMessages = 0;
     sessions.filters.includeOneShot = true;
-    sessions.filters.includeAutomated = false;
     sessions.filters.recentlyActive = false;
-    if (hadActivityRange) {
-      sessions.applyPanelDateFilters(
-        { date_from: this.from, date_to: this.to },
-        this.isPinned ? null : this.windowDays,
-      );
-    }
+    if (hadActivityRange) this.applySessionsParentRange();
     sessions.activeSessionId = null;
     sessions.invalidateFilterCaches();
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearAgent() {
@@ -311,17 +329,12 @@ class AnalyticsStore {
 
   toggleAgent(agent: string) {
     const current = this.agent ? this.agent.split(",") : [];
-    const idx = current.indexOf(agent);
-    if (idx >= 0) {
-      current.splice(idx, 1);
-    } else {
-      current.push(agent);
-    }
-    this.agent = current.join(",");
+    const next = current.includes(agent) ? current.filter((a) => a !== agent) : [...current, agent];
+    this.agent = next.join(",");
     sessions.filters.agent = this.agent;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   get modelAliases(): Record<string, string> {
@@ -342,7 +355,7 @@ class AnalyticsStore {
     sessions.filters.minUserMessages = 0;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearIncludeOneShot() {
@@ -351,7 +364,7 @@ class AnalyticsStore {
     sessions.activeSessionId = null;
     sessions.invalidateFilterCaches();
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearIncludeAutomated() {
@@ -361,7 +374,7 @@ class AnalyticsStore {
     sessions.activeSessionId = null;
     sessions.invalidateFilterCaches();
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   setAutomatedScope(scope: AutomatedScope) {
@@ -375,11 +388,12 @@ class AnalyticsStore {
     sessions.filters.recentlyActive = false;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearDate() {
     this.selectedDate = null;
+    this.showSessionsDay(null);
     void this.fetchSummary();
     void this.fetchProjects();
     void this.fetchSessionShape();
@@ -395,7 +409,7 @@ class AnalyticsStore {
     sessions.filters.project = "";
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearMachine() {
@@ -412,7 +426,7 @@ class AnalyticsStore {
     this.machine = sessions.filters.machine;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   removeBranch(token: string) {
@@ -421,7 +435,7 @@ class AnalyticsStore {
     sessions.filters.branch = this.branch;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearTermination() {
@@ -441,7 +455,7 @@ class AnalyticsStore {
     sessions.filters.termination = next;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearTimeFilter() {
@@ -457,6 +471,10 @@ class AnalyticsStore {
     void this.fetchSkills();
     void this.fetchTopSessions();
     void this.fetchSignals();
+  }
+
+  get excludeUnknownProject(): boolean {
+    return shouldExcludeUnknownProject(this);
   }
 
   private baseParams(
@@ -477,6 +495,7 @@ class AnalyticsStore {
     if (includeProject && this.project) {
       p.project = this.project;
     }
+    if (this.excludeUnknownProject) p.exclude_project = "unknown";
     if (this.machine) p.machine = this.machine;
     if (this.branch) p.git_branch = this.branch;
     if (this.agent) p.agent = this.agent;
@@ -846,7 +865,7 @@ class AnalyticsStore {
 
   async fetchSignalsForQuality() {
     this.rollDates();
-    this.selectedDate = null;
+    this.forgetSelectedDay();
     if (this.selectedActivityRange !== null) {
       this.selectedActivityRange = null;
       this.restoreSessionsParentRange();
@@ -885,17 +904,18 @@ class AnalyticsStore {
       this.selectedActivityRange = null;
     }
     this.isPinned = true;
+    if (this.from !== from || this.to !== to) this.forgetSelectedDay();
     this.from = from;
     this.to = to;
-    this.selectedDate = null;
     this.selectedDow = null;
     this.selectedHour = null;
   }
 
   applyRollingWindow(days: number) {
+    const next = rollingRange(days);
+    if (this.from !== next.from || this.to !== next.to) this.forgetSelectedDay();
     this.windowDays = days;
     this.isPinned = false;
-    this.selectedDate = null;
     this.selectedDow = null;
     this.selectedHour = null;
     this.selectedActivityRange = null;
@@ -903,7 +923,7 @@ class AnalyticsStore {
   }
 
   setActivitySelection(from: string, to: string) {
-    this.selectedDate = null;
+    this.forgetSelectedDay();
     this.selectedActivityRange = { from, to };
     sessions.applyPanelDateFilters({ date_from: from, date_to: to }, null);
     sessions.activeSessionId = null;
@@ -946,15 +966,10 @@ class AnalyticsStore {
 
   selectDate(date: string) {
     const hadActivityRange = this.selectedActivityRange !== null;
-    if (hadActivityRange) {
-      this.selectedActivityRange = null;
-      this.restoreSessionsParentRange();
-    }
-    if (this.selectedDate === date) {
-      this.selectedDate = null;
-    } else {
-      this.selectedDate = date;
-    }
+    this.selectedActivityRange = null;
+    this.selectedDate = this.selectedDate === date ? null : date;
+    if (hadActivityRange) this.applySessionsParentRange();
+    this.showSessionsDay(this.selectedDate);
     void this.fetchSummary();
     void this.fetchProjects();
     if (hadActivityRange) void this.fetchHourOfWeek(this.baseParams({ includeTime: false }));
@@ -967,12 +982,27 @@ class AnalyticsStore {
   }
 
   private restoreSessionsParentRange() {
+    this.applySessionsParentRange();
+    sessions.activeSessionId = null;
+    void sessions.load();
+  }
+
+  private applySessionsParentRange() {
     sessions.applyPanelDateFilters(
       { date_from: this.from, date_to: this.to },
       this.isPinned ? null : this.windowDays,
     );
+  }
+
+  private showSessionsDay(day: string | null) {
+    sessions.listDay = day;
     sessions.activeSessionId = null;
     void sessions.load();
+  }
+
+  private forgetSelectedDay() {
+    this.selectedDate = null;
+    sessions.listDay = null;
   }
 
   setGranularity(g: Granularity) {

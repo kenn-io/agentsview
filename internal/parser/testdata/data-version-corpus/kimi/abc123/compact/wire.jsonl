@@ -1,0 +1,3 @@
+{"timestamp":1704067200,"message":{"type":"TurnBegin","payload":{"user_input":"Read files"}}}
+{"timestamp":1704067201,"message":{"type":"CompactionBegin","payload":{}}}
+{"timestamp":1704067202,"message":{"type":"CompactionEnd","payload":{}}}

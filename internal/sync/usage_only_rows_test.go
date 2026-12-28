@@ -342,7 +342,7 @@ func TestUsageOnlyUpgradeRestoresUsageInPlace(t *testing.T) {
 			engine.Close()
 			require.NoError(t, database.Close())
 
-			raw, err := sql.Open("sqlite3", archivePath)
+			raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			_, err = raw.ExecContext(ctx, `
 				DELETE FROM messages WHERE session_id = ? AND ordinal = 2;

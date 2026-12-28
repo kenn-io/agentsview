@@ -433,11 +433,7 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, messages, 1)
 				require.Len(t, messages[0].ToolCalls, 1)
-				assert.NotContains(t, messages[0].ToolCalls[0].ResultContent, "input_image")
 				require.Len(t, messages[0].ToolCalls[0].ResultEvents, 1)
-				assert.NotContains(t, messages[0].ToolCalls[0].ResultEvents[0].Content,
-					"input_image",
-				)
 				var storedEvent string
 				require.NoError(t, replacement.Reader().QueryRowContext(
 					t.Context(),
@@ -445,7 +441,14 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 			 WHERE session_id = ? AND tool_call_message_ordinal = ?
 			   AND call_index = ?`, id, 0, 0,
 				).Scan(&storedEvent))
-				assert.NotContains(t, storedEvent, "input_image")
+				// Offload moves a copied session's images; drop leaves them.
+				inline := assert.NotContains
+				if mode == config.ToolResultImagesDrop {
+					inline = assert.Contains
+				}
+				inline(t, messages[0].ToolCalls[0].ResultContent, "input_image")
+				inline(t, messages[0].ToolCalls[0].ResultEvents[0].Content, "input_image")
+				inline(t, storedEvent, "input_image")
 				if mode == config.ToolResultImagesOffload {
 					assert.Contains(t, storedEvent, `"image_ref":"asset://`)
 				}

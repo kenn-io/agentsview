@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -101,7 +102,7 @@ func newHostedCaptureClient(t *testing.T, startup *replicaServeStartup, store *p
 	require.NoError(t, err)
 	enrolled, err := auth.EnrollDevice(t.Context(), "tenant-runtime", "synthetic capture device")
 	require.NoError(t, err)
-	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	dir := t.TempDir()
 	cp, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(dir, "checkpoint.db"), rawcheckpoint.Options{SpoolDir: filepath.Join(dir, "spool"), MaxOutboxBytes: 8 << 20})

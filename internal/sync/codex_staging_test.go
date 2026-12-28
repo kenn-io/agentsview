@@ -18,6 +18,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -744,7 +746,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 		Roots:   []string{root},
 		Machine: "local",
 	}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{
@@ -755,8 +757,8 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 	require.True(t, found)
 
 	// Legacy collecting parse.
-	legacySink := parser.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, legacyCursor, legacyHash, legacyAnchor, legacyRetry, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
+	legacySink := codex.NewCodexCollectingSink(0)
+	legacySess, legacyMsgs, legacyCursor, legacyHash, legacyAnchor, legacyRetry, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
 
@@ -764,7 +766,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 	stagedSink, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
+	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
 
@@ -975,7 +977,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{
@@ -987,8 +989,8 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 
 	// Legacy collecting parse: the blocked map blanks Bash content, so the
 	// status-less "command not found" output is not a content failure.
-	legacySink := parser.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
+	legacySink := codex.NewCodexCollectingSink(0)
+	legacySess, legacyMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
 	legacyDBMsgs := toDBMessages(pendingWrite{
@@ -1003,7 +1005,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	stagedSink, err := newCodexStagingSink(t.Context(), "", blocked)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
+	stagedSess, stagedMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
 	stagedDBMsgs := toDBMessages(pendingWrite{
@@ -1197,7 +1199,108 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 // newCodexTestProvider builds the Codex provider a staged parse reads through.
 func newCodexTestProvider(tb testing.TB, cfg parser.ProviderConfig) parser.Provider {
 	tb.Helper()
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(tb, ok)
 	return provider
+}
+
+func TestCodexStagedRewindReusedCallID(t *testing.T) {
+	t.Parallel()
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
+	const ts = "2024-01-01T10:00:00Z"
+	const prompt = `{"type":"event_msg","payload":{"type":"user_message"}}`
+	call := testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "same", nil, ts)
+	transcript := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", ts),
+		testjsonl.CodexMsgJSON("user", "first", ts), prompt, call,
+		testjsonl.CodexFunctionCallOutputJSON("same", "old output", ts),
+		`{"type":"event_msg","payload":{"type":"thread_rolled_back","num_turns":1}}`,
+		testjsonl.CodexMsgJSON("user", "replacement", ts), prompt, call,
+		testjsonl.CodexFunctionCallOutputJSON("same", "new output", ts),
+	)
+	load := func(threshold int64) []db.Message {
+		database := openTestDB(t)
+		syncCodexParityEngine(t, database, writeCodexTranscriptRoot(t, uuid, transcript), threshold)
+		msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
+		require.NoError(t, err)
+		return msgs
+	}
+	want := load(0)
+	require.NotEmpty(t, want)
+	calls := want[len(want)-1].ToolCalls
+	require.Len(t, calls, 1)
+	require.Equal(t, "new output", calls[0].ResultContent)
+	require.Equal(t, want, load(1))
+}
+
+func TestCodexWaitOutcomeParity(t *testing.T) {
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
+	const sessionID = "codex:" + uuid
+	const failed = `"a":{"errored":"review failed"}`
+	const otherFailure = `"b":{"errored":"other failure"}`
+	var baseline *db.FrictionFinding
+	for _, tc := range []struct {
+		statuses, first string
+		notify          bool
+	}{
+		{failed + "," + otherFailure, "a", false},
+		{otherFailure + "," + failed, "b", false},
+		{failed + `,"b":{"completed":"ok"}`, "a", true},
+	} {
+		lines := []string{
+			testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2024-01-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "check the change", "2024-01-01T10:00:01Z"),
+			testjsonl.CodexFunctionCallWithCallIDJSON("wait_agent", "call_wait", map[string]any{"ids": []string{"a", "b"}}, "2024-01-01T10:00:02Z"),
+		}
+		if tc.notify {
+			lines = append(lines, testjsonl.CodexMsgJSON("user", `<subagent_notification>
+{"agent_id":"a","status":{"errored":"review failed"}}
+</subagent_notification>`, "2024-01-01T10:00:03Z"))
+		}
+		lines = append(lines, testjsonl.CodexFunctionCallOutputJSON("call_wait", `{"status":{`+tc.statuses+`}}`, "2024-01-01T10:00:04Z"))
+		transcript := testjsonl.JoinJSONL(lines...)
+		for _, threshold := range []int64{0, 1} {
+			t.Run(fmt.Sprintf("%s/staged=%t", tc.statuses, threshold == 1), func(t *testing.T) {
+				ctx := t.Context()
+				database := openTestDB(t)
+				engine := syncCodexParityEngine(t, database, writeCodexTranscriptRoot(t, uuid, transcript), threshold)
+				_, err := engine.BackfillFriction(ctx)
+				require.NoError(t, err)
+				session, err := database.GetSessionFull(ctx, sessionID)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.Equal(t, 1, session.ToolFailureSignalCount)
+				msgs, err := database.GetAllMessages(ctx, sessionID)
+				require.NoError(t, err)
+				var events []db.ToolResultEvent
+				for _, m := range msgs {
+					for _, call := range m.ToolCalls {
+						events = append(events, call.ResultEvents...)
+					}
+				}
+				require.Len(t, events, 2)
+				assert.Equal(t, tc.first, events[0].AgentID)
+				groups, err := database.FrictionErrorGroups(ctx, sessionID, 10)
+				require.NoError(t, err)
+				assert.Len(t, groups, 1)
+				findings, err := database.SessionFrictionFindings(ctx, sessionID)
+				require.NoError(t, err)
+				var failures []db.FrictionFinding
+				for _, f := range findings {
+					if f.Kind == string(friction.KindError) {
+						failures = append(failures, f)
+					}
+				}
+				require.Len(t, failures, 1)
+				got := failures[0]
+				assert.Equal(t, "review failed", got.Text)
+				require.NotNil(t, got.ErrorGroupKey)
+				if baseline == nil {
+					baseline = &got
+				}
+				assert.Equal(t, baseline.Evidence, got.Evidence)
+				assert.Equal(t, baseline.ErrorGroupKey, got.ErrorGroupKey)
+			})
+		}
+	}
 }

@@ -35,7 +35,8 @@ const (
 	// v5 uses normalized file paths and all supported JSON path keys for churn.
 	// v6 retains bounded tool sequence continuation and per-call observations.
 	// v7 excludes Codex patch presentation rows from compaction windows and retry runs.
-	IncrementalStateCodecVersion = 7
+	// v8 updates tool failures, context measurements, and sequence recovery.
+	IncrementalStateCodecVersion = 8
 
 	// TrailingFactCount is the size of the trailing facts window. It must
 	// cover every window any delta can affect: a modified call in the last

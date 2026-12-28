@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -365,7 +366,7 @@ func TestAntigravitySummaryReadFailureRetriesWatchBatchWhenTitlesSucceed(t *test
 					failedOnce = true
 					return nil, errors.New("database is locked")
 				}
-				return parser.AntigravitySummaryDigests(ctx, root)
+				return antigravity.AntigravitySummaryDigests(ctx, root)
 			}
 
 			stats, err := engine.SyncWatchBatchThenRun(

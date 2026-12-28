@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/server"
 
 	"github.com/stretchr/testify/assert"
@@ -221,9 +222,12 @@ func newIngestionLifecycleFixture(t *testing.T) ingestionLifecycleFixture {
 func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
 	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
+	f.ingestion.mu.Lock()
+	f.ingestion.catchupBudget = 300 * time.Millisecond //nolint:kennlint // deadlinetest: the held engine keeps catch-up blocked, so the budget always runs out
+	f.ingestion.mu.Unlock()
 	f.ingestion.OpenWatcherDispatch()
 	suspended := make(chan bool, 4)
-	f.tracker.SetSyncIdle(time.Second, func() {
+	f.tracker.SetSyncIdle(200*time.Millisecond, func() { //nolint:kennlint // deadlinetest: the test waits for each suspension and checks its state, not its timing
 		f.ingestion.Suspend()
 		suspended <- f.ingestion.Active()
 	})
@@ -665,6 +669,80 @@ func TestDaemonSyncChangesOnlyAfterSettingsChange(t *testing.T) {
 	stats, err = runDaemonSync(t.Context(), tr, "", false, true, nil)
 	require.NoError(t, err)
 	assert.True(t, stats.ChangesOnly, "the full pass covered the new roots")
+}
+
+func TestFolderExchangeAfterForegroundSync(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		remote    bool
+		stats     agentsync.SyncStats
+		err       error
+		wantStale bool
+	}{
+		{name: "complete"},
+		{name: "complete with remote", remote: true},
+		{name: "incomplete", stats: agentsync.SyncStats{Deferred: 1}, wantStale: true},
+		{name: "failed during repair", err: os.ErrPermission, wantStale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newIngestionLifecycleFixture(t)
+			f.cfg.AuthToken = "test-token"
+			f.cfg.SyncInterval, f.cfg.BackgroundSyncInterval = time.Hour, 2*time.Hour
+			if tc.remote {
+				remote := httptest.NewServer(server.New(config.Config{
+					Host: "127.0.0.1", DataDir: t.TempDir(), AuthToken: "remote-token",
+				}, dbtest.OpenTestDB(t), nil).Handler())
+				t.Cleanup(remote.Close)
+				f.cfg.RemoteHosts = []config.RemoteHost{{Host: "remote", Transport: config.RemoteTransportHTTP, URL: remote.URL, Token: "remote-token"}}
+			}
+			d := f.ingestion
+			d.cfg.Store(&f.cfg)
+			exchange := func(context.Context, server.ArtifactExchangeRequest) (artifact.SyncResult, error) {
+				return artifact.SyncResult{}, nil
+			}
+			ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, d, server.WithArtifactExchangeRunner(exchange))
+			tr := transport{URL: ts.URL}
+			if tc.remote {
+				failures, err := runDaemonRemoteSync(t.Context(), tr, f.cfg.AuthToken, f.cfg.RemoteHosts, false, true, true, nil)
+				require.NoError(t, err)
+				require.Empty(t, failures)
+				// The request's read hold can expire during a long remote sync.
+				d.mu.Lock()
+				d.releaseReadHoldLocked()
+				d.mu.Unlock()
+			} else {
+				run := d.foregroundSync(func(context.Context, func(agentsync.Progress)) (agentsync.SyncStats, error) {
+					return tc.stats, tc.err
+				})
+				_, err := run(t.Context(), nil)
+				require.ErrorIs(t, err, tc.err)
+			}
+
+			// The watcher's startup pass won't finish within the reader budget.
+			release := make(chan struct{})
+			defer close(release)
+			var flushed atomic.Bool
+			d.watchers.flushPending = func(context.Context) error {
+				flushed.Store(true)
+				<-release
+				return tc.err
+			}
+			d.OpenWatcherDispatch()
+			if tc.err != nil {
+				require.NoError(t, f.database.ResumeImportIndexes(t.Context()))
+				require.True(t, f.database.BlockingSearchRepairPending())
+			}
+			ctx, stale := apiclient.TrackArchiveFreshness(t.Context(), nil)
+			_, err := runDaemonArtifactExchange(ctx, tr, f.cfg.AuthToken, t.TempDir(), false)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantStale, stale())
+			if !tc.wantStale {
+				assert.False(t, flushed.Load())
+			}
+		})
+	}
 }
 
 func TestToolIndexUpgradeWaitsForCatchup(t *testing.T) {

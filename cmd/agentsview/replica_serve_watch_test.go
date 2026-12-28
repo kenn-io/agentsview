@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"sync"
 	"testing"
@@ -188,24 +189,13 @@ func TestReplicaServeWatchFailureStopsHTTP(t *testing.T) {
 	defer listener.Close()
 	opts.Listener = listener
 	startup := replicaServeStartup{cfg: cfg, ctx: ctx, rtOpts: opts, srv: server.New(cfg, nil, nil), cleanup: cancel}
-	url := fmt.Sprintf("http://%s:%d/", cfg.Host, cfg.Port)
-	client := &http.Client{Timeout: time.Second}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	require.NoError(t, err)
+	// Serve starts the worker only after its HTTP readiness probe succeeds.
+	want := errors.New("fatal ingestion failure")
 	joinReplicaServeWorker(&startup, cancel, func() error {
-		response, err := client.Do(request)
-		if err != nil {
-			return err
-		}
-		_ = response.Body.Close()
-		return errors.New("fatal ingestion failure")
+		return want
 	}, func() {})
-	require.ErrorContains(t, runPreparedReplicaServe("pg", startup), "fatal ingestion failure")
-	response, err := client.Do(request.Clone(t.Context()))
-	if response != nil {
-		_ = response.Body.Close()
-	}
-	require.Error(t, err, "HTTP listener must close before serve returns")
+	require.ErrorIs(t, runPreparedReplicaServe("pg", startup), want)
+	require.ErrorIs(t, listener.Close(), net.ErrClosed, "HTTP listener must close before serve returns")
 }
 
 func TestReplicaServeWatchShutdownReturnsWorkerError(t *testing.T) {

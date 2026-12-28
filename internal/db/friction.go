@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/friction"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/kit/textcut"
 )
 
 // FrictionFinding is one persisted friction detection. Rows
@@ -35,6 +36,15 @@ type FrictionFinding struct {
 	RulesVersion   string
 	// Retry is resolved on the findings read path from archived tool results.
 	Retry *FrictionRetry
+}
+
+// Masked returns the finding with detected secrets in its text masked, for
+// display. The stored text stays as it is, because fingerprints come from it.
+func (f FrictionFinding) Masked() FrictionFinding {
+	f.Text = secrets.Redact(f.Text)
+	f.Evidence = secrets.Redact(f.Evidence)
+	f.Title = secrets.Redact(f.Title)
+	return f
 }
 
 // FrictionRetry is the first later, explicitly successful same-input call
@@ -385,7 +395,7 @@ func (db *DB) MarkFrictionBackfill(
 ) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	lastErr = stringutil.SafeTruncate(lastErr, 1024)
+	lastErr = textcut.PrefixBytes(lastErr, 1024)
 	_, err := db.getWriter().Exec(ctx, `
 		INSERT INTO background_migrations (
 			name, state, total_items, completed_items, last_error,

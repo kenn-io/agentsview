@@ -46,7 +46,16 @@ export function delegationSubtype(m: Message): string | undefined {
   return m.source_subtype || undefined;
 }
 
-// Subtypes the parsers promote into visible system messages. Most render via
+/** System cards whose text in-session find searches. */
+export const SEARCHABLE_CARD_SUBTYPES = new Set([
+  "peer_message",
+  "task_report",
+  "pull_request_update",
+  "scheduled_prompt",
+  "hook_reply",
+]);
+
+// Subtypes the parsers, or foldDeliveries, promote into visible system messages. Most render via
 // SystemBoundaryCard; skill_invocation renders as an ordinary message row
 // (see isSkillInvocationMessage). These must pass through the MessageList
 // filter even though is_system=true.
@@ -57,7 +66,7 @@ const VISIBLE_SYSTEM_SUBTYPES = new Set([
   "interrupted",
   "task_notification",
   "stop_hook",
-  "peer_message",
+  ...SEARCHABLE_CARD_SUBTYPES,
   ...HOOK_SUBTYPES,
 ]);
 
@@ -98,9 +107,7 @@ export function isHookSuccessMessage(m: Message): boolean {
  * then falls back to prefix detection for parsers that don't set it.
  *
  * Compact boundary messages and promoted system-subtype messages
- * (continuation, resume, interrupted, task_notification, stop_hook,
- * peer_message)
- * are system-flagged but rendered as dividers/cards, so they are
+ * (VISIBLE_SYSTEM_SUBTYPES) are system-flagged but rendered as dividers/cards, so they are
  * kept visible here. Hook output rows are system-flagged too and are
  * rendered as their own card, so they stay visible as well.
  */
@@ -245,8 +252,8 @@ export function previewMessage(text: string | null | undefined): MessagePreview 
 }
 
 // Claude Code stores a shell shortcut's output as its own user row that
-// opens with its stdout or stderr block.
-const SHELL_OUTPUT_START_RE = /^\s*<bash-(?:stdout|stderr)>/;
+// wraps the entire output in a stdout or stderr block.
+const SHELL_OUTPUT_RE = /^<bash-(stdout|stderr)>[\s\S]*<\/bash-\1>$/;
 
 /**
  * Reports whether a message is a prompt someone typed: not injected
@@ -256,8 +263,20 @@ const SHELL_OUTPUT_START_RE = /^\s*<bash-(?:stdout|stderr)>/;
 export function isPromptMessage(m: Message): boolean {
   if (m.role !== "user" || m.is_compact_boundary || m.is_system) return false;
   if (m.source_subtype === "tool_result") return false;
-  if (SHELL_OUTPUT_START_RE.test(stripLeadingReminderEnvelopes(m.content))) return false;
+  if (SHELL_OUTPUT_RE.test(stripLeadingReminderEnvelopes(m.content).trim())) return false;
   return !isSystemMessage(m);
+}
+
+/**
+ * Reports whether the transcript can show a message's text literally: a
+ * prompt other than a `!` shell command, which is one complete wrapper tag.
+ */
+export function isTypedPrompt(m: Message): boolean {
+  if (!isPromptMessage(m)) return false;
+  const source = stripLeadingReminderEnvelopes(splitUserImageLines(m.content).text);
+  const text = source.trim();
+  const close = "</bash-input>";
+  return !(text.startsWith("<bash-input>") && text.indexOf(close) === text.length - close.length);
 }
 
 /** Plain-text variant of `previewMessage` for non-visual callers

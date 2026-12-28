@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -248,6 +249,18 @@ func assistantUsageMsg(
 		seed.read,
 	)
 	return msg
+}
+
+func TestBuildUsageFilter_DefaultDatesInReportTimezone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// The clock starts at midnight UTC on January 1, 2000.
+		time.Sleep(20 * time.Hour)
+		f, err := service.BuildUsageFilter(service.UsageRequest{Timezone: "Asia/Tokyo"}, service.ModelGroups{})
+		require.NoError(t, err)
+		assert.Equal(t, "2000-01-02", f.To)
+		assert.Equal(t, "1999-12-04", f.From)
+	})
 }
 
 func TestBuildUsageFilter_ValidMapping(t *testing.T) {
@@ -597,6 +610,32 @@ func TestDirectBackend_UsagePairwiseComparison_UsesRankingSides(t *testing.T) {
 	assert.EqualValues(t, 1, prepares.Load())
 }
 
+func TestDirectBackend_UsagePairwiseComparison_MixedPricing(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	seedPairwiseUsageFixture(t, d)
+	started := "2024-06-01T12:00:00Z"
+	dbtest.SeedSessionWithMessages(t, d, "unknown", "alpha", []db.Message{{
+		SessionID: "unknown", Ordinal: 0, Role: "assistant", Timestamp: started,
+		Model: "unknown-model", TokenUsage: []byte(`{"input_tokens":50}`),
+	}}, func(s *db.Session) { s.Agent = "codex"; s.StartedAt = &started })
+	catalog, err := d.BuildProjectIdentityMap(t.Context(), []string{"alpha", "beta"})
+	require.NoError(t, err)
+	backend := service.NewDirectBackend(d, nil)
+	req := service.UsagePairwiseComparisonRequest{
+		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", IncludeOneShot: true, IncludeAutomated: true,
+		LeftDimension: "project", LeftValue: catalog["alpha"].ProjectKey,
+		RightDimension: "project", RightValue: catalog["beta"].ProjectKey,
+	}
+	direct, err := backend.UsagePairwiseComparison(t.Context(), req)
+	require.NoError(t, err)
+	require.True(t, direct.Left.Unpriced)
+	req.FallbackToDefault = true
+	ranked, err := backend.UsagePairwiseComparison(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, direct.Left, ranked.Left)
+}
+
 func TestDirectBackend_UsagePairwiseComparison_ReadsInexactSide(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	for _, row := range []struct{ id, project, model, at string }{
@@ -634,7 +673,8 @@ func TestDirectBackend_UsagePairwiseComparison_ReadsInexactSide(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.Equal(t, 150, result.Right.TotalTokens)
-		assert.EqualValues(t, 2*(i+1), store.reads.Load())
+		assert.True(t, result.Left.Unpriced)
+		assert.EqualValues(t, 3*(i+1), store.reads.Load())
 		assert.EqualValues(t, i+1, store.filtered.Load())
 	}
 }
@@ -1328,6 +1368,15 @@ func TestUsageModelGroups(t *testing.T) {
 	msg := dbtest.AsstMsg("other", 1, "done")
 	msg.Timestamp, msg.Model, msg.TokenUsage = started, "other", []byte(`{"input_tokens":5}`)
 	dbtest.SeedSessionWithMessages(t, d, "other", "gamma", []db.Message{dbtest.UserMsg("other", 0, "hello"), msg}, dbtest.WithMessageCounts(2, 1), func(s *db.Session) { s.StartedAt, s.EndedAt = &started, &started })
+	t.Run("unpriced names", func(t *testing.T) {
+		be := service.NewDirectBackend(d, nil, service.WithModelGroups(service.NewModelGroups(map[string]string{"other": "custom"})))
+		req := service.UsageRequest{From: "2024-06-01", To: "2024-06-01", IncludeOneShot: true, GroupModels: true}
+		grouped, err := be.UsageSummary(t.Context(), req)
+		require.NoError(t, err)
+		assert.Contains(t, grouped.UnpricedModels, "other")
+		require.Len(t, grouped.Daily, 1)
+		assert.Contains(t, grouped.Daily[0].UnpricedModels, "other")
+	})
 	t.Run("aliases", func(t *testing.T) {
 		groups := service.NewModelGroups(map[string]string{
 			"claude-sonnet-4-20250514": "group", "gpt-4o": "group", "absent": "group",
@@ -1460,4 +1509,49 @@ func TestUsageModelGroups(t *testing.T) {
 		require.Len(t, summary.ModelTotals, 1)
 		assert.Equal(t, "group", summary.ModelTotals[0].Model)
 	})
+}
+
+func TestDefaultUsageDateRange(t *testing.T) {
+	now := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name  string
+		from  string
+		to    string
+		wantF string
+		wantT string
+	}{
+		{
+			name:  "no flags returns 30-day window",
+			wantF: "2024-05-17",
+			wantT: "2024-06-15",
+		},
+		{
+			name:  "explicit from fills to",
+			from:  "2024-01-01",
+			wantF: "2024-01-01",
+			wantT: "2024-06-15",
+		},
+		{
+			name:  "explicit to fills from",
+			to:    "2024-01-31",
+			wantF: "2024-01-02",
+			wantT: "2024-01-31",
+		},
+		{
+			name:  "explicit range preserved",
+			from:  "2024-01-01",
+			to:    "2024-01-31",
+			wantF: "2024-01-01",
+			wantT: "2024-01-31",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotF, gotT := service.DefaultDateRange(tc.from, tc.to, now)
+			assert.Equal(t, tc.wantF, gotF)
+			assert.Equal(t, tc.wantT, gotT)
+		})
+	}
 }

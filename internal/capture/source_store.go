@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/textcut"
 )
 
 var errSourceChanged = errors.New("capture source changed while it was copied")
@@ -413,10 +414,10 @@ func (s *captureState) completeTranscriptBundle(
 		Provider:     Provider(s.manifest.Provider),
 		Sources:      append([]TranscriptSource(nil), s.manifest.Sources...),
 		Producer: ProducerMetadata{
-			AgentsViewVersion: bounded(s.manifest.AgentsViewVersion, 128),
+			AgentsViewVersion: textcut.PrefixBytes(s.manifest.AgentsViewVersion, 128),
 			ParserDataVersion: db.CurrentDataVersion(),
 			Invocation:        s.manifest.Invocation,
-			SourceVersion:     bounded(sourceVersion, 128),
+			SourceVersion:     textcut.PrefixBytes(sourceVersion, 128),
 		},
 	}
 	data, err := encodeTranscriptBundle(bundle, s.manifest.Limits.MaxResultBytes)

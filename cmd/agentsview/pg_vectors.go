@@ -9,11 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/tui/termtext"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -134,22 +135,23 @@ func runPGVectorsList(ctx context.Context, out io.Writer, targetName string) err
 	return nil
 }
 
-// printPGVectorGenerations renders generations as a tabwriter table, matching
+// printPGVectorGenerations renders generations as a table, matching
 // the column layout of the other CLI list commands. An empty set prints just
 // the header row.
 func printPGVectorGenerations(out io.Writer, gens []postgres.VectorGenerationRow) {
-	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tMODEL\tDIM\tDOCS\tCHUNKS\tMACHINES\tCREATED")
+	rows := [][]string{{"ID", "MODEL", "DIM", "DOCS", "CHUNKS", "MACHINES", "CREATED"}}
 	for _, g := range gens {
 		machines := strings.Join(g.Machines, ",")
 		if machines == "" {
 			machines = "-"
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%d\t%d\t%d\t%s\t%s\n",
-			g.ID, g.Model, g.Dimension, g.Docs, g.Chunks,
-			machines, g.CreatedAt.UTC().Format(time.RFC3339))
+		rows = append(rows, []string{
+			strconv.FormatInt(g.ID, 10), g.Model, strconv.Itoa(g.Dimension),
+			strconv.FormatInt(g.Docs, 10), strconv.FormatInt(g.Chunks, 10),
+			machines, g.CreatedAt.UTC().Format(time.RFC3339),
+		})
 	}
-	_ = tw.Flush()
+	_ = termtext.WriteTable(out, rows)
 }
 
 func runPGVectorsDrop(

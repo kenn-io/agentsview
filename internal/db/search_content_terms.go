@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"database/sql"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,7 +26,31 @@ func ParseContentSearchTerms(pattern string) []string {
 
 // SQLite prefers non-ASCII spellings to keep its matching order-independent.
 func parseContentSearchTerms(pattern string, preferNonASCII bool) []string {
-	fields := strings.Fields(pattern)
+	return uniqueContentTerms(strings.Fields(pattern), preferNonASCII)
+}
+
+var cjkQuotedPhrase = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„]([^“”„]*)[”“]`)
+
+func cjkPhraseText(pattern string, span []int) string {
+	if span[2] >= 0 {
+		return strings.ReplaceAll(pattern[span[2]:span[3]], `""`, `"`)
+	}
+	return pattern[span[4]:span[5]]
+}
+
+func cjkContentTerms(pattern string) []string {
+	fields, start := []string{}, 0
+	for _, span := range cjkQuotedPhrase.FindAllStringSubmatchIndex(pattern, -1) {
+		fields = append(fields, strings.Fields(pattern[start:span[0]])...)
+		if phrase := cjkPhraseText(pattern, span); phrase != "" {
+			fields = append(fields, phrase)
+		}
+		start = span[1]
+	}
+	return uniqueContentTerms(append(fields, strings.Fields(pattern[start:])...), true)
+}
+
+func uniqueContentTerms(fields []string, preferNonASCII bool) []string {
 	seen := make(map[string]int, len(fields))
 	terms := make([]string, 0, len(fields))
 	for _, field := range fields {
@@ -49,6 +74,17 @@ func isASCIITerm(term string) bool {
 func termsContainsPredicate(b *QueryBuilder, col, term string) string {
 	if b.dialect.name == "sqlite" && !isASCIITerm(term) {
 		return "agentsview_terms_contains(" + col + ", " + b.Add(term) + ")"
+	}
+	return b.ContainsPredicate(col, term)
+}
+
+// substringContainsPredicate keeps LIKE for terms without cased non-ASCII letters.
+func substringContainsPredicate(b *QueryBuilder, col, term string) string {
+	if b.dialect.name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
+		// Dotted I lowercases to i but has no SimpleFold partner.
+		return r > unicode.MaxASCII && (unicode.SimpleFold(r) != r || unicode.ToLower(r) != r)
+	}) >= 0 {
+		return "agentsview_terms_contains(COALESCE(" + col + ", ''), " + b.Add(term) + ")"
 	}
 	return b.ContainsPredicate(col, term)
 }
@@ -270,7 +306,7 @@ func buildTermsSearchSQL(
 		ORDER BY subordinate ASC, %s, session_id ASC, start_ordinal ASC
 		LIMIT %s OFFSET %s`,
 		where, strings.Join(hitFlags, ""),
-		dialect.falseLiteral, frag.systemPrefix("m.content", "m.role"),
+		dialect.falseLiteral, DialoguePredicate("m")+" AND "+frag.systemPrefix("m.content", "m.role"),
 		prefilter.String(), strings.Join(exchangeHits, ""),
 		frag.timestamp, frag.messageText, frag.sessionSort,
 		dialect.trueLiteral, SubordinateSessionSQL("s"),

@@ -6,16 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/trae"
 )
 
 const doctorDebugLineLimit = 80
@@ -227,11 +228,11 @@ func doctorReadOnlyDSN(path string) string {
 }
 
 func listDoctorResyncTempFiles(dbPath string) []string {
-	matches, err := filepath.Glob(dbPath + "-resync*")
-	if err != nil {
-		return nil
+	dir := filepath.Dir(dbPath)
+	matches, _ := fs.Glob(os.DirFS(dir), filepath.Base(dbPath)+"-resync*")
+	for i, name := range matches {
+		matches[i] = filepath.Join(dir, name)
 	}
-	sort.Strings(matches)
 	return matches
 }
 
@@ -292,6 +293,8 @@ func doctorDebugLineRelevant(line string) bool {
 		"resync aborted",
 		"needs retry",
 		"need retry",
+		"startup sync",
+		"phase totals:",
 		"sync complete",
 		"failed",
 		"warning",
@@ -366,7 +369,7 @@ func writeDoctorTraeEncryptedLayouts(w io.Writer, report doctorSyncReport) {
 func collectDoctorTraeEncryptedRoots(ctx context.Context, roots []doctorAgentRoot) []string {
 	var detected []string
 	for _, root := range roots {
-		if root.Agent == parser.AgentTrae && root.Exists && parser.TraeEncryptedLayoutDetected(ctx, root.Path) {
+		if root.Agent == parser.AgentTrae && root.Exists && trae.TraeEncryptedLayoutDetected(ctx, root.Path) {
 			detected = append(detected, root.Path)
 		}
 	}

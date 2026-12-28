@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Compile-time check that launchdManager implements serviceManager.
@@ -111,7 +113,10 @@ func (m *launchdManager) install(
 }
 
 func (m *launchdManager) uninstall(ctx context.Context) error {
-	_, _ = m.run(ctx, "launchctl", "bootout", m.target())
+	// A job that still runs keeps its plist, so it can still be controlled.
+	if err := m.stop(ctx); err != nil {
+		return err
+	}
 	if err := os.Remove(m.unitPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -131,11 +136,55 @@ func (m *launchdManager) start(ctx context.Context) error {
 }
 
 func (m *launchdManager) stop(ctx context.Context) error {
-	// bootout unloads the job so KeepAlive cannot restart it.
-	// A non-zero exit means the job was not loaded (already
-	// stopped), which we treat as success, so stop is idempotent.
-	_, _ = m.run(ctx, "launchctl", "bootout", m.target())
+	// bootout unloads the job so KeepAlive cannot restart it. It also fails
+	// when the job is not loaded, which is success here.
+	out, err := m.run(ctx, "launchctl", "bootout", m.target())
+	if err == nil {
+		return nil
+	}
+	if exit, ok := errors.AsType[launchctlExit](err); ok && exit.ExitCode() == launchctlInProgress {
+		m.waitUnloaded(ctx)
+	}
+	if m.mayBeLoaded(ctx) {
+		return fmt.Errorf("launchctl bootout: %w: %s", err, out)
+	}
 	return nil
+}
+
+// launchctlExit is the exit status of a launchctl that ran.
+type launchctlExit interface {
+	error
+	ExitCode() int
+}
+
+// launchctlInProgress is EINPROGRESS on macOS. bootout exits with it while the
+// job is still shutting down.
+const launchctlInProgress = 36
+
+// launchdStopLimit leaves room for the push that a watcher finishes on exit.
+const launchdStopLimit = defaultFlushTimeout + 5*time.Second
+
+func (m *launchdManager) waitUnloaded(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, launchdStopLimit)
+	defer cancel()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for m.mayBeLoaded(ctx) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// mayBeLoaded reports whether launchd can still know the job. launchctl print
+// exits with an error for a job that is not loaded; a launchctl that cannot run
+// or was interrupted says nothing about the job.
+func (m *launchdManager) mayBeLoaded(ctx context.Context) bool {
+	_, err := m.run(ctx, "launchctl", "print", m.target())
+	_, exited := errors.AsType[launchctlExit](err)
+	return !exited || ctx.Err() != nil
 }
 
 func (m *launchdManager) status(ctx context.Context) (string, error) {

@@ -22,6 +22,7 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 	const sessionID = "multi-call-message"
 	dbtest.SeedSession(t, local, sessionID, "multi-call", func(s *db.Session) {
 		s.MessageCount, s.UserMessageCount = 2, 1
+		s.RelationshipType = "subagent"
 		s.StartedAt = dbtest.Ptr("2026-04-26T10:00:00Z")
 		s.EndedAt = dbtest.Ptr("2026-04-26T10:00:05Z")
 	})

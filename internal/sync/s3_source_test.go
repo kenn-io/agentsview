@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -326,7 +327,7 @@ func TestProcessS3ClaudeForceParseBypassesPrimarylessFreshness(t *testing.T) {
 	info, err := s3SourceFileInfo(file)
 	require.NoError(t, err)
 
-	provider, ok := parser.S3ProviderFor(file.Agent)
+	provider, ok := providers.S3ProviderFor(file.Agent)
 	require.True(t, ok)
 	res := engine.processS3Session(t.Context(), file, info, provider)
 	require.NoError(t, res.err)
@@ -1593,7 +1594,7 @@ func TestS3DiscoveredSessionIDUsesProvider(t *testing.T) {
 
 func TestSafeS3TempRelPathUsesProvider(t *testing.T) {
 	t.Parallel()
-	cursorProvider, ok := parser.S3ProviderFor(parser.AgentCursor)
+	cursorProvider, ok := providers.S3ProviderFor(parser.AgentCursor)
 	require.True(t, ok)
 	got, err := safeS3TempRelPath(parser.DiscoveredFile{
 		Agent: parser.AgentCursor,
@@ -1602,7 +1603,7 @@ func TestSafeS3TempRelPathUsesProvider(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join("demo-proj", "abc.jsonl"), got)
 
-	claudeProvider, ok := parser.S3ProviderFor(parser.AgentClaude)
+	claudeProvider, ok := providers.S3ProviderFor(parser.AgentClaude)
 	require.True(t, ok)
 	got, err = safeS3TempRelPath(parser.DiscoveredFile{
 		Agent: parser.AgentClaude,
@@ -2072,7 +2073,7 @@ func TestFilterFilesByMtimeAppliesCutoffToProviderDiscoveredClaudeS3(t *testing.
 		"laptop~old", db.CurrentDataVersion(),
 	))
 
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok, "claude provider factory must be registered")
 	e := withTestSources(&Engine{
 		db: database,

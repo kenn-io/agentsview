@@ -56,12 +56,6 @@ func FetchGenAIPricesContext(ctx context.Context) (*GenAIPrices, error) {
 	return catalog.FetchGenAIPricesContext(ctx)
 }
 
-func FetchGenAIPricesAtRef(
-	ctx context.Context, ref string,
-) (*GenAIPrices, error) {
-	return catalog.FetchGenAIPricesAtRef(ctx, ref)
-}
-
 func ParseGenAIPrices(data []byte) (*GenAIPrices, error) {
 	return catalog.ParseGenAIPrices(data)
 }

@@ -18,4 +18,5 @@ export interface RemotesyncArchiveRequest {
   installation_id?: string;
   origin_metadata_supported?: boolean;
   provider_extra_files?: RemotesyncArchiveRequestProviderExtraFiles;
+  unsupported_agents?: string[];
 }

@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/evener"
 )
 
 // RooCode and legacy Kilo mark context-management events as boundaries.
@@ -288,10 +289,10 @@ func appendCompactionSummary(out *CompactionSummariesResult, session db.Session,
 		return
 	}
 	if session.Agent == string(parser.AgentEvener) {
-		if m.SourceType == parser.EvenerEmptyCompactionSourceType {
+		if m.SourceType == evener.EvenerEmptyCompactionSourceType {
 			return
 		}
-		if (m.SourceSubtype == "SUMMARY" || m.SourceSubtype == "CHECKPOINT") && m.Content == "["+m.SourceSubtype+"]" && m.SourceType != parser.EvenerLiteralCompactionSourceType {
+		if (m.SourceSubtype == "SUMMARY" || m.SourceSubtype == "CHECKPOINT") && m.Content == "["+m.SourceSubtype+"]" && m.SourceType != evener.EvenerLiteralCompactionSourceType {
 			out.Ambiguous = append(out.Ambiguous, CompactionAmbiguity{SessionID: session.ID, Ordinal: m.Ordinal})
 			return
 		}

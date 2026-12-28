@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -30,7 +31,7 @@ func TestDeferredStartupOpensWatcherDispatchDuringSync(t *testing.T) {
 	release := make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	defer releaseOnce()
-	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	factory, ok := providers.FactoryByType(parser.AgentGemini)
 	require.True(t, ok)
 	var ingestion *daemonIngestion
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{

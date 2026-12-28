@@ -188,6 +188,8 @@ func consumeDaemonPushEvents[T, P any](stream *runtime.Stream[[]byte], onProgres
 				return zero, fmt.Errorf("decoding daemon push result: %w", err)
 			}
 			done = true
+		case "indexing":
+			reportImportIndexing()
 		case "progress":
 			var phase struct{ Phase string }
 			if json.Unmarshal(frame.Data, &phase) == nil &&

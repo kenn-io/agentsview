@@ -28,6 +28,10 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/docbank/document/ocr"
@@ -733,16 +737,16 @@ func TestSyncEngineOpenCodeFamilySQLiteDropsUnchangedContainerSessions(
 				t, database, sessionIDs...,
 			)
 
-			scans := parser.OpenCodeContainerChildScans()
-			lookups := parser.OpenCodeSessionChildLookups()
+			scans := opencode.OpenCodeContainerChildScans()
+			lookups := opencode.OpenCodeSessionChildLookups()
 			stats = engine.SyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted, "second sync aborted: %+v", stats)
 			assert.Equal(t, 0, stats.Synced,
 				"unchanged %s SQLite container sessions must be dropped", tt.name)
 
 			assert.Equal(t, 2, stats.Skipped)
-			assert.Zero(t, parser.OpenCodeContainerChildScans()-scans)
-			assert.Zero(t, parser.OpenCodeSessionChildLookups()-lookups)
+			assert.Zero(t, opencode.OpenCodeContainerChildScans()-scans)
+			assert.Zero(t, opencode.OpenCodeSessionChildLookups()-lookups)
 			after := openCodeLocalModifiedSnapshot(
 				t, database, sessionIDs...,
 			)
@@ -883,11 +887,11 @@ func TestSyncEngineOpenCodeSQLiteCutoffPassMustNotTrustContainer(
 	)
 
 	future := time.Now().Add(24 * time.Hour)
-	scans := parser.OpenCodeContainerChildScans()
+	scans := opencode.OpenCodeContainerChildScans()
 	stats := env.engine.SyncAllSince(t.Context(), future, nil)
 	require.False(t, stats.Aborted, "cutoff sync aborted: %+v", stats)
 	assert.Equal(t, 0, stats.Synced, "future cutoff filters every source")
-	assert.Equal(t, int64(1), parser.OpenCodeContainerChildScans()-scans)
+	assert.Equal(t, int64(1), opencode.OpenCodeContainerChildScans()-scans)
 
 	stats = env.engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "full sync aborted: %+v", stats)
@@ -1179,7 +1183,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentCrush)
+	innerFactory, ok := providers.FactoryByType(parser.AgentCrush)
 	require.True(t, ok, "Crush provider factory registered")
 	inner := innerFactory.NewProvider(parser.ProviderConfig{
 		Roots:   []string{root},
@@ -1243,7 +1247,7 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 	require.False(t, first.Aborted, "first sync aborted: %+v", first)
 	require.Equal(t, 1, first.Synced, "first sync writes the session")
 
-	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+	innerFactory, ok := providers.FactoryByType(parser.AgentOpenCode)
 	require.True(t, ok, "OpenCode provider factory registered")
 	inner := innerFactory.NewProvider(parser.ProviderConfig{
 		Roots:   []string{env.opencodeDir},
@@ -1581,7 +1585,7 @@ func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {
 
 	ks.updateSession(t, "virtual-path-session", overlapPayload, 1779015630000)
 	env.engine.SyncPaths([]string{
-		parser.KiroSQLiteVirtualPath(ks.path, "virtual-path-session"),
+		kiro.KiroSQLiteVirtualPath(ks.path, "virtual-path-session"),
 	})
 
 	assertSessionMessageCount(t, env.db, "kiro:virtual-path-session", 2)
@@ -2710,7 +2714,7 @@ func TestOpenClawSQLiteFullSyncRetainsSQLiteArchiveOnLookupError(
 	assertMessageContent(t, database, "openclaw:main:jsonl-error", "hello", "old response")
 
 	require.NoError(t, os.WriteFile(dbPath, []byte("not sqlite"), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentOpenClaw, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentOpenClaw, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -3171,7 +3175,7 @@ func TestReconcileWatchRootsOpenCodeHybridUnreadableSQLiteWithholdsTombstones(
 }
 
 func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
-	const rows = 300
+	const rows = 40
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	shadowPath := storage.addSession(
@@ -3209,18 +3213,18 @@ func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
 	assert.Equal(t, shadowPath, env.db.GetSessionFilePath(t.Context(), "opencode:hybrid-0000"))
 	assertMessageContent(t, env.db, "opencode:hybrid-0000", "canonical storage content")
 
-	scans := parser.OpenCodeContainerChildScans()
-	lookups := parser.OpenCodeSessionChildLookups()
+	scans := opencode.OpenCodeContainerChildScans()
+	lookups := opencode.OpenCodeSessionChildLookups()
 	require.NoError(t, env.engine.ReconcileWatchRoots(
 		t.Context(), []string{env.opencodeDir}, false,
 	))
-	assert.Zero(t, parser.OpenCodeContainerChildScans()-scans)
-	assert.Zero(t, parser.OpenCodeSessionChildLookups()-lookups)
+	assert.Zero(t, opencode.OpenCodeContainerChildScans()-scans)
+	assert.Zero(t, opencode.OpenCodeSessionChildLookups()-lookups)
 	idle := env.engine.LastReconciliationResult()
 	assert.True(t, idle.Complete)
 	assert.Zero(t, idle.Metrics.OpenCodeSQLiteParses,
 		"an unchanged trusted shared container must gate every row before parse")
-	assert.LessOrEqual(t, idle.Metrics.MaxSpoolPageRows, 256)
+	assert.LessOrEqual(t, idle.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
 }
 
 func TestReconcileWatchRootsScopesDiscoveryToRequestedRoot(t *testing.T) {
@@ -3252,7 +3256,7 @@ func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *test
 		wantProviderBuffer int
 	}{
 		{count: 3, wantMaxPage: 3, wantProviderBuffer: 3},
-		{count: 300, wantMaxPage: 256, wantProviderBuffer: 64},
+		{count: 80, wantMaxPage: sync.PageSizeForTest, wantProviderBuffer: 64},
 	} {
 		t.Run(fmt.Sprintf("sessions-%d", tc.count), func(t *testing.T) {
 			t.Parallel()
@@ -3309,7 +3313,7 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 		coldFiles int
 	}{
 		{name: "small", coldFiles: 3},
-		{name: "large", coldFiles: 300},
+		{name: "large", coldFiles: 40},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
@@ -3386,9 +3390,9 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 			result := env.engine.LastReconciliationResult()
 			assert.True(t, result.Complete)
 			assert.False(t, result.Aborted)
-			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
 			assert.LessOrEqual(t, result.Metrics.MaxProviderBuffered, 64)
-			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, sync.PageSizeForTest)
 			// Up to 8 senders, 16 buffered results, and one received result
 			// awaiting the collector's metric decrement can be counted at once.
 			assert.LessOrEqual(t, result.Metrics.MaxWorkerResults, 25)
@@ -3574,6 +3578,13 @@ func TestWatcherPathDeletionTombstonesPersistentArchiveSource(t *testing.T) {
 	assertSourceMissingState(t, archived)
 }
 
+func writeLinkedWorktree(t *testing.T, mainRepo, worktree, name string) {
+	t.Helper()
+	gitDir := filepath.Join(mainRepo, ".git", "worktrees", name)
+	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"), []byte("gitdir: "+gitDir+"\n"))
+	dbtest.WriteTestFile(t, filepath.Join(gitDir, "commondir"), []byte("../..\n"))
+}
+
 func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
@@ -3581,15 +3592,7 @@ func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "agentsview")
 	worktree := filepath.Join(root, "agentsview-worktree-tool-call-arguments")
-	worktreeGitDir := filepath.Join(mainRepo, ".git", "worktrees", "feature")
-
-	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"),
-		[]byte("gitdir: "+worktreeGitDir+"\n"))
-	dbtest.WriteTestFile(t, filepath.Join(worktreeGitDir, "commondir"),
-		[]byte("../..\n"))
-
-	// Create a standard main repository marker.
-	require.NoError(t, os.MkdirAll(filepath.Join(mainRepo, ".git"), 0o755), "mkdir main .git")
+	writeLinkedWorktree(t, mainRepo, worktree, "feature")
 
 	mainContent := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "Main repo", mainRepo).
@@ -3732,8 +3735,44 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	assert.Equal(t, sessionCwd, snapshots[0].RootPath)
 }
 
+func TestResyncKeepsMissingFolderProjectWhenSiblingRepoDisappears(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	root := t.TempDir()
+	cwd := filepath.Join(root, "scratch-notes")
+	billing := filepath.Join(root, "billing-service")
+	require.NoError(t, os.MkdirAll(filepath.Join(billing, ".git"), 0o755))
+	writeLinkedWorktree(t, filepath.Join(root, "alpha"), filepath.Join(root, "alpha-feat"), "feat")
+
+	content := testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "take notes", cwd).
+		AddClaudeAssistant(tsEarlyS5, "ok").
+		String()
+	env.writeClaudeSessionForProject(t, cwd, "notes.jsonl", content)
+	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
+
+	require.NoError(t, os.RemoveAll(billing))
+	stats := env.engine.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
+}
+
 func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct{ name, remote string }{
+		{"with remote", "https://github.com/example/asset-library.git"},
+		{"without remote", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testDeletedLinkedWorktreeProject(t, tc.remote)
+		})
+	}
+}
+
+func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
+	t.Helper()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	ctx := t.Context()
 
@@ -3757,13 +3796,11 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 		filepath.Join(worktreeGitDir, "commondir"),
 		[]byte("../..\n"),
 	)
-	dbtest.WriteTestFile(
-		t,
-		filepath.Join(mainRoot, ".git", "config"),
-		[]byte("[core]\n\tbare = false\n"+
-			"[remote \"origin\"]\n"+
-			"\turl = https://github.com/example/asset-library.git\n"),
-	)
+	config := "[core]\n\tbare = false\n"
+	if remote != "" {
+		config += "[remote \"origin\"]\n\turl = " + remote + "\n"
+	}
+	dbtest.WriteTestFile(t, filepath.Join(mainRoot, ".git", "config"), []byte(config))
 
 	const sessionUUID = "019faa49-a61a-7282-8376-12dd025a5f0c"
 	initial := testjsonl.NewSessionBuilder().
@@ -3787,10 +3824,8 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, initialSnapshots, 1)
 	assert.Equal(t, "asset_library", initialSnapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		initialSnapshots[0].GitRemote,
-	)
+	assert.Equal(t, remote, initialSnapshots[0].GitRemote)
+	assert.Equal(t, export.WorktreeLinked, initialSnapshots[0].WorktreeRelationship)
 
 	require.NoError(t, os.RemoveAll(worktreeRoot))
 	require.NoDirExists(t, worktreeRoot)
@@ -3814,10 +3849,13 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "asset_library", snapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		snapshots[0].GitRemote,
-	)
+	assert.Equal(t, remote, snapshots[0].GitRemote)
+
+	// A previous rebuild may have replaced the project with the folder name.
+	require.NoError(t, env.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", "asset_library_docs_assets_upload", sessionID)
+		return err
+	}))
 
 	stats := env.engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
@@ -6502,57 +6540,37 @@ func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
 	)
 }
 
-// TestSyncAllGeminiProjectMetadataChangeReparsesProject guards that a scheduled
-// SyncAll is not fooled by the pre-fingerprint fast skip when only Gemini's
-// projects.json changed. The session transcript's own size and mtime are left
-// untouched, so the removed AgentGemini fast skip (which compared just the
-// session stat) would have kept the stale project; the composite fingerprint,
-// which folds in projects.json, must drive a reparse on the periodic full sync.
 func TestSyncAllGeminiProjectMetadataChangeReparsesProject(t *testing.T) {
 	t.Parallel()
 	env := setupTestEnv(t)
-
-	sessionID := "gem-syncall-refresh"
-	projectsPath := filepath.Join(env.geminiDir, "projects.json")
-	writeProject := func(name string) {
-		t.Helper()
-		require.NoError(t, os.WriteFile(
-			projectsPath,
-			fmt.Appendf(nil,
-				`{"projects":{"/Users/alice/code/%s":"alias"}}`,
-				name,
-			),
-			0o644,
-		), "write projects")
-	}
-	writeProject("one")
-	env.writeGeminiSession(
-		t,
-		filepath.Join("tmp", "alias", "chats", "session-001.json"),
-		testjsonl.GeminiSessionJSON(
-			sessionID, "alias", tsEarly, tsEarlyS5,
-			[]map[string]any{
-				testjsonl.GeminiUserMsg("m1", tsEarly, "Hello Gemini"),
-				testjsonl.GeminiAssistantMsg("m2", tsEarlyS5, "Hi there!", nil),
-			},
-		),
+	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory"),
+		}),
 	)
 
+	// The folder becomes known and then moves, without any edits to the chat.
+	for _, cwd := range []string{"", "/projects/shop", "/work/shop"} {
+		if cwd != "" {
+			data := fmt.Appendf(nil, `{"projects":{%q:"shop"}}`, cwd)
+			require.NoError(t, os.WriteFile(filepath.Join(env.geminiDir, "projects.json"), data, 0o600))
+		}
+		env.engine.SyncAll(t.Context(), nil)
+		assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+			assert.Equal(t, "shop", sess.Project)
+			assert.Equal(t, cwd, sess.Cwd)
+		})
+	}
+	require.NoError(t, os.Remove(filepath.Join(env.geminiDir, "projects.json")))
+	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory again"),
+		}),
+	)
 	env.engine.SyncAll(t.Context(), nil)
-	assertSessionState(t, env.db, "gemini:"+sessionID, func(sess *db.Session) {
-		assert.Equal(t, "one", sess.Project)
-	})
-
-	// Change only the project metadata, then advance its mtime so the composite
-	// fingerprint moves forward. The session transcript is left untouched, so a
-	// fast skip keyed on the transcript stat alone would keep the stale "one".
-	writeProject("two")
-	later := time.Now().Add(48 * time.Hour)
-	require.NoError(t, os.Chtimes(projectsPath, later, later), "bump projects mtime")
-	env.engine.SyncAll(t.Context(), nil)
-
-	assertSessionState(t, env.db, "gemini:"+sessionID, func(sess *db.Session) {
-		assert.Equal(t, "two", sess.Project)
+	assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+		assert.Equal(t, "/work/shop", sess.Cwd)
+		assert.Equal(t, "Check inventory again", *sess.FirstMessage)
 	})
 }
 
@@ -6994,7 +7012,7 @@ func TestCodexExplicitBlankIndexTitleClearsStoredTitle(t *testing.T) {
 			uuid, title,
 		), 0o644))
 		require.NoError(t, os.Chtimes(indexPath, mtime, mtime))
-		parser.EvictCodexSessionIndex(indexPath)
+		codex.EvictCodexSessionIndex(indexPath)
 	}
 
 	writeIndex("Stored title", transcriptTime.Add(time.Hour))
@@ -9027,7 +9045,7 @@ func TestSyncPathsOpenCodeStorageChildUpdateAdvancesSessionMtime(
 		time.Unix(0, sessionMtime),
 	)
 	require.NoError(t, err, "restore session mtime")
-	ocProvider, ok := parser.NewProvider(parser.AgentOpenCode, parser.ProviderConfig{
+	ocProvider, ok := providers.New(parser.AgentOpenCode, parser.ProviderConfig{
 		Roots:   []string{env.opencodeDir},
 		Machine: "local",
 	})
@@ -9302,7 +9320,7 @@ func TestOpenCodeHybridRootSyncsSQLiteSessions(t *testing.T) {
 		"canonical storage reply",
 	)
 
-	virtualPath := parser.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
+	virtualPath := opencode.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
 	assert.Equal(t, virtualPath, env.engine.FindSourceFile(t.Context(), "opencode:"+sessionID))
 	assert.Equal(t, timeUpdated*1_000_000, env.engine.SourceMtime(t.Context(), "opencode:"+sessionID))
 	duplicateStoragePath := filepath.Join(
@@ -9442,7 +9460,7 @@ func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testi
 	assertMessageContent(
 		t, env.db, "opencode:"+sessionID, "sqlite only question",
 	)
-	virtualPath := parser.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
+	virtualPath := opencode.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
 	assert.Equal(t, virtualPath,
 		env.engine.FindSourceFile(t.Context(), "opencode:"+sessionID),
 		"the session must now resolve to the SQLite source")
@@ -11547,18 +11565,28 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 	env.engine.SyncAll(t.Context(), nil)
 	assertSessionMessageCount(t, env.db, "insight-test", 2)
 
-	// Insert an insight into the DB.
-	_, err := env.db.InsertInsight(t.Context(), db.Insight{
+	// Insert two insights and delete the first so the surviving
+	// row has an ID gap that ResyncAll must preserve.
+	deletedID, err := env.db.InsertInsight(t.Context(), db.Insight{
+		Type:     "daily_activity",
+		DateFrom: "2025-01-14",
+		DateTo:   "2025-01-14",
+		Agent:    "claude",
+		Content:  "deleted before resync",
+	})
+	require.NoError(t, err, "InsertInsight deleted")
+	keptID, err := env.db.InsertInsight(t.Context(), db.Insight{
 		Type:     "daily_activity",
 		DateFrom: "2025-01-15",
 		DateTo:   "2025-01-15",
 		Agent:    "claude",
 		Content:  "test insight survives resync",
 	})
-	require.NoError(t, err, "InsertInsight")
+	require.NoError(t, err, "InsertInsight kept")
+	require.NoError(t, env.db.DeleteInsight(t.Context(), deletedID), "DeleteInsight")
 
 	// ResyncAll should rebuild sessions and preserve
-	// insights.
+	// insights and their IDs.
 	stats := env.engine.ResyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced, "expected at least 1 synced session")
 
@@ -11569,6 +11597,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 	)
 	require.NoError(t, err, "ListInsights")
 	require.Len(t, insights, 1, "got %d insights, want 1", len(insights))
+	assert.Equal(t, keptID, insights[0].ID, "insight ID = %d, want preserved %d", insights[0].ID, keptID)
 	assert.Equal(t, "test insight survives resync", insights[0].Content, "insight content = %q, want preserved", insights[0].Content)
 }
 
@@ -13684,7 +13713,7 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("message 0", tsZero), testjsonl.ClaudeUserJSON("message 1", tsZeroS5))
 	path := env.writeClaudeSession(t, "proj", "drift.jsonl", initial)
 	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
-	conn, err := sql.Open("sqlite3", env.db.Path())
+	conn, err := sql.Open("agentsview_archive_sqlite3", env.db.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
 	_, err = conn.ExecContext(ctx, "DELETE FROM messages WHERE session_id = ?", "drift")
@@ -17935,8 +17964,8 @@ func TestSyncSingleSessionWriteFailureStillRepairsFormerChild(t *testing.T) {
 	syncErr := env.engine.SyncSingleSession("agent-orcha")
 
 	require.ErrorContains(t, syncErr, "injected post-replacement failure")
-	assert.Equal(t, "agent-orchb", parentSessionIDOf(t, env, "agent-kid"),
-		"a later write failure must not skip repair after removing an edge")
+	assert.Equal(t, "agent-orcha", parentSessionIDOf(t, env, "agent-kid"),
+		"rolling back the Claude write must preserve the original spawn edge")
 }
 
 func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T) {
@@ -18944,6 +18973,41 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 	}
 }
 
+func TestFullResyncKeepsSavedImagesUnderDrop(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	ctx := t.Context()
+	env.writeClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "hello").AddClaudeAssistant(tsEarlyS5, "answer").String())
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
+
+	const key = "AKIA" + "7QHWN2DKR4FYPLJM"
+	prompt := "![image](data:image/png;base64,AAEC)\n\nmy key is " + key
+	require.NoError(t, env.db.UpsertSession(ctx, db.Session{ID: "orphan-image", Project: "demo", Agent: "claude", MessageCount: 1}))
+	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "orphan-image", Role: "user", Content: prompt}}))
+
+	env.engine.Close()
+	env.db.SetToolResultImages(config.ToolResultImagesDrop)
+	engine := sync.NewEngine(ctx, env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+		Machine:   "local", ToolResultImages: config.ToolResultImagesDrop,
+	})
+	t.Cleanup(engine.Close)
+	stats := engine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+
+	messages, err := env.db.GetAllMessages(ctx, "orphan-image")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, prompt, messages[0].Content)
+
+	// A later signal recompute must locate findings in the saved text.
+	require.NoError(t, engine.BackfillSignalComputer()(ctx, "orphan-image"))
+	findings, err := env.db.SessionSecretFindings(ctx, "orphan-image")
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	assert.Equal(t, key, prompt[findings[0].MatchStart:findings[0].MatchEnd])
+}
+
 func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 	t.Parallel()
 	smallStart := testjsonl.ClaudeUserJSON("start", tsZero)
@@ -19122,4 +19186,111 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 			assert.Equal(t, 2, after.UserMessageCount)
 		})
 	}
+}
+
+func TestClaudeRewindPins(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []string{"all", "single", "rebuild", "retained only"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			base := testjsonl.NewSessionBuilder().
+				AddClaudeUserWithUUID("2024-01-01T00:00:00Z", "start", "u1", "").
+				AddClaudeAssistantWithUUID("2024-01-01T00:00:01Z", "early reply", "a1", "u1").
+				AddClaudeUserWithUUID("2024-01-01T00:00:02Z", "go left", "u2", "a1").
+				AddRaw(`{"type":"assistant","timestamp":"2024-01-01T00:00:03Z","uuid":"a2","parentUuid":"u2","message":{"content":[{"type":"tool_use","id":"task","name":"Task","input":{"prompt":"inspect"}}]}}`).
+				AddRaw(`{"type":"user","timestamp":"2024-01-01T00:00:03Z","uuid":"r2","parentUuid":"a2","message":{"content":[{"type":"tool_result","tool_use_id":"task","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"child"}}`)
+			env.writeSession(t, env.claudeDir, filepath.Join("proj", "s1", "subagents", "agent-child.jsonl"), testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID(tsEarly, "inspect", "s1").AddClaudeAssistant(tsEarlyS5, "done").String())
+			env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
+			require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+			old := fetchMessages(t, env.db, "s1")
+			require.Len(t, old, 4)
+			require.Len(t, old[3].ToolCalls, 1)
+			require.Equal(t, "agent-child", old[3].ToolCalls[0].SubagentSessionID)
+			_, err := env.db.PinMessage(ctx, "s1", old[1].ID, new("keep"))
+			require.NoError(t, err)
+			if mode != "retained only" {
+				_, err = env.db.PinMessage(ctx, "s1", old[3].ID, new("my note"))
+				require.NoError(t, err)
+			}
+			base.AddClaudeUserWithUUID("2024-01-01T00:00:04Z", "go right", "u3", "a1").
+				AddClaudeAssistantWithUUID("2024-01-01T00:00:05Z", "other reply", "a3", "u3")
+			syncFile := func() {
+				t.Helper()
+				env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
+				switch mode {
+				case "rebuild":
+					stats := env.engine.ResyncAll(ctx, nil)
+					require.False(t, stats.Aborted, "%+v", stats)
+				case "single":
+					require.NoError(t, env.engine.SyncSingleSession("s1"))
+				default:
+					require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+				}
+			}
+			syncFile()
+			live := fetchMessages(t, env.db, "s1")
+			trash, err := env.db.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			pins, err := env.db.ListPinnedMessages(ctx, "s1", "")
+			require.NoError(t, err)
+			require.Len(t, live, 4)
+			assert.Equal(t, "other reply", live[3].Content)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 1, pins[0].Ordinal)
+			assert.Equal(t, new("keep"), pins[0].Note)
+			if mode == "retained only" {
+				assert.Empty(t, trash)
+				return
+			}
+			require.Len(t, trash, 1)
+			saved := fetchMessages(t, env.db, trash[0].ID)
+			require.Len(t, saved, len(old))
+			require.Len(t, saved[3].ToolCalls, 1)
+			assert.Empty(t, saved[3].ToolCalls[0].SubagentSessionID)
+			child, err := env.db.GetSession(ctx, "agent-child")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+			assert.NotEqual(t, &trash[0].ID, child.ParentSessionID)
+			for i, m := range old {
+				assert.Equal(t, m.Content, saved[i].Content)
+			}
+			pins, err = env.db.ListPinnedMessages(ctx, trash[0].ID, "")
+			require.NoError(t, err)
+			require.Len(t, pins, 2)
+			notes := map[int]string{}
+			for _, pin := range pins {
+				require.NotNil(t, pin.Note)
+				notes[pin.Ordinal] = *pin.Note
+			}
+			assert.Equal(t, map[int]string{1: "keep", 3: "my note"}, notes)
+			if mode == "rebuild" {
+				base.AddClaudeUserWithUUID("2024-01-01T00:00:06Z", "continue", "u4", "a3")
+				syncFile()
+				assert.Len(t, fetchMessages(t, env.db, "s1"), 5)
+				after, err := env.db.ListTrashedSessions(ctx)
+				require.NoError(t, err)
+				require.Len(t, after, 1)
+				assert.Equal(t, trash[0].ID, after[0].ID)
+			}
+		})
+	}
+}
+
+func TestIncrementalSync_ClaudeRewindMarker(t *testing.T) {
+	t.Parallel()
+	env := setupTestEnv(t)
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"first","parentUuid":null,"timestamp":"2026-06-01T00:00:00Z","message":{"content":"discard"}}`,
+		`{"type":"user","uuid":"next","parentUuid":null,"timestamp":"2026-06-01T00:00:01Z","message":{"content":"replacement"}}`,
+	)
+	const marker = `{"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000","explicit":true}`
+	path := env.writeClaudeSession(t, "proj", "rewind.jsonl", initial)
+	env.engine.SyncAll(t.Context(), nil)
+	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 2, s.UserMessageCount) })
+	appendClaudeSplitLines(t, path, marker)
+	env.engine.SyncPaths([]string{path})
+	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 1, s.UserMessageCount) })
 }

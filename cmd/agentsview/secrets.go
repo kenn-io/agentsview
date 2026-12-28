@@ -56,6 +56,11 @@ Findings from candidate rules are hidden by 'secrets list' unless you pass
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd,
+				"project", "agent", "date-from", "date-to",
+			); err != nil {
+				return err
+			}
 			// Defense in depth: main enables this for normal binaries, but
 			// command-level wiring keeps ad-hoc command execution from scanning
 			// agentsview's own fixtures as leaks.
@@ -122,6 +127,9 @@ func newSecretsListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateSessionDates("", dateFrom, dateTo, ""); err != nil {
+				return err
+			}
 			switch confidence {
 			case "", secrets.ConfidenceDefinite, secrets.ConfidenceCandidate, "all":
 			default:
@@ -175,9 +183,9 @@ func printSecretFindingsHuman(w io.Writer, res *service.SecretFindingList) error
 	fmt.Fprintf(w, "%-40s  %-16s  %-22s  %-18s  %s\n",
 		"SESSION", "PROJECT", "RULE", "LOCATION", "VALUE")
 	for _, f := range res.Findings {
-		fmt.Fprintf(w, "%-40s  %-16s  %-22s  %-18s  %s\n",
-			sanitizeTerminal(f.SessionID), sanitizeTerminal(f.Project),
-			sanitizeTerminal(f.RuleName), sanitizeTerminal(f.LocationKind),
+		fmt.Fprintf(w, "%s  %s  %s  %s  %s\n",
+			padCell(sanitizeTerminal(f.SessionID), 40), padCell(sanitizeTerminal(f.Project), 16),
+			padCell(sanitizeTerminal(f.RuleName), 22), padCell(sanitizeTerminal(f.LocationKind), 18),
 			sanitizeTerminal(f.RedactedMatch))
 	}
 	if res.NextCursor != 0 {

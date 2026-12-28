@@ -594,6 +594,7 @@ func TestUsageNotificationRequeuesPeersWhenChannelFull(t *testing.T) {
 }
 
 func TestUsageNotificationRefreshChunks(t *testing.T) {
+	size := usageCacheBackfillBatchSize
 	for _, testCase := range []struct {
 		name         string
 		sessions     int
@@ -601,8 +602,8 @@ func TestUsageNotificationRefreshChunks(t *testing.T) {
 		wantSizes    []int
 		wantInstalls int
 	}{
-		{name: "chunks", sessions: 600, wantSizes: []int{256, 256, 88}, wantInstalls: 600},
-		{name: "continues after chunk failure", sessions: 257, failFirst: true, wantSizes: []int{256, 1}, wantInstalls: 1},
+		{name: "chunks", sessions: 2*size + 5, wantSizes: []int{size, size, 5}, wantInstalls: 2*size + 5},
+		{name: "continues after chunk failure", sessions: size + 1, failFirst: true, wantSizes: []int{size, 1}, wantInstalls: 1},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			database := testDB(t)

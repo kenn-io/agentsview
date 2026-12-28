@@ -289,8 +289,8 @@ func newServer(opts ServeOptions) *mcp.Server {
 			"user/assistant exchange, or fully quoted substring text or regex for exact error messages, identifiers, and code fragments. " +
 			"Use concepts with two to five semantic ideas to keep only sessions with evidence for every idea; concepts always use semantic mode. " +
 			"Use session_id without pattern or concepts to list messages. " +
-			"The default mode remains substring. On SQLite, PostgreSQL, and ClickHouse, a substring search of several words lists exact text first, " +
-			"then messages holding every word, then those holding more of the words, and reports matched_words. Scope defaults to all, including child sessions and sidechain messages; " +
+			"The default mode remains substring. On SQLite, PostgreSQL, and ClickHouse, a multi-word substring search lists exact text first, " +
+			"then messages by how many words match (matched_words); CJK text needs every word on SQLite, exact text elsewhere. Scope defaults to all, including child sessions and sidechain messages; " +
 			"top excludes them and subordinate returns only them. Child sessions bypass the one-shot exclusion. " +
 			"The response reports effective_scope and exclusions.children. Set context to include N messages of " +
 			"surrounding conversation with each match. Matches from the last 10 minutes (including the " +
@@ -304,22 +304,14 @@ func newServer(opts ServeOptions) *mcp.Server {
 
 	if !memoryOnly {
 		mcp.AddTool(s, &mcp.Tool{
-			Name: ToolGetUsageSummary,
-			Description: "Aggregate token usage and cost across all agents: totals plus per-day breakdown, " +
-				"filterable by project, agent, machine, and date range. Use get_session_usage for one " +
-				"session's breakdown.",
+			Name:        ToolGetUsageSummary,
+			Description: "Get total and daily tokens and costs by project, agent, machine, or date range. Use get_session_usage for one session.",
 			Annotations: readOnly,
 		}, t.usageSummary)
 
 		mcp.AddTool(s, &mcp.Tool{
-			Name: ToolGetSessionUsage,
-			Description: "Explain one session's token usage and cost, the same report as `agentsview session " +
-				"usage`. Call it after get_activity_report with sessions_sort cost finds an expensive " +
-				"session. Returns total output and peak context tokens, cost and its " +
-				"source, models with no known price, input, output, and cache read and write tokens and " +
-				"cost per model, and a page of per-request rows (breakdown_sort cost puts the most " +
-				"expensive requests first). Totals include subagent sessions unless own_only is set. " +
-				"A session not yet indexed is indexed first; an indexed one is read as stored.",
+			Name:        ToolGetSessionUsage,
+			Description: "Explain one session's cost, source, peak context, unpriced models, per-model tokens and costs, and paged requests. Indexes missing sessions first.",
 			Annotations: readOnly,
 		}, t.sessionUsage)
 

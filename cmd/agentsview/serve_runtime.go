@@ -19,6 +19,9 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 )
 
+// serveDrainTimeout bounds how long a stopping server waits for open requests.
+var serveDrainTimeout = 5 * time.Second
+
 type serveRuntimeOptions struct {
 	Mode           string
 	BasePath       string
@@ -373,7 +376,7 @@ func waitForServerRuntime(
 		// Shutdown runs after ctx may be canceled, so keep its values but not
 		// its cancellation.
 		shutdownCtx, cancel := context.WithTimeout(
-			context.WithoutCancel(ctx), 5*time.Second,
+			context.WithoutCancel(ctx), serveDrainTimeout,
 		)
 		defer cancel()
 		if rt.Caddy != nil {

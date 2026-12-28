@@ -12,6 +12,11 @@ afterEach(() => {
   if (component) unmount(component);
   document.body.innerHTML = "";
   analytics.machine = "";
+  analytics.hideUnknownProject = false;
+  analytics.project = "";
+  sessions.filters.project = "";
+  analytics.minUserMessages = 0;
+  sessions.filters.hideUnknownProject = false;
   analytics.selectedActivityRange = null;
   sessions.filters.machine = "";
   vi.restoreAllMocks();
@@ -57,4 +62,50 @@ it("keeps separate machine chips and picker choices after removing one of three 
   expect(screen.getByRole("button", { name: "a" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "b" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "c" })).toBeNull();
+});
+
+it("shows hidden unknown sessions as a chip that Clear all resets", async () => {
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+  analytics.hideUnknownProject = true;
+  sessions.filters.hideUnknownProject = true;
+  analytics.minUserMessages = 5;
+  component = mount(ActiveFilters, { target: document.body });
+  expect(screen.getByRole("button", { name: "Unknown hidden" })).toBeTruthy();
+
+  await fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+
+  expect(analytics.hideUnknownProject).toBe(false);
+  expect(sessions.filters.hideUnknownProject).toBe(false);
+  expect(screen.queryByRole("button", { name: "Unknown hidden" })).toBeNull();
+});
+
+it("removes the hidden unknown filter from its chip", async () => {
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  analytics.hideUnknownProject = true;
+  sessions.filters.hideUnknownProject = true;
+  component = mount(ActiveFilters, { target: document.body });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Unknown hidden" }));
+
+  expect(sessions.filters.hideUnknownProject).toBe(false);
+});
+
+it("omits the hidden unknown chip while the unknown project is selected", async () => {
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+  analytics.project = "unknown";
+  analytics.hideUnknownProject = true;
+  sessions.filters.hideUnknownProject = true;
+  component = mount(ActiveFilters, { target: document.body });
+
+  expect(screen.queryByRole("button", { name: "Unknown hidden" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+
+  analytics.minUserMessages = 5;
+  await tick();
+  await fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+
+  expect(analytics.hideUnknownProject).toBe(false);
+  expect(sessions.filters.hideUnknownProject).toBe(false);
 });

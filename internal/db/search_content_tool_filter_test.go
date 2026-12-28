@@ -63,3 +63,22 @@ func TestOperationFilterValidation(t *testing.T) {
 		require.ErrorContains(t, err, tc.message)
 	}
 }
+
+func TestSearchContentQuotedToolResult(t *testing.T) {
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{
+		{Role: "assistant", Content: "running", ToolCalls: []ToolCall{{
+			ToolName: "Bash", Category: "Bash", ToolUseID: "bash", InputJSON: "{}",
+			ResultEvents: []ToolResultEvent{{ToolUseID: "bash", Source: "stdout", Status: "errored", Content: "connection reset by peer"}},
+		}}},
+	})
+	for _, f := range []ContentSearchFilter{
+		{Sources: []string{"tool_result"}},
+		{Tool: "Bash", FailedOnly: true},
+	} {
+		f.Pattern = `"connection reset"`
+		page, err := d.SearchContent(t.Context(), f)
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, 1, "%+v", f)
+	}
+}

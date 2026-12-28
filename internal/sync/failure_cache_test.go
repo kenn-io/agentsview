@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	gosync "sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -938,6 +940,9 @@ func (f vanishedSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Pro
 	}
 	return withSourceFaults(provider, faultHooks{
 		fingerprint: func(source parser.SourceRef) error {
+			if f.stage == "unreadable" && source.DisplayPath == f.path {
+				return os.ErrPermission
+			}
 			if f.stage == "fingerprint" && source.DisplayPath == f.path {
 				return os.Remove(f.path)
 			}
@@ -957,10 +962,15 @@ func TestReconcileVanishedSource(t *testing.T) {
 	for _, tc := range []struct {
 		name, entry                       string
 		duplicate, filtered, cleanupFails bool
+		pendingUpgrade                    bool
+		badStage                          string
 	}{
 		{name: "startup/sole", entry: "startup"},
 		{name: "watch/sole", entry: "watch"},
+		{name: "watch/duplicate beside unreadable", entry: "watch", duplicate: true, badStage: "unreadable"},
 		{name: "sync/sole", entry: "sync"},
+		{name: "sync/pending upgrade", entry: "sync", pendingUpgrade: true},
+		{name: "sync/pending upgrade beside unreadable", entry: "sync", pendingUpgrade: true, badStage: "unreadable"},
 		{name: "startup sync/duplicate", entry: "startup sync", duplicate: true},
 		{name: "startup sync/companion", entry: "companion"},
 		{name: "startup sync/accepted", entry: "startup sync"},
@@ -972,7 +982,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 			root := t.TempDir()
 			if tc.entry == "companion" {
 				path := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
-				factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+				factory, ok := providers.FactoryByType(parser.AgentClaude)
 				require.True(t, ok)
 				cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, path, "companion"}}}
 				engine := NewEngine(t.Context(), openTestDB(t), cfg)
@@ -993,7 +1003,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
 				require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
 			}
-			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			factory, ok := providers.FactoryByType(parser.AgentClaude)
 			require.True(t, ok)
 			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
 			database := openTestDB(t)
@@ -1018,6 +1028,17 @@ func TestReconcileVanishedSource(t *testing.T) {
 			}
 			require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
 			cfg.ProviderFactories[0] = vanishedSourceFactory{factory, t, path, "fingerprint"}
+			var bad string
+			if tc.badStage != "" {
+				bad = writeClaudeProjectSession(t, root, "project-d", "bad")
+				cfg.ProviderFactories[0] = vanishedSourceFactory{cfg.ProviderFactories[0], t, bad, tc.badStage}
+			}
+			if tc.pendingUpgrade {
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+					return err
+				}))
+			}
 			engine := NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			switch tc.entry {
@@ -1025,20 +1046,29 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
 			case "watch":
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
-				require.NoError(t, err)
-				assert.Zero(t, stats.Failed)
+				if bad == "" {
+					require.NoError(t, err)
+					assert.Zero(t, stats.Failed)
+					break
+				}
+				require.Error(t, err)
+				assert.Equal(t, []string{bad}, stats.fileRetryPaths)
+				assert.Equal(t, 1, stats.Failed, "%+v", stats)
 			default:
 				ctx := t.Context()
 				if tc.entry == "startup sync" {
 					ctx = WithStartupReconciliation(ctx)
 				}
 				stats := engine.SyncAll(ctx, nil)
-				if tc.entry == "sync" {
+				if tc.entry == "sync" && !tc.pendingUpgrade {
 					assert.Positive(t, stats.Failed, "%+v", stats)
 				} else if tc.cleanupFails {
 					assert.False(t, stats.ProcessingComplete())
 					assert.Zero(t, stats.Failed)
 					assert.Positive(t, stats.providerFailures)
+				} else if bad != "" {
+					assert.True(t, stats.OnlyFileFailures(), "%+v", stats)
+					assert.False(t, stats.Aborted, "%+v", stats)
 				} else {
 					require.Zero(t, stats.Failed, "%+v", stats)
 					require.True(t, stats.ProcessingComplete())
@@ -1049,7 +1079,12 @@ func TestReconcileVanishedSource(t *testing.T) {
 			session, err := database.GetSessionFull(t.Context(), "session")
 			require.NoError(t, err)
 			require.NotNil(t, session)
-			if tc.entry == "sync" || tc.filtered {
+			if tc.pendingUpgrade {
+				pending, err := database.ScopedUpgradePending(t.Context())
+				require.NoError(t, err)
+				assert.False(t, pending)
+			}
+			if (tc.entry == "sync" && !tc.pendingUpgrade) || tc.filtered {
 				assert.Nil(t, session.SourceMissingAt)
 			} else if tc.duplicate {
 				assert.Nil(t, session.SourceMissingAt)
@@ -1059,11 +1094,105 @@ func TestReconcileVanishedSource(t *testing.T) {
 				assert.Equal(t, "yo session", messages[0].Content)
 			} else {
 				assertSourceMissingState(t, session)
+				messages, err := database.GetAllMessages(t.Context(), "session")
+				require.NoError(t, err)
+				require.NotEmpty(t, messages)
+				assert.Equal(t, "hi session", messages[0].Content)
 			}
 			unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
 			require.NoError(t, err)
 			require.NotNil(t, unrelated)
 			assert.Nil(t, unrelated.SourceMissingAt)
+		})
+	}
+}
+
+type faultClaudeFactory struct {
+	parser.ProviderFactory
+	hooks faultHooks
+}
+
+func (f faultClaudeFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return withSourceFaults(f.ProviderFactory.NewProvider(cfg), f.hooks)
+}
+
+func TestReconcileVanishedSourceRetryMergesFileFailures(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                  string
+		fixFirst, breakSecond bool
+	}{
+		{name: "another file fails in retry", breakSecond: true},
+		{name: "first file fixed before retry", fixFirst: true, breakSecond: true},
+		{name: "only failure fixed before retry", fixFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			vanishing := writeClaudeProjectSession(t, root, "project-a", "vanishing")
+			second := filepath.Join(root, "project-b", "second.jsonl")
+			factory, ok := providers.FactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+			database := openTestDB(t)
+			initial := NewEngine(t.Context(), database, cfg)
+			initialStats := initial.SyncAll(t.Context(), nil)
+			require.True(t, initialStats.ProcessingComplete())
+			initial.Close()
+			first := writeClaudeProjectSession(t, root, "project-c", "first")
+			valid, err := os.ReadFile(first)
+			require.NoError(t, err)
+			require.NoError(t, os.Chtimes(vanishing, time.Unix(300, 0), time.Unix(300, 0)))
+			var mu gosync.Mutex
+			reads := make(map[string]int)
+			cfg.ProviderFactories[0] = faultClaudeFactory{factory, faultHooks{
+				fingerprint: func(source parser.SourceRef) error {
+					mu.Lock()
+					defer mu.Unlock()
+					reads[source.DisplayPath]++
+					switch {
+					case source.DisplayPath == vanishing:
+						// Arrives after the first scan has listed its files.
+						if tc.breakSecond {
+							writeClaudeProjectSession(t, root, "project-b", "second")
+						}
+						return os.Remove(vanishing)
+					case source.DisplayPath == first && tc.fixFirst && reads[first] == 2:
+						return os.WriteFile(first, append(valid, '\n'), 0o644)
+					}
+					return nil
+				},
+				parse: func(req parser.ParseRequest) error {
+					mu.Lock()
+					defer mu.Unlock()
+					if req.Source.DisplayPath == second || req.Source.DisplayPath == first && (!tc.fixFirst || reads[first] == 1) {
+						return errors.New("malformed transcript")
+					}
+					return nil
+				},
+			}}
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+
+			stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+
+			var failed []string
+			if !tc.fixFirst {
+				failed = append(failed, first)
+			}
+			if tc.breakSecond {
+				failed = append(failed, second)
+			}
+			assert.Equal(t, len(failed), stats.Failed, "%+v", stats)
+			assert.ElementsMatch(t, failed, stats.fileRetryPaths)
+			if len(failed) == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var incomplete *incompleteReconciliationError
+			require.ErrorAs(t, err, &incomplete)
+			assert.True(t, incomplete.ReconciliationRetryFileOnly())
+			assert.ElementsMatch(t, failed, incomplete.ReconciliationRetryPaths())
 		})
 	}
 }
@@ -1162,7 +1291,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 					write(id, "{")
 				}
 			}
-			factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+			factory, ok := providers.FactoryByType(parser.AgentGemini)
 			require.True(t, ok)
 			var passes atomic.Int32
 			retry := func() error {
@@ -1210,7 +1339,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 			}
 			first := writeClaudeProjectSession(t, root, "project-a", firstID)
 			var second, unreadable, vibeDir, probe string
-			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			factory, ok := providers.FactoryByType(parser.AgentClaude)
 			require.True(t, ok)
 			cfg := &fixture.config
 			switch name {
@@ -1266,7 +1395,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, old)
 				require.NoError(t, os.WriteFile(filepath.Join(vibeDir, "meta.json"), []byte(`{"session_id":"canonical","title":"Promoted"}`+"\n"), 0o644))
-				vibeFactory, ok := parser.ProviderFactoryByType(parser.AgentVibe)
+				vibeFactory, ok := providers.FactoryByType(parser.AgentVibe)
 				require.True(t, ok)
 				cfg.ProviderFactories = append(cfg.ProviderFactories, vibeFactory)
 			}
@@ -1278,12 +1407,13 @@ func TestStartupRebuildRetry(t *testing.T) {
 				require.ErrorIs(t, err, os.ErrNotExist)
 				_, err = os.Stat(second)
 				require.ErrorIs(t, err, os.ErrNotExist)
-				require.True(t, stats.Aborted, "%+v", stats)
+				require.False(t, stats.Aborted, "%+v", stats)
 				require.Zero(t, stats.Failed, "%+v", stats)
+				assert.True(t, stats.ArchiveRebuilt)
 				archived, err := database.GetSessionFull(t.Context(), "second")
 				require.NoError(t, err)
 				require.NotNil(t, archived)
-				assert.Nil(t, archived.SourceMissingAt)
+				assertSourceMissingState(t, archived)
 				return
 			}
 			require.False(t, stats.Aborted, "%+v", stats)
@@ -1382,7 +1512,7 @@ func TestStartupVanishedSourcePreservesUnavailableGeminiRoot(t *testing.T) {
 				path = write(root, "project", "vanished")
 				offlinePath = write(offline, "project", "offline")
 			}
-			factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+			factory, ok := providers.FactoryByType(parser.AgentGemini)
 			require.True(t, ok)
 			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: roots}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
 			database := openTestDB(t)
@@ -1430,7 +1560,7 @@ func TestVanishedSourceReturnedBeforeMarking(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := writeClaudeProjectSession(t, root, "project", "returned")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	factory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}})
@@ -1443,4 +1573,34 @@ func TestVanishedSourceReturnedBeforeMarking(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Nil(t, session.SourceMissingAt)
+}
+
+func TestRebuildRefusalNamesFile(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "data/sessions/session-1/session-1.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("[]"), 0o600))
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Error(t, engine.SyncPathsContext(t.Context(), []string{path}))
+	stats, err := engine.SyncThenRun(t.Context(), true, nil, func(bool) error { return nil })
+	require.NoError(t, err)
+	assert.Contains(t, stats.RebuildRefused, path)
+}
+
+func TestUnreadableClaudePathOnce(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() <= 0 {
+		t.Skip("requires an unprivileged Unix reader")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "project", "example.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0))
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	err := engine.SyncPathsContext(t.Context(), []string{path})
+	require.ErrorContains(t, err, "permission denied")
+	assert.Equal(t, 1, strings.Count(err.Error(), path))
 }

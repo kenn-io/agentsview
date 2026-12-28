@@ -119,7 +119,12 @@ export class LiveHub {
       return;
     }
     if (this.timer !== null) clearTimeout(this.timer);
-    if (!this.source && this.ports.size > 0) {
+    // Session reads wait for readiness. Only debounce changes that don't add a watch.
+    const needsWatch = [...this.ports.values()].some(
+      ({ session }) => session && !this.sessions.has(session),
+    );
+    if (needsWatch || (!this.source && this.ports.size > 0)) {
+      this.timer = null;
       this.reconcile();
     } else {
       this.timer = setTimeout(() => {

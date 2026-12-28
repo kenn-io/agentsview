@@ -21,8 +21,11 @@ import (
 	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/publish"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/fsname"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -179,7 +182,7 @@ func (s *Server) humaGetSettings(
 		provider := &resp.SessionProviders[i]
 		provider.FoundDirs = foundScanDirs(ctx, env, provider.ID, provider.Dirs)
 	}
-	resp.GithubConfigured = resolveGitHubToken(ctx, githubToken) != ""
+	resp.GithubConfigured = publish.ResolveGitHubToken(ctx, githubToken, "github.com", isLocalhostContext(ctx)) != ""
 	return &jsonOutput[settingsResponse]{Body: resp}, nil
 }
 
@@ -265,11 +268,13 @@ func (s *Server) humaUpdateSettings(
 	if in.Body.SyncIncludeCwdPrefixes != nil {
 		dirs := make([]string, 0, len(*in.Body.SyncIncludeCwdPrefixes))
 		for _, dir := range *in.Body.SyncIncludeCwdPrefixes {
-			expanded, err := pathutil.ExpandHomeIn(s.cfg.Env(), dir)
+			expanded, err := pathutil.ExpandHomeIn(s.cfg.Env(), fsname.UnquoteWindowsPath(strings.TrimSpace(dir)))
 			if err != nil || !filepath.IsAbs(expanded) {
 				return nil, apiError(http.StatusBadRequest, "project folder must be absolute")
 			}
-			dirs = append(dirs, expanded)
+			if !slices.Contains(dirs, expanded) {
+				dirs = append(dirs, expanded)
+			}
 		}
 		patch["sync_include_cwd_prefixes"] = dirs
 	}
@@ -358,7 +363,7 @@ func (s *Server) humaUpdateSettings(
 		}
 		s.mu.Unlock()
 		if err != nil {
-			return nil, internalError("save settings", err)
+			return nil, configSaveError("save settings", err)
 		}
 		if err := s.applyIngestionSettings(ctx, rollback); err != nil {
 			return nil, err
@@ -378,7 +383,7 @@ func validateScanDirs(ctx context.Context, env environ.Env, previous map[parser.
 	for agent, roots := range dirs {
 		for _, root := range roots {
 			if strings.HasPrefix(strings.ToLower(root), "s3://") {
-				if !parser.AgentSupportsS3Discovery(agent) {
+				if !providers.AgentSupportsS3Discovery(agent) {
 					return apiError(http.StatusBadRequest, string(agent)+" does not support S3 discovery")
 				}
 				continue

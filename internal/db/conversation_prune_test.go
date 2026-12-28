@@ -455,7 +455,7 @@ func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testi
 	require.NoError(t, err)
 	n, err := d.PruneChurnedConversationTombstones(ctx)
 	require.ErrorContains(t, err, "second batch failed")
-	assert.EqualValues(t, conversationPruneRowidBatch, n)
+	assert.Equal(t, conversationPruneRowidBatch, n)
 	var floor int64
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key=?`, conversationPrunedRevisionKey).Scan(&floor))
 	assert.Equal(t, firstFloor, floor)

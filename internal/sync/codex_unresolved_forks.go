@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 // settleUnresolvedCodexForksContextKey marks background watcher and
@@ -312,7 +313,7 @@ func (e *Engine) unresolvedCodexForkSkip(
 		e.unresolvedCodexForks.invalidate(capture.key)
 		return processResult{}, false
 	}
-	checker, ok := provider.(parser.CodexParentRolloutChecker)
+	checker, ok := provider.(codex.CodexParentRolloutChecker)
 	if !ok {
 		return processResult{}, false
 	}

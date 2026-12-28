@@ -56,7 +56,7 @@ func sanitizeMirrorHost(host string) string {
 // mirrorListMemoryBytes bounds the fetch and deletion lists a mirror diff
 // keeps in memory. A larger list moves to a temporary file next to the
 // mirror, so memory stays flat however large the change is.
-const mirrorListMemoryBytes = 4 << 20
+var mirrorListMemoryBytes int64 = 4 << 20
 
 // MirrorDelta is the result of diffing a manifest against the mirror. Close
 // releases the lists.
@@ -327,7 +327,7 @@ func filterMirrorList(
 
 // mirrorBatchBytes bounds the paths in one batch of a large mirror change,
 // and so the delta file list of one archive request.
-const mirrorBatchBytes = 4 << 20
+var mirrorBatchBytes = 4 << 20
 
 // pathBatches yields a delta list in order, in batches whose paths total at
 // most maxBytes. A longer path forms a batch of its own.

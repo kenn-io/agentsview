@@ -231,3 +231,13 @@ func TestDefaultUsagePairwiseSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestPairwiseUnpricedProjectLabel(t *testing.T) {
+	t.Parallel()
+	for _, project := range []string{"/work/example", " example "} {
+		ranking := db.DailyUsageResult{Daily: []db.DailyUsageEntry{{ProjectBreakdowns: []db.ProjectBreakdown{{
+			Project: export.SafeProjectDisplayLabel(project), Unpriced: true,
+		}}}}}
+		assert.True(t, usagePairwiseSideUnpriced(ranking, "project", []string{project}), project)
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedclient"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -551,7 +552,7 @@ func (v *liveVectorServing) Setup(approvedBytes int64) error {
 	return v.setupWithWait(approvedBytes, nil)
 }
 
-func (v *liveVectorServing) setupWithWait(approvedBytes int64, onWait func()) error {
+func (v *liveVectorServing) setupWithWait(_ int64, onWait func()) error {
 	waitedForStartup, err := v.waitStartupBeforeOp(v.ctx, onWait)
 	if err != nil {
 		return err
@@ -594,7 +595,7 @@ func (v *liveVectorServing) setupWithWait(approvedBytes int64, onWait func()) er
 	v.done = done
 	go func() {
 		defer release()
-		err := v.activate(deployment, approvedBytes, status.Provider == "built-in")
+		err := v.activate(embeddings.BuiltinModel(), deployment, status.Provider == "built-in")
 		v.mu.Lock()
 		v.setup.Busy = false
 		if err != nil {
@@ -685,18 +686,9 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 	}
 }
 
-func (v *liveVectorServing) activate(deployment config.VectorEmbeddingsServerConfig, approvedBytes int64, builtin bool) error {
+func (v *liveVectorServing) activate(model string, deployment config.VectorEmbeddingsServerConfig, builtin bool) error {
 	cfg := v.cfg
-	_, err := resolveLocalEmbeddings(v.ctx, cfg.Vector.Embeddings.BuiltinModel(), deployment,
-		func(_ context.Context, size int64) (bool, error) {
-			if size > approvedBytes {
-				v.mu.Lock()
-				v.setup.MissingBytes = size
-				v.mu.Unlock()
-				return false, nil
-			}
-			return true, nil
-		},
+	_, err := resolveLocalEmbeddings(v.ctx, model, deployment, embedconfig.RoleDocument, nil,
 		func(done, total int64) {
 			v.mu.Lock()
 			v.setup.DownloadedBytes, v.setup.TotalBytes = done, total

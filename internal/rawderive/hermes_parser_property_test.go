@@ -13,6 +13,7 @@ import (
 	"hegel.dev/go/hegel"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
 
@@ -23,7 +24,7 @@ func deriveHermesProperty(ht *hegel.T, key, entry string, contents []byte) []par
 	materialized, err := (Materializer{Store: &materializerStore{objects: map[rawsync.ObjectRef][]byte{object: contents}}, BaseDir: ht.TempDir(), MaxTotalBytes: int64(len(contents)) + 1}).Materialize(ht.Context(), manifest)
 	require.NoError(ht, err)
 	defer func() { require.NoError(ht, materialized.Cleanup()) }()
-	dispatcher, err := NewProviderParser(parser.ProviderFactories(), "capture-device")
+	dispatcher, err := NewProviderParser(providers.Factories(), "capture-device")
 	require.NoError(ht, err)
 	parsed, err := dispatcher.Parse(ht.Context(), manifest, materialized)
 	require.NoError(ht, err)
@@ -51,7 +52,7 @@ func TestHermesPropertyHostedTranscriptAgreesWithLocal(t *testing.T) {
 			require.NoError(ht, os.Mkdir(dir, 0o700))
 		}
 		require.NoError(ht, os.WriteFile(filepath.Join(dir, "example.jsonl"), contents, 0o600))
-		p, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{Roots: []string{home}, Machine: "capture-device"})
+		p, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{Roots: []string{home}, Machine: "capture-device"})
 		require.True(ht, ok)
 		ctx := parser.WithoutFilesystemProjectDiscovery(ht.Context())
 		sources, err := p.Discover(ctx)

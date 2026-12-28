@@ -2,28 +2,22 @@ package sync
 
 import (
 	"context"
-	"errors"
 	"log"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
-// shouldSkipCodexFingerprint reproduces the legacy shouldSkipCodex decision in
-// terms of a provider SourceFingerprint. For Codex, fingerprint MTimeNS folds
-// in session_index.jsonl via CodexEffectiveMtime; TraeX uses the transcript
-// mtime only. Therefore:
-//   - a stored size/hash mismatch or stale data version forces a reparse;
-//   - an exact effective-mtime match skips;
-//   - an effective mtime ahead of the stored mtime driven only by the index
-//     (the raw transcript mtime is still at or below the stored mtime) skips
-//     unless this session's stored title differs from the current index title.
-//   - an effective mtime below the stored mtime skips when the index is absent,
-//     because removing a newer index reveals the unchanged transcript mtime.
+// shouldSkipCodexFingerprint reports whether a Codex-format source can be
+// skipped given its provider SourceFingerprint. A stored size or hash mismatch,
+// a project needing reparse, or a stale data version forces a reparse.
+// Modified times are not compared, but a zero stored one forces a reparse:
+// ResetAllMtimes writes it. A Codex session is also reparsed when its stored
+// title differs from the current session_index.jsonl title.
 func (e *Engine) shouldSkipCodexFingerprint(ctx context.Context,
 	agent parser.AgentType,
 	path string,
@@ -49,7 +43,7 @@ func (e *Engine) codexFingerprintFreshness(ctx context.Context,
 	storedSize, storedMtime, ok := e.db.GetFileInfoByAgentPath(ctx,
 		lookupPath, string(agent),
 	)
-	if !ok || storedSize != fingerprint.Size {
+	if !ok || storedMtime == 0 || storedSize != fingerprint.Size {
 		return false, false
 	}
 	if !e.providerFingerprintHashMatchesDB(ctx,
@@ -69,35 +63,8 @@ func (e *Engine) codexFingerprintFreshness(ctx context.Context,
 		db.CurrentDataVersion() {
 		return false, false
 	}
-	effectiveMtime := fingerprint.MTimeNS
 	if agent != parser.AgentCodex {
-		return storedMtime == effectiveMtime, true
-	}
-	statFresh := storedMtime == effectiveMtime
-	if effectiveMtime < storedMtime {
-		// Only an index that is absent from every home means the stored
-		// mtime came from a since-removed sidecar.
-		indexPaths := e.codexMetadata().IndexPaths(path)
-		allAbsent := len(indexPaths) > 0
-		for _, indexPath := range indexPaths {
-			if _, err := os.Stat(indexPath); !errors.Is(err, os.ErrNotExist) {
-				allAbsent = false
-				break
-			}
-		}
-		if allAbsent {
-			statFresh = true
-		}
-	}
-	if effectiveMtime > storedMtime {
-		fileMtime := effectiveMtime
-		if info, err := os.Stat(path); err == nil {
-			fileMtime = info.ModTime().UnixNano()
-		}
-		statFresh = fileMtime <= storedMtime
-	}
-	if !statFresh {
-		return false, false
+		return true, true
 	}
 	changed, verified := e.codexIndexSessionNameState(ctx, path)
 	if !verified {
@@ -206,15 +173,15 @@ func (e *Engine) classifyCodexIndexPath(ctx context.Context,
 		}
 		if slices.Contains(e.codexMetadata().IndexFiles(agDir), path) {
 			sessionRoots = append(sessionRoots, agDir)
-		} else if sessions := parser.CodexLabeledIndexSessions(agDir, path); sessions != "" {
+		} else if sessions := codex.CodexLabeledIndexSessions(agDir, path); sessions != "" {
 			sessionRoots = append(sessionRoots, sessions)
 		}
 	}
 	if len(sessionRoots) == 0 {
 		return nil
 	}
-	parser.EvictCodexSessionIndex(path)
-	titles := parser.CodexSessionIndexTitles(path)
+	codex.EvictCodexSessionIndex(path)
+	titles := codex.CodexSessionIndexTitles(path)
 	if len(titles) == 0 {
 		return nil
 	}
@@ -452,7 +419,7 @@ func preferNewestCodexDiscoveredFile(
 ) bool {
 	if candidate.Agent == current.Agent && isCodexFormatAgent(candidate.Agent) {
 		if candidate.Agent == parser.AgentCodex && candidate.ProviderSource != nil && current.ProviderSource != nil {
-			if preferred, compared := parser.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
+			if preferred, compared := codex.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
 				return preferred
 			}
 		}

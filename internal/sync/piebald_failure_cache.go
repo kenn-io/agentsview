@@ -12,6 +12,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/piebald"
 )
 
 type piebaldFailureIdentity struct {
@@ -148,7 +149,7 @@ func piebaldFailureSourcePaths(
 	}
 	virtualPath = providerDiscoveredPath(source)
 	dbPath, sessionID, ok := parser.ParseVirtualSourcePathForBase(
-		virtualPath, parser.PiebaldDBFilename,
+		virtualPath, piebald.PiebaldDBFilename,
 	)
 	if !ok {
 		return "", "", false
@@ -230,7 +231,7 @@ func (e *Engine) prunePiebaldFailures(
 	defer e.skipMu.Unlock()
 	for key := range e.piebaldFailureMemo {
 		dbPath, _, ok := parser.ParseVirtualSourcePathForBase(
-			key, parser.PiebaldDBFilename,
+			key, piebald.PiebaldDBFilename,
 		)
 		if !ok || !piebaldPathWithinRoots(dbPath, roots) {
 			continue
@@ -246,7 +247,7 @@ func piebaldAuthoritativeRoots(
 ) []string {
 	authoritative := make([]string, 0, len(roots))
 	for _, root := range roots {
-		_, err := stat(filepath.Join(root, parser.PiebaldDBFilename))
+		_, err := stat(filepath.Join(root, piebald.PiebaldDBFilename))
 		if err == nil || errors.Is(err, os.ErrNotExist) {
 			authoritative = append(authoritative, root)
 		}
@@ -257,7 +258,7 @@ func piebaldAuthoritativeRoots(
 func piebaldPathWithinRoots(path string, roots []string) bool {
 	path = filepath.Clean(path)
 	for _, root := range roots {
-		if filepath.Clean(filepath.Join(root, parser.PiebaldDBFilename)) == path {
+		if filepath.Clean(filepath.Join(root, piebald.PiebaldDBFilename)) == path {
 			return true
 		}
 	}

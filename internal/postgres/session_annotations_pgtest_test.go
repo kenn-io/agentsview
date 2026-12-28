@@ -13,19 +13,31 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
-func TestPGSessionAnnotationParity(t *testing.T) {
-	t.Parallel()
+func newSessionParityStore(t *testing.T, seed func(*testing.T, *db.DB)) (*db.DB, *Store) {
+	t.Helper()
 	syncer, local, _, ctx := newSessionProvenancePushSync(
 		t, "agentsview",
 	)
-	dbtest.SeedSessionAnnotations(t, local)
+	seed(t, local)
 	_, err := syncer.Push(ctx, true, nil)
 	require.NoError(t, err, "Push")
 
 	store, err := NewStore(t.Context(), testPGURL(t), syncer.schema, true)
 	require.NoError(t, err, "NewStore")
-	defer store.Close()
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	return local, store
+}
+
+func TestPGSessionAnnotationParity(t *testing.T) {
+	t.Parallel()
+	local, store := newSessionParityStore(t, dbtest.SeedSessionAnnotations)
 	dbtest.AssertSessionAnnotationParity(t, local, store)
+}
+
+func TestPGSessionActivityFilter(t *testing.T) {
+	t.Parallel()
+	_, store := newSessionParityStore(t, dbtest.SeedSessionActivity)
+	dbtest.AssertSessionActivity(t, store)
 }
 
 func TestPGPushRepushesAnnotationOnlyChanges(t *testing.T) {
@@ -164,4 +176,10 @@ func TestPGPushResolvedBranchPRLink(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Sessions, 1)
 	assert.Equal(t, "push-pr-session", page.Sessions[0].ID)
+}
+
+func TestPGSidebarContinuations(t *testing.T) {
+	t.Parallel()
+	_, store := newSessionParityStore(t, dbtest.SeedSidebarContinuations)
+	dbtest.AssertSidebarContinuations(t, store)
 }

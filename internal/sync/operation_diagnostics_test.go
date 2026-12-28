@@ -78,7 +78,7 @@ func TestRecoveryDiagnosticsAccumulateAcrossPages(t *testing.T) {
 		wantPages   string
 	}{
 		{name: "small", sources: 1, wantSources: "1", wantPages: "1"},
-		{name: "multiple pages", sources: 260, wantSources: "260", wantPages: "2"},
+		{name: "multiple pages", sources: PageSizeForTest + 4, wantSources: strconv.Itoa(PageSizeForTest + 4), wantPages: "2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := openTestDB(t)

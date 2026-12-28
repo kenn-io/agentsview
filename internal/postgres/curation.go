@@ -245,13 +245,12 @@ func (s *Store) ListPinnedMessages(
 			LEFT JOIN messages m
 				ON m.session_id = p.session_id
 				AND m.ordinal = p.message_id`
-		args := []any{}
-		if project != "" {
-			query += " WHERE s.project = $1"
-			args = append(args, project)
+		b := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)
+		if pred := b.ProjectPredicate("s.project", project, true); pred != "" {
+			query += " WHERE " + pred
 		}
 		query += " ORDER BY p.created_at DESC, p.id DESC LIMIT 500"
-		rows, err = s.pg.QueryContext(ctx, query, args...)
+		rows, err = s.pg.QueryContext(ctx, query, b.Args()...)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("listing pinned messages: %w", err)

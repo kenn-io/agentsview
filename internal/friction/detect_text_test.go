@@ -62,13 +62,48 @@ func TestDetectWorkaroundsContext(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := DetectWorkarounds([]Message{assistant(tt.text)}, "s1")
 			require.Len(t, got, 1)
-			assert.Equal(t, 200, utf8.RuneCountInString(got[0].Text))
-			assert.True(t, strings.HasPrefix(tt.text, got[0].Text))
+			head, cut := CutByDetector(KindWorkaround, got[0].Text)
+			assert.True(t, cut)
+			assert.Equal(t, 200, utf8.RuneCountInString(head))
+			assert.True(t, strings.HasPrefix(tt.text, head))
 		})
 	}
 	short := DetectWorkarounds([]Message{assistant("for now")}, "s1")
 	require.Len(t, short, 1)
 	assert.Equal(t, "for now", short[0].Text)
+
+	detect := func(text string) Signal {
+		t.Helper()
+		got := DetectWorkarounds([]Message{assistant(text)}, "s1")
+		require.Len(t, got, 1)
+		return got[0]
+	}
+	intro := strings.Repeat("a", 226) + ". "
+	original := Signal{Kind: KindWorkaround, Label: "workaround", Text: intro[:200] + TruncatedMarker, SubjectID: "s1"}
+	action := "Workaround: use the second printer."
+	got := detect(intro + action)
+	assert.Equal(t, action, got.Evidence)
+	assert.Equal(t, original.Text, got.Text)
+	assert.Equal(t, original.Title(), got.Title())
+	assert.Equal(t, original.Fingerprint(), got.Fingerprint())
+	assert.Contains(t, string(RenderMarkdown(DigestSnapshot{Signals: []Signal{got}})), action)
+	const boundary = "Workaround: export as CSV."
+	assert.Contains(t, detect(intro[:198-len(boundary)]+". "+boundary+" Next.").Evidence, boundary)
+	const example = "Workaround: e.g. Export as CSV."
+	assert.Contains(t, detect(intro+example).Evidence, example)
+	const chinese = "Workaround:切换打印机。"
+	assert.Equal(t, chinese+strings.Repeat("日", 200-utf8.RuneCountInString(chinese))+TruncatedMarker, detect(intro+chinese+strings.Repeat("日", 200)).Evidence)
+	late := "When " + strings.Repeat("the printer stalls and ", 5) + "the workaround is to use CSV."
+	assert.Equal(t, late, detect(intro+late).Evidence)
+	wrapped := "Workaround:\r\nexport the table as CSV."
+	assert.Equal(t, wrapped, detect(intro[:185]+". "+wrapped).Evidence)
+	assert.Empty(t, detect("Workaround: use CSV.").Evidence)
+	assert.Equal(t, "Workaround: use CSV.", detect(strings.Repeat("a", 187)+". Workaround: use CSV.").Evidence)
+	assert.Equal(t, strings.Repeat("日", 100)+"Workaround: use CSV.", detect(strings.Repeat("日", 240)+"Workaround: use CSV.").Evidence)
+	token := "sk-" + strings.Repeat("x", 110)
+	got = detect(intro + token + " workaround: use CSV.")
+	assert.NotContains(t, got.Evidence, strings.Repeat("x", 20))
+	assert.Contains(t, got.Evidence, "use CSV")
 }
 
 func TestDetectDeferrals(t *testing.T) {

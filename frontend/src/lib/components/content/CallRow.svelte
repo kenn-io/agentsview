@@ -89,7 +89,7 @@
 
 {#snippet body()}
   <span class="cn" style="color: {categoryToken(call.category)}">{displayToolName(call)}</span>
-  <span class="ca">{call.input_preview}</span>
+  <span class="ca" title={call.input_preview}>{call.input_preview}</span>
   {#if showTiming}
     <span class="cbar-wrap">
       <span

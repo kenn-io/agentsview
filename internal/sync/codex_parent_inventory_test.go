@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -72,7 +73,7 @@ func TestCodexParentInventoryBatchRetriesUnchangedForks(t *testing.T) {
 				testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", timestamp),
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", timestamp),
 			)
-			delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
+			delegate, ok := providers.FactoryByType(parser.AgentCodex)
 			require.True(t, ok)
 			factory := &codexPageRestoreFactory{ProviderFactory: delegate, forkPaths: make(map[string]bool), restore: func() error {
 				return os.WriteFile(pagePath, []byte(pageContent), 0o600)
@@ -192,7 +193,7 @@ func TestRebuildPreservesForksWhenParentInventoryChanges(t *testing.T) {
 	require.Empty(t, messageContents(t, database, placeholder))
 	engine.Close()
 	require.NoError(t, os.Remove(pagePath))
-	delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
+	delegate, ok := providers.FactoryByType(parser.AgentCodex)
 	require.True(t, ok)
 	cfg.ProviderFactories = []parser.ProviderFactory{&codexPageRestoreFactory{ProviderFactory: delegate, forkPaths: paths, restore: func() error {
 		return os.WriteFile(pagePath, []byte(pageContent), 0o600)
@@ -230,7 +231,7 @@ func TestCodexInventoryCleanupAfterCanceledRemoteWrite(t *testing.T) {
 			require.NoError(t, os.WriteFile(parentPath, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", timestamp), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", timestamp))), 0o600))
 			pageContent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", timestamp), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", timestamp))
 			require.NoError(t, os.WriteFile(forkPath, []byte(testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(fork, parent, "/work/project", "user", timestamp), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", timestamp), testjsonl.CodexMsgJSON("assistant", "copied page", timestamp), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "new-turn", timestamp), testjsonl.CodexMsgJSON("assistant", "new answer", timestamp))), 0o600))
-			delegate, ok := parser.ProviderFactoryByType(parser.AgentCodex)
+			delegate, ok := providers.FactoryByType(parser.AgentCodex)
 			require.True(t, ok)
 			factory := &codexPageRestoreFactory{ProviderFactory: delegate, forkPaths: map[string]bool{forkPath: true}, restore: func() error { return os.WriteFile(pagePath, []byte(pageContent), 0o600) }}
 			database := openTestDB(t)

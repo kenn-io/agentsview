@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { usage } from "../../stores/usage.svelte.js";
+import { formatCount } from "../../utils/format.js";
 import { testMoney } from "../../test/money.js";
 import type { UsageSummaryResponse } from "../../api/generated/index";
 import UsageSummaryCards from "./UsageSummaryCards.svelte";
@@ -223,6 +224,34 @@ describe("UsageSummaryCards", () => {
     expect(document.querySelector(".card-note")).toBeNull();
   });
 
+  it.each([
+    { today: 8, cost: "$0.01", tokens: 1000 },
+    { today: 2, cost: "$0.04", tokens: 3500 },
+  ])("averages over elapsed days on Dec $today", async ({ today, cost, tokens }) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, today, 12));
+      const s = summary();
+      s.from = "2026-12-01";
+      s.to = "2026-12-07";
+      s.totals.totalCost = testMoney(0.07);
+      s.totals.outputTokens = 7000;
+      s.daily = [
+        { ...s.daily[0]!, date: "2026-12-01", outputTokens: 7000, totalCost: testMoney(0.07) },
+      ];
+      usage.summary = s;
+      component = mount(UsageSummaryCards, { target: document.body });
+      await tick();
+      expect(cardValue("Daily Burn")).toBe(cost);
+      usage.mode = "token";
+      usage.setSelectedTokenTypes(["output"]);
+      await tick();
+      expect(cardValue("Daily Burn")).toBe(formatCount(tokens));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("uses the selected token types for aggregate token cards", async () => {
     usage.summary = summary();
     usage.mode = "token";
@@ -268,6 +297,55 @@ describe("UsageSummaryCards", () => {
       await tick();
       expect(document.querySelectorAll(".summary-cards .card")).toHaveLength(cardCount);
       expect(document.body.textContent).toContain("Copilot AI Credits");
+    },
+  );
+
+  it.each([
+    { case: "some models are unpriced", credits: 7, models: ["demo-preview", "demo-mini"] },
+    {
+      case: "only the selected project lacks rates",
+      credits: 0,
+      models: ["demo-preview"],
+      selected: true,
+    },
+    { case: "the range's priced models are free", credits: 0, models: ["demo-preview"] },
+    {
+      case: "only the selected model lacks rates and the range has no credits",
+      credits: 0,
+      models: ["demo-preview"],
+      selected: true,
+      rangeCredits: 0,
+    },
+    {
+      case: "a free project is selected",
+      credits: 0,
+      models: [],
+      selected: true,
+      rangeCredits: 0,
+      rangeModels: ["demo-preview"],
+    },
+    { case: "every model is priced", credits: 7, models: undefined },
+  ])(
+    "notes partial Copilot credits when $case",
+    async ({ credits, models, selected, rangeCredits = 5, rangeModels }) => {
+      const data = summary();
+      data.totals.copilotAICredits = credits;
+      data.totals.copilotUnpricedModels = models;
+      if (selected) {
+        const parent = summary();
+        parent.totals.copilotAICredits = rangeCredits;
+        parent.totals.copilotUnpricedModels = rangeModels;
+        usage.selectedProjectKey = "pl1:sha256:selected";
+        usage.referenceSummary = parent;
+      }
+      usage.summary = data;
+      component = mount(UsageSummaryCards, { target: document.body });
+      await tick();
+
+      expect(cardValue("Copilot AI Credits")).toBe(String(credits));
+      expect(cardSub("Copilot AI Credits")).toBe(
+        models?.length ? `Partial: no rate for ${models.join(", ")}` : undefined,
+      );
     },
   );
 
@@ -402,4 +480,31 @@ describe("UsageSummaryCards", () => {
     expect(refresh).toHaveBeenCalledExactlyOnceWith({ preserveTimeRange: true });
     refresh.mockRestore();
   });
+
+  it.each([
+    { comparison: false, expected: "Excludes unpriced: my-model, other-model" },
+    { comparison: true, expected: "+200% vs prior\nExcludes unpriced: my-model, other-model" },
+  ])(
+    "names unpriced models under Total Cost (comparison: $comparison)",
+    async ({ comparison, expected }) => {
+      const data = summary();
+      data.unpricedModels = ["my-model", "other-model"];
+      data.totals.totalCost = testMoney(3);
+      if (comparison) {
+        data.comparison = {
+          priorFrom: "2026-06-30",
+          priorTo: "2026-06-30",
+          priorTotalCost: testMoney(1),
+          deltaPct: 0,
+        };
+      }
+      usage.summary = data;
+
+      component = mount(UsageSummaryCards, { target: document.body });
+      await tick();
+
+      expect(cardSub("Total Cost")).toBe(expected);
+      expect(cardFor("Total Cost")?.closest(".stat-card")?.classList).toContain("sub-two-lines");
+    },
+  );
 });

@@ -790,7 +790,7 @@ func TestSessionPushRichRoundTripProperty(t *testing.T) {
 func adversarialSessionPushPacket(t *testing.T, session db.Session, messages []db.Message) []byte {
 	t.Helper()
 	sink := &sessionPushCapture{}
-	_, _, err := exportLoadedSessionToStore(t.Context(), sink, "source", &session, messages, nil, nil, "", productionArtifactLimits(), false)
+	_, _, err := exportLoadedSessionToStore(t.Context(), sink, "source", &session, db.ArtifactExportData{Messages: messages}, productionArtifactLimits(), false)
 	require.NoError(t, err)
 	segments, err := json.Marshal(sink.segments)
 	require.NoError(t, err)

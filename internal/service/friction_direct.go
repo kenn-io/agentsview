@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -75,7 +76,7 @@ func (b *directBackend) FrictionDigest(
 	}
 	return &FrictionDigestView{
 		Date: d.Date, Timezone: d.Timezone, BuiltAt: d.BuiltAt.UTC(),
-		Revision: d.Revision, Markdown: string(d.Markdown), Summary: d.SummaryJSON,
+		Revision: d.Revision, Markdown: secrets.Redact(string(d.Markdown)), Summary: d.SummaryJSON,
 	}, nil
 }
 
@@ -125,6 +126,7 @@ func (b *directBackend) FrictionFindings(
 	}
 	page := &FrictionFindingPage{Findings: make([]FrictionFindingView, 0, len(rows)), NextCursor: next}
 	for _, r := range rows {
+		r = r.Masked()
 		page.Findings = append(page.Findings, FrictionFindingView{
 			SessionID: r.SessionID, Kind: r.Kind, Detector: r.Detector,
 			MessageOrdinal: r.MessageOrdinal, CallIndex: r.CallIndex, ToolName: r.ToolName,
@@ -146,7 +148,11 @@ func (b *directBackend) FrictionErrorGroups(
 	if !ok {
 		return nil, errors.New("friction error groups are not available from this backend")
 	}
-	return reader.FrictionErrorGroups(ctx, sessionID, limit)
+	groups, err := reader.FrictionErrorGroups(ctx, sessionID, limit)
+	for i := range groups {
+		groups[i].Title = secrets.Redact(groups[i].Title)
+	}
+	return groups, err
 }
 
 func (b *directBackend) FrictionPatterns(
@@ -168,7 +174,7 @@ func (b *directBackend) FrictionPatterns(
 	page := &FrictionPatternPage{Patterns: make([]FrictionPatternView, 0, len(rows)), NextCursor: next}
 	for _, p := range rows {
 		page.Patterns = append(page.Patterns, FrictionPatternView{
-			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: p.Title,
+			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: secrets.Redact(p.Title),
 			FirstSeenDate: p.FirstSeenDate, LastSeenDate: p.LastSeenDate,
 			OccurrenceCount: p.OccurrenceCount, SessionCount: p.SessionCount,
 			LastSubjectID: p.LastSubjectID, LastOrdinal: p.LastOrdinal,

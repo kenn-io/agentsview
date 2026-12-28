@@ -13,6 +13,10 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/sync/failurecache"
 )
 
@@ -614,6 +618,9 @@ func (e *Engine) processProviderFile(
 	if file.ProviderSource != nil && !file.ProviderProcess && !usesProvider {
 		return processResult{}, false
 	}
+	if e.longerCopyKept(file) {
+		return processResult{skip: true, noCacheSkip: true}, true
+	}
 	e.discardStaleSQLiteProviderSource(&file)
 	if file.ProviderSource != nil {
 		sqliteContainerResultPath = providerDiscoveredPath(*file.ProviderSource)
@@ -893,12 +900,9 @@ func (e *Engine) processProviderFile(
 		}
 	}
 
-	// Watermark-only shared-container sources (changed-path classification)
-	// carry just the session-row watermark. When it does not advance past
-	// the stored composite watermark, the session and project rows provably
-	// did not change, so skip before Fingerprint pays the per-session child
-	// lookup; a child-only edit this cannot see is reconciled by the next
-	// full-discovery pass, whose digest comparison still catches it.
+	// Skip the child lookup when the stored session watermark covers the
+	// live session timestamp. A complete digest check catches child edits
+	// and project moves that leave that timestamp unchanged.
 	if !forceSourceCwdParse && !codexForceFullParse &&
 		!codexProvenUnchanged && !codexAuditDeepVerify {
 		if freshMtime, fresh := e.watermarkOnlySQLiteSourceFresh(ctx,
@@ -977,7 +981,7 @@ func (e *Engine) processProviderFile(
 					inode, device := getFileIdentity(file.Path, info)
 					mtime := info.ModTime().UnixNano()
 					if file.Agent == parser.AgentCodex {
-						mtime = parser.CodexEffectiveMtime(
+						mtime = codex.CodexEffectiveMtime(
 							file.Path, mtime,
 						)
 					}
@@ -1067,7 +1071,7 @@ func (e *Engine) processProviderFile(
 			} else {
 				cacheStillFresh := true
 				if file.Agent == parser.AgentOmnigent {
-					restored, err := parser.RestoreOmnigentCachedSourceState(
+					restored, err := omnigent.RestoreOmnigentCachedSourceState(
 						ctx, provider, source,
 					)
 					if err != nil {
@@ -1276,7 +1280,10 @@ func (e *Engine) processProviderFile(
 	// every routine sync.
 	memberForceParseRequested := e.forceParse || e.forceFullParse || file.ForceParse ||
 		fileForceFullParse
+	// Codex-format sources were decided above: a size and mtime match must
+	// not override a title change found there.
 	if !forceSourceCwdParse && !incForceReplace && !memberForceParseRequested &&
+		!isCodexFormatAgent(file.Agent) &&
 		(e.providerDBBackedWorkerSourceFresh(ctx, file.Agent, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
 		)) {
@@ -1359,10 +1366,7 @@ func (e *Engine) processProviderFile(
 	var stagedGCRelease func()
 	stageCodex := unknownSourceSize || sourceBytes > e.stagedCodexMin
 	if file.Agent == parser.AgentCodex && !stageCodex && !e.forceParse {
-		reader := e.db
-		if archive, ok := e.archiveStore.(*db.DB); ok {
-			reader = archive
-		}
+		reader := e.historyDB()
 		stageCodex, err = reader.HasCodexForkToolHistory(ctx, string(file.Agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
 		if err != nil {
 			lease.Release()
@@ -1427,7 +1431,7 @@ func (e *Engine) processProviderFile(
 	var outcome parser.ParseOutcome
 	if stagedSink != nil {
 		if e.forceParseRequested(file) {
-			parser.EvictCodexSessionIndexForSession(
+			codex.EvictCodexSessionIndexForSession(
 				providerDiscoveredPath(source),
 			)
 		}
@@ -1438,7 +1442,7 @@ func (e *Engine) processProviderFile(
 			outcome, err = admission.admitAll(outcome)
 		}
 	} else {
-		outcome, err = parser.ParseEach(ctx, provider, parser.ParseRequest{
+		outcome, err = sourceset.ParseEach(ctx, provider, parser.ParseRequest{
 			Source:             source,
 			Fingerprint:        fingerprint,
 			Machine:            machine,
@@ -1530,7 +1534,7 @@ func (e *Engine) processProviderFile(
 		preservedSessionIDs := providerPreservedSessionIDs(provider, source)
 		var missingMembers []sourceMissingMember
 		if file.Agent == parser.AgentKiro &&
-			parser.KiroSQLiteSourcePresent(source) &&
+			kiro.KiroSQLiteSourcePresent(source) &&
 			outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
 			// Only a present SQLite container owns a complete membership set.
 			// Current and legacy JSONL sources can legitimately parse to no
@@ -1563,10 +1567,12 @@ func (e *Engine) processProviderFile(
 				}, true
 			}
 			omnigentContainerExists :=
-				parser.IsOmnigentContainerSource(source) &&
+				omnigent.IsOmnigentContainerSource(source) &&
 					parser.IsRegularFile(providerDiscoveredPath(source))
 			sharedContainerExists := (file.Agent == parser.AgentTrae ||
-				file.Agent == parser.AgentCursorIDE) &&
+				file.Agent == parser.AgentCursorIDE ||
+				file.Agent == parser.AgentShelley ||
+				file.Agent == parser.AgentZed) &&
 				parser.IsRegularFile(providerDiscoveredPath(source))
 			sourceFileMissing := false
 			if statPath := validatedProviderSourceStatPath(file.Path); statPath != "" {
@@ -1579,7 +1585,7 @@ func (e *Engine) processProviderFile(
 					sourceFileMissing) {
 				// The provider re-resolved this exact virtual member against a
 				// still-present shared container, or authoritatively parsed an
-				// empty Omnigent, Trae, or Cursor IDE container, or the backing
+				// empty shared container, or the backing
 				// source itself is gone. Carry the stored ownership to the
 				// recoverable source-missing seam instead of treating absence
 				// as a parser exclusion.
@@ -1722,7 +1728,8 @@ func (e *Engine) processProviderFile(
 		forceReplace:         outcome.ForceReplace || incForceReplace,
 		// Splitting a previously flat Copilot transcript can move a pinned
 		// message out of the parent. Use the existing pin-loss recovery path.
-		ordinalDrift: incRes.ordinalDrift || aiderUpgrade || (file.Agent == parser.AgentCopilot && len(parsedResults) > 1),
+		ordinalDrift: incRes.ordinalDrift || aiderUpgrade || file.Agent == parser.AgentVSCodeCopilot || file.Agent == parser.AgentPositron ||
+			(file.Agent == parser.AgentCopilot && len(parsedResults) > 1),
 		suppressPresenceSweep: skipSuppressesPresenceSweep(outcome.SkipReason) ||
 			!outcome.ResultSetComplete,
 		providerFailureCount:     providerFailureCount,

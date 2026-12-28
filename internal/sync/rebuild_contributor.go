@@ -153,6 +153,7 @@ func mergeSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Tombstoned += src.Tombstoned
 	dst.placeholdersDeleted += src.placeholdersDeleted
 	dst.Warnings = append(dst.Warnings, src.Warnings...)
+	dst.S3ListingErrors = append(dst.S3ListingErrors, src.S3ListingErrors...)
 	dst.Aborted = dst.Aborted || src.Aborted
 	dst.mergeCauses(src)
 	dst.RebuildPhases = append(dst.RebuildPhases, src.RebuildPhases...)

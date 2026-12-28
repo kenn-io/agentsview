@@ -16,10 +16,11 @@ func TestRecordUsageFactsPricingSeparatesReportedAndBilledProvenance(t *testing.
 		ModelPattern: "model",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1_000_000}},
 	}})
-	require.NoError(t, recordUsageFactsPricing(resolver, usageFactsGroup{
+	_, err := recordUsageFactsPricing(resolver, usageFactsGroup{
 		Agent: "posit-assistant", ProviderID: "positai", Model: "model", PricedModel: "model",
 		ReportedCount: 1, ComputedAggregateCount: 1,
-	}))
+	})
+	require.NoError(t, err)
 	block, err := resolver.BuildBlock()
 	require.NoError(t, err)
 	resolutions := block.Models["model"].Resolutions
@@ -39,10 +40,11 @@ func TestRecordUsageFactsPricingSkipsUnusedOverflowingReportedRate(t *testing.T)
 		ModelPattern: "model",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: math.MaxInt64}},
 	}})
-	require.NoError(t, recordUsageFactsPricing(resolver, usageFactsGroup{
+	_, err := recordUsageFactsPricing(resolver, usageFactsGroup{
 		Agent: "posit-assistant", ProviderID: "positai", Model: "model", PricedModel: "model",
 		ReportedCount: 1,
-	}))
+	})
+	require.NoError(t, err)
 	block, err := resolver.BuildBlock()
 	require.NoError(t, err)
 	require.Contains(t, block.Models, "model")
@@ -160,8 +162,10 @@ func TestRecordUsageFactsPricingBulkCounts(t *testing.T) {
 			Bands:        []export.PricingBand{{AboveInputTokens: 100, InputPerMTok: money.Money{Microdollars: 2_000_000}}},
 		},
 	}})
-	require.NoError(t, recordUsageFactsPricing(resolver, usageFactsGroup{Model: "model", PricedModel: "model", ComputedRequestCount: 7, BaseRequestCount: 7, ComputedAggregateCount: 3, ReportedCount: 2}))
-	require.NoError(t, recordUsageFactsPricing(resolver, usageFactsGroup{Model: "model", PricedModel: "model", ComputedRequestCount: 5, BandThreshold: new(100)}))
+	_, err := recordUsageFactsPricing(resolver, usageFactsGroup{Model: "model", PricedModel: "model", ComputedRequestCount: 7, BaseRequestCount: 7, ComputedAggregateCount: 3, ReportedCount: 2})
+	require.NoError(t, err)
+	_, err = recordUsageFactsPricing(resolver, usageFactsGroup{Model: "model", PricedModel: "model", ComputedRequestCount: 5, BandThreshold: new(100)})
+	require.NoError(t, err)
 	block, err := resolver.BuildBlock()
 	require.NoError(t, err)
 	rate := block.Models["model"].Resolutions[0]
@@ -170,4 +174,19 @@ func TestRecordUsageFactsPricingBulkCounts(t *testing.T) {
 	require.Equal(t, 3, rate.Application.AggregateRowCount)
 	require.Len(t, rate.Application.Bands, 1)
 	require.Equal(t, 5, rate.Application.Bands[0].RequestCount)
+}
+
+func TestCopilotMissingRatesStayWithTheirAgentAndSession(t *testing.T) {
+	database := testDB(t)
+	groups := []usageFactsGroup{
+		{SessionID: "other", Agent: "claude", Date: "2026-08-10", PricingTimestamp: "2026-08-10T12:00:00Z", Model: "shared", PricedModel: "shared", ComputedAggregateCount: 1, InputTokens: 10},
+		{SessionID: "priced", Agent: "copilot", Date: "2026-08-11", PricingTimestamp: "2026-08-11T12:00:00Z", Model: "shared", PricedModel: "shared-priced", RateOK: true, ComputedAggregateCount: 1, InputTokens: 10},
+		{SessionID: "recorded", Agent: "copilot", Date: "2026-08-11", Model: "recorded", ReportedCount: 1, CostMicrodollars: 10000},
+		{SessionID: "covered", Agent: "copilot", Date: "2026-08-11", Model: "unknown", ComputedAggregateCount: 1, InputTokens: 10},
+		{SessionID: "covered", Agent: "copilot", Date: "2026-08-11", Model: "shutdown", AuthoritativeCostMicrodollars: new(int64(20000))},
+	}
+	daily, err := database.assembleDailyUsageFacts(t.Context(), UsageFilter{}, usageFactsResult{Groups: groups}, export.NewPricingResolver([]export.EffectivePricingRow{{ModelPattern: "shared-priced"}}))
+	require.NoError(t, err)
+	require.Empty(t, daily.Totals.CopilotUnpricedModels)
+	require.InDelta(t, 3, daily.Totals.CopilotAICredits, 1e-9)
 }

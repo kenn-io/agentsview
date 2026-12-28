@@ -1247,7 +1247,7 @@ type extractProjectScope struct {
 // Each daemon or manual command applies it before starting extraction work.
 func (db *DB) SetExtractProjectFilter(projects, excludeProjects []string) {
 	db.extractProjects.Store(&extractProjectScope{
-		include: slices.Clone(projects), exclude: slices.Clone(excludeProjects),
+		include: ProjectFilterNames(projects), exclude: ProjectFilterNames(excludeProjects),
 	})
 }
 

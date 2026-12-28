@@ -20,26 +20,12 @@ func patchToolCallRowsWithContentFailures(
 	ingest.PatchToolCallRowsWithContentFailures(rows, messages, failures)
 }
 
-func computeSignalsFromToolRows(
-	session db.Session, messages []db.Message, rows []signals.ToolCallRow,
-) db.SessionSignalUpdate {
-	return ingest.ComputeSignalsFromToolRows(session, messages, rows)
-}
-
 func extractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 	return ingest.ExtractToolCallRows(messages)
 }
 
-func extractContextTokens(messages []db.Message) []signals.ContextTokenRow {
-	return ingest.ExtractContextTokens(messages)
-}
-
 func extractCompactBoundaryOrdinals(messages []db.Message) []int {
 	return ingest.ExtractCompactBoundaryOrdinals(messages)
-}
-
-func extractMostCommonModel(messages []db.Message) string {
-	return ingest.ExtractMostCommonModel(messages)
 }
 
 func extractLastMessageRole(messages []db.Message) (role, content string) {

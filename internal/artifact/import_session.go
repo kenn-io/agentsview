@@ -10,10 +10,16 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-type importClosureOutcome uint8
+type importClosureState uint8
+
+type importClosureOutcome struct {
+	state       importClosureState
+	reason      string
+	quarantined bool
+}
 
 const (
-	importClosureComplete importClosureOutcome = iota
+	importClosureComplete importClosureState = iota
 	importClosureDeferred
 	importClosureInvalid
 )
@@ -28,16 +34,16 @@ func loadImportedSession(
 	limits artifactLimits,
 ) (db.SessionBatchWrite, importClosureOutcome, error) {
 	if !strings.HasPrefix(gid, origin+"~") || len(gid) == len(origin)+1 {
-		return db.SessionBatchWrite{}, importClosureInvalid, nil
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: "invalid manifest reference"}, nil
 	}
 	if err := validateHashHex(manifestHash); err != nil {
-		return db.SessionBatchWrite{}, importClosureInvalid, nil //nolint:nilerr // Malformed manifest references are reported through importClosureInvalid.
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: "invalid manifest reference"}, nil //nolint:nilerr // Malformed manifest references are reported through importClosureInvalid.
 	}
 	manifestRef, err := NewRef(
 		origin, KindManifests, manifestHash+".json",
 	)
 	if err != nil {
-		return db.SessionBatchWrite{}, importClosureInvalid, nil //nolint:nilerr // Malformed manifest references are reported through importClosureInvalid.
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: "invalid manifest reference"}, nil //nolint:nilerr // Malformed manifest references are reported through importClosureInvalid.
 	}
 	manifestEntry, found, err := statImportDependency(ctx, store, manifestRef)
 	if err != nil {
@@ -46,10 +52,10 @@ func loadImportedSession(
 				ctx, store, manifestRef, "invalid import manifest",
 			)
 		}
-		return db.SessionBatchWrite{}, importClosureDeferred, err
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 	}
 	if !found {
-		return db.SessionBatchWrite{}, importClosureDeferred, nil
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred, reason: "missing manifest"}, nil
 	}
 	manifestData, err := readVerifiedImportArtifact(
 		ctx, store, manifestEntry, manifestDecodedLimit,
@@ -60,21 +66,17 @@ func loadImportedSession(
 				ctx, store, manifestRef, "invalid import manifest",
 			)
 		}
-		return db.SessionBatchWrite{}, importClosureDeferred, err
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 	}
 	m, err := decodeManifestWithLimits(manifestData, limits)
 	if err != nil {
 		if errors.Is(err, errFutureArtifactVersion) {
-			return db.SessionBatchWrite{}, importClosureDeferred, err
+			return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 		}
-		return quarantineImportDependency(
-			ctx, store, manifestRef, "invalid import manifest",
-		)
+		return invalidImportedSession("invalid import manifest")
 	}
 	if err := validateImportedManifest(m, origin, gid, limits, false); err != nil {
-		return quarantineImportDependency(
-			ctx, store, manifestRef, "invalid import manifest",
-		)
+		return invalidImportedSession(err.Error())
 	}
 
 	messages := make([]db.Message, 0, min(limits.sessionMessages, 64))
@@ -85,9 +87,7 @@ func loadImportedSession(
 			origin, KindSegments, segmentHash+".ndjson",
 		)
 		if err != nil {
-			return quarantineImportDependency(
-				ctx, store, manifestRef, "invalid import segment reference",
-			)
+			return invalidImportedSession("invalid import segment reference")
 		}
 		segmentEntry, found, err := statImportDependency(ctx, store, segmentRef)
 		if err != nil {
@@ -96,10 +96,10 @@ func loadImportedSession(
 					ctx, store, segmentRef, "invalid import segment",
 				)
 			}
-			return db.SessionBatchWrite{}, importClosureDeferred, err
+			return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 		}
 		if !found {
-			return db.SessionBatchWrite{}, importClosureDeferred, nil
+			return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred, reason: "missing message segment"}, nil
 		}
 		segmentData, err := readVerifiedImportArtifact(
 			ctx, store, segmentEntry, segmentDecodedLimit,
@@ -110,16 +110,14 @@ func loadImportedSession(
 					ctx, store, segmentRef, "invalid import segment",
 				)
 			}
-			return db.SessionBatchWrite{}, importClosureDeferred, err
+			return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 		}
 		preflight, err := preflightSegmentData(segmentData, limits)
 		if err != nil {
 			if errors.Is(err, errFutureArtifactVersion) {
-				return db.SessionBatchWrite{}, importClosureDeferred, err
+				return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 			}
-			return quarantineImportDependency(
-				ctx, store, segmentRef, "invalid import segment",
-			)
+			return invalidImportedSession("invalid import segment")
 		}
 		if int64(len(segmentData)) > limits.sessionDecodedBytes-decodedBytes ||
 			exceedsCollectionLimit(
@@ -135,15 +133,11 @@ func loadImportedSession(
 				preflight.nested.resultEvents,
 				limits.sessionResultEvents,
 			) {
-			return quarantineImportDependency(
-				ctx, store, manifestRef, "import session aggregate exceeds limits",
-			)
+			return invalidImportedSession("import session aggregate exceeds limits")
 		}
 		segmentMessages, err := decodePreflightedSegment(preflight)
 		if err != nil {
-			return quarantineImportDependency(
-				ctx, store, segmentRef, "invalid import segment",
-			)
+			return invalidImportedSession("invalid import segment")
 		}
 		downgradeImportedAssetReferences(segmentMessages)
 		messages = append(messages, segmentMessages...)
@@ -152,11 +146,10 @@ func loadImportedSession(
 		nested.resultEvents += preflight.nested.resultEvents
 	}
 	if err := validateImportedClosure(m, messages); err != nil {
-		return quarantineImportDependency(
-			ctx, store, manifestRef, "invalid import session closure",
-		)
+		return invalidImportedSession(err.Error())
 	}
-	return rewriteManifestForImport(m, messages), importClosureComplete, nil
+	write := rewriteManifestForImport(m, messages)
+	return write, importClosureOutcome{state: importClosureComplete}, nil
 }
 
 // Artifact transport carries transcript rows but no local asset files, so
@@ -194,9 +187,19 @@ func downgradeImportedAssetContent(content string) string {
 	return projected
 }
 
+func (m manifest) validateLauncherMetadata() error {
+	if !validExternalParent(m.NativeSessionID, m.ExternalParentSessionID) {
+		return errors.New("invalid parent session ID")
+	}
+	return validateSessionPushTotal(m.SessionTotal)
+}
+
 func validateImportedManifest(
 	m manifest, origin, gid string, limits artifactLimits, allowQualifiedID bool,
 ) error {
+	if err := m.validateLauncherMetadata(); err != nil {
+		return err
+	}
 	if m.Origin != origin {
 		return errors.New("manifest origin is invalid")
 	}
@@ -231,32 +234,16 @@ func validateImportedManifest(
 }
 
 func validateImportedClosure(m manifest, messages []db.Message) error {
-	return validateImportedClosureCounts(m, messages, true)
-}
-
-func validateImportedClosureCounts(m manifest, messages []db.Message, checkCounts bool) error {
-	if checkCounts && m.Session.MessageCount != len(messages) {
-		return errors.New("manifest message count does not match segment messages")
-	}
-	if m.Session.UserMessageCount < 0 ||
-		m.Session.UserMessageCount > m.Session.MessageCount {
+	// Provider counts can include removed messages or exclude retained ones.
+	if m.Session.UserMessageCount < 0 || m.Session.UserMessageCount > m.Session.MessageCount {
 		return errors.New("manifest user message count is invalid")
 	}
 	ordinals := make(map[int]struct{}, len(messages))
-	userMessageCount := 0
 	for _, message := range messages {
 		if _, exists := ordinals[message.Ordinal]; exists {
 			return errors.New("session closure has duplicate message ordinal")
 		}
 		ordinals[message.Ordinal] = struct{}{}
-		if message.Role == "user" && !message.IsSystem {
-			userMessageCount++
-		}
-	}
-	if checkCounts && m.Session.UserMessageCount != userMessageCount {
-		return errors.New(
-			"manifest user message count does not match segment messages",
-		)
 	}
 	usageKeys := make(map[string]struct{}, len(m.UsageEvents))
 	for _, event := range m.UsageEvents {
@@ -290,13 +277,17 @@ func isInvalidImportDependencyError(err error) bool {
 		errors.Is(err, ErrArtifactCorrupt)
 }
 
+func invalidImportedSession(reason string) (db.SessionBatchWrite, importClosureOutcome, error) {
+	return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: reason}, nil
+}
+
 func quarantineImportDependency(
 	ctx context.Context, store ArtifactStore, ref Ref, reason string,
 ) (db.SessionBatchWrite, importClosureOutcome, error) {
 	if err := store.Quarantine(ctx, ref, reason); err != nil {
-		return db.SessionBatchWrite{}, importClosureDeferred, err
+		return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureDeferred}, err
 	}
-	return db.SessionBatchWrite{}, importClosureInvalid, nil
+	return db.SessionBatchWrite{}, importClosureOutcome{state: importClosureInvalid, reason: reason, quarantined: true}, nil
 }
 
 func rewriteManifestForImport(
@@ -337,16 +328,23 @@ func rewriteManifestForImport(
 		}
 	}
 	signals := signalsFromImportedSession(session)
-	signals.ToolObservations = ingest.ComputeToolObservations(session, ingest.ExtractToolCallRows(messages))
+	signals.ToolObservations = ingest.ComputeToolObservations(session, db.AllToolCallRows(messages))
+	var externalParent *string
+	if m.ExternalParentSessionID != nil {
+		externalParent = new(prefixImportedSessionID(m.Origin, *m.ExternalParentSessionID))
+	}
 	return db.SessionBatchWrite{
-		Session:           session,
-		Messages:          messages,
-		UsageEvents:       importedUsageEvents(m.UsageEvents, importedID),
-		PlanUsage:         importedPlanUsage(m),
-		CodexCloudAccount: m.CodexCloudAccount,
-		Signals:           signals,
-		DataVersion:       m.DataVersion,
-		ReplaceMessages:   true,
+		ExternalParentSessionID: externalParent,
+		SessionTotal:            m.SessionTotal,
+		ReplaceSessionTotal:     true,
+		Session:                 session,
+		Messages:                messages,
+		UsageEvents:             importedUsageEvents(m.UsageEvents, importedID),
+		PlanUsage:               importedPlanUsage(m),
+		CodexCloudAccount:       m.CodexCloudAccount,
+		Signals:                 signals,
+		DataVersion:             m.DataVersion,
+		ReplaceMessages:         true,
 	}
 }
 

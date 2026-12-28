@@ -38,6 +38,10 @@ export type GetApiV1AnalyticsSignalSessionsParams = {
    */
   project?: string;
   /**
+   * Exclude a project
+   */
+  exclude_project?: string;
+  /**
    * Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
    */
   git_branch?: string;

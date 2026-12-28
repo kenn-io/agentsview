@@ -121,7 +121,7 @@ func (s *Server) updateChatGPTProjects(update func(*config.ChatGPTConfig) error)
 		return apiError(http.StatusNotFound, err.Error())
 	}
 	if err != nil {
-		return internalError("save ChatGPT Projects", err)
+		return configSaveError("save ChatGPT Projects", err)
 	}
 	return nil
 }

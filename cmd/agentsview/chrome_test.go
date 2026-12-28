@@ -173,6 +173,9 @@ func TestWarnStaleChromeLauncher(t *testing.T) {
 }
 
 func TestChromeHostRelay(t *testing.T) {
+	previous := chromeHostRetryDelay
+	chromeHostRetryDelay = 10 * time.Millisecond
+	t.Cleanup(func() { chromeHostRetryDelay = previous })
 	dir := t.TempDir()
 	require.NoError(t, safefileio.EnsurePrivateDir(dir))
 	socket := filepath.Join(dir, "host.sock")

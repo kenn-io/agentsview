@@ -69,6 +69,11 @@ var deferredPartialIndexSpecs = []struct {
 		 ON sessions(project, git_branch) WHERE git_branch != ''`,
 	},
 	{
+		"idx_messages_tool_result",
+		`CREATE INDEX IF NOT EXISTS idx_messages_tool_result
+		 ON messages(session_id, ordinal) WHERE source_subtype = 'tool_result'`,
+	},
+	{
 		"idx_messages_compact_boundary",
 		`CREATE INDEX IF NOT EXISTS idx_messages_compact_boundary
 		 ON messages(session_id, ordinal) WHERE is_compact_boundary = 1`,
@@ -171,6 +176,16 @@ var deferredMigrationIndexSpecs = []struct {
 		 WHERE file_path IS NOT NULL`,
 	},
 	{
+		"idx_sessions_file_activity",
+		`CREATE INDEX IF NOT EXISTS idx_sessions_file_activity ON sessions(id, project, cwd, deleted_at)`,
+	},
+	{
+		"idx_tool_calls_category_file_path",
+		`CREATE INDEX IF NOT EXISTS idx_tool_calls_category_file_path
+		 ON tool_calls(category, file_path, session_id, message_id, call_index, tool_name, tool_use_id)
+		 WHERE file_path IS NOT NULL AND file_path <> ''`,
+	},
+	{
 		"idx_tool_calls_session_tool_use",
 		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_tool_use
 		 ON tool_calls(session_id, tool_use_id)
@@ -194,6 +209,8 @@ var deferredMigrationIndexSpecs = []struct {
 	},
 }
 
+var toolCategoryIndexColumns = []string{"session_id", "category", "tool_name", "message_id", "observed_outcome", "observed_repeat", "sequence_ending", "tool_use_id"}
+
 // widenedArchiveIndexSpecs holds indexes widened after column migrations. Both
 // createPartialIndexesLocked and RunDeferredMaintenance iterate this slice.
 var widenedArchiveIndexSpecs = []struct {
@@ -201,6 +218,12 @@ var widenedArchiveIndexSpecs = []struct {
 	columns []string
 	ddl     string
 }{
+	{
+		"idx_tool_calls_session_category",
+		toolCategoryIndexColumns,
+		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_category
+		 ON tool_calls(session_id, category, tool_name, message_id, observed_outcome, observed_repeat, sequence_ending, tool_use_id)`,
+	},
 	{
 		"idx_messages_session_role",
 		messageSessionRoleIndexColumns,
@@ -305,6 +328,19 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle
 		return struct{}{}, fn(db.getWriter())
 	})
 	return err
+}
+
+// runDeferredToolCallFilesBackfill takes the writer once per batch.
+func (db *DB) runDeferredToolCallFilesBackfill(ctx context.Context) error {
+	for done := false; !done; {
+		if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) (err error) {
+			done, err = backfillToolCallFilesBatchLocked(ctx, w)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RunDeferredStartupRepairs runs repairs needed independently of the full pass.
@@ -423,6 +459,9 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return backfillToolCallReadFilePathsLocked(ctx, w)
 	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredToolCallFilesBackfill(ctx); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {

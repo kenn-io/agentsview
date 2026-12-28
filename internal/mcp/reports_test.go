@@ -62,7 +62,7 @@ func newReportClientForDB(t *testing.T, d *db.DB) *mcp.ClientSession {
 
 func TestServer_ActivityReportPagesSessions(t *testing.T) {
 	ct := newReportClient(t, 5)
-	args := map[string]any{"preset": "day", "date": "2024-06-01", "sessions_limit": 2}
+	args := map[string]any{"preset": "day", "date": "2024-06-01", "timezone": "UTC", "sessions_limit": 2}
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetActivityReport, args))
 	require.NoError(t, err)
 	first := decodeStructured[activityReportOut](t, res)
@@ -128,7 +128,7 @@ func TestActivityReport_ForwardsSelectionAndSortsByCost(t *testing.T) {
 
 func TestServer_ToolUsageAndQualitySignals(t *testing.T) {
 	ct := newReportClient(t, 3)
-	window := map[string]any{"from": "2024-06-01", "to": "2024-06-01"}
+	window := map[string]any{"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC"}
 
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetToolUsage, window))
 	require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestServer_ToolUsageAndQualitySignals(t *testing.T) {
 	assert.Nil(t, plain.Examples)
 
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetQualitySignals, map[string]any{
-		"from": "2024-06-01", "to": "2024-06-01", "signal": "tool_failure_signals", "examples": 3,
+		"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC", "signal": "tool_failure_signals", "examples": 3,
 	}))
 	require.NoError(t, err)
 	withExamples := decodeStructured[qualitySignalsOut](t, res)
@@ -162,7 +162,7 @@ func TestServer_SkillUsage(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, d, "session", "app", []db.Message{msg}, func(s *db.Session) { s.StartedAt = new(msg.Timestamp) })
 	ct := newReportClientForDB(t, d)
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetSkillUsage, map[string]any{
-		"from": "2024-06-01", "to": "2024-06-01", "project": "app", "include_one_shot": true, "granularity": "day",
+		"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC", "project": "app", "include_one_shot": true, "granularity": "day",
 	}))
 	require.NoError(t, err)
 	usage := decodeStructured[db.SkillsAnalyticsResponse](t, res)
@@ -229,4 +229,135 @@ func TestServer_TermTrends(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.True(t, res.IsError)
+}
+
+func TestBlankTimezoneDefaultsToLocal(t *testing.T) {
+	t.Setenv("TZ", "Pacific/Kiritimati")
+	zone, err := toolTimezone(" ")
+	require.NoError(t, err)
+	assert.Equal(t, "Pacific/Kiritimati", zone)
+}
+
+func TestServer_LocalDateFilters(t *testing.T) {
+	t.Setenv("TZ", "Pacific/Kiritimati")
+	// June 1 at 10:00 UTC is midnight on June 2 locally.
+	const day = "2024-06-02"
+	d := localDateDB(t)
+	ct := newReportClientForDB(t, d)
+
+	window := map[string]any{"from": day, "to": day}
+	for _, tc := range []struct {
+		tool  string
+		args  map[string]any
+		count func(*testing.T, *mcp.CallToolResult) int
+		want  int
+	}{
+		{ToolListSessions, map[string]any{"date_from": day, "date_to": day}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			return len(decodeStructured[listSessionsOut](t, r).Sessions)
+		}, 1},
+		{ToolSearchSessions, map[string]any{"date_from": day, "date_to": day, "query": "needle"}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			return len(decodeStructured[searchSessionsOut](t, r).Results)
+		}, 1},
+		{ToolSearchContent, map[string]any{"date_from": day, "date_to": day, "pattern": "needle"}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			return len(decodeStructured[searchContentOut](t, r).Matches)
+		}, 1},
+		{ToolGetUsageSummary, window, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			return decodeStructured[service.UsageSummaryResult](t, r).Totals.InputTokens
+		}, 42},
+		{ToolCompareUsage, map[string]any{"from": day, "to": day, "dimension": "project", "left": "proj", "right": "other"}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			return decodeStructured[service.UsagePairwiseComparisonResponse](t, r).Left.InputTokens
+		}, 42},
+		{ToolGetToolUsage, window, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			return decodeStructured[db.ToolsAnalyticsResponse](t, r).TotalCalls
+		}, 1},
+		{ToolGetSkillUsage, window, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			return decodeStructured[db.SkillsAnalyticsResponse](t, r).TotalSkillCalls
+		}, 1},
+		{ToolGetQualitySignals, window, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			return decodeStructured[qualitySignalsOut](t, r).Signals.ToolHealth.TotalFailureSignals
+		}, 2},
+		{ToolGetActivityReport, map[string]any{"preset": "day", "date": day}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			return decodeStructured[activityReportOut](t, r).Totals.Sessions
+		}, 1},
+		{ToolGetTermTrends, map[string]any{"from": day, "to": day, "terms": []string{"needle"}}, func(t *testing.T, r *mcp.CallToolResult) int {
+			t.Helper()
+			out := decodeStructured[db.TrendsTermsResponse](t, r)
+			require.Len(t, out.Series, 1)
+			return out.Series[0].Total
+		}, 1},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			res, err := ct.CallTool(t.Context(), callParams(tc.tool, tc.args))
+			require.NoError(t, err)
+			assert.Equal(t, "Pacific/Kiritimati", decodeStructured[map[string]any](t, res)["timezone"])
+			assert.Equal(t, tc.want, tc.count(t, res))
+		})
+	}
+
+	res, err := ct.CallTool(t.Context(), callParams(ToolListSessions, map[string]any{"date_from": day, "date_to": day, "timezone": "UTC"}))
+	require.NoError(t, err)
+	out := decodeStructured[listSessionsOut](t, res)
+	assert.Equal(t, "UTC", out.Timezone)
+	assert.Empty(t, out.Sessions)
+}
+
+func TestExactLookupIgnoresTimezone(t *testing.T) {
+	ct := newReportClient(t, 1)
+	res, err := ct.CallTool(t.Context(), callParams(ToolSearchSessions, map[string]any{"session_id": "s0", "timezone": "Bad/Zone"}))
+	require.NoError(t, err)
+	require.NotContains(t, decodeStructured[map[string]any](t, res), "timezone")
+	require.Equal(t, "s0", decodeStructured[searchSessionsOut](t, res).Results[0].SessionID)
+}
+
+func localDateDB(t *testing.T) *db.DB {
+	t.Helper()
+	d := dbtest.OpenTestDB(t)
+	reply := toolCallMsg("s0", 1, db.ToolCall{ToolName: "Skill", Category: "Skill", SkillName: "review"})
+	reply.Model = "claude-sonnet-4-20250514"
+	reply.TokenUsage = []byte(`{"input_tokens":42}`)
+	user := dbtest.UserMsg("s0", 0, "needle")
+	user.Timestamp = reply.Timestamp
+	dbtest.SeedSessionWithMessages(t, d, "s0", "proj", []db.Message{user, reply}, dbtest.WithMessageCounts(2, 2), func(s *db.Session) {
+		s.StartedAt = &user.Timestamp
+		s.EndedAt = &reply.Timestamp
+	})
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "s0", db.SessionSignalUpdate{ToolFailureSignalCount: 2}))
+	return d
+}
+
+func TestReportDefaultLocalEnd(t *testing.T) {
+	// At 10:00 UTC the session falls on June 2 in Kiritimati.
+	const zone = "Pacific/Kiritimati"
+	ts := &toolset{svc: service.NewDirectBackend(localDateDB(t), nil)}
+	for _, tc := range []struct {
+		hour          int
+		end           string
+		tokens, calls int
+	}{
+		{9, "2024-06-01", 0, 0},
+		{12, "2024-06-02", 42, 1},
+	} {
+		ts.now = func() time.Time { return time.Date(2024, 6, 1, tc.hour, 0, 0, 0, time.UTC) }
+		_, summary, err := ts.usageSummary(t.Context(), nil, usageSummaryIn{From: "2024-06-01", Timezone: zone})
+		require.NoError(t, err)
+		assert.Equal(t, tc.end, summary.To)
+		assert.Equal(t, tc.tokens, summary.Totals.InputTokens)
+
+		_, comparison, err := ts.compareUsage(t.Context(), nil, compareUsageIn{From: "2024-06-01", Timezone: zone, Dimension: "project", Left: "proj", Right: "other"})
+		require.NoError(t, err)
+		assert.Equal(t, tc.tokens, comparison.Left.InputTokens)
+
+		_, usage, err := ts.toolUsage(t.Context(), nil, analyticsIn{From: "2024-06-01", Timezone: zone})
+		require.NoError(t, err)
+		assert.Equal(t, tc.calls, usage.TotalCalls)
+	}
 }

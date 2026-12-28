@@ -589,7 +589,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			database := testDB(t)
-			const sessionCount = 5*usageCacheBackfillBatchSize + 1
+			sessionCount := 5*usageCacheBackfillBatchSize + 1
 			const refreshedPrice = int64(2_000_000)
 			const costPerSession = refreshedPrice / 1_000_000 // Each seeded session has one input token.
 			seedUsageBatchSessions(t, database, sessionCount,
@@ -648,7 +648,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 			}})
 			openGate()
 			require.NoError(t, err)
-			assert.Equal(t, sessionCount*costPerSession, daily.Totals.TotalCost.Microdollars)
+			assert.Equal(t, int64(sessionCount)*costPerSession, daily.Totals.TotalCost.Microdollars)
 			require.NoError(t, database.WaitUsageCacheBackfill(ctx))
 			var rows, stale int
 			require.NoError(t, cache.db.QueryRowContext(ctx, `SELECT count(*),
@@ -661,7 +661,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 
 	t.Run("commit-during-final-recheck", func(t *testing.T) {
 		database := testDB(t)
-		const sessionCount = usageCacheBackfillBatchSize + 1
+		sessionCount := usageCacheBackfillBatchSize + 1
 		base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 		newest := fmt.Sprintf("batch-%03d", usageCacheBackfillBatchSize)
 		messages := make([]Message, 0, sessionCount)
@@ -719,7 +719,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 
 	t.Run("commit-during-last-batch", func(t *testing.T) {
 		database := testDB(t)
-		const sessionCount = usageCacheBackfillBatchSize + 1
+		sessionCount := usageCacheBackfillBatchSize + 1
 		seedUsageBatchSessions(t, database, sessionCount,
 			time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC))
 		setUsageModelPrice(t, database, "model", 1_000_000)

@@ -134,24 +134,16 @@ func nullIfEmpty(s string) any {
 	return s
 }
 
-func newShelleyEngine(t *testing.T, dir string) (*sync.Engine, *db.DB) {
+func newShelleyEngine(t *testing.T, dirs ...string) (*sync.Engine, *db.DB) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentShelley: {dir},
+			parser.AgentShelley: dirs,
 		},
 		Machine: "local",
 	})
 	return engine, database
-}
-
-func sessionIDs(sessions []db.Session) []string {
-	ids := make([]string, 0, len(sessions))
-	for _, s := range sessions {
-		ids = append(ids, s.ID)
-	}
-	return ids
 }
 
 func mainConvoMsgs() []shelleyMsg {
@@ -246,6 +238,73 @@ func TestSyncPathsShelleyDeletedPhysicalDBPreservesSessions(t *testing.T) {
 	assert.Equal(t, "shelley:cMAIN1", sess.ID)
 }
 
+func deleteShelleyConvo(t *testing.T, path, id string) {
+	t.Helper()
+	conn, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), "DELETE FROM messages WHERE conversation_id = ?; DELETE FROM conversations WHERE conversation_id = ?", id, id)
+	require.NoError(t, conn.Close())
+	require.NoError(t, err)
+}
+
+func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
+	t.Parallel()
+	for _, reset := range []string{"cleared", "recreated"} {
+		for _, method := range []string{"SyncAll", "SyncPaths", "ResyncAll"} {
+			t.Run(reset+"/"+method, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				path := createShelleyMainDB(t, dir)
+				seedShelleyConvo(t, path, "cGONE1", "gone", "/home/u/dev/app",
+					"claude-sonnet-4-6", "", true,
+					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+				// A rebuild needs at least one live session to swap archives.
+				liveDir := t.TempDir()
+				livePath := createShelleyDB(t, liveDir)
+				seedShelleyConvo(t, livePath, "cLIVE", "live", "/home/u/dev/app",
+					"claude-sonnet-4-6", "", true,
+					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+				engine, database := newShelleyEngine(t, dir, liveDir)
+				require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+
+				assertArchived := func(id string) *db.Session {
+					t.Helper()
+					sess, err := database.GetSessionFull(t.Context(), id)
+					require.NoError(t, err)
+					require.NotNil(t, sess)
+					assertSessionMessageCount(t, database, id, 2)
+					return sess
+				}
+				deleteShelleyConvo(t, path, "cGONE1")
+				require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+				assertArchived("shelley:cGONE1")
+
+				if reset == "recreated" {
+					require.NoError(t, os.Remove(path))
+					createShelleyDB(t, dir)
+				} else {
+					deleteShelleyConvo(t, path, "cMAIN1")
+				}
+
+				switch method {
+				case "SyncAll":
+					require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+				case "SyncPaths":
+					engine.SyncPaths([]string{path})
+				case "ResyncAll":
+					require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
+				}
+				main := assertArchived("shelley:cMAIN1")
+				gone := assertArchived("shelley:cGONE1")
+				if method != "ResyncAll" {
+					assertSourceMissingState(t, main)
+					assertSourceMissingState(t, gone)
+				}
+			})
+		}
+	}
+}
+
 // TestSourceMtimeShelleyResolvesVirtualPath guards the live per-session
 // watcher: SourceMtime must resolve a shelley.db#<id> virtual path to the
 // conversation's updated_at, not fall through to os.Stat (which fails on a
@@ -312,13 +371,7 @@ func TestShelleySyncAllAndResyncAllArchiveBehavior(t *testing.T) {
 	// Remove cGONE1 from the source DB entirely, then verify a full resync
 	// rebuilds present conversations and preserves the removed conversation
 	// from the old archive.
-	conn, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `DELETE FROM messages WHERE conversation_id = 'cGONE1'`)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `DELETE FROM conversations WHERE conversation_id = 'cGONE1'`)
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
+	deleteShelleyConvo(t, dbPath, "cGONE1")
 
 	stats = engine.ResyncAll(t.Context(), nil)
 	assert.False(t, stats.Aborted, "resync aborted: %+v", stats)
@@ -530,7 +583,7 @@ func TestSyncShelleySameSecondInPlaceRewrite(t *testing.T) {
 		nil,
 	)
 	require.NoError(t, err, "ListSessionsModifiedBetween after rewrite")
-	assert.Contains(t, sessionIDs(candidates), "shelley:cMAIN1",
+	assert.Contains(t, sync.SessionIDs(candidates), "shelley:cMAIN1",
 		"local_modified_at must select the rewritten session for pushes")
 }
 

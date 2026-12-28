@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"text/tabwriter"
+	"strconv"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 func newDBAdoptMachineCommand() *cobra.Command {
@@ -36,12 +37,11 @@ func newDBAdoptMachineCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				out := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-				fmt.Fprintln(out, "Machine key\tSessions\tWorktree rules")
+				rows := [][]string{{"Machine key", "Sessions", "Worktree rules"}}
 				for _, candidate := range candidates {
-					fmt.Fprintf(out, "%q\t%d\t%d\n", candidate.Machine, candidate.Sessions, candidate.WorktreeRules)
+					rows = append(rows, []string{strconv.Quote(candidate.Machine), strconv.Itoa(candidate.Sessions), strconv.Itoa(candidate.WorktreeRules)})
 				}
-				return out.Flush()
+				return termtext.WriteTable(cmd.OutOrStdout(), rows)
 			}
 			if len(machines) == 0 {
 				return errors.New("select one or more old machine keys")

@@ -7,13 +7,13 @@ import (
 	"slices"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 // The collector may already have flushed a fork before another worker notices
 // a new parent page. Revoke freshness before the pass reports completion.
 func (e *Engine) finishCodexParentInventoryBatch(ctx context.Context, stats *SyncStats) error {
-	sources, err := parser.ValidateCodexParentInventoryBatch(ctx)
+	sources, err := codex.ValidateCodexParentInventoryBatch(ctx)
 	// Like collector flushes, demotion must finish even when parsing was canceled.
 	completionCtx := context.WithoutCancel(ctx)
 	for _, source := range sources {

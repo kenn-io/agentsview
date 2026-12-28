@@ -34,6 +34,7 @@ const state = vi.hoisted(() => {
   return {
     serverVersion: { read_only: false, insight_generation_available: true },
     sessions: {
+      filters: { includeOneShot: true },
       agents: [] as Array<{ name: string; session_count: number }>,
       projects: [],
       refreshFilterOptions: mocks.refreshFilterOptions,
@@ -60,6 +61,7 @@ const state = vi.hoisted(() => {
       dismissTask: vi.fn(),
       generate: mocks.generate,
       load: mocks.load,
+      refreshDefaultDates: vi.fn(),
       retryTask: vi.fn(),
       select: mocks.select,
       selectTask: mocks.selectTask,
@@ -79,7 +81,7 @@ const savedInsight = state.store.items[0]!;
 vi.mock("../../stores/insights.svelte.js", async () => {
   const { SvelteMap } = await import("svelte/reactivity");
   const selected = new SvelteMap<string, unknown>();
-  for (const key of ["selectedTask", "selectedTaskId"]) {
+  for (const key of ["selectedId", "selectedTask", "selectedTaskId"]) {
     Object.defineProperty(state.store, key, {
       get: () => selected.get(key),
       set: (value: unknown) => {
@@ -127,6 +129,8 @@ describe("GeneratedInsightsPanel", () => {
     state.store.selectedId = 42;
     state.store.selectedItem = state.store.items[0]!;
     state.sessions.agents = [];
+    state.sessions.filters.includeOneShot = true;
+    state.store.automatedScope = "human";
     ui.activeModal = null;
   });
 
@@ -206,6 +210,29 @@ describe("GeneratedInsightsPanel", () => {
     }
   });
 
+  it("shows and applies the single-turn exclusion when generating", async () => {
+    state.sessions.filters.includeOneShot = false;
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    const actions = document.querySelector(".scope-actions")!;
+    expect(actions.textContent).toContain("Single-turn hidden");
+    actions.querySelector("button")!.click();
+    expect(mocks.generate).toHaveBeenCalledWith(false);
+  });
+
+  it.each([
+    ["all", "Single-turn human sessions hidden"],
+    ["automated", ""],
+  ])("describes the single-turn filter for %s sessions", async (scope, notice) => {
+    state.sessions.filters.includeOneShot = false;
+    state.store.automatedScope = scope;
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    expect(document.querySelector(".scope-actions p")?.textContent?.trim() ?? "").toBe(notice);
+  });
+
   it("does not reorder the shared session agent list", async () => {
     state.sessions.agents = [
       { name: "codex", session_count: 5 },
@@ -261,6 +288,7 @@ describe("GeneratedInsightsPanel", () => {
   });
 
   it("generates from the scope retained in the insights store", async () => {
+    router.params = { tab: "generated", insight: "3" };
     component = mount(GeneratedInsightsPanel, { target: document.body });
     await tick();
 
@@ -272,6 +300,21 @@ describe("GeneratedInsightsPanel", () => {
 
     expect(state.store.setType).toHaveBeenCalledWith("llm_canned");
     expect(mocks.generate).toHaveBeenCalledOnce();
+    // A linked report still loading must not replace the run's result.
+    expect(router.params).toEqual({ tab: "generated" });
+  });
+
+  it("keeps the link to the report on screen while generating", async () => {
+    router.params = { tab: "generated", insight: "42" };
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+      .find((button) => button.textContent?.trim() === "Generate")!
+      .click();
+
+    expect(mocks.generate).toHaveBeenCalledOnce();
+    expect(router.params).toEqual({ tab: "generated", insight: "42" });
   });
 
   it("writes selected reports to the Generated insights deep link", async () => {
@@ -287,6 +330,35 @@ describe("GeneratedInsightsPanel", () => {
 
     expect(mocks.select).toHaveBeenCalledWith(42);
     expect(router.params).toEqual({ tab: "generated", insight: "42" });
+  });
+
+  it.each([
+    ["a new report", 43, { tab: "generated", insight: "43" }],
+    ["a failed generation", null, { tab: "generated" }],
+  ])("moves the link along to %s", async (_, selectedId, params) => {
+    router.params = { tab: "generated", insight: "42" };
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    state.store.selectedId = selectedId;
+    await tick();
+
+    expect(router.params).toEqual(params);
+    expect(mocks.select).not.toHaveBeenCalled();
+  });
+
+  it("opens the linked report when a panel is rebuilt after a newer one was selected", async () => {
+    router.params = { tab: "generated", insight: "42" };
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+    await unmount(component);
+
+    state.store.selectedId = 43;
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    expect(router.params).toEqual({ tab: "generated", insight: "42" });
+    expect(mocks.select).toHaveBeenCalledWith(42);
   });
 
   it("keeps export, publish, and delete actions available for saved reports", async () => {

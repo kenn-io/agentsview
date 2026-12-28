@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"os"
-	"runtime/debug"
 	gosync "sync"
 	"sync/atomic"
 
@@ -56,7 +55,7 @@ func newParseRetentionBudget(capacity int64) *parseRetentionBudget {
 		capacity: capacity,
 		weighted: semaphore.NewWeighted(capacity),
 		pressure: make(chan struct{}, 1),
-		scavenge: debug.FreeOSMemory,
+		scavenge: func() { releaseMemory() },
 	}
 }
 

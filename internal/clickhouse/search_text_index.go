@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -115,7 +116,11 @@ func newestMatches[T any](
 		if lookup == "" {
 			return search(scan, f, "", scanned)
 		}
-		ids, rows, err := s.contentCandidates(ctx, first.Sources, scopeWhere, scopeArgs, lookup)
+		sources := first.Sources
+		if first.SearchToolOutput() && !slices.Contains(sources, "messages") {
+			sources = append(slices.Clone(sources), "messages")
+		}
+		ids, rows, err := s.contentCandidates(ctx, sources, scopeWhere, scopeArgs, lookup)
 		if err != nil {
 			return nil, err
 		}

@@ -542,13 +542,20 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 		if err != nil {
 			return err
 		}
-		extract := childTable(childTable(existing, "recall"), "extract")
+		extract := existing
+		for _, key := range []string{"recall", "extract"} {
+			if extract, err = configTable(extract, key); err != nil {
+				return err
+			}
+		}
 		extract["enabled"] = in.Enabled
 		var name, oldKeyFile string
 		var servers, server map[string]any
 		if in.Enabled {
 			extract["model"] = strings.TrimSpace(in.Model)
-			servers = childTable(extract, "servers")
+			if servers, err = configTable(extract, "servers"); err != nil {
+				return err
+			}
 			name, _ = extract["server"].(string)
 			if name == "" && len(servers) == 1 {
 				for name = range servers {
@@ -558,7 +565,9 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 				name = recallSettingsServer
 			}
 			extract["server"] = name
-			server = childTable(servers, name)
+			if server, err = configTable(servers, name); err != nil {
+				return err
+			}
 			previous, _ := server["endpoint"].(string)
 			endpoint := strings.TrimSpace(in.Endpoint)
 			if endpoint == "" {
@@ -596,7 +605,7 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 				return invalidRecallSetupError{err}
 			}
 		}
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeConfigValue("recall", existing["recall"]); err != nil {
 			if keyFile != "" {
 				_ = os.Remove(keyFile)
 			}
@@ -666,16 +675,6 @@ func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractC
 	candidate.shareEnv()
 	extract := candidate.Recall.Extract
 	return extract, resolveRecallExtractSecrets(&extract)
-}
-
-// childTable returns the table at parent[key], creating it when absent.
-func childTable(parent map[string]any, key string) map[string]any {
-	table, ok := parent[key].(map[string]any)
-	if !ok {
-		table = make(map[string]any)
-		parent[key] = table
-	}
-	return table
 }
 
 // mergeRecallExtractTOML layers the config file's [recall.extract] section

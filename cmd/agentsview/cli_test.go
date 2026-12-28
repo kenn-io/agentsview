@@ -116,13 +116,31 @@ func TestPruneCommandFilters(t *testing.T) {
 	}}, got)
 }
 
-func TestPruneCommandRejectsEmptyAgent(t *testing.T) {
+func TestPruneCommandMatchesSpaceFiltersLiterally(t *testing.T) {
+	t.Parallel()
+	var got []PruneConfig
+	cmd := newPruneCommandWithRunner(func(_ context.Context, cfg PruneConfig) {
+		got = append(got, cfg)
+	})
+	_, err := executeCommand(cmd, "--project", "  ", "--first-message", "  ")
+	require.NoError(t, err)
+	assert.Equal(t, []PruneConfig{{
+		Filter: db.PruneFilter{Project: "  ", FirstMessage: "  "},
+	}}, got)
+}
+
+func TestPruneCommandRejectsEmptyFilters(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		args []string
+		want string
 	}{
-		{"agent only", []string{"--agent="}},
-		{"with project", []string{"--agent=", "--project", "project-a"}},
+		{"agent only", []string{"--agent="}, "--agent must not be empty"},
+		{"agent with project", []string{"--agent=", "--project", "project-a"}, "--agent must not be empty"},
+		{"project only", []string{"--project="}, "--project must not be empty"},
+		{"project with before", []string{"--project=", "--before", "2027-01-01", "--yes"}, "--project must not be empty"},
+		{"first message only", []string{"--first-message="}, "--first-message must not be empty"},
+		{"first message with project", []string{"--first-message=", "--project", "project-a"}, "--first-message must not be empty"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			called := false
@@ -130,8 +148,37 @@ func TestPruneCommandRejectsEmptyAgent(t *testing.T) {
 				called = true
 			})
 			_, err := executeCommand(cmd, tt.args...)
-			require.EqualError(t, err, "--agent must not be empty")
+			require.EqualError(t, err, tt.want)
 			assert.False(t, called, "runner must not be called")
+		})
+	}
+}
+
+func TestPruneCommandRejectsInvalidBefore(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		before string
+	}{
+		{"relative duration", []string{"--before", "30d", "--yes"}, "30d"},
+		{"slash date", []string{"--before", "6/1/2025", "--yes"}, "6/1/2025"},
+		{"nonsense dry run", []string{"--before", "nonsense", "--dry-run"}, "nonsense"},
+		{"non-leap feb 29", []string{"--before", "2026-02-29", "--yes"}, "2026-02-29"},
+		{"timestamp", []string{"--before", "2025-06-01T00:00:00Z"}, "2025-06-01T00:00:00Z"},
+		{"empty before alone", []string{"--before="}, ""},
+		{"empty before with project", []string{"--before=", "--project", "project-a", "--yes"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			called := false
+			cmd := newPruneCommandWithRunner(func(context.Context, PruneConfig) {
+				called = true
+			})
+			_, err := executeCommand(cmd, tt.args...)
+			require.EqualError(t, err, fmt.Sprintf("invalid --before %q", tt.before))
+			assert.False(t, called, "runner must not be called")
+			assert.Equal(t, cliValidationExitCode, exitCodeFromError(err))
 		})
 	}
 }

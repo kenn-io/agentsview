@@ -221,8 +221,26 @@ func newTestStore(tb testing.TB, conn *sql.DB, target Target) *Store {
 }
 
 // appendMessage adds one assistant message to a session locally and bumps
-// its message count so the session becomes an incremental candidate.
+// its message count so the session becomes an incremental candidate. It saves
+// the whole transcript, as a reread does; the earlier rows keep their IDs.
 func appendMessage(t *testing.T, local *db.DB, sessionID, content, ts string) {
+	t.Helper()
+	saveTranscript(t, local, sessionID, content, ts, func([]db.Message) {})
+}
+
+// editAndAppendMessage is appendMessage for a transcript whose first message also
+// changed, so a push cannot keep the rows the mirror holds.
+func editAndAppendMessage(t *testing.T, local *db.DB, sessionID, content, ts string) {
+	t.Helper()
+	saveTranscript(t, local, sessionID, content, ts, func(msgs []db.Message) {
+		msgs[0].Content = "edited before " + content
+		msgs[0].ContentLength = len(msgs[0].Content)
+	})
+}
+
+func saveTranscript(
+	t *testing.T, local *db.DB, sessionID, content, ts string, edit func([]db.Message),
+) {
 	t.Helper()
 	ctx := t.Context()
 	sess, err := local.GetSessionFull(ctx, sessionID)
@@ -230,6 +248,7 @@ func appendMessage(t *testing.T, local *db.DB, sessionID, content, ts string) {
 	require.NotNil(t, sess)
 	msgs, err := local.GetAllMessages(ctx, sessionID)
 	require.NoError(t, err)
+	edit(msgs)
 	msgs = append(msgs, fixtureMessage(sessionID, len(msgs), "assistant", content, ts))
 	sess.MessageCount = len(msgs)
 	sess.EndedAt = &ts

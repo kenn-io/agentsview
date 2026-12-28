@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -34,7 +35,7 @@ import (
 // from it and resolves result_content summaries per call with transient
 // memory bounded by one call's distinct agents.
 type codexStagingSink struct {
-	*parser.CodexCollectingSink
+	*codex.CodexCollectingSink
 
 	scratch *sql.DB
 	path    string
@@ -320,7 +321,7 @@ func newCodexStagingSink(ctx context.Context,
 		return nil, fmt.Errorf("creating codex staging schema: %w", err)
 	}
 	return &codexStagingSink{
-		CodexCollectingSink: parser.NewCodexCollectingSink(0),
+		CodexCollectingSink: codex.NewCodexCollectingSink(0),
 		scratch:             scratch,
 		path:                path,
 		blocked:             blocked,
@@ -357,7 +358,7 @@ func stagedCodexParseOutcome(
 	source parser.SourceRef,
 	sink *codexStagingSink,
 ) (parser.ParseOutcome, error) {
-	sess, msgs, cursor, hashState, anchorDigest, retryReason, err := parser.ParseCodexSessionStreaming(ctx, provider, machine, source, sink)
+	sess, msgs, cursor, hashState, anchorDigest, retryReason, err := codex.ParseCodexSessionStreaming(ctx, provider, machine, source, sink)
 	if err != nil {
 		return parser.ParseOutcome{}, err
 	}
@@ -367,7 +368,7 @@ func stagedCodexParseOutcome(
 	// Return the parse phase's transient arenas before the publish builds
 	// its own transient working set, so the process RSS high-water mark
 	// reflects the publish rather than the sum of both phases' slack.
-	debug.FreeOSMemory()
+	releaseMemory()
 	result := parser.ParseResultOutcome{
 		Result: parser.ParseResult{
 			Session:                *sess,
@@ -617,6 +618,7 @@ func (s *codexStagingSink) AppendToolResultEvent(ctx context.Context,
 			}
 			verdict := s.contentFailures[stageKey]
 			verdict.Failure = signals.IsFailure(signals.ToolCallRow{
+				ToolName: s.toolNameByCallKey[stageKey],
 				Category: s.categoryByCallKey[stageKey], ResultContent: summary,
 			})
 			s.contentFailures[stageKey] = verdict
@@ -749,6 +751,7 @@ func (s *codexStagingSink) PublishToolResultImages(ctx context.Context) error {
 			candidate := singleSummaryCandidate{length: len(summary), outcome: string(signals.ClassifyToolOutcome(signals.ToolCallRow{ToolName: s.toolNameByCallKey[callKey], Category: s.categoryByCallKey[callKey], ResultContent: summary, ResultContentLength: len(summary), EventStatus: s.statusByCallKey[callKey], ResultContentUnknown: signals.IsUnknownResultContent(summary)}))}
 			if !s.disableSignals {
 				candidate.failure = signals.IsFailure(signals.ToolCallRow{
+					ToolName:      s.toolNameByCallKey[callKey],
 					Category:      s.categoryByCallKey[callKey],
 					ResultContent: summary,
 				})
@@ -880,6 +883,11 @@ func (s *codexStagingSink) stageForkCall(ctx context.Context, key string, call *
 		if imagePolicy == config.ToolResultImagesOffload && s.database.ArchiveContent().OmitsToolContent() {
 			imagePolicy = config.ToolResultImagesDrop
 		}
+	}
+	// Source results were already dropped when they were staged; what
+	// reconciliation restores from the archive keeps its images.
+	if s.toolResultImages == config.ToolResultImagesDrop {
+		imagePolicy = config.ToolResultImagesKeep
 	}
 	for i := range call.ResultEvents {
 		event := &call.ResultEvents[i]
@@ -1022,7 +1030,10 @@ func (s *codexStagingSink) ResolveSummary(
 		s.recordContentOutcome(stageKey, summary, "", signals.IsUnknownResultContent(summary))
 		if !s.disableSignals {
 			verdict := s.contentFailures[stageKey]
-			verdict.Failure = signals.IsFailure(signals.ToolCallRow{Category: s.categoryByCallKey[stageKey], ResultContent: summary})
+			verdict.Failure = signals.IsFailure(signals.ToolCallRow{
+				ToolName: s.toolNameByCallKey[stageKey],
+				Category: s.categoryByCallKey[stageKey], ResultContent: summary,
+			})
 			s.contentFailures[stageKey] = verdict
 		}
 		return summary, contentLength, err
@@ -1133,6 +1144,7 @@ func (s *codexStagingSink) ResolveSummary(
 	contentLength = toolCall.ResultContentLength
 	if !s.disableSignals {
 		verdict := signals.IsFailure(signals.ToolCallRow{
+			ToolName:      s.toolNameByCallKey[stageKey],
 			Category:      s.categoryByCallKey[stageKey],
 			ResultContent: summary,
 		})

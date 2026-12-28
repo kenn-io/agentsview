@@ -17,7 +17,7 @@ concurrency, and the search path, see
 
     Semantic and hybrid search run on the local SQLite archive, on
     [PostgreSQL](#postgresql) with pgvector, and on [ClickHouse](#clickhouse). When
-    search by meaning is unavailable, CLI and MCP hybrid searches return keyword
+    search by meaning is unavailable, hybrid searches in the palette, CLI, and MCP return keyword
     matches with a note.
 
 ## Enabling `[vector]`
@@ -25,18 +25,19 @@ concurrency, and the search path, see
 Semantic search is off by default. To turn it on in the UI, open **Settings →
 Search by meaning** and select **Turn on**, or select it from the search
 palette. AgentsView shows an estimated download size and indexing progress, and
-starts semantic search without a restart. If installation needs a larger
-download than the estimate, approve the revised amount to retry. Full-text
+starts semantic search without a restart. Full-text
 search stays available while indexing runs.
 
 To set it up from the CLI, run `agentsview index embeddings build` while a
 writable daemon is running. AgentsView uses Kit's shared local server by
-default; an explicit Nomic recipe can also use a running Ollama server. If the
-local server needs installation, the CLI asks before downloading its files. A
-running shared server can download a missing text model on its first request.
-Outside the default model migration, an automatic build that needs a server
-installation points you to the CLI to approve the download. If you decline, the
-download and build stop.
+default; an explicit Nomic recipe can also use a running Ollama server. The
+CLI prints the estimated download size and proceeds without a prompt. Setup
+still asks before sending text to a configured provider other than loopback
+Ollama on port 11434.
+
+If the local model is missing, the next build downloads it. With manual
+indexing, run `agentsview index embeddings build`. Searches never start a
+download.
 
 ### Turned on in another app
 
@@ -64,8 +65,15 @@ The default recipe uses Granite 30M with 384 dimensions, 1,500 input characters,
 about 63 MB. Users of the default Nomic recipe get Granite 30M in the
 background; keyword search remains available while the new index builds. Besides
 the model, this automatic migration may download the local server and, on
-supported NVIDIA machines, a GPU pack of up to about 825 MB. Configs that name a
-model or customize the recipe keep their settings, including empty prefixes.
+supported NVIDIA machines, a GPU pack of up to about 825 MB. For stock Nomic
+recipes at Ollama’s default local address, the daemon keeps using Ollama
+while Granite downloads. It saves the new recipe to `config.toml` and switches
+to Granite on the next restart. AgentsView rebuilds the message index and any
+existing Nomic Recall index, even if automatic Recall indexing is off.
+It keeps Ollama on Intel Macs, with manual message indexing, or when you chose
+a server with `embeddings switch`. It also keeps Ollama if you configured a
+PostgreSQL or ClickHouse URL, even with `push_vectors = false`, so searches can
+still use the copy’s Nomic index. Custom recipes keep their settings.
 Granite 30M and untagged `nomic-embed-text` use automatic discovery without a
 server table. Tagged recipes such as `nomic-embed-text:latest` and
 `nomic-embed-text:v1.5` need a named server with `endpoint` or `local = true`.
@@ -776,7 +784,7 @@ results, and ranks below top-level human-driven work. The
 
 ```bash
 agentsview index embeddings build            # incremental: refresh + fill whatever's missing
-agentsview index embeddings build --yes      # skip the full-rebuild prompt; setup and downloads still ask
+agentsview index embeddings build --yes      # skip the full-rebuild prompt; configured providers may still ask
 agentsview index embeddings build --full-rebuild --yes  # re-embeds every document
 agentsview index embeddings build --backstop # force a full mirror reconciliation scan
 agentsview index embeddings build --repair-invalid # regenerate only documents with invalid stored vectors
@@ -960,12 +968,14 @@ session that overlaps the range can contain an earlier or later message.
 
 Semantic and Hybrid depend on the enabled `[vector]` configuration and active
 embeddings index described above. If `[vector]` is not configured, the palette
-shows **Turn on** along with download and indexing progress, and Full-text
+shows **Turn on** along with download and indexing progress, and Hybrid and Full-text
 results offer the same action while semantic search is off. If vector search is
-configured without an active index, **Build embeddings** starts the build
-through the local daemon and shows scanning, progress, throughput, and
-completion in place. The palette follows an already running build and retries
-the query after the build succeeds.
+configured but the index hasn't been built yet, Hybrid shows keyword results
+with a note naming the build command, `agentsview index embeddings build`.
+In Semantic mode, select **Build embeddings** to start the build through the
+local daemon. The palette shows progress and throughput, follows a build
+already in progress, and automatically retries the Semantic query when the
+build succeeds.
 
 ![Guided semantic-search setup in the command palette](/docs/assets/generated/screenshots/semantic-search-setup.png)
 
@@ -1107,14 +1117,16 @@ The MCP `search_content` tool also supports a `terms` mode for literal
 multi-term recall without an embedding query. It splits `pattern` on whitespace
 and requires every term to appear within one exchange, meaning a user message
 plus the assistant run that follows it on the same main or sidechain branch.
-Terms can appear in different messages. Tool and system content does not
-participate, and `%`, `_`, and backslashes are treated as ordinary characters
+Terms can appear in different messages. The search skips tool calls and their
+results, system messages, and tool output saved under the user or assistant
+role. It includes attached files and shell output that some agents save under
+the `tool` role. `%`, `_`, and backslashes are treated as ordinary characters
 rather than wildcards.
 
 Terms results appear with top-level exchanges first, then newest session
 activity, with stable session and ordinal tie breaks. `scope=top`, `all`, or
 `subordinate` applies before the final limit. Exact `session_id`, raw
-`git_branch`, project, agent, and UTC date filters use the same SQLite and
+`git_branch`, project, agent, and date filters use the same SQLite and
 PostgreSQL session scope as semantic and hybrid retrieval.
 
 When you run a recall request from a known running conversation, pass its full
@@ -1213,16 +1225,15 @@ the download size disclosed to the user. It returns `202` with
 `{"started":true}` when setup is accepted, or `409` if another setup is already
 running.
 
-The initial estimate covers pinned files and may omit the text model. Installer
-approval covers at most `approved_bytes`. If installation needs a larger
-download, it declines and reports a larger estimate in `setup.missing_bytes`. A
-retry must disclose and approve that amount. A running shared server can fetch a
-missing text model on its first request.
+The server ignores `approved_bytes`. Setup installs the required files even
+when their size exceeds the estimate. Setup and automatic builds can also
+download a server upgrade or, on supported NVIDIA machines, a GPU pack of up to
+about 825 MB.
 
 ## Error taxonomy
 
-CLI and MCP hybrid searches turn unavailable-index errors into keyword matches
-with a note. Semantic searches and ordinary HTTP or UI hybrid requests return
+Hybrid searches in the palette, CLI, and MCP turn unavailable-index errors into keyword matches
+with a note. Semantic searches and HTTP hybrid requests without fallback return
 the errors below.
 
 | Situation                                                                                                       | Message                                                                                                                                                                                       |
@@ -1233,7 +1244,7 @@ the errors below.
 | Active generation's fingerprint no longer matches config (model, dimension, or chunking changed)                | same message, plus `: index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'`                                               |
 | Index was built by an incompatible agentsview version (mirror schema mismatch)                                  | same message, plus `` : vector index was built by an incompatible version: run `agentsview index embeddings build` ``                                                                         |
 | `--scope` with a lexical mode (or without `--semantic`/`--hybrid`)                                              | CLI: `--scope requires --semantic or --hybrid`; HTTP and MCP accept scope with substring, regex, terms, semantic, and hybrid                                                                  |
-| An unattended search or build needs a first local download                                                      | `local embeddings: run agentsview index embeddings build to approve the first download`; run `agentsview index embeddings build` in the CLI and approve the download.                         |
+| Local embedding model is missing | The next build downloads it. Hybrid search returns keyword matches with the reason. |
 | Embeddings endpoint unreachable                                                                                 | `embed request failed`                                                                                                                                                                        |
 | Embeddings request timed out                                                                                    | `embed request timed out`; see [Transport trade-offs](#transport-trade-offs)                                                                                                                  |
 | Embeddings endpoint returned non-200                                                                            | `embed endpoint returned <code> (<reason>)`                                                                                                                                                   |
@@ -1243,12 +1254,12 @@ the errors below.
 | `--in` names a source other than `messages` with `--semantic`/`--hybrid`                                        | CLI: `--semantic searches messages only; drop --in` (or `--hybrid ...`); HTTP/MCP: `search: semantic search only supports the messages source (got "...")`                                    |
 | `--cursor` with `--semantic`/`--hybrid`                                                                         | `semantic search returns a single ranked page; cursor pagination is not supported`                                                                                                            |
 
-MCP `search_content` in hybrid mode and CLI `session search --hybrid` return
-keyword matches when semantic search is unavailable. The response includes
-`effective_mode: hybrid_keyword` and a `note` explaining why. Semantic-only
-requests and HTTP requests without `allow_keyword_fallback=true` still return
-HTTP `501 Not Implemented` or the corresponding MCP tool error with remediation
-text.
+Hybrid searches in the command palette, CLI, and MCP return keyword matches
+when search by meaning is unavailable, including when the embeddings server
+fails or times out. The response includes `effective_mode: hybrid_keyword`
+and a `note` explaining why. Semantic-only searches and HTTP requests without
+`allow_keyword_fallback=true` still return an error: HTTP 501 if search by
+meaning isn't available or 503 if the embeddings request failed.
 
 ## PostgreSQL
 
@@ -1328,7 +1339,7 @@ deployment endpoint to serve Granite 30M and the old Nomic generation removed
 with `agentsview replica pg vectors drop <id>`.
 
 If no generation matches, `pg serve` still starts normally. Semantic search
-returns the 501 "not available" error, and CLI and MCP hybrid searches return
+returns the 501 "not available" error, and hybrid searches in the palette, CLI, and MCP return
 keyword matches with the mismatch reason in a note. That reason lists the
 fingerprints PostgreSQL does have so you can tell a "wrong config" miss from a
 "never pushed" one. A missing pgvector extension or missing vector tables
@@ -1462,7 +1473,7 @@ clean generation-wide pass.
 On startup, `clickhouse serve` looks for a pushed generation whose fingerprint
 matches the local `[vector.embeddings]` config. A match installs the searcher,
 while a miss starts the server normally. Semantic search returns the 501 "not
-available" error, and CLI and MCP hybrid searches return keyword matches with a
+available" error, and hybrid searches in the palette, CLI, and MCP return keyword matches with a
 note listing the fingerprints the mirror does have. Ranking uses an exact cosine
 scan over the generation's chunks (`cosineDistance`), so results match the local
 SQLite index rather than an approximate index. As on PostgreSQL,

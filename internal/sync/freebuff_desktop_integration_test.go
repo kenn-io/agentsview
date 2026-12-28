@@ -12,6 +12,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/freebuff"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const freebuffDesktopSyncSchema = `
@@ -35,7 +37,7 @@ func seedFreebuffDesktopStore(t *testing.T, projectsRoot, slug, threadID, rootPa
 	t.Helper()
 	dir := filepath.Join(projectsRoot, slug)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	dbPath := filepath.Join(dir, parser.FreebuffDesktopDBName)
+	dbPath := filepath.Join(dir, freebuff.FreebuffDesktopDBName)
 	store, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
@@ -149,7 +151,7 @@ func TestFreebuffDesktopDatabaseFileReconcileScopeCoversThreads(t *testing.T) {
 	for _, slug := range []string{"proj-a", "team#1"} {
 		t.Run(slug, func(t *testing.T) {
 			dbPath := seedFreebuffDesktopStore(t, t.TempDir(), slug, "thread-a", "/workspace/a")
-			provider, ok := parser.NewProvider(parser.AgentFreebuffDesktop, parser.ProviderConfig{Roots: []string{dbPath}})
+			provider, ok := providers.New(parser.AgentFreebuffDesktop, parser.ProviderConfig{Roots: []string{dbPath}})
 			require.True(t, ok)
 
 			plan, err := provider.ResolveReconciliationScopes(t.Context(), parser.ReconciliationScopeRequest{Roots: []string{dbPath}})

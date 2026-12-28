@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawupload"
@@ -36,9 +37,9 @@ func TestPiBackfillUploadsHealthyTranscriptsAndAdvancesPastUnsafeSymlink(t *test
 	stepConfigured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentStepCode, stepRoot)
 	require.NoError(t, err)
 
-	piProvider, ok := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{piRoot}})
+	piProvider, ok := providers.New(parser.AgentPi, parser.ProviderConfig{Roots: []string{piRoot}})
 	require.True(t, ok)
-	stepProvider, ok := parser.NewProvider(parser.AgentStepCode, parser.ProviderConfig{Roots: []string{stepRoot}})
+	stepProvider, ok := providers.New(parser.AgentStepCode, parser.ProviderConfig{Roots: []string{stepRoot}})
 	require.True(t, ok)
 
 	transport := &recordingRawUploadTransport{}
@@ -81,7 +82,7 @@ func TestPiWorkerHandleBatchSkipsEscapingSymlinkAndCapturesHealthySibling(t *tes
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
 
-	provider, ok := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	capturer := rawcapture.New(store)
 	transport := &recordingRawUploadTransport{}

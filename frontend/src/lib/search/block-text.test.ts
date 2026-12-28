@@ -31,6 +31,11 @@ function call(tool_name: string, params: Record<string, unknown>): ToolCall {
 }
 
 describe("collectSearchBlocks", () => {
+  it("indexes a typed prompt as typed", () => {
+    const content = "Why does __init__.py fail?";
+    expect(collectSearchBlocks(message(content, { role: "user" }))[0]?.text).toBe(content);
+  });
+
   it("indexes the displayed image placeholder without indexing its serialized metadata", () => {
     const content =
       '[{"type":"input_text","text":"Before"},{"byte_size":3,"media_type":"image/png","sha256":"","text":"[Image: image/png, 3 bytes]","type":"agentsview_image","version":1},{"type":"text","text":"After"}]';
@@ -57,10 +62,7 @@ describe("collectSearchBlocks", () => {
     );
     expect(
       blocks.filter((block) => block.kind !== "tool-input").map((block) => block.text),
-    ).toEqual([
-      "Before\n\n[Image: image/png, 3 bytes]\n\nAfter",
-      "Before\n\n[Image: image/png, 3 bytes]\n\nAfter",
-    ]);
+    ).toEqual(["Before\n\n[Image: image/png, 3 bytes]\n\nAfter"]);
   });
 
   it("updates Markdown text and offsets when XML display changes for the same message", () => {
@@ -205,6 +207,19 @@ describe("collectSearchBlocks", () => {
     ]);
   });
 
+  it("indexes every line of a long structured input and no preview notice", () => {
+    const command =
+      Array.from({ length: 249 }, (_, line) => `# comment ${line}`).join("\n") +
+      "\n# rosewoodverdict";
+    const blocks = collectSearchBlocks(
+      message("", {
+        has_tool_use: true,
+        tool_calls: [{ ...call("Bash", { command }), category: "Bash" }],
+      }),
+    );
+    expect(blocks.map((block) => block.text)).toEqual([command]);
+  });
+
   it("gives parallel calls and each history event distinct keys", () => {
     const tools: ToolCall[] = [
       {
@@ -282,12 +297,21 @@ describe("collectSearchBlocks", () => {
       subtype: undefined,
     },
     { content: "<cross-session-message>needle</cross-session-message>", subtype: "peer_message" },
-  ])("indexes delegation text with source metadata %j", ({ content, subtype }) => {
-    const blocks = collectSearchBlocks(
-      message(content, { role: "user", is_system: true, source_subtype: subtype }),
-    );
-    expect(blocks.map((block) => block.text)).toEqual([content]);
-  });
+    {
+      content:
+        "<t3_code_instructions>\nBe brief.\n</t3_code_instructions>\n\n<user_request>\nSubagent completed: /root/review\n</user_request>",
+      subtype: "task_report",
+      expected: "Subagent completed: /root/review",
+    },
+  ])(
+    "indexes delegation text with source metadata %j",
+    ({ content, subtype, expected = content }) => {
+      const blocks = collectSearchBlocks(
+        message(content, { role: "user", is_system: true, source_subtype: subtype }),
+      );
+      expect(blocks.map((block) => block.text)).toEqual([expected]);
+    },
+  );
 
   it("caches by message identity and refreshes replaced tool output", () => {
     const original = message("", {

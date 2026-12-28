@@ -214,24 +214,27 @@ func TestArtifactExchangeAcceptsLocalhostHost(t *testing.T) {
 func TestArtifactExchangeRunnerErrorIsRedacted(t *testing.T) {
 	t.Parallel()
 	privateTarget := filepath.Join(t.TempDir(), "private", "archive")
-	srv := testArtifactExchangeServer(t, func(
-		context.Context,
-		ArtifactExchangeRequest,
-	) (artifact.SyncResult, error) {
-		return artifact.SyncResult{}, errors.New(
-			"opening " + privateTarget + ": permission denied",
-		)
-	})
-
-	rec := serveArtifactExchange(
-		t, srv, "127.0.0.1:43125",
-		artifactExchangeBody(t, privateTarget, false),
-	)
-
-	assert.Equal(t, http.StatusBadGateway, rec.Code)
-	assert.Equal(t, "artifact exchange failed\n", rec.Body.String())
-	assert.NotContains(t, rec.Body.String(), privateTarget)
-	assert.NotContains(t, rec.Body.String(), "permission denied")
+	targetErr := &artifact.TargetNotEmptyError{Names: []string{".stfolder"}}
+	for _, tc := range []struct {
+		name         string
+		err          error
+		status       int
+		header, body string
+	}{
+		{"failed exchange", errors.New("opening " + privateTarget + ": permission denied"), http.StatusBadGateway, "", "artifact exchange failed\n"},
+		{"nonempty", targetErr, http.StatusBadRequest, "target-not-empty", targetErr.Error() + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv := testArtifactExchangeServer(t, func(context.Context, ArtifactExchangeRequest) (artifact.SyncResult, error) {
+				return artifact.SyncResult{}, tc.err
+			})
+			rec := serveArtifactExchange(t, srv, "127.0.0.1:43125", artifactExchangeBody(t, privateTarget, false))
+			assert.Equal(t, tc.status, rec.Code)
+			assert.Equal(t, tc.header, rec.Header().Get("X-Agentsview-Error"))
+			assert.Equal(t, tc.body, rec.Body.String())
+		})
+	}
 }
 
 func TestArtifactExchangePropagatesRequestCancellation(t *testing.T) {

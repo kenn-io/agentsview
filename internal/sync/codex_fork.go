@@ -10,10 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // Keep local reconciliation metadata out of immutable hosted ingest payloads.
@@ -21,6 +24,7 @@ type preparedSessionWrite struct {
 	ingest.PreparedSession
 	codexForkState *db.CodexForkState
 	stagedToolKeys map[string]string
+	imagePolicy    config.ToolResultImages
 }
 
 const codexForkUnresolvedWarning = "Fork parent unavailable. Messages remain visible; unverified history may include parent replay, and its token usage is withheld until reconciliation."
@@ -56,6 +60,13 @@ func (e *Engine) codexForkProvenanceKey(session db.Session, message db.Message) 
 	return db.CodexForkMessageKey(message)
 }
 
+// codexForkSavedForComparison applies the image policy of the new read to a
+// saved message, so a prompt with a saved image matches itself read under drop.
+func (e *Engine) codexForkSavedForComparison(m db.Message) []db.Message {
+	messages, _ := e.projectToolResultImagesForPrepare([]db.Message{m})
+	return messages
+}
+
 // reconcileCodexFork keeps available content while the replay parent is absent.
 // Source origins and replay evidence commit with the resulting transcript. A
 // restart therefore never mistakes a fallback for previously resolved history.
@@ -65,10 +76,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		return c, nil, nil, nil
 	}
 	store := e.historyStore()
-	reader := e.db
-	if old, ok := e.archiveStore.(*db.DB); ok {
-		reader = old
-	}
+	reader := e.historyDB()
 	priorID := c.Session.ID
 	previous, err := reader.GetCodexForkState(ctx, priorID)
 	if err != nil {
@@ -130,7 +138,9 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		}
 	}
 	state := &db.CodexForkState{ParentID: info.ParentID, ParentKnown: info.Resolved, ParentTurns: maps.Clone(info.ParentTurns)}
-	if previous != nil && previous.ParentID == info.ParentID {
+	if previous != nil {
+		// Archived messages refer to these turns by number, also after the file
+		// names another parent. The turns come from the child's own file.
 		state.TurnContexts = slices.Clone(previous.TurnContexts)
 	}
 	if previous != nil && previous.ParentID == info.ParentID && previous.ParentKnown {
@@ -241,7 +251,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			inheritedPrior[i] = true
 			continue
 		}
-		_, projected := e.db.ProjectSessionForStorage(c.Session, []db.Message{m})
+		_, projected := e.db.ProjectSessionForStorage(c.Session, e.codexForkSavedForComparison(m))
 		if len(projected) > 0 {
 			key, err = e.codexForkComparisonKey(projected[0])
 			if err != nil {
@@ -467,6 +477,9 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		if !retainMessage {
 			continue
 		}
+		if matchesInheritedUsage(info.InheritedUsage, old, m) {
+			continue
+		}
 		// Remove only records positively identified as inherited replay. Source
 		// truncation alone never erases archived child messages or tool results.
 		if _, known := classifyReplay(old.Origin, old.TurnContext); known {
@@ -541,7 +554,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	c.Session.FirstMessage = nil
 	for i, m := range c.Messages {
 		if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
-			preview := parser.CodexPreviewText(m.Content, state.Messages[i].Imported)
+			preview := codex.CodexPreviewText(m.Content, state.Messages[i].Imported)
 			if preview == "" {
 				continue
 			}
@@ -752,4 +765,15 @@ func codexForkSummaryParticipant(event db.ToolResultEvent, index int) db.CodexFo
 		EventIndex: index, AgentID: event.AgentID, Source: event.Source,
 		Status: event.Status, Timestamp: event.Timestamp, ContentLength: event.ContentLength,
 	}
+}
+
+func matchesInheritedUsage(dropped *parser.ParsedMessage, old db.CodexForkMessage, m db.Message) bool {
+	if dropped == nil || old.Origin != dropped.CodexOrigin || m.Timestamp != timeutil.Format(dropped.Timestamp) || m.Content != "" || len(m.ToolCalls) != 0 {
+		return false
+	}
+	usage := m.TokenUsage
+	if old.Provisional && old.PendingUsage != nil {
+		usage = old.PendingUsage.TokenUsage
+	}
+	return slices.Equal(usage, dropped.TokenUsage)
 }

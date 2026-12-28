@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, describe, expect, it, vi, onTestFinished } from "vite-plus/test";
 import { flushSync, mount, unmount, tick } from "svelte";
 import { createClassComponent } from "svelte/legacy";
@@ -376,6 +377,45 @@ describe("SessionItem identity", () => {
     toggle.focus();
     toggle.click();
     expect(onToggleExpand).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a rename open while a word is composing", async () => {
+    const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mountSession();
+    document
+      .querySelector<HTMLElement>(".session-name")!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+    for (const event of [...composingKeydowns("Enter"), ...composingKeydowns("Escape")]) {
+      input.dispatchEvent(event);
+    }
+    await tick();
+    expect(document.querySelector(".rename-input")).toBe(input);
+    expect(rename).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { popup: ".context-menu", item: undefined },
+    { popup: ".project-editor", item: "Change project" },
+  ])("keeps $popup open when Escape dismisses a composing word", async ({ popup, item }) => {
+    mountSession({ id: "menu-ime" });
+    document
+      .querySelector<HTMLElement>(".session-info-link")!
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    flushSync();
+    if (item) {
+      Array.from(document.querySelectorAll<HTMLButtonElement>(".context-menu-item"))
+        .find((button) => button.textContent?.trim().startsWith(item))!
+        .click();
+      await tick();
+    }
+    const open = document.querySelector(popup)!;
+
+    for (const event of composingKeydowns("Escape")) open.dispatchEvent(event);
+    await tick();
+    expect(document.querySelector(popup)).toBe(open);
   });
 
   it("keeps a rejected rename for retry", async () => {

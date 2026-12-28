@@ -516,7 +516,7 @@ const unitSessionChunk = maxSQLVars / 2
 // (The assistant-side member predicate in runExtentSelectSQL skips the
 // prefix check: SystemPrefixSQL constrains user rows only.)
 func embeddableUserSQL(alias string) string {
-	return fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = 0 AND %[2]s",
+	return DialoguePredicate(alias) + " AND " + fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = 0 AND %[2]s",
 		alias, SystemPrefixSQL(alias+".content", alias+".role"))
 }
 
@@ -619,7 +619,7 @@ func runExtentSelectSQL() string {
 	         AND %[1]s
 	       ORDER BY f.ordinal DESC LIMIT 1), p.lo)
 	     AND m.role = 'assistant' AND m.is_system = 0
-	     AND m.is_sidechain = p.sc
+	     AND %[2]s AND m.is_sidechain = p.sc
 	   ORDER BY m.ordinal ASC LIMIT 1),
 	  (SELECT m.ordinal FROM messages m
 	   WHERE m.session_id = p.session_id AND m.ordinal >= p.o
@@ -629,16 +629,16 @@ func runExtentSelectSQL() string {
 	         AND %[1]s
 	       ORDER BY f.ordinal ASC LIMIT 1), p.hi)
 	     AND m.role = 'assistant' AND m.is_system = 0
-	     AND m.is_sidechain = p.sc
+	     AND %[2]s AND m.is_sidechain = p.sc
 	   ORDER BY m.ordinal DESC LIMIT 1)
-	FROM probes p`, runStopSQL())
+	FROM probes p`, runStopSQL(), DialoguePredicate("m"))
 }
 
 // runStopSQL is the stop-row predicate under alias f, correlated on p.sc: an
 // opposite-sidechain embeddable assistant row (flip) or an embeddable user
 // row (unit boundary).
 func runStopSQL() string {
-	return "((f.role = 'assistant' AND f.is_system = 0 AND f.is_sidechain <> p.sc)" +
+	return "((f.role = 'assistant' AND f.is_system = 0 AND " + DialoguePredicate("f") + " AND f.is_sidechain <> p.sc)" +
 		" OR (" + embeddableUserSQL("f") + "))"
 }
 

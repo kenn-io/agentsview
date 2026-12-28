@@ -102,3 +102,40 @@ func ResolveAbsolute(path string) (string, error) {
 	}
 	return resolve(absolute)
 }
+
+// AbsoluteInputPath resolves parent steps before Abs can collapse a symlink followed by "..".
+func AbsoluteInputPath(path string) (string, error) {
+	if os.PathSeparator != '\\' && strings.Contains("/"+path+"/", "/../") {
+		dir, base := filepath.Split(path)
+		resolved, err := evalFromPhysicalDir(dir)
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(resolved, base)
+	}
+	return absKeepingDirCheck(path)
+}
+
+// evalFromPhysicalDir resolves dir from the working directory's real location,
+// since Getwd can return a symlinked $PWD. It joins without cleaning "..".
+func evalFromPhysicalDir(dir string) (string, error) {
+	if !filepath.IsAbs(dir) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		dir = wd + string(os.PathSeparator) + dir
+	}
+	return filepath.EvalSymlinks(dir)
+}
+
+// absKeepingDirCheck is filepath.Abs, except that "file/" fails instead of
+// silently becoming "file".
+func absKeepingDirCheck(path string) (string, error) {
+	if path != "" && os.IsPathSeparator(path[len(path)-1]) {
+		if _, err := os.Stat(path); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Abs(path)
+}

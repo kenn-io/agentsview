@@ -257,13 +257,10 @@ func initializeConversationExport(command *cobra.Command) error {
 			return err
 		}
 		resp, err := api.PostAPIV1ExportConversationsInitializeWithResponse(ctx)
-		if err != nil {
-			return err
-		}
-		if resp.StatusCode != http.StatusOK {
+		if resp != nil && resp.StatusCode != http.StatusOK {
 			return errors.New(daemonErrorMessage(resp.StatusCode, resp.Body))
 		}
-		return nil
+		return err
 	}
 	if tr.DirectIncompatible {
 		return directIncompatibleDaemonError(tr)

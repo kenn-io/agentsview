@@ -512,6 +512,11 @@ func TestPGSearchContentSubstringToolResult(t *testing.T) {
 	require.NoError(t, err, "SearchContent")
 	require.Len(t, got.Matches, 1, "matches=%+v", got.Matches)
 	assert.Equal(t, "tool_result", got.Matches[0].Location)
+
+	store.cockroach = true
+	got, err = store.SearchContent(ctx, db.ContentSearchFilter{Pattern: `"topsecretvalue"`, Mode: "substring", Sources: []string{"tool_result"}, Limit: 50})
+	require.NoError(t, err)
+	require.Len(t, got.Matches, 1)
 }
 
 // TestPGSearchContentToolResultEvents verifies that the tool_result_events

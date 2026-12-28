@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, TextInput } from "@kenn-io/kit-ui";
+  import { Button, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { onDestroy } from "svelte";
   import { m } from "../../i18n/index.js";
   import { settings } from "../../stores/settings.svelte.js";
@@ -59,7 +59,7 @@
       {autofocus}
       bind:value={tokenInput}
       onkeydown={(e) => {
-        if (e.key === "Enter") handleSave();
+        if (e.key === "Enter" && !isComposingKey(e)) handleSave();
       }}
     />
     <Button

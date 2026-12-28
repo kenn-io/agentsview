@@ -37,6 +37,9 @@ func newPushSessionCommand() *cobra.Command {
 			"Use AGENTSVIEW_DATA_DIR to select the local archive.",
 		Args: cobra.ExactArgs(1), SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "agent"); err != nil {
+				return err
+			}
 			if cmd.Flags().Changed("token-file") && strings.TrimSpace(tokenFile) == "" {
 				return errors.New("push: selected token file must name a file")
 			}

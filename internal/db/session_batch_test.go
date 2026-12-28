@@ -3,6 +3,8 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func messageCountWrite(id string, count int) SessionBatchWrite {
@@ -80,6 +83,21 @@ func TestWriteSessionBatchMessageCountCondition(t *testing.T) {
 			requireSessionMessageCount(t, d, "session", 96)
 		})
 	}
+}
+
+func TestUsageOnlyBatchRejectsShorterReplacement(t *testing.T) {
+	d := testDB(t)
+	d.SetArchiveContent(config.ArchiveContentUsage)
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{messageCountWrite("session", 2)})
+	require.NoError(t, err)
+
+	write := messageCountWrite("session", 1)
+	write.RejectMessageCountDecrease = true
+	_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+	var shorter *SessionWouldShortenError
+	require.ErrorAs(t, err, &shorter)
+	require.Equal(t, 2, shorter.ExistingMessages)
+	requireSessionMessageCount(t, d, "session", 2)
 }
 
 func TestWriteSessionBatchAtomicShorterMemberRollsBack(t *testing.T) {
@@ -754,6 +772,35 @@ func TestCompleteLateReply(t *testing.T) {
 	assert.Equal(t, "done", rows[0].ToolCalls[0].ResultEvents[0].Content)
 }
 
+func TestCompleteStoredRewoundSummary(t *testing.T) {
+	d := testDB(t)
+	const id = "qwen:rewind"
+	msgs := []Message{asstMsg(id, 0, "kept summary"), asstMsg(id, 1, "discarded summary")}
+	for i := range msgs {
+		msgs[i].IsCompactBoundary = true
+	}
+	write := func() []Message {
+		t.Helper()
+		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+			Session: extendTestSession(id, 2), Messages: msgs, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
+		rows, err := d.GetAllMessages(t.Context(), id)
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		return rows
+	}
+	before := write()
+	require.True(t, before[1].IsCompactBoundary)
+	msgs[0].Model = "qwen"
+	msgs[1].SourceSubtype = parser.SourceSubtypeWithdrawn
+	msgs[1].IsSystem = true
+	msgs[1].IsCompactBoundary = false
+	after := write()
+	assert.True(t, after[0].IsCompactBoundary)
+	assert.False(t, after[1].IsCompactBoundary)
+}
+
 func TestCompleteStoredMetadata(t *testing.T) {
 	d := testDB(t)
 	const id = "late"
@@ -797,4 +844,191 @@ func TestCompleteStoredRowsRejectsEditedReply(t *testing.T) {
 	assert.Equal(t, original.Content, rows[0].Content)
 	assert.False(t, rows[0].HasToolUse)
 	assert.Empty(t, rows[0].ToolCalls)
+}
+
+func TestCompleteUsageOnlyMessage(t *testing.T) {
+	d := testDB(t)
+	const id = "usage-only"
+	session := extendTestSession(id, 1)
+	session.Agent, session.RelationshipType = "qwen", "subagent"
+	m := asstMsg(id, 0, "")
+	write := func() {
+		t.Helper()
+		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+			Session: session, Messages: []Message{m}, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
+	}
+	m.IsSystem = true
+	m.TokenUsage = []byte(`{"input_tokens":50}`)
+	write()
+	m.IsSystem = false
+	m.HasToolUse = true
+	m.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "a"}}
+	m.TokenUsage = []byte(`{"input_tokens":100}`)
+	write()
+	rows, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Len(t, rows[0].ToolCalls, 1)
+	assert.False(t, rows[0].IsSystem)
+	assert.JSONEq(t, string(m.TokenUsage), string(rows[0].TokenUsage))
+}
+
+func TestCompleteMainMessageTokens(t *testing.T) {
+	for _, tc := range []struct {
+		agent  string
+		output int
+	}{
+		{"gemini", 20000},
+		{"qwen", 20300},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			d := testDB(t)
+			session := extendTestSession(tc.agent, 1)
+			session.Agent = tc.agent
+			first := asstMsg(session.ID, 0, "")
+			if tc.agent == "gemini" {
+				first = asstMsg(session.ID, 0, "[Thinking]\nthinking\n[/Thinking]")
+				first.HasThinking = true
+			} else {
+				first.HasToolUse = true
+				first.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "a"}}
+				first.HasContextTokens, first.ContextTokens = true, 300
+				first.HasOutputTokens, first.OutputTokens = true, 100
+				first.TokenUsage = []byte(`{"input_tokens":300,"output_tokens":100}`)
+			}
+			final := first
+			if tc.agent == "gemini" {
+				final.Content += "\n\nanswer"
+				final.ContentLength = len(final.Content)
+			}
+			final.HasContextTokens, final.ContextTokens = true, 500
+			final.HasOutputTokens, final.OutputTokens = true, tc.output
+			final.TokenUsage = fmt.Appendf(nil, `{"input_tokens":500,"output_tokens":%d}`, tc.output)
+			for _, m := range []Message{first, final} {
+				_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+					Session: session, Messages: []Message{m}, CompleteStoredRows: true,
+				}})
+				require.NoError(t, err)
+			}
+			rows, err := d.GetAllMessages(t.Context(), session.ID)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			got := rows[0]
+			assert.Equal(t, final.Content, got.Content)
+			assert.True(t, got.HasContextTokens)
+			assert.Equal(t, final.ContextTokens, got.ContextTokens)
+			assert.True(t, got.HasOutputTokens)
+			assert.Equal(t, tc.output, got.OutputTokens)
+			assert.JSONEq(t, string(final.TokenUsage), string(got.TokenUsage))
+			var billed int
+			require.NoError(t, d.getReader().QueryRow(t.Context(),
+				"SELECT usage_output_tokens FROM messages WHERE session_id = ?", session.ID).Scan(&billed))
+			assert.Equal(t, tc.output, billed)
+		})
+	}
+}
+
+func TestCompleteMainMessageKeepsVisibility(t *testing.T) {
+	d := testDB(t)
+	const id = "main-chat"
+	session := extendTestSession(id, 1)
+	session.Agent = "qwen"
+	m := asstMsg(id, 0, "")
+	m.IsSystem = true
+	write := SessionBatchWrite{Session: session, Messages: []Message{m}, CompleteStoredRows: true}
+	ctx := t.Context()
+	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	write.Messages[0].Model = "qwen"
+	write.Messages[0].IsSystem = false
+	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	rows, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "qwen", rows[0].Model)
+	assert.True(t, rows[0].IsSystem)
+}
+
+func TestCompleteSubagentReasoning(t *testing.T) {
+	d := testDB(t)
+	const id = "reasoning"
+	session := extendTestSession(id, 1)
+	session.Agent, session.RelationshipType = "qwen", "subagent"
+	m := asstMsg(id, 0, "")
+	m.IsSystem = true
+	m.TokenUsage = []byte(`{"input_tokens":50}`)
+	write := SessionBatchWrite{Session: session, Messages: []Message{m}, CompleteStoredRows: true}
+	ctx := t.Context()
+	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	messageID := fillTestMessageID(t, d, id, 0)
+	_, err = d.PinMessage(ctx, id, messageID, nil)
+	require.NoError(t, err)
+
+	write.Messages[0].IsSystem = false
+	write.Messages[0].ThinkingText = "Check the totals"
+	write.Messages[0].HasThinking = true
+	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	rows, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, messageID, rows[0].ID)
+	assert.False(t, rows[0].IsSystem)
+	assert.True(t, rows[0].HasThinking)
+	assert.Equal(t, "Check the totals", rows[0].ThinkingText)
+
+	write.Messages[0].ThinkingText += "\nCompare the invoices"
+	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	require.NoError(t, err)
+	rows, err = d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "Check the totals\nCompare the invoices", rows[0].ThinkingText)
+	pins, err := d.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, messageID, pins[0].MessageID)
+}
+
+func TestUploadedInto(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	uploads := filepath.Join(root, "data", "uploads")
+	other := filepath.Join(root, "other", "uploads")
+	for _, dir := range []string{uploads, other} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "project"), 0o755))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(uploads, "project", "s.jsonl"), []byte("upload"), 0o600))
+	for path, want := range map[string]bool{
+		filepath.Join(uploads, "project", "s.jsonl"):                  true,
+		filepath.Join(root, "moved", "uploads", "project", "s.jsonl"): true,
+		filepath.Join(root, "gone", "uploads", "project", "t.jsonl"):  false,
+		"s3://bucket/uploads/project/s.jsonl":                         false,
+		filepath.Join(other, "project", "s.jsonl"):                    false,
+		filepath.Join(root, "agent", "projects", "app", "s.jsonl"):    false,
+		"": false,
+	} {
+		assert.Equal(t, want, uploadedInto(uploads, path, 6), path)
+	}
+	if err := os.Symlink(filepath.Join(root, "data"), filepath.Join(root, "alias")); err == nil {
+		assert.True(t, uploadedInto(uploads, filepath.Join(root, "alias", "uploads", "project", "s.jsonl"), 6))
+	}
+	assert.False(t, uploadedInto(uploads, filepath.Join(root, "moved", "uploads", "project", "s.jsonl"), 60),
+		"the session went on in another folder")
+	// The server can be started inside its uploads folder.
+	for _, address := range []string{"", "s3://bucket/uploads/project/s.jsonl", "host:/uploads/project/s.jsonl"} {
+		assert.False(t, uploadedInto(".", address, 6), "%q is not a file on this computer", address)
+	}
+	working, err := os.Getwd()
+	require.NoError(t, err)
+	if relative, err := filepath.Rel(working, uploads); err == nil { // Windows has no relative path to another drive.
+		assert.True(t, uploadedInto(uploads, filepath.Join(relative, "project", "s.jsonl"), 6))
+		assert.True(t, uploadedInto(relative, filepath.Join(uploads, "project", "s.jsonl"), 6))
+		assert.True(t, uploadedInto(relative, filepath.Join(relative, "project", "s.jsonl"), 6))
+		assert.False(t, uploadedInto(uploads, filepath.Join(relative, "project", "t.jsonl"), 6))
+	}
 }

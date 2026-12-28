@@ -73,6 +73,9 @@ func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
 	assert.False(t, needed)
 }
 
+const narrowToolCategoryIndexSQL = `DROP INDEX idx_tool_calls_session_category;
+	CREATE INDEX idx_tool_calls_session_category ON tool_calls(session_id, category)`
+
 func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 	for _, signal := range []string{
 		conversationVisibleBackfillPendingKey,
@@ -83,8 +86,12 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		"missing session activity index",
 		"missing pending signals index",
 		"narrow message count index",
+		"narrow tool category index",
 		"missing message reporting hour index",
 		"missing tool reporting hour index",
+		"missing recent files index",
+		"missing file activity copy",
+		"missing file activity session index",
 	} {
 		t.Run(signal, func(t *testing.T) {
 			ctx := t.Context()
@@ -101,12 +108,20 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_messages_reporting_hour`)
 			case "missing tool reporting hour index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_tool_result_events_reporting_hour`)
+			case "missing file activity copy":
+				_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = 'tool_call_files_v1'`)
+			case "missing file activity session index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_file_activity`)
+			case "missing recent files index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_tool_calls_category_file_path`)
 			case "missing cursor cache index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_cache_source`)
 			case "missing cursor index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
 			case "missing session activity index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_activity`)
+			case "narrow tool category index":
+				_, err = d.getWriter().ExecContext(ctx, narrowToolCategoryIndexSQL)
 			case "missing pending signals index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_signals_pending`)
 			case "narrow message count index":
@@ -117,7 +132,10 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
 			assert.True(t, daemon.DeferredMaintenancePending())
-			if signal == "narrow message count index" {
+			if signal == "narrow tool category index" {
+				requireIndexColumns(t, daemon, "idx_tool_calls_session_category", []string{"session_id", "category"})
+			}
+			if signal == "narrow message count index" || signal == "narrow tool category index" {
 				require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 				needed, err := daemon.deferredMaintenanceNeededLocked(ctx, daemon.getWriter())
 				require.NoError(t, err)
@@ -640,6 +658,59 @@ func TestDaemonUpgradePreservesStructuredPRLinksAcrossConcurrentWrite(t *testing
 		"fresh session must retain its prompt-derived PR link in pr_links")
 	assert.Empty(t, freshStructured,
 		"BackfillPRLinks must not promote a post-upgrade derived PR link into structured_pr_links")
+}
+
+func TestDeferredFileActivityCopyKeepsProgressWhenStopped(t *testing.T) {
+	// Not parallel: it shrinks the package batch size.
+	size := toolCallFilesBatchSize
+	toolCallFilesBatchSize = 2
+	t.Cleanup(func() { toolCallFilesBatchSize = size })
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	seedSessionWithMessage(t, d, "archive")
+	w := d.getWriter()
+	_, err = w.Exec(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5)
+		INSERT INTO tool_calls(id, message_id, session_id, tool_name, category, file_path, call_index)
+		SELECT n.i, m.id, m.session_id, 'Edit', 'Edit', 'a.go', n.i FROM n, messages m`)
+	require.NoError(t, err)
+	_, err = w.Exec(ctx, `DELETE FROM tool_call_files;
+		DELETE FROM stats WHERE key = 'tool_call_files_v1';
+		CREATE TRIGGER stop_copy BEFORE INSERT ON tool_call_files WHEN NEW.tool_call_id > 3
+		BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
+	count := func(q string) (n int) {
+		t.Helper()
+		require.NoError(t, daemon.getReader().QueryRowContext(ctx, q).Scan(&n))
+		return n
+	}
+	const copied = `SELECT count(*) FROM tool_call_files`
+	const marked = `SELECT count(*) FROM stats WHERE key = 'tool_call_files_v1'`
+	require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "stopped")
+	kept := count(copied)
+	assert.Positive(t, kept, "a stopped copy keeps the rows it finished")
+	assert.Zero(t, count(marked))
+
+	// Rows already copied are not copied again on the retry.
+	_, err = daemon.getWriter().Exec(ctx, `DROP TRIGGER stop_copy;
+		CREATE TRIGGER no_recopy BEFORE INSERT ON tool_call_files
+		WHEN EXISTS (SELECT 1 FROM tool_call_files WHERE tool_call_id = NEW.tool_call_id)
+		BEGIN SELECT RAISE(ABORT, 'copied twice'); END`)
+	require.NoError(t, err)
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	assert.Equal(t, 5, count(copied))
+	assert.Equal(t, 1, count(marked))
+
+	_, err = daemon.getWriter().Exec(ctx, "ANALYZE")
+	require.NoError(t, err)
+	plan := queryPlanOf(t, daemon, toolCallFilesSelect+" AND tc.id > ? AND tc.id <= ?", 0, 1)
+	assert.NotContains(t, plan, "SCAN m", "a batch reads only its own messages")
 }
 
 func TestDeferredDialogueDedupeResumesAndRestoresTriggers(t *testing.T) {

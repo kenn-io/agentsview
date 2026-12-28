@@ -100,13 +100,25 @@ func TestFrictionTools(t *testing.T) {
 	}
 	for _, tt := range patternTests {
 		t.Run("patterns_"+tt.name, func(t *testing.T) {
-			res, err := ct.CallTool(t.Context(), callParams(ToolListFrictionPatterns, tt.args))
-			require.NoError(t, err)
-			require.False(t, res.IsError)
-			raw, err := json.Marshal(res.StructuredContent)
-			require.NoError(t, err)
-			var out listFrictionPatternsOut
-			require.NoError(t, json.Unmarshal(raw, &out))
+			list := func(args map[string]any) listFrictionPatternsOut {
+				t.Helper()
+				res, err := ct.CallTool(t.Context(), callParams(ToolListFrictionPatterns, args))
+				require.NoError(t, err)
+				require.False(t, res.IsError)
+				raw, err := json.Marshal(res.StructuredContent)
+				require.NoError(t, err)
+				var out listFrictionPatternsOut
+				require.NoError(t, json.Unmarshal(raw, &out))
+				return out
+			}
+			out := list(tt.args)
+			if tt.name == "limit" {
+				require.NotEmpty(t, out.NextCursor)
+				next := list(map[string]any{"limit": 1, "cursor": out.NextCursor})
+				require.Len(t, next.Patterns, 1)
+				assert.Equal(t, "fl1:b", next.Patterns[0].Fingerprint)
+				assert.Empty(t, next.NextCursor)
+			}
 			got := make([]string, 0, len(out.Patterns))
 			for _, p := range out.Patterns {
 				got = append(got, p.Fingerprint)

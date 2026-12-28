@@ -171,7 +171,7 @@ func TestDailyUsageKeptCountsAfterOmission(t *testing.T) {
 
 func TestDailyUsageKeptPairwiseAfterSummary(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := testDBPricing(t, "model-a")
 	seedLiveWriteSession(t, database, "one", "project,one", "2026-08-10T09:00:00Z", 0, 10)
 	var prepares atomic.Int32
 	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })

@@ -12,9 +12,12 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
-var findCodexS3ParentSessionObjects = parser.FindCodexS3ParentSessionObjects
+var findCodexS3ParentSessionObjects = codex.FindCodexS3ParentSessionObjects
 
 func s3SessionIDPrefix(machine string) string {
 	if machine == "" {
@@ -81,7 +84,7 @@ func safeS3TempRelPath(
 }
 
 func hydrateS3CodexSessionIndex(sessionPath, sessionURI string) (string, error) {
-	indexURI, ok := parser.CodexS3SessionIndexURI(sessionURI)
+	indexURI, ok := codex.CodexS3SessionIndexURI(sessionURI)
 	if !ok {
 		return "", nil
 	}
@@ -138,37 +141,43 @@ func localCodexSessionIndexPath(sessionPath string) string {
 
 // hydrateS3CodexParent downloads every rollout of a fork's replay parent (the
 // thread's own rollout and its revert pages) next to the child, so the parser
-// can recognize replayed turns. A partial set would end the replay early, so
-// any failed download removes the files already written and leaves the parent
-// unresolved. When ctx carries a pass-scoped parent cache, children of the same
-// parent reuse one download.
+// can recognize replayed turns. Follow ancestors to the fork's usage base.
+// If a listed object fails to download, remove the whole chain so the parser
+// retries the unresolved fork. An unlisted ancestor just ends the walk.
+// Children of the same parent share downloads through the pass-scoped cache.
 func hydrateS3CodexParent(
 	ctx context.Context,
 	tempDir, childPath, configuredRoot, childURI string,
 	p parser.S3Provider,
 ) bool {
-	parentID, resolutionNeeded := parser.CodexReplayParentID(childPath)
-	if !resolutionNeeded {
+	parentID, usageBase := codex.CodexForkReplay(ctx, childPath)
+	if parentID == "" {
 		return false
 	}
 	cache := s3CodexParentCacheFor(ctx)
-	var written []string
-	for _, parent := range findCodexS3ParentSessionObjects(
-		configuredRoot, childURI, parentID,
-	) {
-		if parent.URI == childURI {
-			continue
-		}
-		parentPath, ok := hydrateS3CodexParentObject(
-			ctx, cache, tempDir, parent, p,
-		)
-		if !ok {
-			for _, path := range written {
-				_ = os.Remove(path)
+	seen := map[string]bool{}
+	written := []string{}
+	for thread := parentID; thread != "" && !seen[thread]; {
+		seen[thread] = true
+		start := len(written)
+		for _, parent := range findCodexS3ParentSessionObjects(
+			configuredRoot, childURI, thread,
+		) {
+			if parent.URI == childURI {
+				continue
 			}
-			return false
+			parentPath, ok := hydrateS3CodexParentObject(
+				ctx, cache, tempDir, parent, p,
+			)
+			if !ok {
+				for _, path := range written {
+					_ = os.Remove(path)
+				}
+				return false
+			}
+			written = append(written, parentPath)
 		}
-		written = append(written, parentPath)
+		thread = codex.CodexForkUsageNextAncestor(ctx, usageBase, thread, written[start:])
 	}
 	return len(written) > 0
 }
@@ -394,7 +403,7 @@ func (e *Engine) processS3Session(
 			return processResult{err: err, noCacheSkip: true, retentionLease: lease}
 		}
 		if indexPath != "" {
-			defer parser.EvictCodexSessionIndex(indexPath)
+			defer codex.EvictCodexSessionIndex(indexPath)
 		}
 	default:
 		configuredRoot := ""
@@ -414,7 +423,7 @@ func (e *Engine) processS3Session(
 	}
 	if sizer, ok := p.(parser.ParseSourceSizer); ok && file.Agent == parser.AgentCodex {
 		sourceBytes, err = sizer.ParseSourceSize(ctx, parser.SourceRef{
-			Provider: file.Agent, Opaque: parser.MaterializedFileSource{Path: tmp},
+			Provider: file.Agent, Opaque: sourceset.MaterializedFileSource{Path: tmp},
 		})
 		if err != nil {
 			return processResult{err: err, noCacheSkip: true, retentionLease: lease}
@@ -506,7 +515,7 @@ func (e *Engine) processS3Session(
 // per-agent S3 parse method. The temp file is laid out under tempDir at the
 // prefix-anchored path the parser expects (so the filename-derived session
 // identity and any companion lookups resolve), and the provider is configured
-// with tempDir as its root so pathFromSource resolves the temp path. This is the
+// with tempDir as its root so PathFromSource resolves the temp path. This is the
 // same parse a local source of the same agent would get; the only S3-specific
 // handling (machine-ID namespacing, recording the s3:// URI as the source path,
 // and forced replacement on source change) is applied by the caller.
@@ -524,7 +533,7 @@ func (e *Engine) parseMaterializedS3Source(
 		Roots:   []string{tempDir},
 		Machine: machine,
 	}
-	provider, ok := parser.NewProvider(file.Agent, providerConfig)
+	provider, ok := providers.New(file.Agent, providerConfig)
 	if !ok {
 		return processResult{}, fmt.Errorf(
 			"no provider for s3 agent %s", file.Agent,
@@ -536,7 +545,7 @@ func (e *Engine) parseMaterializedS3Source(
 		DisplayPath:    tempPath,
 		FingerprintKey: tempPath,
 		ProjectHint:    file.Project,
-		Opaque:         parser.MaterializedFileSource{Path: tempPath},
+		Opaque:         sourceset.MaterializedFileSource{Path: tempPath},
 	}
 	var outcome parser.ParseOutcome
 	var err error

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Chip, IconButton, overlayScrollbars, SegmentedControl } from "@kenn-io/kit-ui";
+  import { Button, Chip, IconButton, overlayScrollbars, SegmentedControl, isComposingKey } from "@kenn-io/kit-ui";
   import { XIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import type { DbProjectInventoryRow } from "../../api/generated/index";
@@ -39,7 +39,7 @@
   let wholeProjectMode = $state(false);
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !isComposingKey(event)) {
       event.stopPropagation();
       onClose();
     }

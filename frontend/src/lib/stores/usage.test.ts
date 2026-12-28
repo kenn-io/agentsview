@@ -1046,6 +1046,13 @@ describe("UsageStore session filter params", () => {
     });
   });
 
+  it("scopes branch search to each selected project", async () => {
+    const { usage } = await loadStore();
+    const { sessions } = await import("./sessions.svelte.js");
+    sessions.filters.project = "alpha,beta";
+    expect(usage.branchSearchScope.projects).toEqual(["alpha", "beta"]);
+  });
+
   it("passes shared session filters to usage endpoints", async () => {
     const { usage } = await loadStore();
     const { sessions } = await import("./sessions.svelte.js");

@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -96,15 +98,15 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 
 	// Authoritative full-parse parity for the changed source.
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{FullSessionID: sessionID},
 	)
 	require.NoError(t, err)
 	require.True(t, found)
-	collecting := parser.NewCodexCollectingSink(0)
-	_, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
+	collecting := codex.NewCodexCollectingSink(0)
+	_, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
 		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, collecting,
 	)
 	require.NoError(t, err)
@@ -162,7 +164,7 @@ func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
 	)
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{FullSessionID: sessionID},

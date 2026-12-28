@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorTelemetry } from "../../utils/error-telemetry.js";
-  import { Button, Modal, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Modal, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { onDestroy } from "svelte";
   import { m } from "../../i18n/index.js";
   import { SessionsService } from "../../api/generated/index";
@@ -10,7 +10,6 @@
   import { ui } from "../../stores/ui.svelte.js";
   import {
     ignoreShortcut,
-    isComposingKey,
     protectFindInput,
     type FindCompositionState,
   } from "../../search/find-input.js";

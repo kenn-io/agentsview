@@ -4,6 +4,7 @@ import { mount, tick, unmount } from "svelte";
 import { analytics } from "../../stores/analytics.svelte.js";
 import { makeSessionShape } from "../../test-support/analytics.js";
 import { router } from "../../stores/router.svelte.js";
+import { ui } from "../../stores/ui.svelte.js";
 import SessionShape from "./SessionShape.svelte";
 
 let component: ReturnType<typeof mount> | undefined;
@@ -13,6 +14,7 @@ afterEach(async () => {
   analytics.sessionShape = null;
   analytics.errors.sessionShape = null;
   document.body.innerHTML = "";
+  ui.sidebarOpen = true;
   vi.restoreAllMocks();
 });
 
@@ -26,6 +28,7 @@ it("opens sessions in a message-length bucket from its button; empty buckets sta
       { label: "6-15", count: 0 },
     ],
   };
+  ui.sidebarOpen = false;
   component = mount(SessionShape, { target: document.body });
   await tick();
 
@@ -38,6 +41,7 @@ it("opens sessions in a message-length bucket from its button; empty buckets sta
     "min_messages",
     "max_messages",
   ]);
+  expect(ui.sidebarOpen).toBe(true);
 });
 
 it("distinguishes loading, accepted results, and failures with or without results", async () => {

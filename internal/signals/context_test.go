@@ -1,11 +1,15 @@
 package signals
 
 import (
+	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/pricing"
 )
 
 func TestComputeContextPressure_NoData(t *testing.T) {
@@ -15,11 +19,16 @@ func TestComputeContextPressure_NoData(t *testing.T) {
 }
 
 func TestCountCompactions(t *testing.T) {
+	steady := ContextTokenRow{ContextTokens: 1000, HasContextTokens: true}
+	zero := ContextTokenRow{HasContextTokens: true}
+	drop := ContextTokenRow{ContextTokens: 500, HasContextTokens: true}
 	tests := []struct {
 		name   string
 		tokens []ContextTokenRow
 		want   int
 	}{
+		{"steady across zero usage", []ContextTokenRow{steady, zero, steady}, 0},
+		{"drop across zero usage", []ContextTokenRow{steady, zero, drop}, 1},
 		{
 			"empty",
 			nil,
@@ -212,6 +221,7 @@ func TestLookupWindowSize(t *testing.T) {
 		model string
 		want  int
 	}{
+		{"GPT 4.1", "gpt-4.1", 1_047_576},
 		{"exact claude-opus-4-6", "claude-opus-4-6", 1_000_000},
 		{"exact gpt-4o-mini", "gpt-4o-mini", 128_000},
 		{"exact gpt-4o", "gpt-4o", 128_000},
@@ -429,4 +439,35 @@ func TestCountMidTaskCompactions(t *testing.T) {
 			assert.Equal(t, tc.wantMidTaskCount, got)
 		})
 	}
+}
+
+func TestContextWindowsMatchShippedPrices(t *testing.T) {
+	for _, price := range pricing.FallbackPricing() {
+		name, _, _ := strings.Cut(price.ModelPattern, "@")
+		if strings.HasPrefix(name, "claude-") || strings.HasPrefix(name, "gpt-4.") ||
+			strings.HasPrefix(name, "gpt-5") || strings.HasPrefix(name, "gpt-6") {
+			assert.Positive(t, lookupWindowSize(name), name)
+		}
+	}
+	var providers []struct {
+		ID     string
+		Models []struct {
+			ID     string
+			Window int `json:"context_window"`
+		}
+	}
+	require.NoError(t, json.Unmarshal(pricing.EmbeddedGenAIDocument().RawJSON(), &providers))
+	matched := 0
+	for _, provider := range providers {
+		if provider.ID != "anthropic" {
+			continue
+		}
+		for _, model := range provider.Models {
+			if model.Window > 0 {
+				assert.Equal(t, model.Window, lookupWindowSize(model.ID), model.ID)
+				matched++
+			}
+		}
+	}
+	assert.Positive(t, matched)
 }

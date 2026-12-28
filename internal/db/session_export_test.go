@@ -1781,8 +1781,8 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 		plan := strings.Join(details, "\n")
 		t.Logf("captured production probe %d: args=%d plan=%s",
 			i+1, len(captured.args), strings.Join(details, " | "))
-		assert.Contains(t, plan,
-			"SEARCH m USING INDEX idx_messages_claude_snapshot (claude_message_id=? AND claude_request_id=?)",
+		assert.Regexp(t,
+			`SEARCH m USING (COVERING )?INDEX idx_messages_claude_snapshot \(claude_message_id=\? AND claude_request_id=\?\)`, plan,
 			"probe %d must use both Claude snapshot identity columns", i)
 	}
 	hydratePlanRows, hydratePlanErr := d.getReader().QueryContext(

@@ -38,7 +38,7 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, dataDir := isolateServeTestHome(t)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "")
-			t.Setenv(testStartupSyncGraceVar, "1s")
+			t.Setenv(testStartupSyncGraceVar, "100ms")
 			require.NoError(t, os.MkdirAll(dataDir, 0o700))
 			configText := "host = '127.0.0.1'\nport = 0\nno_browser = true\n"
 			if tc.zeroIdle {
@@ -123,7 +123,7 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 				defer resp.Body.Close()
 				body, err := io.ReadAll(resp.Body)
 				return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "later-session")
-			}, 60*time.Second, time.Second)
+			}, 60*time.Second, 50*time.Millisecond)
 		})
 	}
 }

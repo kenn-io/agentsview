@@ -85,13 +85,7 @@ func (s analyticsSQL) SummarySQL(f db.AnalyticsFilter) (string, []any) {
 				LIMIT 1
 			), '') AS most_active,
 			ifNotFinite(round((
-				SELECT SUM(messages)
-				FROM (
-					SELECT messages
-					FROM project_totals
-					ORDER BY messages DESC
-					LIMIT 3
-				)
+				SELECT MAX(messages) FROM project_totals
 			) / NULLIF(SUM(message_count), 0), 3), 0) AS concentration
 		FROM filtered`
 	return query, queryArgs
@@ -110,71 +104,19 @@ func (s analyticsSQL) ActivityBucketsSQL(f db.AnalyticsFilter, granularity strin
 	bucketExpr := chAnalyticsBucketExpr("local_date", granularity)
 	queryArgs := append([]any{}, localDateArgs...)
 	queryArgs = append(queryArgs, args...)
-	modelPred, modelArgs := readbase.AnalyticsCSVPredicate("m.model", f.Model, db.ClickHouseQueryDialect())
-	if modelPred == "" {
-		return chActivityBucketsFromFactsSQL(where, localDate, bucketExpr), queryArgs
-	}
-	queryArgs = append(queryArgs, modelArgs...)
-	queryArgs = append(queryArgs, modelArgs...)
-	return `
-		WITH filtered_sessions AS (
-			SELECT s.id, s.message_count, ` + localDate + ` AS local_date
-			FROM sessions s
-			WHERE ` + where + `
-		),
-		session_rows AS (
-			SELECT ` + bucketExpr + ` AS bucket,
-				toInt64(COUNT(*)) AS sessions
-			FROM filtered_sessions
-			GROUP BY bucket
-		),
-		message_rows AS (
-			SELECT ` + bucketExpr + ` AS bucket,
-				toInt64(COUNT(*)) AS messages,
-				toInt64(countIf(m.role = 'user' AND m.is_system = false
-					AND m.source_subtype != 'tool_result')) AS user_messages,
-				toInt64(countIf(m.role = 'assistant')) AS assistant_messages,
-				toInt64(countIf(m.has_thinking = true)) AS thinking_messages
-			FROM filtered_sessions fs
-			JOIN messages m ON m.session_id = fs.id
-			` + readbase.AnalyticsMessageFilterClause("m.model", f.Model, db.ClickHouseQueryDialect()) + `
-			GROUP BY bucket
-		),
-		tool_rows AS (
-			SELECT ` + bucketExpr + ` AS bucket, toInt64(COUNT(*)) AS tool_calls
-			FROM filtered_sessions fs
-			JOIN tool_calls tc ON tc.session_id = fs.id
-			` + chAnalyticsToolMessageJoin("tc", f.Model) + `
-			` + readbase.AnalyticsMessageFilterClause("m.model", f.Model, db.ClickHouseQueryDialect()) + `
-			GROUP BY bucket
-		)
-		SELECT bucket,
-			sum(sessions) AS sessions,
-			sum(messages) AS messages,
-			sum(user_messages) AS user_messages,
-			sum(assistant_messages) AS assistant_messages,
-			sum(thinking_messages) AS thinking_messages,
-			sum(tool_calls) AS tool_calls
-		FROM (
-			SELECT bucket, sessions,
-				0 AS messages, 0 AS user_messages,
-				0 AS assistant_messages, 0 AS thinking_messages,
-				0 AS tool_calls
-			FROM session_rows
-			UNION ALL
-			SELECT bucket, 0 AS sessions, messages, user_messages,
-				assistant_messages, thinking_messages, 0 AS tool_calls
-			FROM message_rows
-			UNION ALL
-			SELECT bucket, 0 AS sessions, 0 AS messages,
-				0 AS user_messages, 0 AS assistant_messages,
-				0 AS thinking_messages, tool_calls
-			FROM tool_rows
-		) combined
-		GROUP BY bucket
-		ORDER BY bucket`,
-		queryArgs
+	return chActivityBucketsFromFactsSQL(where, localDate, bucketExpr), queryArgs
 }
+
+var chToolCallCount = chCountCalls("toString(tc.message_ordinal)")
+
+// Activity groups several sessions in one bucket. Encode the session and ordinal together.
+var chActivityToolCallCount = chCountCalls("toString(tuple(tc.session_id, tc.message_ordinal))")
+
+func chCountCalls(messageKey string) string {
+	return fmt.Sprintf(db.ToolCallCountSQL, "tc", messageKey, "replaceRegexpOne(tc.tool_use_id, '#[0-9]+$', '')", "toString(tc.call_index)")
+}
+
+const chUnknownToolSessions = "session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)"
 
 // chActivityBucketsFromFactsSQL is ActivityBucketsSQL without a model
 // filter. Sessions with current dashboard facts contribute their stored
@@ -219,12 +161,12 @@ func chActivityBucketsFromFactsSQL(where, localDate, bucketExpr string) string {
 			GROUP BY bucket
 		),
 		tool_rows AS (
-			SELECT ` + bucketExpr + ` AS bucket, toInt64(COUNT(*)) AS tool_calls
+			SELECT ` + bucketExpr + ` AS bucket, toInt64(` + chActivityToolCallCount + `) AS tool_calls
 			FROM filtered_sessions fs
 			JOIN (
-				SELECT session_id
-				FROM tool_calls
-				WHERE session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)
+				SELECT session_id, message_ordinal, call_index, tool_name, tool_use_id
+				FROM tool_calls tc
+				WHERE ` + chUnknownToolSessions + chExcludeWithdrawnCalls(chUnknownToolSessions) + `
 			) tc ON tc.session_id = fs.id
 			GROUP BY bucket
 		)
@@ -259,12 +201,10 @@ func (s analyticsSQL) ActivityAgentsSQL(f db.AnalyticsFilter, granularity string
 	localDate, localDateArgs := chAnalyticsLocalDateExpr(
 		"COALESCE(s.started_at, s.created_at)", f)
 	bucketExpr := chAnalyticsBucketExpr("local_date", granularity)
-	modelPred, modelArgs := readbase.AnalyticsCSVPredicate("m.model", f.Model, db.ClickHouseQueryDialect())
-	if modelPred == "" {
-		// Sessions with current facts count their stored messages; the
-		// rest join messages. HAVING drops the zero rows stored counts
-		// add, which the join never produces.
-		return `
+	// Sessions with current facts count their stored messages; the
+	// rest join messages. HAVING drops the zero rows stored counts
+	// add, which the join never produces.
+	return `
 		WITH filtered_sessions AS (
 			SELECT s.id, s.agent, ` + localDate + ` AS local_date,
 				s.` + chFactsKnown + ` AS facts_known,
@@ -290,8 +230,6 @@ func (s analyticsSQL) ActivityAgentsSQL(f db.AnalyticsFilter, granularity string
 		GROUP BY bucket, agent
 		HAVING messages > 0
 		ORDER BY bucket, agent`, slices.Concat(localDateArgs, args)
-	}
-	return readbase.AnalyticsActivityAgentsSQL(where, args, localDate, localDateArgs, bucketExpr, readbase.AnalyticsMessageFilterClause("m.model", f.Model, db.ClickHouseQueryDialect()), modelArgs, db.ClickHouseQueryDialect())
 }
 
 func (s analyticsSQL) HeatmapSQL(f db.AnalyticsFilter, metric string) (string, []any) {
@@ -346,13 +284,13 @@ func (s analyticsSQL) VisitTools(ctx context.Context, f db.AnalyticsFilter, ids 
 	// partial_merge used 15-21% less CPU and 11% less memory than the
 	// default hash join over a year of sessions.
 	query := `SELECT tc.session_id, tc.category,
-			trim(tc.tool_name), toInt64(` + fmt.Sprintf(db.ToolCallCountSQL, "tc", "toString(tc.message_ordinal)", "replaceRegexpOne(tc.tool_use_id, '#[0-9]+$', '')", "toString(tc.call_index)") + `),
+			trim(tc.tool_name), toInt64(` + chToolCallCount + `),
 			MAX(` + timestamp + `), minOrNullIf(tc.message_ordinal, tc.message_facts OR m.session_id != '')` + db.ToolEffectivenessSQL("tc", "s.quality_signal_version") + `
 			FROM tool_calls tc
 			JOIN (SELECT id, quality_signal_version, COALESCE(started_at, created_at) AS session_ts
 				FROM sessions WHERE id IN ` + ph + `) s ON s.id = tc.session_id
 			` + chToolMessageJoin(ph) + `
-			WHERE tc.session_id IN ` + ph + readbase.AnalyticsAndClause(pred) + `
+			WHERE tc.session_id IN ` + ph + chExcludeWithdrawnCalls("session_id IN "+ph) + readbase.AnalyticsAndClause(pred) + `
 			GROUP BY tc.session_id, tc.category,
 				trim(tc.tool_name), ` + group + `
 			SETTINGS join_algorithm = 'partial_merge'`
@@ -436,8 +374,7 @@ func (s analyticsSQL) VisitSkills(ctx context.Context, f db.AnalyticsFilter, ids
 			JOIN (SELECT id, COALESCE(started_at, created_at) AS session_ts
 				FROM sessions WHERE id IN `+ph+`) s ON s.id = tc.session_id
 			`+chToolMessageJoin(ph)+`
-			WHERE tc.session_id IN `+ph+`
-				AND trim(tc.skill_name) != ''
+			WHERE tc.session_id IN `+ph+chExcludeWithdrawnCalls("session_id IN "+ph)+` AND trim(tc.skill_name) != ''
 				`+readbase.AnalyticsAndClause(pred)+`
 			GROUP BY tc.session_id, trim(tc.skill_name),
 				`+group, slices.Concat(args, groupArgs)...)
@@ -601,6 +538,7 @@ func (s *Store) GetAnalyticsTools(
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
 ) (db.SkillsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	where, args := chBuildAnalyticsWhere(f, "COALESCE(s.started_at, s.created_at)", "s.", false, false)
 	direct, err := db.DirectSkillAnalytics(ctx, analyticsSQL{s}, f, "SELECT s.id AS id, COALESCE(s.started_at,s.created_at) AS ts, s.agent AS agent, s.project AS project FROM sessions s WHERE "+where, args)
 	if err != nil {

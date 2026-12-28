@@ -13,13 +13,13 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/kit/textcut"
 )
 
 const ReportFailureExitCode = 70
@@ -205,7 +205,7 @@ func runWithHooks(
 		StartedAt:         started,
 		Execution:         ExecutionOutcome{StartedAt: started.UTC()},
 		Invocation:        invocationName(opts.Provider),
-		AgentsViewVersion: bounded(opts.AgentsViewVersion, 128),
+		AgentsViewVersion: textcut.PrefixBytes(opts.AgentsViewVersion, 128),
 		Limits:            prepared.limits,
 	})
 	if err != nil {
@@ -987,7 +987,7 @@ func resultFromIngest(
 	sort.Slice(result.Sources, func(i, j int) bool {
 		return result.Sources[i].SessionID < result.Sources[j].SessionID
 	})
-	result.Producer.SourceVersion = bounded(ingested.Root.SourceVersion, 128)
+	result.Producer.SourceVersion = textcut.PrefixBytes(ingested.Root.SourceVersion, 128)
 	if result.Producer.SourceVersion != ingested.Root.SourceVersion {
 		result.Assurance.State = AssurancePartial
 		result.Assurance.Reasons = append(result.Assurance.Reasons, ReasonMetadataTruncated)
@@ -999,7 +999,7 @@ func resultFromIngest(
 		result.Assurance.Reasons = append(result.Assurance.Reasons, ReasonMetadataTruncated)
 	}
 	for i := range result.Models {
-		boundedModel := bounded(result.Models[i], 128)
+		boundedModel := textcut.PrefixBytes(result.Models[i], 128)
 		if boundedModel != result.Models[i] {
 			result.Assurance.State = AssurancePartial
 			result.Assurance.Reasons = append(result.Assurance.Reasons, ReasonMetadataTruncated)
@@ -1099,7 +1099,7 @@ func baseResult(m manifest, agentsViewVersion string) Result {
 		Sources:   []SourceProvenance{},
 		Assurance: Assurance{Reasons: []ReasonCode{}},
 		Producer: ProducerMetadata{
-			AgentsViewVersion: bounded(agentsViewVersion, 128),
+			AgentsViewVersion: textcut.PrefixBytes(agentsViewVersion, 128),
 			ParserDataVersion: db.CurrentDataVersion(),
 			Invocation:        m.Invocation,
 		},
@@ -1140,16 +1140,6 @@ func parseTime(value *string) *time.Time {
 	}
 	parsed = parsed.UTC()
 	return &parsed
-}
-
-func bounded(value string, maximum int) string {
-	if len(value) <= maximum {
-		return value
-	}
-	for maximum > 0 && !utf8.ValidString(value[:maximum]) {
-		maximum--
-	}
-	return value[:maximum]
 }
 
 func executionExitCode(outcome ExecutionOutcome, childExitCode int) int {

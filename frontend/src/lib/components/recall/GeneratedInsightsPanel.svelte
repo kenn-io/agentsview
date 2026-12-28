@@ -135,8 +135,10 @@
 
   function handleGenerate() {
     if (generationUnavailable) return;
+    // A linked report not on screen yet must not replace the run's result.
+    if (selectedInsightFromRoute() !== insights.selectedId) setRouteInsight(null);
     insights.setType("llm_canned");
-    insights.generate();
+    insights.generate(sessions.filters.includeOneShot);
   }
 
   function generatedParams(
@@ -145,16 +147,21 @@
     return { ...router.params, tab: "generated", ...extra };
   }
 
+  function setRouteInsight(id: number | null) {
+    const params = generatedParams();
+    if (id === null) delete params.insight;
+    else params.insight = String(id);
+    router.replaceParams(params);
+  }
+
   function selectGeneratedInsight(id: number) {
     insights.select(id);
-    router.replaceParams(generatedParams({ insight: String(id) }));
+    setRouteInsight(id);
   }
 
   function selectGeneratedTask(clientId: string) {
     insights.selectTask(clientId);
-    const params = generatedParams();
-    delete params.insight;
-    router.replaceParams(params);
+    setRouteInsight(null);
   }
 
   function insightLinkPath(id: number): string {
@@ -196,9 +203,7 @@
   function deleteSelectedInsight() {
     if (!insights.selectedItem) return;
     void insights.deleteItem(insights.selectedItem.id);
-    const params = generatedParams();
-    delete params.insight;
-    router.replaceParams(params);
+    setRouteInsight(null);
   }
 
   function selectedInsightFromRoute(): number | null {
@@ -270,20 +275,37 @@
     return "";
   }
 
+  let dateRefreshTimer: ReturnType<typeof setInterval> | undefined;
+
   onMount(() => {
+    insights.refreshDefaultDates();
+    // Polled because a midnight timeout runs late after sleep or a clock change.
+    dateRefreshTimer = setInterval(() => insights.refreshDefaultDates(), 1000);
     sessions.refreshFilterOptions();
     void insights.load();
   });
 
   onDestroy(() => {
     insights.cancelInFlightReads();
+    clearInterval(dateRefreshTimer);
     clearTimeout(copiedInsightLinkTimer);
   });
 
+  let routeInsightId: number | null = null;
+
+  // The URL picks a report when it changes. When the selection moves off that
+  // report by itself (a finished or failed generation), the URL follows it.
   $effect(() => {
     const id = selectedInsightFromRoute();
-    if (id === null || insights.selectedId === id) return;
-    if (insights.items.some((item) => item.id === id)) insights.select(id);
+    if (id !== null && id === routeInsightId) {
+      if (insights.selectedId !== id) setRouteInsight(insights.selectedId);
+      return;
+    }
+    if (id !== null && insights.selectedId !== id) {
+      if (!insights.items.some((item) => item.id === id)) return;
+      insights.select(id);
+    }
+    routeInsightId = id;
   });
 
 </script>
@@ -391,6 +413,13 @@
 
       <!-- The action row: why Generate is unavailable, beside it. -->
       <div class="scope-actions">
+        {#if !sessions.filters.includeOneShot && insights.automatedScope !== "automated"}
+          <p class="generate-reason">
+            {insights.automatedScope === "all"
+              ? m.recall_generated_single_turn_human_hidden()
+              : m.shared_active_filters_single_turn_hidden()}
+          </p>
+        {/if}
         {#if generationReason}
           <p class="generate-reason" id="generate-reason">
             <InfoIcon size="14" strokeWidth="2" aria-hidden="true" />
@@ -484,7 +513,7 @@
                 </div>
               {/if}
             </div>
-            <p>{insights.selectedTask.error || insights.selectedTask.phase}</p>
+            <p class="task-message">{insights.selectedTask.error || insights.selectedTask.phase}</p>
           {:else if insights.selectedItem}
             <div class="generated-detail-head">
               <div class="generated-meta">
@@ -793,6 +822,11 @@
   :global(.generated-detail) article {
     min-height: 100%;
     padding: 1rem 1.15rem;
+  }
+
+  .task-message {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .generated-detail-head {

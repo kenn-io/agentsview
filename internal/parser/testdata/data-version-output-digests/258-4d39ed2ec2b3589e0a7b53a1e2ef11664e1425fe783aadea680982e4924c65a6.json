@@ -1,0 +1,10 @@
+{
+  "version": 258,
+  "digest": "4d39ed2ec2b3589e0a7b53a1e2ef11664e1425fe783aadea680982e4924c65a6",
+  "providers": {
+    "opencode": {
+      "opencode-task.db#ses_child": "0574a05436f77c9824d36f8340b2cf59d1b5a0b660d339fe59f0d4c7c5bb2d54",
+      "opencode-task.db#ses_parent": "470c63bf592fa712da02edd8524ddd67ba2cc3761e0103470005ede15867efbd"
+    }
+  }
+}

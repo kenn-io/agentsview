@@ -400,11 +400,12 @@
     font-weight: 500;
   }
 
-  /* While a remote host is failing, the counts keep only their own width,
-     so the right group, where the failures sit, gets the rest of the bar.
+  /* While a remote host is failing or the archive has a warning, the counts
+     keep only their own width, so the right group, where these sit, gets the
+     rest of the bar.
      Below 760px the counts are hidden and the empty section would otherwise
      hold half the bar. The extra class outranks kit-ui's scoped rule. */
-  :global(.kit-status-bar:has(.remote-sync-trigger, .remote-retry) .kit-status-bar__section.kit-status-bar__section--left) {
+  :global(.kit-status-bar:has(.remote-sync-trigger, .remote-retry, .archive-warn) .kit-status-bar__section.kit-status-bar__section--left) {
     flex: 0 1 auto;
   }
 
@@ -413,7 +414,7 @@
      the rest scrolls in by swipe or keyboard focus instead of being cut off
      out of reach. The Perf toggle's auto margin keeps the group
      right-aligned whenever it fits. */
-  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--right:has(.remote-sync-trigger, .remote-retry)) {
+  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--right:has(.remote-sync-trigger, .remote-retry, .archive-warn)) {
     justify-content: flex-start;
     overflow-x: auto;
     scrollbar-width: none;
@@ -495,7 +496,7 @@
     overflow-wrap: anywhere;
   }
 
-  :global(.kit-status-bar__section--right:has(.remote-sync-trigger, .remote-retry)) .perf-toggle {
+  :global(.kit-status-bar__section--right:has(.remote-sync-trigger, .remote-retry, .archive-warn)) .perf-toggle {
     margin-left: auto;
   }
 

@@ -17,7 +17,7 @@ import (
 
 func TestIssue1717PassMemoReusesAcrossPages(t *testing.T) {
 	t.Parallel()
-	const sourceCount = reconciliationPageSize + 1
+	sourceCount := reconciliationPageSize + 1
 	provider, root := newIssue1717Provider(t, sourceCount, reconciliationPageSize-1)
 	engine := newIssue1717Engine(t, provider, root)
 

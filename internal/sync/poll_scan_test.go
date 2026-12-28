@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -238,7 +239,7 @@ func TestPollProviderRootsGroupedSyncsChangesAcrossPages(t *testing.T) {
 	group := ProviderRootsGroup{Agent: parser.AgentClaude, Roots: []string{root}}
 	f.poll(t, group)
 
-	const added = pollScanPageSize + 5
+	added := pollScanPageSize + 5
 	for i := range added {
 		writeClaudePollSession(t, filepath.Join(root, "project", fmt.Sprintf("added-%03d.jsonl", i)), "added")
 	}
@@ -441,7 +442,7 @@ func TestPollProviderRootsGroupedSyncsLaterPagesPastAFailure(t *testing.T) {
 	group := ProviderRootsGroup{Agent: parser.AgentClaude, Roots: []string{root}}
 	f.poll(t, group)
 
-	const added = pollScanPageSize + 5
+	added := pollScanPageSize + 5
 	for i := range added {
 		writeClaudePollSession(t, filepath.Join(root, "project", fmt.Sprintf("added-%03d.jsonl", i)), "added")
 	}
@@ -666,7 +667,7 @@ func TestPollProviderRootsGroupedRejectsUncomparablePiLinks(t *testing.T) {
 // A provider that declares PollMetadataScan must give the scan a plan it can
 // compare. Otherwise every pass silently falls back to reconciliation.
 func TestPollMetadataScanProvidersHaveComparablePlans(t *testing.T) {
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Capabilities().Source.PollMetadataScan != parser.CapabilitySupported {
 			continue
 		}

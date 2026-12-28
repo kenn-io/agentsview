@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -132,7 +133,7 @@ func agentHasDiskSourceLookup(def parser.AgentDef) bool {
 		parser.ProviderMigrationProviderAuthoritative {
 		return false
 	}
-	factory, ok := parser.ProviderFactoryByType(def.Type)
+	factory, ok := providers.FactoryByType(def.Type)
 	if !ok {
 		return false
 	}
@@ -144,7 +145,7 @@ func agentHasDiskSourceLookup(def parser.AgentDef) bool {
 // under dir via the provider's FindSource (RawSessionID lookup). Returns ""
 // when no source resolves or the agent has no on-disk lookup.
 func findAgentSourceFile(ctx context.Context, def parser.AgentDef, dir, rawID string) string {
-	factory, ok := parser.ProviderFactoryByType(def.Type)
+	factory, ok := providers.FactoryByType(def.Type)
 	if !ok {
 		return ""
 	}

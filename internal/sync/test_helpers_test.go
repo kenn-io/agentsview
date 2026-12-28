@@ -71,6 +71,7 @@ func runSyncAndAssert(t *testing.T, engine *sync.Engine, want sync.SyncStats) sy
 	stats := engine.SyncAll(t.Context(), nil)
 	diff := cmp.Diff(want, stats,
 		cmpopts.IgnoreUnexported(sync.SyncStats{}),
+		cmpopts.IgnoreFields(sync.SyncStats{}, "FileFailure"),
 	)
 	require.Empty(t, diff, "SyncAll() mismatch (-want +got):\n%s", diff)
 	return stats
@@ -474,10 +475,7 @@ func (oc *openCodeTestDB) addProject(
 	)
 }
 
-// updateProjectWorktree renames a project's worktree and bumps its
-// time_updated, matching production OpenCode. The bump is what lets every
-// session in that project re-resolve its cwd/project without the container
-// stat acting as a blunt whole-archive invalidator.
+// updateProjectWorktree changes both fields as OpenCode does on a move.
 func (oc *openCodeTestDB) updateProjectWorktree(
 	t *testing.T, id, worktree string, timeUpdated int64,
 ) {

@@ -5,6 +5,7 @@
   import { usage, type UsageMode } from "../../stores/usage.svelte.js";
   import {
     buildUsageUrlParams,
+    joinCsvParts,
     mergeUsageAndSessionUrlParams,
     parseWindowDays,
   } from "../../stores/usageUrl.js";
@@ -257,7 +258,7 @@
     return "";
   });
   const sessionUrlParams = $derived(
-    filtersToParams(sessions.filters),
+    filtersToParams({ ...sessions.filters, excludeProjects: [] }),
   );
   const sessionFilterSignature = $derived(
     JSON.stringify(sessionUrlParams),
@@ -427,13 +428,14 @@
         urlInitRan = true;
         return;
       }
+      const { hideUnknownProject, excludeProjects } = splitExcludeProjectParam(params["exclude_project"]);
       if (hasSessionFilterKeys) {
         const currentSessionParams = filtersToParams(
           sessions.filters,
         );
-        // Usage URLs carry only shared filters; keep the session list's
-        // own label and pull request filters across the hydration.
+        // Only the unknown project toggle is shared; Usage owns its named exclusions.
         const hydratedParams = { ...supportedSessionParams };
+        hydratedParams["exclude_project"] = joinCsvParts(...sessions.filters.excludeProjects, hideUnknownProject ? "unknown" : "");
         for (const key of [SESSION_LABEL_PARAM, SESSION_PR_PARAM]) {
           const value = currentSessionParams[key];
           if (value) hydratedParams[key] = value;
@@ -461,9 +463,7 @@
         }
       }
       usage.resetExclusionsOnScopeChange();
-      const newExProject = splitExcludeProjectParam(
-        params["exclude_project"],
-      ).usageExcludedProjects;
+      const newExProject = excludeProjects.join(",");
       if (newExProject !== usage.excludedProjects) {
         usage.excludedProjects = newExProject;
         changed = true;
@@ -676,7 +676,6 @@
 
   <div
     class="usage-content"
-    class:querying={usage.isQuerying}
     aria-busy={usage.isQuerying}
     {@attach overlayScrollbars({ axis: "y" })}
   >
@@ -791,7 +790,6 @@
     flex-direction: column;
     gap: 16px;
     position: relative;
-    transition: opacity 0.12s;
   }
 
   .usage-content :global(.usage-note) {
@@ -800,10 +798,6 @@
     border-start-start-radius: 0;
     border-end-start-radius: 0;
     color: var(--text-secondary);
-  }
-
-  .usage-content.querying {
-    opacity: 0.88;
   }
 
   .query-progress {

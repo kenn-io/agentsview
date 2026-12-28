@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -145,7 +146,7 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "a", Project: "p", Machine: "m", Agent: "claude", FirstMessage: &firstMessage, UserMessageCount: 1}))
 	require.NoError(t, d.Close())
 
-	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	conn, err := sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	_, err = conn.ExecContext(ctx, `UPDATE sessions SET first_message = ? WHERE id = 'a'`, "You are a code reviewer. Review the code.")
@@ -163,7 +164,7 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 		var automated bool
 		err := conn.QueryRowContext(ctx, `SELECT automation_audit, is_automated FROM sessions WHERE id = 'a'`).Scan(&audit, &automated)
 		return err == nil && audit == 0 && automated
-	}, 30*time.Second, 100*time.Millisecond)
+	}, 30*time.Second, 20*time.Millisecond)
 }
 
 func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
@@ -195,7 +196,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 			require.Contains(t, db.ScopedDataVersionProviders(scopedUpgradeFixtureVersion, db.CurrentDataVersion()),
 				parser.AgentClaude, "fixture must exercise a scoped upgrade that reparses Claude")
-			conn, err := sql.Open("sqlite3", cfg.DBPath)
+			conn, err := sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
 			require.NoError(t, err)
 			_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 			require.NoError(t, err)
@@ -340,7 +341,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.Contains(t, status, `"startup_pending":false`)
 			require.Contains(t, status, `"writes_paused":false`)
 			waitRestartEvent(t, repairReturned, exited, "search index repair")
-			conn, err = sql.Open("sqlite3", cfg.DBPath)
+			conn, err = sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
 			require.NoError(t, err)
 			defer conn.Close()
 			var state string
@@ -362,7 +363,7 @@ func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 	writeRestartSession(t, cfg, "visible-seed")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	conn, err := sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
 	require.NoError(t, err)
 	// Only the pending key is needed to exercise a worker that reports no changes.
 	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
@@ -449,7 +450,7 @@ func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 					testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from aaa"),
 					testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new startup message"),
 				})), 0o644))
-				factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+				factory, ok := providers.FactoryByType(parser.AgentGemini)
 				require.True(t, ok)
 				entered, release := make(chan struct{}, 1), make(chan struct{})
 				releaseOnce := sync.OnceFunc(func() { close(release) })
@@ -508,7 +509,7 @@ func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 			}
 			require.Eventually(t, func() bool {
 				return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
-			}, 30*time.Second, 100*time.Millisecond)
+			}, 30*time.Second, 20*time.Millisecond)
 			assert.Empty(t, launched, "startup should run in-process")
 		})
 	}

@@ -537,6 +537,7 @@ func TestScanEmbeddableUnitsFiltersRolesAndPrefixes(t *testing.T) {
 			Content: "is_system flag set", ContentLength: 19,
 			Timestamp: tsHour1, IsSystem: true,
 		},
+		Message{SessionID: "sess-1", Ordinal: 6, Role: "user", Content: "standalone output", SourceSubtype: "tool_result"},
 	)
 
 	got, maxEnded := scanUnits(t, d, "", true)

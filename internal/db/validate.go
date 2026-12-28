@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
+	"go.kenn.io/kit/textcut"
 )
 
 // This file is the single centralized validation and sanitization pass
@@ -76,7 +76,7 @@ const (
 
 	// maxPlausibleTokens bounds token counts to a sane maximum. It
 	// mirrors the parser-side constant of the same name in
-	// internal/parser/antigravity.go and the db-layer aggregation clamp;
+	// internal/parser/antigravity/antigravity.go and the db-layer aggregation clamp;
 	// all three are intentionally equal.
 	maxPlausibleTokens = MaxPlausibleTokens
 
@@ -446,7 +446,7 @@ func ClampModel(p *string) bool {
 	if len(*p) <= MaxModelLen {
 		return false
 	}
-	*p = stringutil.SafeTruncate(*p, MaxModelLen)
+	*p = textcut.PrefixBytes(*p, MaxModelLen)
 	return true
 }
 

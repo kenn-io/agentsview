@@ -92,11 +92,12 @@ handle their own toolchain setup.
 
 - Prefer the standard library over new dependencies, and keep emojis out of code
   and output so CLI, logs, and UI stay technical and predictable.
-- **UTF-8 truncation**: use `internal/stringutil.SafeTruncate` for byte-limited
-  display text (add suffixes at the call site and reserve their bytes when the
-  limit includes them) and `internal/stringutil.TruncateRunes` for rune-count
-  limits (the limit excludes the suffix). Keep byte and rune limits distinct;
-  both assume valid UTF-8 and do not sanitize malformed input.
+- **Text truncation**: in Go, cut to a byte or rune limit with
+  `go.kenn.io/kit/textcut` (`PrefixBytes`, `PrefixRunes`), which keeps whole
+  characters. Use `internal/stringutil.TruncateRunes` to add a suffix to a
+  rune-limited cut; its limit excludes the suffix. In the frontend, use
+  `truncate` from `frontend/src/lib/utils/format.ts`; its limit includes the
+  ellipsis.
 - **Go contexts**: any function that does I/O, queries a database, calls a
   process or service, sleeps, retries, or waits on a channel takes
   `ctx context.Context` first and forwards it. Cobra commands start from
@@ -110,6 +111,10 @@ handle their own toolchain setup.
   [usage cache backfill](docs/agents/background-work.md#usage-cache-backfill));
   bound detached work and comment why. Because `make lint` compiles only
   `fts5` files, review `pgtest`, `chtest`, and `s3test` files by hand.
+- **Parser packages**: each agent parser has its own package below
+  `internal/parser/`, with its tests, and is registered in
+  `internal/parser/providers`. Only that package may import all of them. Code
+  that needs session types or registry facts imports `internal/parser`.
 - **Provider parsers**: parse what the producer writes. Read the producer's
   source, shipped bundle, or a recorded artifact before handling a field: a
   NOT NULL column needs no NULL handling, a field the producer always sets

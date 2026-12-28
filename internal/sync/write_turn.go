@@ -11,13 +11,15 @@ type writeTurnKey struct{}
 type writeTurn struct {
 	acquire func(context.Context) (func(), error)
 	pass    context.Context
+	// grace is how long a canceled pass may still wait for its turn.
+	grace   time.Duration
 	release func()
 	err     error
 }
 
 // WithWriteTurn coordinates remote import writes with the archive owner.
 func WithWriteTurn(ctx context.Context, acquire func(context.Context) (func(), error)) context.Context {
-	return context.WithValue(ctx, writeTurnKey{}, &writeTurn{acquire: acquire, pass: ctx})
+	return context.WithValue(ctx, writeTurnKey{}, &writeTurn{acquire: acquire, pass: ctx, grace: 5 * time.Second})
 }
 
 func (t *writeTurn) hold(ctx context.Context) error {
@@ -31,7 +33,7 @@ func (t *writeTurn) hold(ctx context.Context) error {
 		return nil
 	}
 	lockCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(t.pass, func() { time.AfterFunc(5*time.Second, cancel) })
+	stop := context.AfterFunc(t.pass, func() { time.AfterFunc(t.grace, cancel) })
 	release, err := t.acquire(lockCtx)
 	stop()
 	cancel()

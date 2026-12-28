@@ -125,7 +125,7 @@ func TestAuthoritativePublicationStoreBoundsEmptySegmentTraversal(t *testing.T) 
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 	assert.True(t, more)
-	assert.Equal(t, "session-0511", cursor.PublicationSessionID)
+	assert.Equal(t, fmt.Sprintf("session-%04d", transportStorePageSize-1), cursor.PublicationSessionID)
 	assert.Equal(t, 1, authority.pageCalls,
 		"one exchange may inspect only one bounded publication page per kind")
 
@@ -139,7 +139,7 @@ func TestAuthoritativePublicationStoreBoundsEmptySegmentTraversal(t *testing.T) 
 	assert.Len(t, entries, folderExchangeMaxObjects)
 	assert.True(t, more)
 	assert.Equal(t, 1, cursor.KindIndex)
-	assert.Equal(t, "session-0127", cursor.PublicationSessionID)
+	assert.Equal(t, fmt.Sprintf("session-%04d", folderExchangeMaxObjects-1), cursor.PublicationSessionID)
 	assert.Equal(t, 3, authority.pageCalls,
 		"resume reads the remaining segment page and one manifest page")
 }

@@ -919,8 +919,7 @@ test.describe("Named kit-ui themes", () => {
         },
       };
     });
-    const sp = new SessionsPage(page);
-    await sp.goto();
+    await openAppearance(page, "/settings");
 
     // Light mode: @layer kit.host overrides both kit.tokens and kit.app.
     expect(await kitTheme(page)).toBe("harbor");
@@ -939,12 +938,15 @@ test.describe("Named kit-ui themes", () => {
 
     // High contrast (unlayered) beats @layer kit.host in both dark and light modes.
     const root = page.locator("html");
-    await page.evaluate(() => document.documentElement.classList.add("high-contrast"));
+    await page.getByRole("switch", { name: "High contrast", exact: true }).check();
+    await expect(root).toHaveClass(/\bhigh-contrast\b/);
+    // A stylesheet load makes the host theme reapply saved appearance preferences.
+    await page.addStyleTag({ content: "/* Host stylesheet loaded after appearance changes. */" });
     expect(await resolvedColor(root, "--text-primary")).toEqual([255, 255, 255]);
 
     await page.getByRole("button", { name: "Toggle theme" }).click();
     await expect(root).not.toHaveClass(/\bdark\b/);
-    await page.evaluate(() => document.documentElement.classList.add("high-contrast"));
+    await expect(root).toHaveClass(/\bhigh-contrast\b/);
     expect(await resolvedColor(root, "--text-primary")).toEqual([0, 0, 0]);
 
     // Touch typography scale (kit-type-touch) still applies cleanly.

@@ -268,9 +268,11 @@ func blockEnd(text string, start int, thinking string) int {
 		if thinking == "" {
 			return end
 		}
-		if strings.Contains(thinking, inner) {
-			matched = end
+		// A longer text cannot match once a shorter one did not.
+		if !strings.Contains(thinking, inner) {
+			break
 		}
+		matched = end
 	}
 	return matched
 }

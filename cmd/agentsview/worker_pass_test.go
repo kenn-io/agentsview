@@ -157,38 +157,75 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened")
 }
 
-func TestFirstConversationExportDuringScopedWorkerHandoff(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprintf("initializationFails=%v", fail), func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
-			cfg.DataDir = testDataDir(t)
-			cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
-			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
-			require.NoError(t, seed.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-			require.NoError(t, seed.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
-			require.NoError(t, seed.Close())
-			promoteScopedUpgradeForTest(t, cfg.DBPath)
-			database, lock := openTestWriteDB(t, cfg)
-			if fail {
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_conversation_initialization BEFORE INSERT ON archive_metadata WHEN NEW.key = 'conversation_export_initialized' BEGIN SELECT RAISE(ABORT, 'index initialization failed'); END`)
-					return err
-				}))
-			}
+func scopedConversationArchive(t *testing.T) (config.Config, *db.DB, *writeOwnerLock) {
+	t.Helper()
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.DataDir = testDataDir(t)
+	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, seed.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, seed.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+	require.NoError(t, seed.Close())
+	promoteScopedUpgradeForTest(t, cfg.DBPath)
+	database, lock := openTestWriteDB(t, cfg)
+	return cfg, database, lock
+}
+
+func TestConversationExportDuringScopedWorkerHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pending bool
+		fail    bool
+	}{
+		{name: "no export index"},
+		{name: "pending visible text update", pending: true},
+		{name: "visible text update fails", pending: true, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, database, lock := scopedConversationArchive(t)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 			defer engine.Close()
+			if tc.pending {
+				_, err := database.EnsureConversationExportInitialized(t.Context())
+				require.NoError(t, err)
+				raw, err := sql.Open("sqlite3", cfg.DBPath)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES ('conversation_visible_backfill_pending', '1')`)
+				defer raw.Close()
+				require.NoError(t, err)
+				if tc.fail {
+					_, err = raw.ExecContext(t.Context(), `CREATE TRIGGER fail_visible_backfill BEFORE DELETE ON archive_metadata
+				WHEN OLD.key = 'conversation_visible_backfill_pending'
+				BEGIN SELECT RAISE(ABORT, 'visible backfill failed'); END`)
+					require.NoError(t, err)
+				}
+			}
+
 			called := false
 			restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				called = true
-				active, err := database.ConversationExportActive(ctx)
+				if !tc.pending {
+					return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+				}
+				page, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
+				if tc.fail {
+					assert.ErrorIs(t, err, db.ErrWriterClosed)
+					return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+				}
 				require.NoError(t, err)
-				assert.Equal(t, !fail, active)
+				require.Len(t, page.Changes, 1)
+				assert.Equal(t, "chat", page.Changes[0].SessionID)
 				return workerResult{Status: "ok", DiscoveryComplete: true}, nil
 			})
 			defer restore()
 			_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
 			require.NoError(t, err)
 			assert.True(t, called)
+			if !tc.pending {
+				active, err := database.ConversationExportActive(t.Context())
+				require.NoError(t, err)
+				assert.False(t, active)
+			}
 		})
 	}
 }
@@ -1184,7 +1221,7 @@ func TestSyncWorkerAcquiresWriteLockWhenDaemonYielded(t *testing.T) {
 	t.Cleanup(func() { RemoveDaemonRuntime(dataDir) })
 
 	// The daemon lives but has yielded: writer closed, write lock free.
-	database, lock, err := openWorkerWriteDB(t.Context(), cfg, false, nil)
+	database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 	require.NoError(t, err,
 		"worker must acquire while a yielded daemon still lives")
 	closeWriteDB(database, lock)
@@ -1200,7 +1237,7 @@ func TestSyncWorkerTeardownKeepsWriteOwnerLockWhenCloseFails(t *testing.T) {
 	defer restore()
 	_, cfg := writeDBConfigForTest(t)
 
-	database, lock, err := openWorkerWriteDB(t.Context(), cfg, false, nil)
+	database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 	require.NoError(t, err)
 
 	rows, err := database.Reader().Query(t.Context(), "SELECT 1")
@@ -1226,7 +1263,7 @@ func TestSyncWorkerRefusedWhenDaemonHoldsWriteLock(t *testing.T) {
 	t.Cleanup(func() { RemoveDaemonRuntime(dataDir) })
 	holdWriteOwnerLockForTest(t, dataDir) // daemon has NOT yielded the flock
 
-	_, _, err = openWorkerWriteDB(t.Context(), cfg, false, nil)
+	_, _, err = openWorkerWriteDB(t.Context(), cfg, nil)
 	require.Error(t, err,
 		"worker must be refused while the daemon still holds the write lock")
 	assert.ErrorContains(t, err, "write lock")
@@ -1643,5 +1680,48 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 		rebuilt, err := database.SearchContent(ctx, filter)
 		require.NoError(t, err)
 		assert.Equal(t, rebuilt, indexed[i])
+	}
+}
+
+func TestWorkerQueuesFirstSyncIndexes(t *testing.T) {
+	for _, killed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("killed=%t", killed), func(t *testing.T) {
+			ctx := t.Context()
+			cfg := testConfigWithClaudeFixture(t)
+			database, lock := openTestWriteDB(t, cfg)
+			if !syncTestHasFTS5(t, database) {
+				t.Skip("requires FTS5")
+			}
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{})
+			defer engine.Close()
+			if !killed {
+				// Exercise a normal sync after startup found no sessions.
+				engine.RecordStartupReconciled(sync.SyncStats{}, nil)
+			}
+			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+				var out bytes.Buffer
+				require.NoError(t, runSyncWorkerContext(ctx, cfg, req, &out))
+				if killed {
+					return workerResult{}, errors.New("worker killed")
+				}
+				return decodeSingleResult(t, &out), nil
+			})
+			defer restore()
+			_, err := workerWritePassLocked(ctx, ctx, cfg, engine, database, lock, "sync", nil)
+			if killed {
+				require.ErrorContains(t, err, "worker killed")
+			} else {
+				require.NoError(t, err)
+				for _, mode := range []string{"sync", "audit"} {
+					_, err = workerWritePassLocked(ctx, ctx, cfg, engine, database, lock, mode, nil)
+					require.NoError(t, err)
+					assertSyncIndexes(t, cfg.DBPath, 3, false, false)
+				}
+			}
+			assert.True(t, database.SearchRepairPending())
+			assertSyncIndexes(t, cfg.DBPath, 3, false, false)
+			require.NoError(t, database.RepairMessageFTS(ctx))
+			assertSyncIndexes(t, cfg.DBPath, 3, true, true)
+		})
 	}
 }

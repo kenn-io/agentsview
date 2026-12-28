@@ -134,8 +134,7 @@ func (s Sessions) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter
 	dialect := s.backend.Dialect()
 	rootFilter := f
 	rootFilter.IncludeChildren = false
-	rootWhere, args := db.BuildSessionBaseFilterSQL(rootFilter, dialect)
-	rootWhere += " AND " + db.BuildCanonicalRootWhere(dialect, "sessions", f.IncludeOrphans)
+	rootWhere, args := db.BuildSidebarRootSQL(rootFilter, dialect)
 	query := CountSessionsSQL(dialect.SignedAggregate("COUNT(*)"), rootWhere)
 	var total int
 	if err := s.backend.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {

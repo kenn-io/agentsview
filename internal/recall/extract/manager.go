@@ -16,7 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	recall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/secrets"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -1115,7 +1115,7 @@ func boundedLastError(err error) string {
 	if len(msg) <= maxStoredErrorBytes {
 		return msg
 	}
-	return stringutil.SafeTruncate(msg, maxStoredErrorBytes-len(marker)) + marker
+	return textcut.PrefixBytes(msg, maxStoredErrorBytes-len(marker)) + marker
 }
 
 func (m *Manager) discardSessionOutput(

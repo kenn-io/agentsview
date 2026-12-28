@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 func TestStagedMultiAgentToolObservationParity(t *testing.T) {
@@ -28,8 +29,8 @@ func TestStagedMultiAgentToolObservationParity(t *testing.T) {
 				staged, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, staged.Close()) }()
-				full := parser.NewCodexCollectingSink(0)
-				for _, sink := range []parser.CodexSessionSink{full, staged} {
+				full := codex.NewCodexCollectingSink(0)
+				for _, sink := range []codex.CodexSessionSink{full, staged} {
 					sink.AppendMessage(parser.ParsedMessage{Role: parser.RoleAssistant, ToolCalls: []parser.ParsedToolCall{{ToolUseID: "grep", ToolName: "Grep", Category: "Grep"}}})
 					sink.AppendToolResultEvent(t.Context(), "grep", nil, parser.ParsedToolResultEvent{Content: "No matches found", Status: "completed"})
 					sink.AppendMessage(parser.ParsedMessage{Role: parser.RoleAssistant, ToolCalls: []parser.ParsedToolCall{{ToolUseID: "read", ToolName: "Read", Category: "Read"}}})

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/signals"
 )
 
 // ConversationToolSummary describes what a session's tool calls did, without
@@ -301,7 +302,10 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		touchColumn = "tc.repository_touches"
 		order = " ORDER BY " + repositoryTouchOrderSQL("tc")
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT tc.session_id,tc.category,TRIM(COALESCE(tc.skill_name,'')),COALESCE(tc.observed_outcome,''),
+	rows, err = tx.QueryContext(ctx, `SELECT tc.session_id,tc.category,
+		 CASE WHEN `+NotWithdrawnSQL("m")+` THEN TRIM(COALESCE(tc.skill_name,'')) ELSE '' END,
+		 COALESCE(tc.observed_outcome,''),
+		 tc.message_id,tc.tool_name,COALESCE(tc.tool_use_id,''),
 		 tc.subagent_session_id,`+toolExecutionStartedSQL+`,`+toolExecutionCompletedSQL+`,s_sub.started_at,s_sub.ended_at,`+touchColumn+`
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
@@ -315,7 +319,8 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		var c call
 		var sessionID, skill string
 		var executionStart, executionEnd, subagentStart, subagentEnd, touches sql.NullString
-		if err := rows.Scan(&sessionID, &c.row.Category, &skill, &c.outcome, &c.row.SubagentSessionID,
+		if err := rows.Scan(&sessionID, &c.row.Category, &skill, &c.outcome,
+			&c.row.MessageID, &c.row.ToolName, &c.row.ToolUseID, &c.row.SubagentSessionID,
 			&executionStart, &executionEnd, &subagentStart, &subagentEnd, &touches); err != nil {
 			return err
 		}
@@ -370,21 +375,25 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		for _, total := range timing.ByCategory {
 			categories[total.Category] = ConversationToolCategory{Category: total.Category, Calls: total.CallCount, DurationMs: total.DurationMs}
 		}
+		observed, errored, timed := signals.SeenPatches{}, signals.SeenPatches{}, signals.SeenPatches{}
 		for j, c := range sessionCalls {
-			category := categories[c.row.Category]
-			switch c.outcome {
-			case "errored":
+			row := c.row
+			category := categories[row.Category]
+			if c.outcome == "errored" && !errored.Duplicate(row.MessageID, row.ToolName, row.ToolUseID) {
 				category.Errored++
-				category.Observed++
-			case "empty", "content":
-				category.Observed++
 			}
-			if intervals[j] != nil {
+			switch c.outcome {
+			case "errored", "empty", "content":
+				if !observed.Duplicate(row.MessageID, row.ToolName, row.ToolUseID) {
+					category.Observed++
+				}
+			}
+			if intervals[j] != nil && !timed.Duplicate(row.MessageID, row.ToolName, row.ToolUseID) {
 				category.Timed++
 			}
-			categories[c.row.Category] = category
-			if c.row.SkillName != nil {
-				skills[*c.row.SkillName]++
+			categories[row.Category] = category
+			if row.SkillName != nil {
+				skills[*row.SkillName]++
 			}
 		}
 		for _, category := range categories {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 func newDBStripCommand() *cobra.Command {
@@ -36,6 +38,17 @@ func newDBImageCommand(
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !images {
 				return fmt.Errorf("db %s requires --images", name)
+			}
+			// An empty filter matches every session, so an unset script variable
+			// would change the whole archive.
+			if cmd.Flags().Changed("project") && project == "" {
+				return errors.New("--project must not be empty")
+			}
+			if cmd.Flags().Changed("before") && !timeutil.IsValidDate(before) {
+				return cliValidationError(
+					fmt.Errorf("invalid --before %q", before),
+					"use a valid calendar date as YYYY-MM-DD",
+				)
 			}
 			jsonOutput := outputFormat(cmd) == "json"
 			if jsonOutput && !yes && !dryRun {

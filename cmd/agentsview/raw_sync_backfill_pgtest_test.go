@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -115,7 +116,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	roots, err := checkpoint.BackfillRoots(t.Context(), "migration-a", parser.AgentClaude)
 	require.NoError(t, err)
 	require.Len(t, roots, 1)
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{roots[0].LocalPath}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{roots[0].LocalPath}})
 	require.True(t, ok)
 	discovered, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -326,7 +327,7 @@ func TestRawSyncBackfillCommandRefusesChecksumFailure(t *testing.T) {
 	roots, err := checkpoint.BackfillRoots(t.Context(), "checksum-a", parser.AgentClaude)
 	require.NoError(t, err)
 	require.Len(t, roots, 1)
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{roots[0].LocalPath}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{roots[0].LocalPath}})
 	require.True(t, ok)
 	discovered, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)

@@ -14,6 +14,9 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/zed"
 )
 
 type hintRecordingFactory struct {
@@ -142,7 +145,7 @@ func setupStoredHintWindsurfFixture(tb testing.TB, hintCount int) (*Engine, stri
 		},
 	}, &engineSources{
 		agentDirs:         map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 	return engine, path
 }
@@ -221,7 +224,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 				require.NoError(t, err)
 				require.NoError(t, store.Close())
 				writeWALWithFrames(t, path)
-				return root, path + "-wal", parser.ZedSQLiteVirtualPath(path, "deleted")
+				return root, path + "-wal", zed.ZedSQLiteVirtualPath(path, "deleted")
 			},
 		},
 		{
@@ -268,7 +271,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 				require.NoError(t, err)
 				require.NoError(t, store.Close())
 				writeWALWithFrames(t, path)
-				return root, path + "-wal", parser.KiroSQLiteVirtualPath(path, "deleted")
+				return root, path + "-wal", kiro.KiroSQLiteVirtualPath(path, "deleted")
 			},
 		},
 		{
@@ -320,7 +323,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 				},
 			}, &engineSources{
 				agentDirs:         map[parser.AgentType][]string{tc.agent: {root}},
-				providerFactories: providerFactoryMap(parser.ProviderFactories()),
+				providerFactories: providerFactoryMap(providers.Factories()),
 			})
 
 			files := requireClassifyProviderChangedPath(t, engine, changedPath)

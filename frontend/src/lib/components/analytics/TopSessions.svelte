@@ -4,16 +4,11 @@
   import { sessions } from "../../stores/sessions.svelte.js";
   import { getSessionStatus } from "../../stores/sessionStatus.svelte.js";
   import { router } from "../../stores/router.svelte.js";
-  import { formatCount } from "../../utils/format.js";
+  import { formatCount, truncate } from "../../utils/format.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
   import { overlayScrollbars, StatusDot } from "@kenn-io/kit-ui";
   import { sessionStatusLabel } from "../../utils/sessionStatus.js";
   import { m } from "../../i18n/index.js";
-
-  function truncate(text: string, max: number): string {
-    if (text.length <= max) return text;
-    return text.slice(0, max - 1) + "\u2026";
-  }
 
   function sessionLabel(session: {
     id: string;

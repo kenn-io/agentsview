@@ -1,7 +1,9 @@
 package sync
 
 import (
+	"context"
 	"fmt"
+	"log"
 	"time"
 )
 
@@ -25,6 +27,19 @@ func (e *Engine) beginChangedPathPass(paths []string) changedPathPassSummary {
 		started:           time.Now(),
 		contentChecks:     e.contentChecks.Load(),
 		contentCheckBytes: e.contentCheckBytes.Load(),
+	}
+}
+
+type omitChangedPathSummary struct{}
+
+// WithoutChangedPathSummary skips per-pass diagnostics for frequent session checks.
+func WithoutChangedPathSummary(ctx context.Context) context.Context {
+	return context.WithValue(ctx, omitChangedPathSummary{}, true)
+}
+
+func (s changedPathPassSummary) log(ctx context.Context, e *Engine, stats *SyncStats) {
+	if ctx.Value(omitChangedPathSummary{}) == nil {
+		log.Print(s.finish(e, *stats))
 	}
 }
 

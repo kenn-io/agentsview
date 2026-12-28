@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 // SyncCodexRetryLogs reads new retry warnings from every enabled local Codex
@@ -75,7 +76,7 @@ func (e *Engine) syncCodexRetryStore(ctx context.Context, store string) error {
 		allowsCwd = e.cwdFilter.allows
 	}
 	awaitsRollout := false
-	return parser.ReadCodexRetryLog(ctx, store, cursor, func(ctx context.Context, events []parser.CodexRetryLogEvent, next parser.CodexRetryLogCursor) error {
+	return codex.ReadCodexRetryLog(ctx, store, cursor, func(ctx context.Context, events []parser.CodexRetryLogEvent, next parser.CodexRetryLogCursor) error {
 		release, err := HoldWriteTurn(ctx)
 		if err != nil {
 			return err

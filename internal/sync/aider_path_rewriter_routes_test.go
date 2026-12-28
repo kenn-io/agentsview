@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 type recordingProviderFactory struct {
@@ -41,7 +42,7 @@ func TestAiderPathRewriterSurvivesChangedAndParseDiffRoutes(t *testing.T) {
 	}
 
 	var aiderFactory parser.ProviderFactory
-	for _, candidate := range parser.ProviderFactories() {
+	for _, candidate := range providers.Factories() {
 		if candidate.Definition().Type == parser.AgentAider {
 			aiderFactory = candidate
 			break

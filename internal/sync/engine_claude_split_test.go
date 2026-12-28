@@ -16,6 +16,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -105,7 +107,7 @@ func (p *claudeIncrementalErrorProvider) ParseIncremental(
 func claudeSplitFactory(t *testing.T) parser.ProviderFactory {
 	t.Helper()
 	var factory parser.ProviderFactory
-	for _, f := range parser.ProviderFactories() {
+	for _, f := range providers.Factories() {
 		if f.Definition().Type == parser.AgentClaude {
 			factory = f
 		}
@@ -614,7 +616,7 @@ func TestClaudeIncrementalSplitBeyondWindowFallsBack(t *testing.T) {
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 	shape := claudeSplitShapes["cumulative_text"]
 	lines := append([]string(nil), shape.lines...)
-	large := strings.Repeat("x", parser.ClaudeSplitScanWindow+1)
+	large := strings.Repeat("x", claude.ClaudeSplitScanWindow+1)
 	lines[2] = strings.Replace(lines[2], "Hello", large, 1)
 	lines[3] = strings.Replace(lines[3], "Hello world", large+" done", 1)
 	path := filepath.Join(dir, "proj", "split-large.jsonl")

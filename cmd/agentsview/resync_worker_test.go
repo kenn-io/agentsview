@@ -109,6 +109,7 @@ func TestForegroundResyncRunnerAbortedResyncFallsBackIncremental(t *testing.T) {
 	stats, err := runner(t.Context(), nil)
 
 	require.NoError(t, err)
+	assert.Contains(t, stats.RebuildRefused, "kept the existing archive")
 	assert.False(t, stats.Aborted,
 		"a safely aborted resync must fall back to an incremental sync")
 	assert.True(t, engine.StartupReconciled(),

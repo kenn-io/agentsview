@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { truncate } from "../../utils/format.js";
   import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { searchBlock } from "../../search/session-block.svelte.js";
   import { searchCollapsed } from "../../search/component-state.js";
@@ -25,7 +26,7 @@
   ));
 
   let previewLine = $derived(
-    content.split("\n")[0]?.slice(0, 80) ?? "",
+    truncate(content.split("\n")[0] ?? "", 80),
   );
 </script>
 

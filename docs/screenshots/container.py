@@ -1,5 +1,6 @@
 """Run one Docker container and remove it when its worker is interrupted."""
 
+import os
 import re
 import signal
 import subprocess
@@ -18,6 +19,15 @@ def stop_all():
         _stopping = True
         for process in _active:
             process.kill()
+
+
+def caller():
+    """The user and group that own the caller's mounted files inside a container.
+
+    Rootless Docker shows the caller as root, and no other user there owns them.
+    """
+    options = subprocess.check_output(["docker", "info", "--format", "{{.SecurityOptions}}"], text=True)
+    return (0, 0) if "name=rootless" in options else (os.getuid(), os.getgid())
 
 
 def interrupt(_signum, _frame):

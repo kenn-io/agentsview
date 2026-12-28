@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -39,18 +39,17 @@ func TestLocalEncoderPrepareDuringFailedInstall(t *testing.T) {
 	require.ErrorIs(t, encoder.Prepare(t.Context()), installErr)
 }
 
-func TestLocalEmbeddingsBuildConsent(t *testing.T) {
+func TestLocalEmbeddingsBuildDownload(t *testing.T) {
 	oldEndpoint, oldInstall, oldInspect := localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings
 	t.Cleanup(func() {
 		localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings = oldEndpoint, oldInstall, oldInspect
 	})
 	for _, daemon := range []bool{false, true} {
-		for _, state := range []string{"declined", "approved", "running", "full rebuild"} {
+		for _, state := range []string{"missing", "running", "full rebuild"} {
 			if daemon && state == "running" {
 				continue
 			}
 			t.Run(fmt.Sprintf("daemon=%t/%s", daemon, state), func(t *testing.T) {
-				approve := state != "declined"
 				dir := testDataDir(t)
 				writeTestConfig(t, dir, "[vector]\nenabled = true\n")
 				seedEmbeddableArchive(t, dir)
@@ -101,32 +100,24 @@ func TestLocalEmbeddingsBuildConsent(t *testing.T) {
 					})
 				}
 				var out bytes.Buffer
-				answer := "n\n"
-				if approve {
-					answer = "y\n"
-				}
+				answer := ""
 				opts := EmbeddingsBuildOptions{Yes: true}
 				if state == "full rebuild" {
 					opts = EmbeddingsBuildOptions{FullRebuild: true}
-					answer = "y\ny\n"
+					answer = "y\n"
 				}
 				err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader(answer), opts)
 				if state == "running" {
 					assert.NotContains(t, out.String(), "Download")
 				} else {
-					assert.Contains(t, out.String(), "Download approximately 290 MB")
+					assert.Contains(t, out.String(), "Downloading approximately 290 MB")
 				}
-				if approve {
-					require.NoError(t, err)
-					if !daemon {
-						assert.Contains(t, out.String(), "Embedded 2 documents")
-					}
-				} else {
-					require.EqualError(t, err, "embedding download declined; approve installation to use local embeddings")
-					assert.NoFileExists(t, filepath.Join(dir, "vectors.db"))
+				require.NoError(t, err)
+				if !daemon {
+					assert.Contains(t, out.String(), "Embedded 2 documents")
 				}
-				assert.Equal(t, approve && daemon, dispatched)
-				assert.Equal(t, approve, installed)
+				assert.Equal(t, daemon, dispatched)
+				assert.True(t, installed)
 			})
 		}
 	}
@@ -163,7 +154,7 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		_, err = encoder.Encode(t.Context(), []string{"hello"})
 		require.NoError(t, err)
 	})
-	t.Run("refresh approval guidance and install errors", func(t *testing.T) {
+	t.Run("refresh after a server stops and report missing files", func(t *testing.T) {
 		first := newEmbeddingsStubServer(t, 4)
 		second := newEmbeddingsStubServer(t, 4)
 		t.Cleanup(first.Close)
@@ -191,7 +182,8 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		assert.Equal(t, first.URL+"/v1", endpoint)
 		first.Close()
 		_, err = encode.Encode(t.Context(), []string{"hello"})
-		require.Error(t, err)
+		require.ErrorAs(t, err, new(*embedclient.TransportError))
+		assert.Equal(t, 1, discoveries)
 		vectors, err := encode.Encode(t.Context(), []string{"hello"})
 		require.NoError(t, err)
 		assert.Equal(t, [][]float32{{1, 1, 1, 1}}, vectors)
@@ -203,13 +195,16 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
 		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 			require.NotNil(t, opts.Confirm)
-			_, err := opts.Confirm(ctx, 290_000_000)
+			approved, err := opts.Confirm(ctx, 290_000_000)
+			require.False(t, approved)
 			return embedlocal.Installation{}, fmt.Errorf("install: %w", err)
 		}
+		query, err := newVectorQueryEncoder(c, "")
+		require.NoError(t, err)
+		_, err = query.Encode(t.Context(), []string{"hello"})
+		require.ErrorIs(t, err, errLocalModelMissing)
 		encoders, err := vectorDocumentEncoderSet(c)
 		require.NoError(t, err)
-		_, err = encoders.ByName["shared"].Encode(t.Context(), []string{"hello"})
-		require.EqualError(t, err, "local embeddings: run agentsview index embeddings build to approve the first download")
 		cause := errors.New("install lock failed")
 		installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
 			return embedlocal.Installation{}, fmt.Errorf("install interrupted: %w", cause)
@@ -217,7 +212,7 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		_, err = encoders.ByName["shared"].Encode(t.Context(), []string{"hello"})
 		require.ErrorIs(t, err, cause)
 	})
-	t.Run("prepare fails on a missing model before any encode", func(t *testing.T) {
+	t.Run("prepare downloads a missing model before any encode", func(t *testing.T) {
 		oldInspect := inspectLocalEmbeddings
 		t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
 		var missingBytes int64
@@ -228,10 +223,14 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		discoveries := 0
 		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
 			discoveries++
+			if discoveries == 2 {
+				return "http://localhost:1234/v1", nil
+			}
 			return "", embedlocal.ErrNotFound
 		}
 		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-			_, err := opts.Confirm(ctx, missingBytes)
+			approved, err := opts.Confirm(ctx, missingBytes)
+			require.True(t, approved)
 			return embedlocal.Installation{}, err
 		}
 		encoders, err := vectorDocumentEncoderSet(c)
@@ -243,8 +242,8 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		assert.Zero(t, discoveries, "installed files must not start a server before a batch encodes")
 
 		missingBytes = 290_000_000
-		require.ErrorIs(t, prepare(t.Context()), errLocalDownloadNotApproved)
-		assert.Equal(t, 1, discoveries)
+		require.NoError(t, prepare(t.Context()))
+		assert.Equal(t, 2, discoveries)
 	})
 	t.Run("cancellation does not wait for another discovery", func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})

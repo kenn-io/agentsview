@@ -16,12 +16,24 @@ linters:
     custom:
       kennlint:
         settings:
+          enable: [packagesize]
+          packagesize:
+            max-lines: 100000
+            # Larger packages. Lower a ceiling when a package shrinks; do not raise it.
+            ceilings:
+              - go.kenn.io/agentsview/cmd/agentsview=163000
+              - go.kenn.io/agentsview/internal/db=302000
+              - go.kenn.io/agentsview/internal/sync=153000
           benchtest:
             enabled: true
   exclusions:
     paths:
       - node_modules/
     rules:
+      # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
+      - linters:
+          - errcheck
+        source: '(^|[\s;])<-[\w.]+(:|;|\s*$|\s\})'
       - linters:
           - modernize
         text: "omitzero:"

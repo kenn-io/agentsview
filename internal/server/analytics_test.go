@@ -366,6 +366,14 @@ func TestAnalyticsSummary(t *testing.T) {
 		)
 	})
 
+	t.Run("ExcludeProject", func(t *testing.T) {
+		w := te.get(t, buildURLWithRange("summary", map[string]string{"exclude_project": "alpha"}))
+		assertStatus(t, w, http.StatusOK)
+		resp := decode[db.AnalyticsSummary](t, w)
+		assert.Equal(t, 1, resp.TotalSessions)
+		assert.Equal(t, 30, resp.TotalMessages)
+	})
+
 	t.Run("ModelFilter", func(t *testing.T) {
 		w := te.get(t, buildURLWithRange("summary", map[string]string{
 			"timezone": "UTC",

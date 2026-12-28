@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pricing/catalog"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/server"
@@ -111,10 +112,17 @@ func TestMain(m *testing.M) {
 			// cannot hold that lock past the fixture's HTTP deadline.
 			catalog.Transport = pricingCatalogTransport{}
 		}
-		if grace := os.Getenv(testStartupSyncGraceVar); grace != "" {
-			var err error
-			if deferredStartupSyncGracePeriod, err = time.ParseDuration(grace); err != nil {
-				panic(err)
+		// Tests wait for these children, so poll quickly for startup.
+		atomic.StoreInt64(&startProbeTickNanos, int64(20*time.Millisecond))
+		for name, target := range map[string]*time.Duration{
+			testStartupSyncGraceVar: &deferredStartupSyncGracePeriod,
+			testServeDrainVar:       &serveDrainTimeout,
+		} {
+			if value := os.Getenv(name); value != "" {
+				var err error
+				if *target, err = time.ParseDuration(value); err != nil {
+					panic(err)
+				}
 			}
 		}
 		main()
@@ -192,6 +200,10 @@ func testRuntimeRootEnv() []string {
 // testStartupSyncGraceVar shortens the startup sync grace period in real CLI
 // child processes, for tests that wait for a deferred sync to run.
 const testStartupSyncGraceVar = "AGENTSVIEW_TEST_STARTUP_SYNC_GRACE"
+
+// testServeDrainVar shortens the wait for open requests when a real CLI child
+// process stops serving, for tests that keep a request open on purpose.
+const testServeDrainVar = "AGENTSVIEW_TEST_SERVE_DRAIN"
 
 // Some helpers strip AGENTSVIEW_* from child environments.
 const testRuntimeRootVar = "AVTEST_RUNTIME_ROOT"
@@ -331,7 +343,7 @@ func TestHostedRuntimeClaudeFixtureHasTwoPreparedMessages(t *testing.T) {
 	path := filepath.Join(root, "project", "runtime-session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, hostedRuntimeClaudeFixture(), 0o400))
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	factory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}, Machine: "hosted"})
 	outcome, err := provider.Parse(parser.WithoutFilesystemProjectDiscovery(t.Context()), parser.ParseRequest{Source: parser.SourceRef{Provider: parser.AgentClaude, DisplayPath: path, Key: path, ProjectHint: "project"}})
