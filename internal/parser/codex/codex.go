@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // Codex JSONL entry types.
@@ -1134,8 +1135,7 @@ func codexLocalShellInput(payload gjson.Result) string {
 	if !ok || len(commands) != 1 || !argv.IsArray() {
 		return "{}"
 	}
-	cmd, _ := json.Marshal(commands[0])
-	return `{"command":` + argv.Raw + `,"cmd":` + string(cmd) + "}"
+	return `{"command":` + argv.Raw + `,"cmd":` + stringutil.QuoteJSON(commands[0]) + "}"
 }
 
 func (b *codexSessionBuilder) handleFunctionCall(

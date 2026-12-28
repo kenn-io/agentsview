@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/agentsview/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestParseTrendTerms(t *testing.T) {
@@ -771,4 +771,35 @@ func TestTrendsUseUserDialogue(t *testing.T) {
 	err = d.VisitTrendMessages(t.Context(), f, []string{"dialogue"}, func(_, content string, _ time.Time) { contents = append(contents, content) })
 	require.NoError(t, err)
 	assert.Equal(t, []string{"typed", "imagepayload"}, contents)
+}
+
+func TestParseTrendTermsRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	_, err := ParseTrendTerms([]string{"seam", "\xff"})
+	require.ErrorContains(t, err, "valid UTF-8")
+}
+
+func TestTrendsKeptVariantRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	// Two such term lists must not share one cache key.
+	key, err := TrendsKeptVariant([]TrendTermInput{{Term: "\xff"}}, "week")
+	require.Error(t, err)
+	assert.Empty(t, key)
+}
+
+func TestEncodeCursorRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	cursor, err := testDB(t).EncodeCursor(SessionCursor{ID: "s1", Value: "\xff"})
+	require.Error(t, err)
+	assert.Empty(t, cursor)
+}
+
+func TestSessionExportFiltersEqualRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	equal, err := sessionExportFiltersEqual(
+		sessionExportCursorFilters{Project: "\xff"},
+		sessionExportCursorFilters{Project: "\xfe"},
+	)
+	require.Error(t, err)
+	assert.False(t, equal)
 }
