@@ -32,11 +32,9 @@ var (
 	largeSessionTemplateBuildMu sync.Mutex
 
 	largeSessionOnlyOnce sync.Once
-	largeSessionOnlyDir  string
 	largeSessionOnlyPath string
 
 	largeSessionPoisonOnce sync.Once
-	largeSessionPoisonDir  string
 	largeSessionPoisonPath string
 )
 
@@ -83,12 +81,12 @@ func openLargeSessionFixtureDB(b *testing.B, parentDir string, withFKPoison bool
 	var src string
 	if withFKPoison {
 		largeSessionPoisonOnce.Do(func() {
-			largeSessionPoisonDir, largeSessionPoisonPath = buildLargeSessionFixtureTemplate(b, true)
+			largeSessionPoisonPath = buildLargeSessionFixtureTemplate(b, true)
 		})
 		src = largeSessionPoisonPath
 	} else {
 		largeSessionOnlyOnce.Do(func() {
-			largeSessionOnlyDir, largeSessionOnlyPath = buildLargeSessionFixtureTemplate(b, false)
+			largeSessionOnlyPath = buildLargeSessionFixtureTemplate(b, false)
 		})
 		src = largeSessionOnlyPath
 	}
@@ -123,7 +121,7 @@ func routeDBBenchLogs(b *testing.B) {
 
 func buildLargeSessionFixtureTemplate(
 	tb testing.TB, withFKPoison bool,
-) (string, string) {
+) string {
 	tb.Helper()
 
 	largeSessionTemplateBuildMu.Lock()
@@ -153,7 +151,7 @@ func buildLargeSessionFixtureTemplate(
 	require.NoError(tb, d.CheckpointWALTruncate(ctx),
 		"checkpoint large-session template")
 	require.NoError(tb, d.Close(), "close large-session template")
-	return dir, path
+	return path
 }
 
 func seedCrossSessionFKGrowth(tb testing.TB, d *DB, sessionID string, neighbors, toolCallsEach int) {

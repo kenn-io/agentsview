@@ -33,7 +33,7 @@ func keptAnalytics[T analyticsReport](ctx context.Context, db *DB, panel string,
 }
 
 func keptAnalyticsWithIdentity[T analyticsReport](ctx context.Context, db *DB, panel string, f AnalyticsFilter, load func(context.Context, AnalyticsFilter, string) (T, error)) (T, error) {
-	if db.readOnly || TerminationUsesTime(f.Termination) {
+	if db.ReadOnly() || TerminationUsesTime(f.Termination) {
 		return load(ctx, f, "")
 	}
 	key, err := json.Marshal(f, json.Deterministic(true))

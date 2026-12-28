@@ -32,7 +32,7 @@ func BenchmarkRealDBUsagePayload(b *testing.B) {
 	reader.SetMaxOpenConns(4)
 	defer reader.Close()
 	d := &DB{path: path}
-	d.reader.Store(reader)
+	d.SwapReaderForTest(reader)
 	d.UsageCache = newUsageCacheManager(filepath.Join(b.TempDir(), "sessions.db"))
 	d.UsageCache.attachArchive(d)
 	defer d.UsageCache.Close()
@@ -91,7 +91,7 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 	defer reader.Close()
 
 	d := &DB{path: path}
-	d.reader.Store(reader)
+	d.SwapReaderForTest(reader)
 	d.UsageCache = newUsageCacheManager(filepath.Join(b.TempDir(), "sessions.db"))
 	d.UsageCache.attachArchive(d)
 	defer d.UsageCache.Close()
@@ -240,7 +240,7 @@ func BenchmarkRealDBUsageRollupOracle(b *testing.B) {
 	b.Cleanup(func() { require.NoError(b, reader.Close()) })
 
 	database := &DB{path: path}
-	database.reader.Store(reader)
+	database.SwapReaderForTest(reader)
 	database.UsageCache = newUsageCacheManager(
 		filepath.Join(b.TempDir(), "sessions.db"))
 	database.UsageCache.attachArchive(database)

@@ -118,7 +118,7 @@ func (db *DB) loadArtifactExportData(
 		return nil, ArtifactExportData{}, err
 	}
 	db.connMu.RLock()
-	reader := db.reader.Load()
+	reader := db.RawReader()
 	if reader == nil {
 		db.connMu.RUnlock()
 		return nil, ArtifactExportData{}, errors.New("database is closed")

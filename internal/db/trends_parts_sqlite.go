@@ -10,7 +10,7 @@ import (
 
 func (db *DB) trendsPartsDisk() {
 	db.trendsDiskOnce.Do(func() {
-		if db.readOnly || db.UsageOnlyStorage() || db.Path() == "" {
+		if db.ReadOnly() || db.UsageOnlyStorage() || db.Path() == "" {
 			return
 		}
 		sum := sha256.Sum256([]byte(db.Path()))

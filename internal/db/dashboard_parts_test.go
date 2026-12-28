@@ -73,14 +73,14 @@ func TestDashboardPartsMatchScans(t *testing.T) {
 		require.NoError(t, err)
 		velocity, err := d.analyticsVelocity(ctx, filter)
 		require.NoError(t, err)
-		d.readOnly = true
+		d.SetReadOnlyForTest(true)
 		scanActivity, err := d.GetAnalyticsActivity(ctx, filter, "day")
 		require.NoError(t, err)
 		scanHours, err := d.GetAnalyticsHourOfWeek(ctx, filter)
 		require.NoError(t, err)
 		scanVelocity, err := d.analyticsVelocity(ctx, filter)
 		require.NoError(t, err)
-		d.readOnly = false
+		d.SetReadOnlyForTest(false)
 		assert.Equal(t, scanActivity, activity)
 		assert.Equal(t, scanHours, hours)
 		assert.Equal(t, scanVelocity, velocity)
@@ -208,7 +208,7 @@ func TestDashboardPartsDiskPreservesZeroFirstResponse(t *testing.T) {
 	got, err := reopened.GetAnalyticsVelocity(ctx, f)
 	require.NoError(t, err)
 	assert.Zero(t, reads)
-	reopened.readOnly = true
+	reopened.SetReadOnlyForTest(true)
 	want, err := reopened.GetAnalyticsVelocity(ctx, f)
 	require.NoError(t, err)
 	require.Len(t, got.ByAgent, 2)
@@ -311,12 +311,12 @@ func TestDashboardPartsRawMessageEdits(t *testing.T) {
 			assert.Equal(t, tc.messages, activity.Series[0].Messages)
 			assert.Equal(t, tc.tools, activity.Series[0].ToolCalls)
 			assert.InDelta(t, tc.chars, velocity.Overall.CharsPerActiveMin, 0)
-			d.readOnly = true
+			d.SetReadOnlyForTest(true)
 			scanActivity, err := d.GetAnalyticsActivity(ctx, f, "day")
 			require.NoError(t, err)
 			scanVelocity, err := d.GetAnalyticsVelocity(ctx, f)
 			require.NoError(t, err)
-			d.readOnly = false
+			d.SetReadOnlyForTest(false)
 			assert.Equal(t, scanActivity, activity)
 			assert.Equal(t, scanVelocity, velocity)
 		})
@@ -658,14 +658,14 @@ func TestDashboardPartsWorksWhenWriterClosed(t *testing.T) {
 	f := AnalyticsFilter{Timezone: "UTC"}
 
 	// Record the direct reads without building dashboard parts or stamping the dirty session.
-	d.readOnly = true
+	d.SetReadOnlyForTest(true)
 	activity, err := d.GetAnalyticsActivity(ctx, f, "day")
 	require.NoError(t, err)
 	hours, err := d.GetAnalyticsHourOfWeek(ctx, f)
 	require.NoError(t, err)
 	velocity, err := d.GetAnalyticsVelocity(ctx, f)
 	require.NoError(t, err)
-	d.readOnly = false
+	d.SetReadOnlyForTest(false)
 	require.Len(t, activity.Series, 1)
 	assert.Equal(t, 2, activity.Series[0].Messages)
 	assert.Equal(t, 1, activity.Series[0].ToolCalls)
@@ -698,14 +698,14 @@ func TestDashboardPartsDoNotWaitOnWriterLock(t *testing.T) {
 	insertSession(t, d, "s", "project", func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z"); s.MessageCount = 2 })
 	insertMessages(t, d, userMsgAt("s", 0, "hello", "2024-06-01T09:00:00Z"), asstMsgAt("s", 1, "answer", "2024-06-01T09:01:00Z"))
 	f := AnalyticsFilter{Timezone: "UTC"}
-	d.readOnly = true
+	d.SetReadOnlyForTest(true)
 	activity, err := d.GetAnalyticsActivity(ctx, f, "day")
 	require.NoError(t, err)
 	hours, err := d.GetAnalyticsHourOfWeek(ctx, f)
 	require.NoError(t, err)
 	velocity, err := d.analyticsVelocity(ctx, f)
 	require.NoError(t, err)
-	d.readOnly = false
+	d.SetReadOnlyForTest(false)
 	d.Mu.Lock()
 	done := make(chan struct{}, 3)
 	go func() {
@@ -771,16 +771,16 @@ func TestDashboardPartsDirtySessionReuseAndInvalidation(t *testing.T) {
 	require.NoError(t, err)
 	got, err := d.analyticsVelocity(ctx, f)
 	require.NoError(t, err)
-	d.readOnly = true
+	d.SetReadOnlyForTest(true)
 	want, err := d.analyticsVelocity(ctx, f)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	d.readOnly = false
+	d.SetReadOnlyForTest(false)
 	_, err = d.Writer().ExecContext(ctx, `UPDATE messages SET has_thinking=1 WHERE session_id='s' AND ordinal=1`)
 	require.NoError(t, err)
 	activity, err := d.GetAnalyticsActivity(ctx, f, "day")
 	require.NoError(t, err)
-	d.readOnly = true
+	d.SetReadOnlyForTest(true)
 	scan, err := d.GetAnalyticsActivity(ctx, f, "day")
 	require.NoError(t, err)
 	assert.Equal(t, scan, activity)
@@ -830,10 +830,10 @@ func TestDashboardPartsDirtyFillChangesAfterWrite(t *testing.T) {
 	close(unblock)
 	require.NoError(t, <-done)
 	require.NoError(t, got.err)
-	d.readOnly = true
+	d.SetReadOnlyForTest(true)
 	want, err := d.analyticsVelocity(ctx, f)
 	require.NoError(t, err)
-	d.readOnly = false
+	d.SetReadOnlyForTest(false)
 	assert.Equal(t, want, got.value)
 	again, err := d.GetAnalyticsVelocity(ctx, f)
 	require.NoError(t, err)

@@ -35,7 +35,7 @@ func (db *DB) StartUsageCacheBackfill(ctx context.Context) error {
 }
 
 func (db *DB) startUsageCacheBackfill(ctx context.Context, rerunIfActive bool) error {
-	if db.readOnly {
+	if db.ReadOnly() {
 		return errors.New("usage cache background backfill requires a writable archive")
 	}
 	if ctx == nil {

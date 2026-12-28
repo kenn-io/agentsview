@@ -124,7 +124,7 @@ func TestUsageIndexesMigration(t *testing.T) {
 		[]string{"timestamp", "session_id", "ordinal", "model"})
 
 	var sessions int
-	row := d.reader.Load().QueryRowContext(t.Context(), `SELECT count(*) FROM sessions`)
+	row := d.RawReader().QueryRowContext(t.Context(), `SELECT count(*) FROM sessions`)
 	requireNoError(t, row.Scan(&sessions), "count sessions")
 	require.Equal(t, 1, sessions, "session row must survive migration")
 }

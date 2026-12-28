@@ -91,17 +91,21 @@ func OpenUnmanaged(tb testing.TB, path, label string) *db.DB {
 	return d
 }
 
+// FixtureDir holds fixtures that tests of one package share. Main removes it.
+var FixtureDir string
+
 // Main runs a package's tests with the usage cache in a directory of their own.
 func Main(m *testing.M) {
-	dir, err := os.MkdirTemp("", "agentsview-db-fixtures-*")
+	var err error
+	FixtureDir, err = os.MkdirTemp("", "agentsview-db-fixtures-*")
 	if err != nil {
 		panic(err)
 	}
-	if err := os.Setenv("CACHE_DIRECTORY", filepath.Join(dir, "cache")); err != nil {
+	if err := os.Setenv("CACHE_DIRECTORY", filepath.Join(FixtureDir, "cache")); err != nil {
 		panic(err)
 	}
 	code := m.Run()
-	_ = os.RemoveAll(dir)
+	_ = os.RemoveAll(FixtureDir)
 	os.Exit(code)
 }
 
@@ -117,7 +121,7 @@ func EnsureAt(tb testing.TB, path string) {
 func ensureAt(tb testing.TB, path string) bool {
 	tb.Helper()
 	return ensureAtWith(tb, path, func(path string) error {
-		return copyTemplateTo(tb.Context(), path)
+		return CopyTemplate(tb, path)
 	})
 }
 
@@ -157,9 +161,11 @@ var (
 	errTemplate   error
 )
 
-func copyTemplateTo(ctx context.Context, dst string) error {
+// CopyTemplate writes a new archive with the current schema to dst.
+func CopyTemplate(tb testing.TB, dst string) error {
+	tb.Helper()
 	templateOnce.Do(func() {
-		templateFiles, errTemplate = buildTemplate(ctx)
+		templateFiles, errTemplate = buildTemplate(tb.Context())
 	})
 	if errTemplate != nil {
 		return errTemplate

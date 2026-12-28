@@ -2992,7 +2992,6 @@ func statsIsolateGit(t *testing.T) {
 
 var (
 	statsOutcomeRepoOnce sync.Once
-	statsOutcomeRepoDir  string
 	statsOutcomeRepoPath string
 )
 
@@ -3002,7 +3001,6 @@ func statsOutcomeRepo(t *testing.T) string {
 	statsOutcomeRepoOnce.Do(func() {
 		dir := filepath.Join(testDBFixtureTempDir, "stats-outcome")
 		require.NoError(t, os.MkdirAll(dir, 0o700), "create stats outcome repo dir")
-		statsOutcomeRepoDir = dir
 		statsOutcomeRepoPath = filepath.Join(dir, "repo")
 		statsInitRepoAt(t, statsOutcomeRepoPath)
 		// Three commits by test@example.com with known LOC counts.

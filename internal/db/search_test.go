@@ -866,9 +866,9 @@ func recordReads(t *testing.T, d *DB, parts ...string) *readinessConnector {
 		},
 	}
 	reader := sql.OpenDB(recorder)
-	original := d.reader.Swap(reader)
+	original := d.SwapReaderForTest(reader)
 	t.Cleanup(func() {
-		d.reader.Store(original)
+		d.SwapReaderForTest(original)
 		assert.NoError(t, reader.Close())
 	})
 	return recorder
@@ -1124,9 +1124,9 @@ func TestSearchRecencyWalkFilteredSnapshot(t *testing.T) {
 		return false
 	}}
 	reader := sql.OpenDB(recorder)
-	original := d.reader.Swap(reader)
+	original := d.SwapReaderForTest(reader)
 	t.Cleanup(func() {
-		d.reader.Store(original)
+		d.SwapReaderForTest(original)
 		assert.NoError(t, reader.Close())
 	})
 	got, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
@@ -1409,9 +1409,9 @@ func searchPlan(t *testing.T, d *DB, f SearchFilter) []string {
 		},
 	}
 	reader := sql.OpenDB(recorder)
-	original := d.reader.Swap(reader)
+	original := d.SwapReaderForTest(reader)
 	t.Cleanup(func() {
-		d.reader.Store(original)
+		d.SwapReaderForTest(original)
 		assert.NoError(t, reader.Close())
 	})
 	_, err := d.Search(t.Context(), f)
@@ -2088,7 +2088,7 @@ func TestSearchExactPhraseTieBeforePagination(t *testing.T) {
 	}
 	origMaxSessions := searchRankWalkMaxSessions
 	t.Cleanup(func() { searchRankWalkMaxSessions = origMaxSessions })
-	d.readOnly = true
+	d.SetReadOnlyForTest(true)
 	for _, limit := range []int{origMaxSessions, 0} {
 		searchRankWalkMaxSessions = limit
 		page, err := d.Search(t.Context(), SearchFilter{Query: "Replace amber with violet", Limit: 30})
@@ -2115,7 +2115,7 @@ func TestSearchExactPhraseUnicodeTie(t *testing.T) {
 	)
 	original := searchRankWalkMaxSessions
 	t.Cleanup(func() { searchRankWalkMaxSessions = original })
-	d.readOnly = true
+	d.SetReadOnlyForTest(true)
 	for _, limit := range []int{original, 0} {
 		searchRankWalkMaxSessions = limit
 		page, err := d.Search(t.Context(), SearchFilter{Query: "été amber violet", Limit: 10})

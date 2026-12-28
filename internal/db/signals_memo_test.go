@@ -43,7 +43,7 @@ func TestSignalsFrustrationMemoReuse(t *testing.T) {
 	require.Len(t, d.frustrationMemo.counts, 1)
 	// A distinctive cached count proves the next request uses the memo.
 	entry := d.frustrationMemo.counts["session"]
-	d.frustrationMemo.Store(d.frustrationMemo.generation, "session", entry.version, 7)
+	d.frustrationMemo.Store(d.frustrationMemo.Generation(), "session", entry.version, 7)
 	resp, err = d.analyticsSignals(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 7, resp.QualityHealth.Totals.FrustrationMarkerCount)
@@ -149,7 +149,7 @@ func TestSignalsFrustrationMemoReaderSwap(t *testing.T) {
 	_, err := d.GetAnalyticsSignals(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
 	entry := d.frustrationMemo.counts["session"]
-	generation := d.frustrationMemo.generation
+	generation := d.frustrationMemo.Generation()
 	require.NoError(t, d.Reopen())
 	d.frustrationMemo.Store(generation, "session", entry.version, 7)
 	assert.Empty(t, d.frustrationMemo.counts, "swap must clear counts and reject an in-flight store")

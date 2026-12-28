@@ -202,7 +202,7 @@ func (db *DB) BuildActivityReportArtifacts(
 
 	var selection, version string
 	var revision int64
-	if !db.readOnly && !TerminationUsesTime(f.Termination) {
+	if !db.ReadOnly() && !TerminationUsesTime(f.Termination) {
 		version, revision, err = db.activityKeptVersion(ctx)
 		if err != nil {
 			return activity.CandidateArtifacts{}, err

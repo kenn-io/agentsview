@@ -361,24 +361,6 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	_ = os.RemoveAll(testDBFixtureTempDir)
-	if testDBTemplateDir != "" {
-		_ = os.RemoveAll(testDBTemplateDir)
-	}
-	if largeSessionOnlyDir != "" {
-		_ = os.RemoveAll(largeSessionOnlyDir)
-	}
-	if largeSessionPoisonDir != "" {
-		_ = os.RemoveAll(largeSessionPoisonDir)
-	}
-	if chunkedAnalyticsDir != "" {
-		_ = os.RemoveAll(chunkedAnalyticsDir)
-	}
-	if dailyUsageFixtureDir != "" {
-		_ = os.RemoveAll(dailyUsageFixtureDir)
-	}
-	if statsOutcomeRepoDir != "" {
-		_ = os.RemoveAll(statsOutcomeRepoDir)
-	}
 	os.Exit(code)
 }
 

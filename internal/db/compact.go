@@ -378,7 +378,7 @@ func (op *compactOperation) sha256CompactFile(ctx context.Context, path, phase s
 func (db *DB) Compact(ctx context.Context, options CompactOptions) (result CompactResult, err error) {
 	started := time.Now()
 	defer func() { result.DurationMillis = time.Since(started).Milliseconds() }()
-	if db.readOnly {
+	if db.ReadOnly() {
 		return result, ErrReadOnly
 	}
 	// The manifest, .installing path, and staging layout are shared per

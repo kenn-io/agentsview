@@ -611,7 +611,7 @@ func (db *DB) AssetsDir() string { return db.assetsDir }
 
 // SetToolResultImages stores the policy on a writable database handle.
 func (db *DB) SetToolResultImages(policy config.ToolResultImages) {
-	if db.readOnly {
+	if db.ReadOnly() {
 		return
 	}
 	if policy != config.ToolResultImagesDrop && policy != config.ToolResultImagesOffload {

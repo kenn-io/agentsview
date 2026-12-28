@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -58,3 +59,10 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 	db.startWALCheckpointLoop()
 	return db, nil
 }
+
+// SetReadOnlyForTest changes whether queries treat the archive as read-only,
+// which also turns off kept results.
+func (db *DB) SetReadOnlyForTest(readOnly bool) { db.readOnly = readOnly }
+
+// SwapReaderForTest installs another read pool and returns the previous one.
+func (db *DB) SwapReaderForTest(reader *sql.DB) *sql.DB { return db.reader.Swap(reader) }

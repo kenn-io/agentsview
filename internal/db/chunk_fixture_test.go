@@ -16,7 +16,6 @@ const chunkedAnalyticsFixtureSessionCount = MaxSQLVars + 1
 
 var (
 	chunkedAnalyticsOnce sync.Once
-	chunkedAnalyticsDir  string
 	chunkedAnalyticsPath string
 )
 
@@ -24,7 +23,7 @@ func openChunkedAnalyticsFixtureDB(t *testing.T) *DB {
 	t.Helper()
 
 	chunkedAnalyticsOnce.Do(func() {
-		chunkedAnalyticsDir, chunkedAnalyticsPath = buildChunkedAnalyticsFixtureTemplate(t)
+		chunkedAnalyticsPath = buildChunkedAnalyticsFixtureTemplate(t)
 	})
 
 	dst := filepath.Join(t.TempDir(), "test.db")
@@ -41,7 +40,7 @@ func openChunkedAnalyticsFixtureDB(t *testing.T) *DB {
 	return d
 }
 
-func buildChunkedAnalyticsFixtureTemplate(t *testing.T) (string, string) {
+func buildChunkedAnalyticsFixtureTemplate(t *testing.T) string {
 	t.Helper()
 
 	dir := filepath.Join(testDBFixtureTempDir, "chunked-analytics")
@@ -58,7 +57,7 @@ func buildChunkedAnalyticsFixtureTemplate(t *testing.T) (string, string) {
 	require.NoError(t, d.CheckpointWALTruncate(ctx),
 		"checkpoint chunked analytics template")
 	require.NoError(t, d.Close(), "close chunked analytics template")
-	return dir, path
+	return path
 }
 
 func seedChunkedAnalyticsFixture(t *testing.T, d *DB) {

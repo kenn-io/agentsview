@@ -19,7 +19,7 @@ func TestCodexForkStateBeforeProvenanceSchema(t *testing.T) {
 	_, err = old.ExecContext(t.Context(), `CREATE TABLE sessions (id TEXT PRIMARY KEY)`)
 	require.NoError(t, err)
 	d := &DB{}
-	d.reader.Store(old)
+	d.SwapReaderForTest(old)
 	state, err := d.GetCodexForkState(t.Context(), "codex:child")
 	require.NoError(t, err)
 	assert.Nil(t, state)

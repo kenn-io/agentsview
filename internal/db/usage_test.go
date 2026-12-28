@@ -279,7 +279,6 @@ func pricingBandTestResolver() *export.PricingResolver {
 
 var (
 	dailyUsageFixtureOnce sync.Once
-	dailyUsageFixtureDir  string
 	dailyUsageFixturePath string
 )
 
@@ -344,7 +343,7 @@ func openDailyUsageFixtureDB(t *testing.T) *DB {
 	t.Helper()
 
 	dailyUsageFixtureOnce.Do(func() {
-		dailyUsageFixtureDir, dailyUsageFixturePath = buildDailyUsageFixtureTemplate(t)
+		dailyUsageFixturePath = buildDailyUsageFixtureTemplate(t)
 	})
 
 	dst := filepath.Join(t.TempDir(), "test.db")
@@ -361,7 +360,7 @@ func openDailyUsageFixtureDB(t *testing.T) *DB {
 	return d
 }
 
-func buildDailyUsageFixtureTemplate(t *testing.T) (string, string) {
+func buildDailyUsageFixtureTemplate(t *testing.T) string {
 	t.Helper()
 
 	dir := filepath.Join(testDBFixtureTempDir, "daily-usage")
@@ -379,7 +378,7 @@ func buildDailyUsageFixtureTemplate(t *testing.T) (string, string) {
 	require.NoError(t, d.CheckpointWALTruncate(ctx),
 		"checkpoint daily usage template")
 	require.NoError(t, d.Close(), "close daily usage template")
-	return dir, path
+	return path
 }
 
 func seedDailyUsageFixture(t *testing.T, d *DB) {

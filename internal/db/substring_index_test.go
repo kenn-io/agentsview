@@ -1806,9 +1806,9 @@ func TestSubstringCandidatesLookUpOnce(t *testing.T) {
 	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
 	seedToolSubstringRows(t, d, "review agent", "review agent", "review agent")
 	reader := d.openReaderDSN(MakeDSN(d.Path(), true))
-	original := d.reader.Swap(reader)
+	original := d.SwapReaderForTest(reader)
 	defer func() {
-		d.reader.Store(original)
+		d.SwapReaderForTest(original)
 		require.NoError(t, reader.Close())
 	}()
 	reader.SetMaxOpenConns(1)

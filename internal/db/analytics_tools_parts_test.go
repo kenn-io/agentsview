@@ -456,13 +456,12 @@ func TestToolsPartsMigrationInvalidatesOldParts(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := openCopiedTestDB(t, path)
-	require.NoError(t, err)
+	d := testDBAtPath(t, path, "archive")
 	insertSession(t, d, "a", "project")
 	msg := asstMsgAt("a", 0, "call", "2025-03-10T12:00:00Z")
 	msg.ToolCalls = []ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
 	insertMessages(t, d, msg)
-	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET tools_generation=NULL WHERE id='a'`)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET tools_generation=NULL WHERE id='a'`)
 	require.NoError(t, err)
 	f := AnalyticsFilter{Timezone: "UTC"}
 	before, err := d.analyticsTools(ctx, f)
@@ -587,14 +586,13 @@ func TestToolsPartsRestoredBackupDiverges(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "archive.db")
 			backup := filepath.Join(dir, "backup.db")
-			d, err := openCopiedTestDB(t, path)
-			require.NoError(t, err)
+			d := testDBAtPath(t, path, "archive")
 			insertSession(t, d, "a", "project")
 			msg := asstMsgAt("a", 0, "call", "2025-03-10T12:00:00Z")
 			msg.ToolCalls = []ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
 			insertMessages(t, d, msg)
 			f := AnalyticsFilter{Timezone: "UTC"}
-			_, err = d.analyticsTools(ctx, f)
+			_, err := d.analyticsTools(ctx, f)
 			require.NoError(t, err)
 			if dirtyBackup {
 				_, err = d.Writer().ExecContext(ctx, `UPDATE tool_calls SET observed_outcome='empty' WHERE id=1`)

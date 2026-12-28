@@ -40,9 +40,9 @@ func TestArchiveFTSAndSessionSearchWaitForCapacity(t *testing.T) {
 					},
 				}
 				reader := sql.OpenDB(recorder)
-				original := d.reader.Swap(reader)
+				original := d.SwapReaderForTest(reader)
 				t.Cleanup(func() {
-					d.reader.Store(original)
+					d.SwapReaderForTest(original)
 					require.NoError(t, reader.Close())
 				})
 			}

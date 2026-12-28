@@ -612,7 +612,7 @@ func (db *DB) StreamArtifactPublications(
 		return 0, errors.New("artifact publication visitor is required")
 	}
 	db.connMu.RLock()
-	reader := db.reader.Load()
+	reader := db.RawReader()
 	if reader == nil {
 		db.connMu.RUnlock()
 		return 0, errors.New("database is closed")
@@ -675,7 +675,7 @@ func (db *DB) ArtifactPublicationPage(
 		)
 	}
 	db.connMu.RLock()
-	reader := db.reader.Load()
+	reader := db.RawReader()
 	if reader == nil {
 		db.connMu.RUnlock()
 		return nil, 0, false, errors.New("database is closed")

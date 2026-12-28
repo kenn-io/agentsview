@@ -148,8 +148,8 @@ func TestSearchRankWalkTiers(t *testing.T) {
 	require.NoError(t, tx.Commit())
 
 	t.Run("too few newest sessions", func(t *testing.T) {
-		d.readOnly = true // Bypass the search cache while changing the walk limit.
-		t.Cleanup(func() { d.readOnly = false })
+		d.SetReadOnlyForTest(true) // Bypass the search cache while changing the walk limit.
+		t.Cleanup(func() { d.SetReadOnlyForTest(false) })
 		origMaxSessions := searchRankWalkMaxSessions
 		t.Cleanup(func() { searchRankWalkMaxSessions = origMaxSessions })
 		for _, filter := range []SearchFilter{
@@ -353,8 +353,8 @@ func TestSearchRankWalkTierOverflow(t *testing.T) {
 		})
 		insertMessages(t, d, userMsg(id, 0, "overflowword same text"))
 	}
-	d.readOnly = true // Bypass the search cache while changing the walk limit.
-	t.Cleanup(func() { d.readOnly = false })
+	d.SetReadOnlyForTest(true) // Bypass the search cache while changing the walk limit.
+	t.Cleanup(func() { d.SetReadOnlyForTest(false) })
 	for _, tc := range []struct {
 		name   string
 		filter SearchFilter

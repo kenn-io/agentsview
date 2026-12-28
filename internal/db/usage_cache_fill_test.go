@@ -1348,7 +1348,7 @@ func TestUsageFillOlderExtractionCannotReplaceNewerCachedFacts(t *testing.T) {
 func TestUsageFillRecheckRestoresReaderBusyTimeout(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	database.reader.Load().SetMaxOpenConns(1)
+	database.RawReader().SetMaxOpenConns(1)
 	conn, err := database.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `PRAGMA busy_timeout=4321`)

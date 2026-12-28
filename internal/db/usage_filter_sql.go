@@ -53,7 +53,7 @@ func BuildUsageSessionFilter(f UsageFilter, b *QueryBuilder, sessionID string) [
 	if f.ExcludeOneShot {
 		pred := "s.user_message_count > 1"
 		if scope != "human" {
-			pred = "(" + pred + " OR " + automated + " = " + b.dialect.trueLiteral + ")"
+			pred = "(" + pred + " OR " + automated + " = " + b.dialect.TrueLiteral() + ")"
 		}
 		preds = append(preds, pred)
 	}

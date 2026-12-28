@@ -1232,7 +1232,7 @@ func excludeActiveSincePredicate(cutoff time.Time, b *QueryBuilder, q func(strin
 		activity = b.dialect.dateParam(activity)
 	}
 	param := b.dialect.dateParam(b.Add(cutoff.UTC().Format(time.RFC3339Nano)))
-	return "COALESCE(" + activity + " <= " + param + ", " + b.dialect.trueLiteral + ")"
+	return "COALESCE(" + activity + " <= " + param + ", " + b.dialect.TrueLiteral() + ")"
 }
 
 func appendSessionVisibilityPredicates(
@@ -1271,7 +1271,7 @@ func oneShotPredicate(
 	conds := []string{q("user_message_count") + " > 1"}
 	if scope != "human" && (!f.OneShotFilterSet || !f.HasAnnotationFilter()) {
 		conds = append(conds,
-			q("is_automated")+" = "+b.dialect.trueLiteral)
+			q("is_automated")+" = "+b.dialect.TrueLiteral())
 	}
 	if f.ChildExemptOneShot {
 		conds = append(conds,

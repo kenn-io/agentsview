@@ -4259,7 +4259,7 @@ func (db *DB) populateFrustrationMarkers(
 	hasMarkers := true
 	// Read-only archives may predate this table. Remove this fallback if
 	// read-only open starts requiring the table.
-	if db.readOnly {
+	if db.ReadOnly() {
 		if err := db.Reader().QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_frustration_markers'
 		)`).Scan(&hasMarkers); err != nil {
@@ -4342,7 +4342,7 @@ func (db *DB) populateFrustrationMarkers(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(ids) > 0 && !db.readOnly && !db.UsageOnlyStorage() {
+	if len(ids) > 0 && !db.ReadOnly() && !db.UsageOnlyStorage() {
 		if err := db.storeFrustrationMarkers(ctx, generation, ids, idx, rows); err != nil {
 			log.Printf("storing frustration markers: %v", err)
 			return ctx.Err()

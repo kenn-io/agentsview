@@ -54,9 +54,9 @@ func TestVisibleExportChecksPendingBackfillOnce(t *testing.T) {
 		},
 	}
 	reader := sql.OpenDB(recorder)
-	original := d.reader.Swap(reader)
+	original := d.SwapReaderForTest(reader)
 	t.Cleanup(func() {
-		d.reader.Store(original)
+		d.SwapReaderForTest(original)
 		assert.NoError(t, reader.Close())
 	})
 	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})

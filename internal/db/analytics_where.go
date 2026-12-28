@@ -47,7 +47,7 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 	if f.ExcludeOneShot {
 		pred := q("user_message_count") + " > 1"
 		if scope != "human" {
-			pred = "(" + pred + " OR " + q("is_automated") + " = " + b.dialect.trueLiteral + ")"
+			pred = "(" + pred + " OR " + q("is_automated") + " = " + b.dialect.TrueLiteral() + ")"
 		}
 		pred = f.oneShotExclusionSQL(pred, prefix)
 		preds = append(preds, pred)
@@ -56,7 +56,7 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 		preds = append(preds, pred)
 	}
 	if f.ExcludeInteractive {
-		preds = append(preds, q("is_automated")+" = "+b.dialect.trueLiteral)
+		preds = append(preds, q("is_automated")+" = "+b.dialect.TrueLiteral())
 	}
 	if f.ActiveSince != "" {
 		preds = append(preds, b.activitySincePredicate(prefix, f.ActiveSince))
