@@ -3,10 +3,7 @@ import { watchEvents, type DataChangedEvent } from "../api/client.js";
 
 type Listener = (e: DataChangedEvent) => void;
 
-// How often the store checks whether a closed EventSource can be
-// rebuilt. Long-lived subscribers (e.g. the sessions store) never
-// resubscribe, so without this self-heal a circuit-breaker close
-// would leave them permanently detached from live events.
+// Long-lived subscribers need a new stream if EventSource stops reconnecting.
 export const EVENTS_STORE_HEAL_INTERVAL_MS = 60_000;
 
 class EventsStore {
@@ -93,7 +90,6 @@ class EventsStore {
     if (typeof document !== "undefined" && document.hidden) {
       return;
     }
-    // The hub closes the stream after five errors. Rebuild it on the next retry.
     const CLOSED = 2;
     if (this.es !== null && this.es.readyState !== CLOSED) {
       return;

@@ -183,16 +183,10 @@ export class LiveHub {
       },
     });
     this.source = source;
-    let errors = 0;
     let suppressReady = false;
 
-    source.addEventListener("open", () => {
-      if (this.source !== source && this.previous !== source) return;
-      errors = 0;
-    });
     source.addEventListener("error", () => {
       if (this.source !== source && this.previous !== source) return;
-      errors++;
       if (this.previous === source || !this.previous) {
         this.continuous = false;
         this.synced.clear();
@@ -211,8 +205,7 @@ export class LiveHub {
         this.previous = null;
         return;
       }
-      if (errors >= 5) {
-        source.close();
+      if (source.readyState === 2) {
         this.previous?.close();
         this.previous = null;
         this.source = null;
@@ -237,7 +230,6 @@ export class LiveHub {
           this.ready.clear();
           this.timing.clear();
         }
-        errors = 0;
         const data = (event as MessageEvent).data as string;
         let session: string | undefined;
         if (type.startsWith("session_")) session = data;

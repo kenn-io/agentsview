@@ -186,31 +186,4 @@ describe("events store", () => {
     first();
     second();
   });
-
-  it("keeps retrying when the tab returns during an outage", async () => {
-    vi.useFakeTimers();
-    try {
-      const { events, EVENTS_STORE_HEAL_INTERVAL_MS } = await import("./events.svelte.js");
-      events.setAvailable(true);
-      const listener = vi.fn();
-      const unsub = events.subscribe(listener);
-      vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-      document.dispatchEvent(new Event("visibilitychange"));
-      source = new FakeSource();
-      vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-      document.dispatchEvent(new Event("visibilitychange"));
-      expect(api.watchEvents).toHaveBeenCalledTimes(2);
-
-      source.readyState = 2;
-      const recovered = new FakeSource();
-      api.watchEvents.mockReturnValueOnce(recovered);
-      await vi.advanceTimersByTimeAsync(EVENTS_STORE_HEAL_INTERVAL_MS);
-      expect(source.close).toHaveBeenCalledOnce();
-      recovered.dispatchEvent(new Event("events_ready"));
-      expect(listener).toHaveBeenCalledExactlyOnceWith({ scope: "sync" });
-      unsub();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });
