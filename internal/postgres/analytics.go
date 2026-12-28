@@ -1840,10 +1840,11 @@ func (s *Store) analyticsToolRows(
 			TRIM(tc.tool_name) AS tool_name, m.ordinal, s.quality_signal_version, tc.observed_outcome, tc.observed_repeat, tc.sequence_ending`, predicates...) + `,
 	tool_totals (session_id, category, tool_name, local_date, call_count, ordinal,
 		analyzed, known_outcome, empty_calls, repeated, recovered, abandoned, open, unknown) AS (
-		SELECT session_id, category, tool_name, local_at::date, ` + fmt.Sprintf(db.ToolCallCountSQL, "analytics_calls", "message_ordinal", "regexp_replace(tool_use_id, '#[0-9]+$', '')", "call_index") + `, MIN(ordinal)` + db.ToolEffectivenessSQL("analytics_calls", "quality_signal_version") + `
+		SELECT session_id COLLATE "C", category COLLATE "C", tool_name COLLATE "C",
+			local_at::date, ` + fmt.Sprintf(db.ToolCallCountSQL, "analytics_calls", `message_ordinal::text COLLATE "C"`, "regexp_replace(tool_use_id, '#[0-9]+$', '')", "call_index") + `, MIN(ordinal)` + db.ToolEffectivenessSQL("analytics_calls", "quality_signal_version") + `
 		FROM analytics_calls
 		WHERE ` + pgAnalyticsCallLocalWhere(f, pb) + `
-		GROUP BY session_id, category, tool_name, local_at::date
+		GROUP BY 1, 2, 3, 4
 	)
 	SELECT t.session_id, t.category, t.tool_name, s.agent, t.local_date, t.call_count,
 		s.project, t.ordinal, t.analyzed, t.known_outcome, t.empty_calls, t.repeated,
