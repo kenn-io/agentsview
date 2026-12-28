@@ -838,10 +838,7 @@ func (p *PreparedRemote) RebuildContributor(
 		// Copying historical metadata follows the import, so the lookup waits
 		// until the rebuilt archive is active.
 		if p.commitReady {
-			p.resolveAfterRebuild = func() {
-				var stats SyncStats
-				p.applyDirectoryIdentities(ctx, &stats)
-			}
+			p.resolveAfterRebuild = func() { p.applyDirectoryIdentities(ctx) }
 		}
 		if p.mirrorImport != nil {
 			pendingStats := &p.mirrorImport.pending.Stats
@@ -1460,10 +1457,9 @@ func (p *PreparedRemote) applyActiveOriginMetadata(
 	if err != nil {
 		log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, err)
 	}
-	if updated > 0 {
+	if p.applyDirectoryIdentities(ctx) || updated > 0 {
 		stats.ArchiveChanged = true
 	}
-	p.applyDirectoryIdentities(ctx, stats)
 }
 
 // applyOriginMetadata returns how many sessions' project details changed.

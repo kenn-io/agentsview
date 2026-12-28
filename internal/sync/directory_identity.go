@@ -48,6 +48,7 @@ func (e *Engine) directoryIdentity(
 	if !ok || obs.WorktreeRelationship != export.WorktreeMain && obs.WorktreeRelationship != export.WorktreeLinked {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
+	// The branch checked out now says nothing about the branch of a session.
 	return db.RemoteOriginSessionIdentity{
 		Project:              parser.ExtractProjectFromCwdWithBranchContext(ctx, dir, ""),
 		RootPath:             obs.RootPath,
@@ -57,8 +58,6 @@ func (e *Engine) directoryIdentity(
 		WorktreeName:         obs.WorktreeName,
 		WorktreeRootPath:     obs.WorktreeRootPath,
 		WorktreeRelationship: obs.WorktreeRelationship,
-		CheckoutState:        obs.CheckoutState,
-		GitBranch:            obs.GitBranch,
 		RemoteResolution:     obs.RemoteResolution,
 		RemoteCandidateCount: obs.RemoteCandidateCount,
 	}, true

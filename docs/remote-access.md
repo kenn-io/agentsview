@@ -225,23 +225,19 @@ and apply them to imported sessions without probing the collector's local
 filesystem. Remotes running an older AgentsView continue syncing
 transcripts with unresolved project identity as before.
 
-An SSH remote does not need an archive for this. After an import or a full
-rebuild, the collector sends the remote the working directories of sessions that
-still have no verified checkout, and the remote reads their Git metadata.
-Sessions in a linked worktree are filed under its repository, including sessions
-imported before. A project name that the agent recorded itself is kept. A
-session that recorded a different Git remote than its directory has now is left
-unchanged.
+An SSH remote does not need an archive for this. The collector asks it for the
+Git repositories of session directories, so sessions in a linked worktree are
+filed under its repository. This includes sessions imported before. A project
+name or a different Git remote that the agent recorded itself is kept.
 
 The directory must still exist when it is looked up. A session whose worktree
-was deleted before the first lookup keeps its folder name. One that was looked
-up in time keeps its repository, unless the remote gains an AgentsView archive
-later that reports something else.
+was deleted before then keeps its folder name. One that was looked up in time
+keeps its repository, unless the remote gains an AgentsView archive later that
+reports something else. Run a sync with `--full` after turning an existing
+directory into a repository.
 
-Directories without a repository are checked again when a session arrives from
-another unresolved directory or with another recorded Git remote, or with
-`--full`. If AgentsView is installed on the remote's `PATH`, it must be new
-enough to support the lookup; with an older one, sessions sync without it.
+If AgentsView is installed on the remote's `PATH`, it must be new enough to
+support the lookup. With an older one, sessions sync without it.
 
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or

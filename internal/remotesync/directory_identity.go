@@ -107,7 +107,6 @@ func directoryIdentityItems(
 		if !namedAfterFolder(ctx, session, item.WorktreeRootPath) {
 			item.Project = session.Project
 		}
-		// The branch recorded with the session outlives the checkout's HEAD.
 		if session.GitBranch != "" {
 			item.GitBranch, item.CheckoutState = session.GitBranch, export.CheckoutBranch
 		}
@@ -148,14 +147,14 @@ func recordedAnotherRepository(recorded string, found db.RemoteOriginSessionIden
 	return ok && foundKey != recordedKey
 }
 
-func (p *PreparedRemote) applyDirectoryIdentities(ctx context.Context, stats *SyncStats) {
+// applyDirectoryIdentities reports whether any session changed. A failure is
+// logged: the transcripts it follows are already committed.
+func (p *PreparedRemote) applyDirectoryIdentities(ctx context.Context) bool {
 	updated, err := p.resolveDirectoryIdentities(ctx)
 	if err != nil {
 		log.Printf("remote sync (%s): resolve session repositories: %v", p.sync.Host, err)
 	}
-	if updated > 0 {
-		stats.ArchiveChanged = true
-	}
+	return updated > 0
 }
 
 func sessionDirectories(sessions []db.RemoteSessionDirectory) []string {

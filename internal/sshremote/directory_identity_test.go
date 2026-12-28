@@ -123,6 +123,7 @@ func TestSSHSourceNamesProjectsAfterRemoteRepositories(t *testing.T) {
 	assert.Equal(t, repo, snapshot.RepositoryPath)
 	assert.Equal(t, worktree, snapshot.WorktreeRootPath)
 	assert.Equal(t, export.WorktreeLinked, snapshot.WorktreeRelationship)
+	assert.Empty(t, snapshot.GitBranch, "the session recorded no branch")
 
 	codex := env.sessionAt(t, codexSession)
 	assert.Equal(t, "widgets", codex.Project)

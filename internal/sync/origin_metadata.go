@@ -130,6 +130,9 @@ func (e *Engine) storedOriginCheckout(
 	obs.PathExact = exact && root == obs.RootPath
 	obs.Project, obs.OriginImported = s.Project, true
 	obs.NormalizedRemote, obs.KeySource, obs.Key = "", "", ""
+	if branch := strings.TrimSpace(s.GitBranch); branch != "" {
+		obs.GitBranch, obs.CheckoutState = branch, export.CheckoutBranch
+	}
 	return export.WithRecordedGitRemote(obs, pw.sess.GitRemote), true
 }
 
