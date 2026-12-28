@@ -329,7 +329,7 @@ func exportDaemonCompatibilityError(ctx context.Context, cfg *config.Config, cau
 	return fmt.Errorf("%w; run `agentsview daemon restart`, then check `agentsview export status` and rerun `agentsview export sessions --wait`", cause)
 }
 
-func startExportDaemon(ctx context.Context, cfg *config.Config) (*runtimestate.DaemonRuntime, error) {
+func StartExportDaemon(ctx context.Context, cfg *config.Config) (*runtimestate.DaemonRuntime, error) {
 	tr, err := daemonctl.EnsureTransport(ctx, cfg, daemonctl.IntentLongLived, daemonctl.StartupWaitTimeout)
 	if err != nil {
 		if incompatible, ok := errors.AsType[*daemonctl.LongLivedCompatibilityError](err); ok {
@@ -760,7 +760,7 @@ func exportDaemonUnavailable(status db.BackgroundMigrationStatus) error {
 const exportDaemonUnavailableGrace = 5 * time.Second
 
 func waitForExportBackfill(ctx context.Context, progress io.Writer, cfg *config.Config) error {
-	if _, err := startExportDaemon(ctx, cfg); err != nil {
+	if _, err := StartExportDaemon(ctx, cfg); err != nil {
 		return err
 	}
 	unavailableSince := time.Time{}
