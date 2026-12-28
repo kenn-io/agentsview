@@ -91,7 +91,7 @@ func (e *Engine) originSessionProject(
 	if !e.hasOriginIdentities(machine) || e.db == nil {
 		return "", false
 	}
-	proj, ok, err := e.db.GetRemoteSessionOriginSnapshotProject(ctx, storedSessionID)
+	proj, ok, err := e.historyDB().GetRemoteSessionOriginSnapshotProject(ctx, storedSessionID)
 	if err != nil {
 		log.Printf("origin snapshot project lookup %s: %v", storedSessionID, err)
 		return "", false

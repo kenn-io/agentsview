@@ -11,20 +11,27 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // DirectoryIdentitySource is an optional Source capability that looks up the
 // Git repositories of directories on the remote. The result is keyed by
-// directory and omits those without a repository.
+// directory and omits those without a repository. supported is false when the
+// remote's agentsview is too old to do it.
 type DirectoryIdentitySource interface {
-	DirectoryIdentities(
-		ctx context.Context, dirs []string,
-	) (map[string]db.RemoteOriginSessionIdentity, error)
+	DirectoryIdentities(ctx context.Context, dirs []string) (
+		identities map[string]db.RemoteOriginSessionIdentity, supported bool, err error,
+	)
 }
 
-const directoryIdentitiesAskedPrefix = "remote_directory_identities_asked:"
+const (
+	directoryIdentitiesAskedPrefix = "remote_directory_identities_asked:"
+	// directoryIdentityBatch bounds one write transaction, so the first lookup
+	// of a large host does not hold the archive writer throughout.
+	directoryIdentityBatch = 200
+)
 
-// resolveDirectoryIdentities asks the remote for the repositories of sessions
+// resolveDirectoryIdentities asks the remote for the checkouts of sessions
 // that its archive did not identify, such as every session of a remote that
 // has no archive. It returns how many sessions changed. Directories the remote
 // could not resolve are asked for again only when the set of them changes or
@@ -35,8 +42,8 @@ func (p *PreparedRemote) resolveDirectoryIdentities(ctx context.Context) (int, e
 	if !ok || database == nil {
 		return 0, nil
 	}
-	sessions, err := database.ListRemoteSessionsWithoutRepository(ctx, host)
-	if err != nil || len(sessions) == 0 {
+	sessions, err := database.ListRemoteSessionsWithoutCheckout(ctx, host)
+	if err != nil {
 		return 0, err
 	}
 	askedKey := directoryIdentitiesAskedPrefix + host
@@ -45,42 +52,82 @@ func (p *PreparedRemote) resolveDirectoryIdentities(ctx context.Context) (int, e
 		return 0, err
 	}
 	dirs := sessionDirectories(sessions)
-	if !p.sync.Full && asked == directorySetKey(dirs) {
+	key := directorySetKey(dirs)
+	if key == asked && !p.sync.Full {
 		return 0, nil
 	}
-
-	started := time.Now()
-	identities, err := source.DirectoryIdentities(ctx, dirs)
-	logRemotePhase(host, "directory-identities", started)
-	if err != nil {
-		return 0, err
+	updated := 0
+	if len(dirs) > 0 {
+		started := time.Now()
+		identities, supported, err := source.DirectoryIdentities(ctx, dirs)
+		logRemotePhase(host, "directory-identities", started)
+		if err != nil || !supported {
+			return 0, err
+		}
+		items := directoryIdentityItems(ctx, sessions, identities)
+		for batch := range slices.Chunk(items, directoryIdentityBatch) {
+			err := serialize(ctx, func() error {
+				changed, err := database.ApplyRemoteOriginMetadata(ctx, host,
+					db.RemoteOriginMetadataSnapshot{Available: true, Sessions: batch}, false)
+				updated += changed
+				return err
+			})
+			if err != nil {
+				return updated, err
+			}
+		}
+		if len(items) > 0 {
+			remaining, err := database.ListRemoteSessionsWithoutCheckout(ctx, host)
+			if err != nil {
+				return updated, err
+			}
+			key = directorySetKey(sessionDirectories(remaining))
+		}
 	}
+	if key == asked {
+		return updated, nil
+	}
+	return updated, serialize(ctx, func() error { return database.SetSyncState(ctx, askedKey, key) })
+}
+
+// directoryIdentityItems pairs each session with the checkout found in its
+// directory, keeping what the session itself recorded.
+func directoryIdentityItems(
+	ctx context.Context,
+	sessions []db.RemoteSessionDirectory,
+	identities map[string]db.RemoteOriginSessionIdentity,
+) []db.RemoteOriginSessionIdentity {
+	lexical := parser.WithoutFilesystemProjectDiscovery(ctx)
 	var items []db.RemoteOriginSessionIdentity
 	for _, session := range sessions {
 		item, ok := identities[session.Cwd]
-		if !ok {
+		if !ok || recordedAnotherRepository(session.RecordedGitRemote, item.GitRemote) {
 			continue
 		}
 		item.SessionID = session.SessionID
+		// Some agents name the project themselves, such as a run label.
+		if session.Project != parser.ExtractProjectFromCwdWithBranchContext(
+			lexical, session.Cwd, session.GitBranch) {
+			item.Project = session.Project
+		}
 		// The branch recorded with the session outlives the checkout's HEAD.
 		if session.GitBranch != "" {
 			item.GitBranch, item.CheckoutState = session.GitBranch, export.CheckoutBranch
 		}
 		items = append(items, item)
 	}
-	updated := 0
-	if len(items) > 0 {
-		updated, err = database.ApplyRemoteOriginMetadata(ctx, host,
-			db.RemoteOriginMetadataSnapshot{Available: true, Sessions: items}, false)
-		if err != nil {
-			return updated, err
-		}
+	return items
+}
+
+// recordedAnotherRepository reports whether the directory now holds a
+// different repository than the one the session recorded.
+func recordedAnotherRepository(recorded, found string) bool {
+	recordedKey, ok := export.NormalizeGitRemote(recorded)
+	if !ok {
+		return false
 	}
-	remaining, err := database.ListRemoteSessionsWithoutRepository(ctx, host)
-	if err != nil {
-		return updated, err
-	}
-	return updated, database.SetSyncState(ctx, askedKey, directorySetKey(sessionDirectories(remaining)))
+	foundKey, ok := export.NormalizeGitRemote(found)
+	return !ok || foundKey != recordedKey
 }
 
 func (p *PreparedRemote) applyDirectoryIdentities(ctx context.Context, stats *SyncStats) {
@@ -102,7 +149,11 @@ func sessionDirectories(sessions []db.RemoteSessionDirectory) []string {
 	return slices.Compact(dirs)
 }
 
+// directorySetKey is empty for no directories, like a host never asked.
 func directorySetKey(dirs []string) string {
+	if len(dirs) == 0 {
+		return ""
+	}
 	sum := sha256.Sum256([]byte(strings.Join(dirs, "\x00")))
 	return hex.EncodeToString(sum[:])
 }

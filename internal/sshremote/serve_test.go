@@ -178,6 +178,7 @@ func TestServeRefusesAnArchiveOnlyDatabase(t *testing.T) {
 		{OpManifest, serveRequest{Targets: &allowed}},
 		{OpOriginMetadata, serveRequest{OriginMetadata: &remotesync.OriginMetadataRequest{}}},
 		{OpArchive, serveRequest{Archive: &remotesync.ArchiveRequest{TargetSet: allowed}}},
+		{OpDirectoryIdentities, serveRequest{Directories: []string{claudeDir}}},
 	} {
 		t.Run(string(tt.op), func(t *testing.T) {
 			tt.request.ProtocolVersion = remotesync.ProtocolVersion

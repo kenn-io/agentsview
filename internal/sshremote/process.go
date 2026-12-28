@@ -60,7 +60,7 @@ func reportServeError(stderr io.Writer, serveErr *ServeError) int {
 // WriteProbe prints the ProbeResult line for this binary.
 func WriteProbe(w io.Writer, version string) error {
 	if err := json.MarshalWrite(w, ProbeResult{
-		Version: version, ProtocolVersion: remotesync.ProtocolVersion,
+		Version: version, ProtocolVersion: remotesync.ProtocolVersion, DirectoryIdentities: true,
 	}); err != nil {
 		return err
 	}

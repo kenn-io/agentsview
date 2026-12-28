@@ -399,44 +399,49 @@ func (db *DB) GetRemoteSessionOriginSnapshotProject(
 }
 
 // RemoteSessionDirectory is a synced session's working directory on its
-// originating machine.
+// originating machine, with what the archive already knows about it.
 type RemoteSessionDirectory struct {
-	SessionID string // without the host prefix
-	Cwd       string
-	GitBranch string
+	SessionID         string // without the host prefix
+	Cwd               string
+	Project           string // before mappings and assignments
+	GitBranch         string
+	RecordedGitRemote string
 }
 
-// ListRemoteSessionsWithoutRepository returns host's synced sessions that have
-// a working directory but no known repository. A remote URL recorded in the
-// transcript is not enough: it does not say which folder holds the repository,
-// so the project would still be named after the worktree.
-func (db *DB) ListRemoteSessionsWithoutRepository(
+// ListRemoteSessionsWithoutCheckout returns host's synced sessions that have a
+// working directory but no verified checkout. A remote URL or repository path
+// recorded in the transcript does not verify one: the folder can still be a
+// linked worktree of a repository elsewhere.
+func (db *DB) ListRemoteSessionsWithoutCheckout(
 	ctx context.Context, host string,
 ) ([]RemoteSessionDirectory, error) {
 	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT substr(s.id, length(?1) + 2), s.cwd, s.git_branch
+		SELECT substr(s.id, length(?1) + 2), s.cwd,
+			COALESCE(NULLIF(snap.project, ''), s.project),
+			COALESCE(NULLIF(TRIM(s.git_branch), ''), TRIM(snap.git_branch), ''),
+			COALESCE(snap.recorded_git_remote, '')
 		FROM sessions s
 		LEFT JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
 		WHERE s.machine = ?1
 		  AND substr(s.id, 1, length(?1) + 1) = ?1 || '~'
 		  AND s.deleted_at IS NULL
 		  AND TRIM(s.cwd) != ''
-		  AND COALESCE(snap.repository_path, '') = ''
-		ORDER BY s.id`, host)
+		  AND COALESCE(snap.worktree_relationship, '') IN ('', 'unknown')`, host)
 	if err != nil {
-		return nil, fmt.Errorf("listing sessions without a repository for %s: %w", host, err)
+		return nil, fmt.Errorf("listing sessions without a checkout for %s: %w", host, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var sessions []RemoteSessionDirectory
 	for rows.Next() {
 		var session RemoteSessionDirectory
-		if err := rows.Scan(&session.SessionID, &session.Cwd, &session.GitBranch); err != nil {
-			return nil, fmt.Errorf("scanning session without a repository for %s: %w", host, err)
+		if err := rows.Scan(&session.SessionID, &session.Cwd, &session.Project,
+			&session.GitBranch, &session.RecordedGitRemote); err != nil {
+			return nil, fmt.Errorf("scanning session without a checkout for %s: %w", host, err)
 		}
 		sessions = append(sessions, session)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating sessions without a repository for %s: %w", host, err)
+		return nil, fmt.Errorf("iterating sessions without a checkout for %s: %w", host, err)
 	}
 	return sessions, nil
 }

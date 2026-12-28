@@ -41,8 +41,8 @@ design.
 
 The remote side is two hidden subcommands of the normal agentsview binary,
 `agentsview remote-sync probe` and `agentsview remote-sync serve --op <op>`
-(`targets`, `manifest`, or `archive`), run over SSH for one operation at a
-time. Each `serve` process loads configuration with `config.LoadReadOnly()`,
+(`targets`, `manifest`, `archive`, `origin-metadata`, or
+`directory-identities`), run over SSH for one operation at a time. Each `serve` process loads configuration with `config.LoadReadOnly()`,
 resolves its own allowed targets fresh, authorizes the request against them,
 streams a zstd-compressed response, and exits; it never opens or creates
 `sessions.db` (one exception below), never creates the data directory, and

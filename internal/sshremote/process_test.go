@@ -103,6 +103,8 @@ func requestFor(t *testing.T, home string, op Op) serveRequest {
 		request.Targets = &targets
 	case OpOriginMetadata:
 		request.OriginMetadata = &remotesync.OriginMetadataRequest{}
+	case OpDirectoryIdentities:
+		request.Directories = []string{home}
 	case OpArchive:
 		request.Archive = &remotesync.ArchiveRequest{TargetSet: childTargets(t, home)}
 	}

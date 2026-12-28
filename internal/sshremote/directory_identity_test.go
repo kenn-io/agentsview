@@ -4,6 +4,7 @@ package sshremote
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/remotesync"
+	"go.kenn.io/agentsview/internal/shellquote"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -77,7 +80,7 @@ type lookupCounter struct {
 
 func (s *lookupCounter) DirectoryIdentities(
 	ctx context.Context, dirs []string,
-) (map[string]db.RemoteOriginSessionIdentity, error) {
+) (map[string]db.RemoteOriginSessionIdentity, bool, error) {
 	s.asked = append(s.asked, dirs)
 	return s.Source.DirectoryIdentities(ctx, dirs)
 }
@@ -122,7 +125,10 @@ func TestSSHSourceNamesProjectsAfterRemoteRepositories(t *testing.T) {
 
 	codex := env.sessionAt(t, codexSession)
 	assert.Equal(t, "widgets", codex.Project)
-	assert.Equal(t, "recorded-branch", env.snapshotOf(t, codex).GitBranch)
+	codexSnapshot := env.snapshotOf(t, codex)
+	assert.Equal(t, "recorded-branch", codexSnapshot.GitBranch)
+	assert.Equal(t, repo, codexSnapshot.RepositoryPath)
+	assert.Equal(t, export.WorktreeLinked, codexSnapshot.WorktreeRelationship)
 
 	assert.Equal(t, "notes", env.sessionAt(t, plainSession).Project)
 	require.Len(t, source.asked, 1)
@@ -168,25 +174,137 @@ func TestSSHSourceCorrectsProjectsImportedWithoutRepositories(t *testing.T) {
 	assert.Equal(t, "widgets", env.sessionAt(t, path).Project)
 }
 
-func TestSSHSourceResolvesDeletedWorktreeThroughSibling(t *testing.T) {
+func TestSSHSourceResolvesDeletedDirectories(t *testing.T) {
 	testutil.IsolateGit(t)
 	env := newSourceEnv(t)
+	home := env.ssh.Home
+	repo := widgetsRepo(t, home)
+	alive := t3Worktree(t, home, repo, "t3-alive")
+	lost := t3Worktree(t, home, repo, "t3-lost")
+	require.NoError(t, os.RemoveAll(lost)) // still listed by the repository
+	unlisted := t3Worktree(t, home, repo, "t3-unlisted")
+	gitIn(t, repo, "worktree", "remove", unlisted)
+
+	for _, tt := range []struct {
+		name, cwd, project, repository, root, branch string
+		relationship                                 export.WorktreeRelationship
+	}{
+		{"folder of a live worktree", filepath.Join(alive, "build", "tmp"), "widgets", repo, alive, "t3-alive", export.WorktreeLinked},
+		{"folder of the main checkout", filepath.Join(repo, "build"), "widgets", repo, repo, "main", export.WorktreeMain},
+		{"listed worktree", lost, "widgets", repo, lost, "", export.WorktreeLinked},
+		{"folder of a listed worktree", filepath.Join(lost, "cmd", "tool"), "widgets", repo, lost, "", export.WorktreeLinked},
+		// Its neighbors belong to widgets, but nothing shows that it did.
+		{"unlisted worktree", unlisted, "t3_unlisted", "", "", "", export.WorktreeUnknown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(home, ".claude", "projects", "deleted", strings.ReplaceAll(tt.name, " ", "-")+".jsonl")
+			writeClaudeSessionIn(t, path, tt.cwd, "fix the login page")
+			_, err := env.run(t, env.source())
+			require.NoError(t, err)
+			session := env.sessionAt(t, path)
+			assert.Equal(t, tt.project, session.Project)
+			snapshot := env.snapshotOf(t, session)
+			assert.Equal(t, tt.repository, snapshot.RepositoryPath)
+			assert.Equal(t, tt.relationship, snapshot.WorktreeRelationship)
+			assert.Equal(t, tt.branch, snapshot.GitBranch)
+			if tt.repository == "" {
+				assert.Empty(t, snapshot.GitRemote)
+				return
+			}
+			assert.Equal(t, widgetsRemote, snapshot.GitRemote)
+			assert.Equal(t, tt.root, snapshot.WorktreeRootPath)
+			assert.Equal(t, filepath.Base(tt.root), snapshot.WorktreeName)
+		})
+	}
+}
+
+func TestSSHSourceSkipsLookupOnOlderRemote(t *testing.T) {
+	testutil.IsolateGit(t)
+	env := newSourceEnv(t)
+	tools := remoteToolDir(t)
+	t.Setenv("FAKE_SSH_PATH", tools)
+	// An installed release that speaks the same protocol without the lookup.
+	writeExecutable(t, tools, "agentsview", fmt.Sprintf(`#!/bin/sh
+echo "$*" >> "$HOME/operations"
+case "$1 $2" in
+"version ") echo "agentsview v0.53.0 (commit 0123abc, built 2026-01-01T00:00:00Z)" ;;
+"remote-sync probe") printf '{"version":"0.53.0","protocol_version":%%d}\n' %d ;;
+*) exec %s "$@" ;;
+esac
+`, remotesync.ProtocolVersion, shellquote.POSIX(os.Args[0])))
 	repo := widgetsRepo(t, env.ssh.Home)
-	deleted := t3Worktree(t, env.ssh.Home, repo, "t3-0a1b2c3d-0123456789abcdef")
-	t3Worktree(t, env.ssh.Home, repo, "t3-4e5f6071-fedcba9876543210")
-	gitIn(t, repo, "worktree", "remove", deleted)
+	worktree := t3Worktree(t, env.ssh.Home, repo, "t3-old")
 	path := filepath.Join(env.ssh.Home, ".claude", "projects", "worktree", "wt.jsonl")
-	writeClaudeSessionIn(t, path, deleted, "fix the login page")
+	writeClaudeSessionIn(t, path, worktree, "fix the login page")
 
 	_, err := env.run(t, env.source())
 	require.NoError(t, err)
+	assert.Equal(t, "t3_old", env.sessionAt(t, path).Project)
+	operations, err := os.ReadFile(filepath.Join(env.ssh.Home, "operations"))
+	require.NoError(t, err)
+	assert.Contains(t, string(operations), "--op targets")
+	assert.NotContains(t, string(operations), string(OpDirectoryIdentities))
+
+	// Upgrading the remote is enough to correct the session.
+	require.NoError(t, os.Remove(filepath.Join(tools, "agentsview")))
+	_, err = env.run(t, env.source())
+	require.NoError(t, err)
+	assert.Equal(t, "widgets", env.sessionAt(t, path).Project)
+}
+
+func (e sourceEnv) rebuild(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	engine := syncpkg.NewEngine(ctx, e.database, syncpkg.EngineConfig{Machine: "local"})
+	defer engine.Close()
+	stats, err := engine.SyncThenRunWithRebuild(ctx, true, nil,
+		func() (syncpkg.RebuildOptions, syncpkg.RebuildCleanup, error) {
+			prepared, err := remotesync.PrepareRemoteSyncs(ctx, []remotesync.RemoteSync{{
+				Host: sourceTestHost, DataDir: e.dataDir, DB: e.database, Source: e.source(), Full: true,
+			}})
+			if err != nil {
+				return syncpkg.RebuildOptions{}, nil, err
+			}
+			options, release, err := prepared.BorrowRebuildOptions(ctx)
+			return options, rebuildLease{prepared, release}, err
+		}, nil, func(_, rebuilt bool) error {
+			assert.True(t, rebuilt)
+			return nil
+		})
+	require.NoError(t, err)
+	require.False(t, stats.Aborted, "%+v", stats)
+}
+
+type rebuildLease struct {
+	*remotesync.PreparedRemoteSyncs
+	release func()
+}
+
+func (l rebuildLease) Close() error {
+	l.release()
+	return l.PreparedRemoteSyncs.Close()
+}
+
+func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
+	testutil.IsolateGit(t)
+	env := newSourceEnv(t)
+	repo := widgetsRepo(t, env.ssh.Home)
+	gitIn(t, repo, "remote", "remove", "origin")
+	worktree := t3Worktree(t, env.ssh.Home, repo, "t3-rebuild")
+	path := filepath.Join(env.ssh.Home, ".claude", "projects", "worktree", "wt.jsonl")
+	writeClaudeSessionIn(t, path, worktree, "fix the login page")
+
+	env.rebuild(t)
 	session := env.sessionAt(t, path)
 	assert.Equal(t, "widgets", session.Project)
-	snapshot := env.snapshotOf(t, session)
-	assert.Equal(t, widgetsRemote, snapshot.GitRemote)
-	assert.Equal(t, repo, snapshot.RepositoryPath)
-	assert.Equal(t, deleted, snapshot.WorktreeRootPath)
-	assert.Empty(t, snapshot.GitBranch, "the main checkout's branch is not the deleted worktree's")
+	assert.Equal(t, repo, env.snapshotOf(t, session).RepositoryPath)
+
+	// With the worktree gone, only the archive still knows its repository.
+	gitIn(t, repo, "worktree", "remove", worktree)
+	env.rebuild(t)
+	session = env.sessionAt(t, path)
+	assert.Equal(t, "widgets", session.Project)
+	assert.Equal(t, repo, env.snapshotOf(t, session).RepositoryPath)
 }
 
 func writeRemoteFile(t *testing.T, path, body string) {

@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"runtime"
 
@@ -13,14 +14,15 @@ import (
 // ResolveDirectoryIdentities looks up the Git repository of each directory on
 // this machine, the way a local sync attributes a session recorded there. The
 // result is keyed by the requested directory and omits directories without a
-// repository. A deleted worktree resolves while a sibling worktree still names
-// its repository.
+// repository.
 func ResolveDirectoryIdentities(
 	ctx context.Context, dirs []string, scanProtectedPaths bool,
 ) (map[string]db.RemoteOriginSessionIdentity, error) {
 	if scanProtectedPaths {
 		parser.SetAllowProtectedPathProbes(true)
 	}
+	// Deleted directories under one parent share its sibling scan.
+	ctx = parser.WithProjectRootMemo(ctx)
 	e := &Engine{
 		scanProtectedPaths: scanProtectedPaths,
 		homeDir:            userHomeDirOrEmpty(),
@@ -41,33 +43,18 @@ func ResolveDirectoryIdentities(
 func (e *Engine) directoryIdentity(
 	ctx context.Context, dir string,
 ) (db.RemoteOriginSessionIdentity, bool) {
-	if !safeLocalAbsolutePath(dir) || !e.mayDiscoverLocalProject("", dir) {
+	if !e.mayDiscoverLocalProject("", dir) {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
 	project := parser.ExtractProjectFromCwdWithBranchContext(ctx, dir, "")
 	if project == "" {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
-	session := db.Session{Project: project, Machine: "local", Cwd: dir}
-	obs, ok := e.projectIdentityObservation(session)
-	if ok && obs.RepositoryPath == "" {
-		// The directory is gone. Its repository still holds the remote, but
-		// the repository's own checkout says nothing about the lost one.
-		root, linked := parser.FindGitRepoRoot(ctx, filepath.Clean(dir))
-		if root == "" {
-			return db.RemoteOriginSessionIdentity{}, false
-		}
-		session.Cwd = root
-		obs, ok = e.projectIdentityObservation(session)
-		obs.RootPath, obs.WorktreeRootPath = dir, dir
-		obs.WorktreeName = filepath.Base(dir)
-		obs.WorktreeRelationship = export.WorktreeUnknown
-		if linked {
-			obs.WorktreeRelationship = export.WorktreeLinked
-		}
-		obs.CheckoutState, obs.GitBranch = export.CheckoutUnknown, ""
+	obs, ok := e.verifiedCheckout(dir)
+	if !ok {
+		obs, ok = e.missingDirectoryCheckout(ctx, filepath.Clean(dir))
 	}
-	if !ok || obs.RepositoryPath == "" {
+	if !ok {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
 	return db.RemoteOriginSessionIdentity{
@@ -84,4 +71,58 @@ func (e *Engine) directoryIdentity(
 		RemoteResolution:     obs.RemoteResolution,
 		RemoteCandidateCount: obs.RemoteCandidateCount,
 	}, true
+}
+
+// verifiedCheckout returns the checkout holding dir. A checkout whose Git
+// metadata may not be read is not verified.
+func (e *Engine) verifiedCheckout(dir string) (export.ProjectIdentityObservation, bool) {
+	obs, ok := e.projectIdentityObservation(db.Session{Project: "checkout", Machine: "local", Cwd: dir})
+	return obs, ok && (obs.WorktreeRelationship == export.WorktreeMain ||
+		obs.WorktreeRelationship == export.WorktreeLinked)
+}
+
+// missingDirectoryCheckout resolves a deleted directory: a folder removed from
+// a surviving checkout, or a deleted worktree that its repository still lists.
+// Surviving neighbors alone do not show which repository a folder belonged to.
+func (e *Engine) missingDirectoryCheckout(
+	ctx context.Context, dir string,
+) (export.ProjectIdentityObservation, bool) {
+	missing, parent := "", dir
+	for {
+		if _, err := os.Stat(parent); err == nil {
+			break
+		}
+		next := filepath.Dir(parent)
+		if next == parent {
+			return export.ProjectIdentityObservation{}, false
+		}
+		missing, parent = parent, next
+	}
+	if missing == "" {
+		return export.ProjectIdentityObservation{}, false
+	}
+	root, linked := parser.FindGitRepoRoot(ctx, dir)
+	if root == "" {
+		return export.ProjectIdentityObservation{}, false
+	}
+	repository, ok := e.verifiedCheckout(root)
+	if !ok {
+		return export.ProjectIdentityObservation{}, false
+	}
+	// A parent in the main checkout is no proof against a worktree folder kept
+	// inside the repository, so a listed worktree takes precedence there.
+	if surviving, ok := e.verifiedCheckout(parent); ok &&
+		surviving.RepositoryPath == repository.RepositoryPath &&
+		(!linked || surviving.WorktreeRelationship == export.WorktreeLinked) {
+		return surviving, true
+	}
+	if !linked {
+		return export.ProjectIdentityObservation{}, false
+	}
+	// The repository's own checkout says nothing about the lost one.
+	repository.RootPath, repository.WorktreeRootPath = missing, missing
+	repository.WorktreeName = filepath.Base(missing)
+	repository.WorktreeRelationship = export.WorktreeLinked
+	repository.CheckoutState, repository.GitBranch = export.CheckoutUnknown, ""
+	return repository, true
 }

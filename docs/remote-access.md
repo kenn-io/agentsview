@@ -222,17 +222,22 @@ When the remote has a local AgentsView archive, HTTP and SSH remote sync also
 fetch originating-machine session project identity snapshots (Git remote,
 worktree relationship, and repository project label) incrementally by revision
 and apply them to imported sessions without probing the collector's local
-filesystem. HTTP remotes running an older AgentsView continue syncing
+filesystem. Remotes running an older AgentsView continue syncing
 transcripts with unresolved project identity as before.
 
-An SSH remote does not need an archive for this. After each import, the
-collector sends the remote the working directories of sessions that still have
-no known repository, and the remote reads their Git metadata. Sessions in a
-linked worktree are filed under its repository, including sessions imported
-before. A deleted worktree resolves while another worktree beside it still
-belongs to the same repository; otherwise the session keeps its folder name.
-Directories without a repository are checked again when the set of unresolved
-directories changes, or with `--full`.
+An SSH remote does not need an archive for this. After an import or a full
+rebuild, the collector sends the remote the working directories of sessions
+that still have no verified checkout, and the remote reads their Git metadata.
+Sessions in a linked worktree are filed under its repository, including
+sessions imported before. A project name or Git remote that the agent recorded
+itself is kept.
+
+A deleted worktree resolves only while its repository still lists it and
+another worktree of that repository exists beside it. Otherwise the session
+keeps its folder name. Directories without a repository are checked again when
+the set of unresolved directories changes, or with `--full`. If AgentsView is
+installed on the remote's `PATH`, it must be new enough to support the lookup;
+with an older one, sessions sync without it.
 
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or

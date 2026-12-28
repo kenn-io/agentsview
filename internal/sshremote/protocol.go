@@ -67,4 +67,6 @@ const ServeExitCode = 2
 type ProbeResult struct {
 	Version         string `json:"version"`
 	ProtocolVersion int    `json:"protocol_version"`
+	// DirectoryIdentities is absent from binaries without that operation.
+	DirectoryIdentities bool `json:"directory_identities,omitempty"`
 }

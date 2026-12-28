@@ -222,12 +222,16 @@ func (s *Source) OriginMetadata(
 // DirectoryIdentities implements remotesync.DirectoryIdentitySource.
 func (s *Source) DirectoryIdentities(
 	ctx context.Context, dirs []string,
-) (map[string]db.RemoteOriginSessionIdentity, error) {
+) (map[string]db.RemoteOriginSessionIdentity, bool, error) {
+	bin, err := s.ensure(ctx)
+	if err != nil || !bin.directoryIdentities {
+		return nil, false, err
+	}
 	var identities map[string]db.RemoteOriginSessionIdentity
-	err := s.call(ctx, OpDirectoryIdentities, serveRequest{Directories: dirs}, func(r io.Reader) error {
+	err = s.call(ctx, OpDirectoryIdentities, serveRequest{Directories: dirs}, func(r io.Reader) error {
 		return json.UnmarshalRead(r, &identities)
 	})
-	return identities, err
+	return identities, err == nil, err
 }
 
 // startArchive starts the archive and waits for its first byte. A remote
