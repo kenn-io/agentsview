@@ -147,6 +147,16 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 		return nil, err
 	}
 	mcp := agentsetup.MCP(agent, "agentsview", server)
+	if agent == "codex" {
+		commands := mcp.Commands
+		mcp.Commands = func() (agenthook.Commands, error) {
+			result, err := commands()
+			if errors.Is(err, agentmcp.ErrCommandUnavailable) {
+				err = fmt.Errorf("%w; run agentsview agent setup --agent codex instead", err)
+			}
+			return result, err
+		}
+	}
 	checkMCP := mcp.Check
 	mcp.Check = func(ctx context.Context) (agentsetup.Status, error) {
 		status, err := checkMCP(ctx)
@@ -287,7 +297,15 @@ var setupMCPArgs = [][]string{{"mcp"}, {"mcp", "--profile", "memory"}}
 
 func agentsviewMCPServer(agent string) (agentmcp.Server, error) {
 	server := agentsviewMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
-	if agent != "codex" || !config.HasDataDirOverride() {
+	if agent != "codex" {
+		return server, nil
+	}
+	server.EnvVars = []string{
+		"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
+		"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
+		"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "AGENTSVIEW_PG_SCHEMA",
+	}
+	if !config.HasDataDirOverride() {
 		return server, nil
 	}
 	dir, err := config.ResolveDataDir()

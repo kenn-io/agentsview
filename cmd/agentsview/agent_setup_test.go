@@ -186,7 +186,7 @@ func TestAgentSetupRegistersMCPWithReachableCommand(t *testing.T) {
 				require.NoError(t, err, out)
 				got := readMCPEntry(t, config.agent, path)
 				require.Equal(t, mcpEntry{Command: tc.want, Args: fullArgs}, got)
-				if tc.existing == config.bare && tc.onPath {
+				if tc.existing == config.bare && tc.onPath && config.agent == "claude" {
 					data, err := os.ReadFile(path)
 					require.NoError(t, err)
 					require.Equal(t, tc.existing, string(data), "setup rewrote an entry PATH already reaches")
@@ -325,12 +325,21 @@ func TestAgentSetupMCPDataDir(t *testing.T) {
 	require.Empty(t, readMCPEntry(t, "codex", path).Env)
 
 	t.Setenv("AGENT_VIEWER_DATA_DIR", "~/archive")
-	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "example-secret")
+	server, err := agentsviewMCPServer("codex")
+	require.NoError(t, err)
+	for _, name := range server.EnvVars {
+		restoreUnsetEnv(t, name)
+	}
 	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex", "--check", "--json")
 	require.Error(t, err, out)
 	require.Contains(t, out, "outdated")
 	archive := filepath.Join(home, "archive")
 	require.Contains(t, setup("--print"), "AGENTSVIEW_DATA_DIR="+archive)
+	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "example-secret")
+	printed := setup("--print")
+	require.Contains(t, printed, "# codex mcp add cannot forward AGENTSVIEW_SERVER_TOKEN")
+	require.Contains(t, printed, "agentsview agent setup --agent codex")
+	require.NotContains(t, printed, "example-secret")
 	require.Empty(t, readMCPEntry(t, "codex", path).Env)
 	setup()
 	require.Equal(t, map[string]string{"AGENTSVIEW_DATA_DIR": archive}, readMCPEntry(t, "codex", path).Env)
@@ -358,13 +367,34 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	putSelfOnPath(t)
 	path := filepath.Join(home, ".codex", "config.toml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp']\nenabled_tools = ['get_memory_status']\n"
+	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp']\nenabled_tools = ['get_memory_status']\nenv_vars = ['CUSTOM_VAR']\n"
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "example-secret")
+	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example-secret@db.example.com/archive")
 	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
 	require.NoError(t, err, out)
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Equal(t, config, string(got))
+	require.NotContains(t, string(got), "example-secret")
+	var saved struct {
+		Servers map[string]struct {
+			EnvVars []string `toml:"env_vars"`
+			Tools   []string `toml:"enabled_tools"`
+		} `toml:"mcp_servers"`
+	}
+	require.NoError(t, toml.Unmarshal(got, &saved))
+	entry := saved.Servers["agentsview"]
+	require.Equal(t, []string{"get_memory_status"}, entry.Tools)
+	require.ElementsMatch(t, []string{
+		"CUSTOM_VAR", "AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
+		"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
+		"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "AGENTSVIEW_PG_SCHEMA",
+	}, entry.EnvVars)
+	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
+	require.NoError(t, err, out)
+	again, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, got, again)
 }
 
 func TestAgentSetupMovesLegacyMCPAndPreservesOptions(t *testing.T) {
