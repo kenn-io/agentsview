@@ -2202,6 +2202,20 @@ func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
 		"watermark must exclude project and child times")
 }
 
+func TestOpenCodeDigestWithoutProjectTime(t *testing.T) {
+	t.Parallel()
+	path, seed, db := newTestDB(t)
+	t.Cleanup(func() { db.Close() })
+	seed.AddProject("proj", "/workspace/app")
+	seed.AddSession("ses", "proj", "", "", 1000, 2000)
+	_, err := db.ExecContext(t.Context(), "ALTER TABLE project DROP COLUMN time_updated")
+	require.NoError(t, err)
+	metas, err := ListOpenCodeSessionMeta(t.Context(), path)
+	require.NoError(t, err)
+	require.Len(t, metas, 1)
+	assert.NotEmpty(t, metas[0].ChildDigest)
+}
+
 func TestOpenCodeChildDigestMetadataWatermarkNS(t *testing.T) {
 	t.Parallel()
 	agg := openCodeChildAggregate{

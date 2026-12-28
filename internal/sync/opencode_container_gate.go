@@ -265,9 +265,9 @@ func openCodeContainerPathForChangedPathEvent(
 // merge's absent-row rule.
 //
 // A project move or child edit can leave the session timestamp unchanged.
-// The next complete digest check catches both. Reading child rows here
-// would scan the entire archive on every watcher event. Actively watched
-// sessions also poll the per-session composite for child edits.
+// A complete check at daemon startup, manual sync, or the daily audit
+// catches both. OpenCode has no 15-minute reconciliation pass. Actively
+// watched sessions also poll the per-session composite for child edits.
 func (e *Engine) storedMemberFreshnessPager(
 	container, idPrefix string,
 	coverage func(db.VirtualContainerMemberFreshness) (int64, bool),

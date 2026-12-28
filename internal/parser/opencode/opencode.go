@@ -150,8 +150,8 @@ func ListOpenCodeSessionWatermarkMeta(
 // leaves the full composite and child digest to the indexed per-session
 // lookup, which the engine runs only for sessions it cannot skip against
 // their stored watermark. A child edit or project rename that leaves the
-// session row untouched waits for the next full digest pass (see
-// docs/internal/session-format-sources.md). Legacy containers without
+// session row untouched waits for a full digest check at daemon startup,
+// manual sync, or the daily audit. Legacy containers without
 // composite support keep the full listing; their conservative
 // container-size fingerprint must not be bypassed by a watermark-only skip.
 //
@@ -1004,16 +1004,18 @@ func openCodeCompositeMtimeSupportedCached(ctx context.Context,
 }
 
 func openCodeSupportsCompositeMtime(ctx context.Context, db *sql.DB) (bool, error) {
+	hasWorktree, err := openCodeTableHasColumn(ctx, db, "project", "worktree")
+	if err != nil || !hasWorktree {
+		return false, err
+	}
 	hasV2, err := openCodeTableHasColumn(ctx, db, "session_v2", "id")
 	if err != nil {
 		return false, err
 	}
 	if hasV2 {
-		for _, table := range []string{"session_message", "project"} {
-			has, err := openCodeTableHasColumn(ctx, db, table, "time_updated")
-			if err != nil || !has {
-				return false, err
-			}
+		has, err := openCodeTableHasColumn(ctx, db, "session_message", "time_updated")
+		if err != nil || !has {
+			return false, err
 		}
 		indexed, err := openCodeTableIndexesColumn(ctx, db, "session_message", "session_id")
 		if err != nil || !indexed {
@@ -1025,22 +1027,16 @@ func openCodeSupportsCompositeMtime(ctx context.Context, db *sql.DB) (bool, erro
 		}
 	}
 
-	for _, probe := range []struct{ table, column string }{
-		{"message", "time_updated"},
-		{"part", "time_updated"},
-		{"project", "time_updated"},
-	} {
-		has, err := openCodeTableHasColumn(ctx, db, probe.table, probe.column)
-		if err != nil || !has {
-			return false, err
-		}
-	}
 	// The per-session lookups are correlated aggregates keyed on session_id.
 	// SQLite does not index a foreign key automatically, so without a
 	// session_id index each one degrades to a full child-table scan — and one
 	// of these backs the session watcher's 1.5s poll. Fall back to the
 	// session-only mtime rather than put an archive scan on that path.
 	for _, table := range []string{"message", "part"} {
+		has, err := openCodeTableHasColumn(ctx, db, table, "time_updated")
+		if err != nil || !has {
+			return false, err
+		}
 		indexed, err := openCodeTableIndexesColumn(ctx, db, table, "session_id")
 		if err != nil || !indexed {
 			return false, err

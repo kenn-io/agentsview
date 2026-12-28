@@ -3699,9 +3699,11 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   session row alone is insufficient. OpenCode 1.19.6 updates
   [`project.time_updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/project/project.ts)
   on launch, even when the folder stays the same. AgentsView hashes
-  `project.worktree` in each session's digest instead, so a folder change
-  appears at the next complete check. The child
-  scans cost ~0.6s warm on that container because `part.data` lives in SQLite
+  `project.worktree` in each session's digest instead. If only the folder
+  changes, the new name appears at the next complete check during daemon
+  startup, a manual sync, or the daily audit. OpenCode has no 15-minute
+  reconciliation pass. The child scans cost ~0.6s warm on that container
+  because `part.data` lives in SQLite
   overflow pages, so scanning `(session_id, time_updated)` does not read
   transcript bytes. A deletion can leave the
   maximum unchanged, so the digest also includes child counts and ordered
@@ -3739,8 +3741,8 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
     durable sync metadata. Native identity and counter rollback checks reject
     replacements and restores; Windows reads identity and the database header
     from the same handle. Verification permits timestamp-first discovery for
-    five minutes, including after ordinary writes and restarts. Child-only edits
-    wait for a complete pass after that original deadline. Each pass atomically
+    five minutes, including after ordinary writes and restarts. Expiration
+    makes a complete check due but doesn't schedule one. Each pass atomically
     consumes durable authority before processing, opening a write transaction
     only when a record still holds authority. Preparation errors abort the pass,
     cheap successes restore the original deadline, and failures leave authority
@@ -3758,10 +3760,9 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
     (`sqliteContainerPassCaptureValid`) — a container that changes between
     listing and the recapture check resolves full per-session digests instead,
     so a concurrent child-only write cannot hide beneath an unchanged metadata
-    watermark. Child edits and folder changes that leave the session row
-    untouched wait for the first complete check once five minutes have
-    elapsed since the last successful digest verification. That pass
-    bypasses the container skip and compares every session's digest.
+    watermark. A complete check bypasses the container skip and compares
+    every session's digest, catching child edits and folder changes that
+    left the session row untouched.
     Platforms without stable file identity always use full verification.
     Actively watched sessions also poll the per-session composite for edits.
     Per-event work is bounded by the changed batch plus one O(session-count)
