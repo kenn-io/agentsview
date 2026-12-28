@@ -3035,10 +3035,10 @@ For Codex, setup saves the data folder when `AGENTSVIEW_DATA_DIR` is set.
 Rerunning setup without it keeps the saved folder. To go back to the default,
 rerun setup with `AGENTSVIEW_DATA_DIR=~/.agentsview`.
 
-Codex forwards server and PostgreSQL connection settings even if you first
+Codex forwards server, PostgreSQL, and embeddings settings even if you first
 set them after setup. Setup saves only their names, never their values.
-Rerun setup to forward other `AGENTSVIEW_` or `PG_` variables set in your
-shell. If your PostgreSQL URL refers to a
+Rerun setup to forward new `PG_` variables set in your shell, such as
+`PG_PASSWORD`. If your PostgreSQL URL refers to a
 variable with another name, add that name to `env_vars` in the `agentsview`
 entry of Codex's `config.toml`; setup keeps it.
 

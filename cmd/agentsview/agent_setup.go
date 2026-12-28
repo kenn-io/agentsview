@@ -293,12 +293,14 @@ func agentsviewMCPServer() agentmcp.Server {
 }
 
 // Codex can start with a different server or database than setup did.
-// Include the connection settings pgx reads even when they're unset at setup.
+// Include connection and embedding settings even when they're unset at setup.
 var codexConnectionVars = []string{
 	"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
 	"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
 	"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "AGENTSVIEW_PG_SCHEMA", "AGENTSVIEW_PG_ALLOW_INSECURE",
 	"AGENTSVIEW_MODE", "AGENTSVIEW_AUTH_TOKEN", "AGENTSVIEW_AUTH_TOKEN_FILE",
+	"AGENTSVIEW_EMBEDDINGS_ENDPOINT", "AGENTSVIEW_EMBEDDINGS_API_KEY",
+	"AGENTSVIEW_EMBEDDINGS_API_KEY_FILE", "AGENTSVIEW_EMBEDDINGS_BATCH_SIZE",
 	"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGTARGETSESSIONATTRS",
 	"PGSERVICE", "PGSERVICEFILE", "PGSSLMODE", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGSSLPASSWORD",
 	"PGSSLCERTMODE", "PGSSLSNI", "PGSSLNEGOTIATION", "PGCHANNELBINDING", "PGREQUIREAUTH",
@@ -307,14 +309,12 @@ var codexConnectionVars = []string{
 
 // codexMCPEnv returns what the Codex entry needs to read the archive this shell
 // reads, since Codex starts MCP servers with a short list of variables. It
-// gives the data folder by path and the shell's other AgentsView and PostgreSQL
-// variables by name only, because their values can hold credentials.
+// saves the data folder by path and connection settings by name only.
 func codexMCPEnv() (map[string]string, []string, error) {
 	names := slices.Clone(codexConnectionVars)
 	for _, item := range os.Environ() {
 		name, value, _ := strings.Cut(item, "=")
-		if value != "" && name != "AGENTSVIEW_DATA_DIR" && !slices.Contains(codexConnectionVars, name) &&
-			(strings.HasPrefix(name, "AGENTSVIEW_") || strings.HasPrefix(name, "PG_")) {
+		if value != "" && strings.HasPrefix(name, "PG_") {
 			names = append(names, name)
 		}
 	}

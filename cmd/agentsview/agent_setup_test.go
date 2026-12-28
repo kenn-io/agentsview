@@ -350,6 +350,7 @@ func TestAgentSetupForwardsShellVariables(t *testing.T) {
 	t.Setenv("PGPASSWORD", "example-secret")
 	t.Setenv("PG_PASSWORD", "example-secret")
 	t.Setenv("PGP_PRIVATE_KEY", "example-secret")
+	t.Setenv("AGENTSVIEW_CURSOR_ADMIN_API_KEY", "example-secret")
 	t.Setenv("AGENTSVIEW_MEMORY_SERVER", "")
 	t.Setenv("AGENTSVIEW_MEMORY_PG", "")
 	t.Setenv("AGENTSVIEW_PG_URL", "")
@@ -366,6 +367,8 @@ func TestAgentSetupForwardsShellVariables(t *testing.T) {
 	require.NoError(t, toml.Unmarshal(got, &saved))
 	names := saved.Servers["agentsview"].EnvVars
 	assert.NotContains(t, names, "PGP_PRIVATE_KEY")
+	assert.NotContains(t, names, "AGENTSVIEW_CURSOR_ADMIN_API_KEY")
+	assert.Subset(t, names, []string{"AGENTSVIEW_EMBEDDINGS_ENDPOINT", "AGENTSVIEW_EMBEDDINGS_API_KEY", "AGENTSVIEW_EMBEDDINGS_API_KEY_FILE", "AGENTSVIEW_EMBEDDINGS_BATCH_SIZE"})
 	assert.Subset(t, names, []string{"CUSTOM_VAR", "AGENTSVIEW_AUTH_TOKEN", "PGPASSWORD", "PG_PASSWORD"})
 	assert.Subset(t, names, []string{"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL"})
 
