@@ -9875,7 +9875,10 @@ func (e *Engine) collectAndBatchWithOptions(
 			if cwdChanged && e.deferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)
 			}
-			if len(r.excludedSessionIDs) > 0 ||
+			if e.archiveStore != nil && r.emptySharedTranscript {
+				recordFileOK(r)
+				stats.deferredPreservedFiles++
+			} else if len(r.excludedSessionIDs) > 0 ||
 				len(deletedPlaceholders) > 0 ||
 				len(r.sourceMissingMembers) > 0 ||
 				(e.archiveStore != nil && len(r.emptyPlaceholderSessionIDs) > 0) {
