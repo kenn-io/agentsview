@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
@@ -142,7 +143,7 @@ func assertEmbeddedCLIUsage(t *testing.T, model string, want int64) {
 	})
 	stdout = captureStdout(t, func() { _, err = cmd.ExecuteC() })
 	require.NoError(t, err)
-	var report db.DailyUsageResult
+	var report usagedb.DailyUsageResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
 	assert.Equal(t, want, report.Totals.TotalCost.Microdollars)
 }
@@ -182,7 +183,7 @@ func TestEmbeddedClaudeFastPricingCLI(t *testing.T) {
 			prices, err := pricing.ParseGenAIPrices(data)
 			require.NoError(t, err)
 			require.NoError(t, database.UpsertGenAIPricing(t.Context(), db.GenAIPricingDocument{
-				Version: prices.Version(), Source: db.GenAIPricingSourceFetched, Data: data,
+				Version: prices.Version(), Source: usagedb.GenAIPricingSourceFetched, Data: data,
 			}))
 			require.NoError(t, database.Close())
 			args := []string{"report", "usage", "daily", "--offline", "--no-sync", "--since", "2026-12-22", "--until", "2026-12-22", "--timezone", "UTC"}
@@ -196,7 +197,7 @@ func TestEmbeddedClaudeFastPricingCLI(t *testing.T) {
 				cmd.SetArgs(args)
 				stdout := captureStdout(t, func() { _, err := cmd.ExecuteC(); require.NoError(t, err) })
 				if asJSON {
-					var report db.DailyUsageResult
+					var report usagedb.DailyUsageResult
 					require.NoError(t, json.Unmarshal([]byte(stdout), &report))
 					assert.Equal(t, tc.cost, report.Totals.TotalCost.Microdollars)
 				}

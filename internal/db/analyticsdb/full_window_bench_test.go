@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -19,7 +21,7 @@ func BenchmarkFullWindow(b *testing.B) {
 			ctx := b.Context()
 			directCore, err := db.OpenReadOnly(ctx, d.Path())
 			require.NoError(b, err)
-			direct := New(directCore)
+			direct := New(usagedb.New(directCore))
 			b.Cleanup(func() { require.NoError(b, direct.Close()) })
 			f := db.AnalyticsFilter{From: window.from, To: "2026-12-10", Timezone: "America/New_York", ExcludeOneShot: true, ExcludeAutomated: true}
 			page := func() {

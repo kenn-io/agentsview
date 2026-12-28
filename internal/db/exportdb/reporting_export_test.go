@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db/artifactdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -298,7 +299,7 @@ func TestReportingExportAllocatesAuthoritativeSessionCostBeforeHourPartition(
 				InputTokens: 1_000_000,
 				Cost:        &reportedCost,
 				CostStatus:  "exact",
-				CostSource:  db.CopilotReportedCostSource,
+				CostSource:  usagedb.CopilotReportedCostSource,
 				OccurredAt:  "2026-07-28T11:10:00Z",
 				DedupKey:    "final",
 			},
@@ -322,7 +323,7 @@ func TestReportingExportAllocatesAuthoritativeSessionCostBeforeHourPartition(
 	assert.Equal(t, 1, hour10.Activity.Totals.NewModels)
 	assert.Equal(t, 1, hour11.Activity.Totals.NewModels)
 
-	existing, err := d.GetDailyUsage(t.Context(), db.UsageFilter{
+	existing, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-07-28", To: "2026-07-28", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -383,7 +384,7 @@ func TestReportingExportAllocatesAuthoritativeCostByDailyBreakdownKey(
 				InputTokens: 1,
 				Cost:        &reportedCost,
 				CostStatus:  "exact",
-				CostSource:  db.CopilotReportedCostSource,
+				CostSource:  usagedb.CopilotReportedCostSource,
 				OccurredAt:  "2026-07-28T10:02:00Z",
 				DedupKey:    "second",
 			},
@@ -395,7 +396,7 @@ func TestReportingExportAllocatesAuthoritativeCostByDailyBreakdownKey(
 		Now:  time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC),
 	})
 	require.NoError(t, err)
-	daily, err := d.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:       "2026-07-28",
 		To:         "2026-07-28",
 		Timezone:   "UTC",
@@ -441,7 +442,7 @@ func TestReportingExportPreservesZeroWeightAuthoritativeBreakdownKeys(
 				Model:      "model-a",
 				Cost:       &reportedCost,
 				CostStatus: "exact",
-				CostSource: db.CopilotReportedCostSource,
+				CostSource: usagedb.CopilotReportedCostSource,
 				OccurredAt: "2026-07-28T10:02:00Z",
 				DedupKey:   "second",
 			},
@@ -453,7 +454,7 @@ func TestReportingExportPreservesZeroWeightAuthoritativeBreakdownKeys(
 		Now:  time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC),
 	})
 	require.NoError(t, err)
-	daily, err := d.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:       "2026-07-28",
 		To:         "2026-07-28",
 		Timezone:   "UTC",
@@ -506,7 +507,7 @@ func TestReportingExportPreservesStandaloneUsageTokens(t *testing.T) {
 		Now:  time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC),
 	})
 	require.NoError(t, err)
-	daily, err := d.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:       "2026-07-28",
 		To:         "2026-07-28",
 		Timezone:   "UTC",
@@ -532,7 +533,7 @@ func TestReportingExportPreservesStandaloneUsageTokens(t *testing.T) {
 		daily.Totals.CacheReadTokens,
 		int(hour.Usage.Totals.CacheReadTokens),
 	)
-	live, err := d.GetDailyUsageLegacy(t.Context(), db.UsageFilter{
+	live, err := d.GetDailyUsageLegacy(t.Context(), usagedb.UsageFilter{
 		From: "2026-07-28", To: "2026-07-28", Timezone: "UTC", Breakdowns: true,
 	})
 	require.NoError(t, err)
@@ -712,7 +713,7 @@ func TestReportingExportIncludesStandaloneRowsOnlyInUsage(t *testing.T) {
 	assert.Zero(t, hour10.Activity.Totals.AgentMinutes)
 	assert.Zero(t, hour10.Activity.Totals.NewModels)
 
-	daily, err := d.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:       "2026-07-28",
 		To:         "2026-07-28",
 		Timezone:   "UTC",
@@ -838,7 +839,7 @@ func TestReportingExportDeduplicatesMergedUsageInputs(t *testing.T) {
 			assert.Equal(t, "model standalone winner", hour.Usage.ByModel[0].Key)
 			assert.Empty(t, hour.Usage.ByProject)
 
-			daily, err := d.GetDailyUsage(t.Context(), db.UsageFilter{
+			daily, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 				From:       "2026-07-28",
 				To:         "2026-07-28",
 				Timezone:   "UTC",
@@ -1180,7 +1181,7 @@ func seedReportingLayoutArchive(t *testing.T, d *db.DB, reverse bool) {
 	if reverse {
 		usage[0], usage[1] = usage[1], usage[0]
 	}
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "session-000", usage))
+	require.NoError(t, usagedb.New(d).ReplaceSessionUsageEvents(t.Context(), "session-000", usage))
 }
 
 func TestReportingHourDerivesAgentMinutes(t *testing.T) {
@@ -1400,12 +1401,12 @@ func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, money.MustParseDollars("10"), first.Hours[1].Usage.Totals.Cost)
 			cost := money.MustParseDollars("40")
-			events = append(events, db.UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: db.CopilotReportedCostSource, OccurredAt: end.Add(time.Hour + time.Minute).Format(time.RFC3339), DedupKey: "total"})
+			events = append(events, db.UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: usagedb.CopilotReportedCostSource, OccurredAt: end.Add(time.Hour + time.Minute).Format(time.RFC3339), DedupKey: "total"})
 			require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "copilot:multi-day", events))
 			after, err := d.ExportReportingDigest(t.Context(), ReportingDigestExportOptions{From: start, To: start, Now: now})
 			require.NoError(t, err)
 			assert.NotEqual(t, before[0], after[0])
-			daily, err := d.GetDailyUsage(t.Context(), db.UsageFilter{From: start.Format("2006-01-02"), To: end.Format("2006-01-02"), Timezone: "UTC"})
+			daily, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: start.Format("2006-01-02"), To: end.Format("2006-01-02"), Timezone: "UTC"})
 			require.NoError(t, err)
 			require.Len(t, daily.Daily, days)
 			digests, err := d.ExportReportingDigest(t.Context(), ReportingDigestExportOptions{From: start, To: end, Now: now})
@@ -1439,7 +1440,7 @@ func TestReportingExportReportedCostByMachine(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "reported", []db.UsageEvent{
 		{Source: "usage-record", DedupKey: "first", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.Add(time.Hour).Format(time.RFC3339)},
 		{Source: "usage-record", DedupKey: "second", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.AddDate(0, 0, 1).Add(time.Hour).Format(time.RFC3339)},
-		{Source: "shutdown", DedupKey: "total", Model: "copilot", Cost: &cost, CostSource: db.CopilotReportedCostSource, CostStatus: "exact", OccurredAt: start.AddDate(0, 0, 1).Add(2 * time.Hour).Format(time.RFC3339)},
+		{Source: "shutdown", DedupKey: "total", Model: "copilot", Cost: &cost, CostSource: usagedb.CopilotReportedCostSource, CostStatus: "exact", OccurredAt: start.AddDate(0, 0, 1).Add(2 * time.Hour).Format(time.RFC3339)},
 	}))
 	for i := range 2 {
 		day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start.AddDate(0, 0, i), Now: start.AddDate(0, 0, 3), SchemaVersion: 5, ByMachine: true})

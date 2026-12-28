@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -273,7 +275,7 @@ func TestSignalsFrustrationReadOnlyStoredReuseAndLegacyFallback(t *testing.T) {
 			}
 			roCore, err := db.OpenReadOnly(ctx, d.Path())
 			require.NoError(t, err)
-			ro := New(roCore)
+			ro := New(usagedb.New(roCore))
 			defer ro.Close()
 			if stored {
 				ro.RawReader().SetMaxOpenConns(1)

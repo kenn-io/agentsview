@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -46,7 +47,7 @@ func syncQwenTurn(t *testing.T, transcript string) (*sync.Engine, *archivedb.DB,
 func assertQwenDailyCosts(t *testing.T, d *archivedb.DB, costs map[string]int) {
 	t.Helper()
 	for day, cost := range costs {
-		daily, err := d.GetDailyUsage(t.Context(), db.UsageFilter{From: day, To: day, Timezone: "UTC"})
+		daily, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: day, To: day, Timezone: "UTC"})
 		require.NoError(t, err)
 		assert.EqualValues(t, cost, daily.Totals.TotalCost.Microdollars, day)
 	}

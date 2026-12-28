@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -33,7 +35,7 @@ func TestActivityReportTerminalLookupIndex(t *testing.T) {
 				require.NoError(t, d.Close())
 				dReopened34, err := db.OpenIsolated(t.Context(), path)
 				require.NoError(t, err)
-				d = New(dReopened34)
+				d = New(usagedb.New(dReopened34))
 				t.Cleanup(func() { require.NoError(t, d.Close()) })
 			}
 

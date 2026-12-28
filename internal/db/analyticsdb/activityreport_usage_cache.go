@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"golang.org/x/sync/errgroup"
@@ -21,7 +22,7 @@ import (
 // cache brought their facts up to date.
 type activityUsageWindow struct {
 	databaseID string
-	sessions   map[string]db.UsageQuerySession
+	sessions   map[string]usagedb.UsageQuerySession
 }
 
 // prepareActivityUsageWindow captures and fills the sessions with usage
@@ -32,11 +33,11 @@ func (store *Analytics) prepareActivityUsageWindow(
 ) (activityUsageWindow, error) {
 	// Discovery pads these whole UTC days further, so it finds every session
 	// with a usage row whose timestamp text lies inside the bounds.
-	snapshot, err := store.CaptureUsageQuery(ctx, db.UsageFilter{
+	snapshot, err := store.CaptureUsageQuery(ctx, usagedb.UsageFilter{
 		From:     lowerBound[:len(time.DateOnly)],
 		To:       upperBound[:len(time.DateOnly)],
 		Timezone: "UTC",
-	}, db.UsageQueryKindToken)
+	}, usagedb.UsageQueryKindToken)
 	if err != nil {
 		return activityUsageWindow{}, err
 	}
@@ -46,14 +47,14 @@ func (store *Analytics) prepareActivityUsageWindow(
 		return activityUsageWindow{}, err
 	}
 	defer release()
-	fills, err := cache.FillUsageWindow(ctx, &snapshot, db.UsageFillShardMinSessions)
+	fills, err := cache.FillUsageWindow(ctx, &snapshot, usagedb.UsageFillShardMinSessions)
 	if err != nil {
 		return activityUsageWindow{}, err
 	}
 	snapshot.DropDeleted(fills)
 	window := activityUsageWindow{
 		databaseID: snapshot.DatabaseID,
-		sessions:   make(map[string]db.UsageQuerySession, len(snapshot.Sessions)),
+		sessions:   make(map[string]usagedb.UsageQuerySession, len(snapshot.Sessions)),
 	}
 	for _, session := range snapshot.Sessions {
 		window.sessions[session.ID] = session
@@ -65,7 +66,7 @@ func (store *Analytics) prepareActivityUsageWindow(
 // parsed instant that Activity's survivor order needs.
 type activityUsageFact struct {
 	row           activityUsageFactRow
-	tokens        db.UsageRowTokens
+	tokens        usagedb.UsageRowTokens
 	reported      sql.NullInt64
 	costStatus    string
 	costSource    string
@@ -172,7 +173,7 @@ func (store *Analytics) activityReportCachedUsage(
 			survivors++
 		}
 	}
-	rateMemo := db.NewUsageRateMemo(rateResolver)
+	rateMemo := usagedb.NewUsageRateMemo(rateResolver)
 	out := make([]activity.UsageRow, 0, survivors)
 	for k, fact := range facts {
 		if !mask[k] {
@@ -181,9 +182,9 @@ func (store *Analytics) activityReportCachedUsage(
 		f := fact.row
 		row := activity.UsageRow{SessionID: f.SessionID, SourceSessionID: f.SessionID, UsageSource: f.UsageSource, Model: f.Model, ProviderID: f.ProviderID, ClaudeMessageID: f.ClaudeMessageID, ClaudeRequestID: f.ClaudeRequestID, SourceUUID: f.SourceUUID, UsageDedupKey: f.UsageDedupKey, Timestamp: f.Timestamp, Project: f.Project, Machine: f.Machine, Agent: f.Agent, MessageOrdinal: f.MessageOrdinal, WebSearchRequests: f.WebSearchRequests, InputTokens: fact.tokens.Input, OutputTokens: fact.tokens.Output, CacheCreationTokens: fact.tokens.CacheCreation, CacheReadTokens: fact.tokens.CacheRead}
 		var reportedCost sql.NullInt64
-		row.SessionCost, reportedCost = db.ExtractAuthoritativeSessionCost(fact.costSource, fact.reported, rateResolver)
+		row.SessionCost, reportedCost = usagedb.ExtractAuthoritativeSessionCost(fact.costSource, fact.reported, rateResolver)
 		var usedReported bool
-		row.Cost, row.Priced, row.Contributes, usedReported, err = db.PriceUsageRowTokens(
+		row.Cost, row.Priced, row.Contributes, usedReported, err = usagedb.PriceUsageRowTokens(
 			row.ProviderID, row.Model, fact.pricingTS,
 			fact.tokens, webSearchRequests[k],
 			fact.requestScoped, reportedCost, fact.costStatus,
@@ -325,7 +326,7 @@ func (store *Analytics) loadActivityUsageFacts(
 		}
 		return facts, rows.Err()
 	}
-	readers := min(activityUsageFactReaders, max(1, len(candidates)/db.UsageFillShardMinSessions))
+	readers := min(activityUsageFactReaders, max(1, len(candidates)/usagedb.UsageFillShardMinSessions))
 	parts := make([][]*activityUsageFact, readers+1)
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() (err error) {
@@ -399,7 +400,7 @@ func (scan *activityUsageScan) fact(
 	if !ok {
 		return false, nil
 	}
-	fact.tokens = db.UsageRowTokens{
+	fact.tokens = usagedb.UsageRowTokens{
 		Input: int(counts[0]), Output: int(counts[1]), Reasoning: int(counts[2]),
 		CacheCreation: int(counts[3]), CacheCreation1h: int(counts[4]),
 		CacheRead: int(counts[5]),

@@ -111,7 +111,7 @@ func (db *DB) WithSessionParentWriter(ctx context.Context, fn func(*SessionParen
 	if err := db.RequireWritable(); err != nil {
 		return err
 	}
-	if err := db.lockWriterCtx(ctx); err != nil {
+	if err := db.LockWriterCtx(ctx); err != nil {
 		return err
 	}
 	defer db.Mu.Unlock()

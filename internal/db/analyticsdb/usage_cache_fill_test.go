@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"go.kenn.io/agentsview/internal/db/searchdb"
 
@@ -27,7 +28,7 @@ func TestBulkReadEntryPointsWaitInLane(t *testing.T) {
 
 func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	t.Helper()
-	database := New(coretest.UsageCandidateFixture(t))
+	database := usageCandidateFixture(t)
 	message := coretest.AsstMsgAt("inside-message", 1, "skill call", "2026-08-10T10:01:00Z")
 	message.HasToolUse = true
 	message.ToolCalls = []db.ToolCall{
@@ -37,7 +38,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	coretest.InsertMessages(t, database.DB, message)
 	database.RawReader().SetMaxOpenConns(1)
 	filter := db.AnalyticsFilter{From: "2026-08-01", To: "2026-08-20", Timezone: "UTC"}
-	snapshot, err := database.CaptureUsageQuery(t.Context(), db.UsageFilter{}, db.UsageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), usagedb.UsageFilter{}, usagedb.UsageQueryKindToken)
 	require.NoError(t, err)
 	defer snapshot.Close()
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
@@ -154,7 +155,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			return err
 		}, nil, true},
 		{"usage capture", func(ctx context.Context) error {
-			captured, err := database.CaptureUsageQuery(ctx, db.UsageFilter{}, db.UsageQueryKindToken)
+			captured, err := database.CaptureUsageQuery(ctx, usagedb.UsageFilter{}, usagedb.UsageQueryKindToken)
 			if err != nil {
 				return err
 			}

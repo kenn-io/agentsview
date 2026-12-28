@@ -16,11 +16,13 @@ import (
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // DB is an open archive. It has every method of its core and of the query areas.
 type DB struct {
 	*db.DB
+	*usagedb.Usage
 	*conversationdb.Conversation
 	*searchdb.Searcher
 	*artifactdb.Artifact
@@ -39,8 +41,9 @@ func Wrap(core *db.DB, err error) (*DB, error) {
 	if core == nil {
 		return nil, err
 	}
-	analytics := analyticsdb.New(core)
+	usage := usagedb.New(core)
+	analytics := analyticsdb.New(usage)
 	return &DB{
-		DB: core, Conversation: conversationdb.New(core), Searcher: searchdb.New(core), Artifact: artifactdb.New(core), Annotation: annotationdb.New(core), Recall: recalldb.New(core), Rebuild: rebuilddb.New(core), Analytics: analytics, Export: exportdb.New(analytics), Friction: frictiondb.New(core),
+		DB: core, Usage: usage, Conversation: conversationdb.New(core), Searcher: searchdb.New(core), Artifact: artifactdb.New(core), Annotation: annotationdb.New(core), Recall: recalldb.New(core), Rebuild: rebuilddb.New(core), Analytics: analytics, Export: exportdb.New(analytics), Friction: frictiondb.New(core),
 	}, err
 }

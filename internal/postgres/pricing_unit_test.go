@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -718,7 +719,7 @@ func TestSyncModelPricingSkipsWriteWhenRemoteRowsUnchanged(t *testing.T) {
 	}}), "seed local pricing")
 	require.NoError(t, local.UpsertGenAIPricing(ctx, db.GenAIPricingDocument{
 		Version: "genai-prices-test", SourceRef: "upstream-ref",
-		Source: db.GenAIPricingSourceFetched, Data: []byte(`{"test":true}`),
+		Source: usagedb.GenAIPricingSourceFetched, Data: []byte(`{"test":true}`),
 	}), "seed local GenAI pricing")
 
 	state := &pricingProbeState{
@@ -726,7 +727,7 @@ func TestSyncModelPricingSkipsWriteWhenRemoteRowsUnchanged(t *testing.T) {
 			"same-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		}},
 		genAIRows: [][]driver.Value{{
-			"genai-prices-test", "upstream-ref", db.GenAIPricingSourceFetched,
+			"genai-prices-test", "upstream-ref", usagedb.GenAIPricingSourceFetched,
 			[]byte(`{"test":true}`), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		}},
 	}

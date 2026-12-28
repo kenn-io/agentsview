@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/server"
@@ -142,7 +143,7 @@ func TestHostedSourceMachinesFilterCoalescedSessions(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, summary.TotalSessions)
 			assert.Equal(t, 2, summary.TotalMessages)
-			usage, err := h.GetDailyUsage(t.Context(), db.UsageFilter{Machine: machine, From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"})
+			usage, err := h.GetDailyUsage(t.Context(), usagedb.UsageFilter{Machine: machine, From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"})
 			require.NoError(t, err)
 			assert.Equal(t, 11, usage.Totals.InputTokens)
 			assert.Equal(t, 7, usage.Totals.OutputTokens)

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -28,7 +30,7 @@ func TestUsageEventMicrosUpgradeFillsWithoutPublishingUsage(t *testing.T) {
 	_, err = d.EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
 	ordinal := 1
-	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "chat", []db.UsageEvent{
+	require.NoError(t, usagedb.New(d.DB).ReplaceSessionUsageEvents(ctx, "chat", []db.UsageEvent{
 		{
 			MessageOrdinal: &ordinal, Source: "session", Model: "gpt-5.4", InputTokens: 1,
 			OccurredAt: "2026-08-10T23:30:00-05:00", DedupKey: "offset",

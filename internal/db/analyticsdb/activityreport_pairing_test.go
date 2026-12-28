@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // legacyActivityReportCandidatesSQL is the SQL pairing that Go pairing
@@ -77,8 +78,8 @@ func legacyActivityReportCandidates(
 	upperTime := q.EffectiveEnd.UTC()
 	rows, err := d.Reader().QueryContext(t.Context(), legacyActivityReportCandidatesSQL,
 		string(encoded),
-		db.PaddedUTCBound(lowerTime.Format(time.RFC3339), -14),
-		db.PaddedUTCBound(upperTime.Format(time.RFC3339), 14),
+		usagedb.PaddedUTCBound(lowerTime.Format(time.RFC3339), -14),
+		usagedb.PaddedUTCBound(upperTime.Format(time.RFC3339), 14),
 		lowerTime.UnixMicro(), upperTime.UnixMicro())
 	require.NoError(t, err)
 	defer rows.Close()

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // ReportingRange discovers dated evidence in closed UTC reporting hours.
@@ -54,7 +55,7 @@ func reportingRangeSQL(hasCursorUsage, hasHourIndexes bool) string {
 	// Usage can be eligible even if the session has no activity.
 	activityWhere, _ := (db.AnalyticsFilter{IncludeSubagents: true, IncludeForks: true}).BuildWhereWithDate("", false, "s.id")
 	messageTimes := reportingEventTimes(hasHourIndexes, "messages m CROSS JOIN sessions s ON s.id = m.session_id",
-		"("+activityWhere+") OR ("+db.UsageMessageEligibility+")")
+		"("+activityWhere+") OR ("+usagedb.UsageMessageEligibility+")")
 	toolTimes := reportingEventTimes(hasHourIndexes, "tool_result_events tre CROSS JOIN sessions s ON s.id = tre.session_id",
 		activityWhere+" AND tre.source = 'tool_execution' AND tre.status IN ('completed', 'errored')")
 	standaloneUsage := ""
@@ -73,12 +74,12 @@ func reportingRangeSQL(hasCursorUsage, hasHourIndexes bool) string {
 			UNION ALL
 			SELECT MIN(ue.occurred_at_us)
 			FROM usage_events ue CROSS JOIN sessions s ON s.id = ue.session_id
-			WHERE ue.occurred_at_us IS NOT NULL AND ` + db.UsageEventEligibility + `
+			WHERE ue.occurred_at_us IS NOT NULL AND ` + usagedb.UsageEventEligibility + `
 			UNION ALL
 			SELECT agentsview_timestamp_unix_micro(COALESCE(
 				NULLIF(ue.occurred_at, ''), NULLIF(s.started_at, ''), s.created_at))
 			FROM usage_events ue JOIN sessions s ON s.id = ue.session_id
-			WHERE ue.occurred_at_us IS NULL AND ` + db.UsageEventEligibility + `
+			WHERE ue.occurred_at_us IS NULL AND ` + usagedb.UsageEventEligibility + `
 			UNION ALL
 			` + toolTimes + `
 			` + standaloneUsage + `

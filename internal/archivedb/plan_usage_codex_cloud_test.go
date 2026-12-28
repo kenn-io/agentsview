@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -63,7 +64,7 @@ func TestUnpricedCodexCloudChatCountsAsPlanUsage(t *testing.T) {
 	root, _ := writeUnpricedChat(t)
 	require.Equal(t, 1, syncCodexCloud(t, database, root).Synced)
 
-	counts, err := database.GetPlanUsageSessionCounts(t.Context(), db.UsageFilter{})
+	counts, err := database.GetPlanUsageSessionCounts(t.Context(), usagedb.UsageFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, counts.PlanOnly)
 	assert.Zero(t, counts.PartlyCaptured)
@@ -106,7 +107,7 @@ func TestUnpricedChatUpgradeReparsesCodexCloudInPlace(t *testing.T) {
 	assert.False(t, fullRebuild, "the upgrade must not rebuild the archive")
 
 	assert.Equal(t, 1, syncCodexCloud(t, database, root).Synced)
-	counts, err := database.GetPlanUsageSessionCounts(ctx, db.UsageFilter{})
+	counts, err := database.GetPlanUsageSessionCounts(ctx, usagedb.UsageFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, counts.PlanOnly)
 	session, err := database.GetSessionFull(ctx, unpricedChatID)

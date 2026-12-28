@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -650,7 +651,7 @@ func renderSessionUsageHumanAt(w io.Writer, out *sessionUsageOutput, loc *time.L
 
 // recordedCostLine compares the cost the agent recorded with AgentsView's
 // cost for the same rows, "" when no row carries a recorded cost.
-func recordedCostLine(rc *db.SessionRecordedCost) string {
+func recordedCostLine(rc *usagedb.SessionRecordedCost) string {
 	if rc == nil {
 		return ""
 	}

@@ -3,6 +3,8 @@ package analyticsdb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -41,7 +43,7 @@ func TestMessageVelocityIndexWidensOnPopulatedArchive(t *testing.T) {
 	require.NoError(t, d.Close())
 	dReopened42, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
-	d = New(dReopened42)
+	d = New(usagedb.New(dReopened42))
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
 	assert.Contains(t, output.String(), "rebuilding stale SQLite index idx_messages_velocity")

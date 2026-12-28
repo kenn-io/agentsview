@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -40,7 +42,7 @@ func TestMessageSessionRoleIndexWidensOnPopulatedArchive(t *testing.T) {
 	require.NoError(t, d.Close())
 	dReopened41, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
-	d = New(dReopened41)
+	d = New(usagedb.New(dReopened41))
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
 	assert.Contains(t, output.String(), "rebuilding stale SQLite index idx_messages_session_role")

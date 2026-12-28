@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/storage"
@@ -146,7 +147,7 @@ func BenchmarkStoreBackends(b *testing.B) {
 			name: "DailyUsage",
 			run: func(b *testing.B, ctx context.Context, store archivedb.Store) {
 				for range b.N {
-					usage, err := store.GetDailyUsage(ctx, db.UsageFilter{
+					usage, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 						From:     "2026-01-01",
 						To:       "2026-12-31",
 						Timezone: "UTC",

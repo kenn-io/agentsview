@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -42,7 +43,7 @@ type reportingExportSource struct {
 	cursorPolls         []reportingCursorPollRow
 	pricing             []export.EffectivePricingRow
 	pricingDigest       string
-	rateMemo            *db.UsageRateMemo
+	rateMemo            *usagedb.UsageRateMemo
 	createdAt           map[string]time.Time
 	projectObservations []export.ProjectIdentityObservation
 	archiveScope        export.IdentityScope
@@ -81,7 +82,7 @@ type reportingDaySource struct {
 	cursorPolls        []reportingCursorPollRow
 	pricing            []export.EffectivePricingRow
 	pricingDigest      string
-	rateMemo           *db.UsageRateMemo
+	rateMemo           *usagedb.UsageRateMemo
 	createdAt          map[string]time.Time
 	projects           map[string]export.ProjectMapEntry
 	references         map[string]export.ProjectReference
@@ -167,8 +168,8 @@ func (store *Export) loadReportingExportSource(
 		return source, err
 	}
 
-	lowerBound := db.PaddedUTCBound(start.UTC().Format(time.RFC3339), -14)
-	upperBound := db.PaddedUTCBound(end.UTC().Format(time.RFC3339), 14)
+	lowerBound := usagedb.PaddedUTCBound(start.UTC().Format(time.RFC3339), -14)
+	upperBound := usagedb.PaddedUTCBound(end.UTC().Format(time.RFC3339), 14)
 	usageSessions, usageIDs, err := store.reportingUsageSessionsFrom(
 		ctx, tx, lowerBound, upperBound,
 	)
@@ -179,7 +180,7 @@ func (store *Export) loadReportingExportSource(
 	if err != nil {
 		return source, err
 	}
-	rateMemo := db.NewUsageRateMemo(export.NewPricingResolverWithDigest(pricing, pricingDigest))
+	rateMemo := usagedb.NewUsageRateMemo(export.NewPricingResolverWithDigest(pricing, pricingDigest))
 	usageCandidates, err := store.QueryActivityReportUsageCandidatesFrom(
 		ctx, tx, usageIDs, lowerBound, upperBound, true,
 	)
@@ -197,7 +198,7 @@ func (store *Export) loadReportingExportSource(
 	reportedIDs := make(map[string]bool)
 	if err := db.QueryChunked(db.SortedKeys(inRange), func(chunk []string) error {
 		placeholders, args := db.InPlaceholders(chunk)
-		args = append([]any{db.CopilotReportedCostSource}, args...)
+		args = append([]any{usagedb.CopilotReportedCostSource}, args...)
 		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM usage_events WHERE cost_source = ? AND cost_microdollars IS NOT NULL AND session_id IN `+placeholders, args...)
 		if err != nil {
 			return err
@@ -429,8 +430,8 @@ func (src reportingExportSource) forDate(
 		return ok
 	})
 
-	lowerBound := db.PaddedUTCBound(date.Format(time.RFC3339), -14)
-	upperBound := db.PaddedUTCBound(end.Format(time.RFC3339), 14)
+	lowerBound := usagedb.PaddedUTCBound(date.Format(time.RFC3339), -14)
+	upperBound := usagedb.PaddedUTCBound(end.Format(time.RFC3339), 14)
 	usageCandidates := filterReportingRows(src.usageCandidates, func(candidate *analyticsdb.ActivityReportUsageCandidate) bool {
 		return candidate.Scan.Ts >= lowerBound && candidate.Scan.Ts <= upperBound
 	})

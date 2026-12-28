@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -39,7 +41,7 @@ func openChunkedAnalyticsFixtureDB(t *testing.T) *Analytics {
 	d, err := db.OpenPreparedTestDB(dst)
 	require.NoError(t, err, "open chunked analytics fixture")
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	return New(d)
+	return New(usagedb.New(d))
 }
 
 func buildChunkedAnalyticsFixtureTemplate(t *testing.T) string {
@@ -53,7 +55,7 @@ func buildChunkedAnalyticsFixtureTemplate(t *testing.T) string {
 
 	d, err := db.OpenPreparedTestDB(path)
 	require.NoError(t, err, "open chunked analytics template")
-	seedChunkedAnalyticsFixture(t, New(d))
+	seedChunkedAnalyticsFixture(t, New(usagedb.New(d)))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	require.NoError(t, d.CheckpointWALTruncate(ctx),

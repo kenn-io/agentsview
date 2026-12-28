@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -122,7 +123,7 @@ func TestCodexForkUpgradeDoesNotRestoreReparsedParentIdentity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, stale, "the reparsed fork must not also survive under its old parent identity")
 			assert.Equal(t, []string{"fork question", "fork answer"}, messageContents(t, reopened, "codex:"+fork))
-			usage, err := reopened.GetDailyUsage(t.Context(), db.UsageFilter{
+			usage, err := reopened.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 				From: "2026-09-01", To: "2026-09-01", Timezone: "UTC",
 			})
 			require.NoError(t, err)

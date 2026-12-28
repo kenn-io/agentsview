@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1214,8 +1215,8 @@ func (b *directBackend) UsageSummary(
 		planFilter.ModelAliases = b.modelGroups.Aliases()
 	}
 	// Both aggregates read the same filter and neither needs the other.
-	var result db.DailyUsageResult
-	var planUsage db.PlanUsageSessionCounts
+	var result usagedb.DailyUsageResult
+	var planUsage usagedb.PlanUsageSessionCounts
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error {
 		var readErr error
@@ -1246,7 +1247,7 @@ func (b *directBackend) UsageSummary(
 	}
 	if !result.CatchingUp &&
 		parser.AgentFilterLacksPerMessageTokenData(f.Agent) &&
-		db.NoTokenData(result.Totals) {
+		usagedb.NoTokenData(result.Totals) {
 		matchingSessions, err := b.db.GetUsageMatchingSessionCount(ctx, f)
 		if err != nil {
 			return nil, err
@@ -1296,7 +1297,7 @@ func (b *directBackend) SessionUsage(
 func (b *directBackend) UsagePairwiseComparison(
 	ctx context.Context, req UsagePairwiseComparisonRequest,
 ) (*UsagePairwiseComparisonResponse, error) {
-	ctx = db.WithUsageWindowMemo(ctx)
+	ctx = usagedb.WithUsageWindowMemo(ctx)
 	var err error
 	req.Machine, err = db.ResolveMachineFilter(ctx, b.db, req.Machine)
 	if err != nil {
@@ -1311,7 +1312,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		return nil, err
 	}
 	useDefault := req.LeftDimension == "" && req.LeftValue == "" && req.RightDimension == "" && req.RightValue == ""
-	var rankingResult db.DailyUsageResult
+	var rankingResult usagedb.DailyUsageResult
 	if req.FallbackToDefault && !useDefault {
 		if err := validatePairwiseDimension(req.LeftDimension, req.LeftValue, "left"); err != nil {
 			return nil, err
@@ -1357,7 +1358,7 @@ func (b *directBackend) UsagePairwiseComparison(
 			req.LeftDimension, req.LeftValue, req.RightDimension, req.RightValue = defaultUsagePairwiseSelection(summary)
 		}
 		if req.LeftDimension == "" {
-			out, err := BuildUsagePairwiseComparisonResult(db.DailyUsageResult{}, db.DailyUsageResult{})
+			out, err := BuildUsagePairwiseComparisonResult(usagedb.DailyUsageResult{}, usagedb.DailyUsageResult{})
 			return &out, err
 		}
 	}
@@ -1387,9 +1388,9 @@ func (b *directBackend) UsagePairwiseComparison(
 	leftFilter.SkipSessionCounts = false
 	rightFilter.SkipSessionCounts = false
 
-	var leftResult db.DailyUsageResult
-	var rightResult db.DailyUsageResult
-	readSide := func(ctx context.Context, dimension string, filter db.UsageFilter) (db.DailyUsageResult, error) {
+	var leftResult usagedb.DailyUsageResult
+	var rightResult usagedb.DailyUsageResult
+	readSide := func(ctx context.Context, dimension string, filter usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 		values := splitCSVTokens(filter.Model)
 		if dimension == "project" {
 			values = filter.ProjectFilterLabels()
@@ -1429,9 +1430,9 @@ func (b *directBackend) UsagePairwiseComparison(
 
 // usagePairwiseSideUnpriced reports whether a selected project has unpriced
 // usage. Ranked sides already mark unpriced models inexact.
-func usagePairwiseSideUnpriced(ranking db.DailyUsageResult, dimension string, values []string) bool {
-	return dimension == "project" && slices.ContainsFunc(ranking.Daily, func(day db.DailyUsageEntry) bool {
-		return slices.ContainsFunc(day.ProjectBreakdowns, func(p db.ProjectBreakdown) bool {
+func usagePairwiseSideUnpriced(ranking usagedb.DailyUsageResult, dimension string, values []string) bool {
+	return dimension == "project" && slices.ContainsFunc(ranking.Daily, func(day usagedb.DailyUsageEntry) bool {
+		return slices.ContainsFunc(day.ProjectBreakdowns, func(p usagedb.ProjectBreakdown) bool {
 			return p.Unpriced && slices.ContainsFunc(values, func(v string) bool { return export.SafeProjectDisplayLabel(v) == p.Project })
 		})
 	})

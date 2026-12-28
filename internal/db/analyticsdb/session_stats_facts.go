@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 )
@@ -289,17 +290,17 @@ var statsUsageSeed = maphash.MakeSeed()
 
 func (store *Analytics) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []string, roots map[string]bool, facts sessionStatsFactsByID) error {
 	var resolver *export.PricingResolver
-	var memo *db.UsageRateMemo
-	load := func(chunk []string) ([]db.UsageScanRow, error) {
+	var memo *usagedb.UsageRateMemo
+	load := func(chunk []string) ([]usagedb.UsageScanRow, error) {
 		if resolver == nil {
 			pricing, err := store.LoadPricingMapFrom(ctx, tx)
 			if err != nil {
 				return nil, err
 			}
 			resolver = export.NewPricingResolver(pricing)
-			memo = db.NewUsageRateMemo(resolver)
+			memo = usagedb.NewUsageRateMemo(resolver)
 		}
-		return db.QuerySessionExportUsageForSessions(ctx, tx, chunk, nil)
+		return usagedb.QuerySessionExportUsageForSessions(ctx, tx, chunk, nil)
 	}
 	// Memoize each session independently of the current window.
 	err := db.QueryChunked(missing, func(chunk []string) error {
@@ -368,7 +369,7 @@ func (store *Analytics) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, mis
 		return err
 	}
 	// Daily Usage counts a copied reply at its earliest time.
-	slices.SortStableFunc(rows, func(a, b db.UsageScanRow) int { return cmp.Compare(a.Ts, b.Ts) })
+	slices.SortStableFunc(rows, func(a, b usagedb.UsageScanRow) int { return cmp.Compare(a.Ts, b.Ts) })
 	if err := accumulateStatsUsage(rows, peers, facts, resolver, memo); err != nil {
 		return err
 	}
@@ -376,7 +377,7 @@ func (store *Analytics) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, mis
 		return nil
 	}
 	// A subagent may own the response for model mix, but not the root histogram.
-	rows = slices.DeleteFunc(rows, func(r db.UsageScanRow) bool { return !roots[r.SessionID] })
+	rows = slices.DeleteFunc(rows, func(r usagedb.UsageScanRow) bool { return !roots[r.SessionID] })
 	if err := accumulateStatsUsage(rows, rootPeers, rootFacts, resolver, memo); err != nil {
 		return err
 	}

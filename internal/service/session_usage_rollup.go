@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"golang.org/x/sync/errgroup"
@@ -22,7 +23,7 @@ type sessionUsageRowsProvider interface {
 // descendants and their forks. SubagentCount counts only explicit subagents,
 // including subagents without usage rows.
 type SessionUsageRollup struct {
-	Usage         *db.SessionUsage
+	Usage         *usagedb.SessionUsage
 	Cost          money.Money
 	HasCost       bool
 	CostSource    export.CostSource
@@ -107,7 +108,7 @@ func GetSessionUsageRollup(
 // and wins over its result.
 func rollupRootAndDescendants(
 	ctx context.Context, store archivedb.Store, rootID string, includeBreakdown bool,
-) (*db.SessionUsage, []db.UsageDescendant, error) {
+) (*usagedb.SessionUsage, []db.UsageDescendant, error) {
 	if !readsOverlap(store) {
 		root, err := store.GetSessionUsage(ctx, rootID, includeBreakdown)
 		if err != nil || root == nil {
@@ -354,7 +355,7 @@ func sessionUsageIDs(rootID string, descendants []db.UsageDescendant) []string {
 func sumRollupUsageFallback(
 	ctx context.Context,
 	store archivedb.Store,
-	root *db.SessionUsage,
+	root *usagedb.SessionUsage,
 	usageIDs []string,
 ) (subagentContributing bool, totalCost money.Money, allPriced,
 	hasComputedCost, hasReportedCost bool, err error,

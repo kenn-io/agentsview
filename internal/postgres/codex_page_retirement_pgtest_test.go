@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -83,7 +84,7 @@ func TestCodexPageUpgradeRetiresMissingPostgresHead(t *testing.T) {
 				_, err = store.PinMessage(ctx, thread, 0, new("remote note"))
 				require.NoError(t, err)
 			}
-			filter := db.UsageFilter{From: "2026-09-25", To: "2026-09-25", Timezone: "UTC"}
+			filter := usagedb.UsageFilter{From: "2026-09-25", To: "2026-09-25", Timezone: "UTC"}
 			before, err := store.GetDailyUsage(ctx, filter)
 			require.NoError(t, err)
 			require.Equal(t, 10, before.Totals.InputTokens)

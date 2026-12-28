@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -178,7 +180,7 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 				reader, err := db.OpenReadOnly(t.Context(), d.Path())
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, reader.Close()) })
-				d = New(reader)
+				d = New(usagedb.New(reader))
 			}
 			d.RawReader().SetMaxOpenConns(1)
 			conn, err := d.Reader().Conn(t.Context())

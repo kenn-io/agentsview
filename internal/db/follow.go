@@ -99,7 +99,7 @@ func (db *DB) closeFollowers() error {
 }
 
 func (db *DB) pricingChanged() {
-	db.cacheGeneration.Add(1)
+	db.CacheGeneration.Add(1)
 	for _, f := range db.followers {
 		if f.PricingChanged != nil {
 			f.PricingChanged()
@@ -113,5 +113,5 @@ func (db *DB) swapReader(swap func()) {
 		swap = func() { f.SwapReader(inner) }
 	}
 	swap()
-	db.cacheGeneration.Add(1)
+	db.CacheGeneration.Add(1)
 }

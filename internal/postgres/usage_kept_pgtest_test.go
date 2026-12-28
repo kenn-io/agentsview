@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -81,7 +82,7 @@ func TestUsageKeptMissAfterPricingPush(t *testing.T) {
 			pushed, err := syncer.Push(ctx, false, nil)
 			require.NoError(t, err)
 			require.Empty(t, pushed.Errors)
-			f := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
+			f := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
 			var cost money.Money
 			var readErr error
 			finished = make(chan struct{})
@@ -202,7 +203,7 @@ func TestUsageRestrictedPrimaryRetainsDirectResults(t *testing.T) {
 	reader := &Store{pg: pool, ownedDB: pool}
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
 	require.NoError(t, reader.ConfigureUsageCache(ctx, t.TempDir(), roleURL, syncer.schema))
-	filter := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
 	want, err := primary.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	got, err := reader.GetDailyUsage(ctx, filter)
@@ -339,7 +340,7 @@ func TestUsageStandbyRetainsResults(t *testing.T) {
 	standby := &Store{pg: pool, ownedDB: pool}
 	t.Cleanup(func() { require.NoError(t, standby.Close()) })
 	require.NoError(t, standby.ConfigureUsageCache(ctx, t.TempDir(), standbyURL, syncer.schema))
-	filter := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
 	want, err := primary.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	got, err := standby.GetDailyUsage(ctx, filter)
@@ -411,7 +412,7 @@ func TestUsageStandbyRetainsResults(t *testing.T) {
 	trace.started, trace.release = make(chan struct{}), make(chan struct{})
 	releaseScan := sync.OnceFunc(func() { close(trace.release) })
 	t.Cleanup(releaseScan)
-	var values [2]db.DailyUsageResult
+	var values [2]usagedb.DailyUsageResult
 	var readErrors [2]error
 	var group sync.WaitGroup
 	group.Add(2)
@@ -456,7 +457,7 @@ func TestUsageKeptJournalReplacementAtSameRevision(t *testing.T) {
 				attachUsageCacheProbe(t, store, t.TempDir())
 				t.Cleanup(func() { require.NoError(t, store.usageCache.Close()) })
 			}
-			filter := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", Breakdowns: true}
+			filter := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", Breakdowns: true}
 			before, err := store.GetDailyUsage(ctx, filter)
 			require.NoError(t, err)
 			topBefore, err := store.GetTopSessionsByCost(ctx, filter, 10)
@@ -494,7 +495,7 @@ func TestUsageKeptPushBetweenReads(t *testing.T) {
 	t.Parallel()
 	local, syncer, store, counter := keptUsageFixture(t)
 	ctx := t.Context()
-	f := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", Breakdowns: true}
+	f := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", Breakdowns: true}
 	read := func(s *Store) []any {
 		daily, err := s.GetDailyUsage(ctx, f)
 		require.NoError(t, err)
@@ -505,8 +506,8 @@ func TestUsageKeptPushBetweenReads(t *testing.T) {
 		return []any{daily, counts, top}
 	}
 	previous := read(store)
-	require.Equal(t, 1250, previous[0].(db.DailyUsageResult).Totals.OutputTokens)
-	require.Equal(t, 1, previous[1].(db.PlanUsageSessionCounts).PlanOnly)
+	require.Equal(t, 1250, previous[0].(usagedb.DailyUsageResult).Totals.OutputTokens)
+	require.Equal(t, 1, previous[1].(usagedb.PlanUsageSessionCounts).PlanOnly)
 	require.Len(t, previous[2], 2)
 	require.Len(t, counter.queries, 3)
 	queries := maps.Clone(counter.queries)
@@ -514,14 +515,14 @@ func TestUsageKeptPushBetweenReads(t *testing.T) {
 	require.Equal(t, queries, counter.queries)
 	t.Run("top sessions sort and limit reuse", func(t *testing.T) {
 		topFilter := f
-		topFilter.TopSessionsSort = db.TopSessionsSortTokens
+		topFilter.TopSessionsSort = usagedb.TopSessionsSortTokens
 		got, err := store.GetTopSessionsByCost(ctx, topFilter, 10)
 		require.NoError(t, err)
-		costOrder := previous[2].([]db.TopSessionEntry)
+		costOrder := previous[2].([]usagedb.TopSessionEntry)
 		require.Len(t, costOrder, 2)
 		assert.Equal(t, "paid-a", costOrder[0].SessionID)
 		assert.Equal(t, "paid-b", costOrder[1].SessionID)
-		tokenOrder := []db.TopSessionEntry{costOrder[1], costOrder[0]}
+		tokenOrder := []usagedb.TopSessionEntry{costOrder[1], costOrder[0]}
 		assert.Equal(t, tokenOrder, got)
 		assert.Equal(t, queries, counter.queries)
 
@@ -640,7 +641,7 @@ func TestUsageKeptBypasses(t *testing.T) {
 		// Optional journal installation leaves no version row when it cannot run.
 		_, err := syncer.pg.ExecContext(ctx, dropUsageChangeJournalSQL)
 		require.NoError(t, err)
-		f := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", Breakdowns: true}
+		f := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", Breakdowns: true}
 		read := func(s *Store) []any {
 			daily, err := s.GetDailyUsage(ctx, f)
 			require.NoError(t, err)
@@ -651,8 +652,8 @@ func TestUsageKeptBypasses(t *testing.T) {
 			return []any{daily, counts, top}
 		}
 		want := read(&Store{pg: counter.storeExecutor})
-		require.Equal(t, 1250, want[0].(db.DailyUsageResult).Totals.OutputTokens)
-		require.Equal(t, 1, want[1].(db.PlanUsageSessionCounts).PlanOnly)
+		require.Equal(t, 1250, want[0].(usagedb.DailyUsageResult).Totals.OutputTokens)
+		require.Equal(t, 1, want[1].(usagedb.PlanUsageSessionCounts).PlanOnly)
 		require.Len(t, want[2], 2)
 		for range 2 {
 			assert.Equal(t, want, read(store))
@@ -665,7 +666,7 @@ func TestUsageKeptBypasses(t *testing.T) {
 	})
 	t.Run("active", func(t *testing.T) {
 		_, _, store, counter := keptUsageFixture(t)
-		f := db.UsageFilter{Termination: "active"}
+		f := usagedb.UsageFilter{Termination: "active"}
 		var firstReads map[string]int
 		for i := range 2 {
 			_, err := store.GetDailyUsage(t.Context(), f)
@@ -705,7 +706,7 @@ func TestUsagePairwiseSidesMatchFilteredReads(t *testing.T) {
 	}))
 	require.NoError(t, local.ReplaceSessionUsageEvents(ctx, "copilot", []db.UsageEvent{
 		{SessionID: "copilot", Source: "shutdown", Model: "paid-a", OutputTokens: 100, DedupKey: "a", OccurredAt: "2026-01-01T09:00:00Z"},
-		{SessionID: "copilot", Source: "shutdown", Model: "paid-b", OutputTokens: 200, Cost: new(money.MustParseDollars("0.25")), CostSource: db.CopilotReportedCostSource, DedupKey: "b", OccurredAt: "2026-01-02T09:00:00Z"},
+		{SessionID: "copilot", Source: "shutdown", Model: "paid-b", OutputTokens: 200, Cost: new(money.MustParseDollars("0.25")), CostSource: usagedb.CopilotReportedCostSource, DedupKey: "b", OccurredAt: "2026-01-02T09:00:00Z"},
 	}))
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "claude-model", OutputPerMTok: money.MustParseDollars("10")}}))
 	require.NoError(t, local.InsertMessages(ctx, []db.Message{
@@ -733,7 +734,7 @@ func TestUsagePairwiseSidesMatchFilteredReads(t *testing.T) {
 		{"dropped duplicate model", "", "model", []string{"paid-b"}, true, 0, 0, "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			filter := db.UsageFilter{From: "2026-01-01", To: "2026-01-02", Timezone: "UTC", Project: tc.project, Breakdowns: true}
+			filter := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-02", Timezone: "UTC", Project: tc.project, Breakdowns: true}
 			ranking, err := store.GetDailyUsage(t.Context(), filter)
 			require.NoError(t, err)
 			got, ok := ranking.Pairwise.Side(tc.dimension, tc.values)

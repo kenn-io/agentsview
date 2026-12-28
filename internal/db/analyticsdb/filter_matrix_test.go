@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 var matrixSQLToken = regexp.MustCompile(`'(?:[^']|'')*'|"(?:[^"]|"")*"|\bs\.[a-z_][a-z_0-9]*\b`)
@@ -107,7 +108,7 @@ func TestFilterMatrixTermination(t *testing.T) {
 						b := db.NewQueryBuilder(d.Dialect, 4)
 						want := coretest.MatrixSQL(d, c.sql, 4)
 						if report == "usage" {
-							assert.Equal(t, []string{want}, db.BuildUsageSessionFilter(db.UsageFilter{Termination: c.status}, b, ""))
+							assert.Equal(t, []string{want}, usagedb.BuildUsageSessionFilter(usagedb.UsageFilter{Termination: c.status}, b, ""))
 						} else {
 							base := "s.message_count > 0 AND s.relationship_type NOT IN ('subagent', 'fork') AND s.deleted_at IS NULL"
 							assert.Equal(t, base+" AND "+want, db.BuildAnalyticsWhere(db.AnalyticsFilter{Termination: c.status}, b, "s.", "", nil))
@@ -188,7 +189,7 @@ func TestActiveSinceInstant(t *testing.T) {
 		summary, err := d.GetAnalyticsSummary(t.Context(), db.AnalyticsFilter{From: "2026-06-01", To: "2026-06-01", Timezone: "UTC", ActiveSince: since})
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, summary.TotalSessions, since)
-		counts, err := d.GetUsageSessionCounts(t.Context(), db.UsageFilter{Timezone: "UTC", ActiveSince: since})
+		counts, err := d.GetUsageSessionCounts(t.Context(), usagedb.UsageFilter{Timezone: "UTC", ActiveSince: since})
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, counts.Total, since)
 	}

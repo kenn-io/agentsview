@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // Bound a slow chunk so later chunks can still be prepared.
@@ -142,7 +143,7 @@ func (s *Store) fillFrustrationCounts(ctx context.Context, ids []string, column 
 // StartFrustrationFill prepares stale counts after the launch Usage warm-up.
 func (s *Store) StartFrustrationFill(ctx context.Context) func() {
 	warmErr := s.WarmUsageCache(ctx)
-	if warmErr != nil && !errors.Is(warmErr, db.ErrUsageSourceUnavailable) {
+	if warmErr != nil && !errors.Is(warmErr, usagedb.ErrUsageSourceUnavailable) {
 		log.Printf("pg serve: queueing Usage cache warm: %v", warmErr)
 	}
 	ctx, cancel := context.WithCancel(ctx)

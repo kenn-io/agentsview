@@ -12,6 +12,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -216,10 +217,10 @@ func usagePairwiseRequestFromInput(
 // usage-summary seam method), mapping a validation failure to HTTP 400.
 func (s *Server) usageFilterFromInput(
 	ctx context.Context, in UsageFilterInput,
-) (db.UsageFilter, error) {
+) (usagedb.UsageFilter, error) {
 	machine, err := db.ResolveMachineFilter(ctx, s.db, in.Machine)
 	if err != nil {
-		return db.UsageFilter{}, usageSummaryAPIError(err)
+		return usagedb.UsageFilter{}, usageSummaryAPIError(err)
 	}
 	in.Machine = machine
 	req := usageRequestFromInput(in)
@@ -227,16 +228,16 @@ func (s *Server) usageFilterFromInput(
 		ctx, s.db, req,
 	)
 	if err == nil {
-		var f db.UsageFilter
+		var f usagedb.UsageFilter
 		f, err = service.BuildUsageFilter(req, s.modelGroups)
 		if err == nil {
 			return f, nil
 		}
 	}
 	if ue, ok := errors.AsType[*service.UsageInputError](err); ok {
-		return db.UsageFilter{}, usageInputAPIError(ue)
+		return usagedb.UsageFilter{}, usageInputAPIError(ue)
 	}
-	return db.UsageFilter{}, err
+	return usagedb.UsageFilter{}, err
 }
 
 func (s *Server) humaUsageHourly(
@@ -391,7 +392,7 @@ func usageInputAPIError(err *service.UsageInputError) error {
 
 func (s *Server) computeUsageComparison(
 	ctx context.Context,
-	f db.UsageFilter,
+	f usagedb.UsageFilter,
 	currentCost money.Money,
 ) (*Comparison, error) {
 	fromT, err := time.Parse("2006-01-02", f.From)
@@ -436,7 +437,7 @@ func (s *Server) computeUsageComparison(
 func (s *Server) humaUsageTopSessions(
 	ctx context.Context,
 	in *usageTopSessionsInput,
-) (*jsonOutput[[]db.TopSessionEntry], error) {
+) (*jsonOutput[[]usagedb.TopSessionEntry], error) {
 	f, err := s.usageFilterFromInput(ctx, in.UsageFilterInput)
 	if err != nil {
 		return nil, err
@@ -445,14 +446,14 @@ func (s *Server) humaUsageTopSessions(
 	f.Breakdowns = false
 	f.BranchBreakdowns = false
 	switch strings.ToLower(strings.TrimSpace(in.Sort)) {
-	case "", db.TopSessionsSortCost:
-		f.TopSessionsSort = db.TopSessionsSortCost
-	case db.TopSessionsSortTokens:
-		f.TopSessionsSort = db.TopSessionsSortTokens
+	case "", usagedb.TopSessionsSortCost:
+		f.TopSessionsSort = usagedb.TopSessionsSortCost
+	case usagedb.TopSessionsSortTokens:
+		f.TopSessionsSort = usagedb.TopSessionsSortTokens
 	default:
 		return nil, huma.Error400BadRequest("sort must be cost or tokens")
 	}
-	f.TopSessionsTokenTypes, err = db.ParseUsageTokenTypes(in.TokenTypes)
+	f.TopSessionsTokenTypes, err = usagedb.ParseUsageTokenTypes(in.TokenTypes)
 	if err != nil {
 		return nil, huma.Error400BadRequest(
 			"invalid token_types: " + err.Error(),
@@ -475,5 +476,5 @@ func (s *Server) humaUsageTopSessions(
 		}
 		return nil, internalError("usage top sessions error", err)
 	}
-	return &jsonOutput[[]db.TopSessionEntry]{Body: entries}, nil
+	return &jsonOutput[[]usagedb.TopSessionEntry]{Body: entries}, nil
 }

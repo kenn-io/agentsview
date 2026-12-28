@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
@@ -561,7 +562,7 @@ func TestSubagentRollupLeavesDayAggregatesUnchanged(t *testing.T) {
 	ctx := t.Context()
 	seedSubagentUsageFixture(t, d)
 
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From:     subagentUsageDay,
 		To:       subagentUsageDay,
 		Timezone: "UTC",

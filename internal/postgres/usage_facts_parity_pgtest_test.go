@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -21,7 +22,7 @@ import (
 type usageParitySnapshot struct {
 	Daily                usageParityDaily
 	Top                  []usageParityTopSession
-	Counts               db.UsageSessionCounts
+	Counts               usagedb.UsageSessionCounts
 	MatchingSessionCount int
 	Session              usageParitySession
 }
@@ -34,7 +35,7 @@ type usageParityDaily struct {
 	CacheReadTokens     int
 	CostMicrodollars    int64
 	Models              []string
-	SessionCounts       db.UsageSessionCounts
+	SessionCounts       usagedb.UsageSessionCounts
 	ProjectBreakdowns   []usageParityProjectBreakdown
 	AgentBreakdowns     []usageParityAgentBreakdown
 }
@@ -115,7 +116,7 @@ func TestSQLiteFactsAndPostgresLiveUsageParity(t *testing.T) {
 				"model-1h-cache", "model-priced",
 				"model-reported", "model-unpriced",
 			},
-			SessionCounts: db.UsageSessionCounts{
+			SessionCounts: usagedb.UsageSessionCounts{
 				Total:   4,
 				ByAgent: map[string]int{"claude": 3, "hermes": 1},
 			},
@@ -126,7 +127,7 @@ func TestSQLiteFactsAndPostgresLiveUsageParity(t *testing.T) {
 			{SessionID: "snapshot-loser", InputTokens: 20, OutputTokens: 10, TotalTokens: 30, CostMicrodollars: 10_040},
 			{SessionID: "blank-timestamp", InputTokens: 7, OutputTokens: 3, TotalTokens: 10},
 		},
-		Counts: db.UsageSessionCounts{
+		Counts: usagedb.UsageSessionCounts{
 			Total:     4,
 			ByProject: map[string]int{"project-a": 1, "project-c": 1, "project-d": 1, "project-g": 1},
 			ByAgent:   map[string]int{"claude": 3, "hermes": 1},
@@ -145,7 +146,7 @@ func TestSQLiteFactsAndPostgresLiveUsageParity(t *testing.T) {
 		},
 	}
 
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From: "2026-08-12", To: "2026-08-12", Timezone: "UTC",
 	}
 	localGot := captureUsageParitySnapshot(t, local, filter)
@@ -194,17 +195,17 @@ func TestUsageCSVFiltersParity(t *testing.T) {
 
 	for _, c := range []struct {
 		name   string
-		filter db.UsageFilter
+		filter usagedb.UsageFilter
 		tokens int
 		cost   int64
 	}{
-		{"models", db.UsageFilter{Model: " model-priced, model-reported, "}, 50, 260040},
-		{"exclude-models", db.UsageFilter{ExcludeModel: "model-unpriced, model-reported, "}, 20, 10040},
-		{"blank-models", db.UsageFilter{Model: " , ", ExcludeModel: " , "}, 57, 260040},
-		{"agents", db.UsageFilter{Agent: "missing, hermes"}, 30, 250000},
-		{"exclude-agents", db.UsageFilter{ExcludeAgent: "missing, hermes"}, 27, 10040},
-		{"projects", db.UsageFilter{Project: "missing, project-c"}, 30, 250000},
-		{"exclude-projects", db.UsageFilter{ExcludeProject: "missing, project-c"}, 27, 10040},
+		{"models", usagedb.UsageFilter{Model: " model-priced, model-reported, "}, 50, 260040},
+		{"exclude-models", usagedb.UsageFilter{ExcludeModel: "model-unpriced, model-reported, "}, 20, 10040},
+		{"blank-models", usagedb.UsageFilter{Model: " , ", ExcludeModel: " , "}, 57, 260040},
+		{"agents", usagedb.UsageFilter{Agent: "missing, hermes"}, 30, 250000},
+		{"exclude-agents", usagedb.UsageFilter{ExcludeAgent: "missing, hermes"}, 27, 10040},
+		{"projects", usagedb.UsageFilter{Project: "missing, project-c"}, 30, 250000},
+		{"exclude-projects", usagedb.UsageFilter{ExcludeProject: "missing, project-c"}, 27, 10040},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.filter.From, c.filter.To, c.filter.Timezone = "2026-08-12", "2026-08-12", "UTC"
@@ -260,7 +261,7 @@ func TestPGUsageFractionalMicrodollarRoundingParity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, remote.Close()) })
 
-	filter := db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
 	for _, backend := range []struct {
 		name  string
 		store archivedb.Store
@@ -289,14 +290,14 @@ func TestPGUsageFractionalMicrodollarRoundingParity(t *testing.T) {
 }
 
 func requireCompleteUsageParity(
-	t testing.TB, local, remote archivedb.Store, filter db.UsageFilter,
+	t testing.TB, local, remote archivedb.Store, filter usagedb.UsageFilter,
 ) {
 	t.Helper()
 	require.NoError(t, completeUsageParity(t.Context(), local, remote, filter, "snapshot-winner", true))
 }
 
 func completeUsageParity(
-	ctx context.Context, local, remote usageAggregateReader, filter db.UsageFilter, sessionID string, crossBackend bool,
+	ctx context.Context, local, remote usageAggregateReader, filter usagedb.UsageFilter, sessionID string, crossBackend bool,
 ) error {
 	localDaily, err := local.GetDailyUsage(ctx, filter)
 	if err != nil {
@@ -477,7 +478,7 @@ func usageParitySessionFixture(
 }
 
 func captureUsageParitySnapshot(
-	t *testing.T, store archivedb.Store, filter db.UsageFilter,
+	t *testing.T, store archivedb.Store, filter usagedb.UsageFilter,
 ) usageParitySnapshot {
 	t.Helper()
 	ctx := t.Context()
@@ -498,7 +499,7 @@ func captureUsageParitySnapshot(
 			CacheCreationTokens: daily.Totals.CacheCreationTokens,
 			CacheReadTokens:     daily.Totals.CacheReadTokens,
 			CostMicrodollars:    daily.Totals.TotalCost.Microdollars,
-			SessionCounts: db.UsageSessionCounts{
+			SessionCounts: usagedb.UsageSessionCounts{
 				Total:   daily.SessionCounts.Total,
 				ByAgent: daily.SessionCounts.ByAgent,
 			},
@@ -653,15 +654,15 @@ func TestUsageMatchingSessionCountLocalDayParity(t *testing.T) {
 	const newYork = "America/New_York"
 	for _, tc := range []struct {
 		name   string
-		filter db.UsageFilter
+		filter usagedb.UsageFilter
 		want   int
 	}{
-		{"new york day", db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: newYork}, 4},
-		{"utc day", db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}, 3},
-		{"new york previous day", db.UsageFilter{From: "2026-08-11", To: "2026-08-11", Timezone: newYork}, 2},
-		{"new york from only", db.UsageFilter{From: "2026-08-12", Timezone: newYork}, 6},
-		{"new york to only", db.UsageFilter{To: "2026-08-11", Timezone: newYork}, 2},
-		{"day before skipped midnight", db.UsageFilter{
+		{"new york day", usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: newYork}, 4},
+		{"utc day", usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}, 3},
+		{"new york previous day", usagedb.UsageFilter{From: "2026-08-11", To: "2026-08-11", Timezone: newYork}, 2},
+		{"new york from only", usagedb.UsageFilter{From: "2026-08-12", Timezone: newYork}, 6},
+		{"new york to only", usagedb.UsageFilter{To: "2026-08-11", Timezone: newYork}, 2},
+		{"day before skipped midnight", usagedb.UsageFilter{
 			From: "2026-09-05", To: "2026-09-05", Timezone: "America/Santiago",
 		}, 1},
 	} {

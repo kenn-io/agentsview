@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -418,7 +419,7 @@ func requireDailyOutputTokens(
 	date string,
 ) int {
 	t.Helper()
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: date, To: date, Timezone: "UTC",
 	})
 	require.NoError(t, err)

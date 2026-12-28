@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -46,7 +48,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 
 	t.Run("usage events", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
+		require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
 			artifactExportLoadUsageEvent(0),
 			artifactExportLoadUsageEvent(1),
 		}))
@@ -56,7 +58,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, data.UsageEvents, 2)
 
-		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
+		require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
 			artifactExportLoadUsageEvent(0),
 			artifactExportLoadUsageEvent(1),
 			artifactExportLoadUsageEvent(2),
@@ -320,7 +322,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 
 	t.Run("usage data", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{{
+		require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{{
 			SessionID: "session", Source: "src", Model: "model",
 		}}))
 		limits := smallArtifactExportLoadLimits()

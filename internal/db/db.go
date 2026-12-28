@@ -60,7 +60,7 @@ const (
 
 const ArchiveOnlyVersionBase = 1 << 20
 
-const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
+const TokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
 
@@ -318,16 +318,15 @@ type DB struct {
 	writer atomic.Pointer[sql.DB]
 	reader atomic.Pointer[sql.DB]
 	reads  readRegistry
-	usageState
 	// externalDatabaseID identifies the database when no archive is open.
 	externalDatabaseID func(ctx context.Context) (string, error)
 	// TemporaryUsageCache keeps derived usage caches out of the archive directory.
 	TemporaryUsageCache bool
 	usageCachePath      string
 	followers           []Follower
-	// cacheGeneration advances when a pricing change or a reopen makes kept
+	// CacheGeneration advances when a pricing change or a reopen makes kept
 	// results stale.
-	cacheGeneration      atomic.Uint64
+	CacheGeneration      atomic.Uint64
 	ConversationTestHook func()
 	repairBatchHook      func()
 	TrendsDisk           kept.Disk
@@ -394,9 +393,9 @@ type DB struct {
 	// ReportingMachine overrides the installation identity that per-machine
 	// reporting exports name as local. See SetReportingMachine.
 	ReportingMachine string
-	// pricingConfigGen advances whenever the in-memory pricing above
+	// PricingConfigGen advances whenever the in-memory pricing above
 	// changes, so usagePricing never serves rows built from older inputs.
-	pricingConfigGen atomic.Uint64
+	PricingConfigGen atomic.Uint64
 
 	checkpointMu   sync.Mutex
 	checkpointStop chan struct{}
@@ -740,7 +739,7 @@ func (db *DB) SetCustomPricing(p map[string]config.CustomModelRate) {
 	db.customPricing = p
 	db.effectivePricing = nil
 	db.pricingChanged()
-	db.pricingConfigGen.Add(1)
+	db.PricingConfigGen.Add(1)
 }
 
 // SetEffectivePricing installs in-memory pricing rows with explicit provenance
@@ -755,7 +754,7 @@ func (db *DB) SetEffectivePricing(
 		db.effectivePricing[model] = rates
 	}
 	db.pricingChanged()
-	db.pricingConfigGen.Add(1)
+	db.PricingConfigGen.Add(1)
 }
 
 // SetEmptyCatalogPricing installs in-memory rates that are used only when the
@@ -769,7 +768,7 @@ func (db *DB) SetEmptyCatalogPricing(
 		db.emptyCatalogPricing[model] = rates
 	}
 	db.pricingChanged()
-	db.pricingConfigGen.Add(1)
+	db.PricingConfigGen.Add(1)
 }
 
 // SetReportingMachine names the machine identity that per-machine reporting
@@ -834,8 +833,8 @@ func configureReaderPool(reader *sql.DB) {
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 
-// holdUsageRollup lets the counter fill yield between batches while reads run.
-func (db *DB) holdUsageRollup() func() {
+// HoldUsageRollup lets the counter fill yield between batches while reads run.
+func (db *DB) HoldUsageRollup() func() {
 	db.usageRollupMu.Lock()
 	if db.usageRollupReaders == 0 {
 		db.usageRollupIdle = make(chan struct{})
@@ -1101,7 +1100,7 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.Writer().ExecContext(ctx, sessionClassificationJournalTriggerSQL)
 	}
 	if err == nil {
-		_, err = d.Writer().ExecContext(ctx, usageChangeJournalTriggerSQL)
+		_, err = d.Writer().ExecContext(ctx, UsageChangeJournalTriggerSQL)
 	}
 	if err == nil {
 		_, err = d.Writer().ExecContext(ctx, dashboardGenerationTriggerSQL)
@@ -1166,7 +1165,6 @@ func OpenEmptyReadOnly(ctx context.Context) (*DB, error) {
 	}
 	d.readOnly = true
 	d.TemporaryUsageCache = true
-	d.UseTemporaryUsageCache()
 	return d, nil
 }
 
@@ -1249,7 +1247,7 @@ func open(
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
-	if err := d.migrateColumns(ctx, progress, options.deferMessageFTSRepair, options.deferMaintenance); err != nil {
+	if err := d.MigrateColumns(ctx, progress, options.deferMessageFTSRepair, options.deferMaintenance); err != nil {
 		return closeOnError(fmt.Errorf("migrating columns: %w", err))
 	}
 	progress.report("Finalizing database setup")
@@ -1846,7 +1844,6 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 	db := &DB{
 		path: path, readOnly: true, scopedUpgradeReadable: pending && !fullRebuild,
 	}
-	db.followArchive()
 	db.dataStale.Store(dataStale)
 	db.reader.Store(reader)
 	db.CursorSecret = make([]byte, 32)
@@ -3183,7 +3180,7 @@ func ApplySchemaColumnMigrations(ctx context.Context, w *WriteHandle, progress O
 	if _, err := tx.ExecContext(ctx, sessionClassificationJournalTriggerSQL); err != nil {
 		return fmt.Errorf("installing classification journal trigger: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, usageChangeJournalTriggerSQL); err != nil {
+	if _, err := tx.ExecContext(ctx, UsageChangeJournalTriggerSQL); err != nil {
 		return fmt.Errorf("installing usage change journal triggers: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, dashboardGenerationTriggerSQL); err != nil {
@@ -3474,13 +3471,13 @@ BEFORE DELETE ON sessions WHEN (
 END;
 `
 
-// migrateColumns adds columns introduced by this branch to databases created
+// MigrateColumns adds columns introduced by this branch to databases created
 // by older releases, then runs the data repairs required by a normal writable
 // startup. When deferMaintenance is true on a populated archive, secondary
 // index builds, index widenings, statistics optimization, and O(N) backfills
 // are deferred to RunDeferredMaintenance so daemon HTTP startup stays O(1).
 // Schema-only callers use ApplySchemaColumnMigrations directly.
-func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, deferMessageFTSRepair, deferMaintenance bool) error {
+func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, deferMessageFTSRepair, deferMaintenance bool) error {
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
 	w := db.Writer()
@@ -3488,7 +3485,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	progress.report("Migrating database columns")
-	if err := migrateMoneyColumnsLocked(ctx, w); err != nil {
+	if err := MigrateMoneyColumnsLocked(ctx, w); err != nil {
 		return err
 	}
 	if _, err := w.ExecContext(ctx, modelPricingBandsSchemaSQL); err != nil {
@@ -3813,10 +3810,10 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if runRepair {
-		if err := db.backfillTokenCoverageFlagsLocked(ctx, w); err != nil {
+		if err := db.BackfillTokenCoverageFlagsLocked(ctx, w); err != nil {
 			return err
 		}
-		if err := db.markTokenCoverageRepairDoneLocked(ctx, w); err != nil {
+		if err := db.MarkTokenCoverageRepairDoneLocked(ctx, w); err != nil {
 			return err
 		}
 	}
@@ -5005,7 +5002,7 @@ func (db *DB) shouldRunTokenCoverageRepairLocked(ctx context.Context,
 		`SELECT count(*)
 		 FROM stats
 		 WHERE key = ? AND value != 0`,
-		tokenCoverageRepairStatsKey,
+		TokenCoverageRepairStatsKey,
 	).Scan(&done); err != nil {
 		return false, fmt.Errorf(
 			"probing token coverage repair marker: %w", err,
@@ -5014,14 +5011,14 @@ func (db *DB) shouldRunTokenCoverageRepairLocked(ctx context.Context,
 	return done == 0, nil
 }
 
-func (db *DB) markTokenCoverageRepairDoneLocked(ctx context.Context,
+func (db *DB) MarkTokenCoverageRepairDoneLocked(ctx context.Context,
 	w *WriteHandle,
 ) error {
 	if _, err := w.Exec(ctx,
 		`INSERT INTO stats (key, value)
 		 VALUES (?, 1)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		tokenCoverageRepairStatsKey,
+		TokenCoverageRepairStatsKey,
 	); err != nil {
 		return fmt.Errorf(
 			"storing token coverage repair marker: %w", err,
@@ -5030,7 +5027,7 @@ func (db *DB) markTokenCoverageRepairDoneLocked(ctx context.Context,
 	return nil
 }
 
-func (db *DB) backfillTokenCoverageFlagsLocked(ctx context.Context,
+func (db *DB) BackfillTokenCoverageFlagsLocked(ctx context.Context,
 	w *WriteHandle,
 ) error {
 	msgUpdates, err := db.backfillMessageTokenCoverageLocked(ctx, w)
@@ -5429,7 +5426,6 @@ func openAndInitDSN(
 		deferToolIndex:     options.deferToolIndex,
 		searchRepairQueued: make(chan struct{}, 1),
 	}
-	db.followArchive()
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.OpenReaderDSN(readerDSN)
@@ -6502,7 +6498,7 @@ func (db *DB) AcceptWrites() { db.writerClosed.Store(false) }
 // The transaction is committed if fn returns nil, rolled back
 // otherwise. It stops waiting for the lock when ctx ends.
 func (db *DB) Update(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	if err := db.lockWriterCtx(ctx); err != nil {
+	if err := db.LockWriterCtx(ctx); err != nil {
 		return err
 	}
 	defer db.Mu.Unlock()
@@ -6548,7 +6544,7 @@ func scanSyncState(row *sql.Row) (string, error) {
 
 // SetSyncState writes a value to the pg_sync_state table.
 func (db *DB) SetSyncState(ctx context.Context, key, value string) error {
-	if err := db.lockWriterCtx(ctx); err != nil {
+	if err := db.LockWriterCtx(ctx); err != nil {
 		return err
 	}
 	defer db.Mu.Unlock()
@@ -6594,7 +6590,7 @@ func (db *DB) SetSyncStatesForDatabase(
 // DeleteSyncStateByPrefix removes every pg_sync_state row whose key starts
 // with prefix. prefix is escaped so LIKE metacharacters in it (%, _) match literally.
 func (db *DB) DeleteSyncStateByPrefix(ctx context.Context, prefix string) error {
-	if err := db.lockWriterCtx(ctx); err != nil {
+	if err := db.LockWriterCtx(ctx); err != nil {
 		return err
 	}
 	defer db.Mu.Unlock()
@@ -6658,7 +6654,7 @@ func escapeSyncStatePrefix(prefix string) string {
 // GetOrCreateSyncState returns a sync-state value, atomically creating it
 // with defaultValue when absent.
 func (db *DB) GetOrCreateSyncState(ctx context.Context, key, defaultValue string) (string, error) {
-	if err := db.lockWriterCtx(ctx); err != nil {
+	if err := db.LockWriterCtx(ctx); err != nil {
 		return "", err
 	}
 	defer db.Mu.Unlock()

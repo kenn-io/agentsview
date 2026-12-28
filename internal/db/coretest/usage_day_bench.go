@@ -33,12 +33,3 @@ var BenchUsagePricing = []db.ModelPricing{
 		CacheReadPerMTok: money.Money{Microdollars: 1_500_000}, CacheCreationPerMTok: money.Money{Microdollars: 18_750_000},
 	},
 }
-
-func WarmUsageCacheForBench(b *testing.B, d *db.DB, from, to string) {
-	b.Helper()
-	_, err := d.GetDailyUsage(b.Context(), db.UsageFilter{From: from, To: to, Timezone: "UTC", SkipSessionCounts: true})
-	require.NoError(b, err)
-	require.NoError(b, d.StartUsageCacheBackfill(b.Context()))
-	require.NoError(b, d.WaitUsageCacheBackfill(b.Context()))
-	d.StopUsageCacheBackfill()
-}

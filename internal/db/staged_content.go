@@ -799,7 +799,7 @@ func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWri
 
 func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, sessionID string, write *SessionBatchWrite) error {
 	if write == nil {
-		return checkSessionPushReservationTx(ctx, tx, sessionID)
+		return CheckSessionPushReservationTx(ctx, tx, sessionID)
 	}
 	result, err := db.upsertSessionBatchTx(ctx, tx, *write)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -366,7 +367,7 @@ func sameSnapshots(a, b []sourceSnapshot) bool {
 type ingestedCapture struct {
 	Database      *archivedb.DB
 	Root          *db.Session
-	Usage         *db.SessionUsage
+	Usage         *usagedb.SessionUsage
 	Descendants   []db.Session
 	Paths         []string
 	LiveSnapshots []sourceSnapshot
@@ -678,7 +679,7 @@ func loadCapturedUsage(
 	ctx context.Context,
 	state *captureState,
 	database *archivedb.DB,
-) (*db.Session, *db.SessionUsage, []db.Session, error) {
+) (*db.Session, *usagedb.SessionUsage, []db.Session, error) {
 	rootID := state.manifest.ProviderSessionID
 	if Provider(state.manifest.Provider) == ProviderCodex {
 		rootID = "codex:" + rootID
@@ -690,7 +691,7 @@ func loadCapturedUsage(
 		}
 		return nil, nil, nil, err
 	}
-	var usage *db.SessionUsage
+	var usage *usagedb.SessionUsage
 	var descendants []db.Session
 	switch Provider(state.manifest.Provider) {
 	case ProviderClaude:

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 
@@ -213,7 +215,7 @@ func TestFullResyncPreservesImportedSessionUsage(t *testing.T) {
 		session.Machine = origin
 	})
 	ordinal := 2
-	require.NoError(t, source.ReplaceSessionUsageEvents(ctx, gid, []db.UsageEvent{{
+	require.NoError(t, usagedb.New(source).ReplaceSessionUsageEvents(ctx, gid, []db.UsageEvent{{
 		SessionID:                gid,
 		MessageOrdinal:           &ordinal,
 		Source:                   "artifact",
@@ -240,7 +242,7 @@ func TestFullResyncPreservesImportedSessionUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, copied)
 
-	events, err := destination.GetUsageEvents(ctx, gid)
+	events, err := usagedb.New(destination.DB).GetUsageEvents(ctx, gid)
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	events[0].ID = 0

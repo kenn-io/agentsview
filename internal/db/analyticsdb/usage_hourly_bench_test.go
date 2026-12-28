@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func seedHourlyVsActivityBenchDB(b *testing.B, sessions int) *Analytics {
@@ -50,7 +51,7 @@ func seedHourlyVsActivityBenchDB(b *testing.B, sessions int) *Analytics {
 		_, err := d.WriteSessionBatchAtomic(b.Context(), writes)
 		require.NoError(b, err)
 	}
-	coretest.WarmUsageCacheForBench(b, d.DB, "2026-08-10", "2026-08-10")
+	warmUsageCacheForBench(b, d, "2026-08-10", "2026-08-10")
 	return d
 }
 
@@ -69,7 +70,7 @@ func BenchmarkUsageHourlyVsActivityReport(b *testing.B) {
 			Preset: "custom", From: w.actFrom, To: w.actTo, Timezone: "UTC", BucketOverride: "1h",
 		}, now)
 		require.NoError(b, err)
-		hourlyFilter := db.UsageFilter{From: w.from, To: w.to, Timezone: "UTC", Breakdowns: true}
+		hourlyFilter := usagedb.UsageFilter{From: w.from, To: w.to, Timezone: "UTC", Breakdowns: true}
 		wantHourly, err := d.GetHourlyUsageUncached(b.Context(), hourlyFilter)
 		require.NoError(b, err)
 		require.Positive(b, wantHourly.Totals.OutputTokens)

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -86,7 +88,7 @@ func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
 					ResultEvents: []db.ToolResultEvent{{ToolUseID: "call-read", Source: "function_call_output", Content: "Saved result", ContentLength: 12}},
 				}},
 			})
-			require.NoError(t, src.ReplaceSessionUsageEvents(ctx, thread, []db.UsageEvent{{
+			require.NoError(t, usagedb.New(src).ReplaceSessionUsageEvents(ctx, thread, []db.UsageEvent{{
 				SessionID: thread, Source: "codex", Model: "gpt-5", OutputTokens: 30, DedupKey: "saved-usage",
 			}}))
 			_, err := src.Writer().Exec(ctx, `UPDATE session_project_identity_snapshots SET root_path='/work/saved-project' WHERE session_id=?`, thread)
@@ -137,7 +139,7 @@ func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
 				require.NoError(t, dst.Reader().QueryRow(ctx, `SELECT COUNT(*) FROM tool_result_events WHERE session_id=?`, page).Scan(&resultCount))
 				assert.Zero(t, resultCount)
 			}
-			usage, err := dst.GetUsageEvents(ctx, page)
+			usage, err := usagedb.New(dst.DB).GetUsageEvents(ctx, page)
 			require.NoError(t, err)
 			require.Len(t, usage, 1)
 			assert.Equal(t, 30, usage[0].OutputTokens)

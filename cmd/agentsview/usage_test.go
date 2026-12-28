@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -118,9 +119,9 @@ func TestPrintUsageStatuslineJSON(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result := db.DailyUsageResult{
+			result := usagedb.DailyUsageResult{
 				UnpricedModels: tc.unpriced,
-				Totals: db.UsageTotals{
+				Totals: usagedb.UsageTotals{
 					TotalCost: money.MustParseDollars(tc.cost),
 				},
 			}
@@ -139,8 +140,8 @@ func TestPrintUsageStatuslineJSON(t *testing.T) {
 // stay an exact integer: a formatted or rounded value would make a threshold
 // comparison silently wrong.
 func TestPrintUsageStatuslineJSONKeepsExactMicrodollars(t *testing.T) {
-	result := db.DailyUsageResult{
-		Totals: db.UsageTotals{
+	result := usagedb.DailyUsageResult{
+		Totals: usagedb.UsageTotals{
 			TotalCost: money.Money{Microdollars: 25_000_001},
 		},
 	}
@@ -171,7 +172,7 @@ func TestUsageDailyGolden(t *testing.T) {
 		_, err = cmd.ExecuteC()
 	})
 	require.NoError(t, err, "usage daily json golden command")
-	var report db.DailyUsageResult
+	var report usagedb.DailyUsageResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
 	assert.Equal(t, export.UsageDailySchemaVersion, report.SchemaVersion)
 	var document map[string]jsontext.Value
@@ -527,7 +528,7 @@ func TestLocalDailyUsageFilterDefaultsToReportDate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		time.Sleep(16 * time.Hour) // 16:00 UTC is 01:00 tomorrow in Tokyo.
 		filter := localDailyUsageFilter(dailyUsageQuery{
-			Filter: db.UsageFilter{Timezone: "Asia/Tokyo"},
+			Filter: usagedb.UsageFilter{Timezone: "Asia/Tokyo"},
 		})
 		assert.Equal(t, "1999-12-04", filter.From)
 		assert.Equal(t, "2000-01-02", filter.To)
@@ -613,7 +614,7 @@ func TestFetchHTTPDailyUsage(t *testing.T) {
 		transport{Mode: transportHTTP, URL: ts.URL},
 		"secret-token",
 		dailyUsageQuery{
-			Filter: db.UsageFilter{
+			Filter: usagedb.UsageFilter{
 				From:     "2026-06-01",
 				To:       "2026-06-02",
 				Timezone: "America/Chicago",
@@ -670,7 +671,7 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 	t.Cleanup(ts.Close)
 
 	base, err := fetchHTTPDailyUsage(t.Context(), transport{URL: ts.URL}, "",
-		dailyUsageQuery{Filter: db.UsageFilter{
+		dailyUsageQuery{Filter: usagedb.UsageFilter{
 			Timezone: time.FixedZone("Eastern Standard Time", -5*60*60).String(),
 		}, NoDefaultRange: true})
 	assert.Equal(t, dailyUsageReport{}, base)
@@ -679,7 +680,7 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 	t.Logf("base: timezone=%q error=%v", gotTimezones[0], err)
 
 	head, err := fetchHTTPDailyUsage(t.Context(), transport{URL: ts.URL}, "",
-		dailyUsageQuery{Filter: db.UsageFilter{
+		dailyUsageQuery{Filter: usagedb.UsageFilter{
 			Timezone: localTimezone(),
 		}, NoDefaultRange: true})
 	require.NoError(t, err)
@@ -782,7 +783,7 @@ func TestFetchHTTPDailyUsagePreservesExcludedSessionFilters(t *testing.T) {
 		transport{Mode: transportHTTP, URL: ts.URL},
 		"",
 		dailyUsageQuery{
-			Filter: db.UsageFilter{
+			Filter: usagedb.UsageFilter{
 				From:             "2026-06-01",
 				ExcludeOneShot:   true,
 				ExcludeAutomated: true,
@@ -811,7 +812,7 @@ func TestFetchHTTPDailyUsagePreservesOpenEndedRange(t *testing.T) {
 		transport{Mode: transportHTTP, URL: ts.URL},
 		"",
 		dailyUsageQuery{
-			Filter:         db.UsageFilter{To: "2026-06-02", Timezone: "UTC"},
+			Filter:         usagedb.UsageFilter{To: "2026-06-02", Timezone: "UTC"},
 			NoDefaultRange: true,
 		},
 	)
@@ -837,7 +838,7 @@ func TestFetchHTTPDailyUsageAllowsDefaultRangeWhenRangeEmpty(t *testing.T) {
 		transport{Mode: transportHTTP, URL: ts.URL},
 		"",
 		dailyUsageQuery{
-			Filter:         db.UsageFilter{Timezone: "UTC"},
+			Filter:         usagedb.UsageFilter{Timezone: "UTC"},
 			NoDefaultRange: false,
 		},
 	)
@@ -1184,7 +1185,7 @@ func TestRunUsageDailyOfflineUsesReadOnlyDBWhenWriteLockHeld(t *testing.T) {
 
 	assert.Contains(t, out, `"daily"`)
 	assert.Contains(t, out, `"totalCost"`)
-	var got db.DailyUsageResult
+	var got usagedb.DailyUsageResult
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	assert.Greater(t, got.Totals.TotalCost.Microdollars, int64(600_000_000),
 		"offline read-only usage must preserve custom pricing")
@@ -1214,7 +1215,7 @@ func TestApplyFallbackPricingPreservesReadOnlyLongContextBands(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
 	applyFallbackPricing(readonly, nil)
 
-	got, err := readonly.GetDailyUsage(t.Context(), db.UsageFilter{
+	got, err := readonly.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-07-03", To: "2026-07-03", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -1292,20 +1293,20 @@ func TestLocalArchiveQueryDailyUsageAppliesDefaultRange(t *testing.T) {
 		skipFreshData: true,
 	}
 	defaulted, err := backend.DailyUsage(t.Context(), dailyUsageQuery{
-		Filter: db.UsageFilter{Timezone: "UTC"},
+		Filter: usagedb.UsageFilter{Timezone: "UTC"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 10, defaulted.Totals.InputTokens)
 
 	all, err := backend.DailyUsage(t.Context(), dailyUsageQuery{
-		Filter:         db.UsageFilter{Timezone: "UTC"},
+		Filter:         usagedb.UsageFilter{Timezone: "UTC"},
 		NoDefaultRange: true,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 70, all.Totals.InputTokens)
 
 	withBreakdowns, err := backend.DailyUsage(t.Context(), dailyUsageQuery{
-		Filter:         db.UsageFilter{Timezone: "UTC"},
+		Filter:         usagedb.UsageFilter{Timezone: "UTC"},
 		NoDefaultRange: true,
 		Breakdowns:     true,
 	})
@@ -1330,7 +1331,7 @@ func TestUsageDailyJSONIncludesExportMetadata(t *testing.T) {
 		})
 	})
 
-	var got db.DailyUsageResult
+	var got usagedb.DailyUsageResult
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	assert.Equal(t, export.UsageDailySchemaVersion, got.SchemaVersion)
 	require.NotNil(t, got.Pricing)
@@ -1387,7 +1388,7 @@ func TestUsageDailyJSONPricesCodexAutoReviewAsLuna(t *testing.T) {
 		})
 	})
 
-	var got db.DailyUsageResult
+	var got usagedb.DailyUsageResult
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	require.Len(t, got.Daily, 1)
 	require.Len(t, got.Daily[0].ModelBreakdowns, 1)
@@ -1444,8 +1445,8 @@ func seedUsageDailyExportMetadataFixture(
 
 func TestFormatDailyUsageJSON(t *testing.T) {
 	t.Parallel()
-	result := db.DailyUsageResult{
-		Daily: []db.DailyUsageEntry{
+	result := usagedb.DailyUsageResult{
+		Daily: []usagedb.DailyUsageEntry{
 			{
 				Date:                "2024-06-15",
 				InputTokens:         50000,
@@ -1454,7 +1455,7 @@ func TestFormatDailyUsageJSON(t *testing.T) {
 				CacheReadTokens:     30000,
 				TotalCost:           money.MustParseDollars("0.45"),
 				ModelsUsed:          []string{"claude-sonnet-4-20250514"},
-				ModelBreakdowns: []db.ModelBreakdown{
+				ModelBreakdowns: []usagedb.ModelBreakdown{
 					{
 						ModelName:           "claude-sonnet-4-20250514",
 						InputTokens:         50000,
@@ -1466,7 +1467,7 @@ func TestFormatDailyUsageJSON(t *testing.T) {
 				},
 			},
 		},
-		Totals: db.UsageTotals{
+		Totals: usagedb.UsageTotals{
 			InputTokens:         50000,
 			OutputTokens:        12000,
 			CacheCreationTokens: 8000,
@@ -1769,7 +1770,7 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			prior := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: tc.priorModel, OutputTokens: 7}
 			require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{prior}))
 			priorTime := time.Date(2026, 7, 29, 1, 0, 0, 0, time.UTC)
-			require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{tc.priorAccount: {db.CursorUsageEventDedupKey(prior)}}, priorTime, []db.CursorAccountHour{{UserID: tc.priorAccount, Start: time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)}}))
+			require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{tc.priorAccount: {db.CursorUsageEventDedupKey(prior)}}, priorTime, []usagedb.CursorAccountHour{{UserID: tc.priorAccount, Start: time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)}}))
 			require.NoError(t, database.Close())
 			var requests []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2299,15 +2300,15 @@ func TestNoTokenDataNote(t *testing.T) {
 		},
 	)
 
-	zero := db.UsageTotals{}
-	withData := db.UsageTotals{OutputTokens: 5}
+	zero := usagedb.UsageTotals{}
+	withData := usagedb.UsageTotals{OutputTokens: 5}
 	copilotNote := "note: these GitHub Copilot records do not include token " +
 		"or cost data that agentsview can total."
 	genericNote := "note: matching sessions do not record per-message token usage."
 	cases := []struct {
 		name   string
 		agent  string
-		totals db.UsageTotals
+		totals usagedb.UsageTotals
 		want   string
 	}{
 		{"no agent filter", "", zero, ""},
@@ -2503,7 +2504,7 @@ func TestCursorSyncUnresolvedMemberPreservesExport(t *testing.T) {
 			}
 			require.NoError(t, database.InsertCursorUsageEvents(t.Context(), rows))
 			hour := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
-			require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"12": {db.CursorUsageEventDedupKey(a) + ":a"}}, time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), []db.CursorAccountHour{{UserID: "12", Start: hour}}))
+			require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"12": {db.CursorUsageEventDedupKey(a) + ":a"}}, time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), []usagedb.CursorAccountHour{{UserID: "12", Start: hour}}))
 			require.NoError(t, database.Close())
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/teams/daily-usage-data" {
@@ -2541,7 +2542,7 @@ func TestCursorSyncUnresolvedMemberPreservesExport(t *testing.T) {
 }
 
 func TestUnpricedUsageOutput(t *testing.T) {
-	result := db.DailyUsageResult{UnpricedModels: []string{"custom"}, Daily: []db.DailyUsageEntry{{Date: "2026-05-20", ModelBreakdowns: []db.ModelBreakdown{{ModelName: "custom", Unpriced: true}, {ModelName: "free"}}}}}
+	result := usagedb.DailyUsageResult{UnpricedModels: []string{"custom"}, Daily: []usagedb.DailyUsageEntry{{Date: "2026-05-20", ModelBreakdowns: []usagedb.ModelBreakdown{{ModelName: "custom", Unpriced: true}, {ModelName: "free"}}}}}
 	var out bytes.Buffer
 	require.NoError(t, printDailyTable(&out, result, true))
 	assert.Regexp(t, `TOTAL.*unpriced: custom`, out.String())
@@ -2561,6 +2562,6 @@ func TestUnpricedUsageOutput(t *testing.T) {
 		assert.Equal(t, want+"\n", out.String())
 	}
 	out.Reset()
-	require.NoError(t, printUsageStatusline(&out, db.DailyUsageResult{}, ""))
+	require.NoError(t, printUsageStatusline(&out, usagedb.DailyUsageResult{}, ""))
 	assert.Equal(t, "$0.00 today\n", out.String())
 }

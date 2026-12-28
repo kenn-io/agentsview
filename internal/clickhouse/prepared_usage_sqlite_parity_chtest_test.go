@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // Trashing a session and restoring it changes only its deleted_at, not its
@@ -67,7 +68,7 @@ func requirePreparedUsageBehind(t *testing.T, store *Store, sessionID string, st
 
 func topSessionIDs(t *testing.T, store *Store) []string {
 	t.Helper()
-	top, err := store.GetTopSessionsByCost(t.Context(), db.UsageFilter{Timezone: "UTC"}, 10)
+	top, err := store.GetTopSessionsByCost(t.Context(), usagedb.UsageFilter{Timezone: "UTC"}, 10)
 	require.NoError(t, err)
 	ids := make([]string, 0, len(top))
 	for _, entry := range top {

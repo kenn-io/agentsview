@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -100,13 +101,13 @@ type Store interface {
 	RecentFileActivity(ctx context.Context, p analyticsdb.RecentFileActivityParams) (analyticsdb.RecentFileActivityResult, error)
 
 	// Usage (token cost).
-	GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error)
-	GetHourlyUsage(ctx context.Context, f db.UsageFilter) (db.HourlyUsageResult, error)
-	GetTopSessionsByCost(ctx context.Context, f db.UsageFilter, limit int) ([]db.TopSessionEntry, error)
-	GetUsageSessionCounts(ctx context.Context, f db.UsageFilter) (db.UsageSessionCounts, error)
-	GetUsageMatchingSessionCount(ctx context.Context, f db.UsageFilter) (int, error)
-	GetPlanUsageSessionCounts(ctx context.Context, f db.UsageFilter) (db.PlanUsageSessionCounts, error)
-	GetSessionUsage(ctx context.Context, sessionID string, includeBreakdown bool) (*db.SessionUsage, error)
+	GetDailyUsage(ctx context.Context, f usagedb.UsageFilter) (usagedb.DailyUsageResult, error)
+	GetHourlyUsage(ctx context.Context, f usagedb.UsageFilter) (usagedb.HourlyUsageResult, error)
+	GetTopSessionsByCost(ctx context.Context, f usagedb.UsageFilter, limit int) ([]usagedb.TopSessionEntry, error)
+	GetUsageSessionCounts(ctx context.Context, f usagedb.UsageFilter) (usagedb.UsageSessionCounts, error)
+	GetUsageMatchingSessionCount(ctx context.Context, f usagedb.UsageFilter) (int, error)
+	GetPlanUsageSessionCounts(ctx context.Context, f usagedb.UsageFilter) (usagedb.PlanUsageSessionCounts, error)
+	GetSessionUsage(ctx context.Context, sessionID string, includeBreakdown bool) (*usagedb.SessionUsage, error)
 	GetSessionPlanUsage(ctx context.Context, sessionID string) (*db.SessionPlanUsage, error)
 
 	// Stars.

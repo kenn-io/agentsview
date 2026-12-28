@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -34,7 +35,7 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 	reader.SetMaxOpenConns(4) // matches production reader pool
 	defer reader.Close()
 
-	d := New(db.OpenReaderForTest(path, filepath.Join(b.TempDir(), "sessions.db"), reader))
+	d := New(usagedb.New(db.OpenReaderForTest(path, filepath.Join(b.TempDir(), "sessions.db"), reader)))
 	defer d.UsageCache.Close()
 	ctx := b.Context()
 	tz := "America/New_York"
@@ -42,8 +43,8 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 	walActive := fileExists(path + "-wal")
 	b.Logf("DB=protected-clone  reader_pool=4  wal_active=%v", walActive)
 
-	allHist := db.UsageFilter{From: "2000-01-01", To: "2035-01-01", Timezone: tz}
-	win30 := db.UsageFilter{
+	allHist := usagedb.UsageFilter{From: "2000-01-01", To: "2035-01-01", Timezone: tz}
+	win30 := usagedb.UsageFilter{
 		From:     time.Now().AddDate(0, 0, -30).Format("2006-01-02"),
 		To:       time.Now().Format("2006-01-02"),
 		Timezone: tz,
@@ -88,7 +89,7 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 		}},
 		{"usage/comparison: GetDailyUsage prior-window", func() (string, error) {
 			// prior period for an all-history view: empty window far in past
-			f := db.UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
+			f := usagedb.UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
 			r, err := d.GetDailyUsage(ctx, f)
 			return fmt.Sprintf("%d days", len(r.Daily)), err
 		}},
@@ -136,7 +137,7 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 		timeConcurrent(b, "CONCURRENT fetchAll (summary+comparison+top, allHist)", []func() error{
 			func() error { f := allHist; f.Breakdowns = true; _, e := d.GetDailyUsage(ctx, f); return e },
 			func() error {
-				f := db.UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
+				f := usagedb.UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
 				_, e := d.GetDailyUsage(ctx, f)
 				return e
 			},
@@ -153,7 +154,7 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 			func() error { _, e := d.GetSidebarSessionIndex(ctx, db.SessionFilter{}); return e },
 			func() error { f := allHist; f.Breakdowns = true; _, e := d.GetDailyUsage(ctx, f); return e },
 			func() error {
-				f := db.UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
+				f := usagedb.UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}
 				_, e := d.GetDailyUsage(ctx, f)
 				return e
 			},

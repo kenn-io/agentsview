@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // MaxSQLVars bounds mirror ID batches below driver parameter limits.
@@ -34,10 +35,10 @@ func AnalyticsWindowBounds(f db.AnalyticsFilter) (string, string) {
 // PaddedDateBounds expands inclusive UTC dates for timezone filtering.
 func PaddedDateBounds(from, to string) (string, string) {
 	if from != "" {
-		from = db.PaddedUTCBound(from+"T00:00:00Z", -14)
+		from = usagedb.PaddedUTCBound(from+"T00:00:00Z", -14)
 	}
 	if to != "" {
-		to = db.PaddedUTCBound(to+"T23:59:59Z", 14)
+		to = usagedb.PaddedUTCBound(to+"T23:59:59Z", 14)
 	}
 	return from, to
 }

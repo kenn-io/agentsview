@@ -181,35 +181,7 @@ func usageEventMicros(occurredAt sql.NullString) sql.NullInt64 {
 	return sql.NullInt64{Int64: timestamp.UTC().UnixMicro(), Valid: true}
 }
 
-// ReplaceSessionUsageEvents replaces all usage events for one session
-// in a single transaction.
-func (db *DB) ReplaceSessionUsageEvents(ctx context.Context,
-	sessionID string, events []UsageEvent,
-) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-
-	tx, err := db.Writer().Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("beginning usage events tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
-		return err
-	}
-
-	if err := replaceSessionUsageEventsTx(tx, sessionID, events, true); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	db.NotifyUsageSessions([]string{sessionID})
-	return nil
-}
-
-func replaceSessionUsageEventsTx(
+func ReplaceSessionUsageEventsTx(
 	tx transactionQueries,
 	sessionID string,
 	events []UsageEvent,
@@ -314,30 +286,7 @@ func replaceSessionUsageEventsTx(
 	return nil
 }
 
-// UsageEventFingerprints returns exact ordered fingerprints of
-// stored usage events keyed by session ID.
-func (db *DB) UsageEventFingerprints(
-	ctx context.Context, sessionIDs []string,
-) (map[string]string, error) {
-	return usageEventFingerprintsWithQuerier(
-		ctx, db.Reader(), sessionIDs, nil, false,
-	)
-}
-
-// SortedUsageEventFingerprints returns usage fingerprints keyed by session
-// ID after applying normalizeTimestamp to each occurred_at value. Normalized
-// timestamps no longer follow the stored text order, so the encoded records
-// are sorted and the fingerprint ignores row order.
-func (db *DB) SortedUsageEventFingerprints(
-	ctx context.Context, sessionIDs []string,
-	normalizeTimestamp func(string) string,
-) (map[string]string, error) {
-	return usageEventFingerprintsWithQuerier(
-		ctx, db.Reader(), sessionIDs, normalizeTimestamp, true,
-	)
-}
-
-func usageEventFingerprintsWithQuerier(
+func UsageEventFingerprintsWithQuerier(
 	ctx context.Context, q MessageRowsQuerier, sessionIDs []string,
 	normalizeTimestamp func(string) string, sorted bool,
 ) (map[string]string, error) {
@@ -453,13 +402,6 @@ func appendUsageEventFingerprints(
 		out[id] += strings.Join(sessionRecords, "")
 	}
 	return nil
-}
-
-// GetUsageEvents returns usage events for one session in stable order.
-func (db *DB) GetUsageEvents(
-	ctx context.Context, sessionID string,
-) ([]UsageEvent, error) {
-	return UsageEventsWithQuerier(ctx, db.Reader(), sessionID, 0)
 }
 
 func UsageEventsWithQuerier(

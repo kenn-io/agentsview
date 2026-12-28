@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -61,7 +62,7 @@ type sessionExportTxCache struct {
 	pricingRows     []export.EffectivePricingRow
 	pricingDigest   string
 	pricingLoaded   bool
-	rateMemo        *db.UsageRateMemo
+	rateMemo        *usagedb.UsageRateMemo
 	usageCache      *sessionExportUsageCache
 	usageCachePin   *sessionExportUsageCachePin
 	usageCacheTried bool
@@ -151,7 +152,7 @@ type SessionSummaryRow struct {
 	TurnCount             int                          `json:"turn_count"`
 	Classification        export.SessionClassification `json:"classification"`
 	IsAutomated           bool                         `json:"is_automated"`
-	ModelUsage            *db.SessionModelUsage        `json:"model_usage"`
+	ModelUsage            *usagedb.SessionModelUsage   `json:"model_usage"`
 	ParentSessionID       *string                      `json:"parent_session_id"`
 	RelationshipType      *string                      `json:"relationship_type"`
 	Worktree              *SessionExportWorktree       `json:"-"`
@@ -820,7 +821,7 @@ func (store *Export) querySessionExportAllRows(
 	col(opts.Fields == nil, "sessions.git_branch", &row.GitBranch)
 	col(wantUsage || wants("started_at", "duration_seconds"), "sessions.started_at", &startedAt)
 	col(wants("ended_at", "duration_seconds"), "sessions.ended_at", &endedAt)
-	col(true, db.SessionExportLastActivityExprFor("sessions"), &row.LastActivityAt)
+	col(true, usagedb.SessionExportLastActivityExprFor("sessions"), &row.LastActivityAt)
 	col(true, sessionExportLastActivitySortExprFor("sessions"), &activitySort)
 	col(wants("message_count"), "sessions.message_count", &row.MessageCount)
 	col(wants("user_message_count", "turn_count"), "sessions.user_message_count", &row.UserMessageCount)
@@ -1337,7 +1338,7 @@ func (store *Export) materializeSessionExportActivitySort(
 		)`); err != nil {
 		return fmt.Errorf("creating session export activity table: %w", err)
 	}
-	activityExpr := db.SessionExportLastActivityExprFor("sessions")
+	activityExpr := usagedb.SessionExportLastActivityExprFor("sessions")
 	activitySortExpr := sessionExportLastActivitySortExprFor("sessions")
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO `+sessionExportActivityTable+` (
@@ -1710,13 +1711,13 @@ func finishSessionSummaryRow(
 	startedAt, localModifiedAt, endedAt, parentID, relationship sql.NullString,
 	automated bool,
 ) {
-	row.StartedAt = db.NullStringPtr(startedAt)
-	row.LocalModifiedAt = db.NullStringPtr(localModifiedAt)
-	row.EndedAt = db.NullStringPtr(endedAt)
+	row.StartedAt = usagedb.NullStringPtr(startedAt)
+	row.LocalModifiedAt = usagedb.NullStringPtr(localModifiedAt)
+	row.EndedAt = usagedb.NullStringPtr(endedAt)
 	row.DurationSeconds = sessionExportDurationSeconds(
 		row.StartedAt, row.EndedAt, row.LastActivityAt)
 	row.TurnCount = row.UserMessageCount
-	row.ParentSessionID = db.NullStringPtr(parentID)
+	row.ParentSessionID = usagedb.NullStringPtr(parentID)
 	row.RelationshipType = nonEmptyNullStringPtr(relationship)
 	row.Classification = export.SessionClassificationInteractive
 	if automated {
@@ -2336,7 +2337,7 @@ func sessionExportFiltersEqual(
 }
 
 func sessionExportLastActivityExpr() string {
-	return db.SessionExportLastActivityExprFor("sessions")
+	return usagedb.SessionExportLastActivityExprFor("sessions")
 }
 
 func sessionExportLastActivitySortExpr() string {
@@ -2367,11 +2368,11 @@ func sessionExportIDs(rows []SessionSummaryRow) []string {
 	return ids
 }
 
-func emptySessionModelUsage() *db.SessionModelUsage {
-	return &db.SessionModelUsage{
+func emptySessionModelUsage() *usagedb.SessionModelUsage {
+	return &usagedb.SessionModelUsage{
 		Models:  []string{},
 		HasCost: false,
-		ByModel: map[string]db.SessionModelUsageBreakdown{},
+		ByModel: map[string]usagedb.SessionModelUsageBreakdown{},
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -132,10 +133,10 @@ func TestPGActivityReportInputSharedBudget(t *testing.T) {
 	version, err := store.activityKeptVersion(t.Context(), "")
 	require.NoError(t, err)
 
-	daySlot := db.PaddedUTCBound(day.RangeStart.UTC().Format(time.RFC3339), -14) + "|" +
-		db.PaddedUTCBound(day.RangeEnd.UTC().Format(time.RFC3339), 14)
-	monthSlot := db.PaddedUTCBound(month.RangeStart.UTC().Format(time.RFC3339), -14) + "|" +
-		db.PaddedUTCBound(month.RangeEnd.UTC().Format(time.RFC3339), 14)
+	daySlot := usagedb.PaddedUTCBound(day.RangeStart.UTC().Format(time.RFC3339), -14) + "|" +
+		usagedb.PaddedUTCBound(day.RangeEnd.UTC().Format(time.RFC3339), 14)
+	monthSlot := usagedb.PaddedUTCBound(month.RangeStart.UTC().Format(time.RFC3339), -14) + "|" +
+		usagedb.PaddedUTCBound(month.RangeEnd.UTC().Format(time.RFC3339), 14)
 	wantDay := pgKeptBuild(t, store, f, day, true)
 	wantMonth := pgKeptBuild(t, store, f, month, true)
 	dayEntry, ok := store.runtimeState().activityInputs.Get(daySlot, version)
@@ -198,8 +199,8 @@ func TestPGActivityReportInputClock(t *testing.T) {
 	assert.Equal(t, 100, before.Report.Totals.OutputTokens)
 	version, err := store.activityKeptVersion(t.Context(), "")
 	require.NoError(t, err)
-	lower := db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
-	upper := db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+	lower := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+	upper := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 	entries, ok := store.runtimeState().activityInputs.Get(lower+"|"+upper, version)
 	require.True(t, ok)
 	saved := entries[0].priced

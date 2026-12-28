@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/friction"
@@ -368,7 +369,7 @@ func TestGrokSummaryCountsSurviveSync(t *testing.T) {
 	require.Len(t, nameSearch.Results, 1)
 	assert.Equal(t, "grok:sess-1", nameSearch.Results[0].SessionID)
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-07-08", To: "2026-07-08", Agent: "grok",
 	})
 	require.NoError(t, err)
@@ -9956,7 +9957,7 @@ func TestSyncAllSinceOpenCodeStoragePicksUpUsagePartUpdate(t *testing.T) {
 	stats := env.engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "SyncAllSince synced = %d, want 1", stats.Synced)
 
-	daily, err := env.db.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := env.db.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:     "2024-01-01",
 		To:       "2024-01-01",
 		Timezone: "UTC",
@@ -12935,7 +12936,7 @@ func TestSyncPathsCopilotUsesAssistantOutputFallback(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, events, "fallback is stored on the assistant message")
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:     "2026-06-15",
 		To:       "2026-06-15",
 		Timezone: "UTC",
@@ -12971,7 +12972,7 @@ func TestSyncPathsCopilotShutdownUsageSuppressesAssistantFallback(t *testing.T) 
 
 	engine.SyncPaths([]string{path})
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:     "2026-06-15",
 		To:       "2026-06-15",
 		Timezone: "UTC",

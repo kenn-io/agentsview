@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/rawderive"
 )
 
@@ -58,7 +59,7 @@ func TestDiscardedPromptClearsGroupLabelOnUpsert(t *testing.T) {
 	read(sql.NullString{})
 	_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO usage_events(session_id, source, model, input_tokens, output_tokens, occurred_at) VALUES ($1, 'session', 'gpt-5.4', 10, 2, '2026-01-01T00:00:00Z')`, sess.ID)
 	require.NoError(t, err)
-	rows, err := store.physical.GetTopSessionsByCost(t.Context(), db.UsageFilter{TopSessionsByGroup: true}, 10)
+	rows, err := store.physical.GetTopSessionsByCost(t.Context(), usagedb.UsageFilter{TopSessionsByGroup: true}, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Empty(t, rows[0].GroupLabel)

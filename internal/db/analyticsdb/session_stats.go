@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/git"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1077,7 +1078,7 @@ func computeCacheEconomics(stats *SessionStats, ids, rootIDs []string, facts ses
 	ce.DollarsSpent = dollarsSpent
 	// Negative savings are a legitimate outcome for write-heavy
 	// workloads where cache_creation premiums outweigh cache_read
-	// discounts. The existing usage views (internal/db/usage.go,
+	// discounts. The existing usage views (internal/db/usagedb/usage.go,
 	// frontend/src/lib/utils/usageSavings.ts) surface that "costlier
 	// than uncached" state directly, so do not clamp it away here —
 	// hiding it would mask real cache-efficiency regressions.
@@ -1099,10 +1100,10 @@ func collectClaudeSessionIDs(rows []sessionStatsRow) []string {
 	return out
 }
 
-func accumulateStatsUsage(rows []db.UsageScanRow, ids []string, facts sessionStatsFactsByID, resolver *export.PricingResolver, memo *db.UsageRateMemo) error {
+func accumulateStatsUsage(rows []usagedb.UsageScanRow, ids []string, facts sessionStatsFactsByID, resolver *export.PricingResolver, memo *usagedb.UsageRateMemo) error {
 	bills := map[string]*money.Money{}
 	seen := make(map[activity.UsageDedupToken]struct{})
-	err := db.ForEachUsageCreditInRows(rows, ids, resolver, memo, func(c db.SessionUsageCredit) error {
+	err := usagedb.ForEachUsageCreditInRows(rows, ids, resolver, memo, func(c usagedb.SessionUsageCredit) error {
 		if len(ids) > 1 && !activity.KeepSessionUsageRow(seen, c.Row.UsageIdentity()) {
 			return nil
 		}
@@ -1134,7 +1135,7 @@ func accumulateStatsUsage(rows []db.UsageScanRow, ids []string, facts sessionSta
 		if c.Reported {
 			fact.ReportedCostMicrodollars = &c.Cost.Microdollars
 		}
-		priced, err := db.PriceUsageFactWithMemo(db.UsagePriceInput{Fact: fact, Timestamp: c.Row.PricingTS, ReportedModel: c.Row.Model, ProviderID: c.Row.ProviderID}, resolver, memo)
+		priced, err := usagedb.PriceUsageFactWithMemo(usagedb.UsagePriceInput{Fact: fact, Timestamp: c.Row.PricingTS, ReportedModel: c.Row.Model, ProviderID: c.Row.ProviderID}, resolver, memo)
 		if err != nil {
 			return err
 		}

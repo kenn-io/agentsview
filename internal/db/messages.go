@@ -643,7 +643,7 @@ func (s *MessageSnapshot) SortedUsageEventFingerprints(
 	ctx context.Context, sessionIDs []string,
 	normalizeTimestamp func(string) string,
 ) (map[string]string, error) {
-	return usageEventFingerprintsWithQuerier(
+	return UsageEventFingerprintsWithQuerier(
 		ctx, s.Tx, sessionIDs, normalizeTimestamp, true,
 	)
 }
@@ -1679,7 +1679,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	defer func() { _ = tx.Rollback() }()
 
 	for _, sessionID := range messageSessionIDs(msgs) {
-		if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
@@ -2056,7 +2056,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		return false, err
 	}
 	if update.SessionTotal != nil {
-		if err := replaceSessionUsageTotalTx(tx, sessionID, update.SessionTotal, true); err != nil {
+		if err := ReplaceSessionUsageTotalTx(tx, sessionID, update.SessionTotal, true); err != nil {
 			return false, err
 		}
 	}
@@ -2268,7 +2268,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+	if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 		return err
 	}
 	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
@@ -2697,7 +2697,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+	if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 		return err
 	}
 	if useDiff {

@@ -14,6 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -183,7 +185,7 @@ func TestAnalyticsKeptReadOnlyBypass(t *testing.T) {
 	coretest.InsertMessages(t, d.DB, message)
 	roCore, err := db.OpenReadOnly(ctx, d.Path())
 	require.NoError(t, err)
-	ro := New(roCore)
+	ro := New(usagedb.New(roCore))
 	t.Cleanup(func() { require.NoError(t, ro.Close()) })
 	before, err := ro.GetAnalyticsTools(ctx, db.AnalyticsFilter{})
 	require.NoError(t, err)
@@ -211,7 +213,7 @@ func TestAnalyticsKeptTriggerUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	upgradedCore, err := db.OpenIsolated(ctx, d.Path())
 	require.NoError(t, err)
-	upgraded := New(upgradedCore)
+	upgraded := New(usagedb.New(upgradedCore))
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 	_, err = upgraded.GetAnalyticsTools(ctx, db.AnalyticsFilter{})
 	require.NoError(t, err)
@@ -417,7 +419,7 @@ func TestAnalyticsKeptRestoreRewrite(t *testing.T) {
 			t.Setenv("CACHE_DIRECTORY", t.TempDir())
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
-			d := New(coretest.OpenUnmanaged(t, path, "archive"))
+			d := New(usagedb.New(coretest.OpenUnmanaged(t, path, "archive")))
 			coretest.InsertSession(t, d.DB, "session", "project", func(s *db.Session) { s.StartedAt = new("2024-06-01T09:00:00Z"); s.MessageCount = 2 })
 			message := coretest.AsstMsgAt("session", 1, "answer", "2024-06-01T09:01:00Z")
 			message.ToolCalls = []db.ToolCall{{SessionID: "session", ToolName: "Read", Category: "Read"}}
@@ -428,7 +430,7 @@ func TestAnalyticsKeptRestoreRewrite(t *testing.T) {
 			require.NoError(t, err)
 			dReopened429, err := db.OpenIsolated(ctx, path)
 			require.NoError(t, err)
-			d = New(dReopened429)
+			d = New(usagedb.New(dReopened429))
 			_, err = d.Writer().ExecContext(ctx, tc.first)
 			require.NoError(t, err)
 			id, err := d.GetDatabaseID(ctx)
@@ -456,7 +458,7 @@ func TestAnalyticsKeptRestoreRewrite(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, backup, 0o600))
 			dReopened456, err := db.OpenIsolated(ctx, path)
 			require.NoError(t, err)
-			d = New(dReopened456)
+			d = New(usagedb.New(dReopened456))
 
 			_, err = d.Writer().ExecContext(ctx, tc.second)
 			require.NoError(t, err)
@@ -499,7 +501,7 @@ func TestAnalyticsKeptRestoreRewrite(t *testing.T) {
 			require.NoError(t, d.Close())
 			dReopened498, err := db.OpenIsolated(ctx, path)
 			require.NoError(t, err)
-			d = New(dReopened498)
+			d = New(usagedb.New(dReopened498))
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			gotTools, gotVelocity, gotSignals := read()
 			require.Equal(t, tools, gotTools)
@@ -567,7 +569,7 @@ func openedDB(t *testing.T) *Analytics {
 	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	return New(d)
+	return New(usagedb.New(d))
 }
 
 func TestAnalyticsKeptHeldLoad(t *testing.T) {

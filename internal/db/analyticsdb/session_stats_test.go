@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
@@ -1778,7 +1779,7 @@ func TestGetSessionStats_CacheEconomicsOneHour(t *testing.T) {
 	assert.Equal(t, int64(206), got.CacheEconomics.DollarsSpent.Microdollars)
 	// GetDailyUsage rounds the saving per message, so the stats figure
 	// must land on the same microdollar.
-	daily, err := d.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
+	daily, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, daily.Totals.TotalCost, got.CacheEconomics.DollarsSpent)
 	assert.Equal(t, daily.Totals.CacheSavings, got.CacheEconomics.DollarsSavedVsUncached)
@@ -1947,7 +1948,7 @@ func TestGetSessionStats_CacheEconomicsMatchesDailyUsage(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("0.0081"),
 		ce.DollarsSavedVsUncached, "DollarsSavedVsUncached")
 
-	daily, err := d.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -2001,13 +2002,13 @@ func TestGetSessionStats_BillableResponses(t *testing.T) {
 				coretest.InsertMessages(t, d.DB, msg, second)
 			case "copilot":
 				coretest.InsertMessages(t, d.DB, msg)
-				events = []db.UsageEvent{{SessionID: "s", Source: "copilot_usage", OccurredAt: ts, Model: model, CostSource: db.CopilotReportedCostSource, Cost: coretest.Ptr(money.MustParseDollars("0.40"))}}
+				events = []db.UsageEvent{{SessionID: "s", Source: "copilot_usage", OccurredAt: ts, Model: model, CostSource: usagedb.CopilotReportedCostSource, Cost: coretest.Ptr(money.MustParseDollars("0.40"))}}
 			}
 			require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "s", events))
 			stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "2026-08-10", Until: "2026-08-11", Timezone: "UTC"})
 			require.NoError(t, err)
 			require.NotNil(t, stats.CacheEconomics)
-			daily, err := d.GetDailyUsage(ctx, db.UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"})
+			daily, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"})
 			require.NoError(t, err)
 			assert.Equal(t, money.MustParseDollars(tc.cost), stats.CacheEconomics.DollarsSpent)
 			assert.Equal(t, daily.Totals.TotalCost, stats.CacheEconomics.DollarsSpent)

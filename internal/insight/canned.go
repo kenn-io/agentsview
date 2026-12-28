@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -166,14 +167,14 @@ func (f CannedSessionFilters) ProvenanceMap(project string) map[string]string {
 }
 
 type CannedUsageSummary struct {
-	InputTokens         int                    `json:"input_tokens"`
-	OutputTokens        int                    `json:"output_tokens"`
-	CacheCreationTokens int                    `json:"cache_creation_tokens"`
-	CacheReadTokens     int                    `json:"cache_read_tokens"`
-	TotalCost           money.Money            `json:"total_cost"`
-	CacheSavings        money.Money            `json:"cache_savings"`
-	ModelBreakdowns     []CannedModelBreakdown `json:"model_breakdowns,omitempty"`
-	TopSessionsByCost   []db.TopSessionEntry   `json:"top_sessions_by_cost,omitempty"`
+	InputTokens         int                       `json:"input_tokens"`
+	OutputTokens        int                       `json:"output_tokens"`
+	CacheCreationTokens int                       `json:"cache_creation_tokens"`
+	CacheReadTokens     int                       `json:"cache_read_tokens"`
+	TotalCost           money.Money               `json:"total_cost"`
+	CacheSavings        money.Money               `json:"cache_savings"`
+	ModelBreakdowns     []CannedModelBreakdown    `json:"model_breakdowns,omitempty"`
+	TopSessionsByCost   []usagedb.TopSessionEntry `json:"top_sessions_by_cost,omitempty"`
 }
 
 type CannedModelBreakdown struct {

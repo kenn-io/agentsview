@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 
@@ -73,9 +75,9 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 				reader, err := db.OpenReadOnly(ctx, copyPath)
 				require.NoError(t, err)
 				t.Cleanup(func() { assert.NoError(t, reader.Close()) })
-				target := New(analyticsdb.New(reader))
+				target := New(analyticsdb.New(usagedb.New(reader)))
 				if writable {
-					target = New(analyticsdb.New(d))
+					target = New(analyticsdb.New(usagedb.New(d)))
 				}
 				switch route {
 				case "changes":

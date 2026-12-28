@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
@@ -102,7 +103,7 @@ type Store struct {
 	sessionAggregateRows kept.Memo[CHUsageAggregateRow]
 	usageSessionRows     kept.Memo[chUsageSessionRow]
 	// topSessionTotals keeps each session's totals per top-sessions read.
-	topSessionTotals kept.Memo[db.TopSessionEntry]
+	topSessionTotals kept.Memo[usagedb.TopSessionEntry]
 	// analyticsSessionRows keeps recent analytics session listings.
 	analyticsSessionRows kept.Memo[readbase.AnalyticsSession]
 	// trendsReads keeps finished Trends reports by selection and parts fingerprint.
@@ -211,7 +212,7 @@ func NewStoreFromDB(conn *sql.DB, bulk chdriver.Conn) *Store {
 	s.dailyUsageRows.Size, s.dailyUsageRows.MaxBytes = dailyUsageRowBytes, dailyUsageRowsBytes
 	s.sessionAggregateRows.Size = aggregateRowBytes
 	s.usageSessionRows.Size = usageSessionRowBytes
-	s.topSessionTotals.Size = db.TopSessionBytes
+	s.topSessionTotals.Size = usagedb.TopSessionBytes
 	s.analyticsSessionRows.Size = analyticsSessionBytes
 	s.activityUsageSums.Size = (*readbase.ActivityUsageSums).Bytes
 	s.activitySessionListings.Size = sessionListingBytes

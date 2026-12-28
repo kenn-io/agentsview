@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
@@ -200,10 +201,10 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "daily usage by model",
 			print: func(w io.Writer) {
-				require.NoError(t, printDailyTable(w, db.DailyUsageResult{
-					Daily: []db.DailyUsageEntry{{
+				require.NoError(t, printDailyTable(w, usagedb.DailyUsageResult{
+					Daily: []usagedb.DailyUsageEntry{{
 						Date: "2026-01-02",
-						ModelBreakdowns: []db.ModelBreakdown{
+						ModelBreakdowns: []usagedb.ModelBreakdown{
 							{ModelName: wideName + wideName, Unpriced: true},
 							{ModelName: "plain", Unpriced: true},
 						},

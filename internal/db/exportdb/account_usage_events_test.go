@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestAccountUsageEventsKeepAgentsDatesAndReportedZero(t *testing.T) {
@@ -34,7 +35,7 @@ func TestAccountUsageEventsKeepAgentsDatesAndReportedZero(t *testing.T) {
 	}{
 		{"grok", 12, 7, 128}, {"grok-bot", 11, 5, 64}, {"cursor", 9, 3, 0},
 	} {
-		result, err := d.GetDailyUsage(ctx, db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "America/New_York", Agent: tc.agent, Breakdowns: true})
+		result, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "America/New_York", Agent: tc.agent, Breakdowns: true})
 		require.NoError(t, err)
 		require.Len(t, result.Daily, 1, tc.agent)
 		assert.Equal(t, tc.input, result.Daily[0].InputTokens)
@@ -46,11 +47,11 @@ func TestAccountUsageEventsKeepAgentsDatesAndReportedZero(t *testing.T) {
 		assert.Zero(t, result.SessionCounts.Total)
 		assert.Empty(t, result.Projects)
 	}
-	result, err := d.GetDailyUsage(ctx, db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "America/New_York", ExcludeAgent: "grok-bot"})
+	result, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "America/New_York", ExcludeAgent: "grok-bot"})
 	require.NoError(t, err)
 	require.Len(t, result.Daily, 1)
 	assert.Equal(t, 21, result.Daily[0].InputTokens)
-	result, err = d.GetDailyUsage(ctx, db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "America/New_York", Agent: "grok, grok-bot", Breakdowns: true})
+	result, err = d.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "America/New_York", Agent: "grok, grok-bot", Breakdowns: true})
 	require.NoError(t, err)
 	require.Len(t, result.Daily, 1)
 	assert.Len(t, result.Daily[0].AgentBreakdowns, 2, "unknown models from different products must not merge their agents")

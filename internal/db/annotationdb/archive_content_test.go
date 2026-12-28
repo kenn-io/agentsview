@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -373,10 +374,10 @@ func TestUsageOnlyTitleChangesRollBackWhenCleanupFails(t *testing.T) {
 
 func assertUsageOnlyGroup(t *testing.T, database *Annotation, project string, keys ...string) {
 	t.Helper()
-	rows, err := database.GetTopSessionsByCost(t.Context(), db.UsageFilter{ProjectLabels: []string{project}, TopSessionsByGroup: true}, 100)
+	rows, err := usagedb.New(database.DB).GetTopSessionsByCost(t.Context(), usagedb.UsageFilter{ProjectLabels: []string{project}, TopSessionsByGroup: true}, 100)
 	require.NoError(t, err)
 	require.Len(t, rows, len(keys))
-	byKey := make(map[string]db.TopSessionEntry, len(rows))
+	byKey := make(map[string]usagedb.TopSessionEntry, len(rows))
 	for _, row := range rows {
 		byKey[row.GroupKey] = row
 	}

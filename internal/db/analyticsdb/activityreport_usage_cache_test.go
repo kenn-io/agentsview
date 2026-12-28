@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -51,8 +52,8 @@ func TestActivityReportCachedUsageSignedCosts(t *testing.T) {
 	sessions, ids, err := d.activityReportSessions(t.Context(), f, start, end)
 	require.NoError(t, err)
 	raw := rawUsageActivityBackend{activityReportBackend{
-		Analytics: d, lowerBound: db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14),
-		upperBound: db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14), counted: &activityReportCounted{},
+		Analytics: d, lowerBound: usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14),
+		upperBound: usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14), counted: &activityReportCounted{},
 	}}
 	want, _, err := activity.BuildReportArtifacts(t.Context(), raw, sessions, ids, q, nil, "raw activity report")
 	require.NoError(t, err)
@@ -180,7 +181,7 @@ func seedActivityUsageParity(t *testing.T, d *Analytics) {
 		},
 		{
 			Source: "shutdown", Model: "copilot-model", InputTokens: 2_000_000,
-			Cost: &reported, CostStatus: "exact", CostSource: db.CopilotReportedCostSource,
+			Cost: &reported, CostStatus: "exact", CostSource: usagedb.CopilotReportedCostSource,
 			OccurredAt: "2026-06-16T10:10:00Z", DedupKey: "final",
 		},
 		{Source: "session", Model: "copilot-model", InputTokens: -5, OutputTokens: 3_500_000},
@@ -224,8 +225,8 @@ func TestActivityReportCachedUsageMatchesRawUsage(t *testing.T) {
 		filter.Timezone = q.Loc.String()
 		filter.IncludeSubagents, filter.IncludeForks = true, true
 		rangeStart, rangeEnd := ActivityReportRangeBoundsUTC(q)
-		lower := db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
-		upper := db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+		lower := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+		upper := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 		sessions, ids, err := d.activityReportSessions(ctx, filter, rangeStart, rangeEnd)
 		require.NoError(t, err)
 

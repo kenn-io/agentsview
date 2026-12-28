@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/remotesync"
@@ -231,7 +232,7 @@ func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
 	defer finishSync()
 	startDaemonUsageCacheBackfill(t.Context(), database, tracker)
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
-	_, err := database.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+	_, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	paths, err := filepath.Glob(filepath.Join(filepath.Dir(path), "usage-cache-v*.db"))
 	require.NoError(t, err)
@@ -278,7 +279,7 @@ func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
 	reopened := dbtest.OpenTestDBAt(t, path)
 	var revisionBefore, revisionAfter int64
 	require.NoError(t, cache.QueryRowContext(t.Context(), "SELECT SUM(install_revision) FROM usage_rollup_installs").Scan(&revisionBefore))
-	daily, err := reopened.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+	daily, err := reopened.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 17, daily.Totals.InputTokens)
 	require.NoError(t, cache.QueryRowContext(t.Context(), "SELECT SUM(install_revision) FROM usage_rollup_installs").Scan(&revisionAfter))

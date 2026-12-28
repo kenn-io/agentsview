@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -85,7 +87,7 @@ func TestSessionStatsFactsReadOnlyBeforeJournalUpgrade(t *testing.T) {
 	require.NoError(t, legacy.Close())
 	readerCore, err := db.OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
-	reader := New(readerCore)
+	reader := New(usagedb.New(readerCore))
 	defer reader.Close()
 	got, err := reader.GetSessionStats(t.Context(), factsFilter)
 	require.NoError(t, err)

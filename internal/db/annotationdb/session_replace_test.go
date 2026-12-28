@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // seedReplaceSession stores a renamed three-message session with a tool call, two pins, and a usage event.
@@ -27,7 +28,7 @@ func seedReplaceSession(t *testing.T, d *Annotation) []db.Message {
 	_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	require.NoError(t, d.RenameSession(ctx, "replace", coretest.Ptr("Saved title")))
-	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "replace", []db.UsageEvent{{
+	require.NoError(t, usagedb.New(d.DB).ReplaceSessionUsageEvents(ctx, "replace", []db.UsageEvent{{
 		Source: "session", Model: "gpt-test", InputTokens: 10,
 		OccurredAt: "2026-10-01T00:00:00Z", DedupKey: "usage-1",
 	}}))
@@ -105,7 +106,7 @@ func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 	assert.Equal(t, "note", *pins[0].Note)
 
 	for _, id := range []string{"replace", copyID} {
-		events, err := d.GetUsageEvents(ctx, id)
+		events, err := usagedb.New(d.DB).GetUsageEvents(ctx, id)
 		require.NoError(t, err)
 		require.Len(t, events, 1, id)
 		assert.Equal(t, "usage-1", events[0].DedupKey, id)
@@ -375,10 +376,11 @@ func TestRewindCopyNotifications(t *testing.T) {
 			require.NoError(t, err)
 			_, err = d.PinMessage(ctx, id, msgs[1].ID, coretest.Ptr("local note"))
 			require.NoError(t, err)
-			fill := &db.UsageFillCoordinator{Archive: d.DB, Ctx: ctx}
-			old := d.UsageCache
-			d.UsageCache = &db.UsageCacheManager{Generations: map[string]*db.UsageCache{"test": {Fill: fill}}}
-			defer func() { d.UsageCache = old }()
+			usage := usagedb.New(d.DB)
+			fill := &usagedb.UsageFillCoordinator{Archive: usage, Ctx: ctx}
+			old := usage.UsageCache
+			usage.UsageCache = &usagedb.UsageCacheManager{Generations: map[string]*usagedb.UsageCache{"test": {Fill: fill}}}
+			defer func() { usage.UsageCache = old }()
 			write = coretest.MessageCountWrite(id, 1)
 			write.Session.Machine = "peer"
 			write.KeepTrashedCopyOnlyOnPinLoss = path != "artifact"

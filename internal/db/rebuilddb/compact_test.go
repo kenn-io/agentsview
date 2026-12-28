@@ -17,6 +17,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -450,14 +452,14 @@ func TestCompactRestartsUsageCacheBackfill(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	started := make(chan struct{}, 4)
-	database.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
-	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
+	usagedb.New(database.DB).SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
+	require.NoError(t, usagedb.New(database.DB).StartUsageCacheBackfill(t.Context()))
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
 		require.Fail(t, "initial backfill pass did not start")
 	}
-	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+	require.NoError(t, usagedb.New(database.DB).WaitUsageCacheBackfill(t.Context()))
 
 	_, err := database.Compact(t.Context(), CompactOptions{
 		StagingDir: t.TempDir(),

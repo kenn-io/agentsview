@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/kit/atomicfile"
 )
@@ -86,7 +87,7 @@ func Copy(ctx context.Context, options CopyOptions) (retErr error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	caches := db.UsageCacheFiles(path, databaseID)
+	caches := usagedb.UsageCacheFiles(path, databaseID)
 	for _, cache := range slices.Backward(caches) {
 		info, err := os.Lstat(cache)
 		if errors.Is(err, os.ErrNotExist) {
@@ -95,7 +96,7 @@ func Copy(ctx context.Context, options CopyOptions) (retErr error) {
 		if err != nil {
 			return err
 		}
-		usable, err := db.UsableCopiedUsageCache(ctx, cache, databaseID)
+		usable, err := usagedb.UsableCopiedUsageCache(ctx, cache, databaseID)
 		if err != nil {
 			return err
 		}
@@ -104,10 +105,10 @@ func Copy(ctx context.Context, options CopyOptions) (retErr error) {
 		}
 		target := filepath.Join(stage, filepath.Base(cache))
 		err = rawcapture.SnapshotSQLite(ctx, cache, target, info)
-		unusable := db.UnusableCopiedUsageCacheError(err, false)
+		unusable := usagedb.UnusableCopiedUsageCacheError(err, false)
 		if err == nil {
-			err = db.RelabelCopiedUsageRollups(ctx, target, filepath.Join(stage, "sessions.db"))
-			unusable = db.UnusableCopiedUsageCacheError(err, true)
+			err = usagedb.RelabelCopiedUsageRollups(ctx, target, filepath.Join(stage, "sessions.db"))
+			unusable = usagedb.UnusableCopiedUsageCacheError(err, true)
 		}
 		if unusable {
 			if removeErr := os.Remove(target); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {

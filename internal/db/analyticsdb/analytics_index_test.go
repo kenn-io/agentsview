@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -51,7 +53,7 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 				var err error
 				dReopened52, err := db.OpenIsolated(t.Context(), path)
 				require.NoError(t, err)
-				d = New(dReopened52)
+				d = New(usagedb.New(dReopened52))
 				t.Cleanup(func() { require.NoError(t, d.Close()) })
 			}
 

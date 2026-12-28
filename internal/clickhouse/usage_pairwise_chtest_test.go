@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -67,7 +68,7 @@ func TestUsageReadersSkipPairwiseEvidence(t *testing.T) {
 			if reader == "summary" {
 				_, err = service.NewReadOnlyBackend(store).UsageSummary(ctx, service.UsageRequest{Timezone: "UTC", Breakdowns: new(true), IncludeOneShot: true})
 			} else {
-				_, err = store.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC", Breakdowns: true, SkipSessionCounts: true})
+				_, err = store.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true, SkipSessionCounts: true})
 			}
 			require.NoError(t, err)
 			_, err = store.conn.ExecContext(t.Context(), "SYSTEM FLUSH LOGS query_log")
@@ -107,7 +108,7 @@ func TestUsagePairwiseSidesMatchFilteredReads(t *testing.T) {
 					filters := usagePriceFilters()
 					// Every ranking below enables breakdowns, making this identical to utc.
 					delete(filters, "breakdowns")
-					filters["local window"] = db.UsageFilter{Timezone: "America/New_York", From: "2026-01-11", To: "2026-01-11"}
+					filters["local window"] = usagedb.UsageFilter{Timezone: "America/New_York", From: "2026-01-11", To: "2026-01-11"}
 					for name, f := range filters {
 						t.Run(name, func(t *testing.T) {
 							f.Breakdowns, f.PairwiseSides = true, true
@@ -165,7 +166,7 @@ func TestUsagePairwiseInexactSides(t *testing.T) {
 			t.Parallel()
 			store, syncer, local := newUsagePriceStore(t)
 			selections := []struct{ dimension, value string }{{"model", "tier-test"}, {"model", "only-dropped"}, {"project", "loser,raw"}, {"project", "absent"}}
-			filter := db.UsageFilter{Timezone: "UTC", Breakdowns: true, PairwiseSides: true}
+			filter := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true, PairwiseSides: true}
 			if scenario == "duplicates" {
 				seedUsagePairwiseDuplicates(t, local)
 			} else {
@@ -175,7 +176,7 @@ func TestUsagePairwiseInexactSides(t *testing.T) {
 					session.Agent = "copilot"
 					_, err := local.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, DataVersion: 1, ReplaceMessages: true, UsageEvents: []db.UsageEvent{
 						{Source: "provider", Model: "large", Cost: &cost, CostSource: "reported", OccurredAt: "2026-01-12T06:00:00Z", DedupKey: "estimate"},
-						{Source: "shutdown", Model: "large", Cost: new(money.MustParseDollars("0.5")), CostSource: db.CopilotReportedCostSource, OccurredAt: "2026-01-12T06:01:00Z", DedupKey: "total"},
+						{Source: "shutdown", Model: "large", Cost: new(money.MustParseDollars("0.5")), CostSource: usagedb.CopilotReportedCostSource, OccurredAt: "2026-01-12T06:01:00Z", DedupKey: "total"},
 					}}})
 					require.NoError(t, err)
 				}

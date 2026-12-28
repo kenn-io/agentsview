@@ -8,14 +8,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
 func TestPositUsagePremiumLeavesWebSearchFeeUnadjusted(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := New(coretest.WebSearchUsageDBForAgent(
-		t, "claude-websearch-test", 2, "posit-assistant"))
+	d := webSearchUsageDBForAgent(
+		t, "claude-websearch-test", 2, "posit-assistant")
 
 	usage, err := d.GetSessionUsage(ctx, "sess-ws", true)
 	require.NoError(t, err)
@@ -25,7 +26,7 @@ func TestPositUsagePremiumLeavesWebSearchFeeUnadjusted(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("0.35"), usage.Breakdown[0].Cost)
 	assert.Equal(t, money.MustParseDollars("0.33"), usage.Breakdown[1].Cost)
 
-	daily, err := d.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-07-01", To: "2026-07-31", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -42,7 +43,7 @@ func TestPositUsagePremiumLeavesWebSearchFeeUnadjusted(t *testing.T) {
 func TestAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := New(coretest.WebSearchUsageDB(t, "claude-websearch-test", 2))
+	d := webSearchUsageDB(t, "claude-websearch-test", 2)
 	coretest.InsertMessages(t, d.DB, db.Message{
 		SessionID: "sess-ws", Ordinal: 2,
 		Role:      "assistant",
@@ -66,7 +67,7 @@ func TestAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("0.52"),
 		usage.Breakdown[1].Cost)
 
-	daily, err := d.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-07-30", To: "2026-07-30", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -89,7 +90,7 @@ func TestAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
 func TestActivityReportBillsWebSearchRequests(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := New(coretest.WebSearchUsageDB(t, "claude-websearch-test", 2))
+	d := webSearchUsageDB(t, "claude-websearch-test", 2)
 
 	report, err := d.GetActivityReport(ctx,
 		db.AnalyticsFilter{Timezone: "UTC"},
@@ -102,7 +103,7 @@ func TestActivityReportBillsWebSearchRequests(t *testing.T) {
 func TestSessionUsageRowsCarryWebSearchRequests(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := New(coretest.WebSearchUsageDB(t, "claude-websearch-test", 2))
+	d := webSearchUsageDB(t, "claude-websearch-test", 2)
 
 	rowSet, err := d.GetSessionUsageRows(ctx, []string{"sess-ws"})
 	require.NoError(t, err)

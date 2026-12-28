@@ -183,7 +183,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}
 	if err := conn.RegisterFunc(
 		"agentsview_usage_web_search_requests",
-		parseUsageWebSearchRequests,
+		ParseUsageWebSearchRequests,
 		true,
 	); err != nil {
 		return err
@@ -247,6 +247,6 @@ func sqliteTimestampUnixMicro(raw string) any {
 }
 
 func sqliteUsageOutputTokens(tokenJSON string) int {
-	_, outputTokens, _, _ := parseUsageTokenCounters(tokenJSON)
+	_, outputTokens, _, _ := ParseUsageTokenCounters(tokenJSON)
 	return outputTokens
 }

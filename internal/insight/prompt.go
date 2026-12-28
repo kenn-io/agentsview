@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -183,7 +184,7 @@ type sessionPromptInput struct {
 	sess   *db.Session
 	msgs   []db.Message
 	timing *db.SessionTiming
-	usage  *db.SessionUsage
+	usage  *usagedb.SessionUsage
 }
 
 func loadSessionPromptInput(

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -305,7 +306,7 @@ func reportingHoursFromSource(
 	if hourCount > 0 {
 		rateMemo := source.rateMemo
 		if rateMemo == nil {
-			rateMemo = db.NewUsageRateMemo(export.NewPricingResolverWithDigest(source.pricing, source.pricingDigest))
+			rateMemo = usagedb.NewUsageRateMemo(export.NewPricingResolverWithDigest(source.pricing, source.pricingDigest))
 		}
 		var err error
 		sessionUsage, _, err = analyticsdb.MaterializeActivityReportUsageCandidates(
@@ -714,40 +715,40 @@ func (store *Export) reportingUsageSessionsFrom(
 			SELECT m.session_id
 			FROM messages m INDEXED BY idx_messages_usage_timestamp
 			JOIN sessions s ON s.id = m.session_id
-			WHERE`+db.UsageMessageEligibility+`
+			WHERE`+usagedb.UsageMessageEligibility+`
 				AND m.timestamp >= ?1 AND m.timestamp <= ?2
 			UNION
 			SELECT m.session_id
 			FROM messages m INDEXED BY idx_messages_usage_timestamp
 			JOIN sessions s ON s.id = m.session_id
-			WHERE`+db.UsageMessageEligibility+`
+			WHERE`+usagedb.UsageMessageEligibility+`
 				AND m.timestamp IS NULL
 				AND s.started_at >= ?1 AND s.started_at <= ?2
 			UNION
 			SELECT m.session_id
 			FROM messages m INDEXED BY idx_messages_usage_timestamp
 			JOIN sessions s ON s.id = m.session_id
-			WHERE`+db.UsageMessageEligibility+`
+			WHERE`+usagedb.UsageMessageEligibility+`
 				AND m.timestamp = ''
 				AND s.started_at >= ?1 AND s.started_at <= ?2
 			UNION
 			SELECT ue.session_id
 			FROM usage_events ue INDEXED BY idx_usage_events_occurred_us
 			JOIN sessions s ON s.id = ue.session_id
-			WHERE`+db.UsageEventEligibility+`
+			WHERE`+usagedb.UsageEventEligibility+`
 				AND ue.occurred_at_us >= ?3 AND ue.occurred_at_us <= ?4
 			UNION
 			SELECT ue.session_id
 			FROM usage_events ue INDEXED BY idx_usage_events_occurred_unparsed
 			JOIN sessions s ON s.id = ue.session_id
-			WHERE`+db.UsageEventEligibility+`
+			WHERE`+usagedb.UsageEventEligibility+`
 				AND ue.occurred_at_us IS NULL
 				AND ue.occurred_at >= ?1 AND ue.occurred_at <= ?2
 			UNION
 			SELECT ue.session_id
 			FROM usage_events ue
 			JOIN sessions s ON s.id = ue.session_id
-			WHERE`+db.UsageEventEligibility+`
+			WHERE`+usagedb.UsageEventEligibility+`
 				AND ue.occurred_at IS NULL
 				AND s.started_at >= ?1 AND s.started_at <= ?2
 		)
@@ -894,10 +895,10 @@ func (store *Export) reportingStandaloneUsageCandidatesFrom(
 		}
 	}
 
-	lowerBound := db.PaddedUTCBound(
+	lowerBound := usagedb.PaddedUTCBound(
 		query.RangeStart.UTC().Format(time.RFC3339), -14,
 	)
-	upperBound := db.PaddedUTCBound(
+	upperBound := usagedb.PaddedUTCBound(
 		query.RangeEnd.UTC().Format(time.RFC3339), 14,
 	)
 	source := `SELECT * FROM cursor_usage_events WHERE occurred_at >= ? AND occurred_at <= ?`
@@ -942,7 +943,7 @@ func (store *Export) reportingStandaloneUsageCandidatesFrom(
 			if micros.Valid && micros.Int64 >= query.RangeStart.UnixMicro() && micros.Int64 < query.RangeEnd.UnixMicro() {
 				at := time.UnixMicro(micros.Int64).UTC()
 				ledger.cursorEvents = append(ledger.cursorEvents, reportingCursorEventRow{at: at, event: export.ReportingCursorEvent{
-					At: at.Format(time.RFC3339Nano), Key: db.CursorUsageFingerprint(row.UsageDedupKey), Model: row.Model,
+					At: at.Format(time.RFC3339Nano), Key: usagedb.CursorUsageFingerprint(row.UsageDedupKey), Model: row.Model,
 					InputTokens: int64(row.InputTokens), OutputTokens: int64(row.OutputTokens),
 					CacheWriteTokens: int64(row.CacheCreationTokens), CacheReadTokens: int64(row.CacheReadTokens),
 					Cost: row.Cost, Account: account, PolledAt: polledAt, ConversationID: conversationID,
@@ -1125,7 +1126,7 @@ func allocateReportingUsageCosts(
 	type sessionCost struct {
 		carrier int
 		cost    money.Money
-		indices map[db.UsageCostAllocationKey][]int
+		indices map[usagedb.UsageCostAllocationKey][]int
 	}
 	sessionCosts := make(map[string]*sessionCost)
 	for i := range out {
@@ -1133,7 +1134,7 @@ func allocateReportingUsageCosts(
 			sessionCosts[out[i].SessionID] = &sessionCost{
 				carrier: i,
 				cost:    *out[i].SessionCost,
-				indices: make(map[db.UsageCostAllocationKey][]int),
+				indices: make(map[usagedb.UsageCostAllocationKey][]int),
 			}
 		}
 	}
@@ -1142,7 +1143,7 @@ func allocateReportingUsageCosts(
 		if selected == nil {
 			continue
 		}
-		key := db.UsageCostAllocationKey{
+		key := usagedb.UsageCostAllocationKey{
 			Date:       db.LocalDate(row.Timestamp, time.UTC),
 			Project:    row.Project,
 			Agent:      row.Agent,
@@ -1161,7 +1162,7 @@ func allocateReportingUsageCosts(
 			continue
 		}
 		estimated := make(
-			map[db.UsageCostAllocationKey]money.Money,
+			map[usagedb.UsageCostAllocationKey]money.Money,
 			len(selected.indices),
 		)
 		for key, indices := range selected.indices {
@@ -1175,7 +1176,7 @@ func allocateReportingUsageCosts(
 				estimated[key] = cost
 			}
 		}
-		keyCosts := db.AllocateUsageCostByKey(selected.cost, estimated)
+		keyCosts := usagedb.AllocateUsageCostByKey(selected.cost, estimated)
 		for key, indices := range selected.indices {
 			weights := make([]money.Money, len(indices))
 			for i, index := range indices {

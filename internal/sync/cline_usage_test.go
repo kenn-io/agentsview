@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -88,7 +89,7 @@ func TestClineSessionCostUpgrade(t *testing.T) {
 	want := money.MustParseDollars("0.08")
 	assert.True(t, session.HasCost)
 	assert.Equal(t, want, session.Cost)
-	daily, err := upgraded.GetDailyUsage(ctx, db.UsageFilter{From: "2026-09-10", To: "2026-09-10", Timezone: "UTC"})
+	daily, err := upgraded.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-09-10", To: "2026-09-10", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, want, daily.Totals.TotalCost)
 	assert.Equal(t, 1000, daily.Totals.InputTokens)

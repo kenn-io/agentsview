@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -100,10 +101,10 @@ func TestPiForkActivity(t *testing.T) {
 		engine.SyncPaths([]string{path})
 	}
 	forkActivity(t, database, "2026-10-14", 1, 1000)
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-10-14", To: "2026-10-14", Project: "writer"})
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-10-14", To: "2026-10-14", Project: "writer"})
 	require.NoError(t, err)
 	assert.Zero(t, daily.Totals.TotalCost.Microdollars)
-	daily, err = database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-10-15", To: "2026-10-15", Project: "writer"})
+	daily, err = database.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-10-15", To: "2026-10-15", Project: "writer"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 35000, daily.Totals.TotalCost.Microdollars)
 	assert.Equal(t, 1000, daily.Totals.OutputTokens)

@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
@@ -4727,7 +4728,7 @@ func bulkInsertCursorUsageEvents(
 				sanitizePG(agent),
 			)
 			if conversations {
-				args = append(args, sanitizePG(db.CursorUsageFingerprint(ev.DedupKey)))
+				args = append(args, sanitizePG(usagedb.CursorUsageFingerprint(ev.DedupKey)))
 			}
 		}
 		b.WriteString(` ON CONFLICT DO NOTHING`)
@@ -5154,7 +5155,7 @@ func (s *Sync) syncCursorUsageTable(ctx context.Context, full, conversations boo
 
 	selected := make([]db.CursorUsageEvent, 0, len(events))
 	for _, ev := range events {
-		ev, ok := db.CursorUsageMirrorRow(ev, conversations)
+		ev, ok := usagedb.CursorUsageMirrorRow(ev, conversations)
 		if !ok {
 			continue
 		}

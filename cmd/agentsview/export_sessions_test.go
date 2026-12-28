@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -262,7 +263,7 @@ func TestExportSessionsAllJSONPreservesCostOnlyReportedPricingAcrossPages(
 		"cost-only-reported", []db.UsageEvent{{
 			Source: "shutdown", Model: "copilot-cost-only",
 			Cost: &reportedCost, CostStatus: "exact",
-			CostSource: db.CopilotReportedCostSource,
+			CostSource: usagedb.CopilotReportedCostSource,
 			OccurredAt: "2026-06-16T10:10:00Z", DedupKey: "final",
 		}},
 	))

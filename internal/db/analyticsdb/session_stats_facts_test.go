@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,7 +40,7 @@ func freshStatsFacts(t *testing.T, d *Analytics, f StatsFilter) *SessionStats {
 	t.Helper()
 	freshCore, err := db.OpenReadOnly(t.Context(), d.Path())
 	require.NoError(t, err)
-	fresh := New(freshCore)
+	fresh := New(usagedb.New(freshCore))
 	defer fresh.Close()
 	stats, err := fresh.GetSessionStats(t.Context(), f)
 	require.NoError(t, err)

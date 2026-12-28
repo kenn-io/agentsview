@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -100,7 +101,7 @@ func TestAntigravityModelNormalizationUpgradeReparsesInPlace(t *testing.T) {
 			assert.Equal(t, "gemini-4-neon", msgs[3].Model)
 			assert.Equal(t, "low", msgs[3].ReasoningEffort)
 
-			daily, err := reopened.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+			daily, err := reopened.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 			require.NoError(t, err)
 			require.Len(t, daily.Daily, 1)
 			assert.Equal(t, []string{"gemini-4-neon"}, daily.Daily[0].ModelsUsed)
@@ -200,7 +201,7 @@ func TestAntigravityVersionlessDisplayModelUpgradeReparsesInPlace(t *testing.T) 
 			assert.Equal(t, "gemini-4-carbon", msgs[3].Model)
 			assert.Equal(t, "medium", msgs[3].ReasoningEffort)
 
-			daily, err := reopened.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+			daily, err := reopened.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 			require.NoError(t, err)
 			require.Len(t, daily.Daily, 1)
 			assert.ElementsMatch(t, []string{"gemini-4-neon", "gemini-4-carbon"}, daily.Daily[0].ModelsUsed)

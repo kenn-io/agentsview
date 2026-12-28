@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -20,7 +22,7 @@ func TestCopyOrphanedUsageEventsDerivesMicros(t *testing.T) {
 	oldPath := filepath.Join(dir, "old.db")
 	old := coretest.OpenUnmanaged(t, oldPath, "old")
 	require.NoError(t, old.UpsertSession(ctx, db.Session{ID: "gone", Project: "sample", Machine: "local", Agent: "hermes"}))
-	require.NoError(t, old.ReplaceSessionUsageEvents(ctx, "gone", []db.UsageEvent{
+	require.NoError(t, usagedb.New(old).ReplaceSessionUsageEvents(ctx, "gone", []db.UsageEvent{
 		{
 			Source: "session", Model: "gpt-5.4", InputTokens: 1,
 			OccurredAt: "2026-08-10T23:30:00-05:00", DedupKey: "offset",

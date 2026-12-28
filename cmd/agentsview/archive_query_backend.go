@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
@@ -63,14 +64,14 @@ type sessionUsageQuery struct {
 // cost totals leave out as billed to plan usage and the sessions whose
 // token counts miss turns live capture did not see.
 type dailyUsageReport struct {
-	db.DailyUsageResult
+	usagedb.DailyUsageResult
 	PlanOnlySessions       int
 	PartlyCapturedSessions int
 }
 
 type dailyUsageQuery struct {
 	Progress       func(string)
-	Filter         db.UsageFilter
+	Filter         usagedb.UsageFilter
 	NoDefaultRange bool
 	Breakdowns     bool
 	SessionCounts  bool
@@ -354,7 +355,7 @@ func (b localArchiveQueryBackend) MachineLabels(
 	return service.MachineLabelCatalog(labels), nil
 }
 
-func localDailyUsageFilter(query dailyUsageQuery) db.UsageFilter {
+func localDailyUsageFilter(query dailyUsageQuery) usagedb.UsageFilter {
 	filter := query.Filter
 	filter.Progress = query.Progress
 	filter.Breakdowns = query.Breakdowns

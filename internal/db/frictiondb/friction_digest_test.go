@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -595,7 +596,7 @@ func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
 				}
 				assert.ElementsMatch(t, want, subjectIDs(subjects))
 				rows, err := d.Reader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+frictionSubjectsSQL,
-					"2026-09-14T00:00:00Z", "2026-09-17T00:00:00Z", db.BoolInt(rebuild), "2026-09-15")
+					"2026-09-14T00:00:00Z", "2026-09-17T00:00:00Z", usagedb.BoolInt(rebuild), "2026-09-15")
 				require.NoError(t, err)
 				defer rows.Close()
 				plan := strings.Join(coretest.ExplainQueryPlanDetails(t, rows), "\n")

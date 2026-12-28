@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
@@ -23,14 +24,14 @@ func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
 	write.Session.UserMessageCount = 0
 	write.Messages[0].Timestamp = started
 	write.Messages[0].Model = "model"
-	filter := db.UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
-	usage, err := d.GetDailyUsage(ctx, filter)
+	filter := usagedb.UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
+	usage, err := usagedb.New(d.DB).GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	assert.Zero(t, usage.Totals.InputTokens)
 	created, err := d.ApplySessionPush(ctx, receipt, write)
 	require.NoError(t, err)
 	require.True(t, created)
-	usage, err = d.GetDailyUsage(ctx, filter)
+	usage, err = usagedb.New(d.DB).GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, 10, usage.Totals.InputTokens)
 	coretest.RequireSessionPushReceipt(t, d.DB, "snapshot")

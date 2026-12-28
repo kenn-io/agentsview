@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -119,7 +120,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		if cfg.All {
 			selection = "all"
 		}
-		pendingKey = db.CursorAttributionPendingPrefix + selection
+		pendingKey = usagedb.CursorAttributionPendingPrefix + selection
 		pending, err := database.GetSyncState(ctx, pendingKey)
 		if err != nil {
 			return err
@@ -259,7 +260,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			}
 			owners := map[string]string{}
 			keyHours := map[string]time.Time{}
-			ambiguous := map[db.CursorAccountHour]bool{}
+			ambiguous := map[usagedb.CursorAccountHour]bool{}
 			for _, id := range users {
 				for _, window := range userWindows[id] {
 					memberEvents, err := client.FetchAllUsageEvents(ctx, cursorusage.Query{StartDate: window.start, EndDate: window.end.Add(-time.Millisecond), PageSize: 1000, UserID: id})
@@ -295,9 +296,9 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 							keyHours[matchKey] = hour
 							if previous, ok := owners[matchKey]; ok && previous != id {
 								if previous != "" {
-									ambiguous[db.CursorAccountHour{UserID: previous, Start: hour}] = true
+									ambiguous[usagedb.CursorAccountHour{UserID: previous, Start: hour}] = true
 								}
-								ambiguous[db.CursorAccountHour{UserID: id, Start: hour}] = true
+								ambiguous[usagedb.CursorAccountHour{UserID: id, Start: hour}] = true
 								owners[matchKey] = ""
 							} else if !ok {
 								owners[matchKey] = id
@@ -307,9 +308,9 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 				}
 			}
 			byUser := map[string][]string{}
-			coveredSet := map[db.CursorAccountHour]bool{}
+			coveredSet := map[usagedb.CursorAccountHour]bool{}
 			for key, match := range owners {
-				hour := db.CursorAccountHour{UserID: match, Start: keyHours[key]}
+				hour := usagedb.CursorAccountHour{UserID: match, Start: keyHours[key]}
 				byUser[match] = append(byUser[match], key)
 				if match != "" {
 					coveredSet[hour] = true
@@ -324,7 +325,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 					coveredSet[hour] = true
 				}
 			}
-			var covered []db.CursorAccountHour
+			var covered []usagedb.CursorAccountHour
 			for hour := range coveredSet {
 				covered = append(covered, hour)
 			}
@@ -345,9 +346,9 @@ imported:
 	return withCLIHint(attributionErr, "rerun the same command to finish account attribution")
 }
 
-func cursorAccountUnresolved(id string, hour time.Time, memberConversation string, storedCount int, fetched map[string]bool, ambiguous map[db.CursorAccountHour]bool) bool {
+func cursorAccountUnresolved(id string, hour time.Time, memberConversation string, storedCount int, fetched map[string]bool, ambiguous map[usagedb.CursorAccountHour]bool) bool {
 	if storedCount > 1 && (memberConversation == "" || len(fetched) == 0) || memberConversation == "" && len(fetched) > 1 {
-		ambiguous[db.CursorAccountHour{UserID: id, Start: hour, Preserve: true}] = true
+		ambiguous[usagedb.CursorAccountHour{UserID: id, Start: hour, Preserve: true}] = true
 		return memberConversation == "" && storedCount > 1 && len(fetched) <= 1
 	}
 	return false

@@ -3,6 +3,8 @@ package recalldb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -25,7 +27,7 @@ func testModelPricing(pattern string) db.ModelPricing {
 func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 	pricing := testModelPricing("model-a")
 	path := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), func(d *db.DB) {
-		require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{pricing}))
+		require.NoError(t, usagedb.New(d).UpsertModelPricing([]db.ModelPricing{pricing}))
 	})
 	readonly := New(coretest.OpenReadOnlyTestDB(t, path))
 
@@ -41,10 +43,10 @@ func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 		return err
 	})
 	coretest.RequireReadOnlyOp(t, "UpsertModelPricing nil", func() error {
-		return readonly.UpsertModelPricing(nil)
+		return usagedb.New(readonly.DB).UpsertModelPricing(nil)
 	})
 	coretest.RequireReadOnlyOp(t, "UpsertModelPricing populated", func() error {
-		return readonly.UpsertModelPricing([]db.ModelPricing{pricing})
+		return usagedb.New(readonly.DB).UpsertModelPricing([]db.ModelPricing{pricing})
 	})
 	coretest.RequireReadOnlyOp(t, "InsertMessages", func() error {
 		return readonly.InsertMessages(t.Context(), nil)
@@ -65,7 +67,7 @@ func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 		return err
 	})
 	coretest.RequireReadOnlyOp(t, "InsertMissingModelPricing", func() error {
-		return readonly.InsertMissingModelPricing(t.Context(), []db.ModelPricing{{
+		return usagedb.New(readonly.DB).InsertMissingModelPricing(t.Context(), []db.ModelPricing{{
 			ModelPattern: "x",
 		}})
 	})

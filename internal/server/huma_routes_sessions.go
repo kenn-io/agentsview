@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/launch"
@@ -786,7 +787,7 @@ type sessionUsageResponse struct {
 	ModelAliases map[string]string `json:"model_aliases,omitempty"`
 	// RecordedCost compares cost with the cost the agent recorded; present
 	// only with breakdown=true and when a row carries a recorded cost.
-	RecordedCost *db.SessionRecordedCost `json:"recorded_cost,omitempty"`
+	RecordedCost *usagedb.SessionRecordedCost `json:"recorded_cost,omitempty"`
 	// SessionTotal is the usage total the agent recorded for the session
 	// as a whole; see db.SessionUsage.SessionTotal.
 	SessionTotal        *db.SessionUsageTotal `json:"session_total,omitempty"`
@@ -849,7 +850,7 @@ func (e *sessionUsageError) GetStatus() int {
 	return e.Status
 }
 
-func newSessionUsageHumaResponse(usage *db.SessionUsage) sessionUsageResponse {
+func newSessionUsageHumaResponse(usage *usagedb.SessionUsage) sessionUsageResponse {
 	unpricedModels := usage.UnpricedModels
 	if unpricedModels == nil {
 		unpricedModels = []string{}
@@ -975,7 +976,7 @@ func (s *Server) exactSessionUsage(
 		}
 		// The comparison covers the rows of this response's breakdown, which
 		// is the session's own usage; rollup_* fields carry the subagents.
-		if rollup.Usage.RecordedCost, err = db.SummarizeRecordedCost(rollup.Usage.Breakdown); err != nil {
+		if rollup.Usage.RecordedCost, err = usagedb.SummarizeRecordedCost(rollup.Usage.Breakdown); err != nil {
 			return nil, sessionUsageQueryError(err)
 		}
 		body := newSessionUsageHumaResponse(rollup.Usage)
@@ -992,7 +993,7 @@ func (s *Server) exactSessionUsage(
 	// in place rather than adding parallel rollup_* fields, so a caller
 	// (the CLI) gets one combined document. `rollup` above keeps its own
 	// shape because the SPA reads those fields.
-	var usage *db.SessionUsage
+	var usage *usagedb.SessionUsage
 	var err error
 	if in.Subagents {
 		usage, err = service.SessionUsageWithSubagents(
@@ -1004,7 +1005,7 @@ func (s *Server) exactSessionUsage(
 		return nil, sessionUsageQueryError(err)
 	}
 	if usage != nil {
-		if usage.RecordedCost, err = db.SummarizeRecordedCost(usage.Breakdown); err != nil {
+		if usage.RecordedCost, err = usagedb.SummarizeRecordedCost(usage.Breakdown); err != nil {
 			return nil, sessionUsageQueryError(err)
 		}
 	}

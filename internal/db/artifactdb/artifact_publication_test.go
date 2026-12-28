@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -583,7 +585,7 @@ func TestArtifactPublicationOwnsConfiguredHostnameSessions(t *testing.T) {
 	assert.Equal(t, []string{"hostname-local"}, owned)
 
 	coretest.ClearArtifactExportQueue(t, database.DB)
-	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(),
+	require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(),
 		"hostname-local", []db.UsageEvent{{
 			SessionID: "hostname-local", Source: "event",
 			Model: "model", DedupKey: "hostname",
@@ -1406,10 +1408,10 @@ func TestArtifactPublicationQueueTracksMessagesUsageAndCascadeDeletion(t *testin
 		"InsertMessages enqueues once for the owning session")
 	coretest.ClearArtifactExportQueue(t, database.DB)
 
-	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "local-session", []db.UsageEvent{{
+	require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "local-session", []db.UsageEvent{{
 		SessionID: "local-session", Source: "event", Model: "model", DedupKey: "local",
 	}}))
-	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "peer-session", []db.UsageEvent{{
+	require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "peer-session", []db.UsageEvent{{
 		SessionID: "peer-session", Source: "event", Model: "model", DedupKey: "peer",
 	}}))
 	require.Equal(t, []string{"local-session"}, coretest.ArtifactExportQueueIDs(t, database.DB))
@@ -1526,7 +1528,7 @@ func TestReplaceSessionUsageEventsEnqueuesArtifactExport(t *testing.T) {
 	}))
 	coretest.ClearArtifactExportQueue(t, database.DB)
 
-	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "usage-standalone", []db.UsageEvent{{
+	require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "usage-standalone", []db.UsageEvent{{
 		SessionID: "usage-standalone", Source: "event", Model: "model", DedupKey: "standalone",
 	}}))
 	pending, err := database.PendingArtifactExports(t.Context(), 1)

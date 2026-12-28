@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -616,13 +617,13 @@ func (store *Conversation) computeChangeStreamUsageTx(
 	resolver := export.NewPricingResolver(pricing)
 	for start := 0; start < len(ids); start += db.MaxSessionLimit {
 		chunk := ids[start:min(start+db.MaxSessionLimit, len(ids))]
-		accum := make(map[string]*db.SessionExportUsageAccum, len(chunk))
+		accum := make(map[string]*usagedb.SessionExportUsageAccum, len(chunk))
 		for _, id := range chunk {
-			accum[id] = db.NewSessionExportUsageAccum()
+			accum[id] = usagedb.NewSessionExportUsageAccum()
 			usage[id] = &changeStreamSessionUsage{messages: map[int64]*changeStreamTally{}}
 		}
 		contributions := map[string][]changeStreamCreditCost{}
-		err := db.ForEachSessionUsageCredit(ctx, tx, chunk, resolver, func(credit db.SessionUsageCredit) error {
+		err := usagedb.ForEachSessionUsageCredit(ctx, tx, chunk, resolver, func(credit usagedb.SessionUsageCredit) error {
 			a, ok := accum[credit.Owner]
 			session, found := usage[credit.Owner]
 			if !ok || !found {
@@ -718,7 +719,7 @@ func readChangeStreamSessionRowsTx(
 	fn func(ChangeStreamSession, export.ProjectIdentityObservation),
 ) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,agent,is_automated,relationship_type='subagent',project,machine,
-		NULLIF(started_at,''),`+db.SessionExportLastActivityExprFor("sessions")+`,message_count
+		NULLIF(started_at,''),`+usagedb.SessionExportLastActivityExprFor("sessions")+`,message_count
 		FROM sessions WHERE deleted_at IS NULL AND id IN (`+db.PlaceholderList(len(ids))+`)`, StringArgs(ids)...)
 	if err != nil {
 		return fmt.Errorf("reading changed sessions: %w", err)
@@ -737,7 +738,7 @@ func readChangeStreamSessionRowsTx(
 		session.Agent = meta.Agent
 		session.Automation = meta.ActivityCategory()
 		session.Models = []string{}
-		session.StartedAt = db.NullStringPtr(startedAt)
+		session.StartedAt = usagedb.NullStringPtr(startedAt)
 		session.LastActivityAt = &lastActivity
 		fn(session, obs)
 	}

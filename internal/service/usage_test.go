@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -548,7 +549,7 @@ type pairwiseCountingStore struct {
 	filtered atomic.Int32
 }
 
-func (s *pairwiseCountingStore) GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error) {
+func (s *pairwiseCountingStore) GetDailyUsage(ctx context.Context, f usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 	s.reads.Add(1)
 	if len(f.ProjectFilterLabels()) > 0 {
 		s.filtered.Add(1)
@@ -562,8 +563,8 @@ type unsupportedUsageCountStore struct {
 }
 
 func (s *unsupportedUsageCountStore) GetDailyUsage(
-	ctx context.Context, f db.UsageFilter,
-) (db.DailyUsageResult, error) {
+	ctx context.Context, f usagedb.UsageFilter,
+) (usagedb.DailyUsageResult, error) {
 	result, err := s.Store.GetDailyUsage(ctx, f)
 	if err == nil {
 		result.CatchingUp = f.Partial
@@ -572,7 +573,7 @@ func (s *unsupportedUsageCountStore) GetDailyUsage(
 }
 
 func (s *unsupportedUsageCountStore) GetUsageMatchingSessionCount(
-	ctx context.Context, f db.UsageFilter,
+	ctx context.Context, f usagedb.UsageFilter,
 ) (int, error) {
 	s.matchingSessionCounts.Add(1)
 	return 1, nil
@@ -653,7 +654,7 @@ func TestDirectBackend_UsagePairwiseComparison_ReadsInexactSide(t *testing.T) {
 		SessionID: "third", Ordinal: 0, Role: "assistant", Timestamp: started,
 		Model: "model-c", TokenUsage: []byte(`{"input_tokens":50}`),
 	}}, func(s *db.Session) { s.Agent = "codex"; s.StartedAt = &started })
-	ranking, err := d.GetDailyUsage(t.Context(), db.UsageFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Breakdowns: true, PairwiseSides: true})
+	ranking, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Breakdowns: true, PairwiseSides: true})
 	require.NoError(t, err)
 	require.NotNil(t, ranking.Pairwise)
 	_, exact := ranking.Pairwise.Side("project", []string{"beta"})
@@ -680,21 +681,21 @@ func TestDirectBackend_UsagePairwiseComparison_ReadsInexactSide(t *testing.T) {
 	}
 }
 
-func (s *pairwiseErrorStore) GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error) {
+func (s *pairwiseErrorStore) GetDailyUsage(ctx context.Context, f usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 	if f.Model == "claude-sonnet-4-20250514" {
 		close(s.leftStarted)
 		select {
 		case <-s.rightStarted:
 		case <-ctx.Done():
-			return db.DailyUsageResult{}, ctx.Err()
+			return usagedb.DailyUsageResult{}, ctx.Err()
 		}
-		return db.DailyUsageResult{}, s.err
+		return usagedb.DailyUsageResult{}, s.err
 	}
 	close(s.rightStarted)
 	<-s.leftStarted
 	<-ctx.Done()
 	s.canceled <- ctx.Err()
-	return db.DailyUsageResult{}, ctx.Err()
+	return usagedb.DailyUsageResult{}, ctx.Err()
 }
 
 func TestDirectBackend_UsagePairwiseComparison_ParallelReadsCancelOnError(t *testing.T) {
@@ -1277,16 +1278,16 @@ func TestHTTPBackend_UsagePairwiseComparison_SerializesRequest(t *testing.T) {
 
 type pairwiseRankingStore struct {
 	archivedb.Store
-	filters chan db.UsageFilter
-	ranking db.DailyUsageResult
+	filters chan usagedb.UsageFilter
+	ranking usagedb.DailyUsageResult
 }
 
-func (s *pairwiseRankingStore) GetDailyUsage(_ context.Context, f db.UsageFilter) (db.DailyUsageResult, error) {
+func (s *pairwiseRankingStore) GetDailyUsage(_ context.Context, f usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 	s.filters <- f
 	if f.Breakdowns {
 		return s.ranking, nil
 	}
-	return db.DailyUsageResult{}, nil
+	return usagedb.DailyUsageResult{}, nil
 }
 
 func TestDirectBackend_UsagePairwiseComparison_ProjectDefault(t *testing.T) {
@@ -1332,13 +1333,13 @@ func TestDirectBackend_UsagePairwiseComparison_ProjectDefault(t *testing.T) {
 		t.Parallel()
 		d := dbtest.OpenTestDB(t)
 		seedCommaProjectUsageFixture(t, d)
-		ranking, err := d.GetDailyUsage(t.Context(), db.UsageFilter{
+		ranking, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 			From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Breakdowns: true,
 		})
 		require.NoError(t, err)
 		// Oversized rankings omit side evidence and require filtered reads.
 		ranking.Pairwise = nil
-		store := &pairwiseRankingStore{Store: d, filters: make(chan db.UsageFilter, 3), ranking: ranking}
+		store := &pairwiseRankingStore{Store: d, filters: make(chan usagedb.UsageFilter, 3), ranking: ranking}
 		res, err := service.NewReadOnlyBackend(store).UsagePairwiseComparison(t.Context(), service.UsagePairwiseComparisonRequest{
 			Timezone: "UTC", Breakdowns: new(false), IncludeOneShot: true,
 		})

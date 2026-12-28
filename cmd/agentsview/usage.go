@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -56,7 +57,7 @@ type UsageDailyConfig struct {
 }
 
 type usageDailyDocument struct {
-	db.DailyUsageResult
+	usagedb.DailyUsageResult
 	MachineLabels service.MachineLabelCatalog `json:"machine_labels,omitzero"`
 	// PlanOnlySessions and PartlyCapturedSessions match the usage summary
 	// API: sessions left out of the totals as billed to plan usage, and
@@ -152,7 +153,7 @@ func runUsageDailyResult(ctx context.Context, cfg UsageDailyConfig) error {
 			"Use --since and --until with a duration such as 28d or a date YYYY-MM-DD; --since must not be after --until.")
 	}
 
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From:     since,
 		To:       until,
 		Agent:    cfg.Agent,
@@ -261,9 +262,9 @@ func plural(n int, one, many string) string {
 // agent-property statement (issue #349) shown in response to an explicit
 // --agent the user typed, so it needs no session-presence check; it is
 // appropriate even for an empty window.
-func noTokenDataNote(agent string, totals db.UsageTotals) string {
+func noTokenDataNote(agent string, totals usagedb.UsageTotals) string {
 	if !parser.AgentFilterLacksPerMessageTokenData(agent) ||
-		!db.NoTokenData(totals) {
+		!usagedb.NoTokenData(totals) {
 		return ""
 	}
 	if service.UnsupportedUsageKindForAgentFilter(agent) ==
@@ -314,7 +315,7 @@ func runUsageStatuslineResult(ctx context.Context, cfg UsageStatuslineConfig) er
 	}
 	timezone := localTimezone()
 	today := usageDateForTimezone(time.Now(), timezone)
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From:     today,
 		To:       today,
 		Agent:    cfg.Agent,
@@ -353,13 +354,13 @@ func runUsageStatuslineResult(ctx context.Context, cfg UsageStatuslineConfig) er
 }
 
 func printUsageStatuslineJSON(
-	result db.DailyUsageResult, agent, date string,
+	result usagedb.DailyUsageResult, agent, date string,
 ) error {
 	return writeUsageStatuslineJSON(os.Stdout, result, agent, date)
 }
 
 func writeUsageStatuslineJSON(
-	w io.Writer, result db.DailyUsageResult, agent, date string,
+	w io.Writer, result usagedb.DailyUsageResult, agent, date string,
 ) error {
 	enc := jsontext.NewEncoder(w, jsontext.WithIndent("  "))
 	report := usageStatuslineReport{
@@ -374,7 +375,7 @@ func writeUsageStatuslineJSON(
 	return nil
 }
 
-func printUsageStatusline(w io.Writer, result db.DailyUsageResult, agent string) error {
+func printUsageStatusline(w io.Writer, result usagedb.DailyUsageResult, agent string) error {
 	var notes []string
 	if agent != "" {
 		notes = append(notes, agent)
@@ -789,7 +790,7 @@ func newUsageProgressPrinter(w io.Writer) (func(string), func()) {
 }
 
 func printDailyTable(
-	output io.Writer, result db.DailyUsageResult, breakdown bool,
+	output io.Writer, result usagedb.DailyUsageResult, breakdown bool,
 ) error {
 	rule := []string{"----", "-----", "------", "--------", "--------", "----", "------"}
 	rows := [][]string{

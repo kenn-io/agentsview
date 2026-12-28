@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/money"
@@ -100,7 +101,7 @@ type chUsageBounds struct {
 	to   string
 }
 
-func chUsageBoundsForFilter(f db.UsageFilter) chUsageBounds {
+func chUsageBoundsForFilter(f usagedb.UsageFilter) chUsageBounds {
 	from, to := readbase.PaddedDateBounds(f.From, f.To)
 	return chUsageBounds{from: from, to: to}
 }
@@ -120,20 +121,20 @@ func appendChUsageColumnBounds(
 }
 
 func appendChUsageSourceFilterClauses(
-	where string, args []any, modelCol string, f db.UsageFilter,
+	where string, args []any, modelCol string, f usagedb.UsageFilter,
 ) (string, []any) {
 	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	preds := db.BuildUsageSourceFilter(f, b, modelCol)
-	where = db.AppendUsagePredicates(where, preds, "\t\t\t")
+	preds := usagedb.BuildUsageSourceFilter(f, b, modelCol)
+	where = usagedb.AppendUsagePredicates(where, preds, "\t\t\t")
 	return where, append(args, b.Args()...)
 }
 
 func appendChUsageSessionFilterClauses(
-	where string, args []any, f db.UsageFilter, sessionID string,
+	where string, args []any, f usagedb.UsageFilter, sessionID string,
 ) (string, []any) {
 	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	preds := db.BuildUsageSessionFilter(f, b, sessionID)
-	where = db.AppendUsagePredicates(where, preds, "\t\t\t")
+	preds := usagedb.BuildUsageSessionFilter(f, b, sessionID)
+	where = usagedb.AppendUsagePredicates(where, preds, "\t\t\t")
 	return where, append(args, b.Args()...)
 }
 
@@ -199,7 +200,7 @@ var chUsageEventEligibility = chUsageEventSourceEligibility + `
 			AND s.deleted_at IS NULL`
 
 func chUsageSourceWheres(
-	f db.UsageFilter, sessionID, messageEligibility string, b chUsageBounds,
+	f usagedb.UsageFilter, sessionID, messageEligibility string, b chUsageBounds,
 ) (string, []any, string, []any) {
 	messageWhere := messageEligibility
 	var messageArgs []any
@@ -229,7 +230,7 @@ func chUsageSourceWheres(
 	return messageWhere, messageArgs, eventWhere, eventArgs
 }
 
-func chUsageRawSQL(f db.UsageFilter, sessionID string) (string, []any) {
+func chUsageRawSQL(f usagedb.UsageFilter, sessionID string) (string, []any) {
 	messageWhere, messageArgs, eventWhere, eventArgs := chUsageSourceWheres(
 		f, sessionID, chUsageStoredMessageEligibility, chUsageBoundsForFilter(f))
 	return chUsageRawSQLFromWheres(
@@ -332,7 +333,7 @@ func chUsageRawSQLFromWheres(
 	return query, args
 }
 
-func chMatchingUsageRawSQL(f db.UsageFilter) (string, []any) {
+func chMatchingUsageRawSQL(f usagedb.UsageFilter) (string, []any) {
 	messageWhere, messageArgs, eventWhere, eventArgs := chUsageSourceWheres(
 		f, "", chUsageMatchingMessageEligibility, chUsageBoundsForFilter(f))
 
@@ -358,7 +359,7 @@ func chMatchingUsageRawSQL(f db.UsageFilter) (string, []any) {
 // chCursorUsageRowsWhere is the predicate selecting the cursor usage rows a
 // filter reads; ok is false when the filter excludes cursor rows entirely.
 func chCursorUsageRowsWhere(
-	f db.UsageFilter, b chUsageBounds,
+	f usagedb.UsageFilter, b chUsageBounds,
 ) (string, []any, bool) {
 	hasTermFilter := f.Termination != "" && f.Termination != "all"
 	if f.RequiresSessionScope() || hasTermFilter {
@@ -387,14 +388,14 @@ func chCursorUsageRowsWhere(
 }
 
 func chCursorUsageRowsSQLForBounds(
-	f db.UsageFilter, b chUsageBounds,
+	f usagedb.UsageFilter, b chUsageBounds,
 ) (string, []any, bool) {
 	where, args, ok := chCursorUsageRowsWhere(f, b)
 	if !ok {
 		return "", nil, false
 	}
 	legacyBounds, legacyArgs := appendChUsageColumnBounds("", "occurred_at", b, append([]any(nil), args...))
-	legacy := fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, "cursor_usage_events", where, db.CursorUsageMirrorPredicate(legacyBounds))
+	legacy := fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, "cursor_usage_events", where, usagedb.CursorUsageMirrorPredicate(legacyBounds))
 	conversations := fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, "cursor_usage_conversations", where, "1=1")
 	return legacy + " UNION ALL " + conversations, append(legacyArgs, args...), true
 }
@@ -403,7 +404,7 @@ func chCursorUsageRowsSQLForBounds(
 // cursor usage rows. The rows join the usage union from their own small
 // table, and the union roughly doubles what ClickHouse must analyze for the
 // read, so a read without them leaves the union out.
-func (s *Store) cursorUsageRowsInBounds(ctx context.Context, f db.UsageFilter) (bool, error) {
+func (s *Store) cursorUsageRowsInBounds(ctx context.Context, f usagedb.UsageFilter) (bool, error) {
 	where, args, ok := chCursorUsageRowsWhere(f, chUsageBoundsForFilter(f))
 	if !ok {
 		return false, nil
@@ -416,7 +417,7 @@ func (s *Store) cursorUsageRowsInBounds(ctx context.Context, f db.UsageFilter) (
 	return present != 0, nil
 }
 
-func chDailyUsageRawSQL(f db.UsageFilter) (string, []any) {
+func chDailyUsageRawSQL(f usagedb.UsageFilter) (string, []any) {
 	bounds := chUsageBoundsForFilter(f)
 	sessionRowsSQL, sessionArgs := chUsageRawSQL(
 		chUsageSnapshotInputFilter(f), "")
@@ -435,13 +436,13 @@ func chSQLString(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-func chUsageLocalDateSQL(f db.UsageFilter) (string, any) {
+func chUsageLocalDateSQL(f usagedb.UsageFilter) (string, any) {
 	return chUsageLocalDateOf(f, "ts IS NULL", "ts")
 }
 
 // chUsageLocalDateOf renders the local calendar date of the timestamp tsExpr
 // under f, or ” where isNull holds.
-func chUsageLocalDateOf(f db.UsageFilter, isNull, tsExpr string) (string, any) {
+func chUsageLocalDateOf(f usagedb.UsageFilter, isNull, tsExpr string) (string, any) {
 	if f.Timezone != "" {
 		return "if(" + isNull + ", '', formatDateTime(" + tsExpr + ", '%Y-%m-%d', ?))", f.Timezone
 	}
@@ -451,7 +452,7 @@ func chUsageLocalDateOf(f db.UsageFilter, isNull, tsExpr string) (string, any) {
 // chUsageFixedOffset is the UTC offset, in seconds, a read without a
 // timezone groups dates by: the server's local offset at noon on the first
 // day of the range.
-func chUsageFixedOffset(f db.UsageFilter) int {
+func chUsageFixedOffset(f usagedb.UsageFilter) int {
 	ref := time.Now().UTC()
 	if f.From != "" {
 		if t, err := time.Parse(time.RFC3339, f.From+"T12:00:00Z"); err == nil {
@@ -472,7 +473,7 @@ func chUsageFixedOffset(f db.UsageFilter) int {
 // Given a rollup, it takes only the stored rows the rollup does not sum; see
 // chUsageRollupRead.sourceSQL.
 func chPreparedUsageRawSQLWith(
-	state preparedUsageState, f db.UsageFilter, sessionID string, rollup *chUsageRollupRead,
+	state preparedUsageState, f usagedb.UsageFilter, sessionID string, rollup *chUsageRollupRead,
 ) (string, []any) {
 	// Model and session filters apply after Claude snapshot attribution
 	// (usage_kept), exactly as the raw source does: a filtered
@@ -681,7 +682,7 @@ func chUsageStage(rollup *chUsageRollupRead) chUsageCTEStage {
 
 // chPreparedUsageCTE is chUsageCTE over prepared usage rows.
 func chPreparedUsageCTE(
-	state preparedUsageState, f db.UsageFilter, sessionID string, rollup *chUsageRollupRead,
+	state preparedUsageState, f usagedb.UsageFilter, sessionID string, rollup *chUsageRollupRead,
 ) (string, []any) {
 	rawSQL, args := chPreparedUsageRawSQLWith(state, f, sessionID, rollup)
 	return chUsageCTEFromRawSource(f, rawSQL, args, chUsageStage(rollup), chPreparedUsageNormSource(false), sessionID)
@@ -689,7 +690,7 @@ func chPreparedUsageCTE(
 
 // chPreparedDailyUsageCTE is chDailyUsageCTE over prepared usage rows.
 func chPreparedDailyUsageCTE(
-	state preparedUsageState, f db.UsageFilter, includeCursor bool, rollup *chUsageRollupRead,
+	state preparedUsageState, f usagedb.UsageFilter, includeCursor bool, rollup *chUsageRollupRead,
 ) (string, []any, bool) {
 	cursorRowsSQL, cursorArgs, ok := chCursorUsageRowsSQLForBounds(f, chUsageBoundsForFilter(f))
 	ok = ok && includeCursor
@@ -707,13 +708,13 @@ func chPreparedDailyUsageCTE(
 // complete snapshots and the refresh has run; until then reads use the raw
 // messages and usage events. A single-session read stays raw: prepared
 // usage is ordered by time, not session, and one session is cheap by key.
-func usageCTEFor(state preparedUsageState, f db.UsageFilter, sessionID string) chUsageSource {
+func usageCTEFor(state preparedUsageState, f usagedb.UsageFilter, sessionID string) chUsageSource {
 	return usageCTEWith(state, f, sessionID, nil)
 }
 
 // usageCTEWith is usageCTEFor that, given a rollup, reads only the rows the
 // rollup does not sum.
-func usageCTEWith(state preparedUsageState, f db.UsageFilter, sessionID string, rollup *chUsageRollupRead) chUsageSource {
+func usageCTEWith(state preparedUsageState, f usagedb.UsageFilter, sessionID string, rollup *chUsageRollupRead) chUsageSource {
 	if sessionID == "" && state.ready {
 		cte, args := chPreparedUsageCTE(state, f, "", rollup)
 		return chUsageSource{cte: cte, args: args, storedPricesDigest: state.pricingDigest, deferSessions: rollup != nil && rollup.deferSessions}
@@ -723,7 +724,7 @@ func usageCTEWith(state preparedUsageState, f db.UsageFilter, sessionID string, 
 }
 
 func (s *Store) dailyUsageCTE(
-	ctx context.Context, state preparedUsageState, f db.UsageFilter, rollup *chUsageRollupRead,
+	ctx context.Context, state preparedUsageState, f usagedb.UsageFilter, rollup *chUsageRollupRead,
 ) (chUsageSource, error) {
 	if state.ready {
 		includeCursor := rollup != nil && rollup.includeCursor
@@ -740,19 +741,19 @@ func (s *Store) dailyUsageCTE(
 	return chUsageSource{cte: cte, args: args}, nil
 }
 
-func chUsageCTE(f db.UsageFilter, sessionID string) (string, []any) {
+func chUsageCTE(f usagedb.UsageFilter, sessionID string) (string, []any) {
 	rawSQL, args := chUsageRawSQL(
 		chUsageSnapshotInputFilter(f), sessionID)
 	return chUsageCTEFromRawSource(f, rawSQL, args, chUsageCTELocalized, chUsageStoredNormSource(), sessionID)
 }
 
-func chDailyUsageCTE(f db.UsageFilter) (string, []any) {
+func chDailyUsageCTE(f usagedb.UsageFilter) (string, []any) {
 	rawSQL, args := chDailyUsageRawSQL(f)
 	return chUsageCTEFromRawSource(f, rawSQL, args, chUsageCTELocalized, chUsageStoredNormSource(), "")
 }
 
-func chUsageSnapshotInputFilter(f db.UsageFilter) db.UsageFilter {
-	return db.UsageFilter{From: f.From, To: f.To, Timezone: f.Timezone}
+func chUsageSnapshotInputFilter(f usagedb.UsageFilter) usagedb.UsageFilter {
+	return usagedb.UsageFilter{From: f.From, To: f.To, Timezone: f.Timezone}
 }
 
 func chPriceModelCaseSQL() string {
@@ -844,7 +845,7 @@ func chPreparedUsageNormSource(includeCursor bool) chUsageNormSource {
 // (normalized, deduplicated, or localized). sessionID names the one session
 // rawSQL is restricted to, or is empty for a multi-session read.
 func chUsageCTEFromRawSource(
-	f db.UsageFilter, rawSQL string, args []any,
+	f usagedb.UsageFilter, rawSQL string, args []any,
 	stage chUsageCTEStage, norms chUsageNormSource, sessionID string,
 ) (string, []any) {
 	localDateSQL, localDateArg := chUsageLocalDateSQL(f)
@@ -912,7 +913,7 @@ func chUsageNormColsSQL(n chUsageNormSource) string {
 // row whose session id is sessionColumn and whose model is modelColumn, or
 // "1" when f has neither. Session predicates read the session through an IN
 // subquery, so the filter reads sessions once however many rows it checks.
-func chUsageSessionFilterSQL(f db.UsageFilter, sessionColumn, modelColumn string) (string, []any) {
+func chUsageSessionFilterSQL(f usagedb.UsageFilter, sessionColumn, modelColumn string) (string, []any) {
 	where, args := appendChUsageSourceFilterClauses("1", nil, modelColumn, f)
 	sessionWhere, sessionArgs := appendChUsageSessionFilterClauses("1", nil, f, "")
 	if sessionWhere != "1" {
@@ -928,7 +929,7 @@ func chUsageSessionFilterSQL(f db.UsageFilter, sessionColumn, modelColumn string
 // Claude request keeps the row with the most output, credited to the session
 // that saw the request first; every other row keeps the first row of its
 // dedup_group in a single window pass.
-func chUsageSnapshotDedupCTE(f db.UsageFilter, sessionID string, localize bool) (string, []any) {
+func chUsageSnapshotDedupCTE(f usagedb.UsageFilter, sessionID string, localize bool) (string, []any) {
 	var args []any
 	rowFilter, rowFilterArgs := chUsageSessionFilterSQL(f, "session_id", "model")
 	inputWhere := ""
@@ -1106,7 +1107,7 @@ type CHUsageAggregateRow struct {
 // and the cost is above zero. It then counts as a reported cost and nothing
 // on the row is billed from tokens. It reports whether it kept the cost.
 func (r *CHUsageAggregateRow) applyRecordedCost(pricing *export.PricingResolver) bool {
-	kept := db.ReportedCostForPricing(r.RecordedCost, usagefacts.CostStatusRecorded,
+	kept := usagedb.ReportedCostForPricing(r.RecordedCost, usagefacts.CostStatusRecorded,
 		func() bool {
 			_, lookup := pricing.ResolveAt(
 				r.Model, r.PriceModel, chUsagePricingTimestamp(r.PricingTS))
@@ -1240,7 +1241,7 @@ func chUsageAggregateResolvedCost(
 		pricing.RecordResolvedReported(reportedModel, pricedModel, lookup)
 	}
 	if hasComputedUsage {
-		db.RecordComputedUsagePricing(
+		usagedb.RecordComputedUsagePricing(
 			pricing, reportedModel, pricedModel, lookup, requestScoped,
 			billableInput, billableCacheCr, billableCacheRd,
 		)
@@ -1302,10 +1303,10 @@ func chUsageAggregateResolvedCost(
 func chSessionUsageRowCost(
 	r chSessionUsageRow, pricing *export.PricingResolver,
 ) (money.Money, bool, bool, error) {
-	if r.cost.Valid && r.costSource != db.CopilotReportedCostSource {
+	if r.cost.Valid && r.costSource != usagedb.CopilotReportedCostSource {
 		return money.Money{Microdollars: r.cost.Int64}, true, true, nil
 	}
-	if recorded := db.ReportedCostForPricing(r.recordedCost, usagefacts.CostStatusRecorded,
+	if recorded := usagedb.ReportedCostForPricing(r.recordedCost, usagefacts.CostStatusRecorded,
 		chCatalogPricesAt(pricing, r.model, r.pricingTS)); recorded.Valid {
 		return money.Money{Microdollars: recorded.Int64}, true, true, nil
 	}
@@ -1330,7 +1331,7 @@ func chSessionUsageRowCost(
 	if err != nil {
 		return money.Money{}, false, false, err
 	}
-	requestScoped := db.UsageSourceIsRequestScoped(r.source) || r.messageOrdinal.Valid
+	requestScoped := usagedb.UsageSourceIsRequestScoped(r.source) || r.messageOrdinal.Valid
 	cost, err := lookup.Rates.CostForTokensScoped(
 		requestScoped,
 		r.inputTok, r.outputTok, r.reasoningTok, r.cacheCr, r.cacheCr1h,
@@ -1353,8 +1354,8 @@ func chSessionUsageBreakdownEntry(
 	ordinal int,
 	cost money.Money,
 	priced bool,
-) db.SessionUsageBreakdownEntry {
-	entry := db.SessionUsageBreakdownEntry{
+) usagedb.SessionUsageBreakdownEntry {
+	entry := usagedb.SessionUsageBreakdownEntry{
 		Ordinal:                  ordinal,
 		Source:                   r.source,
 		Label:                    chSessionUsageBreakdownLabel(r),
@@ -1381,7 +1382,7 @@ func chSessionUsageBreakdownLabel(r chSessionUsageRow) string {
 		v := int(r.messageOrdinal.Int64)
 		ordinal = &v
 	}
-	return db.SessionUsageBreakdownLabel(ordinal, r.source)
+	return usagedb.SessionUsageBreakdownLabel(ordinal, r.source)
 }
 
 const chUsageBillableSelect = `
@@ -1468,7 +1469,7 @@ func chUsagePricedCTE(source chUsageSource, pricingDigest string) (string, []any
 
 func (s *Store) forEachDailyUsageGroupRow(
 	ctx context.Context,
-	f db.UsageFilter,
+	f usagedb.UsageFilter,
 	pricingDigest string,
 	customModels [][2]string,
 	top bool,
@@ -1574,7 +1575,7 @@ func (s *Store) forEachDailyUsageGroupRow(
 // ranks only the rows the rollup does not sum and adds the rollup's sums;
 // see chUsageRollupGroupsSQL.
 func (s *Store) dailyUsageGroupSQL(
-	ctx context.Context, state preparedUsageState, f db.UsageFilter,
+	ctx context.Context, state preparedUsageState, f usagedb.UsageFilter,
 	pricingDigest string, customModels [][2]string, top bool, rollup *chUsageRollupRead,
 ) (string, []any, error) {
 	evidence := f.PairwiseSides && !top
@@ -1809,7 +1810,7 @@ func chPricedUsageGroupCost(
 			fmt.Errorf("pricing clickhouse usage for model %q: %w", r.Model, err)
 	}
 	computed := r.Kind == chUsagePriceKindRequest || r.Kind == chUsagePriceKindAggregate
-	return cost, money.Money{Microdollars: r.Savings}, computed && !priceContext.OK && db.HasUsageTokens(r.InputTok, r.OutputTok, r.BillableOutput, r.CacheCr, r.CacheRd), nil
+	return cost, money.Money{Microdollars: r.Savings}, computed && !priceContext.OK && usagedb.HasUsageTokens(r.InputTok, r.OutputTok, r.BillableOutput, r.CacheCr, r.CacheRd), nil
 }
 
 func chUsageGroupCost(
@@ -1830,10 +1831,10 @@ func chUsageGroupCost(
 		r.BillableWebSearch,
 		r.ExplicitCost,
 		r.ReportedCostRows > 0,
-		db.UsageSourceIsRequestScoped(r.Source) || r.MessageOrdinal.Valid,
+		usagedb.UsageSourceIsRequestScoped(r.Source) || r.MessageOrdinal.Valid,
 		pricing,
 	)
-	return cost, savings, !priced && db.HasUsageTokens(r.BillableInput, r.BillableOutput, r.BillableReason, r.BillableCacheCr, r.BillableCacheRd), err
+	return cost, savings, !priced && usagedb.HasUsageTokens(r.BillableInput, r.BillableOutput, r.BillableReason, r.BillableCacheCr, r.BillableCacheRd), err
 }
 
 // chCustomPricedModels returns the (model, price_model) pairs of contexts the
@@ -1868,22 +1869,22 @@ const chDailyUsageLoadAttempts = 3
 var errUsagePriceContextChanged = errors.New("usage price context changed during read")
 
 func (s *Store) GetDailyUsage(
-	ctx context.Context, f db.UsageFilter,
-) (db.DailyUsageResult, error) {
+	ctx context.Context, f usagedb.UsageFilter,
+) (usagedb.DailyUsageResult, error) {
 	if err := s.checkUsageBackfillReady(); err != nil {
-		return db.DailyUsageResult{}, err
+		return usagedb.DailyUsageResult{}, err
 	}
 	// One parts snapshot names the prepared state and the kept read alike,
 	// so a push that lands during the read makes the next request miss.
 	ctx, err := s.withPartsSnapshot(ctx)
 	if err != nil {
-		return db.DailyUsageResult{}, err
+		return usagedb.DailyUsageResult{}, err
 	}
 	snapshot, err := s.pricingSnapshot(ctx)
 	if err != nil {
-		return db.DailyUsageResult{}, err
+		return usagedb.DailyUsageResult{}, err
 	}
-	return retryUsagePriceContexts(snapshot, func(snapshot *pricingSnapshot) (db.DailyUsageResult, error) {
+	return retryUsagePriceContexts(snapshot, func(snapshot *pricingSnapshot) (usagedb.DailyUsageResult, error) {
 		return s.dailyUsageForCatalog(ctx, f, snapshot)
 	})
 }
@@ -1931,12 +1932,12 @@ func (s *Store) usagePricingForCatalog(
 // Each attempt owns its accumulator and resolver. If a push adds a context
 // during the query, retry with fresh contexts instead of retaining raw rows.
 func (s *Store) dailyUsageForCatalog(
-	ctx context.Context, f db.UsageFilter, snapshot *pricingSnapshot,
-) (db.DailyUsageResult, error) {
+	ctx context.Context, f usagedb.UsageFilter, snapshot *pricingSnapshot,
+) (usagedb.DailyUsageResult, error) {
 	catalog := snapshot.catalog
 	rateResolver, priceContexts, customModels, err := s.usagePricingForCatalog(ctx, snapshot)
 	if err != nil {
-		return db.DailyUsageResult{}, err
+		return usagedb.DailyUsageResult{}, err
 	}
 	type usageAccumKey struct {
 		date       string
@@ -1955,7 +1956,7 @@ func (s *Store) dailyUsageForCatalog(
 	if f.BranchBreakdowns {
 		sessionBranches, err = s.usageSessionBranches(ctx, f)
 		if err != nil {
-			return db.DailyUsageResult{}, err
+			return usagedb.DailyUsageResult{}, err
 		}
 	}
 	accum := map[usageAccumKey]*chUsageBucket{}
@@ -1963,17 +1964,17 @@ func (s *Store) dailyUsageForCatalog(
 		estimated     map[usageAccumKey]money.Money
 		authoritative *money.Money
 	}
-	unpriced := db.UnpricedUsage{}
+	unpriced := usagedb.UnpricedUsage{}
 	sessionCosts := map[string]sessionCost{}
 	useAuthoritativeCost := !f.HasModelFilter()
 	projectLabels := map[string]bool{}
-	var seenSessions map[string]db.UsageSessionInfo
+	var seenSessions map[string]usagedb.UsageSessionInfo
 	if !f.SkipSessionCounts {
-		seenSessions = map[string]db.UsageSessionInfo{}
+		seenSessions = map[string]usagedb.UsageSessionInfo{}
 	}
-	var sides *db.UsagePairwiseSides
+	var sides *usagedb.UsagePairwiseSides
 	if f.PairwiseSides {
-		sides = db.NewUsagePairwiseSides()
+		sides = usagedb.NewUsagePairwiseSides()
 	}
 	var totalSavings money.Money
 	err = s.forEachDailyUsageGroupRow(ctx, f, catalog.digest, customModels, false, func(r chDailyUsageGroupRow) error {
@@ -1997,7 +1998,7 @@ func (s *Store) dailyUsageForCatalog(
 			projectLabels[r.Project] = true
 		}
 		if seenSessions != nil && r.SessionID != "" {
-			seenSessions[r.SessionID] = db.UsageSessionInfo{
+			seenSessions[r.SessionID] = usagedb.UsageSessionInfo{
 				Project: r.Project,
 				Agent:   r.Agent,
 			}
@@ -2042,7 +2043,7 @@ func (s *Store) dailyUsageForCatalog(
 		return nil
 	})
 	if err != nil {
-		return db.DailyUsageResult{}, err
+		return usagedb.DailyUsageResult{}, err
 	}
 	sessionIDs := make([]string, 0, len(sessionCosts))
 	for sessionID := range sessionCosts {
@@ -2092,7 +2093,7 @@ func (s *Store) dailyUsageForCatalog(
 			}
 			costs, err := export.AllocateCostByWeightContext(ctx, *sc.authoritative, weights)
 			if err != nil {
-				return db.DailyUsageResult{}, err
+				return usagedb.DailyUsageResult{}, err
 			}
 			for i, key := range keys {
 				b := accum[key]
@@ -2102,7 +2103,7 @@ func (s *Store) dailyUsageForCatalog(
 				}
 				b.cost, err = money.Add(b.cost, costs[i])
 				if err != nil {
-					return db.DailyUsageResult{}, fmt.Errorf(
+					return usagedb.DailyUsageResult{}, fmt.Errorf(
 						"summing allocated clickhouse usage cost: %w", err)
 				}
 			}
@@ -2115,7 +2116,7 @@ func (s *Store) dailyUsageForCatalog(
 				}
 				b.cost, err = money.Add(b.cost, cost)
 				if err != nil {
-					return db.DailyUsageResult{}, fmt.Errorf(
+					return usagedb.DailyUsageResult{}, fmt.Errorf(
 						"summing estimated clickhouse usage cost: %w", err)
 				}
 			}
@@ -2133,7 +2134,7 @@ func (s *Store) dailyUsageForCatalog(
 	days := map[string]*dayMaps{}
 	for key, b := range accum {
 		if sides != nil {
-			totals := db.UsageTotals{InputTokens: b.inputTok, OutputTokens: b.outputTok, CacheCreationTokens: b.cacheCr, CacheReadTokens: b.cacheRd}
+			totals := usagedb.UsageTotals{InputTokens: b.inputTok, OutputTokens: b.outputTok, CacheCreationTokens: b.cacheCr, CacheReadTokens: b.cacheRd}
 			totals.TotalCost = b.cost
 			sides.AddBucket(key.model, key.project, totals)
 		}
@@ -2149,39 +2150,39 @@ func (s *Store) dailyUsageForCatalog(
 			days[key.date] = day
 		}
 		if err := addChUsageBucket(day.models, key.model, *b); err != nil {
-			return db.DailyUsageResult{}, err
+			return usagedb.DailyUsageResult{}, err
 		}
 		day.totalCost, err = money.Add(day.totalCost, b.cost)
 		if err != nil {
-			return db.DailyUsageResult{}, fmt.Errorf(
+			return usagedb.DailyUsageResult{}, fmt.Errorf(
 				"summing clickhouse daily cost: %w", err)
 		}
 		if f.Breakdowns {
 			if err := addChUsageBucket(day.projects, key.project, *b); err != nil {
-				return db.DailyUsageResult{}, err
+				return usagedb.DailyUsageResult{}, err
 			}
 			if err := addChUsageBucket(day.agents, key.agent, *b); err != nil {
-				return db.DailyUsageResult{}, err
+				return usagedb.DailyUsageResult{}, err
 			}
 			if err := addChUsageBucket(day.machines, key.machine, *b); err != nil {
-				return db.DailyUsageResult{}, err
+				return usagedb.DailyUsageResult{}, err
 			}
 		}
 		if f.BranchBreakdowns && key.branchAttributed {
 			branch := [2]string{key.project, key.gitBranch}
 			if err := addChUsageBucket(day.branches, branch, *b); err != nil {
-				return db.DailyUsageResult{}, err
+				return usagedb.DailyUsageResult{}, err
 			}
 		}
 	}
 
-	var result db.DailyUsageResult
+	var result usagedb.DailyUsageResult
 	for _, date := range db.SortedKeys(days) {
 		day := days[date]
 		if day == nil {
 			continue
 		}
-		entry := db.DailyUsageEntry{Date: date}
+		entry := usagedb.DailyUsageEntry{Date: date}
 		modelNames := sortedChUsageBucketKeys(day.models)
 		entry.ModelsUsed = modelNames
 		for _, model := range modelNames {
@@ -2190,7 +2191,7 @@ func (s *Store) dailyUsageForCatalog(
 			entry.OutputTokens += b.outputTok
 			entry.CacheCreationTokens += b.cacheCr
 			entry.CacheReadTokens += b.cacheRd
-			entry.ModelBreakdowns = append(entry.ModelBreakdowns, db.ModelBreakdown{
+			entry.ModelBreakdowns = append(entry.ModelBreakdowns, usagedb.ModelBreakdown{
 				ModelName:           model,
 				InputTokens:         b.inputTok,
 				OutputTokens:        b.outputTok,
@@ -2203,7 +2204,7 @@ func (s *Store) dailyUsageForCatalog(
 		if f.Breakdowns {
 			for _, project := range sortedChUsageBucketKeys(day.projects) {
 				b := day.projects[project]
-				entry.ProjectBreakdowns = append(entry.ProjectBreakdowns, db.ProjectBreakdown{
+				entry.ProjectBreakdowns = append(entry.ProjectBreakdowns, usagedb.ProjectBreakdown{
 					Project:             project,
 					InputTokens:         b.inputTok,
 					OutputTokens:        b.outputTok,
@@ -2214,7 +2215,7 @@ func (s *Store) dailyUsageForCatalog(
 			}
 			for _, agent := range sortedChUsageBucketKeys(day.agents) {
 				b := day.agents[agent]
-				entry.AgentBreakdowns = append(entry.AgentBreakdowns, db.AgentBreakdown{
+				entry.AgentBreakdowns = append(entry.AgentBreakdowns, usagedb.AgentBreakdown{
 					Agent:               agent,
 					InputTokens:         b.inputTok,
 					OutputTokens:        b.outputTok,
@@ -2227,7 +2228,7 @@ func (s *Store) dailyUsageForCatalog(
 				b := day.machines[machine]
 				entry.MachineBreakdowns = append(
 					entry.MachineBreakdowns,
-					db.MachineBreakdown{
+					usagedb.MachineBreakdown{
 						MachineName:         machine,
 						InputTokens:         b.inputTok,
 						OutputTokens:        b.outputTok,
@@ -2239,9 +2240,9 @@ func (s *Store) dailyUsageForCatalog(
 			}
 		}
 		if f.BranchBreakdowns {
-			entry.BranchBreakdowns = make([]db.BranchBreakdown, 0, len(day.branches))
+			entry.BranchBreakdowns = make([]usagedb.BranchBreakdown, 0, len(day.branches))
 			for branch, b := range day.branches {
-				entry.BranchBreakdowns = append(entry.BranchBreakdowns, db.BranchBreakdown{
+				entry.BranchBreakdowns = append(entry.BranchBreakdowns, usagedb.BranchBreakdown{
 					Project:             branch[0],
 					Branch:              branch[1],
 					InputTokens:         b.inputTok,
@@ -2251,7 +2252,7 @@ func (s *Store) dailyUsageForCatalog(
 					Cost:                b.cost,
 				})
 			}
-			db.SortBranchBreakdowns(entry.BranchBreakdowns)
+			usagedb.SortBranchBreakdowns(entry.BranchBreakdowns)
 		}
 		result.Daily = append(result.Daily, entry)
 		result.Totals.InputTokens += entry.InputTokens
@@ -2261,7 +2262,7 @@ func (s *Store) dailyUsageForCatalog(
 		result.Totals.TotalCost, err = money.Add(
 			result.Totals.TotalCost, entry.TotalCost)
 		if err != nil {
-			return db.DailyUsageResult{}, fmt.Errorf(
+			return usagedb.DailyUsageResult{}, fmt.Errorf(
 				"summing clickhouse usage total: %w", err)
 		}
 	}
@@ -2270,7 +2271,7 @@ func (s *Store) dailyUsageForCatalog(
 
 	var aiCredits float64
 	for key, b := range accum {
-		aiCredits += db.AICreditsFromCost(key.agent, b.cost)
+		aiCredits += usagedb.AICreditsFromCost(key.agent, b.cost)
 	}
 	if aiCredits > 0 {
 		result.Totals.CopilotAICredits = aiCredits
@@ -2278,27 +2279,27 @@ func (s *Store) dailyUsageForCatalog(
 
 	result.UnpricedModels = unpriced.Mark(result.Daily)
 	if result.Daily == nil {
-		result.Daily = []db.DailyUsageEntry{}
+		result.Daily = []usagedb.DailyUsageEntry{}
 	}
 	result.SchemaVersion = export.UsageDailySchemaVersion
 	pricingBlock, err := rateResolver.BuildBlock()
 	if err != nil {
-		return db.DailyUsageResult{}, fmt.Errorf(
+		return usagedb.DailyUsageResult{}, fmt.Errorf(
 			"building pricing block: %w", err)
 	}
 	result.Pricing = &pricingBlock
 	projects, err := s.BuildProjectIdentityMap(ctx, db.SortedKeys(projectLabels))
 	if err != nil {
 		if !errors.Is(err, errNotImplemented) {
-			return db.DailyUsageResult{}, err
+			return usagedb.DailyUsageResult{}, err
 		}
 		projects = map[string]export.ProjectMapEntry{}
 	}
 	result.Projects = export.ProjectMapForWire(projects)
 	if seenSessions != nil {
-		result.SessionCounts = db.NewUsageSessionCounts(seenSessions)
+		result.SessionCounts = usagedb.NewUsageSessionCounts(seenSessions)
 	}
-	db.SanitizeDailyUsageProjectLabelsWithCatalog(&result, projects)
+	usagedb.SanitizeDailyUsageProjectLabelsWithCatalog(&result, projects)
 	result.Pairwise = sides
 	if sides != nil && result.Bytes() > kept.DefaultMaxBytes {
 		result.Pairwise = nil
@@ -2312,7 +2313,7 @@ func (s *Store) dailyUsageForCatalog(
 // the rollup unchanged. A session pushed after this read is charged to no
 // branch until the next read.
 func (s *Store) usageSessionBranches(
-	ctx context.Context, f db.UsageFilter,
+	ctx context.Context, f usagedb.UsageFilter,
 ) (map[string]string, error) {
 	where, args := appendChUsageSessionFilterClauses("s.deleted_at IS NULL", nil, f, "")
 	rows, err := s.queryContext(ctx,
@@ -2370,7 +2371,7 @@ func sortedChUsageBucketKeys(m map[string]chUsageBucket) []string {
 
 func (s *Store) forEachSessionUsageAggregateRow(
 	ctx context.Context,
-	f db.UsageFilter,
+	f usagedb.UsageFilter,
 	sessionID string,
 	visit func(CHUsageAggregateRow) error,
 ) error {
@@ -2451,7 +2452,7 @@ func (s *Store) forEachSessionUsageAggregateRow(
 func (s *Store) sessionUsageRows(
 	ctx context.Context, sessionID string,
 ) ([]chSessionUsageRow, error) {
-	cte, args := chUsageCTE(db.UsageFilter{}, sessionID)
+	cte, args := chUsageCTE(usagedb.UsageFilter{}, sessionID)
 	query := cte + `
 		SELECT session_id, message_ordinal, source, ts, pricing_ts, model, provider_id,
 			input_tokens_norm, output_tokens_norm,
@@ -2488,8 +2489,8 @@ func (s *Store) sessionUsageRows(
 }
 
 func (s *Store) GetTopSessionsByCost(
-	ctx context.Context, f db.UsageFilter, limit int,
-) ([]db.TopSessionEntry, error) {
+	ctx context.Context, f usagedb.UsageFilter, limit int,
+) ([]usagedb.TopSessionEntry, error) {
 	if err := s.checkUsageBackfillReady(); err != nil {
 		return nil, err
 	}
@@ -2524,11 +2525,11 @@ func (s *Store) GetTopSessionsByCost(
 	diskReady := s.usageDisk.Enabled() && state.ready && len(state.raw) == 0 && memoSlot != ""
 	out, ok := s.topSessionTotals.Get(memoSlot, memoVersion)
 	if ok && diskReady {
-		s.usageDisk.Keep(memoSlot, topUsageDiskVersion+memoVersion, func() ([]byte, error) { return kept.EncodeRows(out, kept.DefaultMaxBytes, db.TopSessionBytes) })
+		s.usageDisk.Keep(memoSlot, topUsageDiskVersion+memoVersion, func() ([]byte, error) { return kept.EncodeRows(out, kept.DefaultMaxBytes, usagedb.TopSessionBytes) })
 	}
 	if !ok && diskReady {
 		if data, found := s.usageDisk.Get(memoSlot, topUsageDiskVersion+memoVersion); found {
-			out, ok = kept.DecodeRows[db.TopSessionEntry](data)
+			out, ok = kept.DecodeRows[usagedb.TopSessionEntry](data)
 			if ok {
 				s.topSessionTotals.Put(memoSlot, memoVersion, out)
 			}
@@ -2538,14 +2539,14 @@ func (s *Store) GetTopSessionsByCost(
 		out, ok = carryRawUsage(ctx, s, &s.topSessionTotals, state, memoSlot, memoVersion,
 			"top", f, pricing.digest+"|"+pricing.catalog.digest, nil)
 		if ok && diskReady {
-			if data, err := kept.EncodeRows(out, kept.DefaultMaxBytes, db.TopSessionBytes); err == nil {
+			if data, err := kept.EncodeRows(out, kept.DefaultMaxBytes, usagedb.TopSessionBytes); err == nil {
 				s.usageDisk.Put(memoSlot, topUsageDiskVersion+memoVersion, data)
 			}
 		}
 	}
 	if !ok {
 		catalogDigest := pricing.catalog.digest
-		out, err = retryUsagePriceContexts(pricing, func(pricing *pricingSnapshot) ([]db.TopSessionEntry, error) {
+		out, err = retryUsagePriceContexts(pricing, func(pricing *pricingSnapshot) ([]usagedb.TopSessionEntry, error) {
 			catalogDigest = pricing.catalog.digest
 			return s.topSessionsForCatalog(ctx, f, pricing)
 		})
@@ -2560,23 +2561,23 @@ func (s *Store) GetTopSessionsByCost(
 		if catalogDigest == pricing.catalog.digest && (!state.ready || len(state.raw) != 0 || s.usageCaptureStable(ctx)) {
 			s.topSessionTotals.Put(memoSlot, memoVersion, out)
 			if diskReady {
-				if data, err := kept.EncodeRows(out, kept.DefaultMaxBytes, db.TopSessionBytes); err == nil {
+				if data, err := kept.EncodeRows(out, kept.DefaultMaxBytes, usagedb.TopSessionBytes); err == nil {
 					s.usageDisk.Put(memoSlot, topUsageDiskVersion+memoVersion, data)
 				}
 			}
 		}
 	}
 	if f.TopSessionsByGroup {
-		return db.GroupTopSessions(out, limit, f.TopSessionsSort, f.TopSessionsTokenTypes)
+		return usagedb.GroupTopSessions(out, limit, f.TopSessionsSort, f.TopSessionsTokenTypes)
 	}
-	out = db.SortAndLimitTopSessions(slices.Clone(out), limit, f.TopSessionsSort, f.TopSessionsTokenTypes)
+	out = usagedb.SortAndLimitTopSessions(slices.Clone(out), limit, f.TopSessionsSort, f.TopSessionsTokenTypes)
 	if err := s.loadTopSessionMetadata(ctx, out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (s *Store) loadTopSessionMetadata(ctx context.Context, entries []db.TopSessionEntry) error {
+func (s *Store) loadTopSessionMetadata(ctx context.Context, entries []usagedb.TopSessionEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -2617,15 +2618,15 @@ func (s *Store) loadTopSessionMetadata(ctx context.Context, entries []db.TopSess
 }
 
 func (s *Store) topSessionsForCatalog(
-	ctx context.Context, f db.UsageFilter, snapshot *pricingSnapshot,
-) ([]db.TopSessionEntry, error) {
+	ctx context.Context, f usagedb.UsageFilter, snapshot *pricingSnapshot,
+) ([]usagedb.TopSessionEntry, error) {
 	catalog := snapshot.catalog
 	rateResolver, priceContexts, customModels, err := s.usagePricingForCatalog(ctx, snapshot)
 	if err != nil {
 		return nil, err
 	}
 	type acc struct {
-		row               db.TopSessionEntry
+		row               usagedb.TopSessionEntry
 		tokens            int
 		cost              money.Money
 		authoritativeCost *money.Money
@@ -2635,7 +2636,7 @@ func (s *Store) topSessionsForCatalog(
 		ctx, f, catalog.digest, customModels, true, func(r chDailyUsageGroupRow) error {
 			a := bySession[r.SessionID]
 			if a == nil {
-				a = &acc{row: db.TopSessionEntry{
+				a = &acc{row: usagedb.TopSessionEntry{
 					SessionID: r.SessionID, Agent: r.Agent, Project: r.Project,
 				}}
 				bySession[r.SessionID] = a
@@ -2664,7 +2665,7 @@ func (s *Store) topSessionsForCatalog(
 	if err != nil {
 		return nil, err
 	}
-	out := make([]db.TopSessionEntry, 0, len(bySession))
+	out := make([]usagedb.TopSessionEntry, 0, len(bySession))
 	for _, a := range bySession {
 		a.row.TotalTokens = a.tokens
 		if a.authoritativeCost != nil {
@@ -2679,35 +2680,35 @@ func (s *Store) topSessionsForCatalog(
 }
 
 func (s *Store) GetUsageSessionCounts(
-	ctx context.Context, f db.UsageFilter,
-) (db.UsageSessionCounts, error) {
+	ctx context.Context, f usagedb.UsageFilter,
+) (usagedb.UsageSessionCounts, error) {
 	if err := s.checkUsageBackfillReady(); err != nil {
-		return db.UsageSessionCounts{}, err
+		return usagedb.UsageSessionCounts{}, err
 	}
 	// One parts snapshot names the prepared state and the kept read alike,
 	// so a push that lands during the read makes the next request miss.
 	ctx, err := s.withPartsSnapshot(ctx)
 	if err != nil {
-		return db.UsageSessionCounts{}, err
+		return usagedb.UsageSessionCounts{}, err
 	}
 	state, err := s.preparedUsageState(ctx)
 	if err != nil {
-		return db.UsageSessionCounts{}, err
+		return usagedb.UsageSessionCounts{}, err
 	}
 	memoSlot, memoVersion, err := s.usageRowMemoKey(ctx, state, "counts", f, "", "", nil)
 	if err != nil {
-		return db.UsageSessionCounts{}, err
+		return usagedb.UsageSessionCounts{}, err
 	}
 	counted, ok := s.usageSessionRows.Get(memoSlot, memoVersion)
 	if !ok {
 		counted, ok, err = s.rollupUsageSessionRows(ctx, state, f)
 		if err != nil {
-			return db.UsageSessionCounts{}, err
+			return usagedb.UsageSessionCounts{}, err
 		}
 		if !ok {
 			readCtx, err := withUsageDeltaTables(ctx, state)
 			if err != nil {
-				return db.UsageSessionCounts{}, err
+				return usagedb.UsageSessionCounts{}, err
 			}
 			source := usageCTEFor(state, f, "")
 			counted, err = s.scanUsageSessionRows(readCtx, source.cte+`
@@ -2716,16 +2717,16 @@ func (s *Store) GetUsageSessionCounts(
 			WHERE session_id != ''
 			ORDER BY session_id`, source.args)
 			if err != nil {
-				return db.UsageSessionCounts{}, err
+				return usagedb.UsageSessionCounts{}, err
 			}
 		}
 		s.usageSessionRows.Put(memoSlot, memoVersion, counted)
 	}
-	seen := make(map[string]db.UsageSessionInfo, len(counted))
+	seen := make(map[string]usagedb.UsageSessionInfo, len(counted))
 	for _, r := range counted {
-		seen[r.sessionID] = db.UsageSessionInfo{Project: r.project, Agent: r.agent}
+		seen[r.sessionID] = usagedb.UsageSessionInfo{Project: r.project, Agent: r.agent}
 	}
-	return db.NewUsageSessionCounts(seen), nil
+	return usagedb.NewUsageSessionCounts(seen), nil
 }
 
 type chUsageSessionRow struct {
@@ -2739,7 +2740,7 @@ type chUsageSessionRow struct {
 // names the parts of every table: a push that fails after writing the raw
 // rows and before the snapshot changes no table a prepared read joins.
 func (s *Store) usageRowMemoKey(
-	ctx context.Context, state preparedUsageState, kind string, f db.UsageFilter,
+	ctx context.Context, state preparedUsageState, kind string, f usagedb.UsageFilter,
 	sessionID, pricingDigest string, customModels [][2]string,
 ) (slot, version string, err error) {
 	if sessionID != "" {
@@ -2777,7 +2778,7 @@ var chUsageCarryTables = slices.Concat(
 
 // carryRawUsage promotes an existing raw result only after the published
 // snapshots are shown to contain those same rows.
-func carryRawUsage[T any](ctx context.Context, s *Store, memo *kept.Memo[T], state preparedUsageState, slot, version, kind string, f db.UsageFilter, pricing string, custom [][2]string) ([]T, bool) {
+func carryRawUsage[T any](ctx context.Context, s *Store, memo *kept.Memo[T], state preparedUsageState, slot, version, kind string, f usagedb.UsageFilter, pricing string, custom [][2]string) ([]T, bool) {
 	if !state.ready || len(state.raw) != 0 || slot == "" {
 		return nil, false
 	}
@@ -3080,7 +3081,7 @@ func (s *Store) readUsageRowIdentities(
 // other sessions as time passes, with no write to name the change, so its
 // key is empty and its rows are not kept.
 func usageRowMemoKeyFor(
-	kind string, f db.UsageFilter, sessionID, pricingDigest string,
+	kind string, f usagedb.UsageFilter, sessionID, pricingDigest string,
 	customModels [][2]string,
 ) (string, error) {
 	if db.TerminationUsesTime(f.Termination) {
@@ -3200,7 +3201,7 @@ func (s *Store) withPartsSnapshot(ctx context.Context) (context.Context, error) 
 }
 
 func appendChUsageMatchingActivityClauses(
-	where string, args []any, f db.UsageFilter,
+	where string, args []any, f usagedb.UsageFilter,
 ) (string, []any) {
 	var messageArgs []any
 	messageWhere, messageArgs := appendChUsageSourceFilterClauses(
@@ -3230,7 +3231,7 @@ func appendChUsageMatchingActivityClauses(
 }
 
 func (s *Store) GetUsageMatchingSessionCount(
-	ctx context.Context, f db.UsageFilter,
+	ctx context.Context, f usagedb.UsageFilter,
 ) (int, error) {
 	if f.From == "" && f.To == "" {
 		where, args := appendChUsageSessionFilterClauses(
@@ -3320,7 +3321,7 @@ func (s *Store) GetSessionUsageTotal(
 	if !rows.Next() {
 		return nil, rows.Err()
 	}
-	t, err := db.ScanSessionUsageTotal(rows.Scan)
+	t, err := usagedb.ScanSessionUsageTotal(rows.Scan)
 	if err != nil {
 		return nil, fmt.Errorf("scanning clickhouse session total for %s: %w", sessionID, err)
 	}
@@ -3351,7 +3352,7 @@ func (s *Store) sessionMayHaveUsageRows(ctx context.Context, sess *db.Session) (
 
 func (s *Store) GetSessionUsage(
 	ctx context.Context, sessionID string, includeBreakdown bool,
-) (*db.SessionUsage, error) {
+) (*usagedb.SessionUsage, error) {
 	if err := s.checkUsageBackfillReady(); err != nil {
 		return nil, err
 	}
@@ -3389,7 +3390,7 @@ func (s *Store) GetSessionUsage(
 	hasRows := false
 	if mayHaveRows {
 		err = s.forEachSessionUsageAggregateRow(
-			ctx, db.UsageFilter{}, sessionID,
+			ctx, usagedb.UsageFilter{}, sessionID,
 			func(r CHUsageAggregateRow) error {
 				deduplicatedOutputTokens += r.SnapshotDedupOutput
 				// A cost-only evidence row is a breakdown entry only when its
@@ -3409,7 +3410,7 @@ func (s *Store) GetSessionUsage(
 					r.BillableWebSearch,
 					r.ExplicitCost,
 					r.ReportedCostRows > 0,
-					db.UsageSourceIsRequestScoped(r.Source) || r.MessageOrdinal.Valid,
+					usagedb.UsageSourceIsRequestScoped(r.Source) || r.MessageOrdinal.Valid,
 					rateResolver,
 				)
 				if priceErr != nil {
@@ -3441,7 +3442,7 @@ func (s *Store) GetSessionUsage(
 	if err != nil {
 		return nil, err
 	}
-	breakdown := make([]db.SessionUsageBreakdownEntry, 0, len(breakdownRows))
+	breakdown := make([]usagedb.SessionUsageBreakdownEntry, 0, len(breakdownRows))
 	for _, r := range breakdownRows {
 		cost, priced, contributes, priceErr := chSessionUsageRowCost(r, rateResolver)
 		if priceErr != nil {
@@ -3453,7 +3454,7 @@ func (s *Store) GetSessionUsage(
 		entry := chSessionUsageBreakdownEntry(r, len(breakdown)+1, cost, priced)
 		if r.recordedCost.Valid {
 			entry.RecordedCost = &money.Money{Microdollars: r.recordedCost.Int64}
-			entry.RecordedCostPriced = db.ReportedCostForPricing(
+			entry.RecordedCostPriced = usagedb.ReportedCostForPricing(
 				r.recordedCost, usagefacts.CostStatusRecorded,
 				chCatalogPricesAt(rateResolver, r.model, r.pricingTS)).Valid
 		}
@@ -3476,7 +3477,7 @@ func (s *Store) GetSessionUsage(
 	if includeBreakdown {
 		breakdownCount = len(breakdown)
 	}
-	out := &db.SessionUsage{
+	out := &usagedb.SessionUsage{
 		SessionID: sessionID, Agent: sess.Agent, Project: sess.Project,
 		TotalOutputTokens: max(sess.TotalOutputTokens-deduplicatedOutputTokens, 0),
 		PeakContextTokens: sess.PeakContextTokens,
@@ -3496,9 +3497,9 @@ func (s *Store) GetSessionUsage(
 		out.CostSource = export.CombinedCostSource(hasComputedCost, hasReportedCost)
 	}
 	if out.HasCost {
-		out.AICredits = db.AICreditsFromCost(sess.Agent, out.Cost)
+		out.AICredits = usagedb.AICreditsFromCost(sess.Agent, out.Cost)
 	}
-	out.CostUSD = db.CostUSDFromCost(out.HasCost, out.Cost)
+	out.CostUSD = usagedb.CostUSDFromCost(out.HasCost, out.Cost)
 	if out.PlanUsage, err = s.GetSessionPlanUsage(ctx, sess.ID); err != nil {
 		return nil, err
 	}

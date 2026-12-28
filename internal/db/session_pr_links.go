@@ -649,7 +649,7 @@ func (db *DB) BackfillPRLinks(ctx context.Context) error {
 
 func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 	done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
-		if err := db.lockWriterCtx(ctx); err != nil {
+		if err := db.LockWriterCtx(ctx); err != nil {
 			return false, err
 		}
 		defer db.Mu.Unlock()

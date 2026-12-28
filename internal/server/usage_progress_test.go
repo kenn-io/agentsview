@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/archivedb"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -21,16 +21,16 @@ type delayedUsageStore struct {
 	delay time.Duration
 }
 
-func (s delayedUsageStore) GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error) {
+func (s delayedUsageStore) GetDailyUsage(ctx context.Context, f usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 	select {
 	case <-ctx.Done():
-		return db.DailyUsageResult{}, ctx.Err()
+		return usagedb.DailyUsageResult{}, ctx.Err()
 	case <-time.After(s.delay):
 		return s.Store.GetDailyUsage(ctx, f)
 	}
 }
 
-func (s delayedUsageStore) GetTopSessionsByCost(ctx context.Context, f db.UsageFilter, limit int) ([]db.TopSessionEntry, error) {
+func (s delayedUsageStore) GetTopSessionsByCost(ctx context.Context, f usagedb.UsageFilter, limit int) ([]usagedb.TopSessionEntry, error) {
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -115,9 +115,9 @@ type waitingUsageStore struct {
 	entered, canceled chan struct{}
 }
 
-func (s *waitingUsageStore) GetDailyUsage(ctx context.Context, _ db.UsageFilter) (db.DailyUsageResult, error) {
+func (s *waitingUsageStore) GetDailyUsage(ctx context.Context, _ usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 	close(s.entered)
 	<-ctx.Done()
 	close(s.canceled)
-	return db.DailyUsageResult{}, ctx.Err()
+	return usagedb.DailyUsageResult{}, ctx.Err()
 }

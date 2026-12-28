@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -93,7 +94,7 @@ func assertOpenCodeV2RecordedCosts(t *testing.T, database *archivedb.DB) {
 		assert.Equal(t, money.MustParseDollars(want[i].recorded), *row.RecordedCost, "row %d", i)
 		assert.Equal(t, want[i].priced, row.RecordedCostPriced, "row %d", i)
 	}
-	summary, err := db.SummarizeRecordedCost(usage.Breakdown)
+	summary, err := usagedb.SummarizeRecordedCost(usage.Breakdown)
 	require.NoError(t, err)
 	require.NotNil(t, summary)
 	assert.Equal(t, money.MustParseDollars("0.30"), summary.Recorded)

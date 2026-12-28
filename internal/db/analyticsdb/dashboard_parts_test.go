@@ -14,6 +14,8 @@ import (
 	"time"
 	"unsafe"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -203,7 +205,7 @@ func TestDashboardPartsDiskPreservesZeroFirstResponse(t *testing.T) {
 	require.True(t, handled)
 	reopenedCore, err := db.OpenIsolated(ctx, d.Path())
 	require.NoError(t, err)
-	reopened := New(reopenedCore)
+	reopened := New(usagedb.New(reopenedCore))
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	var reads int
 	dashboardPartsReadObserver = func([]string) { reads++ }
@@ -888,7 +890,7 @@ func TestDashboardPartsFreshArchiveTracksWrites(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	dCore, err := db.OpenFreshIsolatedContext(t.Context(), path)
 	require.NoError(t, err)
-	d := New(dCore)
+	d := New(usagedb.New(dCore))
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	coretest.InsertSession(t, d.DB, "s", "project", func(s *db.Session) { s.StartedAt = new("2024-06-01T09:00:00Z") })
 	coretest.InsertMessages(t, d.DB, coretest.UserMsgAt("s", 0, "hello", "2024-06-01T09:00:00Z"))

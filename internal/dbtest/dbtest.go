@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -176,7 +177,7 @@ func SeedUsageGroups(t *testing.T, conn *sql.DB) {
 // AssertUsageGroups protects the same filtered grouping contract on each backend.
 func AssertUsageGroups(t *testing.T, store archivedb.Store) {
 	t.Helper()
-	filter := db.UsageFilter{From: "2026-10-07", To: "2026-10-10", Agent: "hermes", ProjectLabels: []string{"hermes-cron"}, TopSessionsByGroup: true, TopSessionsSort: "cost"}
+	filter := usagedb.UsageFilter{From: "2026-10-07", To: "2026-10-10", Agent: "hermes", ProjectLabels: []string{"hermes-cron"}, TopSessionsByGroup: true, TopSessionsSort: "cost"}
 	rows, err := store.GetTopSessionsByCost(t.Context(), filter, 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 4)
@@ -186,7 +187,7 @@ func AssertUsageGroups(t *testing.T, store archivedb.Store) {
 	assert.Equal(t, int64(3_000_000), rows[1].Cost.Microdollars)
 	assert.Equal(t, 30, rows[1].InputTokens)
 	assert.Equal(t, 6, rows[1].OutputTokens)
-	byKey := make(map[string]db.TopSessionEntry)
+	byKey := make(map[string]usagedb.TopSessionEntry)
 	for _, row := range rows {
 		byKey[row.Machine+"/"+row.GroupKey] = row
 		assert.Equal(t, "hermes-cron", row.Project)
@@ -206,7 +207,7 @@ func AssertUsageGroups(t *testing.T, store archivedb.Store) {
 	assert.Equal(t, "job-b", rows[0].GroupKey)
 	assert.Equal(t, "host-a.example", rows[1].Machine)
 	assert.Equal(t, "job-a", rows[1].GroupKey)
-	assert.Equal(t, db.TopSessionEntry{
+	assert.Equal(t, usagedb.TopSessionEntry{
 		InputTokens: 20, OutputTokens: 4, TotalTokens: 24,
 		Cost: money.Money{Microdollars: 2_000_000},
 	}, rows[2])

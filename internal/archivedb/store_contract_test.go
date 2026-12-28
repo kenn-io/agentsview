@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -502,7 +503,7 @@ func contractAnalyticsTrendsAndUsage(
 	// child's message is not counted here.
 	require.Equal(t, 13, trends.MessageCount)
 
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:       "2026-01-10",
 		To:         "2026-01-12",
 		Timezone:   "UTC",
@@ -514,7 +515,7 @@ func contractAnalyticsTrendsAndUsage(
 	require.Equal(t, 130, daily.Totals.OutputTokens)
 	require.Equal(t, money.MustParseDollars("0.002435"), daily.Totals.TotalCost)
 
-	top, err := store.GetTopSessionsByCost(ctx, db.UsageFilter{
+	top, err := store.GetTopSessionsByCost(ctx, usagedb.UsageFilter{
 		From: "2026-01-10",
 		To:   "2026-01-12",
 	}, 3)
@@ -522,7 +523,7 @@ func contractAnalyticsTrendsAndUsage(
 	require.NotEmpty(t, top)
 	require.Equal(t, fixture.alphaID, top[0].SessionID)
 
-	counts, err := store.GetUsageSessionCounts(ctx, db.UsageFilter{
+	counts, err := store.GetUsageSessionCounts(ctx, usagedb.UsageFilter{
 		From: "2026-01-10",
 		To:   "2026-01-12",
 	})
@@ -711,7 +712,7 @@ func TestStoreContractGetUsageMatchingSessionCountCountsCopilotSessionsWithoutUs
 		TokenUsage: nil,
 	})
 
-	count, err := store.GetUsageMatchingSessionCount(ctx, db.UsageFilter{
+	count, err := store.GetUsageMatchingSessionCount(ctx, usagedb.UsageFilter{
 		From:     "2026-01-12",
 		To:       "2026-01-12",
 		Timezone: "UTC",
@@ -758,7 +759,7 @@ func TestStoreContractGetUsageMatchingSessionCountCountsCopilotSessionByMessageT
 		TokenUsage: nil,
 	})
 
-	count, err := store.GetUsageMatchingSessionCount(ctx, db.UsageFilter{
+	count, err := store.GetUsageMatchingSessionCount(ctx, usagedb.UsageFilter{
 		From:     "2026-02-10",
 		To:       "2026-02-10",
 		Timezone: "UTC",

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func hostedMapped[T any](ctx context.Context, h *HostedStore, read func(*HostedStore) (T, error), collect func(*T, *hostedRefs)) (T, error) {
@@ -161,14 +162,14 @@ func (h *HostedStore) GetSessionPlanUsage(ctx context.Context, id string) (*db.S
 	})
 }
 
-func (h *HostedStore) GetSessionUsage(ctx context.Context, id string, breakdown bool) (*db.SessionUsage, error) {
-	return hostedMapped(ctx, h, func(h *HostedStore) (*db.SessionUsage, error) {
+func (h *HostedStore) GetSessionUsage(ctx context.Context, id string, breakdown bool) (*usagedb.SessionUsage, error) {
+	return hostedMapped(ctx, h, func(h *HostedStore) (*usagedb.SessionUsage, error) {
 		target, err := h.resolve(ctx, id)
 		if err != nil || target.SessionID == "" {
 			return nil, err
 		}
 		return h.physical.GetSessionUsage(ctx, target.SessionID, breakdown)
-	}, func(p **db.SessionUsage, r *hostedRefs) {
+	}, func(p **usagedb.SessionUsage, r *hostedRefs) {
 		if *p == nil {
 			return
 		}
@@ -183,10 +184,10 @@ func (h *HostedStore) GetSessionUsage(ctx context.Context, id string, breakdown 
 	})
 }
 
-func (h *HostedStore) GetTopSessionsByCost(ctx context.Context, f db.UsageFilter, limit int) ([]db.TopSessionEntry, error) {
-	return hostedMapped(ctx, h, func(h *HostedStore) ([]db.TopSessionEntry, error) {
+func (h *HostedStore) GetTopSessionsByCost(ctx context.Context, f usagedb.UsageFilter, limit int) ([]usagedb.TopSessionEntry, error) {
+	return hostedMapped(ctx, h, func(h *HostedStore) ([]usagedb.TopSessionEntry, error) {
 		return h.physical.GetTopSessionsByCost(ctx, f, limit)
-	}, func(p *[]db.TopSessionEntry, r *hostedRefs) {
+	}, func(p *[]usagedb.TopSessionEntry, r *hostedRefs) {
 		*p = slices.Clone(*p)
 		for i := range *p {
 			r.add(&(*p)[i].SessionID)

@@ -59,15 +59,15 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 		preds = append(preds, q("is_automated")+" = "+b.Dialect.TrueLiteral())
 	}
 	if f.ActiveSince != "" {
-		preds = append(preds, b.activitySincePredicate(prefix, f.ActiveSince))
+		preds = append(preds, b.ActivitySincePredicate(prefix, f.ActiveSince))
 	}
-	if pred := b.reportTerminationPredicate(f.Termination, prefix); pred != "" {
+	if pred := b.ReportTerminationPredicate(f.Termination, prefix); pred != "" {
 		preds = append(preds, pred)
 	}
 	return strings.Join(preds, " AND ")
 }
 
-func (b *QueryBuilder) activitySincePredicate(prefix, cutoff string) string {
+func (b *QueryBuilder) ActivitySincePredicate(prefix, cutoff string) string {
 	if t, err := time.Parse(time.RFC3339Nano, cutoff); err == nil {
 		cutoff = t.UTC().Format(time.RFC3339Nano)
 	}
@@ -79,7 +79,7 @@ func (b *QueryBuilder) activityExpr(prefix string) string {
 	return "COALESCE(" + b.Dialect.timestampExpr(prefix+"ended_at") + ", " + b.Dialect.timestampExpr(prefix+"started_at") + ", " + prefix + "created_at)"
 }
 
-func (b *QueryBuilder) reportTerminationPredicate(status, prefix string) string {
+func (b *QueryBuilder) ReportTerminationPredicate(status, prefix string) string {
 	activity := b.activityExpr(prefix)
 	if b.Dialect.terminationKind == timestampUnixSeconds {
 		activity = "CAST(strftime('%s', " + activity + ") AS INTEGER)"

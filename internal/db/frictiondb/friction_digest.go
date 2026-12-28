@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -158,7 +159,7 @@ func (store *Friction) FrictionSubjectsForDate(
 	lo := from.Add(-24 * time.Hour).UTC().Format(time.RFC3339)
 	hi := to.Add(24 * time.Hour).UTC().Format(time.RFC3339)
 	rows, err := store.Reader().QueryContext(ctx, frictionSubjectsSQL,
-		lo, hi, db.BoolInt(includeDigested), date,
+		lo, hi, usagedb.BoolInt(includeDigested), date,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("listing friction subjects: %w", err)

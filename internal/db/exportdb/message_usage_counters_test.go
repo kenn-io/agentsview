@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestUsageCounterReadsMatchWhilePending(t *testing.T) {
@@ -32,16 +33,16 @@ func TestUsageCounterReadsMatchWhilePending(t *testing.T) {
 	second.ClaudeMessageID, second.ClaudeRequestID = first.ClaudeMessageID, first.ClaudeRequestID
 	second.TokenUsage = jsontext.Value(`{"output_tokens":7,"server_tool_use":{"web_search_requests":3}}`)
 	coretest.InsertMessages(t, d.DB, first, second)
-	wantLegacy, err := d.GetDailyUsageLegacy(t.Context(), db.UsageFilter{})
+	wantLegacy, err := d.GetDailyUsageLegacy(t.Context(), usagedb.UsageFilter{})
 	require.NoError(t, err)
 	_, err = d.Writer().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0, usage_web_search_requests=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 	require.NoError(t, err)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return db.SetUsageCounterFillVersion(t.Context(), tx, true) }))
 	date := time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC)
 	capture := func() (any, any, any, any, any) {
-		all, err := d.GetDailyUsageUncached(t.Context(), db.UsageFilter{})
+		all, err := d.GetDailyUsageUncached(t.Context(), usagedb.UsageFilter{})
 		require.NoError(t, err)
-		bounded, err := d.GetDailyUsageUncached(t.Context(), db.UsageFilter{From: "2026-06-16", To: "2026-06-16"})
+		bounded, err := d.GetDailyUsageUncached(t.Context(), usagedb.UsageFilter{From: "2026-06-16", To: "2026-06-16"})
 		require.NoError(t, err)
 		rows, err := d.GetSessionUsageRows(t.Context(), []string{"s"})
 		require.NoError(t, err)
@@ -52,8 +53,8 @@ func TestUsageCounterReadsMatchWhilePending(t *testing.T) {
 		return all, bounded, rows, report, day
 	}
 	a, b, c, report, day := capture()
-	assert.Equal(t, 12, a.(db.DailyUsageResult).Totals.OutputTokens)
-	legacy, err := d.GetDailyUsageLegacy(t.Context(), db.UsageFilter{})
+	assert.Equal(t, 12, a.(usagedb.DailyUsageResult).Totals.OutputTokens)
+	legacy, err := d.GetDailyUsageLegacy(t.Context(), usagedb.UsageFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 12, legacy.Totals.OutputTokens)
 	assert.Equal(t, wantLegacy.Totals.TotalCost, legacy.Totals.TotalCost)

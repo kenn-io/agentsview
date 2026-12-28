@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
 	"golang.org/x/sync/semaphore"
@@ -34,7 +35,7 @@ type Store struct {
 	ownedDB         *sql.DB
 	readTx          *sql.Tx
 	pricingSnapshot *pricingSnapshot
-	usageCache      *db.UsageCacheReader
+	usageCache      *usagedb.UsageCacheReader
 	activityDisk    kept.Disk
 	trendsDisk      kept.Disk
 	trendsIdentity  string
@@ -78,15 +79,15 @@ type storeRuntime struct {
 	customPricing       map[string]config.CustomModelRate
 	pricingGeneration   uint64
 	usageIdentityDenied atomic.Bool
-	dailyUsage          kept.Reads[db.DailyUsageResult]
+	dailyUsage          kept.Reads[usagedb.DailyUsageResult]
 	analytics           kept.Reads[[]byte]
 	search              kept.Reads[searchdb.SearchPage]
-	planUsage           kept.Reads[*db.PlanUsageCountSummary]
-	topUsage            kept.Reads[[]db.TopSessionEntry]
+	planUsage           kept.Reads[*usagedb.PlanUsageCountSummary]
+	topUsage            kept.Reads[[]usagedb.TopSessionEntry]
 	standbySearch       kept.Flights[snapshotResult[searchdb.SearchPage]]
-	standbyDaily        kept.Flights[snapshotResult[db.DailyUsageResult]]
-	standbyPlan         kept.Flights[snapshotResult[*db.PlanUsageCountSummary]]
-	standbyTop          kept.Flights[snapshotResult[[]db.TopSessionEntry]]
+	standbyDaily        kept.Flights[snapshotResult[usagedb.DailyUsageResult]]
+	standbyPlan         kept.Flights[snapshotResult[*usagedb.PlanUsageCountSummary]]
+	standbyTop          kept.Flights[snapshotResult[[]usagedb.TopSessionEntry]]
 
 	// vectorMu guards the semantic-search seam. vectorSearcher is the PG
 	// vector searcher wired at pg serve startup when a generation matches

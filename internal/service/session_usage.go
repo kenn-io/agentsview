@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -27,14 +28,14 @@ type SessionUsageRequest struct {
 // its full per-row breakdown. Plan and Coverage expose the session's plan
 // usage row the way the HTTP usage response does.
 type SessionUsageReport struct {
-	db.SessionUsage
+	usagedb.SessionUsage
 	Plan     *db.PlanUsageView       `json:"plan_usage,omitempty"`
 	Coverage *db.CaptureCoverageView `json:"capture_coverage,omitempty"`
 }
 
 // NewSessionUsageReport wraps a usage result read from a store. It fills
 // an empty agent from the session ID prefix.
-func NewSessionUsageReport(u *db.SessionUsage) *SessionUsageReport {
+func NewSessionUsageReport(u *usagedb.SessionUsage) *SessionUsageReport {
 	if u.Agent == "" {
 		if def, ok := parser.AgentByPrefix(u.SessionID); ok {
 			u.Agent = string(def.Type)
@@ -54,7 +55,7 @@ func LoadSessionUsage(
 	ctx context.Context, store archivedb.Store, req SessionUsageRequest,
 ) (*SessionUsageReport, error) {
 	var (
-		u   *db.SessionUsage
+		u   *usagedb.SessionUsage
 		err error
 	)
 	if req.OwnOnly {
@@ -65,7 +66,7 @@ func LoadSessionUsage(
 	if err != nil || u == nil {
 		return nil, err
 	}
-	if u.RecordedCost, err = db.SummarizeRecordedCost(u.Breakdown); err != nil {
+	if u.RecordedCost, err = usagedb.SummarizeRecordedCost(u.Breakdown); err != nil {
 		return nil, err
 	}
 	return NewSessionUsageReport(u), nil

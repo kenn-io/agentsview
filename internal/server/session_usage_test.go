@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -196,7 +197,7 @@ func TestHandleSessionUsage_RollupUsesCopilotReportedSessionCost(t *testing.T) {
 			Source: "shutdown", Model: controlledSessionUsageModel,
 			InputTokens: 1000, OutputTokens: 500,
 			Cost: &reportedRootCost, CostStatus: "exact",
-			CostSource: db.CopilotReportedCostSource,
+			CostSource: usagedb.CopilotReportedCostSource,
 			OccurredAt: tsSeed, DedupKey: "final",
 		},
 	}))

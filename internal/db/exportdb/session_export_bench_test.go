@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 
 	"github.com/stretchr/testify/require"
@@ -253,14 +255,14 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runAll(b, New(analyticsdb.New(ro)), f.activeSince, true, f.activeCount)
+		runAll(b, New(analyticsdb.New(usagedb.New(ro))), f.activeSince, true, f.activeCount)
 	})
 	b.Run("all_cold_cache", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, false)
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runAll(b, New(analyticsdb.New(ro)), f.activeSince, true, f.activeCount)
+		runAll(b, New(analyticsdb.New(usagedb.New(ro))), f.activeSince, true, f.activeCount)
 	})
 	// Root-only windows that include one-shot and automated sessions, as
 	// reporting clients request them. The wide window matches more roots
@@ -275,7 +277,7 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		// Sessions 2000..7999 are active; every fifth one is a child.
 		since := time.Date(2026, 4, 1, 0, 10, 0, 0, time.UTC).
 			Add(2000 * 11 * time.Minute).Format(time.RFC3339)
-		runAll(b, New(analyticsdb.New(ro)), since, false, 4800)
+		runAll(b, New(analyticsdb.New(usagedb.New(ro))), since, false, 4800)
 	})
 	b.Run("all_warm_cache_roots_tiny", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
@@ -286,14 +288,14 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		// so the export loads their rollups in chunks.
 		since := time.Date(2026, 4, 1, 0, 10, 0, 0, time.UTC).
 			Add(7800 * 11 * time.Minute).Format(time.RFC3339)
-		runAll(b, New(analyticsdb.New(ro)), since, false, 160)
+		runAll(b, New(analyticsdb.New(usagedb.New(ro))), since, false, 160)
 	})
 	b.Run("all_warm_cache_roots_narrow", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runAll(b, New(analyticsdb.New(ro)), f.activeSince, false, f.activeCount*4/5)
+		runAll(b, New(analyticsdb.New(usagedb.New(ro))), f.activeSince, false, f.activeCount*4/5)
 	})
 	b.Run("fields_start_folder", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, false)
@@ -301,7 +303,7 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 			`INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'bench-machine')`)
 		require.NoError(b, err)
 		roCore, err := db.OpenReadOnly(b.Context(), f.path)
-		ro := New(analyticsdb.New(roCore))
+		ro := New(analyticsdb.New(usagedb.New(roCore)))
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
 		ro.SetReportingMachine("bench-machine")
@@ -326,14 +328,14 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runPaginated(b, New(analyticsdb.New(ro)), f.activeSince, f.activeCount, 0)
+		runPaginated(b, New(analyticsdb.New(usagedb.New(ro))), f.activeSince, f.activeCount, 0)
 	})
 	b.Run("v8_paginated_warm_cache", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runPaginated(b, New(analyticsdb.New(ro)), f.activeSince, f.activeCount, export.SessionSummaryIDOrderSchemaVersion)
+		runPaginated(b, New(analyticsdb.New(usagedb.New(ro))), f.activeSince, f.activeCount, export.SessionSummaryIDOrderSchemaVersion)
 	})
 }
 
@@ -353,7 +355,7 @@ func BenchmarkSessionExportFolderFields(b *testing.B) {
 	_, err = fixture.db.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'bench-machine')`)
 	require.NoError(b, err)
 	fixture.db.SetReportingMachine("bench-machine")
-	exports := New(analyticsdb.New(fixture.db))
+	exports := New(analyticsdb.New(usagedb.New(fixture.db)))
 
 	type benchCase struct {
 		name    string

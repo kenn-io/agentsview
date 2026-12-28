@@ -264,7 +264,7 @@ func (b *openClawRecordBuilder) finish(
 // with provider/model on message itself. We map the token fields
 // onto the agentsview-native input_tokens/output_tokens/
 // cache_creation_input_tokens/cache_read_input_tokens keys that
-// internal/db/usage.go reads.
+// internal/db/usagedb/usage.go reads.
 //
 // The recorded cost (message.usage.cost.total) is kept as a recorded
 // cost: it prices the row only when the catalog has no rate for the

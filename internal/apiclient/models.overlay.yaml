@@ -218,16 +218,16 @@ actions:
         name: service
   - target: $.components.schemas.DbDailyUsageEntry
     update:
-      x-go-type: db.DailyUsageEntry
+      x-go-type: usagedb.DailyUsageEntry
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/usagedb
+        name: usagedb
   - target: $.components.schemas.DbHourlyUsageEntry
     update:
-      x-go-type: db.HourlyUsageEntry
+      x-go-type: usagedb.HourlyUsageEntry
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/usagedb
+        name: usagedb
   - target: $.components.schemas.DbPlanUsageView
     update:
       x-go-type: db.PlanUsageView
@@ -248,16 +248,16 @@ actions:
         name: recalldb
   - target: $.components.schemas.DbUsageSessionCounts
     update:
-      x-go-type: db.UsageSessionCounts
+      x-go-type: usagedb.UsageSessionCounts
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/usagedb
+        name: usagedb
   - target: $.components.schemas.DbUsageTotals
     update:
-      x-go-type: db.UsageTotals
+      x-go-type: usagedb.UsageTotals
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/usagedb
+        name: usagedb
   - target: $.components.schemas.ExportPricingBlock
     update:
       x-go-type: export.PricingBlock
@@ -296,10 +296,10 @@ actions:
         name: money
   - target: $.components.schemas.SessionUsageBreakdownResponse
     update:
-      x-go-type: db.SessionUsageBreakdownEntry
+      x-go-type: usagedb.SessionUsageBreakdownEntry
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/usagedb
+        name: usagedb
   - target: $.components.schemas.RawsyncManifest
     update:
       x-go-type: rawsync.Manifest

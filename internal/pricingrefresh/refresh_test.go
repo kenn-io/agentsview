@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
@@ -229,7 +230,7 @@ func TestRefreshIfStaleStoresGenAIDocumentWhenLiteLLMFails(t *testing.T) {
 	require.NotNil(t, stored)
 	assert.Equal(t, document.Version, stored.Version)
 	assert.Equal(t, "upstream-main", stored.SourceRef)
-	assert.Equal(t, db.GenAIPricingSourceFetched, stored.Source)
+	assert.Equal(t, usagedb.GenAIPricingSourceFetched, stored.Source)
 	assert.Equal(t, raw, stored.Data)
 }
 

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -1561,7 +1562,7 @@ func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
 		assert.Equal(t, tc.output, usage.TotalOutputTokens)
 		assert.True(t, usage.HasCost)
 		assert.Equal(t, tc.cost, usage.Cost.Microdollars)
-		daily, err := database.GetDailyUsage(ctx, db.UsageFilter{From: "2026-12-01", To: "2026-12-01", Timezone: "UTC"})
+		daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-12-01", To: "2026-12-01", Timezone: "UTC"})
 		require.NoError(t, err)
 		assert.Equal(t, tc.cost, daily.Totals.TotalCost.Microdollars)
 	}
@@ -1865,7 +1866,7 @@ func TestClaudeCostStateUpgradeKeepsSessionTotalApart(t *testing.T) {
 		assert.Equal(t, int64(750_000), usage.SessionTotal.Cost.Microdollars)
 		require.Len(t, usage.SessionTotal.Models, 1)
 		assert.Equal(t, int64(530), usage.SessionTotal.Models[0].OutputTokens)
-		daily, err := database.GetDailyUsage(ctx, db.UsageFilter{From: "2026-10-08", To: "2026-10-08", Timezone: "UTC"})
+		daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-10-08", To: "2026-10-08", Timezone: "UTC"})
 		require.NoError(t, err)
 		assert.Equal(t, int64(2_000), daily.Totals.TotalCost.Microdollars, "usage totals exclude the session total")
 		assert.Equal(t, 500, daily.Totals.OutputTokens)

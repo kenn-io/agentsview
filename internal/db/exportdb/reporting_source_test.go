@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -288,7 +289,7 @@ func seedReportingSourceFixture(t *testing.T, d *db.DB) {
 		t.Context(), "reporting-source-archive",
 		"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	))
-	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
+	require.NoError(t, usagedb.New(d).UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  "range-model",
 		InputPerMTok:  money.MustParseDollars("2"),
 		OutputPerMTok: money.MustParseDollars("4"),
@@ -309,13 +310,13 @@ func seedReportingSourceFixture(t *testing.T, d *db.DB) {
 		Agent: "agent-usage", StartedAt: coretest.Ptr("2026-07-27T08:00:00Z"),
 		EndedAt: coretest.Ptr("2026-07-27T08:01:00Z"),
 	}))
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "range-usage-only", []db.UsageEvent{{
+	require.NoError(t, usagedb.New(d).ReplaceSessionUsageEvents(t.Context(), "range-usage-only", []db.UsageEvent{{
 		Source: "usage-source", Model: "usage-model", InputTokens: 7,
 		OutputTokens: 3, Cost: &reportedCost, CostStatus: "exact",
 		CostSource: "reported", OccurredAt: "2026-07-28T09:05:00Z",
 		DedupKey: "usage-only-row",
 	}}))
-	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{
+	require.NoError(t, usagedb.New(d).InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{
 		OccurredAt: "2026-07-28T09:06:00Z", Model: "cursor-model", Kind: "usage",
 		InputTokens: 5, OutputTokens: 2, Charged: money.MustParseDollars("0.001"),
 		DedupKey: "cursor-row",
@@ -339,7 +340,7 @@ func seedReportingLongRangeFixture(t *testing.T, d *db.DB) {
 		{SessionID: "long-range", Ordinal: 1, Role: "user", Timestamp: "2026-07-01T00:00:00Z"},
 		{SessionID: "long-range", Ordinal: 2, Role: "assistant", Timestamp: "2026-07-30T23:00:00Z", Model: "long-model"},
 	}))
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "long-range", []db.UsageEvent{
+	require.NoError(t, usagedb.New(d).ReplaceSessionUsageEvents(t.Context(), "long-range", []db.UsageEvent{
 		{Source: "long-source", Model: "long-model", OccurredAt: "2026-07-01T12:00:00Z", DedupKey: "first"},
 		{Source: "long-source", Model: "long-model", OccurredAt: "2026-07-30T12:00:00Z", DedupKey: "second"},
 	}))
@@ -366,7 +367,7 @@ func TestReportingSourceForDateCopiesOnlyTheDatesRows(t *testing.T) {
 				SessionID: id, Ordinal: ordinal, Timestamp: start,
 			})
 			source.usageCandidates = append(source.usageCandidates, analyticsdb.ActivityReportUsageCandidate{
-				Scan: db.DailyUsageScanRow{
+				Scan: usagedb.DailyUsageScanRow{
 					SessionID: id, Ts: fmt.Sprintf("2026-07-%02dT10:30:00Z", day),
 				},
 			})

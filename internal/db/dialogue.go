@@ -125,7 +125,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 			}
 		}
 		done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
-			if err := db.lockWriterCtx(ctx); err != nil {
+			if err := db.LockWriterCtx(ctx); err != nil {
 				return false, err
 			}
 			defer db.Mu.Unlock()

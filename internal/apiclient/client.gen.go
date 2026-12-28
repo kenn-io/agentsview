@@ -20,6 +20,7 @@ import (
 	rebuilddb "go.kenn.io/agentsview/internal/db/rebuilddb"
 	recalldb "go.kenn.io/agentsview/internal/db/recalldb"
 	searchdb "go.kenn.io/agentsview/internal/db/searchdb"
+	usagedb "go.kenn.io/agentsview/internal/db/usagedb"
 	export "go.kenn.io/agentsview/internal/export"
 	kata "go.kenn.io/agentsview/internal/kata"
 	money "go.kenn.io/agentsview/internal/money"
@@ -33558,7 +33559,7 @@ func (d DBCursorConversationCount) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBDailyUsageEntry = db.DailyUsageEntry
+type DBDailyUsageEntry = usagedb.DailyUsageEntry
 
 type DBDiagnosticEvent struct {
 	AcceptedAt time.Time `json:"accepted_at" validate:"required"`
@@ -33655,7 +33656,7 @@ type DBFrictionRetry struct {
 	MessageOrdinal int64 `json:"message_ordinal"`
 }
 
-type DBHourlyUsageEntry = db.HourlyUsageEntry
+type DBHourlyUsageEntry = usagedb.HourlyUsageEntry
 
 type DBMachineBreakdown struct {
 	CacheCreationTokens int64      `json:"cacheCreationTokens"`
@@ -34728,9 +34729,9 @@ func (d DBTrendSeries) Validate() error {
 
 type DBTrendsTermsResponse = analyticsdb.TrendsTermsResponse
 
-type DBUsageSessionCounts = db.UsageSessionCounts
+type DBUsageSessionCounts = usagedb.UsageSessionCounts
 
-type DBUsageTotals = db.UsageTotals
+type DBUsageTotals = usagedb.UsageTotals
 
 type DiagnosticAppendInputBody struct {
 	ID         string     `json:"id" validate:"required"`
@@ -36822,7 +36823,7 @@ func (s SessionToolSequencesResponse) Validate() error {
 	return errors
 }
 
-type SessionUsageBreakdownResponse = db.SessionUsageBreakdownEntry
+type SessionUsageBreakdownResponse = usagedb.SessionUsageBreakdownEntry
 
 type SessionUsageResponse struct {
 	Agent               string                          `json:"agent" validate:"required"`

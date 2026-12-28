@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -48,7 +49,7 @@ func TestCodexCacheWriteTokensPriceAtCacheWriteRate(t *testing.T) {
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentCodex, []string{sessions})
 	seedCodexCacheWritePricing(t, env.db)
 
-	syncRollout := func(t *testing.T, uuid string, input, output, cached, cacheWrite int) *db.SessionUsage {
+	syncRollout := func(t *testing.T, uuid string, input, output, cached, cacheWrite int) *usagedb.SessionUsage {
 		t.Helper()
 		path := env.writeCodexSession(
 			t, filepath.Join("2026", "09", "15"),
@@ -75,7 +76,7 @@ func TestCodexCacheWriteTokensPriceAtCacheWriteRate(t *testing.T) {
 		assert.Equal(t, 40000, row.CacheReadInputTokens)
 		assert.Equal(t, 10000, row.OutputTokens)
 
-		daily, err := env.db.GetDailyUsage(t.Context(), db.UsageFilter{
+		daily, err := env.db.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 			From: "2026-09-15", To: "2026-09-15", Agent: "codex",
 		})
 		require.NoError(t, err)

@@ -7,11 +7,11 @@ import (
 	"fmt"
 )
 
-// migrateMoneyColumnsLocked performs the one-way, transactional conversion
+// MigrateMoneyColumnsLocked performs the one-way, transactional conversion
 // from floating-point dollars/cents to signed 64-bit microdollars. SQLite
 // cannot change column types in place, so each affected table is rebuilt while
 // preserving row IDs, constraints, and indexes.
-func migrateMoneyColumnsLocked(ctx context.Context, w *WriteHandle) error {
+func MigrateMoneyColumnsLocked(ctx context.Context, w *WriteHandle) error {
 	tableStates := map[string]bool{}
 	for _, table := range []struct {
 		name   string

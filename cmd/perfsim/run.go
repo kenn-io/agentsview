@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	syncengine "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -122,7 +123,7 @@ func run(ctx context.Context, o options, dir string) (report, error) {
 		{"analytics_summary", func() error { _, err := database.GetAnalyticsSummary(ctx, filter); return err }},
 		{"analytics_activity", func() error { _, err := database.GetAnalyticsActivity(ctx, filter, "day"); return err }},
 		{"daily_usage", func() error {
-			_, err := database.GetDailyUsage(ctx, db.UsageFilter{From: filter.From, To: filter.To, Timezone: "UTC"})
+			_, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{From: filter.From, To: filter.To, Timezone: "UTC"})
 			return err
 		}},
 		{"search", func() error { _, err := database.Search(ctx, db.SearchFilter{Query: "latency", Limit: 50}); return err }},

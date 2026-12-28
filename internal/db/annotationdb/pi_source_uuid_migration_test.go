@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,8 +58,8 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 	seed("pi:fork", "pi", first, "deadbeef", 23)
 	seed("omp:other", "omp", first, "deadbeef", 23)
 	seed("pi:v1", "pi", first, "", 0)
-	filter := db.UsageFilter{Agent: "pi", From: "2026-12-10", To: "2026-12-10", Timezone: "UTC"}
-	require.Equal(t, 23, coretest.GetDailyUsageRollupForTest(t, d.DB, filter).Totals.OutputTokens)
+	filter := usagedb.UsageFilter{Agent: "pi", From: "2026-12-10", To: "2026-12-10", Timezone: "UTC"}
+	require.Equal(t, 23, getDailyUsageRollupForTest(t, d.DB, filter).Totals.OutputTokens)
 	revision := func(id string) string {
 		s, err := d.GetSession(ctx, id)
 		require.NoError(t, err)
@@ -100,11 +101,11 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 	assert.NotEqual(t, before, after)
 	assert.Equal(t, other, revision("omp:other"))
 	assert.Equal(t, empty, revision("pi:v1"))
-	rollup := coretest.GetDailyUsageRollupForTest(t, d.DB, filter)
-	assert.Equal(t, coretest.GetDailyUsageLegacyForRollupTest(t, d.DB, filter), rollup)
+	rollup := getDailyUsageRollupForTest(t, d.DB, filter)
+	assert.Equal(t, getDailyUsageLegacyForRollupTest(t, d.DB, filter), rollup)
 	assert.Equal(t, 200, rollup.Totals.InputTokens)
 	assert.Equal(t, 30, rollup.Totals.OutputTokens)
-	counts, err := d.GetUsageSessionCounts(ctx, filter)
+	counts, err := usagedb.New(d.DB).GetUsageSessionCounts(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, 2, counts.Total)
 	msgs[0].SourceUUID += "@" + prompt

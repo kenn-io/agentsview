@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -411,7 +413,7 @@ func TestToolsPartsAppendAndProjectMove(t *testing.T) {
 
 func TestToolsPartsFreshArchive(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
-	d := New(coretest.TestFreshDB(t))
+	d := New(usagedb.New(coretest.TestFreshDB(t)))
 	ctx := t.Context()
 	coretest.InsertSession(t, d.DB, "a", "project")
 	msg := coretest.AsstMsgAt("a", 0, "call", "2025-03-10T12:00:00Z")
@@ -458,7 +460,7 @@ func TestToolsPartsMigrationInvalidatesOldParts(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d := New(coretest.OpenUnmanaged(t, path, "archive"))
+	d := New(usagedb.New(coretest.OpenUnmanaged(t, path, "archive")))
 	coretest.InsertSession(t, d.DB, "a", "project")
 	msg := coretest.AsstMsgAt("a", 0, "call", "2025-03-10T12:00:00Z")
 	msg.ToolCalls = []db.ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
@@ -475,7 +477,7 @@ func TestToolsPartsMigrationInvalidatesOldParts(t *testing.T) {
 	require.NoError(t, d.Close())
 	dReopened476, err := db.Open(ctx, path)
 	require.NoError(t, err)
-	d = New(dReopened476)
+	d = New(usagedb.New(dReopened476))
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	_, err = d.Writer().ExecContext(ctx, `CREATE TABLE tools_update_count(n INTEGER NOT NULL); INSERT INTO tools_update_count VALUES(0); CREATE TRIGGER count_tools_update AFTER UPDATE OF tools_generation ON sessions BEGIN UPDATE tools_update_count SET n=n+1; END`)
 	require.NoError(t, err)
@@ -491,7 +493,7 @@ func TestToolsPartsMigrationInvalidatesOldParts(t *testing.T) {
 	require.NoError(t, d.Close())
 	dReopened491, err := db.Open(ctx, path)
 	require.NoError(t, err)
-	d = New(dReopened491)
+	d = New(usagedb.New(dReopened491))
 	var generation *string
 	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT tools_generation FROM sessions WHERE id='a'`).Scan(&generation))
 	require.Nil(t, generation)
@@ -544,7 +546,7 @@ func TestToolsPartsTimeAndLocalFilters(t *testing.T) {
 
 func TestToolsPartsFreshMessageMetadata(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
-	d := New(coretest.TestFreshDB(t))
+	d := New(usagedb.New(coretest.TestFreshDB(t)))
 	ctx := t.Context()
 	coretest.InsertSession(t, d.DB, "a", "project")
 	msg := coretest.AsstMsgAt("a", 0, "call", "2025-03-10T12:00:00Z")
@@ -590,7 +592,7 @@ func TestToolsPartsRestoredBackupDiverges(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "archive.db")
 			backup := filepath.Join(dir, "backup.db")
-			d := New(coretest.OpenUnmanaged(t, path, "archive"))
+			d := New(usagedb.New(coretest.OpenUnmanaged(t, path, "archive")))
 			coretest.InsertSession(t, d.DB, "a", "project")
 			msg := coretest.AsstMsgAt("a", 0, "call", "2025-03-10T12:00:00Z")
 			msg.ToolCalls = []db.ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
@@ -621,7 +623,7 @@ func TestToolsPartsRestoredBackupDiverges(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, bytes, 0o600))
 			dReopened620, err := db.Open(ctx, path)
 			require.NoError(t, err)
-			d = New(dReopened620)
+			d = New(usagedb.New(dReopened620))
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			insert("Grep")
 			got, err := d.analyticsTools(ctx, f)

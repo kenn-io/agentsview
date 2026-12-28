@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
 )
@@ -20,7 +21,7 @@ import (
 func TestSQLiteActivityReportRowStatusPricingBandRequestScope(t *testing.T) {
 	t.Parallel()
 	resolver := coretest.PricingBandTestResolver()
-	cost, priced, contributes, err := sqliteActivityReportRowStatus(db.DailyUsageScanRow{
+	cost, priced, contributes, err := sqliteActivityReportRowStatus(usagedb.DailyUsageScanRow{
 		MessageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
 		UsageSource:    "usage-event",
 		Model:          "banded-model",
@@ -199,7 +200,7 @@ func TestGetDailyUsage_KimiAliasPricing(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			day := tt.ts[:10]
-			result, err := d.GetDailyUsage(ctx, db.UsageFilter{
+			result, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{
 				From:     day,
 				To:       day,
 				Timezone: "UTC",

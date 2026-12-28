@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 )
@@ -133,8 +134,8 @@ func (store *Analytics) keptActivityChangesValid(ctx context.Context, oldRevisio
 			return false, err
 		}
 		rangeStartUTC, rangeEndUTC := ActivityReportRangeBoundsUTC(q)
-		usageLowerBound := db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
-		usageUpperBound := db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+		usageLowerBound := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+		usageUpperBound := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 		where, args := activityReportSessionSelectionWhere(
 			filter, rangeStartUTC, rangeEndUTC,
 		)
@@ -166,7 +167,7 @@ func (store *Analytics) keptActivityChangesValid(ctx context.Context, oldRevisio
 			FROM json_each(?) changed
 			JOIN messages m ON m.session_id = changed.value
 			JOIN sessions s ON s.id = m.session_id
-			WHERE `+db.UsageMessageEligibility+`
+			WHERE `+usagedb.UsageMessageEligibility+`
 				AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') >= ?
 				AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') <= ?
 				AND `+activityReportClaudePeerPredicate("(SELECT value FROM json_each(?))")+`)`,

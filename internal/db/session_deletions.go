@@ -121,11 +121,11 @@ func (db *DB) LoadSessionDeletionDelta(
 func (db *DB) LoadSessionDeletionChanges(
 	ctx context.Context, afterRevision, throughRevision int64,
 ) ([]string, error) {
-	return db.loadSessionJournalChanges(ctx, "session_deletion_changes", "session deletion", afterRevision, throughRevision)
+	return db.LoadSessionJournalChanges(ctx, "session_deletion_changes", "session deletion", afterRevision, throughRevision)
 }
 
 // table is an internal schema name, never caller-supplied input.
-func (db *DB) loadSessionJournalChanges(
+func (db *DB) LoadSessionJournalChanges(
 	ctx context.Context, table, description string, afterRevision, throughRevision int64,
 ) ([]string, error) {
 	if ctx == nil {

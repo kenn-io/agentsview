@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
@@ -160,7 +161,7 @@ func seedUsagePriceFixture(t *testing.T) (*archivedb.DB, Target) {
 			UsageEvents: []db.UsageEvent{{
 				Source: "copilot-shutdown", Model: "claude-test", InputTokens: 50,
 				Cost:       &copilotCost,
-				CostStatus: "reported", CostSource: db.CopilotReportedCostSource,
+				CostStatus: "reported", CostSource: usagedb.CopilotReportedCostSource,
 				OccurredAt: at(42), DedupKey: "copilot-total",
 			}},
 		},
@@ -190,8 +191,8 @@ func seedUsagePriceFixture(t *testing.T) (*archivedb.DB, Target) {
 	return local, target
 }
 
-func usagePriceFilters() map[string]db.UsageFilter {
-	return map[string]db.UsageFilter{
+func usagePriceFilters() map[string]usagedb.UsageFilter {
+	return map[string]usagedb.UsageFilter{
 		"utc":        {Timezone: "UTC"},
 		"breakdowns": {Timezone: "UTC", Breakdowns: true},
 		"branches":   {Timezone: "UTC", BranchBreakdowns: true},
@@ -209,7 +210,7 @@ func usagePriceFilters() map[string]db.UsageFilter {
 // them. The project identity map is resolved by separate code and is covered
 // elsewhere. Push publishes the archive's "local" machine under the pusher's
 // machine name, so SQLite results are compared under that name.
-func dailyUsageWire(t *testing.T, result db.DailyUsageResult, sqlite bool) string {
+func dailyUsageWire(t *testing.T, result usagedb.DailyUsageResult, sqlite bool) string {
 	t.Helper()
 	if sqlite {
 		for i := range result.Daily {
@@ -249,7 +250,7 @@ type usageGroupRowStats struct {
 }
 
 func dailyUsageGroupRowStats(
-	t *testing.T, store *Store, filter db.UsageFilter,
+	t *testing.T, store *Store, filter usagedb.UsageFilter,
 ) usageGroupRowStats {
 	t.Helper()
 	catalog, err := chLoadPricingCatalog(t.Context(), store.conn, store.customPricing)
@@ -282,7 +283,7 @@ func newUsagePriceStore(t *testing.T) (*Store, *Sync, *archivedb.DB) {
 	return store, syncer, local
 }
 
-func modelCost(t *testing.T, result db.DailyUsageResult, model string) money.Money {
+func modelCost(t *testing.T, result usagedb.DailyUsageResult, model string) money.Money {
 	t.Helper()
 	var total money.Money
 	for _, day := range result.Daily {
@@ -298,7 +299,7 @@ func modelCost(t *testing.T, result db.DailyUsageResult, model string) money.Mon
 	return total
 }
 
-func normalizeSQLiteTopSessions(t *testing.T, entries []db.TopSessionEntry) {
+func normalizeSQLiteTopSessions(t *testing.T, entries []usagedb.TopSessionEntry) {
 	t.Helper()
 	for i := range entries {
 		if entries[i].StartedAt != "" {
@@ -336,7 +337,7 @@ func TestDailyUsagePersistedPricesMatchSQLite(t *testing.T) {
 	t.Parallel()
 	store, _, local := newUsagePriceStore(t)
 	assertDailyUsageParity(t, local, store)
-	for _, filter := range []db.UsageFilter{{}, {Model: " , "}, {ExcludeModel: " , "}, {Model: " , ", ExcludeModel: " , "}} {
+	for _, filter := range []usagedb.UsageFilter{{}, {Model: " , "}, {ExcludeModel: " , "}, {Model: " , ", ExcludeModel: " , "}} {
 		filter.Agent, filter.Timezone = "copilot", "UTC"
 		daily, err := store.GetDailyUsage(t.Context(), filter)
 		require.NoError(t, err)
@@ -349,7 +350,7 @@ func TestDailyUsagePersistedPricesMatchSQLite(t *testing.T) {
 
 	// Only the Copilot authoritative cost stays an explicit row; every other
 	// event arrives summed.
-	stats := dailyUsageGroupRowStats(t, store, db.UsageFilter{Timezone: "UTC"})
+	stats := dailyUsageGroupRowStats(t, store, usagedb.UsageFilter{Timezone: "UTC"})
 	assert.Equal(t, 1, stats.explicit)
 	assert.Less(t, stats.rows, stats.events)
 }
@@ -393,20 +394,20 @@ func TestDailyUsageCodexAutoReviewPricesAsLuna(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	assertDailyUsageParity(t, local, store)
 
-	filter := db.UsageFilter{Timezone: "UTC", Agent: "codex", Breakdowns: true}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Agent: "codex", Breakdowns: true}
 	got, err := store.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	review := modelCost(t, got, pricingpkg.CodexAutoReviewModelName)
 	assert.NotZero(t, review.Microdollars, "auto-review cost")
 	assert.Equal(t, modelCost(t, got, pricingpkg.GPT56LunaCanonical), review)
-	stats := dailyUsageGroupRowStats(t, store, db.UsageFilter{Timezone: "UTC", Agent: "codex"})
+	stats := dailyUsageGroupRowStats(t, store, usagedb.UsageFilter{Timezone: "UTC", Agent: "codex"})
 	assert.Zero(t, stats.explicit)
 }
 
 func TestDailyUsagePersistedPricesKeepRequestRounding(t *testing.T) {
 	t.Parallel()
 	store, _, _ := newUsagePriceStore(t)
-	got, err := store.GetDailyUsage(t.Context(), db.UsageFilter{
+	got, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		Timezone: "UTC", Agent: "hermes",
 	})
 	require.NoError(t, err)
@@ -454,7 +455,7 @@ func TestDailyUsagePricesMissingRecordsForTheRead(t *testing.T) {
 	_, err = syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 
-	filter := db.UsageFilter{Timezone: "UTC", Breakdowns: true}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 	warm, err := store.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	warmStats := dailyUsageGroupRowStats(t, store, filter)
@@ -490,7 +491,7 @@ func TestDailyUsagePricesFollowSourceUpdatesAndDeletes(t *testing.T) {
 	_, err := syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	assertDailyUsageParity(t, local, store)
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	assert.Equal(t, 1, dailyUsageGroupRowStats(t, store, filter).explicit,
 		"the pushed batch prices its own new events")
 
@@ -504,7 +505,7 @@ func TestDailyUsagePricesFollowSourceUpdatesAndDeletes(t *testing.T) {
 	_, err = syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	assertDailyUsageParity(t, local, store)
-	got, err := store.GetDailyUsage(t.Context(), db.UsageFilter{
+	got, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		Timezone: "UTC", Agent: "hermes",
 	})
 	require.NoError(t, err)
@@ -535,12 +536,12 @@ func TestDailyUsagePricesFollowPricingRefresh(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, before.digest, after.digest)
 	assertDailyUsageParity(t, local, store)
-	filter := db.UsageFilter{Timezone: "UTC", Agent: "hermes"}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Agent: "hermes"}
 	got, err := store.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	// 0.8 and 1.6 microdollars round to 1 and 2: 5*1 + 3*2.
 	assert.Equal(t, money.Money{Microdollars: 11}, modelCost(t, got, "round-test"))
-	stats := dailyUsageGroupRowStats(t, store, db.UsageFilter{Timezone: "UTC"})
+	stats := dailyUsageGroupRowStats(t, store, usagedb.UsageFilter{Timezone: "UTC"})
 	assert.Equal(t, stats.rows, stats.explicit)
 
 	// The next push prices the mirror under the new digest and keeps the
@@ -548,7 +549,7 @@ func TestDailyUsagePricesFollowPricingRefresh(t *testing.T) {
 	_, err = syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assertDailyUsageParity(t, local, store)
-	stats = dailyUsageGroupRowStats(t, store, db.UsageFilter{Timezone: "UTC"})
+	stats = dailyUsageGroupRowStats(t, store, usagedb.UsageFilter{Timezone: "UTC"})
 	assert.Equal(t, 1, stats.explicit)
 	meta, err = readMetadata(ctx, store.conn, usagePricedDigestKey)
 	require.NoError(t, err)
@@ -572,7 +573,7 @@ func TestDailyUsageCustomRatesOverridePersistedPrices(t *testing.T) {
 	store.SetCustomPricing(custom)
 	assertDailyUsageParity(t, local, store)
 
-	got, err := store.GetDailyUsage(t.Context(), db.UsageFilter{
+	got, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		Timezone: "UTC", Agent: "hermes",
 	})
 	require.NoError(t, err)
@@ -595,7 +596,7 @@ func TestDailyUsageAliasTargetCustomRateOverridesPersistedPrice(t *testing.T) {
 			}
 			local.SetCustomPricing(custom)
 			store.SetCustomPricing(custom)
-			got, err := store.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC", Agent: "hermes"})
+			got, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC", Agent: "hermes"})
 			require.NoError(t, err)
 			assert.Equal(t, money.Money{Microdollars: 77}, modelCost(t, got, "round-test"))
 			assertDailyUsageParity(t, local, store)
@@ -614,7 +615,7 @@ func TestPushPricesCursorUsageAddedLater(t *testing.T) {
 	_, err := syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	assertDailyUsageParity(t, local, store)
-	stats := dailyUsageGroupRowStats(t, store, db.UsageFilter{Timezone: "UTC"})
+	stats := dailyUsageGroupRowStats(t, store, usagedb.UsageFilter{Timezone: "UTC"})
 	assert.Equal(t, 1, stats.explicit)
 }
 
@@ -757,13 +758,13 @@ func TestCopilotCostFollowsLatestEvent(t *testing.T) {
 			{
 				Source: "shutdown", Model: "zzz-model", InputTokens: 5,
 				Cost: &firstCost, CostStatus: "exact",
-				CostSource: db.CopilotReportedCostSource,
+				CostSource: usagedb.CopilotReportedCostSource,
 				OccurredAt: "2026-01-12T05:01:00.000Z", DedupKey: "copilot-order-first",
 			},
 			{
 				Source: "shutdown", Model: "aaa-model", InputTokens: 5,
 				Cost: &latestCost, CostStatus: "exact",
-				CostSource: db.CopilotReportedCostSource,
+				CostSource: usagedb.CopilotReportedCostSource,
 				OccurredAt: "2026-01-12T05:02:00.000Z", DedupKey: "copilot-order-latest",
 			},
 		},
@@ -779,8 +780,8 @@ func TestCopilotCostFollowsLatestEvent(t *testing.T) {
 	_, err = store.DB().ExecContext(t.Context(), "SYSTEM WAIT VIEW prepare_usage")
 	require.NoError(t, err)
 
-	filter := db.UsageFilter{Timezone: "UTC", Agent: "copilot"}
-	costOf := func(entries []db.TopSessionEntry) money.Money {
+	filter := usagedb.UsageFilter{Timezone: "UTC", Agent: "copilot"}
+	costOf := func(entries []usagedb.TopSessionEntry) money.Money {
 		for _, e := range entries {
 			if e.SessionID == session.ID {
 				return e.Cost
@@ -809,11 +810,11 @@ func TestTopSessionsStoredPricesMatchSQLite(t *testing.T) {
 	t.Parallel()
 	rankings := map[string]struct {
 		sort       string
-		tokenTypes db.UsageTokenTypes
+		tokenTypes usagedb.UsageTokenTypes
 	}{
 		"cost":            {},
-		"tokens":          {sort: db.TopSessionsSortTokens},
-		"tokens selected": {sort: db.TopSessionsSortTokens, tokenTypes: db.UsageTokenTypeCacheRead},
+		"tokens":          {sort: usagedb.TopSessionsSortTokens},
+		"tokens selected": {sort: usagedb.TopSessionsSortTokens, tokenTypes: usagedb.UsageTokenTypeCacheRead},
 	}
 	for _, custom := range []map[string]config.CustomModelRate{
 		nil,
@@ -833,7 +834,7 @@ func TestTopSessionsStoredPricesMatchSQLite(t *testing.T) {
 			"the prepared usage must carry stored prices for this catalog")
 		filters := usagePriceFilters()
 		if custom == nil {
-			filters["grouped"] = db.UsageFilter{Timezone: "UTC", TopSessionsByGroup: true}
+			filters["grouped"] = usagedb.UsageFilter{Timezone: "UTC", TopSessionsByGroup: true}
 		}
 		for name, filter := range filters {
 			for rankingName, ranking := range rankings {
@@ -905,7 +906,7 @@ func TestTopSessionsRetriesWhenContextsChange(t *testing.T) {
 			changed <- repointPriceContext(t.Context(), syncer.conn, "changed-context")
 		}
 	}))
-	filter := db.UsageFilter{Timezone: "UTC", Model: "round-test"}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Model: "round-test"}
 	top, err := store.GetTopSessionsByCost(ctx, filter, 10)
 	require.NoError(t, <-changed)
 	require.NoError(t, err)
@@ -945,7 +946,7 @@ func TestTopSessionsPricePerRequestWhenRetriesExhaust(t *testing.T) {
 		}
 		changes <- repointPriceContext(t.Context(), syncer.conn, fmt.Sprintf("changed-context-%d", attempt))
 	}))
-	filter := db.UsageFilter{Timezone: "UTC", Project: "gamma"}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Project: "gamma"}
 	top, err := store.GetTopSessionsByCost(ctx, filter, 20)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, attempts.Load())
@@ -972,7 +973,7 @@ func TestUsageReadsPriceRecordsWithoutContextsPerRequest(t *testing.T) {
 	require.NoError(t, err)
 
 	assertDailyUsageParity(t, local, store)
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	want, err := local.GetTopSessionsByCost(ctx, filter, 20)
 	require.NoError(t, err)
 	require.NotEmpty(t, want)

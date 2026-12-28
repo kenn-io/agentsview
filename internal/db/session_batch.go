@@ -1290,18 +1290,18 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			return fmt.Errorf("recording Codex cloud account: %w", err)
 		}
 	}
-	if err := replaceSessionUsageEventsTx(
+	if err := ReplaceSessionUsageEventsTx(
 		queries, write.Session.ID, write.UsageEvents, false,
 	); err != nil {
 		return err
 	}
-	if err := replaceSessionPlanUsageTx(
+	if err := ReplaceSessionPlanUsageTx(
 		queries, write.Session.ID, write.PlanUsage, false,
 	); err != nil {
 		return err
 	}
 	if write.ReplaceSessionTotal {
-		if err := replaceSessionUsageTotalTx(
+		if err := ReplaceSessionUsageTotalTx(
 			queries, write.Session.ID, write.SessionTotal, false,
 		); err != nil {
 			return err

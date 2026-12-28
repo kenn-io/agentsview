@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +28,7 @@ func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "source.db")
 		src := coretest.OpenUnmanaged(t, path, "source")
 		event := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:00:00Z", Model: "a"}
-		require.NoError(t, src.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{event}))
+		require.NoError(t, usagedb.New(src).InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{event}))
 		require.NoError(t, src.Close())
 		raw, err := sql.Open("sqlite3", path)
 		require.NoError(t, err)
@@ -80,10 +81,10 @@ func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
 			InputTokens: 12, DedupKey: "xai:item-a",
 		},
 	}
-	require.NoError(t, srcDB.InsertCursorUsageEvents(ctx, events), "InsertCursorUsageEvents src")
+	require.NoError(t, usagedb.New(srcDB).InsertCursorUsageEvents(ctx, events), "InsertCursorUsageEvents src")
 	stamp := time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, srcDB.RecordCursorAccountPoll(ctx, map[string][]string{"12": {db.CursorUsageEventDedupKey(events[0])}}, stamp, []db.CursorAccountHour{{UserID: "12", Start: time.Date(2026, 5, 14, 10, 0, 0, 0, time.UTC)}}))
-	wantFingerprint, err := srcDB.CursorUsageEventFingerprint(ctx)
+	require.NoError(t, usagedb.New(srcDB).RecordCursorAccountPoll(ctx, map[string][]string{"12": {db.CursorUsageEventDedupKey(events[0])}}, stamp, []usagedb.CursorAccountHour{{UserID: "12", Start: time.Date(2026, 5, 14, 10, 0, 0, 0, time.UTC)}}))
+	wantFingerprint, err := usagedb.New(srcDB).CursorUsageEventFingerprint(ctx)
 	require.NoError(t, err, "CursorUsageEventFingerprint src")
 	require.NoError(t, srcDB.CloseConnections(ctx), "CloseConnections src")
 	defer srcDB.Close()
@@ -91,7 +92,7 @@ func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
 	dstPath := filepath.Join(dir, "dst.db")
 	dstDB := New(coretest.OpenUnmanaged(t, dstPath, "dst"))
 	defer dstDB.Close()
-	require.NoError(t, dstDB.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{{
+	require.NoError(t, usagedb.New(dstDB.DB).InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{{
 		OccurredAt: "2026-01-01T00:00:00Z",
 		Model:      "stale-model",
 		Kind:       "USAGE_EVENT_KIND_USAGE_BASED",
@@ -100,10 +101,10 @@ func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
 
 	require.NoError(t, dstDB.CopySessionMetadataFrom(t.Context(), srcPath), "CopySessionMetadataFrom")
 
-	gotEvents, err := dstDB.GetCursorUsageEvents(ctx, 0)
+	gotEvents, err := usagedb.New(dstDB.DB).GetCursorUsageEvents(ctx, 0)
 	require.NoError(t, err, "GetCursorUsageEvents")
 	require.Len(t, gotEvents, 3, "account usage events")
-	gotFingerprint, err := dstDB.CursorUsageEventFingerprint(ctx)
+	gotFingerprint, err := usagedb.New(dstDB.DB).CursorUsageEventFingerprint(ctx)
 	require.NoError(t, err, "CursorUsageEventFingerprint dst")
 	assert.Equal(t, wantFingerprint, gotFingerprint,
 		"final metadata copy should preserve cursor usage rows verbatim")
@@ -944,7 +945,7 @@ func TestCopySyncStateFrom_OnlyCopiesDurableKeys(t *testing.T) {
 
 	srcPath := filepath.Join(dir, "src.db")
 	srcDB := coretest.OpenUnmanaged(t, srcPath, "src")
-	require.NoError(t, srcDB.SetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=", "2026-10-31T00:00:00Z,2026-11-30T22:59:59.999Z,2026-11-30T23:00:00Z"))
+	require.NoError(t, srcDB.SetSyncState(t.Context(), usagedb.CursorAttributionPendingPrefix+"since=,until=", "2026-10-31T00:00:00Z,2026-11-30T22:59:59.999Z,2026-11-30T23:00:00Z"))
 	require.NoError(t, srcDB.SetSyncState(t.Context(), "pg_push_marker_id", "marker-123"),
 		"seed source marker")
 	require.NoError(t, srcDB.SetSyncState(t.Context(), "artifact_origin_id", "laptop-a1b2c3"),
@@ -978,7 +979,7 @@ func TestCopySyncStateFrom_OnlyCopiesDurableKeys(t *testing.T) {
 	err := dstDB.CopySyncStateFrom(t.Context(), srcPath)
 	require.NoError(t, err, "CopySyncStateFrom")
 
-	gotPending, err := dstDB.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
+	gotPending, err := dstDB.GetSyncState(t.Context(), usagedb.CursorAttributionPendingPrefix+"since=,until=")
 	require.NoError(t, err)
 	assert.Equal(t, "2026-10-31T00:00:00Z,2026-11-30T22:59:59.999Z,2026-11-30T23:00:00Z", gotPending)
 

@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestSimulatorParsesAndAppendsBothProviders(t *testing.T) {
@@ -36,7 +37,7 @@ func TestSimulatorParsesAndAppendsBothProviders(t *testing.T) {
 		require.Len(t, messages, 8)
 		assert.Contains(t, messages[6].Content, "module 3.")
 	}
-	usage, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
+	usage, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 2400, usage.Totals.OutputTokens)
 }
@@ -82,7 +83,7 @@ func TestSimulatorScansSQLiteAndArchivesChildOnlyEdits(t *testing.T) {
 				assert.Contains(t, messages[8].Content, "module 4.")
 				assert.Equal(t, "Streaming part finalized after session metadata update.", messages[9].Content)
 			}
-			usage, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
+			usage, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
 			require.NoError(t, err)
 			assert.Equal(t, 2800, usage.Totals.OutputTokens)
 			producer, err := sql.Open("sqlite3", filepath.Join(data, "opencode", "opencode.db"))

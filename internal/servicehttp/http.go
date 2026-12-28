@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
@@ -1385,7 +1386,7 @@ func (b *httpBackend) SessionUsage(
 	if wire.SubagentCount != nil {
 		out.SubagentCount = int(*wire.SubagentCount)
 	}
-	if out.RecordedCost, err = db.SummarizeRecordedCost(out.Breakdown); err != nil {
+	if out.RecordedCost, err = usagedb.SummarizeRecordedCost(out.Breakdown); err != nil {
 		return nil, err
 	}
 	if wire.SessionTotal != nil {

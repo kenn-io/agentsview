@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -146,7 +147,7 @@ func writeCodexUsagePageAs(t *testing.T, root string, page int, crossDay, previo
 
 func dailyOutputTokens(t *testing.T, database *archivedb.DB) (map[string]int, int) {
 	t.Helper()
-	usage, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	usage, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-09-24", To: "2026-09-28", Timezone: "Asia/Shanghai",
 	})
 	require.NoError(t, err)
@@ -265,7 +266,7 @@ func TestCodexRevertPagesFormATree(t *testing.T) {
 		assert.Equal(t, "continuation", sess.RelationshipType)
 	}
 
-	usage, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	usage, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-09-01", To: "2026-09-03", Timezone: "UTC",
 	})
 	require.NoError(t, err)

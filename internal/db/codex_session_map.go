@@ -9,14 +9,14 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-type sqlContextExecer interface {
+type SQLContextExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
 // ExecWithoutCancel runs cleanup SQL even if the operation context was canceled.
 func ExecWithoutCancel(
 	ctx context.Context,
-	execer sqlContextExecer,
+	execer SQLContextExecer,
 	query string,
 	args ...any,
 ) (sql.Result, error) {

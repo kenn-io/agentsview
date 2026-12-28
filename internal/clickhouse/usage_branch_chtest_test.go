@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
@@ -83,7 +84,7 @@ type branchCost struct {
 
 // branchCosts flattens a day's breakdowns. The project keys are checked
 // separately against the day's project breakdowns.
-func branchCosts(breakdowns []db.BranchBreakdown) []branchCost {
+func branchCosts(breakdowns []usagedb.BranchBreakdown) []branchCost {
 	out := make([]branchCost, 0, len(breakdowns))
 	for _, b := range breakdowns {
 		out = append(out, branchCost{
@@ -160,7 +161,7 @@ func TestDailyUsageBranchBreakdowns(t *testing.T) {
 
 	check := func(name string) {
 		t.Helper()
-		daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+		daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 			Timezone: "UTC", Breakdowns: true, BranchBreakdowns: true,
 		})
 		require.NoError(t, err, name)

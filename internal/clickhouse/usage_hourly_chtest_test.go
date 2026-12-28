@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
-	"go.kenn.io/agentsview/internal/db/testdata/usagefixture"
+	"go.kenn.io/agentsview/internal/db/usagedb/testdata/usagefixture"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -17,7 +17,7 @@ func TestClickHouseHourlyUsageMatchesSQLiteAndDaily(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	local := dbtest.OpenTestDB(t)
-	usagefixture.SeedHourlyParity(t, local.DB, "ch")
+	usagefixture.SeedHourlyParity(t, local.Usage, "ch")
 
 	dsn, database := chtest.FreshDatabase(t)
 	target := Target{URL: dsn, Database: database}

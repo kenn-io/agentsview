@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -30,7 +31,7 @@ type sessionExportUsageCache struct {
 	hasAnyExceptions  bool
 	zoneSessions      int // installs in the rollup zone, one per cached session
 	dirty             map[string]bool
-	pricingIdentities *db.UsagePricingIdentities
+	pricingIdentities *usagedb.UsagePricingIdentities
 }
 
 func (c *sessionExportUsageCache) Close() {
@@ -129,15 +130,15 @@ func (store *Export) pinSessionExportUsageCache(
 		cacheDB = existing.DB
 		pin.releaseInMemory = rel
 	} else {
-		path := db.UsageCacheGenerationPath(store.Path(), db.UsageCacheFormatVersion, databaseID)
-		probe := db.ProbeUsageCache(ctx, path)
+		path := usagedb.UsageCacheGenerationPath(store.Path(), usagedb.UsageCacheFormatVersion, databaseID)
+		probe := usagedb.ProbeUsageCache(ctx, path)
 		if probe.Err != nil || !probe.Exists || !probe.Compatible || probe.SourceDatabaseID != databaseID {
 			return nil
 		}
 		// Hold a shared lease when the directory is writable so concurrent
 		// retirement cannot unlink the generation while we read it. On a
 		// read-only directory, skip the lease (nobody can unlink there anyway).
-		if l, leaseErr := db.AcquireUsageCacheLease(path); leaseErr == nil {
+		if l, leaseErr := usagedb.AcquireUsageCacheLease(path); leaseErr == nil {
 			pin.lease = l
 		}
 		roDB, openErr := sql.Open(db.SQLiteUsageDriverName, db.MakeDSN(path, true))
@@ -165,8 +166,8 @@ func (store *Export) pinSessionExportUsageCache(
 			CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER),
 			CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER),
 			COALESCE((SELECT value FROM usage_cache_metadata WHERE key = ?), '')`,
-		db.UsageCacheMetadataSourceMutation, db.UsageCacheMetadataDeletionRevision,
-		db.UsageCacheMetadataSourceDatabaseID,
+		usagedb.UsageCacheMetadataSourceMutation, usagedb.UsageCacheMetadataDeletionRevision,
+		usagedb.UsageCacheMetadataSourceDatabaseID,
 	).Scan(&pin.mutationRevision, &pin.deletionRevision, &sourceDatabaseID); err != nil ||
 		sourceDatabaseID != databaseID {
 		pin.close()
@@ -214,7 +215,7 @@ func (store *Export) openSessionExportUsageCache(
 		return nil
 	}
 
-	pricingIdentity := db.UsagePricingIdentityWithDigest(pricingDigest)
+	pricingIdentity := usagedb.UsagePricingIdentityWithDigest(pricingDigest)
 	zoneID, zoneChangeRev, foundZone, err := selectSessionExportRollupZone(
 		ctx, cacheTx, txChangeRev, pricingIdentity,
 	)
@@ -298,7 +299,7 @@ func (store *Export) openSessionExportUsageCache(
 		hasAnyExceptions:  hasAnyExceptions,
 		zoneSessions:      zoneSessions,
 		dirty:             dirty,
-		pricingIdentities: db.NewUsagePricingIdentities(resolver),
+		pricingIdentities: usagedb.NewUsagePricingIdentities(resolver),
 	}
 }
 
@@ -509,14 +510,14 @@ func (store *Export) attachSessionExportUsageWithCache(
 		}
 	}
 	resolver := export.NewPricingResolverWithDigest(pricingRows, pricingDigest)
-	var rateMemo *db.UsageRateMemo
+	var rateMemo *usagedb.UsageRateMemo
 	if txCache != nil {
 		if txCache.rateMemo == nil {
-			txCache.rateMemo = db.NewUsageRateMemo(resolver)
+			txCache.rateMemo = usagedb.NewUsageRateMemo(resolver)
 		}
 		rateMemo = txCache.rateMemo
 	} else {
-		rateMemo = db.NewUsageRateMemo(resolver)
+		rateMemo = usagedb.NewUsageRateMemo(resolver)
 	}
 
 	var usageCache *sessionExportUsageCache
@@ -560,7 +561,7 @@ func (store *Export) attachSessionExportUsageWithCache(
 				rows[i].ModelUsage = nil
 			}
 			resolver = export.NewPricingResolverWithDigest(pricingRows, pricingDigest)
-			rateMemo = db.NewUsageRateMemo(resolver)
+			rateMemo = usagedb.NewUsageRateMemo(resolver)
 			txCache.close()
 			if txCache != nil {
 				txCache.rateMemo = rateMemo
@@ -601,7 +602,7 @@ func attachSessionExportRawUsageBatched(
 	rows []SessionSummaryRow,
 	remaining []string,
 	resolver *export.PricingResolver,
-	rateMemo *db.UsageRateMemo,
+	rateMemo *usagedb.UsageRateMemo,
 ) error {
 	rowIdxByID := make(map[string]int, len(rows))
 	for i := range rows {
@@ -610,23 +611,23 @@ func attachSessionExportRawUsageBatched(
 	for start := 0; start < len(remaining); start += sessionExportRawFallbackBatch {
 		end := min(start+sessionExportRawFallbackBatch, len(remaining))
 		batchIDs := remaining[start:end]
-		accum := make(map[string]*db.SessionExportUsageAccum, len(batchIDs))
-		knownMeta := make(map[string]db.SessionExportUsageSessionMeta, len(batchIDs))
+		accum := make(map[string]*usagedb.SessionExportUsageAccum, len(batchIDs))
+		knownMeta := make(map[string]usagedb.SessionExportUsageSessionMeta, len(batchIDs))
 		for _, id := range batchIDs {
-			accum[id] = db.NewSessionExportUsageAccum()
+			accum[id] = usagedb.NewSessionExportUsageAccum()
 			idx := rowIdxByID[id]
 			startedAt := ""
 			if rows[idx].StartedAt != nil {
 				startedAt = *rows[idx].StartedAt
 			}
-			knownMeta[id] = db.SessionExportUsageSessionMeta{
+			knownMeta[id] = usagedb.SessionExportUsageSessionMeta{
 				Agent:     rows[idx].Agent,
 				StartedAt: startedAt,
 			}
 		}
-		if err := db.ForEachSessionUsageCreditWithMemo(
+		if err := usagedb.ForEachSessionUsageCreditWithMemo(
 			ctx, q, batchIDs, knownMeta, resolver, rateMemo,
-			func(credit db.SessionUsageCredit) error {
+			func(credit usagedb.SessionUsageCredit) error {
 				a, ok := accum[credit.Owner]
 				if !ok {
 					return nil
@@ -1070,7 +1071,7 @@ func (c *sessionExportUsageCache) fillSessionExportUsage(
 	rows []SessionSummaryRow,
 	preloaded *sessionExportBulkUsageCache,
 	resolver *export.PricingResolver,
-	rateMemo *db.UsageRateMemo,
+	rateMemo *usagedb.UsageRateMemo,
 ) ([]string, error) {
 	bulk := preloaded
 	if bulk == nil {
@@ -1167,7 +1168,7 @@ type sessionExportRollupRateKey struct {
 
 func resolveSessionExportRollupRate(
 	r *sessionExportDailyRollupRow,
-	rateMemo *db.UsageRateMemo,
+	rateMemo *usagedb.UsageRateMemo,
 	rollupRates map[sessionExportRollupRateKey]export.UsageRate,
 	rateTimestamps map[sessionExportRollupRateKey]string,
 ) (export.UsageRate, error) {
@@ -1197,10 +1198,10 @@ func resolveSessionExportRollupRate(
 func applySessionDailyRollupRows(
 	sessionRows []sessionExportDailyRollupRow,
 	resolver *export.PricingResolver,
-	rateMemo *db.UsageRateMemo,
+	rateMemo *usagedb.UsageRateMemo,
 	rollupRates map[sessionExportRollupRateKey]export.UsageRate,
 	rateTimestamps map[sessionExportRollupRateKey]string,
-) (*db.SessionModelUsage, error) {
+) (*usagedb.SessionModelUsage, error) {
 	var (
 		contributing bool
 		allPriced    = true
@@ -1215,7 +1216,7 @@ func applySessionDailyRollupRows(
 		firstComputed  bool
 		firstReported  bool
 		firstAllPriced = true
-		byModel        map[string]*db.SessionExportModelUsageAccum
+		byModel        map[string]*usagedb.SessionExportModelUsageAccum
 	)
 
 	for i := range sessionRows {
@@ -1279,8 +1280,8 @@ func applySessionDailyRollupRows(
 			}
 		} else {
 			if byModel == nil {
-				byModel = make(map[string]*db.SessionExportModelUsageAccum, 4)
-				byModel[firstModel] = &db.SessionExportModelUsageAccum{
+				byModel = make(map[string]*usagedb.SessionExportModelUsageAccum, 4)
+				byModel[firstModel] = &usagedb.SessionExportModelUsageAccum{
 					Contributing:             true,
 					InputTokens:              totalIn,
 					OutputTokens:             totalOut,
@@ -1300,7 +1301,7 @@ func applySessionDailyRollupRows(
 			totalReason += reasonTok
 			ma := byModel[r.reportedModel]
 			if ma == nil {
-				ma = &db.SessionExportModelUsageAccum{AllPriced: true}
+				ma = &usagedb.SessionExportModelUsageAccum{AllPriced: true}
 				byModel[r.reportedModel] = ma
 			}
 			ma.Contributing = true
@@ -1366,7 +1367,7 @@ func applySessionDailyRollupRows(
 		return emptySessionModelUsage(), nil
 	}
 	if byModel == nil {
-		return &db.SessionModelUsage{
+		return &usagedb.SessionModelUsage{
 			Models:                   []string{firstModel},
 			InputTokens:              totalIn,
 			OutputTokens:             totalOut,
@@ -1375,7 +1376,7 @@ func applySessionDailyRollupRows(
 			ReasoningTokens:          totalReason,
 			Cost:                     totalCost,
 			HasCost:                  allPriced,
-			ByModel: map[string]db.SessionModelUsageBreakdown{
+			ByModel: map[string]usagedb.SessionModelUsageBreakdown{
 				firstModel: {
 					Model:                    firstModel,
 					InputTokens:              totalIn,
@@ -1385,7 +1386,7 @@ func applySessionDailyRollupRows(
 					ReasoningTokens:          totalReason,
 					Cost:                     totalCost,
 					HasCost:                  firstAllPriced,
-					CostSource:               db.SessionExportCostSource(firstComputed, firstReported),
+					CostSource:               usagedb.SessionExportCostSource(firstComputed, firstReported),
 				},
 			},
 		}, nil
@@ -1395,7 +1396,7 @@ func applySessionDailyRollupRows(
 		models = append(models, m)
 	}
 	slices.Sort(models)
-	return &db.SessionModelUsage{
+	return &usagedb.SessionModelUsage{
 		Models:                   models,
 		InputTokens:              totalIn,
 		OutputTokens:             totalOut,
@@ -1404,6 +1405,6 @@ func applySessionDailyRollupRows(
 		ReasoningTokens:          totalReason,
 		Cost:                     totalCost,
 		HasCost:                  allPriced,
-		ByModel:                  db.SessionExportModelUsageBreakdowns(byModel),
+		ByModel:                  usagedb.SessionExportModelUsageBreakdowns(byModel),
 	}, nil
 }

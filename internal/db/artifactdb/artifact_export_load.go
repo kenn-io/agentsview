@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // ErrArtifactExportLimit identifies a deterministic session-shape violation
@@ -214,7 +215,7 @@ func (store *Artifact) loadArtifactExportData(
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, ArtifactExportData{}, err
 	}
-	sessionTotal, err := db.SessionUsageTotalWithQuerier(ctx, tx, sessionID)
+	sessionTotal, err := usagedb.SessionUsageTotalWithQuerier(ctx, tx, sessionID)
 	if err != nil {
 		return nil, ArtifactExportData{}, err
 	}

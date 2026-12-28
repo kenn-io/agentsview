@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -114,23 +115,23 @@ func (h *HostedStore) GetTrendsTerms(ctx context.Context, f db.AnalyticsFilter, 
 	})
 }
 
-func (h *HostedStore) GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error) {
+func (h *HostedStore) GetDailyUsage(ctx context.Context, f usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 	return h.physical.GetDailyUsage(ctx, f)
 }
 
-func (h *HostedStore) GetHourlyUsage(ctx context.Context, f db.UsageFilter) (db.HourlyUsageResult, error) {
+func (h *HostedStore) GetHourlyUsage(ctx context.Context, f usagedb.UsageFilter) (usagedb.HourlyUsageResult, error) {
 	return h.physical.GetHourlyUsage(ctx, f)
 }
 
-func (h *HostedStore) GetUsageSessionCounts(ctx context.Context, f db.UsageFilter) (db.UsageSessionCounts, error) {
+func (h *HostedStore) GetUsageSessionCounts(ctx context.Context, f usagedb.UsageFilter) (usagedb.UsageSessionCounts, error) {
 	return h.physical.GetUsageSessionCounts(ctx, f)
 }
 
-func (h *HostedStore) GetUsageMatchingSessionCount(ctx context.Context, f db.UsageFilter) (int, error) {
+func (h *HostedStore) GetUsageMatchingSessionCount(ctx context.Context, f usagedb.UsageFilter) (int, error) {
 	return h.physical.GetUsageMatchingSessionCount(ctx, f)
 }
 
-func (h *HostedStore) GetPlanUsageSessionCounts(ctx context.Context, f db.UsageFilter) (db.PlanUsageSessionCounts, error) {
+func (h *HostedStore) GetPlanUsageSessionCounts(ctx context.Context, f usagedb.UsageFilter) (usagedb.PlanUsageSessionCounts, error) {
 	return h.physical.GetPlanUsageSessionCounts(ctx, f)
 }
 

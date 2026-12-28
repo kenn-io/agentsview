@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -1863,7 +1864,7 @@ func TestPushSyncsUsageEventsForZeroMessageSession(t *testing.T) {
 	require.NoError(t, err, "NewStore")
 	defer store.Close()
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:     "2026-05-26",
 		To:       "2026-05-26",
 		Timezone: "UTC",
@@ -1946,7 +1947,7 @@ func TestPushSyncsCursorUsageEventsIntoPGDailyUsage(t *testing.T) {
 	require.NoError(t, err, "NewStore")
 	defer store.Close()
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:             "2026-05-14",
 		To:               "2026-05-14",
 		Timezone:         "UTC",

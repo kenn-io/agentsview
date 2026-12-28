@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
@@ -977,7 +978,7 @@ func TestSortActivityReportUsageCandidatesMatchesStableSort(t *testing.T) {
 		ts := stamps[rng.IntN(len(stamps))]
 		parsed, err := db.ParseTimestamp(ts)
 		candidates[i] = ActivityReportUsageCandidate{
-			Scan: db.DailyUsageScanRow{
+			Scan: usagedb.DailyUsageScanRow{
 				SessionID:   []string{"a", "b", "c"}[rng.IntN(3)],
 				Ts:          ts,
 				UsageSource: []string{"message", "event"}[rng.IntN(2)],
@@ -1025,7 +1026,7 @@ func TestSQLiteSessionUsageRowLessEquivalentInstantUsesSessionOrder(t *testing.T
 	t.Parallel()
 	instant := time.Date(2026, 6, 16, 10, 0, 0, 0, time.UTC)
 	parent := sqliteSessionUsageOrderedRow{
-		scan: db.UsageScanRow{
+		scan: usagedb.UsageScanRow{
 			SessionID: "a-parent",
 			Ts:        "2026-06-16T10:00:00Z",
 		},
@@ -1033,7 +1034,7 @@ func TestSQLiteSessionUsageRowLessEquivalentInstantUsesSessionOrder(t *testing.T
 		validTS: true,
 	}
 	child := sqliteSessionUsageOrderedRow{
-		scan: db.UsageScanRow{
+		scan: usagedb.UsageScanRow{
 			SessionID: "z-child",
 			Ts:        "2026-06-16T05:00:00-05:00",
 		},
@@ -1085,7 +1086,7 @@ func TestSQLiteActivityReportRowStatusCanonicalizesKimiAliasByTimestamp(t *testi
 			})
 
 			cost, priced, contributes, err := sqliteActivityReportRowStatus(
-				db.DailyUsageScanRow{
+				usagedb.DailyUsageScanRow{
 					UsageSource: "provider",
 					Model:       "daimon-kimi-code",
 					Ts:          tt.timestamp,
@@ -1130,7 +1131,7 @@ func TestSQLiteActivityReportRowStatusPrefersExactCustomKimiAlias(t *testing.T) 
 	})
 
 	cost, priced, contributes, err := sqliteActivityReportRowStatus(
-		db.DailyUsageScanRow{
+		usagedb.DailyUsageScanRow{
 			UsageSource: "provider",
 			Model:       "daimon-kimi-code",
 			Ts:          "2026-07-19T00:00:00Z",
@@ -1178,7 +1179,7 @@ func TestGetActivityReport_CopilotReportedCostReplacesSessionEstimates(t *testin
 				Source: "shutdown", Model: "copilot-model-b",
 				InputTokens: 1_000_000,
 				Cost:        &reportedCost, CostStatus: "exact",
-				CostSource: db.CopilotReportedCostSource,
+				CostSource: usagedb.CopilotReportedCostSource,
 				OccurredAt: "2026-06-16T10:10:00Z", DedupKey: "final",
 			},
 		},

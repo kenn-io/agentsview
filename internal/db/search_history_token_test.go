@@ -26,7 +26,7 @@ func TestSearchKeptHistoryToken(t *testing.T) {
 			insertSession(t, d, "session", "project")
 			if tc.name == "old writer" {
 				const name = "trg_sessions_usage_change_update"
-				creates := usageChangeJournalTriggerSQL
+				creates := UsageChangeJournalTriggerSQL
 				start := strings.Index(creates, "CREATE TRIGGER "+name+" ")
 				require.GreaterOrEqual(t, start, 0)
 				end := strings.Index(creates[start:], "END;\n")

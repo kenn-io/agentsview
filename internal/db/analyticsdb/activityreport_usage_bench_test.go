@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // BenchmarkSQLiteActivityReportUsage reads a month of Activity usage: 2,000
@@ -52,8 +52,8 @@ func BenchmarkSQLiteActivityReportUsage(b *testing.B) {
 		Preset: "month", Date: "2026-07-01", Timezone: "UTC",
 	}, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
 	require.NoError(b, err)
-	lower := db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
-	upper := db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+	lower := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+	upper := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 	// Every session holds 50 requests, but the first session has no copy of
 	// its own first two: it repeats the second session's.
 	const survivors = 2_000*50 - 2

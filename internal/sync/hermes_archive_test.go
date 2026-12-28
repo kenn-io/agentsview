@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -2545,7 +2546,7 @@ func TestHermesLedgerResyncReplacesUsageAndPreservesIdentity(t *testing.T) {
 			assert.Equal(t, map[string]int{"gpt-5.4": 100, "review": 20}, tokens)
 
 			// Known zero on the main ledger prevents an extra catalog charge.
-			usage, err := database.GetDailyUsage(t.Context(), db.UsageFilter{})
+			usage, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
 			require.NoError(t, err)
 			assert.Equal(t, int64(143000), usage.Totals.TotalCost.Microdollars)
 		})

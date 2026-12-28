@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -104,9 +105,9 @@ func TestArtifactImportKeepsCodexCloudPlanUsage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, plain)
 
-	counts, err := destination.GetPlanUsageSessionCounts(t.Context(), db.UsageFilter{})
+	counts, err := destination.GetPlanUsageSessionCounts(t.Context(), usagedb.UsageFilter{})
 	require.NoError(t, err)
-	assert.Equal(t, db.PlanUsageSessionCounts{
+	assert.Equal(t, usagedb.PlanUsageSessionCounts{
 		PlanOnly:        1,
 		PlanOnlyByModel: map[string]int{"gpt-5-codex": 1},
 		PartlyCaptured:  1,

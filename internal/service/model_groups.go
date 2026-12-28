@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // ModelGroups maps reported model names to configured display groups.
@@ -68,7 +68,7 @@ func (g ModelGroups) Expand(csv string) string {
 }
 
 // GroupDaily merges each day's model breakdowns and sorts by cost, then name.
-func (g ModelGroups) GroupDaily(daily []db.DailyUsageEntry) error {
+func (g ModelGroups) GroupDaily(daily []usagedb.DailyUsageEntry) error {
 	for i := range daily {
 		day := &daily[i]
 		rows := slices.Clone(day.ModelBreakdowns)
@@ -81,14 +81,14 @@ func (g ModelGroups) GroupDaily(daily []db.DailyUsageEntry) error {
 				unpriced[rows[j].ModelName] = true
 			}
 		}
-		totals, err := foldModelTotals([]db.DailyUsageEntry{{ModelBreakdowns: rows}}, nil)
+		totals, err := foldModelTotals([]usagedb.DailyUsageEntry{{ModelBreakdowns: rows}}, nil)
 		if err != nil {
 			return err
 		}
-		day.ModelBreakdowns = make([]db.ModelBreakdown, 0, len(totals))
+		day.ModelBreakdowns = make([]usagedb.ModelBreakdown, 0, len(totals))
 		day.ModelsUsed = make([]string, 0, len(totals))
 		for _, total := range totals {
-			day.ModelBreakdowns = append(day.ModelBreakdowns, db.ModelBreakdown{
+			day.ModelBreakdowns = append(day.ModelBreakdowns, usagedb.ModelBreakdown{
 				ModelName: total.Model, Unpriced: unpriced[total.Model],
 				InputTokens:         total.InputTokens,
 				OutputTokens:        total.OutputTokens,

@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
@@ -96,7 +97,7 @@ func pgCompactActivityUsage(r pgDailyUsageScanRow, handle func(string) unique.Ha
 		us: r.ts.Time.UnixMicro(), cost: r.cost.Int64,
 		input: int64(input), output: int64(output), cacheCreate: int64(create), cacheRead: int64(read), reasoning: int64(reasoning),
 		ordinal: int32(r.messageOrdinal.Int64), cacheCreate1h: int32(pgUsageRowCacheCreation1hTokens(r.usageSource, r.tokenJSON, create)), webSearches: int64(pgUsageRowWebSearchRequests(r.usageSource, r.tokenJSON)),
-		ordinalValid: r.messageOrdinal.Valid, costValid: r.cost.Valid, copilotReported: r.costSource == db.CopilotReportedCostSource, pricingTimeAbsent: !r.pricingTS.Valid,
+		ordinalValid: r.messageOrdinal.Valid, costValid: r.cost.Valid, copilotReported: r.costSource == usagedb.CopilotReportedCostSource, pricingTimeAbsent: !r.pricingTS.Valid,
 		costRecorded: r.costStatus == usagefacts.CostStatusRecorded,
 	}
 }
@@ -158,7 +159,7 @@ func (s *Store) activityReportInputs(ctx context.Context, version, lower, upper 
 	if (!ok || previous.identity == "") && !identityUnavailable && s.activityDisk.Enabled() {
 		var err error
 		identity, err = s.activitySourceIdentity(ctx, "")
-		identityUnavailable = errors.Is(err, db.ErrUsageSourceUnavailable)
+		identityUnavailable = errors.Is(err, usagedb.ErrUsageSourceUnavailable)
 		if !ok && identity != "" {
 			if loaded, found := s.loadActivityInputs(slot, version, identity); found {
 				previous, ok = loaded, true

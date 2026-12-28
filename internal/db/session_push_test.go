@@ -206,66 +206,6 @@ func TestSessionPushRejectsParentCycleWithoutSaving(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
-func TestSessionPushRejectsDirectTranscriptMutation(t *testing.T) {
-	for _, mode := range []string{"batch", "append", "replace", "replace content", "incremental", "usage", "plan", "total", "staged"} {
-		t.Run(mode, func(t *testing.T) {
-			d := testDB(t)
-			receipt, write := sessionPushFixture("reserved")
-			_, err := d.ApplySessionPush(t.Context(), receipt, write)
-			require.NoError(t, err)
-			if strings.HasPrefix(mode, "staged") {
-				require.NoError(t, d.UpsertParserCheckpoint(t.Context(), ParserCheckpoint{SessionID: "reserved", Agent: "claude", FilePath: "fixture", Offset: 10}, ParserCheckpointBlobs{Cursor: []byte("cursor"), HashState: []byte("hash")}))
-			}
-			before, err := d.GetSessionFull(t.Context(), "reserved")
-			require.NoError(t, err)
-			checkpoint, hasCheckpoint, err := d.GetParserCheckpoint(t.Context(), "reserved")
-			require.NoError(t, err)
-			blobs, hasBlobs, err := d.GetParserCheckpointBlobs(t.Context(), "reserved")
-			require.NoError(t, err)
-			switch mode {
-			case "batch":
-				_, replacement := sessionPushFixture("reserved")
-				replacement.Messages[0].Content = "ordinary source replacement"
-				_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{replacement})
-			case "append":
-				err = d.InsertMessages(t.Context(), []Message{{SessionID: "reserved", Ordinal: 1, Role: "assistant", Content: "new content"}})
-			case "replace":
-				err = d.ReplaceSessionMessages(t.Context(), "reserved", []Message{{SessionID: "reserved", Ordinal: 0, Role: "user", Content: "replacement"}})
-			case "replace content":
-				err = d.ReplaceSessionContent(t.Context(), "reserved", []Message{{SessionID: "reserved", Ordinal: 0, Role: "user", Content: "replacement"}}, SessionSignalUpdate{}, nil)
-			case "incremental":
-				err = d.UpdateSessionIncremental(t.Context(), "reserved", IncrementalSessionUpdate{MsgCount: 99})
-			case "usage":
-				err = d.ReplaceSessionUsageEvents(t.Context(), "reserved", []UsageEvent{{SessionID: "reserved", Source: "session", Model: "model", InputTokens: 999}})
-			case "plan":
-				err = d.ReplaceSessionPlanUsage(t.Context(), "reserved", &SessionPlanUsage{HasPlanUsage: true, DataStatus: "available"})
-			case "total":
-				err = d.ReplaceSessionUsageTotal(t.Context(), "reserved", &SessionUsageTotal{Source: "claude_cost_state", Models: []SessionUsageTotalModel{{Model: "model", InputTokens: 999}}})
-			case "staged":
-				messages := []Message{{SessionID: "reserved", Ordinal: 0, Role: "user", Content: "replacement"}}
-				err = d.ReplaceSessionContentStaged(t.Context(), "reserved", messages, newScratchStagedResults(t), nil, nil)
-			}
-			require.ErrorIs(t, err, ErrSessionPushConflict)
-			messages, err := d.GetAllMessages(t.Context(), "reserved")
-			require.NoError(t, err)
-			require.Len(t, messages, 1)
-			assert.Equal(t, "first snapshot", messages[0].Content)
-			requireSessionPushReceipt(t, d, "reserved")
-			after, err := d.GetSessionFull(t.Context(), "reserved")
-			require.NoError(t, err)
-			assert.Equal(t, before, after)
-			afterCheckpoint, afterHasCheckpoint, err := d.GetParserCheckpoint(t.Context(), "reserved")
-			require.NoError(t, err)
-			assert.Equal(t, hasCheckpoint, afterHasCheckpoint)
-			assert.Equal(t, checkpoint, afterCheckpoint)
-			afterBlobs, afterHasBlobs, err := d.GetParserCheckpointBlobs(t.Context(), "reserved")
-			require.NoError(t, err)
-			assert.Equal(t, hasBlobs, afterHasBlobs)
-			assert.Equal(t, blobs, afterBlobs)
-		})
-	}
-}
-
 func TestSessionPushLauncherParentEditableAfterNativeSpawnReference(t *testing.T) {
 	for _, action := range []string{"clear", "move"} {
 		t.Run(action, func(t *testing.T) {

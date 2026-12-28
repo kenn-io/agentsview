@@ -1,8 +1,6 @@
 package db
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,12 +23,6 @@ func fakePut(mediaType string, _ []byte) (string, bool, error) {
 // errorPut always returns an error.
 func errorPut(_ string, _ []byte) (string, bool, error) {
 	return "", false, errors.New("forced put failure")
-}
-
-// hexSHA256 computes the lowercase hex SHA-256 of b.
-func hexSHA256(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
 }
 
 // TestToolImageMigrationContract verifies the core migration contract:

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/money"
@@ -225,8 +226,8 @@ func (store *Analytics) BuildActivityReportArtifacts(
 		}
 	}
 	rangeStartUTC, rangeEndUTC := ActivityReportRangeBoundsUTC(q)
-	lowerBound := db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
-	upperBound := db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+	lowerBound := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+	upperBound := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 
 	sessions, ids, err := store.activityReportSessions(
 		ctx, f, rangeStartUTC, rangeEndUTC)
@@ -315,8 +316,8 @@ func (store *Analytics) BuildActivityReportArtifacts(
 }
 
 func activityMessageCountBounds(q activity.Query) (lower, upper string) {
-	return db.PaddedUTCBound(q.RangeStart.Format(time.RFC3339Nano), -14),
-		db.PaddedUTCBound(q.EffectiveEnd.Format(time.RFC3339Nano), 14)
+	return usagedb.PaddedUTCBound(q.RangeStart.Format(time.RFC3339Nano), -14),
+		usagedb.PaddedUTCBound(q.EffectiveEnd.Format(time.RFC3339Nano), 14)
 }
 
 // newActivityMessageCounter returns a function that counts one message into
@@ -342,7 +343,7 @@ func newActivityMessageCounter(
 // GetSessionUsageRows returns the backend-priced usage rows for the supplied
 // sessions, with the same cross-session deduplication as activity reports.
 type sqliteSessionUsageOrderedRow struct {
-	scan    db.UsageScanRow
+	scan    usagedb.UsageScanRow
 	ts      time.Time
 	validTS bool
 	ordinal int64
@@ -375,7 +376,7 @@ func (store *Analytics) GetSessionUsageRows(
 			return err
 		}
 		ph, args := db.InPlaceholders(chunk)
-		query := db.UsageRowSelect() + ` AND u.session_id IN ` + ph
+		query := usagedb.UsageRowSelect() + ` AND u.session_id IN ` + ph
 		rows, queryErr := store.Reader().QueryContext(ctx, query, args...)
 		if queryErr != nil {
 			return fmt.Errorf("querying session usage rows: %w", queryErr)
@@ -385,7 +386,7 @@ func (store *Analytics) GetSessionUsageRows(
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			r, scanErr := db.ScanUsageRow(rows)
+			r, scanErr := usagedb.ScanUsageRow(rows)
 			if scanErr != nil {
 				return fmt.Errorf("scanning session usage rows: %w", scanErr)
 			}
@@ -428,7 +429,7 @@ func (store *Analytics) GetSessionUsageRows(
 			OutputTokens:        outputTok,
 			CacheCreationTokens: cacheCrTok,
 			CacheReadTokens:     cacheRdTok,
-			WebSearchRequests:   db.ScanRowWebSearchRequests(o.scan),
+			WebSearchRequests:   usagedb.ScanRowWebSearchRequests(o.scan),
 			Agent:               o.scan.Agent,
 			ProviderID:          o.scan.ProviderID,
 			ClaudeMessageID:     o.scan.ClaudeMessageID,
@@ -439,21 +440,21 @@ func (store *Analytics) GetSessionUsageRows(
 		snapshotRows[i].Contributes = activity.UsageDataContributes(
 			o.scan.Cost.Valid, inputTok, outputTok, reasoningTok,
 			cacheCrTok, cacheRdTok,
-			db.ScanRowWebSearchRequests(o.scan))
+			usagedb.ScanRowWebSearchRequests(o.scan))
 	}
-	rateMemo := db.NewUsageRateMemo(rateResolver)
+	rateMemo := usagedb.NewUsageRateMemo(rateResolver)
 	return activity.SelectSessionUsageRows(ctx, snapshotRows, func(i int, webSearches int) (activity.UsagePrice, error) {
 		r := rowsAcc[i].scan
-		sessionCost, cost := db.ExtractAuthoritativeSessionCost(r.CostSource, r.Cost, rateResolver)
-		tokens := db.ExtractUsageRowTokens(
+		sessionCost, cost := usagedb.ExtractAuthoritativeSessionCost(r.CostSource, r.Cost, rateResolver)
+		tokens := usagedb.ExtractUsageRowTokens(
 			r.UsageSource, r.TokenUsage(),
 			r.InputTokens, r.OutputTokens,
 			r.CacheCreationInputTokens, r.CacheReadInputTokens, r.ReasoningTokens,
 		)
-		rowCost, priced, contributes, reported, priceErr := db.PriceUsageRowTokens(
+		rowCost, priced, contributes, reported, priceErr := usagedb.PriceUsageRowTokens(
 			r.ProviderID, r.Model, r.PricingTS,
 			tokens, webSearches,
-			db.UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal),
+			usagedb.UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal),
 			cost, r.CostStatus, rateResolver, rateMemo,
 		)
 		if priceErr != nil {
@@ -465,7 +466,7 @@ func (store *Analytics) GetSessionUsageRows(
 			costSource = export.CostSourceReported
 			usedReported = sql.NullInt64{Int64: rowCost.Microdollars, Valid: true}
 		}
-		recorded, _ := db.RecordedRowCost(r.Cost, r.CostStatus, usedReported)
+		recorded, _ := usagedb.RecordedRowCost(r.Cost, r.CostStatus, usedReported)
 		return activity.UsagePrice{
 			Cost: rowCost, CostSource: costSource, SessionCost: sessionCost,
 			RecordedCost: recorded, Priced: priced, Contributes: contributes,
@@ -474,12 +475,12 @@ func (store *Analytics) GetSessionUsageRows(
 }
 
 func sqliteSessionUsageRowTokens(
-	r db.UsageScanRow,
+	r usagedb.UsageScanRow,
 ) (inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok int) {
 	if r.UsageSource == "message" {
-		return db.ClampedUsageTokenCountersWithReasoning(r.TokenUsage())
+		return usagedb.ClampedUsageTokenCountersWithReasoning(r.TokenUsage())
 	}
-	inputTok, outputTok, cacheCrTok, cacheRdTok = db.UsageEventRowTokens(
+	inputTok, outputTok, cacheCrTok, cacheRdTok = usagedb.UsageEventRowTokens(
 		r.UsageSource,
 		r.InputTokens, r.OutputTokens,
 		r.CacheCreationInputTokens, r.CacheReadInputTokens,
@@ -984,8 +985,8 @@ func (store *Analytics) readActivityMessagePairs(
 	counted func(string, activityCountedMessage),
 ) ([]activity.IntervalCandidate, error) {
 	lower, upper := lowerTime.UnixMicro(), upperTime.UnixMicro()
-	paddedLower := db.PaddedUTCBound(lowerTime.Format(time.RFC3339), -14)
-	paddedUpper := db.PaddedUTCBound(upperTime.Format(time.RFC3339), 14)
+	paddedLower := usagedb.PaddedUTCBound(lowerTime.Format(time.RFC3339), -14)
+	paddedUpper := usagedb.PaddedUTCBound(upperTime.Format(time.RFC3339), 14)
 	rows, err := store.Reader().QueryContext(ctx, activityReportMessagesSQL, encodedIDs)
 	if err != nil {
 		return nil, fmt.Errorf("querying activity report messages: %w", err)
@@ -1082,8 +1083,8 @@ func (store *Analytics) activityReportUsageFrom(
 		if collectRead {
 			read = append(read, r.SessionID)
 		}
-		_, output, _, _, _ := db.DailyUsageRowTokens(*r)
-		selection[i] = activity.UsageSelectionRow{SessionID: r.SessionID, MessageOrdinal: c.ordinal, Timestamp: c.Ts, TimestampValid: c.ValidTS, OutputTokens: output, WebSearchRequests: db.UsageRowWebSearchRequests(r.UsageSource, r.TokenJSON), Agent: r.Agent, ClaudeMessageID: r.ClaudeMessageID, ClaudeRequestID: r.ClaudeRequestID, SourceUUID: r.SourceUUID, UsageDedupKey: r.UsageDedupKey}
+		_, output, _, _, _ := usagedb.DailyUsageRowTokens(*r)
+		selection[i] = activity.UsageSelectionRow{SessionID: r.SessionID, MessageOrdinal: c.ordinal, Timestamp: c.Ts, TimestampValid: c.ValidTS, OutputTokens: output, WebSearchRequests: usagedb.UsageRowWebSearchRequests(r.UsageSource, r.TokenJSON), Agent: r.Agent, ClaudeMessageID: r.ClaudeMessageID, ClaudeRequestID: r.ClaudeRequestID, SourceUUID: r.SourceUUID, UsageDedupKey: r.UsageDedupKey}
 	}
 	mask, attribution, webSearchRequests, err := activity.SelectUsageSurvivorsForSessions(ctx, q.RangeStart, q.RangeEnd, q.EffectiveEnd, selection, ids)
 	if err != nil {
@@ -1100,7 +1101,7 @@ func (store *Analytics) activityReportUsageFrom(
 // the ordinary activity report, while reporting export can materialize every
 // raw candidate and perform its one combined survivor pass later.
 type ActivityReportUsageCandidate struct {
-	Scan    db.DailyUsageScanRow
+	Scan    usagedb.DailyUsageScanRow
 	Ts      time.Time
 	ValidTS bool
 	ordinal int64
@@ -1112,7 +1113,7 @@ func activityReportClaudePeerPredicate(candidateSessions string) string {
 			SELECT m.claude_message_id, m.claude_request_id
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
-			WHERE ` + db.UsageMessageEligibility + `
+			WHERE ` + usagedb.UsageMessageEligibility + `
 				AND m.session_id IN ` + candidateSessions + `
 				AND m.claude_message_id != ''
 				AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') >= ?
@@ -1182,25 +1183,25 @@ func (store *Analytics) QueryActivityReportUsageCandidatesFrom(
 			"encoding activity report session IDs: %w", err)
 	}
 	const candidateSessions = "(SELECT value FROM json_each(?))"
-	rowsSQL := db.DailyUsageRowsSQLWithWhere(
-		db.UsageMessageEligibility+" AND m.session_id IN "+candidateSessions,
-		db.UsageEventEligibility+" AND ue.session_id IN "+candidateSessions,
+	rowsSQL := usagedb.DailyUsageRowsSQLWithWhere(
+		usagedb.UsageMessageEligibility+" AND m.session_id IN "+candidateSessions,
+		usagedb.UsageEventEligibility+" AND ue.session_id IN "+candidateSessions,
 	)
 	args := []any{string(encodedIDs), string(encodedIDs)}
 	if !restrictToIDs {
 		// Keep candidate and peer reads separate so each can use its index.
 		// Exclude candidate sessions here: UNION ALL must not load them twice.
-		peerWhere := db.UsageMessageEligibility + `
+		peerWhere := usagedb.UsageMessageEligibility + `
 			AND m.session_id NOT IN ` + candidateSessions + `
 			AND ` + activityReportClaudePeerPredicate(candidateSessions)
 		rowsSQL += "\nUNION ALL\n" + fmt.Sprintf(
-			db.DailyUsageMessageRowsSQLTemplate,
+			usagedb.DailyUsageMessageRowsSQLTemplate,
 			"m.usage_output_tokens", "NULL AS usage_web_search_requests", "messages", peerWhere,
 		)
 		args = append(args, string(encodedIDs), string(encodedIDs), lowerBound, upperBound)
 	}
 	args = append(args, lowerBound, upperBound)
-	query := db.DailyUsageRowSelectFromRowsWithBreakdowns(
+	query := usagedb.DailyUsageRowSelectFromRowsWithBreakdowns(
 		rowsSQL, true, false,
 	) + `
 			AND u.ts >= ? AND u.ts <= ?`
@@ -1213,7 +1214,7 @@ func (store *Analytics) QueryActivityReportUsageCandidatesFrom(
 
 	candidates := []ActivityReportUsageCandidate{}
 	for rows.Next() {
-		r, scanErr := db.ScanDailyUsageRowWithBreakdowns(rows, true, false)
+		r, scanErr := usagedb.ScanDailyUsageRowWithBreakdowns(rows, true, false)
 		if scanErr != nil {
 			return nil, fmt.Errorf(
 				"scanning activity report usage: %w", scanErr)
@@ -1302,7 +1303,7 @@ func MaterializeActivityReportUsageCandidates(
 	attribution []string,
 	webSearchRequests []int,
 	rateResolver *export.PricingResolver,
-	rateMemo *db.UsageRateMemo,
+	rateMemo *usagedb.UsageRateMemo,
 	buildPricingBlock bool,
 ) ([]activity.UsageRow, *export.PricingBlock, error) {
 	survivors := len(candidates)
@@ -1315,7 +1316,7 @@ func MaterializeActivityReportUsageCandidates(
 		}
 	}
 	if rateMemo == nil && survivors > 1 {
-		rateMemo = db.NewUsageRateMemo(rateResolver)
+		rateMemo = usagedb.NewUsageRateMemo(rateResolver)
 	}
 	out := make([]activity.UsageRow, 0, survivors)
 	for i := range candidates {
@@ -1324,24 +1325,24 @@ func MaterializeActivityReportUsageCandidates(
 		}
 		candidate := &candidates[i]
 		r := &candidate.Scan
-		sessionCost, reportedCost := db.ExtractAuthoritativeSessionCost(r.CostSource, r.Cost, rateResolver)
+		sessionCost, reportedCost := usagedb.ExtractAuthoritativeSessionCost(r.CostSource, r.Cost, rateResolver)
 		var parsed usagefacts.ParsedTokenUsage
 		if r.UsageSource == "message" {
 			parsed = usagefacts.ParseTokenUsage(r.TokenJSON)
 		}
-		tokens := db.ExtractUsageRowTokens(
+		tokens := usagedb.ExtractUsageRowTokens(
 			r.UsageSource, parsed,
 			r.InputTokens, r.OutputTokens,
 			r.CacheCreationInputTokens, r.CacheReadInputTokens, r.ReasoningTokens,
 		)
-		webSearches := db.UsageRowWebSearchRequests(r.UsageSource, r.TokenJSON)
+		webSearches := usagedb.UsageRowWebSearchRequests(r.UsageSource, r.TokenJSON)
 		if webSearchRequests != nil {
 			webSearches = webSearchRequests[i]
 		}
-		cost, priced, contributes, reported, priceErr := db.PriceUsageRowTokens(
+		cost, priced, contributes, reported, priceErr := usagedb.PriceUsageRowTokens(
 			r.ProviderID, r.Model, r.PricingTS,
 			tokens, webSearches,
-			db.UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal),
+			usagedb.UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal),
 			reportedCost, r.CostStatus, rateResolver, rateMemo,
 		)
 		if priceErr != nil {
@@ -1377,7 +1378,7 @@ func MaterializeActivityReportUsageCandidates(
 	return out, &block, nil
 }
 
-func compareDailyUsageSemantic(a, b db.DailyUsageScanRow) int {
+func compareDailyUsageSemantic(a, b usagedb.DailyUsageScanRow) int {
 	for _, compared := range []int{
 		cmp.Compare(a.UsageSource, b.UsageSource),
 		cmp.Compare(a.Model, b.Model),
@@ -1419,21 +1420,21 @@ func compareNullInt64(a, b sql.NullInt64) int {
 }
 
 func sqliteActivityReportRowStatus(
-	r db.DailyUsageScanRow, pricing *export.PricingResolver,
+	r usagedb.DailyUsageScanRow, pricing *export.PricingResolver,
 ) (cost money.Money, priced, contributes bool, err error) {
 	var parsed usagefacts.ParsedTokenUsage
 	if r.UsageSource == "message" {
 		parsed = usagefacts.ParseTokenUsage(r.TokenJSON)
 	}
-	tokens := db.ExtractUsageRowTokens(
+	tokens := usagedb.ExtractUsageRowTokens(
 		r.UsageSource, parsed,
 		r.InputTokens, r.OutputTokens,
 		r.CacheCreationInputTokens, r.CacheReadInputTokens, r.ReasoningTokens,
 	)
-	cost, priced, contributes, _, err = db.PriceUsageRowTokens(
+	cost, priced, contributes, _, err = usagedb.PriceUsageRowTokens(
 		r.ProviderID, r.Model, r.PricingTS,
-		tokens, db.DailyUsageRowWebSearchRequests(r),
-		db.UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal),
+		tokens, usagedb.DailyUsageRowWebSearchRequests(r),
+		usagedb.UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal),
 		r.Cost, r.CostStatus, pricing, nil,
 	)
 	return cost, priced, contributes, err

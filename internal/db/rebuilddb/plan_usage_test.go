@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -18,9 +20,9 @@ func TestFullResyncKeepsOrphanAndTrashPlanUsage(t *testing.T) {
 	source := coretest.OpenUnmanaged(t, sourcePath, "source")
 	coretest.InsertSession(t, source, "codex-cloud:orphan", "proj")
 	coretest.InsertSession(t, source, "codex-cloud:trashed", "proj")
-	require.NoError(t, source.ReplaceSessionPlanUsage(ctx, "codex-cloud:orphan", coretest.RootPlanUsage()))
+	require.NoError(t, usagedb.New(source).ReplaceSessionPlanUsage(ctx, "codex-cloud:orphan", coretest.RootPlanUsage()))
 	coverageOnly := &db.SessionPlanUsage{HasCoverage: true, LastCaptureAt: "2026-10-01T12:30:00Z", UncapturedTurns: 1}
-	require.NoError(t, source.ReplaceSessionPlanUsage(ctx, "codex-cloud:trashed", coverageOnly))
+	require.NoError(t, usagedb.New(source).ReplaceSessionPlanUsage(ctx, "codex-cloud:trashed", coverageOnly))
 	require.NoError(t, source.SoftDeleteSession(ctx, "codex-cloud:trashed"))
 	require.NoError(t, source.Close())
 
@@ -34,10 +36,10 @@ func TestFullResyncKeepsOrphanAndTrashPlanUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, copied)
 
-	got, err := destination.GetSessionPlanUsage(ctx, "codex-cloud:orphan")
+	got, err := usagedb.New(destination.DB).GetSessionPlanUsage(ctx, "codex-cloud:orphan")
 	require.NoError(t, err)
 	assert.Equal(t, coretest.RootPlanUsage(), got)
-	got, err = destination.GetSessionPlanUsage(ctx, "codex-cloud:trashed")
+	got, err = usagedb.New(destination.DB).GetSessionPlanUsage(ctx, "codex-cloud:trashed")
 	require.NoError(t, err)
 	assert.Equal(t, coverageOnly, got)
 }

@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/money"
@@ -180,8 +181,8 @@ func TestActivityReportKeptManyFacts(t *testing.T) {
 	sessions, ids, err := d.activityReportSessions(t.Context(), f, start, end)
 	require.NoError(t, err)
 	raw := rawUsageActivityBackend{activityReportBackend{
-		Analytics: d, lowerBound: db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14),
-		upperBound: db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14), counted: &activityReportCounted{},
+		Analytics: d, lowerBound: usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14),
+		upperBound: usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14), counted: &activityReportCounted{},
 	}}
 	want, _, err := activity.BuildReportArtifacts(t.Context(), raw, sessions, ids, q, nil, "raw activity report")
 	require.NoError(t, err)
@@ -562,11 +563,11 @@ func TestActivityReportKeptReadOnlyAndSwappedArchives(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, readOnly.Close()) })
 	for range 2 {
-		require.Equal(t, before, keptActivityBuild(t, New(readOnly), f, q, true))
+		require.Equal(t, before, keptActivityBuild(t, New(usagedb.New(readOnly)), f, q, true))
 	}
 	require.NoError(t, readOnly.Close())
 
-	next := New(coretest.OpenUnmanaged(t, filepath.Join(t.TempDir(), "next.db"), "next"))
+	next := New(usagedb.New(coretest.OpenUnmanaged(t, filepath.Join(t.TempDir(), "next.db"), "next")))
 	coretest.KeptActivitySession(t, next.DB, "replacement", "project-a", "2026-06-14")
 	_, err = next.Writer().ExecContext(t.Context(), `
 		UPDATE archive_metadata SET value = ? WHERE key = ?`,

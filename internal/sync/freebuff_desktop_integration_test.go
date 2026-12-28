@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/freebuff"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -136,7 +137,7 @@ func TestSyncFreebuffDesktopUsageCountsTurnsAcrossProjects(t *testing.T) {
 	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 2, Synced: 2})
 
 	day := time.UnixMilli(freebuffDesktopSyncTS).UTC().Format("2006-01-02")
-	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: day, To: day, Agent: string(parser.AgentFreebuffDesktop), Timezone: "UTC",
 	})
 	require.NoError(t, err)

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 
@@ -17,7 +18,7 @@ func TestOpenEmptyReadOnlyEnforcesReadOnlyAndSupportsComplexReads(t *testing.T) 
 
 	ctx := t.Context()
 	dCore, err := db.OpenEmptyReadOnly(ctx)
-	d := New(analyticsdb.New(dCore))
+	d := New(analyticsdb.New(usagedb.New(dCore)))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
@@ -49,7 +50,7 @@ func TestOpenEmptyReadOnlyEnforcesReadOnlyAndSupportsComplexReads(t *testing.T) 
 	assert.Empty(t, exportPages[0].Rows)
 
 	// Daily usage runs through the temporary usage cache and returns empty.
-	usage, err := d.GetDailyUsage(ctx, db.UsageFilter{
+	usage, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:     "2026-01-01",
 		To:       "2026-01-02",
 		Timezone: "UTC",

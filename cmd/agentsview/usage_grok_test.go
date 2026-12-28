@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestUsageGrokImportsCSVWithoutSessions(t *testing.T) {
@@ -43,7 +44,7 @@ item-a,2026-11-05T00:30:00Z,grok-build,usage,included,user,user-a,"{""Prompt tex
 	assert.Equal(t, "grok", events[0].Agent)
 	assert.Empty(t, events[0].Model)
 	assert.Zero(t, events[0].Charged.Microdollars)
-	result, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	result, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-11-04", To: "2026-11-04", Timezone: "America/New_York", Agent: "grok",
 	})
 	require.NoError(t, err)

@@ -181,9 +181,9 @@ func (db *DB) SessionPushReservations(ctx context.Context, ids []string) (map[st
 	return reserved, rows.Err()
 }
 
-// checkSessionPushReservationTx applies to ordinary ingestion, not curation or
+// CheckSessionPushReservationTx applies to ordinary ingestion, not curation or
 // deletion. The first push records its receipt after writing the transcript.
-func checkSessionPushReservationTx(ctx context.Context, tx *sql.Tx, id string) error {
+func CheckSessionPushReservationTx(ctx context.Context, tx *sql.Tx, id string) error {
 	var reserved bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_push_receipts WHERE session_id=?)`, id).Scan(&reserved); err != nil {
 		return err

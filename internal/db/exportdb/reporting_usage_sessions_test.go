@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 
 	"github.com/stretchr/testify/assert"
@@ -101,7 +103,7 @@ func TestFreshArchiveSupportsBoundedUsageReads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fresh.db")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	dCore, err := db.OpenFreshIsolatedContext(t.Context(), path)
-	d := New(analyticsdb.New(dCore))
+	d := New(analyticsdb.New(usagedb.New(dCore)))
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "event-in", Project: "p", Machine: "local", Agent: "hermes"}))
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "event-in", []db.UsageEvent{{

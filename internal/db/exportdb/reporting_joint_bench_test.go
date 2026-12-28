@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -172,5 +174,5 @@ func seedReportingDigestBenchmarkArchive(b *testing.B, d *db.DB) {
 			})
 		}
 	}
-	require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), "benchmark-long-session", usage))
+	require.NoError(b, usagedb.New(d).ReplaceSessionUsageEvents(b.Context(), "benchmark-long-session", usage))
 }

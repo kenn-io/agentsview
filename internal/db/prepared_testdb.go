@@ -34,7 +34,6 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 		path:               path,
 		searchRepairQueued: make(chan struct{}, 1),
 	}
-	db.followArchive()
 	reader := db.openReader(path)
 	// Start the pool cleaner before a test makes its first read inside synctest.
 	if err := reader.PingContext(context.Background()); err != nil {
@@ -69,7 +68,6 @@ func (db *DB) SwapReaderForTest(reader *sql.DB) *sql.DB { return db.reader.Swap(
 // can migrate or change it. Its usage cache belongs to cachePath.
 func OpenReaderForTest(path, cachePath string, reader *sql.DB) *DB {
 	db := &DB{path: path, usageCachePath: cachePath}
-	db.followArchive()
 	db.reader.Store(reader)
 	return db
 }

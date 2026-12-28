@@ -16,6 +16,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -465,7 +466,7 @@ func (s *Server) buildCannedPayload(
 		return insight.CannedAggregatePayload{}, "", "", err
 	}
 
-	usageFilter := db.UsageFilter{
+	usageFilter := usagedb.UsageFilter{
 		From:            req.DateFrom,
 		To:              req.DateTo,
 		Project:         req.Project,
@@ -541,7 +542,7 @@ func (s *Server) buildCannedPayload(
 }
 
 func foldCannedModelBreakdowns(
-	daily []db.DailyUsageEntry,
+	daily []usagedb.DailyUsageEntry,
 ) ([]insight.CannedModelBreakdown, error) {
 	type modelAccum struct {
 		inputTok  int

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -102,7 +104,7 @@ type reportingPairingSession struct {
 func seedReportingPairingArchive(t *testing.T, d *db.DB) {
 	t.Helper()
 	for _, model := range []string{"model-a", "model-b", "prior-model"} {
-		require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
+		require.NoError(t, usagedb.New(d).UpsertModelPricing([]db.ModelPricing{{
 			ModelPattern: model, InputPerMTok: money.MustParseDollars("1"),
 			OutputPerMTok: money.MustParseDollars("3"),
 		}}))
@@ -211,7 +213,7 @@ func seedReportingPairingArchive(t *testing.T, d *db.DB) {
 		coretest.InsertMessages(t, d, messages...)
 	}
 	sessionCost := money.MustParseDollars("0.002")
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "tie-a", []db.UsageEvent{{
+	require.NoError(t, usagedb.New(d).ReplaceSessionUsageEvents(t.Context(), "tie-a", []db.UsageEvent{{
 		Source: "session-source", Model: "model-a", InputTokens: 50, OutputTokens: 10,
 		Cost: &sessionCost, CostStatus: "exact", CostSource: "reported",
 		OccurredAt: "2026-07-28T12:01:00Z", DedupKey: "tie-a-usage",

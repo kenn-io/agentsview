@@ -442,7 +442,7 @@ func DatabaseIDAndUsagePricingRevisionFrom(ctx context.Context, conn interface {
 	err := conn.QueryRowContext(ctx, `SELECT
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), ''),
 		COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key = ?), 0)`,
-		ArchiveMetadataDatabaseIDKey, archiveMetadataUsagePricingRevisionKey,
+		ArchiveMetadataDatabaseIDKey, ArchiveMetadataUsagePricingRevisionKey,
 	).Scan(&id, &pricingRevision)
 	if err != nil {
 		return "", 0, fmt.Errorf("reading database id: %w", err)
@@ -1245,7 +1245,7 @@ func ReconcileSessionProjectIdentityAggregatesTx(
 
 func ReconcileProjectIdentityAggregateKeyExec(
 	ctx context.Context,
-	exec sqlContextExecer,
+	exec SQLContextExecer,
 	machine, rootPath, gitRemote string,
 	projects []string,
 ) error {
@@ -1741,7 +1741,7 @@ type contextQueryRow func(context.Context, string, ...any) RowScanner
 
 func upsertProjectIdentityObservationExec(
 	ctx context.Context,
-	exec sqlContextExecer,
+	exec SQLContextExecer,
 	queryRow contextQueryRow,
 	obs export.ProjectIdentityObservation,
 ) error {
@@ -1751,7 +1751,7 @@ func upsertProjectIdentityObservationExec(
 
 func upsertProjectIdentityObservationExecExcludingRemote(
 	ctx context.Context,
-	exec sqlContextExecer,
+	exec SQLContextExecer,
 	queryRow contextQueryRow,
 	obs export.ProjectIdentityObservation,
 	excludeRemote string,

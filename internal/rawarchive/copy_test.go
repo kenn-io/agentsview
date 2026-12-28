@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestCopyDetachedArchive(t *testing.T) {
@@ -123,14 +124,14 @@ func TestCopyUsageCache(t *testing.T) {
 		started := "2026-08-10T09:00:00Z"
 		require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "session", Agent: "claude", Project: "/work/api", StartedAt: &started}))
 		require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "session", Role: "assistant", Timestamp: started, Model: "model-a", TokenUsage: []byte(`{"input_tokens":330,"output_tokens":100}`)}}))
-		_, err = database.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
+		_, err = database.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 		require.NoError(t, err)
-		_, err = database.GetDailyUsage(ctx, db.UsageFilter{Timezone: "America/New_York"})
+		_, err = database.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "America/New_York"})
 		require.NoError(t, err)
 		id, err := database.GetDatabaseID(ctx)
 		require.NoError(t, err)
 		require.NoError(t, database.Close())
-		caches := db.UsageCacheFiles(path, id)
+		caches := usagedb.UsageCacheFiles(path, id)
 		require.Greater(t, len(caches), 1)
 		cache, err := sql.Open("sqlite3", caches[len(caches)-1])
 		require.NoError(t, err)
@@ -161,7 +162,7 @@ func TestCopyUsageCache(t *testing.T) {
 		id, err := database.GetDatabaseID(ctx)
 		require.NoError(t, err)
 		require.NoError(t, database.Close())
-		caches := db.UsageCacheFiles(path, id)
+		caches := usagedb.UsageCacheFiles(path, id)
 		cache := caches[len(caches)-1]
 		require.NoError(t, os.WriteFile(cache, []byte("corrupt cache"), 0o600))
 		destination := filepath.Join(t.TempDir(), "copy")

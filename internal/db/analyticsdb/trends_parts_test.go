@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -75,7 +77,7 @@ func TestTrendsPartsRetainsStableSessionsDuringRecount(t *testing.T) {
 	require.False(t, handled)
 	directCore, err := db.OpenReadOnly(ctx, d.Path())
 	require.NoError(t, err)
-	direct := New(directCore)
+	direct := New(usagedb.New(directCore))
 	t.Cleanup(func() { require.NoError(t, direct.Close()) })
 	want, err := direct.trendsTerms(ctx, f, terms, "day")
 	require.NoError(t, err)
@@ -130,7 +132,7 @@ func TestTrendsPartsConcurrentWindowMiss(t *testing.T) {
 	require.False(t, handled)
 	directCore, err := db.OpenReadOnly(ctx, d.Path())
 	require.NoError(t, err)
-	direct := New(directCore)
+	direct := New(usagedb.New(directCore))
 	t.Cleanup(func() { require.NoError(t, direct.Close()) })
 	want, err := direct.trendsTerms(ctx, f, terms, "day")
 	require.NoError(t, err)
@@ -244,7 +246,7 @@ func TestTrendsPartsNewTermsAfterSyncMatchScan(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []db.Message{{SessionID: "a", Role: "user", Content: "common rare apples specing", Timestamp: "2025-03-10T12:00:00Z"}}))
 	directCore, err := db.OpenReadOnly(ctx, d.Path())
 	require.NoError(t, err)
-	direct := New(directCore)
+	direct := New(usagedb.New(directCore))
 	t.Cleanup(func() { require.NoError(t, direct.Close()) })
 	for _, tc := range []struct {
 		term  string

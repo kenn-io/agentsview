@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/kept"
 )
 
@@ -63,7 +64,7 @@ var trendPartsObserver struct {
 
 // TrendsTimezoneKey identifies the resolved rules used to bucket messages.
 func TrendsTimezoneKey(f db.AnalyticsFilter) string {
-	return db.UsageTimezoneIdentityFor(f.Location(), nil).Key
+	return usagedb.UsageTimezoneIdentityFor(f.Location(), nil).Key
 }
 
 // SetTrendPartsReadObserver installs an observer for tests and returns its reset function.

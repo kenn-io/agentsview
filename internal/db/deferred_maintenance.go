@@ -318,7 +318,7 @@ func (db *DB) DeferredMaintenancePending() bool {
 
 func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *WriteHandle) error) error {
 	_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
-		if err := db.lockWriterCtx(ctx); err != nil {
+		if err := db.LockWriterCtx(ctx); err != nil {
 			return struct{}{}, err
 		}
 		defer db.Mu.Unlock()
@@ -489,10 +489,10 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		if err != nil || !runRepair {
 			return err
 		}
-		if err := db.backfillTokenCoverageFlagsLocked(ctx, w); err != nil {
+		if err := db.BackfillTokenCoverageFlagsLocked(ctx, w); err != nil {
 			return err
 		}
-		return db.markTokenCoverageRepairDoneLocked(ctx, w)
+		return db.MarkTokenCoverageRepairDoneLocked(ctx, w)
 	}); err != nil {
 		return err
 	}

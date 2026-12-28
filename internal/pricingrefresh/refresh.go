@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/pricing"
 )
 
@@ -62,7 +63,7 @@ type Store interface {
 	GetPricingMetaContext(context.Context, string) (string, error)
 	SetPricingMetaContext(context.Context, string, string) error
 	ListModelPricing(context.Context) ([]db.ModelPricing, error)
-	ReconcileModelPricingContext(context.Context, []db.ModelPricing, []string, db.PricingMeta) error
+	ReconcileModelPricingContext(context.Context, []db.ModelPricing, []string, usagedb.PricingMeta) error
 	UpsertGenAIPricing(context.Context, db.GenAIPricingDocument) error
 	InsertMissingGenAIPricing(context.Context, db.GenAIPricingDocument) error
 	InsertMissingModelPricing(context.Context, []db.ModelPricing) error
@@ -458,22 +459,22 @@ func storeCatalogGenAI(ctx context.Context, database Store, catalog pricing.Cata
 	}
 	return database.UpsertGenAIPricing(ctx, db.GenAIPricingDocument{
 		Version: catalog.GenAI.Version, SourceRef: catalog.GenAI.SourceRef,
-		Source: db.GenAIPricingSourceFetched, Data: catalog.GenAI.RawJSON(),
+		Source: usagedb.GenAIPricingSourceFetched, Data: catalog.GenAI.RawJSON(),
 	})
 }
 
 // PlanCatalog reconciles a fetched catalog against stored prices and ownership.
-func PlanCatalog(catalog pricing.Catalog, existing []db.ModelPricing, value string) ([]db.ModelPricing, []string, db.PricingMeta, error) {
+func PlanCatalog(catalog pricing.Catalog, existing []db.ModelPricing, value string) ([]db.ModelPricing, []string, usagedb.PricingMeta, error) {
 	previous, err := pricing.DecodeOpenRouterModels(value)
 	if err != nil {
-		return nil, nil, db.PricingMeta{}, err
+		return nil, nil, usagedb.PricingMeta{}, err
 	}
 	stored := make([]string, len(existing))
 	for i, row := range existing {
 		stored[i] = row.ModelPattern
 	}
 	prices, owned, retired := catalog.Reconcile(stored, previous)
-	return dbModelPricing(prices), retired, db.PricingMeta{Key: pricing.OpenRouterModelsMetaKey, Value: pricing.EncodeOpenRouterModels(owned)}, nil
+	return dbModelPricing(prices), retired, usagedb.PricingMeta{Key: pricing.OpenRouterModelsMetaKey, Value: pricing.EncodeOpenRouterModels(owned)}, nil
 }
 
 func seedEmbeddedGenAI(ctx context.Context, database Store) error {
@@ -515,9 +516,9 @@ func storeFallbackContext(ctx context.Context, database *archivedb.DB) error {
 			owned = append(owned, pattern)
 		}
 	}
-	var meta db.PricingMeta
+	var meta usagedb.PricingMeta
 	if value != "" {
-		meta = db.PricingMeta{
+		meta = usagedb.PricingMeta{
 			Key:   pricing.OpenRouterModelsMetaKey,
 			Value: pricing.EncodeOpenRouterModels(owned),
 		}

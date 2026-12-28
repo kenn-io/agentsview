@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
@@ -1015,7 +1016,7 @@ func resultFromIngest(
 }
 
 func applyUsageResult(
-	ctx context.Context, provider string, usageData *db.SessionUsage, result *Result,
+	ctx context.Context, provider string, usageData *usagedb.SessionUsage, result *Result,
 ) error {
 	if usageData.HasTokenData {
 		totals, complete, err := service.SessionUsageTokenTotals(

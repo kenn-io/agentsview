@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -220,7 +221,7 @@ func TestPreparedUsageServesRangeUsageReads(t *testing.T) {
 	require.Zero(t, result.Errors)
 	// The project and model filters select sessions whose Claude snapshot
 	// facts are attributed to a session outside the filter.
-	filters := []db.UsageFilter{
+	filters := []usagedb.UsageFilter{
 		{Timezone: "UTC", From: "2026-01-12", To: "2026-01-12", Breakdowns: true},
 		{Timezone: "America/New_York", From: "2026-01-11", To: "2026-01-13", Breakdowns: true},
 		{Timezone: "UTC", From: "2026-01-01", To: "2026-01-31", Agent: "claude", ExcludeOneShot: true},
@@ -232,9 +233,9 @@ func TestPreparedUsageServesRangeUsageReads(t *testing.T) {
 		{Timezone: "UTC", Breakdowns: true},
 	}
 	type reads struct {
-		daily  []db.DailyUsageResult
-		top    [][]db.TopSessionEntry
-		counts []db.UsageSessionCounts
+		daily  []usagedb.DailyUsageResult
+		top    [][]usagedb.TopSessionEntry
+		counts []usagedb.UsageSessionCounts
 	}
 	read := func() reads {
 		t.Helper()
@@ -405,16 +406,16 @@ func TestPreparedUsageServesReadsBetweenRefreshes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	local, syncer, store := newPreparedUsageStore(t)
-	filters := []db.UsageFilter{
+	filters := []usagedb.UsageFilter{
 		{Timezone: "UTC", From: "2026-01-12", To: "2026-01-12", Breakdowns: true},
 		{Timezone: "UTC", From: "2026-01-01", To: "2026-01-31", Agent: "claude", ExcludeOneShot: true},
 		{Timezone: "UTC", Project: "delta", Breakdowns: true},
 		{Timezone: "UTC", Breakdowns: true},
 	}
 	type reads struct {
-		daily  []db.DailyUsageResult
-		top    [][]db.TopSessionEntry
-		counts []db.UsageSessionCounts
+		daily  []usagedb.DailyUsageResult
+		top    [][]usagedb.TopSessionEntry
+		counts []usagedb.UsageSessionCounts
 	}
 	read := func() reads {
 		t.Helper()
@@ -665,7 +666,7 @@ func TestUsageDeltaReusesKeptSnapshotRows(t *testing.T) {
 		require.NoError(t, err)
 		push()
 	}
-	f := db.UsageFilter{Timezone: "UTC", Breakdowns: true}
+	f := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 	requireFresh := func() {
 		t.Helper()
 		got, err := store.GetDailyUsage(ctx, f)
@@ -1197,12 +1198,12 @@ func pushPreparedUsage(t *testing.T, syncer *Sync) {
 }
 
 type preparedUsageRead struct {
-	daily  db.DailyUsageResult
-	top    []db.TopSessionEntry
-	counts db.UsageSessionCounts
+	daily  usagedb.DailyUsageResult
+	top    []usagedb.TopSessionEntry
+	counts usagedb.UsageSessionCounts
 }
 
-func readPreparedUsage(t *testing.T, store *Store, f db.UsageFilter) preparedUsageRead {
+func readPreparedUsage(t *testing.T, store *Store, f usagedb.UsageFilter) preparedUsageRead {
 	t.Helper()
 	daily, err := store.GetDailyUsage(t.Context(), f)
 	require.NoError(t, err)
@@ -1374,7 +1375,7 @@ func TestPreparedUsageRefreshSpacing(t *testing.T) {
 			pushPreparedUsage(t, syncer)
 			require.Equal(t, []string{preparedUsageLongID}, changed(),
 				"a push past the limit right after a refresh must not refresh again")
-			got := readPreparedUsage(t, store, db.UsageFilter{})
+			got := readPreparedUsage(t, store, usagedb.UsageFilter{})
 			require.NotEmpty(t, got.daily.Daily, "reads prepare the long session themselves meanwhile")
 
 			// Wait for the server clock, which dates the refresh, to pass

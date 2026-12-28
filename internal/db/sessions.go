@@ -2258,7 +2258,7 @@ type sessionUpsertResult struct {
 }
 
 type sessionWriter interface {
-	sqlContextExecer
+	SQLContextExecer
 	SessionExportQuerier
 }
 
@@ -4072,7 +4072,7 @@ func (db *DB) FileIdentityChanged(ctx context.Context, path string, inode, devic
 func updateSessionIncrementalTx(ctx context.Context,
 	tx *sql.Tx, id string, update IncrementalSessionUpdate,
 ) error {
-	if err := checkSessionPushReservationTx(ctx, tx, id); err != nil {
+	if err := CheckSessionPushReservationTx(ctx, tx, id); err != nil {
 		return err
 	}
 	var lastEntryUUID any
@@ -8010,7 +8010,7 @@ func (db *DB) MirrorPushCutoff(ctx context.Context) (string, error) {
 		if err := db.WaitForWriter(ctx); err != nil {
 			return "", err
 		}
-		if err := db.lockWriterCtx(ctx); err != nil {
+		if err := db.LockWriterCtx(ctx); err != nil {
 			return "", err
 		}
 		if !db.WriterClosed() {
@@ -8022,8 +8022,8 @@ func (db *DB) MirrorPushCutoff(ctx context.Context) (string, error) {
 	}
 }
 
-// lockWriterCtx takes the write lock, or returns once ctx ends.
-func (db *DB) lockWriterCtx(ctx context.Context) error {
+// LockWriterCtx takes the write lock, or returns once ctx ends.
+func (db *DB) LockWriterCtx(ctx context.Context) error {
 	if err := lockctx.Lock(ctx, &db.Mu); err != nil {
 		return fmt.Errorf("stopped while waiting for an archive write to finish: %w", err)
 	}
@@ -8048,7 +8048,7 @@ func (db *DB) BeginCacheWrite(ctx context.Context) (*sql.Tx, func(), error) {
 		}
 		return err
 	}
-	if err := db.lockWriterCtx(waitCtx); err != nil {
+	if err := db.LockWriterCtx(waitCtx); err != nil {
 		return nil, nil, busy(err)
 	}
 	conn, err := db.Writer().Conn(waitCtx)

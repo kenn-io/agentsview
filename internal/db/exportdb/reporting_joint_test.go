@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 
 	"github.com/stretchr/testify/assert"
@@ -233,7 +235,7 @@ func TestReportingJointCorrectionsReplaceCellsWithinSnapshot(t *testing.T) {
 
 func seedJointReporting(t *testing.T, d *db.DB) {
 	t.Helper()
-	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{
+	require.NoError(t, usagedb.New(d).UpsertModelPricing([]db.ModelPricing{
 		{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("10000")},
 		{ModelPattern: "model-b", OutputPerMTok: money.MustParseDollars("10000")},
 	}))

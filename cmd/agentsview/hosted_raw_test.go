@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
@@ -471,7 +472,7 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 		defer cleanup()
 
 		report, err := backend.DailyUsage(t.Context(), dailyUsageQuery{
-			Filter: db.UsageFilter{From: "2026-05-01", To: "2026-05-31", Timezone: "UTC"},
+			Filter: usagedb.UsageFilter{From: "2026-05-01", To: "2026-05-31", Timezone: "UTC"},
 		})
 		require.NoError(t, err)
 		assert.Positive(t, report.Totals.TotalCost.Microdollars)
