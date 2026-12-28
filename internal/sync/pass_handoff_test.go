@@ -78,7 +78,7 @@ func parkedFactory(factory parser.ProviderFactory, started chan string, first, l
 
 func TestHandoffPreservesPassAnomalies(t *testing.T) {
 	t.Parallel()
-	var engine Engine
+	engine := bareEngine(&Engine{})
 	engine.syncMu.Lock()
 	engine.writer.Anomalies.RecordMalformedLines("claude", "outer", 2)
 	engine.writer.Anomalies.RecordUnsupportedSourceLayout("claude", "outer")
