@@ -94,6 +94,9 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source Sour
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
+		if errors.Is(err, os.ErrPermission) {
+			return RawCapturePlan{}, rawCaptureOmittedSourceError{local + " cannot be read"}
+		}
 		if err != nil {
 			return RawCapturePlan{}, err
 		}
