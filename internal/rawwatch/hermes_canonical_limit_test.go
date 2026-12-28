@@ -12,13 +12,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/rawupload"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 // hermesLongTranscriptName returns a transcript-shaped name near the common
@@ -189,7 +189,7 @@ func TestHermesRawWatchCanonicalByteLimitKeepsSiblingUploads(t *testing.T) {
 
 	t.Run("changed paths", func(t *testing.T) {
 		worker, transport := newWorker(t)
-		batch := syncpkg.WatchBatch{Paths: []string{
+		batch := filewatch.WatchBatch{Paths: []string{
 			alphaKey,
 			filepath.Join(filepath.Dir(siblingKeys[0]), "sessions", "one.jsonl"),
 			filepath.Join(filepath.Dir(siblingKeys[1]), "sessions", "one.jsonl"),
@@ -233,7 +233,7 @@ func TestHermesRawWatchCanonicalByteLimitKeepsSiblingUploads(t *testing.T) {
 
 	t.Run("full sync", func(t *testing.T) {
 		worker, transport := newWorker(t)
-		err := worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true})
+		err := worker.HandleBatch(t.Context(), filewatch.WatchBatch{FullSync: true})
 		require.ErrorIs(t, err, ErrFullSyncIncomplete, "a full audit reports the byte-rejected home as incomplete")
 		assertUploads(t, transport)
 	})

@@ -25,7 +25,7 @@ func TestIssue1717PassMemoReusesAcrossPages(t *testing.T) {
 		t.Context(), []string{root}, false,
 	))
 	for i := range sourceCount {
-		session, err := engine.db.GetSession(
+		session, err := engine.writer.DB.GetSession(
 			t.Context(), issue1717SessionID(i),
 		)
 		require.NoError(t, err)
@@ -58,7 +58,7 @@ func TestIssue1717ChangedPathPlanMemoLifetime(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, len(files), result.FilesProcessed)
 	for i := range files {
-		session, err := engine.db.GetSession(t.Context(), issue1717SessionID(i))
+		session, err := engine.writer.DB.GetSession(t.Context(), issue1717SessionID(i))
 		require.NoError(t, err)
 		require.NotNil(t, session)
 		assert.Equal(t, "main_repo", session.Project)
@@ -80,7 +80,7 @@ func TestIssue1717NextOperationRefresh(t *testing.T) {
 	require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(
 		t.Context(), []string{root}, false,
 	))
-	session, err := engine.db.GetSession(t.Context(), issue1717SessionID(0))
+	session, err := engine.writer.DB.GetSession(t.Context(), issue1717SessionID(0))
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, "new_repo", session.Project)

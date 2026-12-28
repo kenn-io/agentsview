@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
@@ -788,7 +789,7 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 						stopWatcher:   func() {},
 						openDispatch:  func() {},
 						pauseDispatch: func() {},
-						queueRetry:    func(agentsync.WatchBatch) {},
+						queueRetry:    func(filewatch.WatchBatch) {},
 						flushPending:  func(context.Context) error { return nil },
 						flushRetry:    func(context.Context) error { return nil },
 						poller:        newUnwatchedPollCoordinator(t.Context(), engine, idleTracker, nil),
