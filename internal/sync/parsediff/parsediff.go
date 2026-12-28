@@ -57,11 +57,9 @@ type Options struct {
 // no skip cache, no sync state. It holds the engine's sync mutex for
 // the duration.
 func Run(ctx context.Context, engine *sync.Engine, opts Options) (*Report, error) {
-	var report *Report
+	report := &Report{}
 	err := engine.ParseOnly(ctx, func(ctx context.Context, run sync.ParseRun) error {
-		var err error
-		report, err = (&comparer{writer: run.Writer, files: run.Files, run: run}).compare(ctx, opts)
-		return err
+		return (&comparer{writer: run.Writer, files: run.Files, run: run}).compare(ctx, opts, report)
 	})
 	if err != nil {
 		return nil, err
@@ -69,15 +67,15 @@ func Run(ctx context.Context, engine *sync.Engine, opts Options) (*Report, error
 	return report, nil
 }
 
-// compare runs the comparison inside one parse-only run.
-func (d *comparer) compare(ctx context.Context, opts Options) (*Report, error) {
+// compare fills report inside one parse-only run.
+func (d *comparer) compare(ctx context.Context, opts Options, report *Report) error {
 	resolved, err := d.resolveParseDiffAgents(opts.Agents)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	resolvedSet := make(map[parser.AgentType]bool, len(resolved))
 
-	report := &Report{
+	*report = Report{
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		DataVersion: db.CurrentDataVersion(),
 		FieldCounts: map[string]int{},
@@ -99,7 +97,7 @@ func (d *comparer) compare(ctx context.Context, opts Options) (*Report, error) {
 	for _, def := range resolved {
 		providerFiles, err := d.parseDiffProviderSources(ctx, def.Type)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		files = append(files, providerFiles...)
 	}
@@ -120,7 +118,7 @@ func (d *comparer) compare(ctx context.Context, opts Options) (*Report, error) {
 		ctx, "", "", nil, nil,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("parse-diff: list stored sessions: %w", err)
+		return fmt.Errorf("parse-diff: list stored sessions: %w", err)
 	}
 	storedByID := make(map[string]*db.Session, len(storedSessions))
 	storedByPath := make(map[string][]*db.Session)
@@ -145,7 +143,7 @@ func (d *comparer) compare(ctx context.Context, opts Options) (*Report, error) {
 	// masking regressions on branch-emitting parsers.
 	snapshotBranchByID, err := d.loadParseDiffSnapshotBranches(ctx, storedSessions)
 	if err != nil {
-		return nil, fmt.Errorf("parse-diff: load project identity snapshots: %w", err)
+		return fmt.Errorf("parse-diff: load project identity snapshots: %w", err)
 	}
 
 	// The worktree resolver caches are not thread-safe; everything
@@ -172,7 +170,7 @@ func (d *comparer) compare(ctx context.Context, opts Options) (*Report, error) {
 		case <-runCtx.Done():
 			cancel()
 			sync.DrainFileResults(results, total-i)
-			return nil, ctx.Err()
+			return ctx.Err()
 		case r = <-results:
 		}
 		if r.Err != nil && runCtx.Err() != nil {
@@ -181,13 +179,13 @@ func (d *comparer) compare(ctx context.Context, opts Options) (*Report, error) {
 			cancel()
 			r.ReleaseAll()
 			sync.DrainFileResults(results, total-i-1)
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
 		if r.Incremental != nil {
 			cancel()
 			r.ReleaseAll()
 			sync.DrainFileResults(results, total-i-1)
-			return nil, fmt.Errorf(
+			return fmt.Errorf(
 				"parse-diff: internal error: incremental parse of %s "+
 					"despite force-parse mode", r.Path,
 			)
@@ -199,7 +197,7 @@ func (d *comparer) compare(ctx context.Context, opts Options) (*Report, error) {
 			cancel()
 			r.ReleaseAll()
 			sync.DrainFileResults(results, total-i-1)
-			return nil, err
+			return err
 		}
 		r.ReleaseAll()
 		if opts.Progress != nil {
@@ -209,10 +207,10 @@ func (d *comparer) compare(ctx context.Context, opts Options) (*Report, error) {
 
 	changedParents, err := codex.ValidateCodexParentInventoryBatch(runCtx)
 	if err != nil {
-		return nil, fmt.Errorf("parse-diff: validate Codex parent inventory: %w", err)
+		return fmt.Errorf("parse-diff: validate Codex parent inventory: %w", err)
 	}
 	if len(changedParents) > 0 {
-		return nil, fmt.Errorf("parse-diff: parent files changed for %d Codex forks; retry the comparison", len(changedParents))
+		return fmt.Errorf("parse-diff: parent files changed for %d Codex forks; retry the comparison", len(changedParents))
 	}
 
 	// Presence sweep after all files: stored sessions under a
@@ -247,7 +245,7 @@ func (d *comparer) compare(ctx context.Context, opts Options) (*Report, error) {
 		}
 		return a.SessionID < b.SessionID
 	})
-	return report, nil
+	return nil
 }
 
 // parseDiffProviderSources discovers an agent's sources through the provider
