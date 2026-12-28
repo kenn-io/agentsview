@@ -1,8 +1,11 @@
-package db
+package db_test
 
 import (
 	"context"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
@@ -12,22 +15,22 @@ import (
 func TestFullContentCommitsSignalStateOnce(t *testing.T) {
 	for _, mode := range []string{"replace", "bulk", "staged"} {
 		t.Run(mode, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, "s1", "project-a")
-			msgs := []Message{{SessionID: "s1", Ordinal: 0, Role: "assistant", Content: "first"}}
-			update := SessionSignalUpdate{FullState: &SessionSignalState{State: []byte("first-state"), SignalVersion: CurrentQualitySignalVersion}}
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "s1", "project-a")
+			msgs := []db.Message{{SessionID: "s1", Ordinal: 0, Role: "assistant", Content: "first"}}
+			update := db.SessionSignalUpdate{FullState: &db.SessionSignalState{State: []byte("first-state"), SignalVersion: db.CurrentQualitySignalVersion}}
 			write := func() error {
 				switch mode {
 				case "bulk":
-					result, err := d.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{{Session: Session{ID: "s1", Project: "project-a", Agent: "codex", MessageCount: 1}, Messages: msgs, Signals: update, ReplaceMessages: true}})
+					result, err := d.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: "s1", Project: "project-a", Agent: "codex", MessageCount: 1}, Messages: msgs, Signals: update, ReplaceMessages: true}})
 					if err == nil {
 						require.Empty(t, result.Errors)
 						require.Equal(t, 1, result.WrittenSessions)
 					}
 					return err
 				case "staged":
-					scratch := newScratchStagedResults(t)
-					return d.ReplaceSessionContentStaged(t.Context(), "s1", msgs, scratch, nil, func(map[string]StagedToolVerdict) (SessionSignalUpdate, []SecretFinding, error) {
+					scratch := coretest.NewScratchStagedResults(t)
+					return d.ReplaceSessionContentStaged(t.Context(), "s1", msgs, scratch, nil, func(map[string]db.StagedToolVerdict) (db.SessionSignalUpdate, []db.SecretFinding, error) {
 						return update, nil, nil
 					})
 				default:
@@ -67,7 +70,7 @@ func TestFullContentCommitsSignalStateOnce(t *testing.T) {
 			require.NoError(t, err)
 			msgs[0].Content = "must roll back"
 			if mode == "bulk" {
-				result, err := d.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{{Session: Session{ID: "s1", Project: "project-a", Agent: "codex"}, Messages: msgs, Signals: update, ReplaceMessages: true}})
+				result, err := d.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: "s1", Project: "project-a", Agent: "codex"}, Messages: msgs, Signals: update, ReplaceMessages: true}})
 				require.NoError(t, err)
 				require.Equal(t, 1, result.FailedSessions)
 			} else {

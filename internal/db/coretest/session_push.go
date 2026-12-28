@@ -21,11 +21,11 @@ func RequireSessionPushReceipt(t *testing.T, d *db.DB, id string) {
 
 func SessionPushFixture(id string) (db.SessionPushReceipt, db.SessionBatchWrite) {
 	return db.SessionPushReceipt{
-		SessionID: id, SourceOrigin: "push-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", PayloadHash: strings.Repeat("a", 64),
-	}, db.SessionBatchWrite{
-		Session:     db.Session{ID: id, Project: "project", Machine: "source-machine", Agent: "claude", MessageCount: 1, UserMessageCount: 1},
-		Messages:    []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "first snapshot", ContentLength: 14}},
-		UsageEvents: []db.UsageEvent{{SessionID: id, Source: "session", Model: "model", InputTokens: 10, OutputTokens: 3}},
-		DataVersion: db.CurrentDataVersion(), ReplaceMessages: true,
-	}
+			SessionID: id, SourceOrigin: "push-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", PayloadHash: strings.Repeat("a", 64),
+		}, db.SessionBatchWrite{
+			Session:     db.Session{ID: id, Project: "project", Machine: "source-machine", Agent: "claude", MessageCount: 1, UserMessageCount: 1},
+			Messages:    []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "first snapshot", ContentLength: 14}},
+			UsageEvents: []db.UsageEvent{{SessionID: id, Source: "session", Model: "model", InputTokens: 10, OutputTokens: 3}},
+			DataVersion: db.CurrentDataVersion(), ReplaceMessages: true,
+		}
 }

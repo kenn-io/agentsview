@@ -444,7 +444,7 @@ func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 	_, err = database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET sync_marker = NULL WHERE id IN ('sm-malformed', 'sm-mixed')`)
 	require.NoError(t, err)
-	_, err = database.Writer().ExecContext(ctx, db.BackfillSyncMarkerSQL)
+	_, err = database.Writer().ExecContext(ctx, db.BackfillSyncMarkerSQLForTest)
 	require.NoError(t, err)
 	assert.Empty(t, readMarker("sm-malformed"))
 	assert.Equal(t, "2026-07-02T09:30:00.000Z", readMarker("sm-mixed"))
@@ -609,10 +609,10 @@ func TestWaitForWriterReportsALongWait(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- database.WaitForWriter(ctx) }()
 
-		time.Sleep(db.WriterHandoffNoticeAfter - time.Second)
+		time.Sleep(db.WriterHandoffNoticeAfterForTest - time.Second)
 		synctest.Wait()
 		assert.Zero(t, notices.Load(), "a short wait must stay quiet")
-		time.Sleep(2 * db.WriterHandoffNoticeAfter)
+		time.Sleep(2 * db.WriterHandoffNoticeAfterForTest)
 		synctest.Wait()
 		assert.Equal(t, int32(1), notices.Load())
 

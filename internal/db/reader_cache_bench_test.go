@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -6,11 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
+
 	"github.com/stretchr/testify/require"
 )
 
 func BenchmarkArchiveSessionReads(b *testing.B) {
-	d := testDB(b)
+	d := coretest.Open(b)
 	_, err := d.Writer().ExecContext(b.Context(), `
 		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
 		INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, started_at, ended_at)
@@ -28,7 +31,7 @@ func BenchmarkArchiveSessionReads(b *testing.B) {
 
 	for _, read := range []struct {
 		name string
-		get  func(context.Context, string) (*Session, error)
+		get  func(context.Context, string) (*db.Session, error)
 	}{
 		{"session", d.GetSession},
 		{"full", d.GetSessionFull},

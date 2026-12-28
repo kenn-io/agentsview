@@ -1,7 +1,9 @@
-package db
+package db_test
 
 import (
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -9,9 +11,9 @@ import (
 
 func TestSaveLaunchedRunsSkip(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, id := range []string{"claude:p", "claude:a", "claude:b", "claude:c", "claude:other"} {
-		insertSession(t, d, id, "project")
+		coretest.InsertSession(t, d, id, "project")
 	}
 	_, err := d.SetSessionExternalParent(t.Context(), "claude:c", "claude:other")
 	require.NoError(t, err)

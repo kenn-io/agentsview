@@ -90,10 +90,10 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 				}
 			case "excluded":
 				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-					if err := db.ExcludeSessionIDTx(ctx, tx, "worker", sql.NullString{}); err != nil {
+					if err := db.ExcludeSessionIDTxForTest(ctx, tx, "worker", sql.NullString{}); err != nil {
 						return err
 					}
-					_, err := db.PurgeExcludedSessionsTx(ctx, tx, false)
+					_, err := db.PurgeExcludedSessionsTxForTest(ctx, tx, false)
 					return err
 				}))
 			}

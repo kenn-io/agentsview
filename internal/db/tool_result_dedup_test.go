@@ -1,7 +1,10 @@
-package db
+package db_test
 
 import (
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,20 +17,20 @@ import (
 func TestToolCallResultSummaryStorage(t *testing.T) {
 	tests := []struct {
 		name          string
-		call          ToolCall
+		call          db.ToolCall
 		wantStored    string
 		wantStoredLen int
 		wantLoaded    string
 	}{
 		{
 			name: "single event summary is not stored",
-			call: ToolCall{
+			call: db.ToolCall{
 				ToolName:            "Bash",
 				Category:            "Bash",
 				ToolUseID:           "call_one",
 				ResultContent:       "total 4\ndrwxr-xr-x",
 				ResultContentLength: len("total 4\ndrwxr-xr-x"),
-				ResultEvents: []ToolResultEvent{{
+				ResultEvents: []db.ToolResultEvent{{
 					ToolUseID:     "call_one",
 					Source:        "function_call_output",
 					Status:        "completed",
@@ -41,10 +44,10 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 		},
 		{
 			name: "timed event summary is not stored",
-			call: ToolCall{
+			call: db.ToolCall{
 				ToolName: "Bash", Category: "Bash", ToolUseID: "call_timed",
 				ResultContent: "output", ResultContentLength: len("output"),
-				ResultEvents: []ToolResultEvent{
+				ResultEvents: []db.ToolResultEvent{
 					{ToolUseID: "call_timed", Source: "tool_execution", Status: "started"},
 					{ToolUseID: "call_timed", Source: "tool_execution", Status: "completed", Content: "output", ContentLength: len("output")},
 				},
@@ -53,13 +56,13 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 		},
 		{
 			name: "multi event summary is stored",
-			call: ToolCall{
+			call: db.ToolCall{
 				ToolName:            "Task",
 				Category:            "Task",
 				ToolUseID:           "call_many",
 				ResultContent:       "agent-1:\nfirst\n\nagent-2:\nsecond",
 				ResultContentLength: len("agent-1:\nfirst\n\nagent-2:\nsecond"),
-				ResultEvents: []ToolResultEvent{
+				ResultEvents: []db.ToolResultEvent{
 					{
 						ToolUseID:     "call_many",
 						AgentID:       "agent-1",
@@ -86,13 +89,13 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 		},
 		{
 			name: "single event summary that differs is stored",
-			call: ToolCall{
+			call: db.ToolCall{
 				ToolName:            "Task",
 				Category:            "Task",
 				ToolUseID:           "call_diff",
 				ResultContent:       "agent-1:\nonly",
 				ResultContentLength: len("agent-1:\nonly"),
-				ResultEvents: []ToolResultEvent{{
+				ResultEvents: []db.ToolResultEvent{{
 					ToolUseID:     "call_diff",
 					AgentID:       "agent-1",
 					Source:        "subagent_notification",
@@ -107,13 +110,13 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 		},
 		{
 			name: "blocked category keeps its blanked shape",
-			call: ToolCall{
+			call: db.ToolCall{
 				ToolName:            "Read",
 				Category:            "Read",
 				ToolUseID:           "call_blocked",
 				ResultContent:       "",
 				ResultContentLength: 4096,
-				ResultEvents: []ToolResultEvent{{
+				ResultEvents: []db.ToolResultEvent{{
 					ToolUseID:     "call_blocked",
 					Source:        "function_call_output",
 					Status:        "completed",
@@ -127,13 +130,13 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 		},
 		{
 			name: "empty summary over a blank event stays empty",
-			call: ToolCall{
+			call: db.ToolCall{
 				ToolName:            "Bash",
 				Category:            "Bash",
 				ToolUseID:           "call_blank",
 				ResultContent:       "",
 				ResultContentLength: 0,
-				ResultEvents: []ToolResultEvent{{
+				ResultEvents: []db.ToolResultEvent{{
 					ToolUseID:     "call_blank",
 					Source:        "function_call_output",
 					Status:        "completed",
@@ -149,17 +152,17 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, "s-dedup", "proj")
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "s-dedup", "proj")
 			call := tt.call
 			call.SessionID = "s-dedup"
-			require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 				SessionID:  "s-dedup",
 				Ordinal:    0,
 				Role:       "assistant",
 				Content:    "running a tool",
 				HasToolUse: true,
-				ToolCalls:  []ToolCall{call},
+				ToolCalls:  []db.ToolCall{call},
 			}}))
 
 			var stored string
@@ -189,7 +192,7 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 			tx, err := d.Writer().Begin(t.Context())
 			require.NoError(t, err)
 			defer func() { require.NoError(t, tx.Rollback()) }()
-			facts, err := (signalTxQuery{tx: tx, sessionID: "s-dedup"}).TrailingToolCalls(t.Context(), 1)
+			facts, err := db.NewSignalTxQueryForTest(tx, "s-dedup").TrailingToolCalls(t.Context(), 1)
 			require.NoError(t, err)
 			require.Len(t, facts, 1)
 			assert.Equal(t, tt.wantLoaded, facts[0].ResultContent, "signal SQL result content")
@@ -200,46 +203,46 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 func TestRestoreToolCallResultContent(t *testing.T) {
 	tests := []struct {
 		name string
-		call ToolCall
+		call db.ToolCall
 		want string
 	}{
 		{
 			name: "stored summary wins",
-			call: ToolCall{
+			call: db.ToolCall{
 				ResultContent:       "summary",
 				ResultContentLength: 7,
-				ResultEvents:        []ToolResultEvent{{Content: "event"}},
+				ResultEvents:        []db.ToolResultEvent{{Content: "event"}},
 			},
 			want: "summary",
 		},
 		{
 			name: "single event refills a cleared summary",
-			call: ToolCall{
+			call: db.ToolCall{
 				ResultContentLength: 5,
-				ResultEvents:        []ToolResultEvent{{Content: "event"}},
+				ResultEvents:        []db.ToolResultEvent{{Content: "event"}},
 			},
 			want: "event",
 		},
 		{
 			name: "timed event refills a cleared summary",
-			call: ToolCall{
+			call: db.ToolCall{
 				ResultContentLength: 5,
-				ResultEvents:        []ToolResultEvent{{Status: "started"}, {Status: "completed", Content: "event"}},
+				ResultEvents:        []db.ToolResultEvent{{Status: "started"}, {Status: "completed", Content: "event"}},
 			},
 			want: "event",
 		},
 		{
 			name: "zero length is a genuinely empty summary",
-			call: ToolCall{
-				ResultEvents: []ToolResultEvent{{Content: "  "}},
+			call: db.ToolCall{
+				ResultEvents: []db.ToolResultEvent{{Content: "  "}},
 			},
 			want: "",
 		},
 		{
 			name: "multiple events never refill",
-			call: ToolCall{
+			call: db.ToolCall{
 				ResultContentLength: 5,
-				ResultEvents: []ToolResultEvent{
+				ResultEvents: []db.ToolResultEvent{
 					{Content: "a"}, {Content: "b"},
 				},
 			},
@@ -247,14 +250,14 @@ func TestRestoreToolCallResultContent(t *testing.T) {
 		},
 		{
 			name: "no events never refill",
-			call: ToolCall{ResultContentLength: 5},
+			call: db.ToolCall{ResultContentLength: 5},
 			want: "",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			call := tt.call
-			RestoreToolCallResultContent(&call)
+			db.RestoreToolCallResultContent(&call)
 			assert.Equal(t, tt.want, call.ResultContent)
 		})
 	}
@@ -269,20 +272,20 @@ func TestSubagentLinkResultEventInheritsChild(t *testing.T) {
 		{"explicit event link", "imported:agent-child", "", "imported:agent-other", "imported:agent-other"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, "parent", "project")
-			require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "parent", "project")
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 				SessionID: "parent", Ordinal: 0, Role: "assistant",
-				ToolCalls: []ToolCall{{
+				ToolCalls: []db.ToolCall{{
 					ToolUseID: "call-1", ToolName: "Agent", Category: "Task",
 					SubagentSessionID: tt.storedChild,
 				}},
 			}}))
-			_, err := d.WriteSessionIncremental(t.Context(), "parent", nil, IncrementalSessionUpdate{
+			_, err := d.WriteSessionIncremental(t.Context(), "parent", nil, db.IncrementalSessionUpdate{
 				MsgCount: 1, NextOrdinal: 1,
-				SubagentLinks: []ToolCallSubagentLink{{
+				SubagentLinks: []db.ToolCallSubagentLink{{
 					ToolUseID: "call-1", SubagentSessionID: tt.linkedChild, HasResult: true,
-					ResultEvents: []ToolResultEvent{{
+					ResultEvents: []db.ToolResultEvent{{
 						Source: "tool_result", Content: "done", SubagentSessionID: tt.eventChild,
 					}},
 				}},
@@ -306,22 +309,22 @@ func TestSubagentLinkResultEventInheritsChild(t *testing.T) {
 // stored as before.
 func TestSubagentLinkKeepsDedupedSummary(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s-link", "proj")
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s-link", "proj")
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 		SessionID:  "s-link",
 		Ordinal:    0,
 		Role:       "assistant",
 		Content:    "spawning an agent",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID:           "s-link",
 			ToolName:            "Agent",
 			Category:            "Task",
 			ToolUseID:           "call_link",
 			ResultContent:       "agent finished",
 			ResultContentLength: len("agent finished"),
-			ResultEvents: []ToolResultEvent{
+			ResultEvents: []db.ToolResultEvent{
 				{Source: "tool_execution", Status: "started"},
 				{Source: "subagent_notification", Status: "completed", Content: "agent finished", ContentLength: len("agent finished")},
 			},
@@ -346,10 +349,10 @@ func TestSubagentLinkKeepsDedupedSummary(t *testing.T) {
 
 	link := func(result string) {
 		_, err := d.WriteSessionIncremental(t.Context(), "s-link", nil,
-			IncrementalSessionUpdate{
+			db.IncrementalSessionUpdate{
 				MsgCount:    1,
 				NextOrdinal: 1,
-				SubagentLinks: []ToolCallSubagentLink{{
+				SubagentLinks: []db.ToolCallSubagentLink{{
 					ToolUseID:         "call_link",
 					SubagentSessionID: "agent-child",
 					ResultContent:     result,
@@ -386,13 +389,13 @@ func TestSubagentLinkKeepsDedupedSummary(t *testing.T) {
 // summary the dedup dropped, so a caller cannot break the round trip.
 func TestOmittedResultContentLengthRoundTrips(t *testing.T) {
 	const summary = "output without a declared length"
-	call := func(id string) ToolCall {
-		return ToolCall{
+	call := func(id string) db.ToolCall {
+		return db.ToolCall{
 			ToolName:      "Bash",
 			Category:      "Bash",
 			ToolUseID:     id,
 			ResultContent: summary,
-			ResultEvents: []ToolResultEvent{{
+			ResultEvents: []db.ToolResultEvent{{
 				Source:  "function_call_output",
 				Status:  "completed",
 				Content: summary,
@@ -403,8 +406,8 @@ func TestOmittedResultContentLengthRoundTrips(t *testing.T) {
 	// result events, so the event-length check below can never pass by
 	// looping over nothing.
 	loaded := func(
-		t *testing.T, d *DB, sessionID string, wantEvents int,
-	) ToolCall {
+		t *testing.T, d *db.DB, sessionID string, wantEvents int,
+	) db.ToolCall {
 		t.Helper()
 
 		msgs, err := d.GetMessages(t.Context(), sessionID, 0, 10, true)
@@ -421,12 +424,12 @@ func TestOmittedResultContentLengthRoundTrips(t *testing.T) {
 	}
 
 	t.Run("InsertMessages", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "s-nolen", "proj")
-		require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "s-nolen", "proj")
+		require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 			SessionID: "s-nolen", Ordinal: 0, Role: "assistant",
 			Content: "running", HasToolUse: true,
-			ToolCalls: []ToolCall{call("call_nolen")},
+			ToolCalls: []db.ToolCall{call("call_nolen")},
 		}}))
 		got := loaded(t, d, "s-nolen", 1)
 		assert.Equal(t, summary, got.ResultContent)
@@ -434,17 +437,17 @@ func TestOmittedResultContentLengthRoundTrips(t *testing.T) {
 	})
 
 	t.Run("WriteSessionBatch", func(t *testing.T) {
-		d := testDB(t)
-		_, err := d.WriteSessionBatch([]SessionBatchWrite{{
-			Session: Session{
+		d := coretest.Open(t)
+		_, err := d.WriteSessionBatch([]db.SessionBatchWrite{{
+			Session: db.Session{
 				ID: "s-batch-nolen", Project: "proj",
-				Machine: defaultMachine, Agent: defaultAgent,
+				Machine: coretest.DefaultMachine, Agent: coretest.DefaultAgent,
 				MessageCount: 1,
 			},
-			Messages: []Message{{
+			Messages: []db.Message{{
 				SessionID: "s-batch-nolen", Ordinal: 0, Role: "assistant",
 				Content: "running", HasToolUse: true,
-				ToolCalls: []ToolCall{call("call_batch_nolen")},
+				ToolCalls: []db.ToolCall{call("call_batch_nolen")},
 			}},
 			ReplaceMessages: true,
 		}})
@@ -455,15 +458,15 @@ func TestOmittedResultContentLengthRoundTrips(t *testing.T) {
 	})
 
 	t.Run("wrong length is corrected", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "s-wrong", "proj")
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "s-wrong", "proj")
 		wrong := call("call_wrong")
 		wrong.ResultContentLength = len(summary) - 1
 		wrong.ResultEvents[0].ContentLength = len(summary) + 7
-		require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+		require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 			SessionID: "s-wrong", Ordinal: 0, Role: "assistant",
 			Content: "running", HasToolUse: true,
-			ToolCalls: []ToolCall{wrong},
+			ToolCalls: []db.ToolCall{wrong},
 		}}))
 		got := loaded(t, d, "s-wrong", 1)
 		assert.Equal(t, summary, got.ResultContent)
@@ -471,12 +474,12 @@ func TestOmittedResultContentLengthRoundTrips(t *testing.T) {
 	})
 
 	t.Run("withheld text keeps the supplied length", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "s-withheld", "proj")
-		require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "s-withheld", "proj")
+		require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 			SessionID: "s-withheld", Ordinal: 0, Role: "assistant",
 			Content: "running", HasToolUse: true,
-			ToolCalls: []ToolCall{{
+			ToolCalls: []db.ToolCall{{
 				ToolName: "Read", Category: "Read", ToolUseID: "call_withheld",
 				ResultContentLength: 4096,
 			}},
@@ -487,19 +490,19 @@ func TestOmittedResultContentLengthRoundTrips(t *testing.T) {
 	})
 
 	t.Run("WriteSessionIncremental link", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "s-link-nolen", "proj")
-		require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "s-link-nolen", "proj")
+		require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 			SessionID: "s-link-nolen", Ordinal: 0, Role: "assistant",
 			Content: "spawning", HasToolUse: true,
-			ToolCalls: []ToolCall{{
+			ToolCalls: []db.ToolCall{{
 				ToolName: "Agent", Category: "Task", ToolUseID: "call_link_nolen",
 			}},
 		}}))
 		_, err := d.WriteSessionIncremental(t.Context(), "s-link-nolen", nil,
-			IncrementalSessionUpdate{
+			db.IncrementalSessionUpdate{
 				MsgCount: 1, NextOrdinal: 1,
-				SubagentLinks: []ToolCallSubagentLink{{
+				SubagentLinks: []db.ToolCallSubagentLink{{
 					ToolUseID:         "call_link_nolen",
 					SubagentSessionID: "agent-child",
 					ResultContent:     summary,

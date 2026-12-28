@@ -19,7 +19,7 @@ func TestSearchRecencyIndexWidensInDeferredMaintenance(t *testing.T) {
 	require.NoError(t, err)
 	coretest.SeedRecencyOrderSessions(t, d)
 	project := db.ContentSearchFilter{Pattern: "x", Project: "p", IncludeOneShot: true}
-	want := db.ListScopeIDsForTest(t, d, project)
+	want := listScopeIDs(t, d, project)
 	assert.Equal(t, []string{"ended-later", "started-only", "tie-a", "tie-b", "empty-end", "undated"}, want)
 	coretest.NarrowSearchRecencyIndex(t, d)
 	require.NoError(t, d.Close())
@@ -30,11 +30,11 @@ func TestSearchRecencyIndexWidensInDeferredMaintenance(t *testing.T) {
 	assert.True(t, daemon.DeferredMaintenancePending())
 	where, args := db.ContentScopeWhere(project)
 	assert.NotContains(t, coretest.ScopeSessionsPlan(t, daemon, where, "", args), "idx_sessions_search_recency")
-	assert.Equal(t, want, db.ListScopeIDsForTest(t, daemon, project))
+	assert.Equal(t, want, listScopeIDs(t, daemon, project))
 
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 	coretest.AssertCoveringRecencyPlan(t, daemon, where, args)
-	assert.Equal(t, want, db.ListScopeIDsForTest(t, daemon, project))
+	assert.Equal(t, want, listScopeIDs(t, daemon, project))
 }
 
 func TestOpenWidensSearchRecencyIndex(t *testing.T) {

@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -6,13 +6,16 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestExtractStatsEntryCountPlanIsIndexBounded(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	rows, err := d.Reader().Query(t.Context(),
 		"EXPLAIN QUERY PLAN SELECT COUNT(*) FROM recall_entries "+
 			"WHERE source_run_id = 'fp-a'")
@@ -42,15 +45,15 @@ func TestClampRecallVectorCandidates(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want,
-				ClampRecallVectorCandidates(tt.k, tt.ceiling))
+				db.ClampRecallVectorCandidates(tt.k, tt.ceiling))
 		})
 	}
 }
 
 func TestRecallSchemaDefaultsReviewStateToUnreviewedAuto(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "agentsview")
 
 	_, err := d.Writer().Exec(t.Context(), `
 		INSERT INTO recall_entries (
@@ -74,7 +77,7 @@ func TestRecallSchemaDefaultsReviewStateToUnreviewedAuto(t *testing.T) {
 func TestOpenRepairsMissingRecallEntrySourceEpisodeIndex(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "initial open")
 	d.Close()
 
@@ -91,7 +94,7 @@ func TestOpenRepairsMissingRecallEntrySourceEpisodeIndex(t *testing.T) {
 	require.Equal(t, 0, count)
 	conn.Close()
 
-	reopened, err := Open(t.Context(), path)
+	reopened, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "reopen after dropping index")
 	defer reopened.Close()
 

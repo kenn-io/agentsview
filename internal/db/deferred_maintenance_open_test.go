@@ -25,10 +25,10 @@ func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
 		(message_id, session_id, tool_name, category, input_json, call_index)
 		SELECT id, session_id, 'list_directory', 'Read', '{"dir_path":"src"}', 0 FROM messages`)
 	require.NoError(t, err)
-	needed, err := db.DeferredMaintenanceNeededLocked(d, ctx, w)
+	needed, err := db.DeferredMaintenanceNeededLockedForTest(d, ctx, w)
 	require.NoError(t, err)
 	require.False(t, needed)
-	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, db.ToolCallReadFilePathBackfillStatsKey)
+	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, db.ToolCallReadFilePathBackfillStatsKeyForTest)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
@@ -39,22 +39,22 @@ func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
 	var oldMarkers int
 	require.NoError(t, daemon.Reader().QueryRowContext(ctx,
 		`SELECT count(*) FROM stats WHERE key IN (?, ?) AND value = 1`,
-		db.DeferredMaintenanceStatsKey, db.ToolCallFieldBackfillStatsKey).Scan(&oldMarkers))
+		db.DeferredMaintenanceStatsKeyForTest, db.ToolCallFieldBackfillStatsKeyForTest).Scan(&oldMarkers))
 	require.Equal(t, 2, oldMarkers)
 	const state = `SELECT t.file_path, s.sync_marker, (SELECT value FROM stats WHERE key = ?)
 		FROM tool_calls t JOIN sessions s ON s.id = t.session_id`
 	var file sql.NullString
 	var marker, after string
 	var done sql.NullInt64
-	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKey).Scan(&file, &marker, &done))
+	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKeyForTest).Scan(&file, &marker, &done))
 	assert.False(t, file.Valid)
 	assert.False(t, done.Valid)
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
-	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKey).Scan(&file, &after, &done))
+	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKeyForTest).Scan(&file, &after, &done))
 	assert.Equal(t, "src", file.String)
 	assert.Greater(t, after, marker)
 	assert.Equal(t, int64(1), done.Int64)
-	needed, err = db.DeferredMaintenanceNeededLocked(daemon, ctx, daemon.Writer())
+	needed, err = db.DeferredMaintenanceNeededLockedForTest(daemon, ctx, daemon.Writer())
 	require.NoError(t, err)
 	assert.False(t, needed)
 }
@@ -66,7 +66,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 	for _, signal := range []string{
 		db.ConversationVisibleBackfillPendingKey,
 		db.ConversationUsageKeyBackfillPendingKey,
-		db.SessionGitBranchBackfillStatsKey,
+		db.SessionGitBranchBackfillStatsKeyForTest,
 		"missing cursor index",
 		"missing cursor cache index",
 		"missing session activity index",
@@ -88,7 +88,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			switch signal {
 			case db.ConversationVisibleBackfillPendingKey, db.ConversationUsageKeyBackfillPendingKey:
 				_, err = d.Writer().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, signal)
-			case db.SessionGitBranchBackfillStatsKey:
+			case db.SessionGitBranchBackfillStatsKeyForTest:
 				_, err = d.Writer().ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, signal)
 			case "missing message reporting hour index":
 				_, err = d.Writer().ExecContext(ctx, `DROP INDEX idx_messages_reporting_hour`)
@@ -123,7 +123,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			}
 			if signal == "narrow message count index" || signal == "narrow tool category index" {
 				require.NoError(t, daemon.RunDeferredMaintenance(ctx))
-				needed, err := db.DeferredMaintenanceNeededLocked(daemon, ctx, daemon.Writer())
+				needed, err := db.DeferredMaintenanceNeededLockedForTest(daemon, ctx, daemon.Writer())
 				require.NoError(t, err)
 				assert.False(t, needed)
 			}
@@ -243,7 +243,7 @@ func TestClearImageTextWaitsAcrossWriterHandoff(t *testing.T) {
 
 func TestDeferredFileActivityCopyKeepsProgressWhenStopped(t *testing.T) {
 	// Not parallel: it shrinks the package batch size.
-	t.Cleanup(db.SetToolCallFilesBatchSize(2))
+	t.Cleanup(db.SetToolCallFilesBatchSizeForTest(2))
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := db.Open(ctx, path)
@@ -289,6 +289,6 @@ func TestDeferredFileActivityCopyKeepsProgressWhenStopped(t *testing.T) {
 
 	_, err = daemon.Writer().Exec(ctx, "ANALYZE")
 	require.NoError(t, err)
-	plan := coretest.QueryPlanOf(t, daemon, db.ToolCallFilesSelect+" AND tc.id > ? AND tc.id <= ?", 0, 1)
+	plan := coretest.QueryPlanOf(t, daemon, db.ToolCallFilesSelectForTest+" AND tc.id > ? AND tc.id <= ?", 0, 1)
 	assert.NotContains(t, plan, "SCAN m", "a batch reads only its own messages")
 }

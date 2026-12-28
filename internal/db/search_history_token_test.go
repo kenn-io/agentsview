@@ -1,8 +1,11 @@
-package db
+package db_test
 
 import (
 	"strings"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/require"
 )
@@ -21,17 +24,17 @@ func TestSearchKeptHistoryToken(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			ctx := t.Context()
-			insertSession(t, d, "session", "project")
+			coretest.InsertSession(t, d, "session", "project")
 			if tc.name == "old writer" {
 				const name = "trg_sessions_usage_change_update"
-				creates := UsageChangeJournalTriggerSQL
+				creates := db.UsageChangeJournalTriggerSQL
 				start := strings.Index(creates, "CREATE TRIGGER "+name+" ")
 				require.GreaterOrEqual(t, start, 0)
 				end := strings.Index(creates[start:], "END;\n")
 				require.GreaterOrEqual(t, end, 0)
-				older := strings.ReplaceAll(creates[start:start+end+len("END;\n")], searchTokenSQL, "")
+				older := strings.ReplaceAll(creates[start:start+end+len("END;\n")], db.SearchTokenSQLForTest, "")
 				_, err := d.Writer().ExecContext(ctx, "DROP TRIGGER IF EXISTS "+name+";\n"+older)
 				require.NoError(t, err)
 			}

@@ -621,7 +621,7 @@ func TestToolCallFilePathCallIndexRoundTrip(t *testing.T) {
 
 	tx, err := d.Writer().Begin(ctx)
 	require.NoError(t, err, "begin tx")
-	err = db.InsertToolCallsChunkTx(tx, []db.ToolCall{
+	err = db.InsertToolCallsChunkTxForTest(tx, []db.ToolCall{
 		{
 			MessageID: msgID, SessionID: "sess-1",
 			ToolName: "Edit", Category: "Edit",

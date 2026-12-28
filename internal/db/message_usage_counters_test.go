@@ -94,7 +94,7 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	d, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	pending, err := db.UsageCounterFillPending(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQL))
+	pending, err := db.UsageCounterFillPendingForTest(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQLForTest))
 	require.NoError(t, err)
 	assert.True(t, pending)
 	var version int
@@ -105,7 +105,7 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, reader.Close())
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
-	pending, err = db.UsageCounterFillPending(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQL))
+	pending, err = db.UsageCounterFillPendingForTest(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQLForTest))
 	require.NoError(t, err)
 	assert.False(t, pending)
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
@@ -115,7 +115,7 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 
 func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	// Mutates package-level usageCounterFillBatchSize; keep this test serial.
-	t.Cleanup(db.SetUsageCounterFillBatchSize(16))
+	t.Cleanup(db.SetUsageCounterFillBatchSizeForTest(16))
 
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := coretest.OpenUnmanaged(t, path, "source")
@@ -132,7 +132,7 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return db.SetUsageCounterFillVersion(t.Context(), tx, true) }))
 	_, err = w.Exec(t.Context(), `CREATE TRIGGER abort_counter_update BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'test rollback'); END`)
 	require.NoError(t, err)
-	_, err = db.FillMessageUsageCounterBatch(t.Context(), w)
+	_, err = db.FillMessageUsageCounterBatchForTest(t.Context(), w)
 	require.Error(t, err)
 	var before int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `SELECT value FROM stats WHERE key='usage_counter_fill_cursor'`).Scan(&before))
@@ -141,7 +141,7 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	assert.Zero(t, before)
 	_, err = w.Exec(t.Context(), `DROP TRIGGER abort_counter_update`)
 	require.NoError(t, err)
-	done, err := db.FillMessageUsageCounterBatch(t.Context(), w)
+	done, err := db.FillMessageUsageCounterBatchForTest(t.Context(), w)
 	require.NoError(t, err)
 	assert.False(t, done)
 	var cursor, count int
@@ -160,7 +160,7 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Contains(t, progress, "Filling message usage counters")
-	pending, err := db.UsageCounterFillPending(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQL))
+	pending, err := db.UsageCounterFillPendingForTest(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQLForTest))
 	require.NoError(t, err)
 	assert.False(t, pending)
 	rows, err := d.Reader().Query(t.Context(), `SELECT usage_output_tokens FROM messages WHERE id IN (1, 17, 18, 19) ORDER BY id`)
@@ -195,7 +195,7 @@ func TestSearchRepairPrecedesUsageCounterFill(t *testing.T) {
 	err = d.RepairMessageFTS(t.Context())
 	require.ErrorContains(t, err, "filling message usage counters")
 	assert.True(t, d.HasFTS(t.Context()))
-	pending, err := db.UsageCounterFillPending(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQL))
+	pending, err := db.UsageCounterFillPendingForTest(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQLForTest))
 	require.NoError(t, err)
 	assert.True(t, pending)
 }
@@ -220,13 +220,13 @@ func TestUsageCounterFillAfterArchiveSwap(t *testing.T) {
 	require.NoError(t, os.Rename(replacement, path))
 	require.NoError(t, d.Reopen())
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
-	remaining, err := db.UsageCounterFillPending(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQL))
+	remaining, err := db.UsageCounterFillPendingForTest(d.Reader().QueryRowContext(t.Context(), db.UsageCounterFillPendingSQLForTest))
 	require.NoError(t, err)
 	assert.False(t, remaining)
 	assert.Equal(t, []coretest.StoredUsageCounters{{OutputTokens: 7, WebSearchRequests: 0}}, coretest.ReadStoredUsageCounters(t, d, "replacement"))
 	var version int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
-	assert.False(t, db.IsUsageCounterFillVersion(version))
+	assert.False(t, db.IsUsageCounterFillVersionForTest(version))
 }
 
 func TestUsageCounterFillRejectsFutureVersionCollision(t *testing.T) {

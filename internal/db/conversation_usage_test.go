@@ -1,7 +1,10 @@
-package db
+package db_test
 
 import (
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
@@ -14,7 +17,7 @@ import (
 func TestConversationSchemaReadsMessageColumnsOnce(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := testDB(t)
+	d := coretest.Open(t)
 	w := d.Writer()
 	conn, err := w.Conn(ctx)
 	require.NoError(t, err)
@@ -29,6 +32,6 @@ func TestConversationSchemaReadsMessageColumnsOnce(t *testing.T) {
 		return nil
 	}))
 	require.NoError(t, conn.Close())
-	require.NoError(t, EnsureConversationSchemaLocked(ctx, w))
+	require.NoError(t, db.EnsureConversationSchemaLocked(ctx, w))
 	assert.Equal(t, 1, probes)
 }

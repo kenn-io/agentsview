@@ -1,8 +1,10 @@
-package db
+package db_test
 
 import (
 	"strings"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,7 +15,7 @@ import (
 func TestTrigramPackerExactnessAgainstFTS5(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := testDB(t)
+	d := coretest.Open(t)
 	w := d.Writer()
 
 	for _, stmt := range []string{

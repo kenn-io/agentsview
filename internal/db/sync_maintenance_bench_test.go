@@ -1,7 +1,9 @@
-package db
+package db_test
 
 import (
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/require"
 )
@@ -9,7 +11,7 @@ import (
 // BenchmarkPendingSignalSessions checks an archive where few sessions wait for
 // deferred signals.
 func BenchmarkPendingSignalSessions(b *testing.B) {
-	d := testDB(b)
+	d := coretest.Open(b)
 	_, err := d.Writer().Exec(b.Context(), `
 		WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 49999)
 		INSERT INTO sessions(id, project, machine, agent, first_message, file_path, signals_pending_since)

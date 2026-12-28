@@ -38,7 +38,7 @@ func TestToolCallsByPositionResultEvidence(t *testing.T) {
 	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
-	facts, err := db.NewSignalTxQuery(tx, "s1").ToolCallsByPosition(t.Context(), positions)
+	facts, err := db.NewSignalTxQueryForTest(tx, "s1").ToolCallsByPosition(t.Context(), positions)
 	require.NoError(t, err)
 	require.Len(t, facts, len(cases))
 	for _, fact := range facts {
@@ -68,7 +68,7 @@ func TestToolCallsByPositionWithinSQLiteVariableLimit(t *testing.T) {
 	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
-	q := db.NewSignalTxQuery(tx, "s1")
+	q := db.NewSignalTxQueryForTest(tx, "s1")
 	// Repeating the first position after the chunk boundary must not repeat its fact.
 	queryPositions := append(slices.Clone(positions), positions[0])
 	facts, err := q.ToolCallsByPosition(t.Context(), queryPositions)
@@ -98,7 +98,7 @@ func TestToolCallsByPositionKeepsExactOccurrences(t *testing.T) {
 	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
-	q := db.NewSignalTxQuery(tx, "s1")
+	q := db.NewSignalTxQueryForTest(tx, "s1")
 	facts, err := q.ToolCallsByPosition(t.Context(), []db.ToolCallPosition{
 		{MessageOrdinal: 1, CallIndex: 0},
 		{MessageOrdinal: 0, CallIndex: 1},
@@ -131,7 +131,7 @@ func TestWaitOutcomeStatus(t *testing.T) {
 	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
-	q := db.NewSignalTxQuery(tx, "s1")
+	q := db.NewSignalTxQueryForTest(tx, "s1")
 	trailing, err := q.TrailingToolCalls(t.Context(), 2)
 	require.NoError(t, err)
 	positions, err := q.ToolCallsByPosition(t.Context(), []db.ToolCallPosition{{}, {MessageOrdinal: 1}})
@@ -156,7 +156,7 @@ func TestWaitOutcomeRecovery(t *testing.T) {
 	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
-	q := db.NewSignalTxQuery(tx, "s1")
+	q := db.NewSignalTxQueryForTest(tx, "s1")
 	facts, err := q.TrailingToolCalls(t.Context(), 1)
 	require.NoError(t, err)
 	require.Len(t, facts, 1)

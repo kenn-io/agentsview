@@ -1,7 +1,10 @@
-package db
+package db_test
 
 import (
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -9,37 +12,37 @@ import (
 
 func TestResolveMachineFilter(t *testing.T) {
 	const id = "0123456789abcdef0123456789abcdef"
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	localArchive := testDB(t)
-	require.NoError(t, localArchive.UpsertSession(ctx, Session{ID: "local-session", Machine: "local", Project: "project", Agent: "claude"}))
+	localArchive := coretest.Open(t)
+	require.NoError(t, localArchive.UpsertSession(ctx, db.Session{ID: "local-session", Machine: "local", Project: "project", Agent: "claude"}))
 
 	for _, id := range []string{"id-a", "id-b", "legacy-host", id, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"} {
-		require.NoError(t, d.UpsertSession(ctx, Session{ID: id, Project: "project", Machine: id, Agent: "claude"}))
+		require.NoError(t, d.UpsertSession(ctx, db.Session{ID: id, Project: "project", Machine: id, Agent: "claude"}))
 	}
 	for key, value := range map[string]string{
-		MachineLabelKeyPrefix + "id-a":            "A",
-		MachineLabelKeyPrefix + "id-b":            "B",
-		MachineLabelKeyPrefix + "id-comma":        "A,B",
-		MachineAliasKeyPrefix + "old-owner":       "id-a",
-		MachineAliasKeyPrefix + "empty-alias":     "empty-target",
-		MachineLabelKeyPrefix + "id-alias-list":   "old-owner,id-b",
-		MachineLabelKeyPrefix + "hex-comma-owner": id + ", Workstation",
-		MachineLabelKeyPrefix + "id-shadow":       "id-a",
-		MachineLabelKeyPrefix + "id-alias":        "old-owner",
-		MachineLabelKeyPrefix + "old-owner":       "A",
-		MachineLabelKeyPrefix + "label-owner":     id,
-		MachineLabelKeyPrefix + "hex-label-owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		MachineLabelKeyPrefix + "padded-owner":    "  Padded workstation \t",
-		MachineLabelKeyPrefix + "uppercase-owner": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
-		artifactLocalInstallationStateKey:         "id-a",
+		db.MachineLabelKeyPrefix + "id-a":            "A",
+		db.MachineLabelKeyPrefix + "id-b":            "B",
+		db.MachineLabelKeyPrefix + "id-comma":        "A,B",
+		db.MachineAliasKeyPrefix + "old-owner":       "id-a",
+		db.MachineAliasKeyPrefix + "empty-alias":     "empty-target",
+		db.MachineLabelKeyPrefix + "id-alias-list":   "old-owner,id-b",
+		db.MachineLabelKeyPrefix + "hex-comma-owner": id + ", Workstation",
+		db.MachineLabelKeyPrefix + "id-shadow":       "id-a",
+		db.MachineLabelKeyPrefix + "id-alias":        "old-owner",
+		db.MachineLabelKeyPrefix + "old-owner":       "A",
+		db.MachineLabelKeyPrefix + "label-owner":     id,
+		db.MachineLabelKeyPrefix + "hex-label-owner": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		db.MachineLabelKeyPrefix + "padded-owner":    "  Padded workstation \t",
+		db.MachineLabelKeyPrefix + "uppercase-owner": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+		db.ArtifactLocalInstallationStateKeyForTest:  "id-a",
 	} {
 		require.NoError(t, d.SetSyncState(ctx, key, value))
 	}
-	require.NoError(t, d.SetSyncState(ctx, MachineAliasKeyPrefix+"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", "id-a"))
+	require.NoError(t, d.SetSyncState(ctx, db.MachineAliasKeyPrefix+"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", "id-a"))
 	for _, tt := range []struct {
 		input, want string
-		store       MachineStore
+		store       db.MachineStore
 	}{
 		{id, id, d},
 		{"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", d},
@@ -66,17 +69,17 @@ func TestResolveMachineFilter(t *testing.T) {
 		{"local", "local", localArchive},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
-			got, err := ResolveMachineFilter(ctx, tt.store, tt.input)
+			got, err := db.ResolveMachineFilter(ctx, tt.store, tt.input)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
 	}
 	t.Run("ambiguous label", func(t *testing.T) {
-		d := testDB(t)
-		require.NoError(t, d.SetSyncState(ctx, MachineLabelKeyPrefix+"id-comma", "A,B"))
-		require.NoError(t, d.SetSyncState(ctx, MachineLabelKeyPrefix+"id-duplicate", "A,B"))
-		_, err := ResolveMachineFilter(ctx, d, "A,B")
-		var filterError *MachineFilterError
+		d := coretest.Open(t)
+		require.NoError(t, d.SetSyncState(ctx, db.MachineLabelKeyPrefix+"id-comma", "A,B"))
+		require.NoError(t, d.SetSyncState(ctx, db.MachineLabelKeyPrefix+"id-duplicate", "A,B"))
+		_, err := db.ResolveMachineFilter(ctx, d, "A,B")
+		var filterError *db.MachineFilterError
 		require.ErrorAs(t, err, &filterError)
 		assert.Equal(t, []string{"id-comma", "id-duplicate"}, filterError.Candidates)
 		assert.EqualError(t, err, `ambiguous machine "A,B"; matching IDs: id-comma, id-duplicate; known machines: A,B`)
@@ -84,8 +87,8 @@ func TestResolveMachineFilter(t *testing.T) {
 	t.Run("unknown selectors", func(t *testing.T) {
 		for _, input := range []string{"missing", "a"} {
 			t.Run(input, func(t *testing.T) {
-				_, err := ResolveMachineFilter(ctx, d, input)
-				var filterError *MachineFilterError
+				_, err := db.ResolveMachineFilter(ctx, d, input)
+				var filterError *db.MachineFilterError
 				require.ErrorAs(t, err, &filterError)
 				assert.Equal(t, input, filterError.Value)
 				assert.Equal(t, []string{
@@ -109,8 +112,8 @@ func TestResolveMachineFilter(t *testing.T) {
 	})
 	t.Run("unknown list members", func(t *testing.T) {
 		for _, input := range []string{"id-a,id-gone", "old-owner,id-gone", "id-gone,missing", id + ",missing", id + ",A", ", ,"} {
-			_, err := ResolveMachineFilter(ctx, d, input)
-			var filterError *MachineFilterError
+			_, err := db.ResolveMachineFilter(ctx, d, input)
+			var filterError *db.MachineFilterError
 			require.ErrorAs(t, err, &filterError)
 			assert.Empty(t, filterError.Candidates)
 			assert.Contains(t, err.Error(), "unknown machine")
@@ -122,9 +125,9 @@ func TestResolveMachineFilter(t *testing.T) {
 
 func TestMatchingMachineIDsFindsQuotedAndTrashedIDs(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, id := range []string{"id-b", "id'quoted"} {
-		require.NoError(t, d.UpsertSession(t.Context(), Session{ID: id, Machine: id, Project: "project", Agent: "claude", ParentSessionID: new("missing-parent")}))
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Machine: id, Project: "project", Agent: "claude", ParentSessionID: new("missing-parent")}))
 	}
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "id-b"))
 	ids, err := d.GetMatchingMachineIDs(t.Context(), []string{"id-b", "id'quoted", "missing"})

@@ -1,8 +1,11 @@
-package db
+package db_test
 
 import (
 	"path/filepath"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,7 +20,7 @@ func TestIsSystemPrefixed(t *testing.T) {
 		want    bool
 	}{
 		{"plain user message", "fix the build", "user", false},
-		{"continued-session prefix", SystemMsgPrefixes[0] + " from a prior run", "user", true},
+		{"continued-session prefix", db.SystemMsgPrefixes[0] + " from a prior run", "user", true},
 		{"task-notification prefix", "<task-notification>done</task-notification>", "user", true},
 		{"system-reminder only", "<system-reminder>remember</system-reminder>", "user", true},
 		{"consecutive reminders only", "<system-reminder>a</system-reminder><system-reminder>b</system-reminder>", "user", true},
@@ -33,16 +36,16 @@ func TestIsSystemPrefixed(t *testing.T) {
 		{"codex goal context with attr after source", `<codex_internal_context source="goal" foo="bar">state`, "user", true},
 		{"codex non-goal internal context", `<codex_internal_context source="other">state`, "user", false},
 		{"codex data-source attr is not goal", `<codex_internal_context data-source="goal">state`, "user", false},
-		{"assistant role is never system-prefixed", SystemMsgPrefixes[0], "assistant", false},
+		{"assistant role is never system-prefixed", db.SystemMsgPrefixes[0], "assistant", false},
 		{"prefix mid-content does not match", "see <task-notification> later", "user", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, IsSystemPrefixed(tc.content, tc.role))
+			assert.Equal(t, tc.want, db.IsSystemPrefixed(tc.content, tc.role))
 		})
 	}
-	assert.NotContains(t, SystemMsgPrefixes, "<task-notification-status>")
+	assert.NotContains(t, db.SystemMsgPrefixes, "<task-notification-status>")
 }
 
 func TestIsGoalContextPrefixed(t *testing.T) {
@@ -68,7 +71,7 @@ func TestIsGoalContextPrefixed(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, IsGoalContextPrefixed(tc.content, tc.role))
+			assert.Equal(t, tc.want, db.IsGoalContextPrefixed(tc.content, tc.role))
 		})
 	}
 }
@@ -76,12 +79,12 @@ func TestIsGoalContextPrefixed(t *testing.T) {
 func TestSearchRecencyIndexUpgrade(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "search.db")
-	d := testDBAtPath(t, path, "search archive")
+	d := coretest.OpenUnmanaged(t, path, "search archive")
 	_, err := d.Writer().ExecContext(t.Context(), "DROP INDEX idx_sessions_search_recency")
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	reopened, err := Open(t.Context(), path)
+	reopened, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	var exists int

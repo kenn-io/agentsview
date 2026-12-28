@@ -1,9 +1,12 @@
-package db
+package db_test
 
 import (
 	"database/sql"
 	"fmt"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,12 +20,12 @@ func TestArchiveOnlyPreservesPendingRebuild(t *testing.T) {
 		wantRaw     int
 		stale       bool
 	}{
-		{"pending archive", DataVersion - 1, true, (1 << 20) + DataVersion - 1, true},
-		{"current archive", DataVersion, true, (1 << 20) + DataVersion, false},
-		{"ordinary archive", DataVersion, false, DataVersion, false},
+		{"pending archive", db.DataVersion - 1, true, (1 << 20) + db.DataVersion - 1, true},
+		{"current archive", db.DataVersion, true, (1 << 20) + db.DataVersion, false},
+		{"ordinary archive", db.DataVersion, false, db.DataVersion, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			ctx := t.Context()
 			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", tc.version))
@@ -34,7 +37,7 @@ func TestArchiveOnlyPreservesPendingRebuild(t *testing.T) {
 			}
 			path := d.Path()
 			require.NoError(t, d.Close())
-			reopened, err := OpenIsolatedContext(ctx, path)
+			reopened, err := db.OpenIsolatedContext(ctx, path)
 			require.NoError(t, err)
 			defer reopened.Close()
 			assert.Equal(t, tc.stale, reopened.NeedsResync())
@@ -42,8 +45,8 @@ func TestArchiveOnlyPreservesPendingRebuild(t *testing.T) {
 			require.NoError(t, reopened.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&raw))
 			assert.Equal(t, tc.wantRaw, raw)
 			if tc.archiveOnly {
-				require.ErrorIs(t, reopened.RequireSourceSync(ctx), ErrArchiveOnly)
-				assert.Greater(t, raw, DataVersion, "readers without archive-only support reject the encoded version")
+				require.ErrorIs(t, reopened.RequireSourceSync(ctx), db.ErrArchiveOnly)
+				assert.Greater(t, raw, db.DataVersion, "readers without archive-only support reject the encoded version")
 			} else {
 				assert.NoError(t, reopened.RequireSourceSync(ctx))
 			}

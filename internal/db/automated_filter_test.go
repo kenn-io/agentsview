@@ -1,7 +1,10 @@
-package db
+package db_test
 
 import (
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -9,47 +12,47 @@ import (
 
 func TestPruneFilterZeroValue(t *testing.T) {
 	t.Parallel()
-	f := PruneFilter{}
+	f := db.PruneFilter{}
 
 	assert.False(t, f.HasFilters(),
 		"HasFilters() returned true for zero value")
 
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "s1", "p", func(s *db.Session) {
 		s.MessageCount = 0
 	})
-	insertSession(t, d, "s2", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "s2", "p", func(s *db.Session) {
 		s.MessageCount = 5
 	})
 
 	_, err := d.FindPruneCandidates(t.Context(), f)
-	requireErrContains(t, err, "at least one filter is required")
+	require.ErrorContains(t, err, "at least one filter is required")
 }
 
 func TestFindPruneCandidatesRejectsInvalidBefore(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "old", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "old", "proj", func(s *db.Session) {
 		s.EndedAt = new("2025-01-05T12:00:00Z")
 	})
-	insertSession(t, d, "recent", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "recent", "proj", func(s *db.Session) {
 		s.EndedAt = new("2026-12-20T12:00:00Z")
 	})
 
 	for _, tc := range []struct {
 		name   string
-		filter PruneFilter
+		filter db.PruneFilter
 	}{
-		{"relative duration", PruneFilter{Before: "30d"}},
-		{"slash date", PruneFilter{Before: "6/1/2025"}},
-		{"nonsense", PruneFilter{Before: "nonsense"}},
-		{"non-leap feb 29", PruneFilter{Before: "2026-02-29"}},
-		{"unpadded date", PruneFilter{Before: "2025-6-1"}},
-		{"timestamp", PruneFilter{Before: "2025-06-01T00:00:00Z"}},
-		{"leading space", PruneFilter{Before: " 2025-06-01"}},
-		{"combined with project", PruneFilter{Before: "30d", Project: "proj"}},
+		{"relative duration", db.PruneFilter{Before: "30d"}},
+		{"slash date", db.PruneFilter{Before: "6/1/2025"}},
+		{"nonsense", db.PruneFilter{Before: "nonsense"}},
+		{"non-leap feb 29", db.PruneFilter{Before: "2026-02-29"}},
+		{"unpadded date", db.PruneFilter{Before: "2025-6-1"}},
+		{"timestamp", db.PruneFilter{Before: "2025-06-01T00:00:00Z"}},
+		{"leading space", db.PruneFilter{Before: " 2025-06-01"}},
+		{"combined with project", db.PruneFilter{Before: "30d", Project: "proj"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -61,25 +64,25 @@ func TestFindPruneCandidatesRejectsInvalidBefore(t *testing.T) {
 		})
 	}
 
-	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{Before: "2025-06-01"})
+	got, err := d.FindPruneCandidates(t.Context(), db.PruneFilter{Before: "2025-06-01"})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "old", got[0].ID)
 
-	got, err = d.FindPruneCandidates(t.Context(), PruneFilter{Before: "2024-02-29"})
+	got, err = d.FindPruneCandidates(t.Context(), db.PruneFilter{Before: "2024-02-29"})
 	require.NoError(t, err)
 	assert.Empty(t, got)
 }
 
 func TestGetMachinesExcludeOneShot(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "s1", "proj", func(s *db.Session) {
 		s.Machine = "laptop"
 		s.UserMessageCount = 1
 	})
-	insertSession(t, d, "s2", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "s2", "proj", func(s *db.Session) {
 		s.Machine = "desktop"
 		s.UserMessageCount = 5
 	})
@@ -96,10 +99,10 @@ func TestGetMachinesExcludeOneShot(t *testing.T) {
 
 func TestIsAutomatedSetOnUpsert(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Normal session.
-	insertSession(t, d, "normal", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "normal", "proj", func(s *db.Session) {
 		fm := "fix the login bug"
 		s.FirstMessage = &fm
 		s.MessageCount = 3
@@ -107,7 +110,7 @@ func TestIsAutomatedSetOnUpsert(t *testing.T) {
 	})
 
 	// Single-turn automated review session.
-	insertSession(t, d, "review", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "review", "proj", func(s *db.Session) {
 		fm := "You are a code reviewer. Review the code."
 		s.FirstMessage = &fm
 		s.MessageCount = 3
@@ -115,7 +118,7 @@ func TestIsAutomatedSetOnUpsert(t *testing.T) {
 	})
 
 	// Multi-turn session with review prompt — NOT automated.
-	insertSession(t, d, "multi-review", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "multi-review", "proj", func(s *db.Session) {
 		fm := "You are a code reviewer. Review the code."
 		s.FirstMessage = &fm
 		s.MessageCount = 10
@@ -123,7 +126,7 @@ func TestIsAutomatedSetOnUpsert(t *testing.T) {
 	})
 
 	// Single-turn with roborev substring marker.
-	insertSession(t, d, "roborev-sub", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "roborev-sub", "proj", func(s *db.Session) {
 		fm := "IMPORTANT: You are being invoked by roborev to perform this review directly."
 		s.FirstMessage = &fm
 		s.MessageCount = 3
@@ -154,11 +157,11 @@ func TestIsAutomatedSetOnUpsert(t *testing.T) {
 
 func TestIncrementalUpdateClearsAutomated(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Start as single-turn automated session.
 	fm := "You are a code reviewer. Review the code."
-	insertSession(t, d, "s1", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "s1", "proj", func(s *db.Session) {
 		s.FirstMessage = &fm
 		s.MessageCount = 3
 		s.UserMessageCount = 1

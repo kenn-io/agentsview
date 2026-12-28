@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
+
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,8 +17,8 @@ import (
 
 func TestArchiveReaderReusesSessionSQL(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	for _, session := range []Session{
+	d := coretest.Open(t)
+	for _, session := range []db.Session{
 		{ID: "reader-a", Project: "project-a", Machine: "local", Agent: "codex"},
 		{ID: "reader-b", Project: "project-b", Machine: "local", Agent: "codex"},
 	} {
@@ -42,7 +45,7 @@ func TestArchiveReaderReusesSessionSQL(t *testing.T) {
 	projects := map[string]string{"reader-a": "project-a", "reader-b": "project-b"}
 	for i := range 22 {
 		id := ids[i%len(ids)]
-		for _, read := range []func(context.Context, string) (*Session, error){
+		for _, read := range []func(context.Context, string) (*db.Session, error){
 			d.GetSession,
 			d.GetSessionFull,
 		} {
@@ -65,8 +68,8 @@ func TestArchiveReaderReusesSessionSQL(t *testing.T) {
 
 func TestArchiveReaderCacheSeesWritesAndReleasesSnapshot(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	session := Session{ID: "reader", Project: "before", Machine: "local", Agent: "codex"}
+	d := coretest.Open(t)
+	session := db.Session{ID: "reader", Project: "before", Machine: "local", Agent: "codex"}
 	require.NoError(t, d.UpsertSession(t.Context(), session))
 	for range 3 {
 		got, err := d.GetSession(t.Context(), session.ID)
@@ -86,8 +89,8 @@ func TestArchiveReaderCacheSeesWritesAndReleasesSnapshot(t *testing.T) {
 
 func TestArchiveReaderFirstStepAllowsReopen(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "reader", "project")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "reader", "project")
 	entered := make(chan struct{})
 	unblock := make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })

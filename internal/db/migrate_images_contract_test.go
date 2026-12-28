@@ -1,10 +1,13 @@
-package db
+package db_test
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,11 +21,6 @@ func fakePut(mediaType string, _ []byte) (string, bool, error) {
 		return "", false, fmt.Errorf("unsupported: %s", mediaType)
 	}
 	return "asset://fake" + ext, true, nil
-}
-
-// errorPut always returns an error.
-func errorPut(_ string, _ []byte) (string, bool, error) {
-	return "", false, errors.New("forced put failure")
 }
 
 // TestToolImageMigrationContract verifies the core migration contract:
@@ -40,7 +38,7 @@ func TestToolImageMigrationContract(t *testing.T) {
 
 	content := "[" + audioBlock + "," + inlineBlock + "," + placeholderV7 + "]"
 
-	projected, err := MigrateToolResultImages(content, fakePut)
+	projected, err := db.MigrateToolResultImages(content, fakePut)
 	require.NoError(t, err)
 
 	var blocks []json.RawMessage
@@ -63,7 +61,7 @@ func TestToolImageMigrationContract(t *testing.T) {
 	assert.Equal(t, `1`, string(migrated["version"]))
 
 	// A failing put returns original content and the error.
-	result, err2 := MigrateToolResultImages(content, errorPut)
+	result, err2 := db.MigrateToolResultImages(content, coretest.ErrorPut)
 	require.Error(t, err2)
 	assert.Equal(t, content, result)
 }
@@ -72,8 +70,8 @@ func TestToolImageMigrationContract(t *testing.T) {
 // later summary section returns the original content.
 func TestMigrateSummaryPutFailurePreservesContent(t *testing.T) {
 	t.Parallel()
-	content := "agent-a:\n" + testInlineImageContent() +
-		"\n\nagent-b:\n" + testInlineImageContent()
+	content := "agent-a:\n" + coretest.TestInlineImageContent() +
+		"\n\nagent-b:\n" + coretest.TestInlineImageContent()
 
 	calls := 0
 	put := func(mediaType string, body []byte) (string, bool, error) {
@@ -84,7 +82,7 @@ func TestMigrateSummaryPutFailurePreservesContent(t *testing.T) {
 		return "", false, errors.New("forced put failure in the second section")
 	}
 
-	got, err := MigrateToolResultImages(content, put)
+	got, err := db.MigrateToolResultImages(content, put)
 	require.Error(t, err)
 	assert.Equal(t, content, got)
 	assert.Equal(t, 2, calls, "the first section must migrate before the failure")

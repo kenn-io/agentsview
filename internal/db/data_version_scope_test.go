@@ -313,7 +313,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 		if err := db.WriteUserVersion(ctx, tx, previous); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO stats(key, value) VALUES (?, ?)", db.ScopedUpgradePendingKey, previous)
+		_, err := tx.ExecContext(ctx, "INSERT INTO stats(key, value) VALUES (?, ?)", db.ScopedUpgradePendingKeyForTest, previous)
 		return err
 	}))
 	require.NoError(t, d.Close())
@@ -321,7 +321,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	var pending int
-	require.NoError(t, reopened.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key = ?", db.ScopedUpgradePendingKey).Scan(&pending))
+	require.NoError(t, reopened.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key = ?", db.ScopedUpgradePendingKeyForTest).Scan(&pending))
 	assert.Equal(t, previous, pending)
 }
 
@@ -351,9 +351,9 @@ func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 }
 
 func TestValidateDataVersionScopes(t *testing.T) {
-	require.NoError(t, db.ValidateDataVersionScopes(db.DataVersionScopes),
+	require.NoError(t, db.ValidateDataVersionScopesForTest(db.DataVersionScopes),
 		"declared parser upgrades must stay within the scoped-upgrade rules")
-	require.NoError(t, db.ValidateDataVersionScopes(db.DataVersionUsageOnlyProviders),
+	require.NoError(t, db.ValidateDataVersionScopesForTest(db.DataVersionUsageOnlyProviders),
 		"declared usage-only parser upgrades must stay within the scoped-upgrade rules")
 	tests := []struct {
 		name    string
@@ -380,7 +380,7 @@ func TestValidateDataVersionScopes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.ErrorContains(t, db.ValidateDataVersionScopes(tt.scopes), tt.wantErr)
+			assert.ErrorContains(t, db.ValidateDataVersionScopesForTest(tt.scopes), tt.wantErr)
 		})
 	}
 }
@@ -432,7 +432,7 @@ func TestScopedUpgradePending(t *testing.T) {
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
 			"INSERT INTO stats(key, value) VALUES (?, ?)",
-			db.ScopedUpgradePendingKey, db.DataVersion,
+			db.ScopedUpgradePendingKeyForTest, db.DataVersion,
 		)
 		return err
 	}))

@@ -80,7 +80,7 @@ func TestContentSessionsLazyOrderAndSnapshot(t *testing.T) {
 }
 
 func TestSubstringSessionNarrowerBranches(t *testing.T) {
-	materialized := db.MaterializedSubstringFilter("SELECT session_id FROM messages", 0)
+	materialized := db.MaterializedSubstringFilterForTest("SELECT session_id FROM messages", 0)
 	for _, tc := range []struct {
 		name string
 		f    db.ContentSearchFilter
@@ -92,8 +92,8 @@ func TestSubstringSessionNarrowerBranches(t *testing.T) {
 		{"scan", db.ContentSearchFilter{Sources: []string{"messages"}}, db.SubstringCandidateFilters{}, false},
 		{"live match", db.ContentSearchFilter{Sources: []string{"messages"}}, db.SubstringCandidateFilters{Message: db.SubstringFilter{SQL: " AND +m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)", Args: []any{"needle"}}}, false},
 		{"missing tool index", db.ContentSearchFilter{Sources: []string{"messages", "tool_input"}}, db.SubstringCandidateFilters{Message: materialized}, false},
-		{"too many rows", db.ContentSearchFilter{Sources: []string{"messages"}}, db.SubstringCandidateFilters{Message: db.MaterializedSubstringFilter("SELECT session_id FROM messages", db.SubstringMaterializeLimit+1)}, false},
-		{"combined rows", db.ContentSearchFilter{Sources: []string{"messages", "thinking"}}, db.SubstringCandidateFilters{Message: db.MaterializedSubstringFilter("SELECT session_id FROM messages", db.SubstringMaterializeLimit), Thinking: db.MaterializedSubstringFilter("SELECT session_id FROM messages", 1)}, false},
+		{"too many rows", db.ContentSearchFilter{Sources: []string{"messages"}}, db.SubstringCandidateFilters{Message: db.MaterializedSubstringFilterForTest("SELECT session_id FROM messages", db.SubstringMaterializeLimit+1)}, false},
+		{"combined rows", db.ContentSearchFilter{Sources: []string{"messages", "thinking"}}, db.SubstringCandidateFilters{Message: db.MaterializedSubstringFilterForTest("SELECT session_id FROM messages", db.SubstringMaterializeLimit), Thinking: db.MaterializedSubstringFilterForTest("SELECT session_id FROM messages", 1)}, false},
 		{"standalone output needs message candidates", db.ContentSearchFilter{Sources: []string{"tool_result"}}, db.SubstringCandidateFilters{ToolResult: materialized, ToolEvent: materialized}, false},
 		{"failed events only", db.ContentSearchFilter{Sources: []string{"tool_result"}, FailedOnly: true}, db.SubstringCandidateFilters{ToolEvent: materialized}, true},
 	} {
@@ -127,7 +127,7 @@ func TestNarrowSessionScopeAndOrder(t *testing.T) {
 	f := db.ContentSearchFilter{Project: "wanted", Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true}
 	sessions, err := db.NewContentSessions(ctx, snapshot.Tx, f)
 	require.NoError(t, err)
-	c := db.SubstringCandidateFilters{Sessions: sessions, Message: db.MaterializedSubstringFilter("SELECT session_id FROM messages", 0)}
+	c := db.SubstringCandidateFilters{Sessions: sessions, Message: db.MaterializedSubstringFilterForTest("SELECT session_id FROM messages", 0)}
 	narrow := c.SessionNarrower(f, [][]string{nil}, nil)
 	got, narrowed, err := narrow(ctx, snapshot.Tx, []string{"a"})
 	require.True(t, narrowed)

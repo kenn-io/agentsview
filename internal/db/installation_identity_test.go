@@ -1,7 +1,10 @@
-package db
+package db_test
 
 import (
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,8 +13,8 @@ import (
 func TestInstallationAdoptionLeavesUnownedHistoryInPlace(t *testing.T) {
 	t.Parallel()
 	const identity = "0123456789abcdef0123456789abcdef"
-	database := testDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	database := coretest.Open(t)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "history", Machine: "oldhost.example", Project: "project", Agent: "claude",
 	}))
 	unowned, err := database.EnsureInstallationIdentity(t.Context(), identity)
@@ -32,11 +35,11 @@ func TestInstallationAdoptionLeavesUnownedHistoryInPlace(t *testing.T) {
 
 func TestInstallationResetDoesNotClaimPreviousIdentity(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	const first = "ffffffffffffffffffffffffffffffff"
 	const second = "00000000000000000000000000000001"
 	const former = "alpha.example"
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "before-reset", Machine: former, Project: "project", Agent: "claude",
 	}))
 	require.NoError(t, database.AdoptMachineIdentity(t.Context(), first, []string{former}))

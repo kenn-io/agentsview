@@ -14,16 +14,16 @@ import (
 
 func TestBulkImportWALAutocheckpointPages(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, 32768, db.BulkImportWALAutocheckpointPages(4096))
-	assert.Equal(t, 16384, db.BulkImportWALAutocheckpointPages(8192))
-	assert.Equal(t, 2048, db.BulkImportWALAutocheckpointPages(65536))
+	assert.Equal(t, 32768, db.BulkImportWALAutocheckpointPagesForTest(4096))
+	assert.Equal(t, 16384, db.BulkImportWALAutocheckpointPagesForTest(8192))
+	assert.Equal(t, 2048, db.BulkImportWALAutocheckpointPagesForTest(65536))
 }
 
 // TestBulkImportDefersWALCheckpointsOnReplacementOnly writes more than the
 // default 1,000-page trigger into a live and a bulk-mode archive. Only the
 // bulk archive keeps every frame in its WAL until the final checkpoint.
 func TestBulkImportDefersWALCheckpointsOnReplacementOnly(t *testing.T) {
-	t.Cleanup(db.SetBulkImportWALAutocheckpointBytes(16 << 20))
+	t.Cleanup(db.SetBulkImportWALAutocheckpointBytesForTest(16 << 20))
 
 	for _, pageSize := range []int{4096, 8192} {
 		t.Run("page_size="+coretest.Itoa(pageSize), func(t *testing.T) {

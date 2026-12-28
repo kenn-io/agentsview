@@ -895,11 +895,3 @@ func TestProjectSessionPushImagesEvicted(t *testing.T) {
 	assert.Contains(t, out[0].ToolCalls[0].ResultContent, "[image unavailable]")
 	assert.NotContains(t, out[0].ToolCalls[0].ResultContent, "image_ref")
 }
-
-func fakePut(mediaType string, _ []byte) (string, bool, error) {
-	ext, ok := assets.ExtForMediaType(mediaType)
-	if !ok {
-		return "", false, fmt.Errorf("unsupported: %s", mediaType)
-	}
-	return "asset://fake" + ext, true, nil
-}

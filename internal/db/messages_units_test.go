@@ -11,8 +11,6 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-const tsZeroS2 = "2024-01-01T00:00:02Z"
-
 func TestScanEmbeddableUnitsRunCap(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -120,7 +118,7 @@ func TestScanEmbeddableUnitsUserAssistantAlternation(t *testing.T) {
 		},
 	)
 
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 4)
 	assert.Equal(t, db.EmbeddableUnit{
@@ -172,7 +170,7 @@ func TestScanEmbeddableUnitsSystemPrefixedUserRowDoesNotSplitRun(t *testing.T) {
 		},
 	)
 
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 1)
 	assert.Equal(t, "run", got[0].Kind)
@@ -211,7 +209,7 @@ func TestScanEmbeddableUnitsIsSystemUserRowDoesNotSplitButPlainUserRowDoes(
 		},
 	)
 
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 2)
 	assert.Equal(t, "run", got[0].Kind)
@@ -252,7 +250,7 @@ func TestScanEmbeddableUnitsSidechainTransitionSplitsRun(t *testing.T) {
 		},
 	)
 
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 3)
 
@@ -307,7 +305,7 @@ func TestScanEmbeddableUnitsSubordinateClassification(t *testing.T) {
 				Content: "u0", ContentLength: 2, Timestamp: coretest.TsZero,
 			})
 
-			got, _ := db.ScanUnitsForTest(t, d, "", true)
+			got, _ := scanUnits(t, d, "", true)
 
 			require.Len(t, got, 1)
 			assert.Equal(t, tt.wantSubordinate, got[0].Subordinate)
@@ -338,7 +336,7 @@ func TestScanEmbeddableUnitsOffsetsMultiByteContent(t *testing.T) {
 		},
 	)
 
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 1)
 	unit := got[0]
@@ -378,7 +376,7 @@ func TestScanEmbeddableUnitsSingleMessageRunDegenerates(t *testing.T) {
 		SourceUUID: "uuid-solo",
 	})
 
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 1)
 	assert.Equal(t, "run", got[0].Kind)
@@ -418,7 +416,7 @@ func TestScanEmbeddableUnitsMixedFractionalPrecisionSinceAndMaxEnded(t *testing.
 	seed("whole-second-max-trap", "2024-01-01T00:00:05Z")
 	seed("true-max-fractional", "2024-01-01T00:00:05.900Z")
 
-	got, maxEnded := db.ScanUnitsForTest(t, d, "2024-01-01T00:00:01Z", true)
+	got, maxEnded := scanUnits(t, d, "2024-01-01T00:00:01Z", true)
 
 	var ids []string
 	for _, u := range got {
@@ -468,7 +466,7 @@ func TestScanEmbeddableUnitsExcludesAutomatedByDefault(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := db.ScanUnitsForTest(t, d, "", tt.includeAutomated)
+			got, _ := scanUnits(t, d, "", tt.includeAutomated)
 			var ids []string
 			for _, u := range got {
 				ids = append(ids, u.SessionID)
@@ -523,7 +521,7 @@ func TestScanEmbeddableUnitsFiltersRolesAndPrefixes(t *testing.T) {
 		db.Message{SessionID: "sess-1", Ordinal: 6, Role: "user", Content: "standalone output", SourceSubtype: "tool_result"},
 	)
 
-	got, maxEnded := db.ScanUnitsForTest(t, d, "", true)
+	got, maxEnded := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 2)
 	assert.Equal(t, db.EmbeddableUnit{
@@ -562,7 +560,7 @@ func TestScanEmbeddableUnitsSinceFiltersOlderSessions(t *testing.T) {
 		Timestamp: coretest.TsMidYear,
 	})
 
-	got, maxEnded := db.ScanUnitsForTest(t, d, coretest.TsHour1, true)
+	got, maxEnded := scanUnits(t, d, coretest.TsHour1, true)
 
 	require.Len(t, got, 1)
 	assert.Equal(t, "new-sess", got[0].SessionID)
@@ -595,7 +593,7 @@ func TestScanEmbeddableUnitsSinceIncludesNullEndedAtSessions(t *testing.T) {
 		Timestamp: coretest.TsZero,
 	})
 
-	got, _ := db.ScanUnitsForTest(t, d, coretest.TsHour1, true)
+	got, _ := scanUnits(t, d, coretest.TsHour1, true)
 
 	var ids []string
 	for _, u := range got {
@@ -635,7 +633,7 @@ func TestScanEmbeddableUnitsSinceIncludesEmptyStringEndedAtSessions(t *testing.T
 		Timestamp: coretest.TsZero,
 	})
 
-	got, maxEnded := db.ScanUnitsForTest(t, d, coretest.TsHour1, true)
+	got, maxEnded := scanUnits(t, d, coretest.TsHour1, true)
 
 	var ids []string
 	for _, u := range got {
@@ -657,7 +655,7 @@ func TestScanEmbeddableUnitsEmptyReturnsEmptyWatermark(t *testing.T) {
 	t.Parallel()
 	d := coretest.Open(t)
 
-	got, maxEnded := db.ScanUnitsForTest(t, d, "", true)
+	got, maxEnded := scanUnits(t, d, "", true)
 	assert.Empty(t, got)
 	assert.Empty(t, maxEnded)
 }
@@ -692,7 +690,7 @@ func TestScanEmbeddableUnitsOrdersBySessionThenOrdinal(t *testing.T) {
 		},
 	)
 
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 3)
 	assert.Equal(t, "sess-a", got[0].SessionID)
@@ -731,7 +729,7 @@ func TestScanEmbeddableUnitsExcludesTrashedSessions(t *testing.T) {
 		Timestamp: coretest.TsZero,
 	})
 
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 1)
 	assert.Equal(t, "live-sess", got[0].SessionID)
@@ -764,7 +762,7 @@ func TestScanEmbeddableUnitsSessionChangeClosesOpenRun(t *testing.T) {
 		},
 	)
 
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 2)
 	assert.Equal(t, "sess-a", got[0].SessionID)
@@ -795,7 +793,7 @@ func TestScanEmbeddableUnitsAgents(t *testing.T) {
 	}
 	err := d.ScanEmbeddableUnitsForSession(t.Context(), "codex", false, []string{"claude"}, coretest.UncappedRunRunes, func(db.EmbeddableUnit) error { assert.Fail(t, "excluded session returned"); return nil })
 	require.NoError(t, err)
-	got, _ := db.ScanUnitsForTest(t, d, "", false)
+	got, _ := scanUnits(t, d, "", false)
 	assert.Len(t, got, 2)
 }
 
@@ -804,7 +802,24 @@ func TestScanEmbeddableUnitsOmitsPromptImages(t *testing.T) {
 	d := coretest.Open(t)
 	coretest.InsertSession(t, d, "image-unit", "proj")
 	coretest.InsertMessages(t, d, db.Message{SessionID: "image-unit", Role: "user", Content: "![image](data:image/png;base64,AAEC)\n\nDescribe this"})
-	got, _ := db.ScanUnitsForTest(t, d, "", true)
+	got, _ := scanUnits(t, d, "", true)
 	require.Len(t, got, 1)
 	assert.Equal(t, "Describe this", got[0].Content)
+}
+
+// scanUnits runs ScanEmbeddableUnits and collects every emitted unit in
+// stream order, failing the test on error.
+func scanUnits(
+	t *testing.T, d *db.DB, since string, includeAutomated bool,
+) ([]db.EmbeddableUnit, string) {
+	t.Helper()
+	var got []db.EmbeddableUnit
+	maxEnded, err := d.ScanEmbeddableUnits(
+		t.Context(), since, includeAutomated, nil, coretest.UncappedRunRunes,
+		func(u db.EmbeddableUnit) error {
+			got = append(got, u)
+			return nil
+		})
+	require.NoError(t, err)
+	return got, maxEnded
 }

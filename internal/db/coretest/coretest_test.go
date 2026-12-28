@@ -45,6 +45,10 @@ func TestEnsureAtFallsBackWhenTemplateUnavailable(t *testing.T) {
 
 	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "opening fallback test db")
+	var sessions int
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM sessions").Scan(&sessions),
+		"querying sessions on fallback db")
+	require.Zero(t, sessions, "fresh fallback db should be empty")
 	require.NoError(t, d.Close(), "closing fallback test db")
 }
 

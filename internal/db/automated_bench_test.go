@@ -1,14 +1,17 @@
-package db
+package db_test
 
 import (
 	"fmt"
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
+
 	"github.com/stretchr/testify/require"
 )
 
-func seedAutomationAuditRows(tb testing.TB, d *DB, sessions, promptBytes int) {
+func seedAutomationAuditRows(tb testing.TB, d *db.DB, sessions, promptBytes int) {
 	tb.Helper()
 	_, err := d.Writer().Exec(tb.Context(), `
 		WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x+1 < ?)
@@ -26,7 +29,7 @@ func BenchmarkBackfillIsAutomatedUnchanged(b *testing.B) {
 	for _, sessions := range []int{1000, 10000} {
 		for _, promptBytes := range []int{4096, 65536} {
 			b.Run(fmt.Sprintf("sessions-%d/prompt-%d", sessions, promptBytes), func(b *testing.B) {
-				d := testDB(b)
+				d := coretest.Open(b)
 				seedAutomationAuditRows(b, d, sessions, promptBytes)
 				require.NoError(b, d.BackfillIsAutomatedLocked(b.Context(), d.Writer()))
 				_, err := d.Writer().Exec(b.Context(), `ANALYZE`)

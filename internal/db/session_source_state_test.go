@@ -1,9 +1,12 @@
-package db
+package db_test
 
 import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -11,12 +14,12 @@ import (
 
 func TestListSessionSummaryIdentitiesUnderPathUsesFilePathRangeSeek(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	root := filepath.Join(t.TempDir(), "antigravity-acp")
-	lower, upper := sourcePathPrefixBounds(root)
+	lower, upper := db.SourcePathPrefixBoundsForTest(root)
 	rows, err := d.Reader().Query(
 		t.Context(),
-		"EXPLAIN QUERY PLAN "+listSessionSummaryIdentitiesUnderPathQuery,
+		"EXPLAIN QUERY PLAN "+db.ListSessionSummaryIdentitiesUnderPathQueryForTest,
 		lower, upper, "antigravity-cli",
 	)
 	require.NoError(t, err)
@@ -39,17 +42,17 @@ func TestListSessionSummaryIdentitiesUnderPathUsesFilePathRangeSeek(t *testing.T
 
 func TestUserTrashRemainsRejectedByEverySessionUpsert(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "session", "project")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "session", "project")
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "session"))
 
-	err := d.UpsertSession(t.Context(), Session{ID: "session", Project: "changed"})
-	require.ErrorIs(t, err, ErrSessionTrashed)
-	result, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
-		Session:     Session{ID: "session", Project: "changed"},
-		DataVersion: CurrentDataVersion(),
+	err := d.UpsertSession(t.Context(), db.Session{ID: "session", Project: "changed"})
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	result, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
+		Session:     db.Session{ID: "session", Project: "changed"},
+		DataVersion: db.CurrentDataVersion(),
 	}})
-	require.ErrorIs(t, err, ErrSessionTrashed)
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
 	assert.Equal(t, 1, result.ExcludedSessions)
 
 	var cause *string
@@ -57,21 +60,4 @@ func TestUserTrashRemainsRejectedByEverySessionUpsert(t *testing.T) {
 		"SELECT deletion_cause FROM sessions WHERE id = ?", "session",
 	).Scan(&cause))
 	assert.Nil(t, cause, "legacy and user trash keep the established NULL cause")
-}
-
-func insertSessionWithSourcePath(
-	tb testing.TB,
-	d *DB,
-	id string,
-	agent string,
-	path string,
-	opts ...func(*Session),
-) {
-	tb.Helper()
-	insertSession(tb, d, id, "proj", append([]func(*Session){
-		func(s *Session) {
-			s.Agent = agent
-			s.FilePath = &path
-		},
-	}, opts...)...)
 }

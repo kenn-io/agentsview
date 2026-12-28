@@ -146,7 +146,7 @@ func TestToolPRLinksArchiveUpgrade(t *testing.T) {
 				if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=? WHERE id=?`, promptLinks, s.ID); err != nil {
 					return err
 				}
-				return db.WriteUserVersion(t.Context(), tx, db.ToolPRLinksDataVersion-1)
+				return db.WriteUserVersion(t.Context(), tx, db.ToolPRLinksDataVersionForTest-1)
 			}))
 			require.NoError(t, d.Close())
 			d, err = db.OpenIsolatedWithArchiveContent(t.Context(), path, config.ArchiveContentFull)
@@ -193,7 +193,7 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 		fromVersion int
 	}{
 		{name: "from pre-prompt version", fromVersion: db.PromptPRLinksDataVersion - 1},
-		{name: "from pre-tool version", fromVersion: db.ToolPRLinksDataVersion - 1},
+		{name: "from pre-tool version", fromVersion: db.ToolPRLinksDataVersionForTest - 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "archive.db")
@@ -313,9 +313,9 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 		}
 	})
 
-	total := db.PRLinksBackfillBatchSize() + 10
+	total := db.PRLinksBackfillBatchSizeForTest() + 10
 	firstID := "codex:0000:first"
-	boundaryID := fmt.Sprintf("codex:%04d:with:colons", db.PRLinksBackfillBatchSize()-1)
+	boundaryID := fmt.Sprintf("codex:%04d:with:colons", db.PRLinksBackfillBatchSizeForTest()-1)
 	lastID := fmt.Sprintf("codex:%04d:last", total-1)
 
 	for i := range total {
@@ -323,7 +323,7 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 		switch i {
 		case 0:
 			id = firstID
-		case db.PRLinksBackfillBatchSize() - 1:
+		case db.PRLinksBackfillBatchSizeForTest() - 1:
 			id = boundaryID
 		case total - 1:
 			id = lastID
@@ -339,7 +339,7 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=''`); err != nil {
 			return err
 		}
-		return db.WriteUserVersion(t.Context(), tx, db.ToolPRLinksDataVersion-1)
+		return db.WriteUserVersion(t.Context(), tx, db.ToolPRLinksDataVersionForTest-1)
 	}))
 	require.NoError(t, d.Close())
 	d = nil
@@ -349,7 +349,7 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 	require.True(t, d.PRLinksBackfillPending.Load())
 
 	// Commit only the first batch, stopping before the tail batch.
-	done, err := db.BackfillPRLinksBatch(d, t.Context())
+	done, err := db.BackfillPRLinksBatchForTest(d, t.Context())
 	require.NoError(t, err)
 	assert.False(t, done)
 	assert.True(t, d.PRLinksBackfillPending.Load())
@@ -360,7 +360,7 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 
 	gotBoundary, err := d.GetSession(t.Context(), boundaryID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{fmt.Sprintf("https://github.com/example/repo/pull/%d", db.PRLinksBackfillBatchSize())}, coretest.PrLinkURLs(gotBoundary.PRLinks))
+	assert.Equal(t, []string{fmt.Sprintf("https://github.com/example/repo/pull/%d", db.PRLinksBackfillBatchSizeForTest())}, coretest.PrLinkURLs(gotBoundary.PRLinks))
 
 	gotLast, err := d.GetSession(t.Context(), lastID)
 	require.NoError(t, err)

@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"encoding/base64"
@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,8 +45,8 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			d := testDB(t)
-			insertSession(t, d, "s1", "project-a")
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "s1", "project-a")
 			dir := t.TempDir()
 			switch {
 			case tc.noDir:
@@ -57,12 +60,12 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 			}
 			d.SetArchiveContent(tc.mode)
 			d.SetToolResultImages(tc.policy)
-			messages := []Message{{
+			messages := []db.Message{{
 				SessionID: "s1", Role: "user", Content: content, ContentLength: len(content),
 				DialogueText: new("See screenshot."), Images: []parser.MessageImage{{Reference: ref, MediaType: "image/png", Body: body}},
 			}}
 			if tc.staged {
-				require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "s1", messages, newScratchStagedResults(t), nil, nil))
+				require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "s1", messages, coretest.NewScratchStagedResults(t), nil, nil))
 			} else {
 				require.NoError(t, d.InsertMessages(t.Context(), messages))
 			}
@@ -94,10 +97,10 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 }
 
 func TestDropPushedPromptImages(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	content := "![image](data:image/png;base64,aGVsbG8=)\n\nSee this:"
-	original := []Message{{Role: "user", Content: content, ContentLength: len(content), DialogueText: new("See this:")}, {Role: "assistant", Content: content}}
-	for name, project := range map[string]func([]Message, config.ToolResultImages) ([]Message, ToolImageStats){
+	original := []db.Message{{Role: "user", Content: content, ContentLength: len(content), DialogueText: new("See this:")}, {Role: "assistant", Content: content}}
+	for name, project := range map[string]func([]db.Message, config.ToolResultImages) ([]db.Message, db.ToolImageStats){
 		"storage":    d.ProjectToolResultImagesWithPolicy,
 		"comparison": d.ProjectToolResultImagesForComparison,
 	} {

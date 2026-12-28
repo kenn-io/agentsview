@@ -22,14 +22,14 @@ func TestUsageIndexesConcurrentRepair(t *testing.T) {
 		ON messages(session_id, ordinal, timestamp, model)
 		WHERE token_usage != '' AND model != '' AND model != '<synthetic>'`)
 	require.NoError(t, err)
-	db.SetWriterMaxOpenConns(database, 2)
+	db.SetWriterMaxOpenConnsForTest(database, 2)
 	start := make(chan struct{})
 	errors := make(chan error, 2)
 	var wait sync.WaitGroup
 	for range 2 {
 		wait.Go(func() {
 			<-start
-			errors <- db.EnsureUsageIndexesLocked(t.Context(), database.Writer())
+			errors <- db.EnsureUsageIndexesLockedForTest(t.Context(), database.Writer())
 		})
 	}
 	close(start)
@@ -50,7 +50,7 @@ func TestUsageIndexesConcurrentRepair(t *testing.T) {
 		columns = append(columns, column)
 	}
 	require.NoError(t, rows.Err())
-	assert.Equal(t, db.UsageSessionCoveringIndexColumns, columns)
+	assert.Equal(t, db.UsageSessionCoveringIndexColumnsForTest, columns)
 }
 
 func TestUsageIndexesMigration(t *testing.T) {
@@ -179,7 +179,7 @@ func TestDropAndRebuildBulkImportIndexes(t *testing.T) {
 		assert.Equal(t, 1, countIndex(name), "index %s after rebuild", name)
 	}
 	coretest.RequireIndexColumns(t, database,
-		"idx_messages_usage_session_covering", db.UsageSessionCoveringIndexColumns)
+		"idx_messages_usage_session_covering", db.UsageSessionCoveringIndexColumnsForTest)
 
 	var indexed int
 	require.NoError(t, database.Reader().QueryRow(t.Context(),

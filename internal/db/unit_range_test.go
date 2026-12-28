@@ -298,7 +298,7 @@ func TestDeriveUnitRangesReducerEquivalence(t *testing.T) {
 	d := coretest.Open(t)
 	wantUnits := seedUnitRangeCorpus(t, d)
 
-	units, _ := db.ScanUnitsForTest(t, d, "", true)
+	units, _ := scanUnits(t, d, "", true)
 	require.Len(t, units, wantUnits, "corpus produced an unexpected unit count")
 
 	ctx := t.Context()
@@ -344,7 +344,7 @@ func TestDeriveUnitRangesReducerEquivalenceDenseFlow(t *testing.T) {
 	t.Parallel()
 	d := coretest.Open(t)
 	seedUnitRangeCorpus(t, d)
-	units, _ := db.ScanUnitsForTest(t, d, "", true)
+	units, _ := scanUnits(t, d, "", true)
 
 	ctx := t.Context()
 	var anchors []db.UnitAnchor

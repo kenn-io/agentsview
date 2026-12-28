@@ -1,9 +1,12 @@
-package db
+package db_test
 
 import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -11,7 +14,7 @@ import (
 
 func TestProjectObservationArchiveIDIsCreatedAndStable(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	first, err := d.GetArchiveID(ctx)
@@ -25,7 +28,7 @@ func TestProjectObservationArchiveIDIsCreatedAndStable(t *testing.T) {
 
 func TestProjectObservationArchiveSaltIsCreatedAndStable(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	first, err := d.GetArchiveSalt(ctx)
@@ -40,13 +43,13 @@ func TestProjectObservationArchiveSaltIsCreatedAndStable(t *testing.T) {
 func TestProjectObservationDatabaseIDInitializedForReadOnlyOpen(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
-	writable := testDBAtPath(t, path, "read-only database id seed")
+	writable := coretest.OpenUnmanaged(t, path, "read-only database id seed")
 	seeded, err := writable.GetDatabaseID(t.Context())
 	require.NoError(t, err)
 	require.NotEmpty(t, seeded)
 	require.NoError(t, writable.Close())
 
-	readonly, err := OpenReadOnly(t.Context(), path)
+	readonly, err := db.OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
 
@@ -57,26 +60,26 @@ func TestProjectObservationDatabaseIDInitializedForReadOnlyOpen(t *testing.T) {
 
 func TestProjectObservationDatabaseIDMissingDoesNotCreate(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	_, err := d.RawWriter().ExecContext(t.Context(), `
 		DELETE FROM archive_metadata WHERE key = ?`,
-		ArchiveMetadataDatabaseIDKey,
+		db.ArchiveMetadataDatabaseIDKey,
 	)
 	require.NoError(t, err)
 
 	_, err = d.GetDatabaseID(t.Context())
-	require.ErrorIs(t, err, ErrDatabaseIDMissing)
+	require.ErrorIs(t, err, db.ErrDatabaseIDMissing)
 
 	var count int
 	require.NoError(t, d.RawReader().QueryRowContext(t.Context(), `
 		SELECT COUNT(*) FROM archive_metadata
-		WHERE key = ?`, ArchiveMetadataDatabaseIDKey).Scan(&count))
+		WHERE key = ?`, db.ArchiveMetadataDatabaseIDKey).Scan(&count))
 	assert.Zero(t, count)
 }
 
 func TestProjectObservationDatabaseIDConcurrentCreateReturnsSingleID(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	const workers = 64
 	var wg sync.WaitGroup

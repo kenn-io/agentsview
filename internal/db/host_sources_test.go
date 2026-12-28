@@ -1,8 +1,11 @@
-package db
+package db_test
 
 import (
 	"strconv"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,10 +13,10 @@ import (
 
 func TestCopiedProjectLabelsAreRecognizableAndDistinct(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	for i, project := range []string{"/first/api", "/second/api", `C:\work\api`, "/work/solo", "api", CopiedProjectLabel("/first/api")} {
-		require.NoError(t, d.UpsertSession(ctx, Session{ID: strconv.Itoa(i), Agent: "claude", Project: project}))
+	for i, project := range []string{"/first/api", "/second/api", `C:\work\api`, "/work/solo", "api", db.CopiedProjectLabel("/first/api")} {
+		require.NoError(t, d.UpsertSession(ctx, db.Session{ID: strconv.Itoa(i), Agent: "claude", Project: project}))
 	}
 	require.NoError(t, d.ClearHostSources(ctx))
 	rows, err := d.Reader().Query(ctx, `SELECT project FROM sessions ORDER BY id`)

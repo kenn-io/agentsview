@@ -262,20 +262,3 @@ func TestEmbeddableUnitsQueryPlanDrivesFromSessionsWhenSinceIsSet(t *testing.T) 
 		})
 	}
 }
-
-const tsZeroS2 = "2024-01-01T00:00:02Z"
-
-func scanUnits(
-	t *testing.T, d *db.DB, since string, includeAutomated bool,
-) ([]db.EmbeddableUnit, string) {
-	t.Helper()
-	var got []db.EmbeddableUnit
-	maxEnded, err := d.ScanEmbeddableUnits(
-		t.Context(), since, includeAutomated, nil, coretest.UncappedRunRunes,
-		func(u db.EmbeddableUnit) error {
-			got = append(got, u)
-			return nil
-		})
-	require.NoError(t, err)
-	return got, maxEnded
-}
