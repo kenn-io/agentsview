@@ -1,14 +1,13 @@
-package annotationdb
+package listingdb
 
 import (
 	"fmt"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db/listingdb"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
@@ -19,14 +18,14 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 	cases := []struct {
 		name    string
 		orderBy string
-		setup   func(t *testing.T, d *Annotation, project string)
+		setup   func(t *testing.T, d *Listing, project string)
 		// wantAsc is the order with Descending=false; desc is its reverse.
 		wantAsc []string
 	}{
 		{
 			name:    "recent",
 			orderBy: "recent",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "r-old", project, func(s *db.Session) { s.EndedAt = coretest.Ptr("2024-01-01T00:00:00Z") })
 				coretest.InsertSession(t, d.DB, "r-mid", project, func(s *db.Session) { s.EndedAt = coretest.Ptr("2024-02-01T00:00:00Z") })
@@ -37,7 +36,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "started",
 			orderBy: "started",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "s-old", project, func(s *db.Session) { s.StartedAt = coretest.Ptr("2024-01-01T00:00:00Z") })
 				coretest.InsertSession(t, d.DB, "s-mid", project, func(s *db.Session) { s.StartedAt = coretest.Ptr("2024-02-01T00:00:00Z") })
@@ -48,7 +47,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "messages",
 			orderBy: "messages",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "m1", project, func(s *db.Session) { s.MessageCount = 1 })
 				coretest.InsertSession(t, d.DB, "m5", project, func(s *db.Session) { s.MessageCount = 5 })
@@ -59,7 +58,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "user-messages",
 			orderBy: "user-messages",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "u1", project, func(s *db.Session) { s.UserMessageCount = 1 })
 				coretest.InsertSession(t, d.DB, "u4", project, func(s *db.Session) { s.UserMessageCount = 4 })
@@ -70,7 +69,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "output-tokens",
 			orderBy: "output-tokens",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "o100", project, func(s *db.Session) { s.TotalOutputTokens = 100 })
 				coretest.InsertSession(t, d.DB, "o500", project, func(s *db.Session) { s.TotalOutputTokens = 500 })
@@ -81,7 +80,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "peak-context",
 			orderBy: "peak-context",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "pc1", project, func(s *db.Session) { s.PeakContextTokens = 1000 })
 				coretest.InsertSession(t, d.DB, "pc2", project, func(s *db.Session) { s.PeakContextTokens = 2000 })
@@ -92,7 +91,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "failures",
 			orderBy: "failures",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "f0", project)
 				coretest.InsertSession(t, d.DB, "f3", project)
@@ -105,7 +104,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "retries",
 			orderBy: "retries",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "rt0", project)
 				coretest.InsertSession(t, d.DB, "rt2", project)
@@ -118,7 +117,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "edit-churn",
 			orderBy: "edit-churn",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "ec0", project)
 				coretest.InsertSession(t, d.DB, "ec4", project)
@@ -131,7 +130,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "compactions",
 			orderBy: "compactions",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "c0", project)
 				coretest.InsertSession(t, d.DB, "c1", project)
@@ -144,7 +143,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "context-pressure",
 			orderBy: "context-pressure",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "cp2", project)
 				coretest.UpdateSignals(t, d.DB, "cp2", db.SessionSignalUpdate{ContextPressureMax: coretest.Ptr(0.2)})
@@ -158,7 +157,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "health",
 			orderBy: "health",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "h20", project)
 				coretest.UpdateSignals(t, d.DB, "h20", db.SessionSignalUpdate{HealthScore: coretest.Ptr(20)})
@@ -172,20 +171,20 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 		{
 			name:    "secrets",
 			orderBy: "secrets",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "sec0", project)
 				coretest.InsertSession(t, d.DB, "sec2", project)
-				require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "sec2", nil, 2, "v1"))
+				require.NoError(t, annotationdb.New(d.DB).ReplaceSessionSecretFindings(t.Context(), "sec2", nil, 2, "v1"))
 				coretest.InsertSession(t, d.DB, "sec5", project)
-				require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "sec5", nil, 5, "v1"))
+				require.NoError(t, annotationdb.New(d.DB).ReplaceSessionSecretFindings(t.Context(), "sec5", nil, 5, "v1"))
 			},
 			wantAsc: []string{"sec0", "sec2", "sec5"},
 		},
 		{
 			name:    "id",
 			orderBy: "id",
-			setup: func(t *testing.T, d *Annotation, project string) {
+			setup: func(t *testing.T, d *Listing, project string) {
 				t.Helper()
 				coretest.InsertSession(t, d.DB, "id-a", project)
 				coretest.InsertSession(t, d.DB, "id-b", project)
@@ -206,7 +205,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 	for i, tc := range cases {
 		project := caseProjects[i]
 		t.Run(tc.name, func(t *testing.T) {
-			gotAsc := listSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
+			gotAsc := listSortedIDs(t, d, coretest.FilterWith(func(f *db.SessionFilter) {
 				f.Project = project
 				f.OrderBy = tc.orderBy
 				f.Descending = coretest.Ptr(false)
@@ -214,7 +213,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 			assert.Equal(t, tc.wantAsc, gotAsc, "ascending order")
 
 			wantDesc := coretest.Reversed(tc.wantAsc)
-			gotDesc := listSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
+			gotDesc := listSortedIDs(t, d, coretest.FilterWith(func(f *db.SessionFilter) {
 				f.Project = project
 				f.OrderBy = tc.orderBy
 				f.Descending = coretest.Ptr(true)
@@ -231,14 +230,14 @@ func TestListSessions_SecretsSortVersionGated(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	coretest.InsertSession(t, d.DB, "sec-cur", "p")
-	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "sec-cur", nil, 5, "v1"))
+	require.NoError(t, annotationdb.New(d.DB).ReplaceSessionSecretFindings(t.Context(), "sec-cur", nil, 5, "v1"))
 	coretest.InsertSession(t, d.DB, "sec-stale", "p")
-	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "sec-stale", nil, 9, "old"))
+	require.NoError(t, annotationdb.New(d.DB).ReplaceSessionSecretFindings(t.Context(), "sec-stale", nil, 9, "old"))
 	coretest.InsertSession(t, d.DB, "sec-none", "p")
 
 	// With active version v1: the stale count (9) gates to 0, so the
 	// current-version session (5) ranks first descending.
-	gated := listSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
+	gated := listSortedIDs(t, d, coretest.FilterWith(func(f *db.SessionFilter) {
 		f.OrderBy = "secrets"
 		f.Descending = coretest.Ptr(true)
 		f.SecretsRulesVersions = []string{"v1"}
@@ -247,7 +246,7 @@ func TestListSessions_SecretsSortVersionGated(t *testing.T) {
 	assert.Equal(t, "sec-cur", gated[0], "current-version session ranks first")
 
 	// Without active versions: raw counts, so the stale 9 ranks first.
-	raw := listSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
+	raw := listSortedIDs(t, d, coretest.FilterWith(func(f *db.SessionFilter) {
 		f.OrderBy = "secrets"
 		f.Descending = coretest.Ptr(true)
 	}))
@@ -259,7 +258,7 @@ func TestListSessions_SecretsSortVersionGated(t *testing.T) {
 	seen := map[string]bool{}
 	cursor := ""
 	for {
-		page, err := listingdb.New(d.DB).ListSessions(t.Context(), db.SessionFilter{
+		page, err := d.ListSessions(t.Context(), db.SessionFilter{
 			Limit:                1,
 			OrderBy:              "secrets",
 			Descending:           coretest.Ptr(true),

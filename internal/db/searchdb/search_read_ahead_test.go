@@ -1,8 +1,6 @@
 package searchdb
 
 import (
-	"context"
-	"database/sql"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -14,16 +12,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-type countingReadAheadQuerier struct {
-	db.MessageRowsQuerier
-	queries int
-}
-
-func (q *countingReadAheadQuerier) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	q.queries++
-	return q.MessageRowsQuerier.QueryContext(ctx, query, args...)
-}
 
 func TestReadAheadSearchPages(t *testing.T) {
 	rowsRead := coretest.ObserveReadAhead(t)
@@ -86,7 +74,7 @@ func TestReadAheadLaneAndPause(t *testing.T) {
 			require.True(t, ok)
 			releases = append(releases, release)
 		}
-		q := &countingReadAheadQuerier{MessageRowsQuerier: tx}
+		q := &tierQueryCounter{MessageRowsQuerier: tx}
 		d.ReadAhead(t.Context(), q, ids)
 		assert.Zero(t, q.queries)
 		assert.Zero(t, rowsRead.Load())

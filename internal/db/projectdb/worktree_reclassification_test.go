@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/export"
 
 	"github.com/mattn/go-sqlite3"
@@ -16,10 +17,10 @@ func TestWorktreeReclassificationPreviewUsesBoundaryAndPortablePaths(t *testing.
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	seedReclassificationSession(t, d, "unix-root", "archive.example", "/worktrees/service", "branch")
-	seedReclassificationSession(t, d, "unix-child", "archive.example", "/worktrees/service/cmd", "branch")
-	seedReclassificationSession(t, d, "unix-neighbor", "archive.example", "/worktrees/service-old", "neighbor")
-	seedReclassificationSession(t, d, "windows-child", "windows.example", `C:\worktrees\service\subdir`, "branch")
+	coretest.SeedReclassificationSession(t, d.DB, "unix-root", "archive.example", "/worktrees/service", "branch")
+	coretest.SeedReclassificationSession(t, d.DB, "unix-child", "archive.example", "/worktrees/service/cmd", "branch")
+	coretest.SeedReclassificationSession(t, d.DB, "unix-neighbor", "archive.example", "/worktrees/service-old", "neighbor")
+	coretest.SeedReclassificationSession(t, d.DB, "windows-child", "windows.example", `C:\worktrees\service\subdir`, "branch")
 
 	unixPreview, err := d.PreviewWorktreeReclassification(ctx, WorktreeReclassificationDraft{
 		Machine: "archive.example", PathPrefix: "/worktrees/service",
@@ -45,12 +46,12 @@ func TestWorktreeReclassificationPreviewCountsAlreadyTargetSessionsByProject(
 ) {
 	d := testDB(t)
 	ctx := t.Context()
-	seedReclassificationSession(
-		t, d, "already-target", "archive.example",
+	coretest.SeedReclassificationSession(
+		t, d.DB, "already-target", "archive.example",
 		"/worktrees/service/main", "service",
 	)
-	seedReclassificationSession(
-		t, d, "changes-project", "archive.example",
+	coretest.SeedReclassificationSession(
+		t, d.DB, "changes-project", "archive.example",
 		"/worktrees/service/branch", "branch",
 	)
 
@@ -81,7 +82,7 @@ func TestWorktreeReclassificationPreviewHonorsSpecificRuleAndBoundsSamples(t *te
 	d := testDB(t)
 	ctx := t.Context()
 	for i := range 14 {
-		seedReclassificationSession(t, d, fmt.Sprintf("session-%02d", i),
+		coretest.SeedReclassificationSession(t, d.DB, fmt.Sprintf("session-%02d", i),
 			"archive.example", fmt.Sprintf("/worktrees/service/branch-%02d", i),
 			fmt.Sprintf("branch_%02d", i))
 	}
@@ -116,7 +117,7 @@ func TestWorktreeReclassificationTokenBindsDraftAndAffectedSessions(t *testing.T
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	seedReclassificationSession(t, d, "one", "archive.example", "/worktrees/service/one", "branch")
+	coretest.SeedReclassificationSession(t, d.DB, "one", "archive.example", "/worktrees/service/one", "branch")
 	draft := WorktreeReclassificationDraft{
 		Machine: "archive.example", PathPrefix: "/worktrees/service",
 		Project: "service", OriginalProject: "branch", Enabled: true,
@@ -132,7 +133,7 @@ func TestWorktreeReclassificationTokenBindsDraftAndAffectedSessions(t *testing.T
 	require.ErrorIs(t, err, ErrWorktreeMappingSetChanged,
 		"a preview for one normalized draft must not authorize another")
 
-	seedReclassificationSession(t, d, "two", "archive.example", "/worktrees/service/two", "branch")
+	coretest.SeedReclassificationSession(t, d.DB, "two", "archive.example", "/worktrees/service/two", "branch")
 	_, _, err = d.ApplyWorktreeReclassification(
 		ctx, draft, preview.MappingToken, preview.ExistingMappingID,
 	)
@@ -392,8 +393,8 @@ func TestProjectIdentityReclassificationPreservesSourceMissingEvidence(
 	seedIdentityReclassificationSession(
 		t, d, "move", legacyProject, "/worktrees/service/move",
 	)
-	seedReclassificationSession(
-		t, d, "legacy-missing", "archive.example", legacyRoot, legacyProject,
+	coretest.SeedReclassificationSession(
+		t, d.DB, "legacy-missing", "archive.example", legacyRoot, legacyProject,
 	)
 	require.NoError(t, d.UpsertProjectIdentityObservation(
 		ctx,
@@ -443,8 +444,8 @@ func TestWorktreeReclassificationSucceedsAcrossProjectsAboveVariableLimit(
 
 	const sessionCount = 20
 	for i := range sessionCount {
-		seedReclassificationSession(
-			t, d, fmt.Sprintf("session-%02d", i), "archive.example",
+		coretest.SeedReclassificationSession(
+			t, d.DB, fmt.Sprintf("session-%02d", i), "archive.example",
 			fmt.Sprintf("/worktrees/service/%02d", i),
 			fmt.Sprintf("project-%02d", i),
 		)
@@ -480,20 +481,11 @@ func TestWorktreeReclassificationSucceedsAcrossProjectsAboveVariableLimit(
 	assert.Equal(t, sessionCount, moved)
 }
 
-func seedReclassificationSession(
-	t *testing.T, d *Project, id, machine, cwd, project string,
-) {
-	t.Helper()
-	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
-		ID: id, Machine: machine, Agent: "claude", Cwd: cwd, Project: project,
-	}))
-}
-
 func seedIdentityReclassificationSession(
 	t *testing.T, d *Project, id, project, cwd string,
 ) {
 	t.Helper()
-	seedReclassificationSession(t, d, id, "archive.example", cwd, project)
+	coretest.SeedReclassificationSession(t, d.DB, id, "archive.example", cwd, project)
 	require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(),
 		export.ProjectIdentityObservation{
 			SessionID: id, Project: project, Machine: "archive.example",

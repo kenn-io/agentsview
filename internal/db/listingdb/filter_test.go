@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
@@ -938,7 +939,7 @@ func TestSessionDateFilterIncludesOverlappingSessions(t *testing.T) {
 		s.StartedAt = new("2024-06-16T02:00:00Z")
 		s.MessageCount = 2
 	})
-	seedMessage(t, d, "open", 1, "user", "2024-06-17T03:59:59Z", "")
+	coretest.SeedMessage(t, d.DB, "open", 1, "user", "2024-06-17T03:59:59Z", "")
 	coretest.InsertSession(t, d.DB, "after", "proj", func(s *db.Session) {
 		s.StartedAt = new("2024-06-17T04:00:00Z")
 		s.EndedAt = new("2024-06-17T05:00:00Z")
@@ -1643,4 +1644,40 @@ func TestTreeIncludeEmptySkipsEmptyStarters(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Sessions, 1)
 	require.Equal(t, "continued", page.Sessions[0].ID)
+}
+
+func TestSidebarSessionIndexStarredIncludesStarredDescendantRoot(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+
+	coretest.InsertSession(t, d.DB, "unstarred-newer", "proj", func(s *db.Session) {
+		s.EndedAt = new("2024-01-20T00:00:00Z")
+		s.MessageCount = 5
+		s.UserMessageCount = 2
+	})
+	rootID := "root"
+	coretest.InsertSession(t, d.DB, rootID, "proj", func(s *db.Session) {
+		s.EndedAt = new("2024-01-01T00:00:00Z")
+		s.MessageCount = 5
+		s.UserMessageCount = 2
+	})
+	coretest.InsertSession(t, d.DB, "starred-child", "proj", func(s *db.Session) {
+		s.EndedAt = new("2024-01-10T00:00:00Z")
+		s.MessageCount = 2
+		s.UserMessageCount = 1
+		s.ParentSessionID = &rootID
+		s.RelationshipType = "subagent"
+	})
+	ok, err := annotationdb.New(d.DB).StarSession(t.Context(), "starred-child")
+	require.NoError(t, err, "StarSession")
+	require.True(t, ok, "starred-child should exist")
+
+	index, err := d.GetSidebarSessionIndex(t.Context(), db.SessionFilter{
+		Starred: true,
+		Limit:   1,
+	})
+	coretest.RequireNoError(t, err, "GetSidebarSessionIndex")
+	require.Empty(t, index.NextCursor)
+	require.Equal(t, 1, index.Total, "total starred root groups")
+	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "starred-child"})
 }

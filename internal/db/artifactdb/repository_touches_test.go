@@ -16,7 +16,7 @@ func TestArtifactRepositoryTouchesWithholdExactPath(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
-	refs := repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app"})
+	refs := coretest.RepositoryTouchRefs(t, d.DB, export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app"})
 	refs[0].PathExact = true
 	raw, err := json.Marshal(refs)
 	require.NoError(t, err)
@@ -55,7 +55,7 @@ func TestRepositoryTouchesUnchangedTranscriptQueuesArtifact(t *testing.T) {
 			ctx := t.Context()
 			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
 			observation := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", WorktreeRootPath: "/workspace/app", WorktreeRelationship: export.WorktreeMain}
-			local := repositoryTouchRefs(t, d, observation)
+			local := coretest.RepositoryTouchRefs(t, d.DB, observation)
 			savedRemote := coretest.TestTouch("original")[0]
 			msgs := []db.Message{{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "unchanged", ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", RepositoryTouches: []export.ProjectReference{local[0], savedRemote}}}}}
 			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
@@ -70,7 +70,7 @@ func TestRepositoryTouchesUnchangedTranscriptQueuesArtifact(t *testing.T) {
 			msgs[0].ToolCalls[0].RepositoryTouches = []export.ProjectReference{remote, coretest.TestTouch("changed")[0]}
 			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
 			assert.Equal(t, []string{"s"}, coretest.ArtifactExportQueueIDs(t, d.DB))
-			data, err := d.LoadArtifactExportData(ctx, "s", smallArtifactExportLoadLimits())
+			data, err := d.LoadArtifactExportData(ctx, "s", SmallArtifactExportLoadLimits())
 			require.NoError(t, err)
 			require.Len(t, data.Messages, 1)
 			require.Len(t, data.Messages[0].ToolCalls, 1)

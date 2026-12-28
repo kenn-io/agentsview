@@ -50,7 +50,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 				require.NoError(t, err)
 				checkpoint = before.Checkpoint
-				_, _, toolCheckpoint = toolSummaryChanges(t, New(d.DB), ConversationExportOptions{ToolSummaries: true})
+				_, _, toolCheckpoint = ToolSummaryChanges(t, New(d.DB), ConversationExportOptions{ToolSummaries: true})
 			}
 			require.NoError(t, d.Close())
 			conn, err := sql.Open("sqlite3", path)
@@ -69,7 +69,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				after, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: checkpoint})
 				require.NoError(t, err)
 				require.NotEmpty(t, after.Changes)
-				summaries, _, _ := toolSummaryChanges(t, New(d.DB), ConversationExportOptions{ToolSummaries: true, Checkpoint: toolCheckpoint})
+				summaries, _, _ := ToolSummaryChanges(t, New(d.DB), ConversationExportOptions{ToolSummaries: true, Checkpoint: toolCheckpoint})
 				require.Contains(t, summaries, "chat")
 				require.Contains(t, summaries, "no-project")
 			} else {

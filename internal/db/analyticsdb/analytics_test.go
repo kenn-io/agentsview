@@ -2495,7 +2495,7 @@ func TestGetAnalyticsVelocityModelFilterUsesMatchingComplexityBucket(t *testing.
 
 func TestVelocityChunkedQuery(t *testing.T) {
 	t.Parallel()
-	d := openChunkedAnalyticsFixtureDB(t)
+	d := New(usagedb.New(chunkedAnalyticsFixture.Open(t)))
 	ctx := t.Context()
 
 	// Velocity must not fail even with >500 sessions

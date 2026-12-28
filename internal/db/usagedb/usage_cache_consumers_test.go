@@ -105,7 +105,7 @@ func TestUsageCacheReaderChangesSourceGeneration(t *testing.T) {
 	require.NoError(t, err)
 	source.output = 20
 	source.databaseID = id + "|timeline-b"
-	want = getDailyUsageLegacyForRollupTest(t, database, filter)
+	want = GetDailyUsageLegacyForRollupTest(t, database, filter)
 	got, err = reader.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
@@ -155,7 +155,7 @@ func TestUsageCacheRewindAfterInterruptedDeletion(t *testing.T) {
 
 func TestTopSessionsRollupMatchesLegacy(t *testing.T) {
 	t.Parallel()
-	database := openDailyUsageFixtureDB(t)
+	database := New(dailyUsageFixture.Open(t))
 	ctx := t.Context()
 	for _, filter := range []UsageFilter{
 		{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"},
@@ -179,7 +179,7 @@ func TestTopSessionsRollupMatchesLegacy(t *testing.T) {
 
 func TestUsageSessionCountsRollupMatchesLegacy(t *testing.T) {
 	t.Parallel()
-	database := openDailyUsageFixtureDB(t)
+	database := New(dailyUsageFixture.Open(t))
 	ctx := t.Context()
 	for _, filter := range []UsageFilter{
 		{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"},
@@ -320,7 +320,7 @@ func TestDailyUsageFactsDoesNotDeduplicateSourceUUIDWithoutAgent(t *testing.T) {
 
 func TestUsageWindowMemoPreparesOncePerPredicate(t *testing.T) {
 	t.Parallel()
-	database := openDailyUsageFixtureDB(t)
+	database := New(dailyUsageFixture.Open(t))
 	seedLiveWriteSession(t, database, "reported", "project", "2024-06-10T09:00:00Z", 0, 10)
 	_, err := database.Writer().Exec(t.Context(), `UPDATE sessions SET user_message_count = 55296 WHERE id = 'reported'`)
 	require.NoError(t, err)
@@ -333,7 +333,7 @@ func TestUsageWindowMemoPreparesOncePerPredicate(t *testing.T) {
 		{From: "2024-06-01", To: "2024-07-31", Timezone: "America/Chicago", Project: "proj-a"},
 	}
 	for _, filter := range filters {
-		want := getDailyUsageLegacyForRollupTest(t, database, filter)
+		want := GetDailyUsageLegacyForRollupTest(t, database, filter)
 		got, err := database.GetDailyUsageUncached(ctx, filter)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
@@ -342,7 +342,7 @@ func TestUsageWindowMemoPreparesOncePerPredicate(t *testing.T) {
 	// These adjacent surrogate code points collide when integers are encoded as runes.
 	for _, minimum := range []int{55296, 55297} {
 		filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "America/Chicago", MinUserMessages: minimum}
-		want := getDailyUsageLegacyForRollupTest(t, database, filter)
+		want := GetDailyUsageLegacyForRollupTest(t, database, filter)
 		got, err := database.GetDailyUsageUncached(ctx, filter)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
@@ -370,9 +370,9 @@ func TestUsageWindowMemoSeparatesCursorPreparation(t *testing.T) {
 
 func TestUsageWindowMemoRecapturesAfterInstallChange(t *testing.T) {
 	t.Parallel()
-	database := openDailyUsageFixtureDB(t)
+	database := New(dailyUsageFixture.Open(t))
 	filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"}
-	want := getDailyUsageLegacyForRollupTest(t, database, filter)
+	want := GetDailyUsageLegacyForRollupTest(t, database, filter)
 	var prepares atomic.Int32
 	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
 	ctx := WithUsageWindowMemo(t.Context())
@@ -398,13 +398,13 @@ func TestUsageWindowMemoRecapturesAfterInstallChange(t *testing.T) {
 
 func TestUsageWindowMemoSharesConcurrentSides(t *testing.T) {
 	t.Parallel()
-	database := openDailyUsageFixtureDB(t)
+	database := New(dailyUsageFixture.Open(t))
 	filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"}
 	wants := make(map[string]DailyUsageResult)
 	for _, model := range []string{"model-a", "model-b"} {
 		side := filter
 		side.Model = model
-		wants[model] = getDailyUsageLegacyForRollupTest(t, database, side)
+		wants[model] = GetDailyUsageLegacyForRollupTest(t, database, side)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -449,9 +449,9 @@ func TestUsageWindowMemoSharesConcurrentSides(t *testing.T) {
 
 func TestUsageWindowMemoRecapturesAfterGenerationRetirement(t *testing.T) {
 	t.Parallel()
-	database := openDailyUsageFixtureDB(t)
+	database := New(dailyUsageFixture.Open(t))
 	filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"}
-	want := getDailyUsageLegacyForRollupTest(t, database, filter)
+	want := GetDailyUsageLegacyForRollupTest(t, database, filter)
 	var prepares atomic.Int32
 	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
 	ctx := WithUsageWindowMemo(t.Context())

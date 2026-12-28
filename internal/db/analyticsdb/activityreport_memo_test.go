@@ -313,8 +313,8 @@ func TestActivityMemoRefreshPreservesTies(t *testing.T) {
 				coretest.SeedMessage(t, d.DB, id, 2, "user", "2026-06-16T10:00:00.0000001Z", "")
 				coretest.SeedMessage(t, d.DB, id, 3, "assistant", "2026-06-16T10:02:00Z", "B")
 				if terminal {
-					timingInsertToolResultEvent(t, d, id, 0, 0, "call", "completed", "2026-06-16T10:00:00.0000005Z", 0)
-					timingInsertToolResultEvent(t, d, id, 0, 0, "call", "completed", "2026-06-16T10:00:00.0000002Z", 1)
+					coretest.TimingInsertToolResultEvent(t, d.DB, id, 0, 0, "call", "completed", "2026-06-16T10:00:00.0000005Z", 0)
+					coretest.TimingInsertToolResultEvent(t, d.DB, id, 0, 0, "call", "completed", "2026-06-16T10:00:00.0000002Z", 1)
 				}
 			}
 			q := coretest.DayQuery(t, "2026-06-16", "UTC")
@@ -350,7 +350,7 @@ func TestActivityMemoPartialInvalidationPreservesSubmicrosecondReport(t *testing
 		if id == "b" {
 			terminalTimestamp = "2026-06-16T10:00:00.0000000Z"
 		}
-		timingInsertToolResultEvent(t, d, id, 2, 0, "call", "completed", terminalTimestamp, 0)
+		coretest.TimingInsertToolResultEvent(t, d.DB, id, 2, 0, "call", "completed", terminalTimestamp, 0)
 	}
 	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC"}

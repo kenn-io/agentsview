@@ -1,12 +1,13 @@
 //go:build fts5
 
-package annotationdb
+package usagedb_test
 
 import (
 	"database/sql"
 	"fmt"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
@@ -24,7 +25,7 @@ import (
 func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := testDB(t)
+	d := annotationdb.New(coretest.Open(t))
 	path := d.Path()
 	const (
 		prompt = "2026-12-10T09:59:59Z"
@@ -59,7 +60,7 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 	seed("omp:other", "omp", first, "deadbeef", 23)
 	seed("pi:v1", "pi", first, "", 0)
 	filter := usagedb.UsageFilter{Agent: "pi", From: "2026-12-10", To: "2026-12-10", Timezone: "UTC"}
-	require.Equal(t, 23, getDailyUsageRollupForTest(t, d.DB, filter).Totals.OutputTokens)
+	require.Equal(t, 23, usagedb.GetDailyUsageRollupForTest(t, usagedb.New(d.DB), filter).Totals.OutputTokens)
 	revision := func(id string) string {
 		s, err := d.GetSession(ctx, id)
 		require.NoError(t, err)
@@ -94,15 +95,15 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 		next, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, next.Close()) })
-		d = New(next)
+		d = annotationdb.New(next)
 	}
 	reopen()
 	after := revision("pi:one")
 	assert.NotEqual(t, before, after)
 	assert.Equal(t, other, revision("omp:other"))
 	assert.Equal(t, empty, revision("pi:v1"))
-	rollup := getDailyUsageRollupForTest(t, d.DB, filter)
-	assert.Equal(t, getDailyUsageLegacyForRollupTest(t, d.DB, filter), rollup)
+	rollup := usagedb.GetDailyUsageRollupForTest(t, usagedb.New(d.DB), filter)
+	assert.Equal(t, usagedb.GetDailyUsageLegacyForRollupTest(t, usagedb.New(d.DB), filter), rollup)
 	assert.Equal(t, 200, rollup.Totals.InputTokens)
 	assert.Equal(t, 30, rollup.Totals.OutputTokens)
 	counts, err := usagedb.New(d.DB).GetUsageSessionCounts(ctx, filter)

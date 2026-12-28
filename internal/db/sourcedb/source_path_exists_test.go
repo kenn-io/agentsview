@@ -37,7 +37,7 @@ func TestHasActiveSessionSourceBelow(t *testing.T) {
 		})
 	}
 	require.NoError(t, database.SoftDeleteSession(t.Context(), "deleted"))
-	baselineSessionSource(t, database, coretest.DefaultMachine, "codex", sourceMissingPath)
+	coretest.BaselineSessionSource(t, database, coretest.DefaultMachine, "codex", sourceMissingPath)
 	changed, err := database.MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "codex", "source-missing", sourceMissingPath,
 	)

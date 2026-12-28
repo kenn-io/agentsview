@@ -72,9 +72,9 @@ func TestUsageCSVFilters(t *testing.T) {
 					for _, cached := range []bool{false, true} {
 						var result DailyUsageResult
 						if cached {
-							result = getDailyUsageRollupForTest(t, d, c.filter)
+							result = GetDailyUsageRollupForTest(t, d, c.filter)
 						} else {
-							result = getDailyUsageLegacyForRollupTest(t, d, c.filter)
+							result = GetDailyUsageLegacyForRollupTest(t, d, c.filter)
 						}
 						assert.Equal(t, c.tokens, result.Totals.InputTokens)
 						assert.Equal(t, money.MustParseDollars(c.cost), result.Totals.TotalCost)

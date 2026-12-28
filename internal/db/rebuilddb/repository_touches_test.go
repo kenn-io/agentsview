@@ -14,48 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
-	"go.kenn.io/agentsview/internal/export"
 )
-
-func TestCopyRepositoryTouchesPromotesSameCheckout(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	dir := t.TempDir()
-	sourcePath := filepath.Join(dir, "source.db")
-	source := coretest.OpenUnmanaged(t, sourcePath, "source")
-	require.NoError(t, artifactdb.New(source).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
-	require.NoError(t, source.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
-	observation := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", WorktreeRootPath: "/workspace/app", WorktreeRelationship: export.WorktreeMain}
-	local := coretest.RepositoryTouchRefs(t, source, observation)
-	require.Equal(t, export.ProjectKindMachineRoot, local[0].Identity.Kind)
-	call := db.ToolCall{ToolUseID: "call", ToolName: "Read", RepositoryTouches: local}
-	require.NoError(t, source.ReplaceSessionMessages(ctx, "s", []db.Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{call}}}))
-	require.NoError(t, source.Close())
-	dest := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "dest.db"), "destination"))
-	t.Cleanup(func() { _ = dest.Close() })
-	require.NoError(t, projectdb.New(dest.DB).CopyArchiveIdentityFrom(ctx, sourcePath))
-	require.NoError(t, dest.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
-	scope, err := dest.RepositoryTouchScope(ctx)
-	require.NoError(t, err)
-	observation.GitRemote = "https://example.com/team/app.git"
-	remote, ok := export.RepositoryTouchReference(observation, scope)
-	require.True(t, ok)
-	resolved := export.ResolveProjectReferenceFromObservation(observation, scope)
-	remote.Identity.RootKey = resolved.Identity.RootKey
-	require.Equal(t, local[0].Identity.RootKey, remote.Identity.RootKey)
-	call.RepositoryTouches = []export.ProjectReference{remote}
-	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", []db.Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{call}}}))
-	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
-	data, err := artifactdb.New(dest.DB).LoadArtifactExportData(ctx, "s", smallArtifactExportLoadLimits())
-	require.NoError(t, err)
-	require.Len(t, data.Messages, 1)
-	require.Len(t, data.Messages[0].ToolCalls, 1)
-	refs := data.Messages[0].ToolCalls[0].RepositoryTouches
-	require.Len(t, refs, 1)
-	require.NotNil(t, refs[0].Identity)
-	assert.Equal(t, "example.com/team/app", refs[0].Identity.NormalizedRemote)
-	assert.Empty(t, refs[0].Identity.RootKey, "exchange artifacts omit the checkout root")
-}
 
 func TestCopyRepositoryTouchesMatchesRepeatedAndMissingIDs(t *testing.T) {
 	t.Parallel()

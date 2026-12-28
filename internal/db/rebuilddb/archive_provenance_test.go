@@ -15,25 +15,6 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 )
 
-func archiveProvenanceWrite(t *testing.T, database *Rebuild) db.SessionBatchWrite {
-	t.Helper()
-	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
-	require.NoError(t, database.RegisterArchiveAttachment(t.Context(), key, "archive"))
-	p := db.ArchiveSessionProvenance{
-		Attachment: key, Source: db.ArchiveSourceIdentity{
-			ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
-		}, ManifestID: "manifest", NativeSessionID: "codex:session",
-	}
-	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []ArchiveSourceTarget{{Provenance: p.ArchiveSourceProvenance, Target: "target"}}))
-	id := device + "~" + p.NativeSessionID
-	return db.SessionBatchWrite{
-		Session:         db.Session{ID: id, Machine: device, Agent: "codex", Project: "original", FilePath: new("archive://source/session")},
-		Messages:        []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "original question"}},
-		ReplaceMessages: true, DataVersion: 7, ArchiveProvenance: &p,
-	}
-}
-
 func TestArchiveProvenanceCommitsWithContent(t *testing.T) {
 	for _, mode := range []string{"batch", "staged"} {
 		t.Run(mode, func(t *testing.T) {
@@ -341,4 +322,13 @@ func TestArchiveSessionOwnersRejectsMissingMembership(t *testing.T) {
 	_, err = database.ArchiveSessionOwners(t.Context(), write.Session.ID)
 	require.ErrorIs(t, err, db.ErrArchiveSourceConflict)
 	require.ErrorContains(t, err, "missing snapshot ownership")
+}
+
+func archiveProvenanceWrite(t *testing.T, database *Rebuild) db.SessionBatchWrite {
+	t.Helper()
+	write := coretest.ArchiveProvenanceWrite()
+	source := write.ArchiveProvenance.ArchiveSourceProvenance
+	require.NoError(t, database.RegisterArchiveAttachment(t.Context(), source.Attachment, "archive"))
+	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), source.Attachment, "target", []ArchiveSourceTarget{{Provenance: source, Target: "target"}}))
+	return write
 }

@@ -388,7 +388,7 @@ func TestGetActivityReport_InlineToolCompletionResetsGapCap(t *testing.T) {
 		"2026-06-16T10:01:00Z", "model-x")
 	coretest.SeedMessage(t, d.DB, "inline-completion", 2, "assistant",
 		"2026-06-16T10:11:00Z", "model-x")
-	timingInsertToolResultEvent(t, d, "inline-completion", 1, 0,
+	coretest.TimingInsertToolResultEvent(t, d.DB, "inline-completion", 1, 0,
 		"sample-call", "completed", "2026-06-16T10:10:00Z", 1)
 
 	report, err := d.GetActivityReport(
@@ -411,7 +411,7 @@ func TestGetActivityReport_ToolCompletionAfterRangeClosesFinalMessage(t *testing
 	})
 	coretest.SeedMessage(t, d.DB, "completion-after-range", 0, "assistant",
 		"2026-06-16T23:59:00Z", "model-x")
-	timingInsertToolResultEvent(t, d, "completion-after-range", 0, 0,
+	coretest.TimingInsertToolResultEvent(t, d.DB, "completion-after-range", 0, 0,
 		"sample-call", "completed", "2026-06-17T00:01:00Z", 1)
 
 	report, err := d.GetActivityReport(
@@ -460,18 +460,7 @@ func BenchmarkSQLiteActivityReportRunsWarm100K(b *testing.B) {
 
 func seedSQLiteActivityReportCandidateBenchmark(b *testing.B) (*Analytics, []string, activity.Query) {
 	b.Helper()
-	d := testDB(b)
-	const sessionCount = 1_000
-	_, err := d.Writer().Exec(b.Context(), `
-		WITH RECURSIVE n(i) AS (
-			VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?
-		)
-		INSERT INTO sessions(id, project, started_at, ended_at, message_count)
-		SELECT printf('bench-%06d', i), 'bench',
-			'2026-07-01T10:00:00Z', '2026-07-01T11:40:00Z', 101
-		FROM n`, sessionCount)
-	require.NoError(b, err)
-	_, err = d.Writer().Exec(b.Context(), `
+	return seedActivityReportSessions(b, 1_000, 101, "2026-07-01T11:40:00Z", `
 		WITH RECURSIVE n(i) AS (
 			VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < 100
 		)
@@ -479,6 +468,42 @@ func seedSQLiteActivityReportCandidateBenchmark(b *testing.B) (*Analytics, []str
 		SELECT s.id, n.i, 'assistant', 'x',
 			strftime('%Y-%m-%dT%H:%M:%SZ', '2026-07-01T10:00:00Z', printf('+%d minutes', n.i)), 'model'
 		FROM sessions s CROSS JOIN n`)
+}
+
+func seedSQLiteActivityReportBenchmark(b *testing.B) (*Analytics, []string, activity.Query) {
+	b.Helper()
+	const sessionCount = 100_000
+	return seedActivityReportSessions(b, sessionCount, 2, "2026-07-28T10:02:00Z", `
+		WITH RECURSIVE n(i) AS (
+			VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?
+		)
+		INSERT INTO messages(session_id, ordinal, role, content, timestamp, model)
+		SELECT printf('bench-%06d', i), 1, 'user', 'x',
+			printf('2026-07-%02dT10:00:00Z', 1 + (i % 28)), ''
+		FROM n
+		UNION ALL
+		SELECT printf('bench-%06d', i), 2, 'assistant', 'x',
+			printf('2026-07-%02dT10:02:00Z', 1 + (i % 28)), 'model'
+		FROM n WHERE i % 10 != 0`, sessionCount)
+}
+
+// seedActivityReportSessions inserts sessions that start on 2026-07-01 and
+// fills them with the insertMessages statement.
+func seedActivityReportSessions(
+	b *testing.B, sessionCount, messageCount int, endedAt, insertMessages string, args ...any,
+) (*Analytics, []string, activity.Query) {
+	b.Helper()
+	d := testDB(b)
+	_, err := d.Writer().Exec(b.Context(), `
+		WITH RECURSIVE n(i) AS (
+			VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?
+		)
+		INSERT INTO sessions(id, project, started_at, ended_at, message_count)
+		SELECT printf('bench-%06d', i), 'bench',
+			'2026-07-01T10:00:00Z', ?, ?
+		FROM n`, sessionCount, endedAt, messageCount)
+	require.NoError(b, err)
+	_, err = d.Writer().Exec(b.Context(), insertMessages, args...)
 	require.NoError(b, err)
 	ids := make([]string, sessionCount)
 	for i := range ids {
@@ -626,46 +651,6 @@ func BenchmarkSQLiteActivityReportArtifacts100K(b *testing.B) {
 		require.NoError(b, err)
 		b.ReportMetric(float64(len(encoded)), "response_bytes")
 	}
-}
-
-func seedSQLiteActivityReportBenchmark(
-	b *testing.B,
-) (*Analytics, []string, activity.Query) {
-	b.Helper()
-
-	d := testDB(b)
-	const sessionCount = 100_000
-	_, err := d.Writer().Exec(b.Context(), `
-		WITH RECURSIVE n(i) AS (
-			VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?
-		)
-		INSERT INTO sessions(id, project, started_at, ended_at, message_count)
-		SELECT printf('bench-%06d', i), 'bench',
-			'2026-07-01T10:00:00Z', '2026-07-28T10:02:00Z', 2
-		FROM n`, sessionCount)
-	require.NoError(b, err)
-	_, err = d.Writer().Exec(b.Context(), `
-		WITH RECURSIVE n(i) AS (
-			VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?
-		)
-		INSERT INTO messages(session_id, ordinal, role, content, timestamp, model)
-		SELECT printf('bench-%06d', i), 1, 'user', 'x',
-			printf('2026-07-%02dT10:00:00Z', 1 + (i % 28)), ''
-		FROM n
-		UNION ALL
-		SELECT printf('bench-%06d', i), 2, 'assistant', 'x',
-			printf('2026-07-%02dT10:02:00Z', 1 + (i % 28)), 'model'
-		FROM n WHERE i % 10 != 0`, sessionCount)
-	require.NoError(b, err)
-	ids := make([]string, sessionCount)
-	for i := range ids {
-		ids[i] = fmt.Sprintf("bench-%06d", i+1)
-	}
-	q, err := activity.ResolveQuery(activity.QueryInput{
-		Preset: "month", Date: "2026-07-01", Timezone: "UTC",
-	}, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
-	require.NoError(b, err)
-	return d, ids, q
 }
 
 func TestGetActivityReport_BasicConcurrency(t *testing.T) {
@@ -1786,7 +1771,7 @@ func TestGetActivityReport_AutomationFilterAndSessionSplit(t *testing.T) {
 // limit while still aggregating usage across every chunk.
 func TestGetActivityReport_ManySessionsWithinSQLiteVarLimit(t *testing.T) {
 	t.Parallel()
-	d := openChunkedAnalyticsFixtureDB(t)
+	d := New(usagedb.New(chunkedAnalyticsFixture.Open(t)))
 	ctx := t.Context()
 
 	coretest.ForceReaderVarLimit(t, d.DB, 999)

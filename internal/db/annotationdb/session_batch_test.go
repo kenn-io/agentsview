@@ -45,7 +45,7 @@ func TestWriteSessionBatchAtomicFillsEmptyToolResults(t *testing.T) {
 		ReplaceMessages: true,
 	}})
 	require.NoError(t, err)
-	_, err = d.PinMessage(ctx, id, fillTestMessageID(t, d, id, 1), nil)
+	_, err = d.PinMessage(ctx, id, coretest.MessageID(t, d.DB, id, 1), nil)
 	require.NoError(t, err)
 	_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{coretest.MessageCountWrite("other-session", 1)})
 	require.NoError(t, err)
@@ -98,16 +98,6 @@ func TestWriteSessionBatchAtomicFillsEmptyToolResults(t *testing.T) {
 	require.Equal(t, msgs[1].ID, pins[0].MessageID)
 }
 
-func fillTestMessageID(t *testing.T, d *Annotation, sessionID string, ordinal int) int64 {
-	t.Helper()
-	var id int64
-	require.NoError(t, d.RawReader().QueryRowContext(t.Context(),
-		`SELECT id FROM messages WHERE session_id = ? AND ordinal = ?`,
-		sessionID, ordinal,
-	).Scan(&id))
-	return id
-}
-
 func TestCompleteSubagentReasoning(t *testing.T) {
 	d := testDB(t)
 	const id = "reasoning"
@@ -120,7 +110,7 @@ func TestCompleteSubagentReasoning(t *testing.T) {
 	ctx := t.Context()
 	_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
 	require.NoError(t, err)
-	messageID := fillTestMessageID(t, d, id, 0)
+	messageID := coretest.MessageID(t, d.DB, id, 0)
 	_, err = d.PinMessage(ctx, id, messageID, nil)
 	require.NoError(t, err)
 

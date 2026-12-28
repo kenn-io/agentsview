@@ -1,8 +1,6 @@
 package artifactdb
 
 import (
-	"encoding/json/jsontext"
-	"fmt"
 	"testing"
 	"time"
 
@@ -14,62 +12,6 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/export"
 )
-
-// repositoryTouchRefs resolves observations as sync does for this archive.
-func repositoryTouchRefs(t *testing.T, d *Artifact, observations ...export.ProjectIdentityObservation) []export.ProjectReference {
-	t.Helper()
-	scope, err := d.RepositoryTouchScope(t.Context())
-	require.NoError(t, err)
-	refs := make([]export.ProjectReference, 0, len(observations))
-	for _, obs := range observations {
-		ref, ok := export.RepositoryTouchReference(obs, scope)
-		require.True(t, ok)
-		refs = append(refs, ref)
-	}
-	return refs
-}
-
-func repositoryTouchRefsWithRoot(t *testing.T, d *Artifact, observations ...export.ProjectIdentityObservation) []export.ProjectReference {
-	t.Helper()
-	scope, err := d.RepositoryTouchScope(t.Context())
-	require.NoError(t, err)
-	refs := repositoryTouchRefs(t, d, observations...)
-	for i, obs := range observations {
-		if refs[i].Identity != nil && refs[i].Identity.Kind == export.ProjectKindGitRemote {
-			if original := export.ResolveProjectReferenceFromObservation(obs, scope); original.Identity != nil {
-				refs[i].Identity.RootKey = original.Identity.RootKey
-			}
-		}
-	}
-	return refs
-}
-
-func seedTouchSession(t *testing.T, d *Artifact, id, agent, project, cwd string, snap export.ProjectIdentityObservation, turns [][]export.ProjectReference) {
-	t.Helper()
-	ctx := t.Context()
-	coretest.InsertSession(t, d.DB, id, project, func(s *db.Session) {
-		s.Agent, s.Machine, s.Cwd = agent, "local", cwd
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
-	})
-	snap.SessionID, snap.Machine = id, "local"
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, snap))
-	msgs := make([]db.Message, 0, len(turns)*2)
-	for i, touches := range turns {
-		uOrd, aOrd := i*2, i*2+1
-		uTS := fmt.Sprintf("2026-07-28T12:%02d:00Z", uOrd)
-		aTS := fmt.Sprintf("2026-07-28T12:%02d:00Z", aOrd)
-		msgs = append(msgs, db.Message{SessionID: id, Ordinal: uOrd, Role: "user", Timestamp: uTS})
-		m := db.Message{
-			SessionID: id, Ordinal: aOrd, Role: "assistant", Timestamp: aTS,
-			Model: "model-a", TokenUsage: jsontext.Value(fmt.Sprintf(`{"output_tokens":%d}`, (i+1)*10)),
-		}
-		if len(touches) > 0 {
-			m.ToolCalls = []db.ToolCall{{ToolUseID: fmt.Sprintf("t%d", i), ToolName: "Edit", Category: "Edit", RepositoryTouches: touches}}
-		}
-		msgs = append(msgs, m)
-	}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, id, msgs))
-}
 
 func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 	t.Parallel()
@@ -83,7 +25,7 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/parent.git",
 		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
-	parentTouch := repositoryTouchRefsWithRoot(t, d, parentObs)[0]
+	parentTouch := coretest.RepositoryTouchRefsWithRoot(t, d.DB, parentObs)[0]
 	parentRootKey := parentTouch.Identity.RootKey
 
 	childOld := export.ProjectIdentityObservation{
@@ -92,11 +34,11 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/child-old.git",
 		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
-	childTouch := repositoryTouchRefsWithRoot(t, d, childOld)[0]
+	childTouch := coretest.RepositoryTouchRefsWithRoot(t, d.DB, childOld)[0]
 	childTouch.DisplayLabel = "captured-child-label"
 	childTouch.LocalAncestorRootKeys = []string{parentRootKey}
 
-	seedTouchSession(t, d, "nested-live", "grok", "child-repo", "/workspace/parent/child", childOld, [][]export.ProjectReference{
+	coretest.SeedTouchSession(t, d.DB, "nested-live", "grok", "child-repo", "/workspace/parent/child", childOld, [][]export.ProjectReference{
 		{childTouch}, nil,
 	})
 	_, err := projectdb.New(d.DB).AssignSessionProject(ctx, "nested-live", "manual_override")

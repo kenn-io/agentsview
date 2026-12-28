@@ -38,11 +38,11 @@ func TestUsageJournaledWindowDiscoverySeeksDates(t *testing.T) {
 	require.NoError(t, err)
 	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 	require.NoError(t, err)
-	capture := &sessionExportQueryCapture{inner: cache.DB}
+	capture := &coretest.SessionExportQueryCapture{Inner: cache.DB}
 	_, err = usageRollupWindowSessions(t.Context(), capture, zone.id, filter)
 	require.NoError(t, err)
-	for _, query := range capture.queries {
-		rows, err := cache.DB.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query.query, query.args...)
+	for _, query := range capture.Queries {
+		rows, err := cache.DB.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query.Query, query.Args...)
 		require.NoError(t, err)
 		defer rows.Close()
 		plan := strings.Join(coretest.ExplainQueryPlanDetails(t, rows), "\n")
@@ -1031,7 +1031,7 @@ func TestUsageJournaledPassRejectsForeignCatalog(t *testing.T) {
 
 func TestUsageJournaledMemoSeparatesTotalsFromTop(t *testing.T) {
 	t.Run("metadata", func(t *testing.T) {
-		database := openDailyUsageFixtureDB(t)
+		database := New(dailyUsageFixture.Open(t))
 		filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"}
 		warmJournaledUsage(t, database, filter)
 		var reads atomic.Int64
@@ -1047,7 +1047,7 @@ func TestUsageJournaledMemoSeparatesTotalsFromTop(t *testing.T) {
 		assert.EqualValues(t, 1, reads.Load())
 	})
 	t.Run("top first", func(t *testing.T) {
-		database := openDailyUsageFixtureDB(t)
+		database := New(dailyUsageFixture.Open(t))
 		filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC", Agent: "claude"}
 		warmJournaledUsage(t, database, filter)
 		var prepares, reads atomic.Int64

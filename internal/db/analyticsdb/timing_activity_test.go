@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestActivityTiming_MissingPhaseEvidenceStaysUnattributed(t *testing.T) {
@@ -25,10 +26,10 @@ func TestActivityTiming_MissingPhaseEvidenceStaysUnattributed(t *testing.T) {
 			_, err := d.Writer().Exec(t.Context(), `UPDATE messages SET has_thinking = 1, thinking_text = 'considering the request' WHERE session_id = 'activity' AND ordinal = 1`)
 			require.NoError(t, err)
 			timingInsertMessage(t, d, "activity", 2, "assistant", "running", "2026-04-26T10:00:01Z", true)
-			timingInsertToolCall(t, d, "activity", timingMsgID(t, d, "activity", 2), "tool", "Bash", "Bash", "")
+			timingInsertToolCall(t, d, "activity", coretest.MessageID(t, d.DB, "activity", 2), "tool", "Bash", "Bash", "")
 			if paired {
-				timingInsertToolResultEvent(t, d, "activity", 2, 0, "tool", "started", "2026-04-26T10:00:02Z", 0)
-				timingInsertToolResultEvent(t, d, "activity", 2, 0, "tool", "completed", "2026-04-26T10:00:04Z", 1)
+				coretest.TimingInsertToolResultEvent(t, d.DB, "activity", 2, 0, "tool", "started", "2026-04-26T10:00:02Z", 0)
+				coretest.TimingInsertToolResultEvent(t, d.DB, "activity", 2, 0, "tool", "completed", "2026-04-26T10:00:04Z", 1)
 			}
 			timingInsertMessage(t, d, "activity", 3, "user", "next", "2026-04-26T10:00:06Z", false)
 			got, err := d.GetSessionTiming(t.Context(), "activity")
@@ -52,7 +53,7 @@ func TestActivityTiming_MissingPhaseEvidenceStaysUnattributed(t *testing.T) {
 			require.True(t, ok, "activity must be an array")
 			require.NotEmpty(t, activity)
 			assert.Equal(t, map[string]any{
-				"message_id": float64(timingMsgID(t, d, "activity", 0)), "ordinal": float64(0),
+				"message_id": float64(coretest.MessageID(t, d.DB, "activity", 0)), "ordinal": float64(0),
 				"started_at": "2026-04-26T10:00:00Z", "duration_ms": float64(6000),
 				"tool_ms": float64(wantTool), "unattributed_ms": wantUnknown,
 				"running": false,
@@ -228,9 +229,9 @@ func TestActivityTiming_StoredExecutionEvidence(t *testing.T) {
 			timingInsertSession(t, d, "child", "2026-04-26T10:00:01Z", "")
 			timingInsertMessage(t, d, "evidence", 0, "user", "run", start, false)
 			timingInsertMessage(t, d, "evidence", 1, "assistant", "tool", "2026-04-26T10:00:01Z", true)
-			timingInsertToolCall(t, d, "evidence", timingMsgID(t, d, "evidence", 1), "task", "Agent", "Task", "child")
-			timingInsertToolResultEvent(t, d, "evidence", 1, 0, "task", "started", tc.start, 0)
-			timingInsertToolResultEvent(t, d, "evidence", 1, 0, "task", tc.status, tc.end, 1)
+			timingInsertToolCall(t, d, "evidence", coretest.MessageID(t, d.DB, "evidence", 1), "task", "Agent", "Task", "child")
+			coretest.TimingInsertToolResultEvent(t, d.DB, "evidence", 1, 0, "task", "started", tc.start, 0)
+			coretest.TimingInsertToolResultEvent(t, d.DB, "evidence", 1, 0, "task", tc.status, tc.end, 1)
 			_, err := d.Writer().Exec(t.Context(), `UPDATE tool_result_events SET source = ? WHERE session_id = 'evidence'`, tc.source)
 			require.NoError(t, err)
 			got, err := d.GetSessionTiming(t.Context(), "evidence")

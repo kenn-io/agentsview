@@ -1,25 +1,18 @@
-package analyticsdb
+package coretest
 
 import (
-	"testing"
-
-	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
 
-func archiveProvenanceWrite(t *testing.T, database *db.DB) db.SessionBatchWrite {
-	t.Helper()
-	attachments := rebuilddb.New(database)
+// ArchiveProvenanceWrite is a Codex session that came from an attached archive.
+// Its attachment still needs registration.
+func ArchiveProvenanceWrite() db.SessionBatchWrite {
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
-	require.NoError(t, attachments.RegisterArchiveAttachment(t.Context(), key, "archive"))
 	p := db.ArchiveSessionProvenance{
-		Attachment: key, Source: db.ArchiveSourceIdentity{
+		Attachment: db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}, Source: db.ArchiveSourceIdentity{
 			ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
 		}, ManifestID: "manifest", NativeSessionID: "codex:session",
 	}
-	require.NoError(t, attachments.SetArchiveAttachmentTargets(t.Context(), key, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: p.ArchiveSourceProvenance, Target: "target"}}))
 	id := device + "~" + p.NativeSessionID
 	return db.SessionBatchWrite{
 		Session:         db.Session{ID: id, Machine: device, Agent: "codex", Project: "original", FilePath: new("archive://source/session")},

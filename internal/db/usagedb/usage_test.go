@@ -1,7 +1,6 @@
 package usagedb
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -10,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -243,10 +241,7 @@ func TestSessionRowCostPricingBandRequestScope(t *testing.T) {
 	assert.True(t, contributes)
 }
 
-var (
-	dailyUsageFixtureOnce sync.Once
-	dailyUsageFixturePath string
-)
+var dailyUsageFixture = coretest.Fixture{Name: "daily-usage", Seed: seedDailyUsageFixture}
 
 func TestDailyUsageResultOmitsUnsetPricingMetadata(t *testing.T) {
 	t.Parallel()
@@ -305,52 +300,10 @@ func TestUsageDailyEmptyProjectsMapExcludesUnrelatedObservations(t *testing.T) {
 	assert.Empty(t, result.Projects)
 }
 
-func openDailyUsageFixtureDB(t *testing.T) *Usage {
-	t.Helper()
+func seedDailyUsageFixture(tb testing.TB, d *db.DB) {
+	tb.Helper()
 
-	dailyUsageFixtureOnce.Do(func() {
-		dailyUsageFixturePath = buildDailyUsageFixtureTemplate(t)
-	})
-
-	dst := filepath.Join(t.TempDir(), "test.db")
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		require.NoError(t,
-			coretest.CopyTemplateDBFile(
-				dailyUsageFixturePath+suffix, dst+suffix, suffix == "",
-			),
-			"copy daily usage fixture %q", suffix)
-	}
-	d, err := db.OpenPreparedTestDB(dst)
-	require.NoError(t, err, "open daily usage fixture")
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	return New(d)
-}
-
-func buildDailyUsageFixtureTemplate(t *testing.T) string {
-	t.Helper()
-
-	dir := filepath.Join(coretest.FixtureDir, "daily-usage")
-	require.NoError(t, os.MkdirAll(dir, 0o700), "create daily usage fixture dir")
-	var err error
-	path := filepath.Join(dir, "test.db")
-	require.NoError(t, coretest.CopyTemplate(t, path),
-		"copy base db template for daily usage fixture")
-
-	d, err := db.OpenPreparedTestDB(path)
-	require.NoError(t, err, "open daily usage template")
-	seedDailyUsageFixture(t, New(d))
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	require.NoError(t, d.CheckpointWALTruncate(ctx),
-		"checkpoint daily usage template")
-	require.NoError(t, d.Close(), "close daily usage template")
-	return path
-}
-
-func seedDailyUsageFixture(t *testing.T, d *Usage) {
-	t.Helper()
-
-	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{
+	require.NoError(tb, New(d).UpsertModelPricing([]db.ModelPricing{
 		{
 			ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("2.0"),
 			OutputPerMTok: money.MustParseDollars("10.0"),
@@ -373,11 +326,11 @@ func seedDailyUsageFixture(t *testing.T, d *Usage) {
 	}
 	for i, c := range combos {
 		sid := "usage-fixture-" + strconv.Itoa(i)
-		coretest.InsertSession(t, d.DB, sid, c.project, func(s *db.Session) {
+		coretest.InsertSession(tb, d, sid, c.project, func(s *db.Session) {
 			s.Agent = c.agent
 			s.StartedAt = coretest.Ptr("2024-06-15T10:00:00Z")
 		})
-		coretest.InsertMessages(t, d.DB,
+		coretest.InsertMessages(tb, d,
 			db.Message{
 				SessionID:  sid,
 				Ordinal:    0,
@@ -397,11 +350,11 @@ func seedDailyUsageFixture(t *testing.T, d *Usage) {
 		)
 	}
 
-	coretest.InsertSession(t, d.DB, "usage-fixture-no-price", "proj-unknown", func(s *db.Session) {
+	coretest.InsertSession(tb, d, "usage-fixture-no-price", "proj-unknown", func(s *db.Session) {
 		s.Agent = "claude"
 		s.StartedAt = coretest.Ptr("2024-07-15T10:00:00Z")
 	})
-	coretest.InsertMessages(t, d.DB, db.Message{
+	coretest.InsertMessages(tb, d, db.Message{
 		SessionID:  "usage-fixture-no-price",
 		Ordinal:    0,
 		Role:       "assistant",
@@ -1581,7 +1534,7 @@ func TestGetDailyUsageMultipleDaysAndModels(t *testing.T) {
 
 func TestGetDailyUsageNoPricing(t *testing.T) {
 	t.Parallel()
-	d := openDailyUsageFixtureDB(t)
+	d := New(dailyUsageFixture.Open(t))
 	ctx := t.Context()
 
 	result, err := d.GetDailyUsage(ctx, UsageFilter{
@@ -2334,7 +2287,7 @@ func TestGetDailyUsageLongLivedSession(t *testing.T) {
 
 func TestGetDailyUsageProjectFilter(t *testing.T) {
 	t.Parallel()
-	d := openDailyUsageFixtureDB(t)
+	d := New(dailyUsageFixture.Open(t))
 	ctx := t.Context()
 
 	result, err := d.GetDailyUsage(ctx, UsageFilter{
@@ -2352,7 +2305,7 @@ func TestGetDailyUsageProjectFilter(t *testing.T) {
 
 func TestGetDailyUsageModelFilter(t *testing.T) {
 	t.Parallel()
-	d := openDailyUsageFixtureDB(t)
+	d := New(dailyUsageFixture.Open(t))
 	ctx := t.Context()
 
 	result, err := d.GetDailyUsage(ctx, UsageFilter{
@@ -2370,7 +2323,7 @@ func TestGetDailyUsageModelFilter(t *testing.T) {
 
 func TestGetDailyUsageProjectBreakdowns(t *testing.T) {
 	t.Parallel()
-	d := openDailyUsageFixtureDB(t)
+	d := New(dailyUsageFixture.Open(t))
 	ctx := t.Context()
 
 	result, err := d.GetDailyUsage(ctx, UsageFilter{
@@ -2489,7 +2442,7 @@ func TestGetDailyUsageMachineBreakdowns(t *testing.T) {
 
 func TestGetDailyUsageAgentBreakdowns(t *testing.T) {
 	t.Parallel()
-	d := openDailyUsageFixtureDB(t)
+	d := New(dailyUsageFixture.Open(t))
 	ctx := t.Context()
 
 	result, err := d.GetDailyUsage(ctx, UsageFilter{
@@ -2524,7 +2477,7 @@ func TestGetDailyUsageAgentBreakdowns(t *testing.T) {
 
 func TestGetDailyUsageBreakdownInvariant(t *testing.T) {
 	t.Parallel()
-	d := openDailyUsageFixtureDB(t)
+	d := New(dailyUsageFixture.Open(t))
 	ctx := t.Context()
 
 	result, err := d.GetDailyUsage(ctx, UsageFilter{
@@ -6032,7 +5985,7 @@ func TestCopilotPartialCredits(t *testing.T) {
 		for _, breakdowns := range []bool{false, true} {
 			legacyFilter := filter
 			legacyFilter.Breakdowns = breakdowns
-			legacy := getDailyUsageLegacyForRollupTest(t, d, legacyFilter)
+			legacy := GetDailyUsageLegacyForRollupTest(t, d, legacyFilter)
 			assert.Equal(t, tc.missing, legacy.Totals.CopilotUnpricedModels)
 		}
 	}

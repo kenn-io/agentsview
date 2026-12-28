@@ -10,10 +10,10 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
-	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -95,7 +95,7 @@ func contractSessionsCursorFiltersAndDates(
 		IncludeChildren: true, ExcludeAutomated: true, ExcludeOneShot: true,
 	})
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{fixture.alphaID, fixture.childID, fixture.automatedID}, sessionIDs(selected.Sessions))
+	assert.ElementsMatch(t, []string{fixture.alphaID, fixture.childID, fixture.automatedID}, coretest.CollectIDs(selected.Sessions))
 	empty, err := store.ListSessions(ctx, db.SessionFilter{IDs: []string{}})
 	require.NoError(t, err)
 	assert.Empty(t, empty.Sessions)
@@ -104,7 +104,7 @@ func contractSessionsCursorFiltersAndDates(
 	require.NoError(t, err)
 	require.Equal(t, 5, page.Total)
 	require.Len(t, page.Sessions, 2)
-	require.Equal(t, []string{fixture.gammaID, fixture.automatedID}, sessionIDs(page.Sessions))
+	require.Equal(t, []string{fixture.gammaID, fixture.automatedID}, coretest.CollectIDs(page.Sessions))
 	require.NotEmpty(t, page.NextCursor)
 
 	cur, err := store.DecodeCursor(page.NextCursor)
@@ -118,7 +118,7 @@ func contractSessionsCursorFiltersAndDates(
 	})
 	require.NoError(t, err)
 	require.Equal(t, 5, next.Total)
-	require.Equal(t, []string{fixture.betaID, fixture.alphaID}, sessionIDs(next.Sessions))
+	require.Equal(t, []string{fixture.betaID, fixture.alphaID}, coretest.CollectIDs(next.Sessions))
 
 	alphaOnly, err := store.ListSessions(ctx, db.SessionFilter{
 		Project:     "alpha",
@@ -127,14 +127,14 @@ func contractSessionsCursorFiltersAndDates(
 		MinMessages: 3,
 	})
 	require.NoError(t, err)
-	require.Equal(t, []string{fixture.gammaID, fixture.alphaID}, sessionIDs(alphaOnly.Sessions))
+	require.Equal(t, []string{fixture.gammaID, fixture.alphaID}, coretest.CollectIDs(alphaOnly.Sessions))
 
 	noAutomation, err := store.ListSessions(ctx, db.SessionFilter{
 		ExcludeAutomated: true,
 		Limit:            10,
 	})
 	require.NoError(t, err)
-	require.NotContains(t, sessionIDs(noAutomation.Sessions), fixture.automatedID)
+	require.NotContains(t, coretest.CollectIDs(noAutomation.Sessions), fixture.automatedID)
 
 	withChildren, err := store.ListSessions(ctx, db.SessionFilter{
 		Project:         "alpha",
@@ -142,11 +142,11 @@ func contractSessionsCursorFiltersAndDates(
 		Limit:           10,
 	})
 	require.NoError(t, err)
-	require.Contains(t, sessionIDs(withChildren.Sessions), fixture.childID)
+	require.Contains(t, coretest.CollectIDs(withChildren.Sessions), fixture.childID)
 
 	children, err := store.GetChildSessions(ctx, fixture.alphaID)
 	require.NoError(t, err)
-	require.Equal(t, []string{fixture.childID}, sessionIDs(children))
+	require.Equal(t, []string{fixture.childID}, coretest.CollectIDs(children))
 
 	trashed, err := store.GetSession(ctx, fixture.deletedID)
 	require.NoError(t, err)
@@ -259,7 +259,8 @@ func contractSearchModesAndSecretFindings(
 			Limit: 5,
 		})
 		require.NoError(t, err)
-		require.Equal(t, []string{fixture.oldID}, searchResultIDs(nameSearch.Results))
+		require.Len(t, nameSearch.Results, 1)
+		require.Equal(t, fixture.oldID, nameSearch.Results[0].SessionID)
 		assert.Equal(t, "linux", nameSearch.Results[0].Machine)
 	}
 
@@ -333,7 +334,7 @@ func contractSearchModesAndSecretFindings(
 		Limit:                10,
 	})
 	require.NoError(t, err)
-	require.Equal(t, []string{fixture.alphaID}, sessionIDs(secretSessions.Sessions))
+	require.Equal(t, []string{fixture.alphaID}, coretest.CollectIDs(secretSessions.Sessions))
 }
 
 func contractStarsAndPins(
@@ -594,7 +595,7 @@ func contractLocalOnlyMethods(
 
 	trashed, err := store.ListTrashedSessions(ctx)
 	require.NoError(t, err)
-	require.Contains(t, sessionIDs(trashed), fixture.betaID)
+	require.Contains(t, coretest.CollectIDs(trashed), fixture.betaID)
 
 	restored, err := store.RestoreSession(ctx, fixture.betaID)
 	require.NoError(t, err)
@@ -1137,14 +1138,6 @@ func withToolCall(call db.ToolCall) messageOption {
 	}
 }
 
-func sessionIDs(sessions []db.Session) []string {
-	ids := make([]string, len(sessions))
-	for i, session := range sessions {
-		ids[i] = session.ID
-	}
-	return ids
-}
-
 func sidebarSessionIDs(sessions []listingdb.SidebarSessionIndexRow) []string {
 	ids := make([]string, len(sessions))
 	for i, session := range sessions {
@@ -1159,14 +1152,6 @@ func messageOrdinals(messages []db.Message) []int {
 		ordinals[i] = msg.Ordinal
 	}
 	return ordinals
-}
-
-func searchResultIDs(results []searchdb.SearchResult) []string {
-	ids := make([]string, len(results))
-	for i, result := range results {
-		ids[i] = result.SessionID
-	}
-	return ids
 }
 
 func contentSessionIDs(matches []db.ContentMatch) []string {

@@ -622,10 +622,10 @@ func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, lost)
 		filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
-		got := getDailyUsageRollupForTest(t, database, filter)
+		got := GetDailyUsageRollupForTest(t, database, filter)
 		require.Len(t, got.Daily, 1)
 		assert.Equal(t, 10*(2*perSession+1)+99*usageFactSpoolBatchSize, got.Daily[0].InputTokens)
-		assert.Equal(t, getDailyUsageLegacyForRollupTest(t, database, filter), got)
+		assert.Equal(t, GetDailyUsageLegacyForRollupTest(t, database, filter), got)
 	})
 }
 
@@ -688,7 +688,7 @@ func TestUsageSpoolInvalidatesOnlyChangedIdentityPeers(t *testing.T) {
 		})
 	}
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
-	getDailyUsageRollupForTest(t, database, filter)
+	GetDailyUsageRollupForTest(t, database, filter)
 	var retainedRevision int64
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT install_revision
 		FROM usage_rollup_installs WHERE session_id='retained'`).Scan(&retainedRevision))
@@ -706,8 +706,8 @@ func TestUsageSpoolInvalidatesOnlyChangedIdentityPeers(t *testing.T) {
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*)
 		FROM usage_rollup_installs WHERE session_id IN ('removed', 'added')`).Scan(&invalidated))
 	assert.Zero(t, invalidated, "both departed and newly joined identity peers must be invalidated")
-	assert.Equal(t, getDailyUsageLegacyForRollupTest(t, database, filter),
-		getDailyUsageRollupForTest(t, database, filter))
+	assert.Equal(t, GetDailyUsageLegacyForRollupTest(t, database, filter),
+		GetDailyUsageRollupForTest(t, database, filter))
 }
 
 func BenchmarkUsageSpoolWarmSingleChange(b *testing.B) {
@@ -1802,8 +1802,8 @@ func TestUsageColdFillSharerReachesInFlightRollup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, installs, 1, "the first install must reject the stale build")
 	cache.Rollup.observer.beforeInstall = nil
-	assert.Equal(t, getDailyUsageLegacyForRollupTest(t, database, filter),
-		getDailyUsageRollupForTest(t, database, filter))
+	assert.Equal(t, GetDailyUsageLegacyForRollupTest(t, database, filter),
+		GetDailyUsageRollupForTest(t, database, filter))
 }
 
 func TestUsageCacheInstallSpoolSessionsQueryPlan(t *testing.T) {

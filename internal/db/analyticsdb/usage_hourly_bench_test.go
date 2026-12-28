@@ -51,7 +51,9 @@ func seedHourlyVsActivityBenchDB(b *testing.B, sessions int) *Analytics {
 		_, err := d.WriteSessionBatchAtomic(b.Context(), writes)
 		require.NoError(b, err)
 	}
-	warmUsageCacheForBench(b, d, "2026-08-10", "2026-08-10")
+	_, err := d.GetDailyUsage(b.Context(), usagedb.UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", SkipSessionCounts: true})
+	require.NoError(b, err)
+	coretest.BackfillUsageCache(b, d)
 	return d
 }
 

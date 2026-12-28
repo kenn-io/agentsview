@@ -44,95 +44,9 @@ func TestPlanUsageCountQueryStartsFromPlanUsage(t *testing.T) {
 	}
 }
 
-// seedPlanUsageCountSessions writes sessions that cover each plan usage
-// count rule:
-//
-//   - codex-cloud:plan-a (project alpha, machine m1): plan-only, assistant
-//     messages gpt-5-codex at 2026-09-10T10:01Z and gpt-5-mini at
-//     2026-09-12T23:30Z; capture missed turns, which must not make it
-//     partly captured.
-//   - codex-cloud:plan-nomsg (project beta, machine m2): plan-only, no
-//     assistant message, started 2026-09-11T05:00Z.
-//   - codex-cloud:partly (project alpha): an assistant message and a
-//     gpt-5-codex usage event at 2026-09-10T12:00Z, 2 turns not captured.
-//   - codex-cloud:full (project alpha): an assistant message and a usage
-//     event, every turn captured.
-//   - claude-a (project alpha): token messages, no plan usage row.
-//   - claude-idle (project alpha): no assistant message, no plan usage row.
-func seedPlanUsageCountSessions(t *testing.T, d *Usage) {
-	t.Helper()
-	session := func(id, agent, project, machine, started string) db.Session {
-		return db.Session{
-			ID: id, Project: project, Machine: machine, Agent: agent,
-			StartedAt: &started, EndedAt: &started, CreatedAt: started,
-			MessageCount: 4, UserMessageCount: 2, DataVersion: 1,
-		}
-	}
-	msg := func(id string, ordinal int, role, model, ts string) db.Message {
-		return db.Message{SessionID: id, Ordinal: ordinal, Role: role, Content: role, Model: model, Timestamp: ts}
-	}
-	userTurns := func(id, ts string) []db.Message {
-		return []db.Message{msg(id, 0, "user", "", ts), msg(id, 1, "user", "", ts)}
-	}
-	captured := func(id string) []db.Message {
-		return append(userTurns(id, "2026-09-10T11:00:00Z"),
-			msg(id, 2, "assistant", "gpt-5-codex", "2026-09-10T12:00:00Z"))
-	}
-	event := func(id, model, ts string) db.UsageEvent {
-		return db.UsageEvent{
-			SessionID: id, Source: "codex-cloud-request", Model: model,
-			InputTokens: 100, OutputTokens: 10, OccurredAt: ts, DedupKey: id + ts,
-		}
-	}
-	coverage := func(uncaptured int) *db.SessionPlanUsage {
-		return &db.SessionPlanUsage{HasCoverage: true, LastCaptureAt: "2026-09-12T00:00:00Z", UncapturedTurns: uncaptured}
-	}
-	planA := append(userTurns("codex-cloud:plan-a", "2026-09-10T10:00:00Z"),
-		msg("codex-cloud:plan-a", 2, "assistant", "gpt-5-codex", "2026-09-10T10:01:00Z"),
-		msg("codex-cloud:plan-a", 3, "assistant", "gpt-5-mini", "2026-09-12T23:30:00Z"))
-	planAUsage := coretest.RootPlanUsage()
-	planAUsage.UncapturedTurns = 3
-	claudeMessages := append(userTurns("claude-a", "2026-09-10T09:00:00Z"),
-		msg("claude-a", 2, "assistant", "claude-sonnet-4", "2026-09-10T09:01:00Z"))
-	claudeMessages[2].TokenUsage = []byte(`{"input_tokens":5,"output_tokens":7}`)
-
-	_, err := d.WriteSessionBatch([]db.SessionBatchWrite{
-		{
-			Session:  session("codex-cloud:plan-a", "codex-cloud", "alpha", "m1", "2026-09-10T10:00:00Z"),
-			Messages: planA, PlanUsage: planAUsage, ReplaceMessages: true, DataVersion: 1,
-		},
-		{
-			Session:   session("codex-cloud:plan-nomsg", "codex-cloud", "beta", "m2", "2026-09-11T05:00:00Z"),
-			Messages:  userTurns("codex-cloud:plan-nomsg", "2026-09-11T05:00:00Z"),
-			PlanUsage: coretest.RootPlanUsage(), ReplaceMessages: true, DataVersion: 1,
-		},
-		{
-			Session:     session("codex-cloud:partly", "codex-cloud", "alpha", "m1", "2026-09-10T11:00:00Z"),
-			Messages:    captured("codex-cloud:partly"),
-			UsageEvents: []db.UsageEvent{event("codex-cloud:partly", "gpt-5-codex", "2026-09-10T12:00:00Z")},
-			PlanUsage:   coverage(2), ReplaceMessages: true, DataVersion: 1,
-		},
-		{
-			Session:     session("codex-cloud:full", "codex-cloud", "alpha", "m1", "2026-09-10T11:00:00Z"),
-			Messages:    captured("codex-cloud:full"),
-			UsageEvents: []db.UsageEvent{event("codex-cloud:full", "gpt-5-codex", "2026-09-10T12:00:00Z")},
-			PlanUsage:   coverage(0), ReplaceMessages: true, DataVersion: 1,
-		},
-		{
-			Session:  session("claude-a", "claude", "alpha", "m1", "2026-09-10T09:00:00Z"),
-			Messages: claudeMessages, ReplaceMessages: true, DataVersion: 1,
-		},
-		{
-			Session:  session("claude-idle", "claude", "alpha", "m1", "2026-09-10T09:00:00Z"),
-			Messages: userTurns("claude-idle", "2026-09-10T09:00:00Z"), ReplaceMessages: true, DataVersion: 1,
-		},
-	})
-	require.NoError(t, err)
-}
-
 func TestPlanOnlyCountFilters(t *testing.T) {
 	d := testDB(t)
-	seedPlanUsageCountSessions(t, d)
+	coretest.SeedPlanUsageCountSessions(t, d.DB)
 
 	for _, tc := range []struct {
 		name    string
@@ -219,7 +133,7 @@ func TestPlanOnlyCountFilters(t *testing.T) {
 
 func TestPartlyCapturedCount(t *testing.T) {
 	d := testDB(t)
-	seedPlanUsageCountSessions(t, d)
+	coretest.SeedPlanUsageCountSessions(t, d.DB)
 
 	for _, tc := range []struct {
 		name   string

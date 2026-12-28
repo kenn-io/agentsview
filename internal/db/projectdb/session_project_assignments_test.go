@@ -137,15 +137,15 @@ func TestAssignedSessionProvidesSiblingFolderEvidence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.MatchedSessions)
 	assert.Equal(t, 1, result.UpdatedSessions)
-	assertSessionProject(t, database, "assigned-reference", "assigned_project")
-	assertSessionProject(t, database, "empty-cwd-sibling", "folder_project")
+	coretest.AssertSessionProject(t, database.DB, "assigned-reference", "assigned_project")
+	coretest.AssertSessionProject(t, database.DB, "empty-cwd-sibling", "folder_project")
 }
 
 func TestAssignSessionProjectFollowsSubagents(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	child := func(id, parent string) {
-		seedSubagentSession(t, d, id, parent, "shop", nil)
+		coretest.SeedSubagentSession(t, d.DB, id, parent, "shop", nil)
 	}
 	check := func(id, project string, assigned bool) {
 		t.Helper()
@@ -222,7 +222,7 @@ func TestInheritedProjectReachesMirrors(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	coretest.InsertSession(t, d.DB, "root", "shop")
-	seedSubagentSession(t, d, "child", "root", "billing", nil)
+	coretest.SeedSubagentSession(t, d.DB, "child", "root", "billing", nil)
 	_, err := d.Writer().ExecContext(ctx, "UPDATE sessions SET created_at = '2024-01-01T00:00:00.000Z', local_modified_at = NULL")
 	require.NoError(t, err)
 	changed := func(since string) []string {
@@ -274,13 +274,13 @@ func TestResetSubagentAutomaticProjects(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.RestoreSession(ctx, "docs")
 	require.NoError(t, err)
-	assertSessionProject(t, d, "lib", "lib")
-	assertSessionProject(t, d, "docs", "manuals")
+	coretest.AssertSessionProject(t, d.DB, "lib", "lib")
+	coretest.AssertSessionProject(t, d.DB, "docs", "manuals")
 	_, err = d.AssignSessionProject(ctx, "lib", "billing")
 	require.NoError(t, err)
 	_, err = d.ClearSessionProjectAssignment(ctx, "lib")
 	require.NoError(t, err)
-	assertSessionProject(t, d, "lib", "lib")
+	coretest.AssertSessionProject(t, d.DB, "lib", "lib")
 }
 
 func TestSubagentSharedProjectEvidence(t *testing.T) {
@@ -362,14 +362,14 @@ func TestResetIgnoresTrashedSiblingFolder(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ClearSessionProjectAssignment(ctx, "live")
 	require.NoError(t, err)
-	assertSessionProject(t, d, "live", "shop")
+	coretest.AssertSessionProject(t, d.DB, "live", "shop")
 }
 
 func TestInheritedProjectArchiveExcludesOlderWriters(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	coretest.InsertSession(t, d.DB, "root", "shop")
-	seedSubagentSession(t, d, "child", "root", "shop", nil)
+	coretest.SeedSubagentSession(t, d.DB, "child", "root", "shop", nil)
 	_, err := d.AssignSessionProject(ctx, "root", "billing")
 	require.NoError(t, err)
 	version, _, err := db.ReadUserVersion(ctx, d.Reader())

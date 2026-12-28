@@ -24,8 +24,8 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/old-name.git",
 		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
-	staleTouches := repositoryTouchRefsWithRoot(t, d, oldObs)
-	seedTouchSession(t, d, "batch-1", "claude", "repo", "/workspace/repo", oldObs, [][]export.ProjectReference{staleTouches})
+	staleTouches := coretest.RepositoryTouchRefsWithRoot(t, d.DB, oldObs)
+	coretest.SeedTouchSession(t, d.DB, "batch-1", "claude", "repo", "/workspace/repo", oldObs, [][]export.ProjectReference{staleTouches})
 
 	// Batch reparse carries stale A touches while live session observation sees B.
 	newObs := oldObs
@@ -64,10 +64,10 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/other-old.git",
 		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
-	seedTouchSession(t, d, "batch-fresh-touch", "claude", "other", "/workspace/other", freshRepoObs, nil)
+	coretest.SeedTouchSession(t, d.DB, "batch-fresh-touch", "claude", "other", "/workspace/other", freshRepoObs, nil)
 	freshTouchObs := freshRepoObs
 	freshTouchObs.GitRemote = "https://example.com/org/other-new.git"
-	freshTouches := repositoryTouchRefsWithRoot(t, d, freshTouchObs)
+	freshTouches := coretest.RepositoryTouchRefsWithRoot(t, d.DB, freshTouchObs)
 	otherProj := "other"
 	_, err = d.WriteSessionBatchContext(ctx, []db.SessionBatchWrite{{
 		Session: db.Session{

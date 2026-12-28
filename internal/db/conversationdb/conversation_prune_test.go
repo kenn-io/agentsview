@@ -10,20 +10,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-// conversationTombstoneCounts returns the live and removed conversation rows.
-func conversationTombstoneCounts(t *testing.T, d *Conversation) (live, removed int) {
-	t.Helper()
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		return tx.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(removed = 0), 0), COALESCE(SUM(removed), 0) FROM conversation_messages`).Scan(&live, &removed)
-	}))
-	return live, removed
-}
-
-// seedConversationTombstones activates the conversation index for a session
+// SeedConversationTombstones activates the conversation index for a session
 // without native IDs and rewrites it once, leaving a tombstone per message.
-func seedConversationTombstones(t *testing.T, d *Conversation) {
+func SeedConversationTombstones(t *testing.T, d *Conversation) {
 	t.Helper()
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
@@ -60,14 +52,14 @@ func TestPruneConversationTombstonesRestartsOlderReaders(t *testing.T) {
 	require.NoError(t, err)
 	afterHead, err := d.ReadChangeStreamHead(ctx)
 	require.NoError(t, err)
-	live, removed := conversationTombstoneCounts(t, d)
+	live, removed := coretest.ConversationTombstoneCounts(t, d.DB)
 	require.Equal(t, 2, live)
 	require.Equal(t, 2, removed)
 
 	pruned, err := d.PruneConversationTombstones(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, pruned)
-	live, removed = conversationTombstoneCounts(t, d)
+	live, removed = coretest.ConversationTombstoneCounts(t, d.DB)
 	assert.Equal(t, 2, live)
 	assert.Zero(t, removed)
 
@@ -119,7 +111,7 @@ func TestPruneConversationTombstonesFreshWalkPagesBelowFloor(t *testing.T) {
 	require.NoError(t, d.InsertMessages(ctx, long))
 	// The tombstones come after every long-session row, so the whole session
 	// sits below the pruned floor.
-	seedConversationTombstones(t, d)
+	SeedConversationTombstones(t, d)
 	pruned, err := d.PruneConversationTombstones(ctx)
 	require.NoError(t, err)
 	require.Positive(t, pruned)
@@ -199,7 +191,7 @@ func TestPruneConversationTombstonesKeepsNativeIdentity(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs[:1]))
 	_, err = d.PruneConversationTombstones(ctx)
 	require.NoError(t, err)
-	_, removed := conversationTombstoneCounts(t, d)
+	_, removed := coretest.ConversationTombstoneCounts(t, d.DB)
 	assert.Equal(t, 1, removed, "a tombstone with a native ID is kept")
 
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs))
@@ -226,8 +218,8 @@ func TestPruneExpiredConversationTombstonesKeepsRetentionWindow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, pruned)
 
-	seedConversationTombstones(t, d)
-	_, old := conversationTombstoneCounts(t, d)
+	SeedConversationTombstones(t, d)
+	_, old := coretest.ConversationTombstoneCounts(t, d.DB)
 	require.Positive(t, old)
 
 	// The first run starts the clock at the current head.
@@ -241,7 +233,7 @@ func TestPruneExpiredConversationTombstonesKeepsRetentionWindow(t *testing.T) {
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Third answer"},
 	}
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs))
-	_, removed := conversationTombstoneCounts(t, d)
+	_, removed := coretest.ConversationTombstoneCounts(t, d.DB)
 	require.Equal(t, old+2, removed)
 
 	pruned, err = d.PruneExpiredConversationTombstones(ctx, start.Add(retention-time.Hour), retention)
@@ -251,7 +243,7 @@ func TestPruneExpiredConversationTombstonesKeepsRetentionWindow(t *testing.T) {
 	pruned, err = d.PruneExpiredConversationTombstones(ctx, start.Add(retention), retention)
 	require.NoError(t, err)
 	assert.EqualValues(t, old, pruned)
-	live, removed := conversationTombstoneCounts(t, d)
+	live, removed := coretest.ConversationTombstoneCounts(t, d.DB)
 	assert.Equal(t, 2, live)
 	assert.Equal(t, 2, removed, "deletions newer than the clock start stay")
 
@@ -266,8 +258,8 @@ func TestPruneExpiredConversationTombstonesKeepsRetentionWindow(t *testing.T) {
 
 func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 	d := testDB(t)
-	seedConversationTombstones(t, d)
-	_, removed := conversationTombstoneCounts(t, d)
+	SeedConversationTombstones(t, d)
+	_, removed := coretest.ConversationTombstoneCounts(t, d.DB)
 	require.Positive(t, removed)
 
 	ctx := t.Context()
@@ -290,7 +282,7 @@ func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { require.ErrorIs(t, tc.run(), errConversationGenerationChanged) })
 	}
-	_, after := conversationTombstoneCounts(t, d)
+	_, after := coretest.ConversationTombstoneCounts(t, d.DB)
 	assert.Equal(t, removed, after)
 	var floor int64
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
@@ -322,7 +314,7 @@ func TestPruneChurnedConversationTombstonesHoldback(t *testing.T) {
 	n, err = d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 10, n)
-	_, removed := conversationTombstoneCounts(t, d)
+	_, removed := coretest.ConversationTombstoneCounts(t, d.DB)
 	assert.Equal(t, 1, removed)
 	n, err = d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
@@ -378,7 +370,7 @@ func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			d := testDB(t)
-			seedConversationTombstones(t, d)
+			SeedConversationTombstones(t, d)
 			ctx := t.Context()
 			_, err := d.Writer().ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,?)`, ConversationChurnScanKey, tc.raw)
 			require.NoError(t, err)
@@ -394,7 +386,7 @@ func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	seedConversationTombstones(t, d)
+	SeedConversationTombstones(t, d)
 	ctx := t.Context()
 	before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)

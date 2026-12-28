@@ -24,12 +24,12 @@ func TestLoadSessionPushDataExactLiveSession(t *testing.T) {
 	require.NoError(t, d.RenameSession(ctx, "parent", coretest.Ptr("local title")))
 	require.NoError(t, d.SoftDeleteSession(ctx, "trashed"))
 	for _, id := range []string{"missing", "pare", "trashed"} {
-		session, data, err := d.LoadSessionPushData(ctx, id, smallArtifactExportLoadLimits())
+		session, data, err := d.LoadSessionPushData(ctx, id, SmallArtifactExportLoadLimits())
 		require.NoError(t, err)
 		assert.Nil(t, session)
 		assert.Empty(t, data.Messages)
 	}
-	session, data, err := d.LoadSessionPushData(ctx, "parent", smallArtifactExportLoadLimits())
+	session, data, err := d.LoadSessionPushData(ctx, "parent", SmallArtifactExportLoadLimits())
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, "parent", session.ID)
@@ -39,7 +39,7 @@ func TestLoadSessionPushDataExactLiveSession(t *testing.T) {
 	assert.Equal(t, "parent", data.Messages[0].SessionID)
 	require.Len(t, data.UsageEvents, 1)
 	assert.Equal(t, "parent", data.UsageEvents[0].SessionID)
-	limits := smallArtifactExportLoadLimits()
+	limits := SmallArtifactExportLoadLimits()
 	limits.MessageBytes = 1
 	_, _, err = d.LoadSessionPushData(ctx, "parent", limits)
 	require.ErrorIs(t, err, ErrArtifactExportLimit)
@@ -59,7 +59,7 @@ func TestLoadSessionPushDataCarriesStructuredPRLinks(t *testing.T) {
 		{SessionID: "session", Ordinal: 1, Role: "user", Content: "review https://github.com/o/r/pull/8"},
 	}))
 
-	session, _, err := d.LoadSessionPushData(t.Context(), "session", smallArtifactExportLoadLimits())
+	session, _, err := d.LoadSessionPushData(t.Context(), "session", SmallArtifactExportLoadLimits())
 
 	require.NoError(t, err)
 	require.NotNil(t, session)

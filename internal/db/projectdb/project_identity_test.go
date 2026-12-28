@@ -469,7 +469,7 @@ func TestProjectIdentityNilLabelsListAllButEmptyLabelsMapEmpty(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	seedProjectIdentityObservation(t, d, "observed-project")
+	coretest.SeedProjectIdentityObservation(t, d.DB, "observed-project")
 
 	all, err := d.ListProjectIdentityObservations(ctx, nil)
 	require.NoError(t, err)
@@ -974,18 +974,6 @@ func TestExplicitSnapshotProjectCorrectsOnlyLegacyProjectLabel(t *testing.T) {
 				"legacy same-label publication must not relabel the snapshot")
 		})
 	}
-}
-
-func seedProjectIdentityObservation(t *testing.T, d *Project, project string) {
-	t.Helper()
-	require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(),
-		export.ProjectIdentityObservation{
-			Project:   project,
-			Machine:   "test-machine",
-			RootPath:  "/tmp/" + project,
-			GitRemote: "https://github.com/acme/" + project + ".git",
-		},
-	))
 }
 
 func TestSessionIdentityWritesReconcileChangedProject(t *testing.T) {
@@ -1547,34 +1535,19 @@ func projectObservationRowCount(t *testing.T, d *Project) int {
 	return n
 }
 
-func seedLiveCheckoutSession(t *testing.T, d *Project, id, project, cwd, root, remote string, recorded bool, at time.Time) {
-	t.Helper()
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: id, Project: project, Machine: "local", Agent: "claude", Cwd: cwd}))
-	obs := export.ProjectIdentityObservation{
-		SessionID: id, Project: project, Machine: "local", RootPath: root, RepositoryPath: root,
-		WorktreeRelationship: export.WorktreeMain, GitRemote: remote, SourceRecorded: recorded,
-		RemoteResolution: export.ProjectResolutionResolved, ObservedAt: at,
-	}
-	if !recorded {
-		obs.GitRemoteName = "origin"
-	}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
-}
-
 func TestLiveCheckoutRemoteChangeUpdatesSnapshotAndAggregate(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 
-	seedLiveCheckoutSession(t, d, "live-1", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
-	seedLiveCheckoutSession(t, d, "live-2", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
-	seedLiveCheckoutSession(t, d, "recorded", "recorded-proj", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", true, now)
+	coretest.SeedLiveCheckoutSession(t, d.DB, "live-1", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
+	coretest.SeedLiveCheckoutSession(t, d.DB, "live-2", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", false, now)
+	coretest.SeedLiveCheckoutSession(t, d.DB, "recorded", "recorded-proj", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", true, now)
 
 	// Refreshing live-1 with the renamed remote updates live-1 and live-2,
 	// prunes superseded aggregates, and keeps source-recorded fixed.
-	seedLiveCheckoutSession(t, d, "live-1", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", false, now.Add(time.Hour))
+	coretest.SeedLiveCheckoutSession(t, d.DB, "live-1", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", false, now.Add(time.Hour))
 
 	snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"live-1", "live-2", "recorded"})
 	require.NoError(t, err)
@@ -1583,7 +1556,7 @@ func TestLiveCheckoutRemoteChangeUpdatesSnapshotAndAggregate(t *testing.T) {
 	assert.Equal(t, "example.com/org/old-name", snaps["recorded"].NormalizedRemote)
 
 	// Re-confirming new-name at t3 advances observed_at so a delayed t2 observation is rejected.
-	seedLiveCheckoutSession(t, d, "live-1", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", false, now.Add(3*time.Hour))
+	coretest.SeedLiveCheckoutSession(t, d.DB, "live-1", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", false, now.Add(3*time.Hour))
 	applied, err := d.UpsertProjectIdentityObservationWithSnapshotProjectApplied(ctx, export.ProjectIdentityObservation{
 		SessionID: "live-1", Project: "old-name", Machine: "local",
 		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
@@ -1598,7 +1571,7 @@ func TestLiveCheckoutRemoteChangeUpdatesSnapshotAndAggregate(t *testing.T) {
 	assert.Equal(t, "example.com/org/new-name", snaps["live-1"].NormalizedRemote)
 
 	// An unseen local session arriving from a stale cache adopts new-name instead of staying unknown.
-	seedLiveCheckoutSession(t, d, "unseen-stale", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/stale-name.git", false, now.Add(2*time.Hour))
+	coretest.SeedLiveCheckoutSession(t, d.DB, "unseen-stale", "old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/stale-name.git", false, now.Add(2*time.Hour))
 	snaps, err = d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"unseen-stale"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/new-name", snaps["unseen-stale"].NormalizedRemote)
@@ -1653,8 +1626,8 @@ func TestNestedCheckoutBoundariesOnLiveRemoteUpdates(t *testing.T) {
 
 	t.Run("missing nested git does not adopt parent remote", func(t *testing.T) {
 		d := testDB(t)
-		seedLiveCheckoutSession(t, d, "nested", "child", "/workspace/parent/child/sub", "/workspace/parent/child", "https://example.com/org/child.git", false, now)
-		seedLiveCheckoutSession(t, d, "nested", "parent", "/workspace/parent/child/sub", "/workspace/parent", "https://example.com/org/parent.git", false, now.Add(time.Hour))
+		coretest.SeedLiveCheckoutSession(t, d.DB, "nested", "child", "/workspace/parent/child/sub", "/workspace/parent/child", "https://example.com/org/child.git", false, now)
+		coretest.SeedLiveCheckoutSession(t, d.DB, "nested", "parent", "/workspace/parent/child/sub", "/workspace/parent", "https://example.com/org/parent.git", false, now.Add(time.Hour))
 		snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"nested"})
 		require.NoError(t, err)
 		assert.Equal(t, "example.com/org/child", snaps["nested"].NormalizedRemote)
@@ -1668,9 +1641,9 @@ func TestNestedCheckoutBoundariesOnLiveRemoteUpdates(t *testing.T) {
 		} {
 			d := testDB(t)
 			parent, child := pair[0], pair[1]
-			seedLiveCheckoutSession(t, d, "parent-1", "parent", parent, parent, "https://example.com/org/parent.git", false, now)
-			seedLiveCheckoutSession(t, d, "child-sess", "parent", child, parent, "https://example.com/org/parent.git", false, now.Add(time.Minute))
-			seedLiveCheckoutSession(t, d, "child-sess", "child", child, child, "https://example.com/org/child.git", false, now.Add(time.Hour))
+			coretest.SeedLiveCheckoutSession(t, d.DB, "parent-1", "parent", parent, parent, "https://example.com/org/parent.git", false, now)
+			coretest.SeedLiveCheckoutSession(t, d.DB, "child-sess", "parent", child, parent, "https://example.com/org/parent.git", false, now.Add(time.Minute))
+			coretest.SeedLiveCheckoutSession(t, d.DB, "child-sess", "child", child, child, "https://example.com/org/child.git", false, now.Add(time.Hour))
 
 			snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"parent-1", "child-sess"})
 			require.NoError(t, err)

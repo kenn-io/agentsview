@@ -392,7 +392,7 @@ func TestApplyWorktreeProjectMappingsLayout(t *testing.T) {
 	require.NoError(t, err, "apply mappings")
 	assert.Equal(t, 1, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 1, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "bulk", "service")
+	coretest.AssertSessionProject(t, d.DB, "bulk", "service")
 
 	require.NoError(t, d.UpsertSession(ctx, db.Session{
 		ID:      "single",
@@ -406,7 +406,7 @@ func TestApplyWorktreeProjectMappingsLayout(t *testing.T) {
 	)
 	require.NoError(t, err, "ApplyWorktreeProjectMappingToSession")
 	assert.True(t, updated, "single session updated")
-	assertSessionProject(t, d, "single", "service")
+	coretest.AssertSessionProject(t, d.DB, "single", "service")
 
 	filePath := filepath.Join(root, "session.jsonl")
 	require.NoError(t, d.UpsertSession(ctx, db.Session{
@@ -421,7 +421,7 @@ func TestApplyWorktreeProjectMappingsLayout(t *testing.T) {
 	require.NoError(t, err, "apply mappings by path")
 	assert.Equal(t, 1, result.MatchedSessions, "matched sessions by path")
 	assert.Equal(t, 1, result.UpdatedSessions, "updated sessions by path")
-	assertSessionProject(t, d, "path", "service")
+	coretest.AssertSessionProject(t, d.DB, "path", "service")
 }
 
 func TestWorktreeMappingEmptyCWD(t *testing.T) {
@@ -461,8 +461,8 @@ func TestWorktreeMappingEmptyCWD(t *testing.T) {
 	require.NoError(t, err, "apply mappings")
 	assert.Equal(t, 2, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 2, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd", "service")
-	assertSessionProject(t, d, "reference", "service")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd", "service")
+	coretest.AssertSessionProject(t, d.DB, "reference", "service")
 }
 
 func TestResolveWorktreeProjectMappingUsesLongestPrefixAndBoundaries(t *testing.T) {
@@ -623,10 +623,10 @@ func TestApplyWorktreeProjectMappingsUpdatesOnlyCurrentMachineAndEnabledRows(t *
 	require.NoError(t, err, "apply mappings")
 	assert.Equal(t, 2, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 1, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "match", "repo")
-	assertSessionProject(t, d, "same-project", "repo")
-	assertSessionProject(t, d, "other-machine", "leaf")
-	assertSessionProject(t, d, "disabled", "leaf")
+	coretest.AssertSessionProject(t, d.DB, "match", "repo")
+	coretest.AssertSessionProject(t, d.DB, "same-project", "repo")
+	coretest.AssertSessionProject(t, d.DB, "other-machine", "leaf")
+	coretest.AssertSessionProject(t, d.DB, "disabled", "leaf")
 	assertFullSessionProject(t, d, "trashed", "leaf")
 }
 
@@ -693,8 +693,8 @@ func TestApplyWorktreeProjectMappings_EmptyCwdSiblingFallback(t *testing.T) {
 	require.NoError(t, err, "apply mappings")
 	assert.Equal(t, 2, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 2, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd", "repo")
-	assertSessionProject(t, d, "reference", "repo")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd", "repo")
+	coretest.AssertSessionProject(t, d.DB, "reference", "repo")
 
 	emptyRow, err := d.GetSession(ctx, "empty-cwd")
 	require.NoError(t, err, "GetSession empty-cwd")
@@ -749,9 +749,9 @@ func TestApplyWorktreeProjectMappings_EmptyCwdConflictingSiblingsNoFallback(t *t
 	require.NoError(t, err, "apply mappings")
 	assert.Equal(t, 2, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 2, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd", "stale")
-	assertSessionProject(t, d, "reference-a", "repo_a")
-	assertSessionProject(t, d, "reference-b", "repo_b")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd", "stale")
+	coretest.AssertSessionProject(t, d.DB, "reference-a", "repo_a")
+	coretest.AssertSessionProject(t, d.DB, "reference-b", "repo_b")
 }
 
 func TestApplyWorktreeProjectMappings_EmptyCwdUnmappedSiblingNoFallback(t *testing.T) {
@@ -797,9 +797,9 @@ func TestApplyWorktreeProjectMappings_EmptyCwdUnmappedSiblingNoFallback(t *testi
 	require.NoError(t, err, "apply mappings")
 	assert.Equal(t, 1, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 1, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd", "stale")
-	assertSessionProject(t, d, "reference-mapped", "repo_a")
-	assertSessionProject(t, d, "reference-unmapped", "stale")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd", "stale")
+	coretest.AssertSessionProject(t, d.DB, "reference-mapped", "repo_a")
+	coretest.AssertSessionProject(t, d.DB, "reference-unmapped", "stale")
 }
 
 func TestApplyWorktreeProjectMappings_EmptyCwdNoSiblingNoUpdate(t *testing.T) {
@@ -836,8 +836,8 @@ func TestApplyWorktreeProjectMappings_EmptyCwdNoSiblingNoUpdate(t *testing.T) {
 	require.NoError(t, err, "apply mappings")
 	assert.Equal(t, 1, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 1, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd-no-sibling", "stale")
-	assertSessionProject(t, d, "reference-unrelated", "repo")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd-no-sibling", "stale")
+	coretest.AssertSessionProject(t, d.DB, "reference-unrelated", "repo")
 
 	emptyRow, err := d.GetSession(ctx, "empty-cwd-no-sibling")
 	require.NoError(t, err, "GetSession empty-cwd-no-sibling")
@@ -878,8 +878,8 @@ func TestApplyWorktreeProjectMappings_EmptyCwdSameProjectNoUpdate(t *testing.T) 
 	require.NoError(t, err, "apply mappings")
 	assert.Equal(t, 2, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 1, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd-already-matched", "repo")
-	assertSessionProject(t, d, "reference", "repo")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd-already-matched", "repo")
+	coretest.AssertSessionProject(t, d.DB, "reference", "repo")
 }
 
 func TestApplyWorktreeProjectMappingsToSessionsByPath_EmptyCwdSiblingFallback(
@@ -916,8 +916,8 @@ func TestApplyWorktreeProjectMappingsToSessionsByPath_EmptyCwdSiblingFallback(
 	require.NoError(t, err, "apply mappings by path")
 	assert.Equal(t, 2, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 2, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd", "repo")
-	assertSessionProject(t, d, "reference", "repo")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd", "repo")
+	coretest.AssertSessionProject(t, d.DB, "reference", "repo")
 }
 
 func TestApplyWorktreeProjectMappingsToSessionsByPath_EmptyCwdConflictingSiblingsNoFallback(
@@ -968,9 +968,9 @@ func TestApplyWorktreeProjectMappingsToSessionsByPath_EmptyCwdConflictingSibling
 	require.NoError(t, err, "apply mappings by path")
 	assert.Equal(t, 2, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 2, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd", "stale")
-	assertSessionProject(t, d, "reference-a", "repo_a")
-	assertSessionProject(t, d, "reference-b", "repo_b")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd", "stale")
+	coretest.AssertSessionProject(t, d.DB, "reference-a", "repo_a")
+	coretest.AssertSessionProject(t, d.DB, "reference-b", "repo_b")
 }
 
 func TestApplyWorktreeProjectMappingsToSessionsByPath_EmptyCwdUnmappedSiblingNoFallback(
@@ -1017,9 +1017,9 @@ func TestApplyWorktreeProjectMappingsToSessionsByPath_EmptyCwdUnmappedSiblingNoF
 	require.NoError(t, err, "apply mappings by path")
 	assert.Equal(t, 1, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 1, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd", "stale")
-	assertSessionProject(t, d, "reference-mapped", "repo_a")
-	assertSessionProject(t, d, "reference-unmapped", "stale")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd", "stale")
+	coretest.AssertSessionProject(t, d.DB, "reference-mapped", "repo_a")
+	coretest.AssertSessionProject(t, d.DB, "reference-unmapped", "stale")
 }
 
 func TestApplyWorktreeProjectMappingsToSessionsByPath_EmptyCwdOnlyEmptySiblingsNoMatch(
@@ -1056,8 +1056,8 @@ func TestApplyWorktreeProjectMappingsToSessionsByPath_EmptyCwdOnlyEmptySiblingsN
 	require.NoError(t, err, "apply mappings by path")
 	assert.Equal(t, 0, result.MatchedSessions, "matched sessions")
 	assert.Equal(t, 0, result.UpdatedSessions, "updated sessions")
-	assertSessionProject(t, d, "empty-cwd-a", "stale")
-	assertSessionProject(t, d, "empty-cwd-b", "other")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd-a", "stale")
+	coretest.AssertSessionProject(t, d.DB, "empty-cwd-b", "other")
 }
 
 func TestApplyWorktreeProjectMappingsToSessionUsesCurrentSessionState(
@@ -1094,7 +1094,7 @@ func TestApplyWorktreeProjectMappingsToSessionUsesCurrentSessionState(
 	)
 	require.NoError(t, err, "ApplyWorktreeProjectMappingToSession")
 	require.True(t, updated, "updated")
-	assertSessionProject(t, d, "match", "current_repo")
+	coretest.AssertSessionProject(t, d.DB, "match", "current_repo")
 }
 
 func TestApplyWorktreeProjectMappingToSessionFromSyncDoesNotBumpLocalModifiedAt(
@@ -1316,13 +1316,6 @@ func findIdentityObservation(
 	}
 	require.FailNow(t, "identity observation not found", project)
 	return export.ProjectIdentityObservation{}
-}
-
-func assertSessionProject(t *testing.T, d *Project, id, want string) {
-	t.Helper()
-	got, err := d.GetSession(t.Context(), id)
-	require.NoError(t, err, "GetSession %s", id)
-	assert.Equal(t, want, got.Project, "session %s project", id)
 }
 
 func TestCopyWorktreeProjectMappingsFromOldSchemaDefaultsLayout(t *testing.T) {
