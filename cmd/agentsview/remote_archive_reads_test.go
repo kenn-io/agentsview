@@ -86,9 +86,9 @@ func TestRemoteArchiveCommandsReadOnlyServer(t *testing.T) {
 }
 
 func TestUsageStatuslineStaysLocalWithSavedRemote(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	dir := clitest.NewAgentDataDir(t)
-	clearSavedRemoteEnv(t)
+	clitest.ClearSavedRemoteEnv(t)
 	var localHits atomic.Int64
 	localDaemon := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/usage/summary" {
@@ -99,7 +99,7 @@ func TestUsageStatuslineStaysLocalWithSavedRemote(t *testing.T) {
 		http.NotFound(w, r)
 	})
 	runtimetest.RegisterTestRuntime(t, dir, localDaemon.URL, false)
-	hub, hubHits := countingHub(t, nil)
+	hub, hubHits := clitest.CountingHub(t, nil)
 	t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
 	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
 	stdout, stderr, code := runSavedRemoteCLI(t, "usage", "statusline", "--json")
@@ -183,7 +183,7 @@ func TestRemoteReportPrecedenceFailureAndConflicts(t *testing.T) {
 	t.Run("offline bypasses saved remote while explicit server wins", func(t *testing.T) {
 		clitest.SeedScopedConfigArchive(t)
 		isolateAgentHomes(t, t.TempDir())
-		hub, requests := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
+		hub, requests := clitest.CountingHub(t, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"projects":[{"name":"explicit-project","session_count":1}]}`)
 		})
@@ -203,9 +203,9 @@ func TestRemoteReportPrecedenceFailureAndConflicts(t *testing.T) {
 	})
 
 	t.Run("hub failure does not fall back to local archive", func(t *testing.T) {
-		isolateDirectCLISources(t)
+		clitest.IsolateDirectCLISources(t)
 		dir := clitest.NewAgentDataDir(t)
-		clearSavedRemoteEnv(t)
+		clitest.ClearSavedRemoteEnv(t)
 		var localHits atomic.Int64
 		localDaemon := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 			localHits.Add(1)
@@ -242,10 +242,10 @@ func TestRemoteReportPrecedenceFailureAndConflicts(t *testing.T) {
 	})
 
 	t.Run("local conflicts with server before dispatch", func(t *testing.T) {
-		isolateDirectCLISources(t)
+		clitest.IsolateDirectCLISources(t)
 		dir := clitest.NewAgentDataDir(t)
-		clearSavedRemoteEnv(t)
-		hub, hits := countingHub(t, nil)
+		clitest.ClearSavedRemoteEnv(t)
+		hub, hits := clitest.CountingHub(t, nil)
 		clitest.WriteTestConfig(t, dir, "[remote\nurl = '"+hub.URL+"'\n")
 		for _, report := range [][]string{{"usage", "daily"}, {"activity", "report"}, {"projects"}, {"health"}, {"stats"}} {
 			args := append(append([]string{}, report...), "--local", "--server", hub.URL)

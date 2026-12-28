@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -80,7 +78,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 		if err != nil {
 			return err
 		}
-		return writeArchiveJSON(cmd.OutOrStdout(), report)
+		return cli.WriteJSONLine(cmd.OutOrStdout(), report)
 	}}
 	captureCmd.Flags().StringArrayVar(&captureRoots, "root", nil, "Source root: claude=PATH, codex=PATH or files=PATH (repeatable, required)")
 	captureCmd.Flags().StringVar(&identityFrom, "identity-from", "", "Previous capture.json whose generated identities should be reused")
@@ -100,7 +98,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 		}
 		return withRawArchive(cmd, func(a *rawarchive.Archive) error {
 			report, err := a.Import(cmd.Context(), spec)
-			if printErr := writeArchiveJSON(cmd.OutOrStdout(), report); printErr != nil {
+			if printErr := cli.WriteJSONLine(cmd.OutOrStdout(), report); printErr != nil {
 				return errors.Join(err, printErr)
 			}
 			if err == nil && len(report.Gaps) > 0 {
@@ -124,7 +122,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 				All: all, ManifestIDs: ids, ScratchBytes: budget,
 				BlockedResultCategories: cfg.ResultContentBlockedCategories,
 			})
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 		})
 	}}
 	reparseCmd.Flags().BoolVar(&all, "all", false, "Reparse all current accepted sources explicitly")
@@ -133,7 +131,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 	verifyCmd := &cobra.Command{Use: "verify", Short: "Read and verify every retained object and accepted manifest", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		return withRawArchive(cmd, func(a *rawarchive.Archive) error {
 			report, err := a.Verify(cmd.Context())
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 		})
 	}}
 	sourcesCmd := &cobra.Command{Use: "sources", Short: "List accepted generations and parse status", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -160,7 +158,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 				return err
 			}
 			for _, source := range page {
-				if err := writeArchiveJSON(cmd.OutOrStdout(), source); err != nil {
+				if err := cli.WriteJSONLine(cmd.OutOrStdout(), source); err != nil {
 					return err
 				}
 				after = source.ManifestID
@@ -180,13 +178,13 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 				ArchiveContent: cfg.ArchiveContent, ToolResultImages: cfg.ToolResultImages, LocalMachineName: cfg.LocalMachineName,
 				ResultContentBlockedCategories: &cfg.ResultContentBlockedCategories,
 			}, buildinfo.Version)
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 		})
 	}}
 	var restoreSnapshot string
 	restoreCmd := &cobra.Command{Use: "restore REPOSITORY DESTINATION", Short: "Restore a selected snapshot into a new directory", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		report, err := rawarchive.Restore(cmd.Context(), args[0], restoreSnapshot, args[1], archiveProgress(cmd))
-		return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+		return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 	}}
 	restoreCmd.Flags().StringVar(&restoreSnapshot, "snapshot", "", "Snapshot ID from the backup report (required)")
 	var verifyRepository, verifySnapshot string
@@ -205,7 +203,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 		for i, problem := range report.Problems {
 			problems[i] = archiveBackupVerifyProblem(problem)
 		}
-		return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), archiveBackupVerifyReport{
+		return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), archiveBackupVerifyReport{
 			Snapshots: report.Snapshots, BlobsChecked: report.BlobsChecked, BytesRead: report.BytesRead, Problems: problems,
 		}))
 	}
@@ -213,7 +211,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 	extractCmd := &cobra.Command{Use: "extract DESTINATION", Short: "Recover retained native files", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		return withRawArchive(cmd, func(a *rawarchive.Archive) error {
 			report, err := a.Extract(cmd.Context(), args[0], extractCapture)
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 		})
 	}}
 	extractCmd.Flags().StringVar(&extractCapture, "capture", "", "Capture ID to recover as a portable capture directory")
@@ -235,14 +233,6 @@ type archiveBackupVerifyReport struct {
 
 func archiveProgress(cmd *cobra.Command) func(string) {
 	return func(message string) { fmt.Fprintln(cmd.ErrOrStderr(), message) }
-}
-
-func writeArchiveJSON(w io.Writer, value any) error {
-	if err := json.MarshalWrite(w, value); err != nil {
-		return err
-	}
-	_, err := fmt.Fprintln(w)
-	return err
 }
 
 func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (retErr error) {
@@ -290,5 +280,5 @@ func seedArchiveImport(cmd *cobra.Command, specPath string) error {
 		return config.ErrHostedRawMode
 	}
 	report, err := rawarchive.Seed(cmd.Context(), specPath, cfg.DataDir, archiveProgress(cmd))
-	return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+	return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 }

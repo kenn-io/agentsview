@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
@@ -69,7 +70,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 
 		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, timeutil.LocalLocation(), &importer.ImportCallbacks{
 			OnProgress: progress,
-			OnIndexing: reportImportIndexing,
+			OnIndexing: query.ReportImportIndexing,
 		}, cfg.Replace...)
 	}
 
@@ -89,8 +90,6 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 	}
 	return nil
 }
-
-func reportImportIndexing() { fmt.Fprint(os.Stderr, "\rRebuilding search index...   ") }
 
 // Preserve directory checks like "export.zip/." when the service opens the path.
 func absoluteImportPath(path string) (string, error) {
@@ -134,7 +133,7 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	if response.StatusCode != http.StatusOK {
 		return stats, errors.New(vectors.DaemonErrorMessage(response.StatusCode, response.Body))
 	}
-	result, err := consumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) })
+	result, err := query.ConsumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) })
 	if err == nil {
 		stats = result
 	}

@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -31,23 +32,7 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-// SyncConfig holds parsed CLI options for the sync command.
-type SyncConfig struct {
-	Full bool
-	// Rescan runs a full discovery pass through a running daemon instead of
-	// syncing only the changes its file watchers collected.
-	Rescan bool
-	Host   string
-	Target string
-	// CPUProfile, MemProfile, and Trace are hidden flags that capture a
-	// pprof CPU profile, allocation snapshot, and runtime trace for the
-	// sync pass. Empty strings disable each independently.
-	CPUProfile string
-	MemProfile string
-	Trace      string
-}
-
-func runSync(ctx context.Context, cfg SyncConfig) {
+func runSync(ctx context.Context, cfg syncutil.Config) {
 	if doSync(ctx, cfg) {
 		os.Exit(1)
 	}
@@ -56,7 +41,7 @@ func runSync(ctx context.Context, cfg SyncConfig) {
 // doSync reports whether a remote host or S3 listing failed. It owns the deferred cleanup (profile stop,
 // db close) so runSync can translate the result into a non-zero
 // exit code without skipping that cleanup.
-func doSync(ctx context.Context, cfg SyncConfig) bool {
+func doSync(ctx context.Context, cfg syncutil.Config) bool {
 	if err := validateArtifactSyncConfig(cfg); err != nil {
 		cli.Fatal("%v", err)
 	}
@@ -99,7 +84,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 
 	setupLogFile(appCfg.DataDir)
 
-	stopProfile := startSyncProfile(cfg)
+	stopProfile := syncutil.StartProfile(cfg)
 	defer stopProfile()
 
 	cli.ApplyClassifierConfig(appCfg)
@@ -159,14 +144,14 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			if useDaemon {
 				start := time.Now()
 				var onProgress sync.ProgressFunc
-				var progress *resyncProgressPrinter
+				var progress *syncutil.ResyncProgressPrinter
 				if cfg.Full {
 					fmt.Println("Running full resync via daemon...")
-					progress = newResyncProgressPrinter(os.Stdout, time.Now)
+					progress = syncutil.NewResyncProgressPrinter(os.Stdout, time.Now)
 					onProgress = progress.Print
 				} else {
 					fmt.Println("Running sync via daemon...")
-					onProgress = newSyncProgressPrinter(os.Stdout)
+					onProgress = syncutil.NewProgressPrinter(os.Stdout)
 				}
 				stats, err := runDaemonSync(
 					ctx, tr, appCfg.AuthToken, cfg.Full, !cfg.Rescan,
@@ -188,7 +173,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 					fmt.Println(
 						"Archive data version changed; running full resync via daemon...",
 					)
-					progress = newResyncProgressPrinter(os.Stdout, time.Now)
+					progress = syncutil.NewResyncProgressPrinter(os.Stdout, time.Now)
 					stats, err = runDaemonSync(
 						ctx, tr, appCfg.AuthToken, true, false,
 						progress.Print,
@@ -204,7 +189,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 				} else if err != nil {
 					cli.Fatal("daemon sync: %v", err)
 				} else {
-					printSyncSummary(stats, start)
+					syncutil.PrintSummary(stats, start)
 				}
 				if cfg.Target != "" {
 					result, err := runDaemonArtifactExchange(
@@ -944,14 +929,14 @@ func runLocalSyncResult(
 ) (bool, sync.SyncStats, error) {
 	didResync := full || database.NeedsResync()
 	var progress sync.ProgressFunc
-	var resyncProgress *resyncProgressPrinter
+	var resyncProgress *syncutil.ResyncProgressPrinter
 	if didResync {
 		fmt.Println("Data version changed, running full resync...")
-		resyncProgress = newResyncProgressPrinter(os.Stdout, time.Now)
+		resyncProgress = syncutil.NewResyncProgressPrinter(os.Stdout, time.Now)
 		progress = resyncProgress.Print
 	} else {
 		fmt.Println("Running initial sync...")
-		progress = newSyncProgressPrinter(os.Stdout)
+		progress = syncutil.NewProgressPrinter(os.Stdout)
 	}
 	started := time.Now()
 	didResync, stats, err := coordinateLocalSyncRunner(
@@ -1047,7 +1032,7 @@ func coordinateLocalSync(
 
 	cleanResyncTemp(appCfg.DBPath)
 
-	engine := sync.NewEngine(ctx, database, localSyncEngineConfig(appCfg))
+	engine := sync.NewEngine(ctx, database, syncutil.EngineConfig(appCfg))
 	defer engine.Close()
 	attached, err := archivesource.NewManager(ctx, appCfg, database, engine, nil)
 	if err != nil {
@@ -1101,30 +1086,10 @@ func coordinateLocalSync(
 	return didResync, stats, err
 }
 
-func localSyncEngineConfig(appCfg config.Config) sync.EngineConfig {
-	return sync.EngineConfig{
-		AgentDirs: appCfg.AgentDirs,
-		RebuildSources: func(ctx context.Context) (sync.RebuildOptions, error) {
-			return archivesource.RebuildContributors(ctx, appCfg)
-		},
-		SourceMachines:          appCfg.SourceMachines,
-		SourceIdentities:        appCfg.SourceIdentities,
-		ProviderMetadata:        appCfg.ProviderMetadata,
-		DisabledAgents:          appCfg.DisabledAgents,
-		IncludeCwdPrefixes:      appCfg.SyncIncludeCwdPrefixes,
-		ScanProtectedPaths:      appCfg.ScanProtectedPaths,
-		Machine:                 appCfg.LocalSessionMachine(),
-		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
-		ArchiveContent:          appCfg.ArchiveContent,
-		FrictionEnabled:         appCfg.Friction.Enabled,
-		NoTrailerScan:           appCfg.NoTrailerScan,
-	}
-}
-
 // backfillFrictionBeforePush brings stale findings current so a replica push
 // sends them. Plain syncs leave this to the daemon's reconcile tick.
 func backfillFrictionBeforePush(ctx context.Context, appCfg config.Config, database *db.DB) {
-	engine := sync.NewEngine(ctx, database, localSyncEngineConfig(appCfg))
+	engine := sync.NewEngine(ctx, database, syncutil.EngineConfig(appCfg))
 	defer engine.Close()
 	drainStaleFriction(ctx, engine)
 }
@@ -1144,7 +1109,7 @@ func printDirectSyncResult(
 	stats sync.SyncStats,
 	started time.Time,
 ) {
-	printSyncSummary(stats, started)
+	syncutil.PrintSummary(stats, started)
 	fmt.Println()
 	databaseStats, err := database.GetStats(
 		ctx, false, false,

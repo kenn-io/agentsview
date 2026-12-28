@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
@@ -136,7 +137,7 @@ func runSyncWorkerContext(
 	ctx context.Context, cfg config.Config, request syncWorkerRequest, out io.Writer,
 ) error {
 	mode := request.Mode
-	stopProfile := startSyncWorkerProfile(mode)
+	stopProfile := syncutil.StartSyncWorkerProfile(mode)
 	defer stopProfile()
 
 	enc := jsontext.NewEncoder(out)

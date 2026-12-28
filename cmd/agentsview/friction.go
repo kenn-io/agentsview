@@ -21,6 +21,8 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -63,7 +65,7 @@ func newFrictionCommand() *cobra.Command {
 
 // resolveFrictionService returns a service that can read the Friction Log.
 func resolveFrictionService(cmd *cobra.Command) (service.FrictionService, func(), error) {
-	svc, cleanup, err := resolveService(cmd)
+	svc, cleanup, err := query.ResolveService(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -97,7 +99,7 @@ func newFrictionRunCommand() *cobra.Command {
 			if format != "human" && format != "json" {
 				return cli.ValidationError(errors.New("--format must be human or json"), "")
 			}
-			if pgReadRequested(cmd) {
+			if query.PgReadRequested(cmd) {
 				return errors.New("friction run builds digests in the local archive or daemon; --pg is read-only")
 			}
 			// Reject a malformed date before asking or saving anything.
@@ -163,7 +165,7 @@ type frictionRunReport struct {
 // ask, it first offers to turn on Friction Log where it is off.
 func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]frictionRunReport, error) {
 	if remote, _ := cmd.Flags().GetString("server"); strings.TrimSpace(remote) != "" {
-		token, err := explicitServerToken(cmd)
+		token, err := query.ExplicitServerToken(cmd)
 		if err != nil {
 			return nil, err
 		}
@@ -229,7 +231,7 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 		return nil, errors.New("Friction Log is off; set [friction] enabled = true in config.toml") //nolint:staticcheck // ST1005: Friction Log is the feature's name.
 	}
 	if !req.DryRun {
-		engine := sync.NewEngine(cmd.Context(), database, localSyncEngineConfig(cfg))
+		engine := sync.NewEngine(cmd.Context(), database, syncutil.EngineConfig(cfg))
 		defer engine.Close()
 		req.ReviewSession = engine.ReviewFrictionSession
 	}

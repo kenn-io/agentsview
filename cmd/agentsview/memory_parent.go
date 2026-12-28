@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/gittrailer"
@@ -45,7 +46,7 @@ type launchProcess struct {
 var (
 	lookupLaunchProcess    = lookupGopsutilProcess
 	resolveLaunchAnnotator = func(ctx context.Context, cmd *cobra.Command) (service.SessionAnnotator, func(), error) {
-		return resolveSessionAnnotatorContext(ctx, cmd, false)
+		return query.ResolveSessionAnnotatorContext(ctx, cmd, false)
 	}
 )
 

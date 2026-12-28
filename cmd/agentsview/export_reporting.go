@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -30,7 +31,7 @@ func defaultExportReportingDeps() exportReportingDeps {
 }
 
 type reportingExportFlags struct {
-	profile       *SyncConfig
+	profile       *syncutil.Config
 	schemaVersion int
 	projectKeys   []string
 	bucket        string
@@ -79,7 +80,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			defer startSyncProfile(*flags.profile)()
+			defer syncutil.StartProfile(*flags.profile)()
 			if _, err := flags.validate(); err != nil {
 				return err
 			}
@@ -130,7 +131,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			defer startSyncProfile(*flags.profile)()
+			defer syncutil.StartProfile(*flags.profile)()
 			if _, err := flags.validate(); err != nil {
 				return err
 			}
@@ -171,7 +172,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			defer startSyncProfile(*flags.profile)()
+			defer syncutil.StartProfile(*flags.profile)()
 			duration, err := flags.validate()
 			if err != nil {
 				return err

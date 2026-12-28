@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -98,7 +99,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	wake := make(chan struct{})
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	broadcaster := server.NewBroadcaster(0)
-	engineConfig := localSyncEngineConfig(cfg)
+	engineConfig := syncutil.EngineConfig(cfg)
 	engineConfig.Emitter = broadcaster
 	engine := syncpkg.NewEngine(t.Context(), database, engineConfig)
 	t.Cleanup(engine.Close)

@@ -15,6 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -479,7 +481,7 @@ func (b daemonArchiveWriteBackend) ReplicaPush(
 	if cfg.Embed {
 		return storage.PushResult{}, errEmbedNeedsLocalArchive
 	}
-	operation, err := replicaPushOperation(backend.Name())
+	operation, err := query.ReplicaPushOperation(backend.Name())
 	if err != nil {
 		return storage.PushResult{}, err
 	}
@@ -516,7 +518,7 @@ func (b daemonArchiveWriteBackend) ReplicaPush(
 	if cfg.NoSourceSync {
 		request.NoSourceSync = new(true)
 	}
-	return postDaemonPush[storage.PushResult](
+	return query.PostDaemonPush[storage.PushResult](
 		ctx, b.tr, b.appCfg.AuthToken, operation, request, onProgress,
 	)
 }
@@ -948,7 +950,7 @@ func (b *localArchiveWriteBackend) startWatchEngine(
 		warnMissingDirs(b.appCfg.ResolveDirs(def.Type), string(def.Type))
 	}
 	cleanResyncTemp(b.appCfg.DBPath)
-	cfg := localSyncEngineConfig(b.appCfg)
+	cfg := syncutil.EngineConfig(b.appCfg)
 	cfg.Emitter = emitter
 	return syncpkg.NewEngine(ctx, b.database, cfg), nil
 }

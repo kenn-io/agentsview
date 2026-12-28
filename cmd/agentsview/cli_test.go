@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.yaml.in/yaml/v4"
@@ -43,7 +44,7 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 			})
 			var stdout, stderr bytes.Buffer
 			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "list", "--server", ts.URL, "--json"}, &stdout, &stderr))
-			decodeCLIJSON[cliSessionList](t, stdout.String())
+			clitest.DecodeCLIJSON[clitest.CLISessionList](t, stdout.String())
 			assert.NotContains(t, stdout.String(), apiclient.ArchiveStaleWarning)
 			wantWarning := ""
 			if stale {
@@ -488,9 +489,9 @@ func TestCLICollectionOffWatchLookupWarnsBeforeEnd(t *testing.T) {
 	})
 	started := make(chan string, 1)
 	var stdout, stderr bytes.Buffer
-	previous := sessionWatchStarted
-	sessionWatchStarted = func() { started <- stderr.String() }
-	t.Cleanup(func() { sessionWatchStarted = previous })
+	previous := query.SessionWatchStarted
+	query.SessionWatchStarted = func() { started <- stderr.String() }
+	t.Cleanup(func() { query.SessionWatchStarted = previous })
 	done := make(chan error, 1)
 	go func() {
 		done <- executeCLIWithLegacyFlagCompat([]string{"session", "watch", "codex:watch", "--server", ts.URL}, &stdout, &stderr)

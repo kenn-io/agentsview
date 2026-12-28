@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	mcpserver "go.kenn.io/agentsview/internal/mcp"
 )
@@ -19,7 +20,7 @@ func newMCPCallsCommand() *cobra.Command {
 		Use: "calls", Short: "Summarize recorded MCP calls", Args: cobra.NoArgs,
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			from, to, err := resolveUsageWindow(since, until, time.Now(), time.UTC)
+			from, to, err := query.ResolveUsageWindow(since, until, time.Now(), time.UTC)
 			if err != nil {
 				return err
 			}

@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -50,7 +51,7 @@ func newRecallCommand() *cobra.Command {
 		"server-token-file", "",
 		"File containing bearer token for explicit --server requests",
 	)
-	addLocalReadFlag(cmd, cmd.PersistentFlags())
+	query.AddLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newRecallListCommand())
 	cmd.AddCommand(newRecallGetCommand())
@@ -65,7 +66,7 @@ func newRecallCommand() *cobra.Command {
 func resolveRecallEntryService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
-	if err := applySavedRemote(cmd); err != nil {
+	if err := query.ApplySavedRemote(cmd); err != nil {
 		return nil, nil, err
 	}
 	return resolveExplicitRecallEntryService(cmd)
@@ -76,9 +77,9 @@ func resolveExplicitRecallEntryService(cmd *cobra.Command) (service.SessionServi
 	remote, _ := cmd.Flags().GetString("server")
 	remote = strings.TrimSpace(remote)
 	if remote == "" {
-		return resolveService(cmd)
+		return query.ResolveService(cmd)
 	}
-	token, err := explicitServerToken(cmd)
+	token, err := query.ExplicitServerToken(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -92,19 +93,19 @@ func resolveExplicitRecallEntryService(cmd *cobra.Command) (service.SessionServi
 func resolveRecallQueryService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
-	if err := applySavedRemote(cmd); err != nil {
+	if err := query.ApplySavedRemote(cmd); err != nil {
 		return nil, nil, err
 	}
 	remote, _ := cmd.Flags().GetString("server")
 	remote = strings.TrimSpace(remote)
 	if remote == "" {
-		return resolveService(cmd)
+		return query.ResolveService(cmd)
 	}
-	token, err := explicitServerToken(cmd)
+	token, err := query.ExplicitServerToken(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
-	if savedRemoteSelected(cmd) {
+	if query.SavedRemoteSelected(cmd) {
 		caps, err := servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), remote, token)
 		if err != nil {
 			return nil, nil, err
@@ -118,7 +119,7 @@ func resolveRecallQueryService(
 
 // resolveWritableRecallEntryService is the write-capable counterpart of
 // resolveRecallEntryService for `recall import`. Local imports go through
-// resolveWritableService so a read-only daemon (pg serve) is refused up front
+// ResolveWritableService so a read-only daemon (pg serve) is refused up front
 // with actionable guidance instead of failing at the import endpoint.
 func resolveWritableRecallEntryService(
 	cmd *cobra.Command,
@@ -126,9 +127,9 @@ func resolveWritableRecallEntryService(
 	remote, _ := cmd.Flags().GetString("server")
 	remote = strings.TrimSpace(remote)
 	if remote == "" {
-		return resolveWritableService(cmd)
+		return query.ResolveWritableService(cmd)
 	}
-	token, err := explicitServerToken(cmd)
+	token, err := query.ExplicitServerToken(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -425,7 +426,7 @@ func newRecallQueryCommand() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			req.SkipRecording = savedRemoteSelected(cmd)
+			req.SkipRecording = query.SavedRemoteSelected(cmd)
 			req.Query = args[0]
 			req.Surface = db.RecallQuerySurfaceQuery
 			if err := applyRecallEntryCurrentScope(cmd.Context(),
@@ -592,7 +593,7 @@ func newRecallBriefCommand() *cobra.Command {
 			}
 			defer cleanup()
 			req.Query = args[0]
-			req.SkipRecording = savedRemoteSelected(cmd)
+			req.SkipRecording = query.SavedRemoteSelected(cmd)
 			req.Surface = db.RecallQuerySurfaceBrief
 			req.IncludeContext = true
 			if err := applyRecallEntryCurrentScope(cmd.Context(),

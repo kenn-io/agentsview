@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
@@ -60,7 +61,7 @@ func readChromeSync(response *apiclient.PostAPIV1ImportPlatformSyncResp) (import
 		return importer.ImportStats{}, errors.New(vectors.DaemonErrorMessage(response.StatusCode, response.Body))
 	}
 	var stats importer.ImportStats
-	result, err := consumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(progress importer.ImportStats) {
+	result, err := query.ConsumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(progress importer.ImportStats) {
 		stats = progress
 	})
 	if err != nil {

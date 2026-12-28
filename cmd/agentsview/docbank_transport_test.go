@@ -44,11 +44,11 @@ func TestReadCommandsIgnoreInvalidDocbankConfig(t *testing.T) {
 			require.NoError(t, err, "command output:\n%s", out)
 			assert.True(t, called, "read commands must reach the discovered daemon")
 			if command.name == "session" {
-				got := decodeCLIJSON[cliSessionList](t, out)
+				got := clitest.DecodeCLIJSON[clitest.CLISessionList](t, out)
 				require.Len(t, got.Sessions, 1)
 				assert.Equal(t, "remote-session", got.Sessions[0]["id"])
 			} else {
-				got := decodeCLIJSON[db.SessionStats](t, out)
+				got := clitest.DecodeCLIJSON[db.SessionStats](t, out)
 				assert.Equal(t, 5, got.Totals.SessionsAll)
 			}
 		})

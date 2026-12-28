@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -87,7 +88,7 @@ func dialLoopbackDaemon(
 	return nil, dialErr
 }
 
-func validateArtifactSyncConfig(cfg SyncConfig) error {
+func validateArtifactSyncConfig(cfg syncutil.Config) error {
 	if cfg.Target != "" && cfg.Host != "" {
 		return errors.New("--target cannot be combined with --host")
 	}
@@ -98,7 +99,7 @@ func runArtifactFolderSync(
 	ctx context.Context,
 	appCfg config.Config,
 	database *db.DB,
-	cfg SyncConfig,
+	cfg syncutil.Config,
 ) (artifact.SyncResult, error) {
 	result, err := runArtifactSyncCLI(ctx, database, artifact.SyncOptions{
 		DataDir:        appCfg.DataDir,
@@ -130,7 +131,7 @@ func newDaemonArtifactExchangeRunner(
 				ctx,
 				appCfg,
 				database,
-				SyncConfig{Target: request.Target, Full: request.Full},
+				syncutil.Config{Target: request.Target, Full: request.Full},
 			)
 			return err
 		}
@@ -232,7 +233,7 @@ func runLocalAndArtifactFolderSync(
 	ctx context.Context,
 	appCfg config.Config,
 	database *db.DB,
-	cfg SyncConfig,
+	cfg syncutil.Config,
 ) (artifact.SyncResult, error) {
 	_, stats, err := runLocalSyncResult(
 		ctx,

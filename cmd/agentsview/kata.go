@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/friction/filing"
@@ -89,7 +90,7 @@ func resolveKataStatus(cmd *cobra.Command) (kata.Status, error) {
 		return kata.Status{}, err
 	}
 	if remote = strings.TrimSpace(remote); remote != "" {
-		token, err := explicitServerToken(cmd)
+		token, err := query.ExplicitServerToken(cmd)
 		if err != nil {
 			return kata.Status{}, err
 		}

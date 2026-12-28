@@ -1,9 +1,12 @@
 package main
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
+)
 
-func bindExportProfile(command *cobra.Command) *SyncConfig {
-	cfg := new(SyncConfig)
+func bindExportProfile(command *cobra.Command) *syncutil.Config {
+	cfg := new(syncutil.Config)
 	flags := command.Flags()
 	flags.StringVar(&cfg.CPUProfile, "cpuprofile", "",
 		"Write CPU profile to file (developer use)")

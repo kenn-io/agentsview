@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -63,7 +64,7 @@ func newInsightCommand() *cobra.Command {
 		"server-token-file", "",
 		"File containing bearer token for explicit --server requests",
 	)
-	addLocalReadFlag(cmd, cmd.PersistentFlags())
+	query.AddLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newInsightListCommand())
 	cmd.AddCommand(newInsightGetCommand())
@@ -82,7 +83,7 @@ func newInsightListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := applySavedRemote(cmd); err != nil {
+			if err := query.ApplySavedRemote(cmd); err != nil {
 				return err
 			}
 			tr, token, err := resolveInsightTransport(cmd)
@@ -144,7 +145,7 @@ func newInsightGetCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("invalid insight ID %q: %w", args[0], err)
 			}
-			if err := applySavedRemote(cmd); err != nil {
+			if err := query.ApplySavedRemote(cmd); err != nil {
 				return err
 			}
 			tr, token, err := resolveInsightTransport(cmd)
@@ -241,7 +242,7 @@ func resolveInsightTransport(
 	remote, _ := cmd.Flags().GetString("server")
 	remote = strings.TrimSpace(remote)
 	if remote != "" {
-		token, err := explicitServerToken(cmd)
+		token, err := query.ExplicitServerToken(cmd)
 		if err != nil {
 			return daemonctl.Transport{}, "", err
 		}

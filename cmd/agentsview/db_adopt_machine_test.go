@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -24,7 +25,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 	const ts = "2024-01-01T10:00:00Z"
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentUsage, config.ArchiveContentFull} {
 		t.Run(string(policy), func(t *testing.T) {
-			isolateDirectCLISources(t)
+			clitest.IsolateDirectCLISources(t)
 			dir := clitest.DataDir(t)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("archive_content = '"+string(policy)+"'\n"), 0o600))
 			root := t.TempDir()
@@ -107,7 +108,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 }
 
 func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	dir := clitest.DataDir(t)
 	database, err := db.Open(t.Context(), filepath.Join(dir, "sessions.db"))
 	require.NoError(t, err)
@@ -148,7 +149,7 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	peer, err := database.GetSession(t.Context(), "peer-session")
 	require.NoError(t, err)
 	assert.Equal(t, clitest.WideName, peer.Machine)
-	resolved, err := resolveBareCodebuffID(t.Context(), service.NewDirectBackend(database, nil), &cfg, "1704067200", "local")
+	resolved, err := query.ResolveBareCodebuffID(t.Context(), service.NewDirectBackend(database, nil), &cfg, "1704067200", "local")
 	require.NoError(t, err)
 	assert.Equal(t, sessionID, resolved)
 }

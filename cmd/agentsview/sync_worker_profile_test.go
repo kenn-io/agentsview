@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"golang.org/x/exp/trace"
 )
@@ -67,14 +68,14 @@ func TestSyncWorkerProfilesActualPass(t *testing.T) {
 				"AGENTSVIEW_SYNC_WORKER_MAIN_HELPER=1",
 				"AGENTSVIEW_DATA_DIR=" + cfg.DataDir,
 				"CLAUDE_PROJECTS_DIR=" + cfg.AgentDirs[parser.AgentClaude][0],
-				syncWorkerProfileTraceEnv + "=" + tc.trace,
+				syncutil.SyncWorkerProfileTraceEnv + "=" + tc.trace,
 			}
 			cmd.Env = append(cmd.Env, testRuntimeRootEnv()...)
 			if value := os.Getenv("SYSTEMROOT"); value != "" {
 				cmd.Env = append(cmd.Env, "SYSTEMROOT="+value)
 			}
 			if !tc.disabled {
-				cmd.Env = append(cmd.Env, syncWorkerProfileDirEnv+"="+root)
+				cmd.Env = append(cmd.Env, syncutil.SyncWorkerProfileDirEnv+"="+root)
 			}
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout = &stdout
@@ -141,7 +142,7 @@ func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
 	dir := t.TempDir()
 	tracePath := filepath.Join(dir, "runtime.trace")
 	memPath := filepath.Join(dir, "memory.pprof")
-	stop := startSyncProfile(SyncConfig{Trace: tracePath, MemProfile: memPath})
+	stop := syncutil.StartProfile(syncutil.Config{Trace: tracePath, MemProfile: memPath})
 	stop()
 
 	require.FileExists(t, memPath, "heap snapshot must still be written")
@@ -171,7 +172,7 @@ func TestHeapSnapshotsLeaveProfileBeforeStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "memory.pprof")
-		stop := startHeapSnapshots(path, time.Minute)
+		stop := syncutil.StartHeapSnapshots(path, time.Minute)
 		defer stop()
 
 		requireGzipProfile(t, path)

@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -20,7 +21,7 @@ import (
 
 func TestProjectsTableAlignsWideNames(t *testing.T) {
 	out := clitest.CaptureStdout(t, func() {
-		writeProjects([]db.ProjectInfo{
+		query.WriteProjects([]db.ProjectInfo{
 			{Name: clitest.WideName, SessionCount: 7},
 			{Name: "plain", SessionCount: 8},
 		}, false)
@@ -48,7 +49,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "secrets",
 			print: func(w io.Writer) {
-				require.NoError(t, printSecretFindingsHuman(w, &service.SecretFindingList{
+				require.NoError(t, query.PrintSecretFindingsHuman(w, &service.SecretFindingList{
 					Findings: []db.SecretFindingRow{
 						{SessionID: "s1", RuleName: "rule", RedactedMatch: "first", Project: "日本語"},
 						{SessionID: "s2", RuleName: "rule", RedactedMatch: "second", Project: "plain"},
@@ -60,7 +61,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "session list",
 			print: func(w io.Writer) {
-				require.NoError(t, printSessionListHuman(w, &service.SessionList{
+				require.NoError(t, query.PrintSessionListHuman(w, &service.SessionList{
 					Sessions: []db.Session{
 						{ID: "s1", Project: clitest.WideName, Cwd: "/first"},
 						{ID: "s2", Project: "plain", Cwd: "/second"},
@@ -72,7 +73,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "tool calls",
 			print: func(w io.Writer) {
-				require.NoError(t, printToolCallsHuman(w, &service.ToolCallList{
+				require.NoError(t, query.PrintToolCallsHuman(w, &service.ToolCallList{
 					ToolCalls: []service.ToolCall{
 						{ToolName: clitest.WideName, Category: "Other"},
 						{ToolName: "Read", Category: "Read"},
@@ -84,7 +85,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "health list",
 			print: func(w io.Writer) {
-				printHealthList(w, []db.Session{{ID: "s1", Project: clitest.WideName}, {ID: "s2", Project: "plain"}})
+				query.PrintHealthList(w, []db.Session{{ID: "s1", Project: clitest.WideName}, {ID: "s2", Project: "plain"}})
 			},
 			lastValues: []string{"ID", "--", "s1", "s2"},
 		},
@@ -118,7 +119,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "activity by project",
 			print: func(w io.Writer) {
-				printKeyMinutes(w, "By project", []activity.KeyMinutes{
+				query.PrintKeyMinutes(w, "By project", []activity.KeyMinutes{
 					{Key: clitest.WideName, AgentMinutes: 2},
 					{Key: "plain", AgentMinutes: 1},
 				})
@@ -129,7 +130,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "activity by branch",
 			print: func(w io.Writer) {
-				printBranchKeyMinutes(w, "By branch", []activity.BranchKeyMinutes{
+				query.PrintBranchKeyMinutes(w, "By branch", []activity.BranchKeyMinutes{
 					{Project: clitest.WideName, Branch: "main", AgentMinutes: 2},
 					{Project: "plain", Branch: "main", AgentMinutes: 1},
 				})
@@ -140,7 +141,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "activity sessions",
 			print: func(w io.Writer) {
-				printActivitySessions(w, []activity.SessionRow{{Title: clitest.WideName}, {Title: "plain"}})
+				query.PrintActivitySessions(w, []activity.SessionRow{{Title: clitest.WideName}, {Title: "plain"}})
 			},
 			skip:       1,
 			lastValues: []string{"COST", "$0.00", "$0.00"},
@@ -167,7 +168,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "stats tool mix",
 			print: func(w io.Writer) {
-				printToolMix(w, &service.SessionStats{
+				query.PrintToolMix(w, &service.SessionStats{
 					ToolMix: db.StatsToolMix{ByCategory: map[string]int{clitest.WideName: 2, "plain": 1}, TotalCalls: 3},
 				})
 			},
@@ -177,7 +178,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "daily usage by model",
 			print: func(w io.Writer) {
-				require.NoError(t, printDailyTable(w, db.DailyUsageResult{
+				require.NoError(t, query.PrintDailyTable(w, db.DailyUsageResult{
 					Daily: []db.DailyUsageEntry{{
 						Date: "2026-01-02",
 						ModelBreakdowns: []db.ModelBreakdown{
@@ -227,7 +228,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "model mix",
 			print: func(w io.Writer) {
-				printModelMix(w, &service.SessionStats{
+				query.PrintModelMix(w, &service.SessionStats{
 					ModelMix: db.StatsModelMix{ByTokens: map[string]int64{clitest.WideName: 2, "plain": 1}},
 				})
 			},
@@ -237,7 +238,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "conversation counts",
 			print: func(w io.Writer) {
-				printCursorAttributionMetrics(w, &db.CursorAttributionMetrics{
+				query.PrintCursorAttributionMetrics(w, &db.CursorAttributionMetrics{
 					ConversationCounts: []db.CursorConversationCount{
 						{Model: clitest.WideName, Mode: "agent", Count: 2},
 						{Model: "plain", Mode: "agent", Count: 1},

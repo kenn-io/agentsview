@@ -17,7 +17,7 @@ import (
 )
 
 func TestCLIRecoveryHTTP(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
 	for _, tc := range []struct {

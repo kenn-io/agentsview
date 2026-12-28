@@ -20,7 +20,9 @@ import (
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -129,7 +131,7 @@ func newExportCommandWithDeps(deps exportReportingDeps) *cobra.Command {
 	}
 	cmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		if cmd.Name() != "export" {
-			noticeLocalArchive(cmd)
+			query.NoticeLocalArchive(cmd)
 		}
 	}
 	cmd.AddCommand(newExportSessionsCommand())
@@ -214,7 +216,7 @@ func upgradeExportSchemaOwned(ctx context.Context, cfg config.Config, cause erro
 }
 
 func newExportSessionsCommand() *cobra.Command {
-	var profile *SyncConfig
+	var profile *syncutil.Config
 	cfg := exportSessionsConfig{
 		Limit:  db.MaxSessionLimit,
 		Format: exportSessionsFormat("json"),
@@ -226,7 +228,7 @@ func newExportSessionsCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			defer startSyncProfile(*profile)()
+			defer syncutil.StartProfile(*profile)()
 			cfg.MinToolFailuresSet = cmd.Flags().Changed("min-tool-failures")
 			if cfg.JSON {
 				if cmd.Flags().Changed("format") && cfg.Format != "json" {
@@ -263,7 +265,7 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.StringVar(&cfg.ExcludeProject, "exclude-project", "",
 		"Exclude sessions from the given project")
 	flags.StringVar(&cfg.Machine, "machine", "",
-		machineFilterHelp)
+		query.MachineFilterHelp)
 	flags.StringVar(&cfg.GitBranch, "git-branch", "",
 		"Filter by project/branch token")
 	flags.StringVar(&cfg.Agent, "agent", "",
@@ -289,7 +291,7 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.BoolVar(&cfg.IncludeChildren, "include-children", false,
 		"Include subagent/child sessions")
 	flags.StringVar(&cfg.Outcome, "outcome", "",
-		outcomeFilterHelp)
+		query.OutcomeFilterHelp)
 	flags.StringVar(&cfg.HealthGrade, "health-grade", "",
 		"Filter by health grade (comma-separated: A,B,C,D,F)")
 	flags.IntVar(&cfg.MinToolFailures, "min-tool-failures", 0,
@@ -348,7 +350,7 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*runtimestate.D
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
-	if err := validateSessionFilters(cfg.Date, cfg.DateFrom, cfg.DateTo, cfg.ActiveSince, cfg.Outcome, cfg.HealthGrade); err != nil {
+	if err := query.ValidateSessionFilters(cfg.Date, cfg.DateFrom, cfg.DateTo, cfg.ActiveSince, cfg.Outcome, cfg.HealthGrade); err != nil {
 		return err
 	}
 	if slices.Contains(cfg.StartFolderFilter, "") {

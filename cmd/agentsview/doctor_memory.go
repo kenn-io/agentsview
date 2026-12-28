@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/skills"
@@ -116,7 +117,7 @@ func resolveDoctorMemoryService(
 	cmd *cobra.Command, selection doctorMemoryTargetSelection,
 ) (service.SessionService, func(), error) {
 	if selection.Kind == "server" {
-		return resolveService(cmd)
+		return query.ResolveService(cmd)
 	}
 	// Diagnostics must not generate installation identity or cursor-secret
 	// state. Both local and PostgreSQL reads begin with the read-only loader.
@@ -125,7 +126,7 @@ func resolveDoctorMemoryService(
 		return nil, nil, fmt.Errorf("loading config: %w", err)
 	}
 	if selection.Kind == "postgresql" {
-		pgCfg, usePG, err := resolvePGReadConfig(cmd, cfg)
+		pgCfg, usePG, err := query.ResolvePGReadConfig(cmd, cfg)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -135,11 +136,11 @@ func resolveDoctorMemoryService(
 		if err := cfg.ApplyDeploymentEmbeddings(); err != nil {
 			return nil, nil, fmt.Errorf("loading deployment embeddings: %w", err)
 		}
-		return newPGReadService(cmd.Context(), cfg, pgCfg, false)
+		return query.NewPGReadService(cmd.Context(), cfg, pgCfg, false)
 	}
 	// A direct read-only archive handle exposes the same bounded readiness
 	// provider without starting a daemon or scheduling sync work.
-	return newService(cmd.Context(), cfg, daemonctl.Transport{Mode: daemonctl.TransportDirect})
+	return query.NewService(cmd.Context(), cfg, daemonctl.Transport{Mode: daemonctl.TransportDirect})
 }
 
 func doctorMemorySelection(cmd *cobra.Command) doctorMemoryTargetSelection {
@@ -148,7 +149,7 @@ func doctorMemorySelection(cmd *cobra.Command) doctorMemoryTargetSelection {
 	if server != "" {
 		return doctorMemoryTargetSelection{Kind: "server", server: server}
 	}
-	if pgReadRequested(cmd) {
+	if query.PgReadRequested(cmd) {
 		return doctorMemoryTargetSelection{Kind: "postgresql"}
 	}
 	return doctorMemoryTargetSelection{Kind: "local"}

@@ -45,7 +45,7 @@ func TestCLIRecoveryUsage(t *testing.T) {
 }
 
 func TestCLIArgumentDiagnostics(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	for _, tc := range []struct {
@@ -113,7 +113,7 @@ func TestCLIRecoveryJSON(t *testing.T) {
 }
 
 func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	var requests atomic.Int32
@@ -151,7 +151,7 @@ func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
 }
 
 func TestCLIRecoveryFlagConflicts(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	for _, tc := range []struct {

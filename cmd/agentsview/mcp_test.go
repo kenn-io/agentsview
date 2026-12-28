@@ -21,6 +21,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/querytest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -128,7 +130,7 @@ func TestMCPMemoryEnvironmentSelectsPostgreSQLForFullProfile(t *testing.T) {
 	cmd := newMCPCommand()
 	require.NoError(t, cmd.ParseFlags(nil))
 	require.NoError(t, applyMemoryTargetEnv(cmd))
-	assert.True(t, pgReadRequested(cmd))
+	assert.True(t, query.PgReadRequested(cmd))
 }
 
 func TestMCPExplicitTargetFlagWinsOverMemoryEnvironment(t *testing.T) {
@@ -188,7 +190,7 @@ func TestResolveMCPServicePGFlagUsesPGReadStore(t *testing.T) {
 	daemontest.SeedSession(t, remoteDir, "pg-session", "remote")
 
 	remoteDB := dbtest.OpenTestDBAt(t, filepath.Join(remoteDir, "sessions.db"))
-	stub := stubPGReadStore(t, remoteDB)
+	stub := querytest.StubPGReadStore(t, remoteDB)
 	daemontest.ForbidStartBackgroundServeForTransport(t,
 		"agentsview mcp --pg must use the PG read store, not the daemon")
 
