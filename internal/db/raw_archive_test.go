@@ -117,11 +117,11 @@ func TestRawArchiveMigrationAndLegacyCopy(t *testing.T) {
 		require.NoError(t, err)
 	}
 	target := testDB(t)
-	require.NoError(t, target.CopySyncStateFrom(t.Context(), legacy.path))
+	require.NoError(t, target.CopySyncStateFrom(t.Context(), legacy.Path()))
 	roots, err := target.ListRawArchiveRoots(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, roots)
-	path := legacy.path
+	path := legacy.Path()
 	require.NoError(t, legacy.Close())
 	reopened, err := Open(ctx, path)
 	require.NoError(t, err)

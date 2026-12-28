@@ -1187,7 +1187,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 		require.FailNow(t, "partial request returned before all shards finished", "%v", err)
 	default:
 	}
-	secondManager := newUsageCacheManager(database.path)
+	secondManager := newUsageCacheManager(database.Path())
 	secondManager.attachArchive(database)
 	t.Cleanup(func() { require.NoError(t, secondManager.Close()) })
 	second, err := secondManager.Generation(ctx, snapshot.DatabaseID)
@@ -1527,7 +1527,7 @@ func TestUsageCacheFillTwoHandlesRaceIdempotently(t *testing.T) {
 	require.NoError(t, err)
 	first, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	secondManager := newUsageCacheManager(database.path)
+	secondManager := newUsageCacheManager(database.Path())
 	secondManager.attachArchive(database)
 	t.Cleanup(func() { require.NoError(t, secondManager.Close()) })
 	second, err := secondManager.Generation(t.Context(), snapshot.DatabaseID)

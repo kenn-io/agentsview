@@ -66,3 +66,12 @@ func (db *DB) SetReadOnlyForTest(readOnly bool) { db.readOnly = readOnly }
 
 // SwapReaderForTest installs another read pool and returns the previous one.
 func (db *DB) SwapReaderForTest(reader *sql.DB) *sql.DB { return db.reader.Swap(reader) }
+
+// OpenReaderForTest reads the archive at path through reader alone, so nothing
+// can migrate or change it. Its usage cache belongs to cachePath.
+func OpenReaderForTest(path, cachePath string, reader *sql.DB) *DB {
+	db := &DB{path: path, UsageCache: newUsageCacheManager(cachePath)}
+	db.reader.Store(reader)
+	db.UsageCache.attachArchive(db)
+	return db
+}
