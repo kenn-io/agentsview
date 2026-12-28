@@ -1054,7 +1054,7 @@ func (d *DB) RetainedCommitLinkRows(ctx context.Context) ([]CommitLinkRow, error
 	return rows, tx.Commit()
 }
 
-func sessionCommitLinkRows(ctx context.Context, q messageRowsQuerier, owners, where string, args ...any) ([]CommitLinkRow, error) {
+func sessionCommitLinkRows(ctx context.Context, q MessageRowsQuerier, owners, where string, args ...any) ([]CommitLinkRow, error) {
 	args = append([]any{owners}, args...)
 	rows, err := q.QueryContext(ctx, commitLinkSelect+where+" ORDER BY l.session_id,l.message_ordinal,julianday(l.committed_at),l.call_index,l.sha", args...)
 	if err != nil {

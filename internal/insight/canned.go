@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -114,17 +115,17 @@ var cannedTemplates = map[CannedKind]cannedTemplate{
 
 // CannedAggregatePayload is the deterministic input sent to the LLM.
 type CannedAggregatePayload struct {
-	Kind           CannedKind                  `json:"kind"`
-	DateFrom       string                      `json:"date_from"`
-	DateTo         string                      `json:"date_to"`
-	Project        string                      `json:"project,omitempty"`
-	AutomatedScope string                      `json:"automated_scope"`
-	Filters        CannedSessionFilters        `json:"filters"`
-	Focus          string                      `json:"focus,omitempty"`
-	Signals        db.SignalsAnalyticsResponse `json:"signals"`
-	Usage          *CannedUsageSummary         `json:"usage,omitempty"`
-	Coach          *CannedCoachSummary         `json:"coach,omitempty"`
-	EvidenceRefs   []CannedEvidenceRef         `json:"evidence_refs"`
+	Kind           CannedKind                           `json:"kind"`
+	DateFrom       string                               `json:"date_from"`
+	DateTo         string                               `json:"date_to"`
+	Project        string                               `json:"project,omitempty"`
+	AutomatedScope string                               `json:"automated_scope"`
+	Filters        CannedSessionFilters                 `json:"filters"`
+	Focus          string                               `json:"focus,omitempty"`
+	Signals        analyticsdb.SignalsAnalyticsResponse `json:"signals"`
+	Usage          *CannedUsageSummary                  `json:"usage,omitempty"`
+	Coach          *CannedCoachSummary                  `json:"coach,omitempty"`
+	EvidenceRefs   []CannedEvidenceRef                  `json:"evidence_refs"`
 	// Friction is set only for friction_review. Nil keeps the previous
 	// aggregate hashes for all existing session-signal templates.
 	Friction *CannedFrictionReviewInput `json:"friction,omitempty"`
@@ -1184,7 +1185,7 @@ func round1(v float64) float64 {
 }
 
 func CannedEvidenceRefs(
-	signals db.SignalsAnalyticsResponse,
+	signals analyticsdb.SignalsAnalyticsResponse,
 	usage *CannedUsageSummary,
 	coach *CannedCoachSummary,
 ) []CannedEvidenceRef {

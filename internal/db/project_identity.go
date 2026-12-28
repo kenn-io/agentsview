@@ -20,7 +20,7 @@ const (
 	ArchiveMetadataDatabaseIDKey              = "database_id"
 	ArchiveMetadataArchiveIDKey               = "archive_id"
 	archiveMetadataArchiveSaltKey             = "archive_salt"
-	archiveMetadataProjectIdentityRevisionKey = "project_identity_publication_revision"
+	ArchiveMetadataProjectIdentityRevisionKey = "project_identity_publication_revision"
 )
 
 // ProjectIdentityPublicationRevision is an O(1) change token for the complete
@@ -33,7 +33,7 @@ func (db *DB) ProjectIdentityPublicationRevision(ctx context.Context) (int64, er
 	var raw string
 	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataProjectIdentityRevisionKey,
+		ArchiveMetadataProjectIdentityRevisionKey,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
@@ -427,7 +427,7 @@ func (db *DB) GetDatabaseID(ctx context.Context) (string, error) {
 		}
 		return probe.DatabaseID, err
 	}
-	id, _, err := db.databaseIDAndUsagePricingRevision(ctx)
+	id, _, err := db.DatabaseIDAndUsagePricingRevision(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -437,11 +437,11 @@ func (db *DB) GetDatabaseID(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-func (db *DB) databaseIDAndUsagePricingRevision(ctx context.Context) (string, int64, error) {
-	return databaseIDAndUsagePricingRevisionFrom(ctx, db.Reader())
+func (db *DB) DatabaseIDAndUsagePricingRevision(ctx context.Context) (string, int64, error) {
+	return DatabaseIDAndUsagePricingRevisionFrom(ctx, db.Reader())
 }
 
-func databaseIDAndUsagePricingRevisionFrom(ctx context.Context, conn interface {
+func DatabaseIDAndUsagePricingRevisionFrom(ctx context.Context, conn interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 },
 ) (string, int64, error) {
@@ -963,7 +963,7 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	}
 	if err := upsertProjectIdentityObservationExec(
 		ctx, tx,
-		func(ctx context.Context, query string, args ...any) rowScanner {
+		func(ctx context.Context, query string, args ...any) RowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		},
 		normalized,
@@ -972,7 +972,7 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	}
 	if err := writeSessionProjectIdentitySnapshotExec(
 		ctx, tx,
-		func(ctx context.Context, query string, args ...any) rowScanner {
+		func(ctx context.Context, query string, args ...any) RowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		},
 		normalized, snapshotProject, sessionInserted,
@@ -1748,7 +1748,7 @@ func reconcileSiblingCheckoutSnapshotsTx(
 	return nil
 }
 
-type contextQueryRow func(context.Context, string, ...any) rowScanner
+type contextQueryRow func(context.Context, string, ...any) RowScanner
 
 func upsertProjectIdentityObservationExec(
 	ctx context.Context,
@@ -1987,7 +1987,7 @@ func scrubProjectIdentityGitRemoteCredentialsTx(
 		}
 		if err := upsertProjectIdentityObservationExecExcludingRemote(
 			ctx, tx,
-			func(ctx context.Context, query string, args ...any) rowScanner {
+			func(ctx context.Context, query string, args ...any) RowScanner {
 				return tx.QueryRowContext(ctx, query, args...)
 			},
 			normalized, scrub.rawRemote,

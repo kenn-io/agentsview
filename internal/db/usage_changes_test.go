@@ -18,13 +18,13 @@ func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {
 	ctx := t.Context()
 	insertSession(t, d, "session", "project")
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	analyticsBefore, err := d.archiveJournalRevision(ctx, archiveMetadataAnalyticsChangeRevisionKey, "analytics change")
+	analyticsBefore, err := d.ArchiveJournalRevision(ctx, ArchiveMetadataAnalyticsChangeRevisionKey, "analytics change")
 	require.NoError(t, err)
 	message := asstMsgAt("session", 0, "read", "2024-06-01T09:00:00Z")
 	content := testInlineImageContent()
 	message.ToolCalls = []ToolCall{{SessionID: "session", ToolName: "Read", Category: "Read", ResultContent: content}}
 	insertMessages(t, d, message)
-	analyticsAfter, err := d.archiveJournalRevision(ctx, archiveMetadataAnalyticsChangeRevisionKey, "analytics change")
+	analyticsAfter, err := d.ArchiveJournalRevision(ctx, ArchiveMetadataAnalyticsChangeRevisionKey, "analytics change")
 	require.NoError(t, err)
 	require.Equal(t, analyticsBefore, analyticsAfter)
 	before, err := d.UsageChangeRevision(ctx)
@@ -39,14 +39,14 @@ func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {
 		after, err := d.UsageChangeRevision(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, before, after)
-		analyticsAfter, err := d.archiveJournalRevision(ctx, archiveMetadataAnalyticsChangeRevisionKey, "analytics change")
+		analyticsAfter, err := d.ArchiveJournalRevision(ctx, ArchiveMetadataAnalyticsChangeRevisionKey, "analytics change")
 		require.NoError(t, err)
 		analyticsBefore++
 		assert.Equal(t, analyticsBefore, analyticsAfter)
 	}
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
-	searchBefore, err := d.archiveJournalRevision(ctx, archiveMetadataSearchChangeRevisionKey, "search change")
+	searchBefore, err := d.ArchiveJournalRevision(ctx, archiveMetadataSearchChangeRevisionKey, "search change")
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		write                       func() error
@@ -70,14 +70,14 @@ func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {
 		{func() error { return d.BackfillImageTextOccurrences(ctx) }, 0, 1},
 	} {
 		require.NoError(t, tc.write())
-		analyticsAfter, err := d.archiveJournalRevision(ctx, archiveMetadataAnalyticsChangeRevisionKey, "analytics change")
+		analyticsAfter, err := d.ArchiveJournalRevision(ctx, ArchiveMetadataAnalyticsChangeRevisionKey, "analytics change")
 		require.NoError(t, err)
 		analyticsBefore += tc.analyticsDelta
 		assert.Equal(t, analyticsBefore, analyticsAfter)
 		after, err := d.UsageChangeRevision(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, before, after)
-		searchAfter, err := d.archiveJournalRevision(ctx, archiveMetadataSearchChangeRevisionKey, "search change")
+		searchAfter, err := d.ArchiveJournalRevision(ctx, archiveMetadataSearchChangeRevisionKey, "search change")
 		require.NoError(t, err)
 		assert.Equal(t, searchBefore+tc.searchDelta, searchAfter)
 		searchBefore = searchAfter
@@ -479,7 +479,7 @@ func TestUsageChangeJournalUpgradeJournalsExistingSessions(t *testing.T) {
 	old, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, old.Close()) })
-	_, err = old.ExecContext(ctx, usageChangeJournalTriggerDropsSQL+`
+	_, err = old.ExecContext(ctx, UsageChangeJournalTriggerDropsSQL+`
 		DROP TABLE usage_session_changes;
 		DELETE FROM archive_metadata WHERE key = 'usage_change_revision';`)
 	require.NoError(t, err)

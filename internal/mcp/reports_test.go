@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -133,7 +134,7 @@ func TestServer_ToolUsageAndQualitySignals(t *testing.T) {
 
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetToolUsage, window))
 	require.NoError(t, err)
-	usage := decodeStructured[db.ToolsAnalyticsResponse](t, res)
+	usage := decodeStructured[analyticsdb.ToolsAnalyticsResponse](t, res)
 	assert.Equal(t, 3, usage.TotalCalls)
 
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetQualitySignals, window))
@@ -166,8 +167,8 @@ func TestServer_SkillUsage(t *testing.T) {
 		"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC", "project": "app", "include_one_shot": true, "granularity": "day",
 	}))
 	require.NoError(t, err)
-	usage := decodeStructured[db.SkillsAnalyticsResponse](t, res)
-	assert.Equal(t, []db.SkillTrendEntry{{Date: "2024-06-01", BySkill: map[string]int{"review": 1}}}, usage.Trend)
+	usage := decodeStructured[analyticsdb.SkillsAnalyticsResponse](t, res)
+	assert.Equal(t, []analyticsdb.SkillTrendEntry{{Date: "2024-06-01", BySkill: map[string]int{"review": 1}}}, usage.Trend)
 }
 
 func TestServer_CommitLinks(t *testing.T) {
@@ -219,7 +220,7 @@ func TestServer_TermTrends(t *testing.T) {
 		"terms": []string{"seam"}, "from": "2024-06-01", "to": "2024-06-09", "granularity": "day",
 	}))
 	require.NoError(t, err)
-	out := decodeStructured[db.TrendsTermsResponse](t, res)
+	out := decodeStructured[analyticsdb.TrendsTermsResponse](t, res)
 	assert.Equal(t, "day", out.Granularity)
 	assert.Equal(t, 2, out.MessageCount)
 	require.Len(t, out.Series, 1)
@@ -275,11 +276,11 @@ func TestServer_LocalDateFilters(t *testing.T) {
 		}, 42},
 		{ToolGetToolUsage, window, func(t *testing.T, r *mcp.CallToolResult) int {
 			t.Helper()
-			return decodeStructured[db.ToolsAnalyticsResponse](t, r).TotalCalls
+			return decodeStructured[analyticsdb.ToolsAnalyticsResponse](t, r).TotalCalls
 		}, 1},
 		{ToolGetSkillUsage, window, func(t *testing.T, r *mcp.CallToolResult) int {
 			t.Helper()
-			return decodeStructured[db.SkillsAnalyticsResponse](t, r).TotalSkillCalls
+			return decodeStructured[analyticsdb.SkillsAnalyticsResponse](t, r).TotalSkillCalls
 		}, 1},
 		{ToolGetQualitySignals, window, func(t *testing.T, r *mcp.CallToolResult) int {
 			t.Helper()
@@ -291,7 +292,7 @@ func TestServer_LocalDateFilters(t *testing.T) {
 		}, 1},
 		{ToolGetTermTrends, map[string]any{"from": day, "to": day, "terms": []string{"needle"}}, func(t *testing.T, r *mcp.CallToolResult) int {
 			t.Helper()
-			out := decodeStructured[db.TrendsTermsResponse](t, r)
+			out := decodeStructured[analyticsdb.TrendsTermsResponse](t, r)
 			require.Len(t, out.Series, 1)
 			return out.Series[0].Total
 		}, 1},

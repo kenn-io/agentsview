@@ -33,10 +33,10 @@ END;`
 // SessionDeletionPublicationRevision is an O(1) change token for hard
 // session deletions and repairs, advanced by triggers.
 func (db *DB) SessionDeletionPublicationRevision(ctx context.Context) (int64, error) {
-	return db.archiveJournalRevision(ctx, ArchiveMetadataSessionDeletionRevisionKey, "session deletion publication")
+	return db.ArchiveJournalRevision(ctx, ArchiveMetadataSessionDeletionRevisionKey, "session deletion publication")
 }
 
-func (db *DB) archiveJournalRevision(ctx context.Context, key, description string) (int64, error) {
+func (db *DB) ArchiveJournalRevision(ctx context.Context, key, description string) (int64, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}

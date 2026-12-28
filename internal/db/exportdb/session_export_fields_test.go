@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -29,7 +31,7 @@ func TestParseSessionExportFields(t *testing.T) {
 }
 
 func TestSessionExportFieldsSkipUnrequestedData(t *testing.T) {
-	d := New(coretest.TestSessionExportDB(t))
+	d := New(analyticsdb.New(coretest.TestSessionExportDB(t)))
 	ctx := t.Context()
 	seedSessionExportPricing(t, d.DB)
 	_, err := d.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
@@ -99,7 +101,7 @@ func TestSessionExportFieldsSkipUnrequestedData(t *testing.T) {
 // Every field written alone must encode exactly as it does in the full row.
 func TestEncodeSessionSummaryFieldsMatchesFullRow(t *testing.T) {
 	t.Parallel()
-	d := New(coretest.TestSessionExportDB(t))
+	d := New(analyticsdb.New(coretest.TestSessionExportDB(t)))
 	seedSessionExportPricing(t, d.DB)
 	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s1", Project: "proj-a", Machine: "local", Agent: "claude", StartCwd: "/work/a",
@@ -137,7 +139,7 @@ func mustMarshal(t *testing.T, v any) []byte {
 func TestSessionExportSingleFieldMatchesFullExport(t *testing.T) {
 	ctx := t.Context()
 	dCore, _ := seedRichUsageCacheExportArchive(t)
-	d := New(dCore)
+	d := New(analyticsdb.New(dCore))
 	_, err := d.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
 	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET start_cwd = '/work/' || id`)

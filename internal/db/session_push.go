@@ -110,7 +110,7 @@ func (db *DB) ApplySessionPush(
 			return false, err
 		}
 		if !existingParent {
-			queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
+			queryRow := func(ctx context.Context, query string, args ...any) RowScanner {
 				return tx.QueryRowContext(ctx, query, args...)
 			}
 			if err := rejectExternalParentCycle(ctx, queryRow, receipt.SessionID, *receipt.ExternalParentSessionID); err != nil {

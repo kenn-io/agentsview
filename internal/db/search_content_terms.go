@@ -72,7 +72,7 @@ func isASCIITerm(term string) bool {
 
 // termsContainsPredicate keeps SQLite's native LIKE path for ASCII terms.
 func termsContainsPredicate(b *QueryBuilder, col, term string) string {
-	if b.dialect.name == "sqlite" && !isASCIITerm(term) {
+	if b.Dialect.Name == "sqlite" && !isASCIITerm(term) {
 		return "agentsview_terms_contains(" + col + ", " + b.Add(term) + ")"
 	}
 	return b.ContainsPredicate(col, term)
@@ -80,7 +80,7 @@ func termsContainsPredicate(b *QueryBuilder, col, term string) string {
 
 // substringContainsPredicate keeps LIKE for terms without cased non-ASCII letters.
 func substringContainsPredicate(b *QueryBuilder, col, term string) string {
-	if b.dialect.name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
+	if b.Dialect.Name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
 		// Dotted I lowercases to i but has no SimpleFold partner.
 		return r > unicode.MaxASCII && (unicode.SimpleFold(r) != r || unicode.ToLower(r) != r)
 	}) >= 0 {
@@ -211,10 +211,10 @@ func termsScopeSQL(f ContentSearchFilter, dialect QueryDialect) (string, []any) 
 func buildTermsSearchSQL(
 	f ContentSearchFilter, terms []string, dialect QueryDialect,
 ) (string, []any, error) {
-	frag, ok := termsSQLByDialect[dialect.name]
+	frag, ok := termsSQLByDialect[dialect.Name]
 	if !ok {
 		return "", nil, searchInputErrorf(
-			"search: terms mode is not supported on the %s backend", dialect.name)
+			"search: terms mode is not supported on the %s backend", dialect.Name)
 	}
 	where, scopeArgs := termsScopeSQL(f, dialect)
 	b := NewQueryBuilder(dialect, len(scopeArgs))

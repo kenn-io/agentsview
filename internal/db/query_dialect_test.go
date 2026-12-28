@@ -432,7 +432,7 @@ func normalizeSQL(s string) string {
 
 func TestBuildSessionFilterSQLPRHost(t *testing.T) {
 	for _, dialect := range []QueryDialect{SQLiteQueryDialect(), PostgresQueryDialect(), ClickHouseQueryDialect()} {
-		t.Run(dialect.name, func(t *testing.T) {
+		t.Run(dialect.Name, func(t *testing.T) {
 			where, args := BuildSessionFilterSQL(SessionFilter{PR: PRFilter{Number: 12}}, dialect)
 			assert.Equal(t, []any{12}, args)
 			numberPredicate := map[string]string{
@@ -440,7 +440,7 @@ func TestBuildSessionFilterSQLPRHost(t *testing.T) {
 				"postgres":   "EXISTS (SELECT 1 FROM jsonb_array_elements(NULLIF(pr_links, '')::jsonb) pl WHERE TRUE AND (pl->>'number')::bigint = $1)",
 				"clickhouse": "arrayExists(pl -> true AND JSONExtractInt(pl, 'number') = ?, JSONExtractArrayRaw(pr_links))",
 			}
-			assert.Contains(t, where, numberPredicate[dialect.name])
+			assert.Contains(t, where, numberPredicate[dialect.Name])
 			for _, host := range []string{"", "GITHUB.COM"} {
 				_, args := BuildSessionFilterSQL(SessionFilter{PR: PRFilter{Repository: "OWNER/REPO", Number: 12, Host: host}}, dialect)
 				wantArgs := []any{"owner/repo", 12}
@@ -458,7 +458,7 @@ func TestQueryDialectPosition(t *testing.T) {
 	assert.Equal(t, "position('needle' in content)", PostgresQueryDialect().Position("content", "'needle'"))
 	assert.Equal(t, "position(content, 'needle')", ClickHouseQueryDialect().Position("content", "'needle'"))
 	assert.PanicsWithValue(t, "SQL position is unsupported for dialect missing", func() {
-		QueryDialect{name: "missing"}.Position("content", "'needle'")
+		QueryDialect{Name: "missing"}.Position("content", "'needle'")
 	})
 }
 

@@ -91,9 +91,9 @@ func TestParseUsageWebSearchRequests(t *testing.T) {
 func TestUsageRowWebSearchRequestsIgnoresUsageEvents(t *testing.T) {
 	t.Parallel()
 	const blob = `{"server_tool_use":{"web_search_requests":2}}`
-	assert.Equal(t, 2, usageRowWebSearchRequests("message", blob))
-	assert.Zero(t, usageRowWebSearchRequests("session", blob))
-	assert.Zero(t, usageRowWebSearchRequests("usage_event", blob))
+	assert.Equal(t, 2, UsageRowWebSearchRequests("message", blob))
+	assert.Zero(t, UsageRowWebSearchRequests("session", blob))
+	assert.Zero(t, UsageRowWebSearchRequests("usage_event", blob))
 }
 
 // webSearchUsageDBForAgent seeds one agent session whose two assistant messages
@@ -216,34 +216,6 @@ func TestDailyUsageBillsWebSearchRequestsOnce(t *testing.T) {
 		result.Totals.TotalCost)
 }
 
-func TestPositUsagePremiumLeavesWebSearchFeeUnadjusted(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := webSearchUsageDBForAgent(
-		t, "claude-websearch-test", 2, "posit-assistant")
-
-	usage, err := d.GetSessionUsage(ctx, "sess-ws", true)
-	require.NoError(t, err)
-	require.NotNil(t, usage)
-	require.Len(t, usage.Breakdown, 2)
-	assert.Equal(t, money.MustParseDollars("0.68"), usage.Cost)
-	assert.Equal(t, money.MustParseDollars("0.35"), usage.Breakdown[0].Cost)
-	assert.Equal(t, money.MustParseDollars("0.33"), usage.Breakdown[1].Cost)
-
-	daily, err := d.GetDailyUsage(ctx, UsageFilter{
-		From: "2026-07-01", To: "2026-07-31", Timezone: "UTC",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, money.MustParseDollars("0.68"), daily.Totals.TotalCost)
-
-	report, err := d.GetActivityReport(ctx,
-		AnalyticsFilter{Timezone: "UTC"}, dayQuery(t, "2026-07-30", "UTC"))
-	require.NoError(t, err)
-	assert.Equal(t, money.MustParseDollars("0.68"), report.Totals.Cost)
-	t.Logf("observed Posit model cost: $%.6f at 11/10=1.1; fixed fee remains $0.02",
-		float64(usage.Breakdown[0].Cost.Microdollars)/1_000_000)
-}
-
 // A duplicate of the same Claude message must not double the fee, the same
 // way it must not double the tokens.
 func TestDailyUsageWebSearchFeeSurvivesDedup(t *testing.T) {
@@ -280,53 +252,6 @@ func TestDailyUsageWebSearchFeeSurvivesDedup(t *testing.T) {
 		result.Totals.TotalCost)
 }
 
-func TestAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := webSearchUsageDB(t, "claude-websearch-test", 2)
-	insertMessages(t, d, Message{
-		SessionID: "sess-ws", Ordinal: 2,
-		Role:      "assistant",
-		Timestamp: "2026-07-30T10:03:00Z",
-		Model:     "claude-websearch-test",
-		TokenUsage: jsontext.Value(
-			`{"input_tokens":100000,"output_tokens":200000,` +
-				`"server_tool_use":{"web_search_requests":0}}`),
-		OutputTokens:    200000,
-		HasOutputTokens: true,
-		ClaudeMessageID: "msg_ws_1",
-		ClaudeRequestID: "req_ws_1",
-	})
-
-	usage, err := d.GetSessionUsage(ctx, "sess-ws", true)
-	require.NoError(t, err)
-	require.NotNil(t, usage)
-	assert.Equal(t, money.MustParseDollars("0.82"), usage.Cost)
-	require.Len(t, usage.Breakdown, 2)
-	assert.Equal(t, 2, usage.Breakdown[1].WebSearchRequests)
-	assert.Equal(t, money.MustParseDollars("0.52"),
-		usage.Breakdown[1].Cost)
-
-	daily, err := d.GetDailyUsage(ctx, UsageFilter{
-		From: "2026-07-30", To: "2026-07-30", Timezone: "UTC",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, money.MustParseDollars("0.82"),
-		daily.Totals.TotalCost)
-
-	report, err := d.GetActivityReport(ctx,
-		AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-07-30", "UTC"))
-	require.NoError(t, err)
-	assert.Equal(t, money.MustParseDollars("0.82"), report.Totals.Cost)
-
-	rowSet, err := d.GetSessionUsageRows(ctx, []string{"sess-ws"})
-	require.NoError(t, err)
-	require.Len(t, rowSet.Rows, 2)
-	assert.Equal(t, 2, rowSet.Rows[1].WebSearchRequests)
-	assert.Equal(t, money.MustParseDollars("0.52"), rowSet.Rows[1].Cost)
-}
-
 // An unpriced model still owes the flat fee: it is a known amount of real
 // spend that does not depend on token rates. The row stays unpriced so the
 // session is still reported as an incomplete estimate.
@@ -356,34 +281,6 @@ func TestSessionUsageBillsWebSearchOnUnpricedModel(t *testing.T) {
 		result.Totals.TotalCost)
 }
 
-func TestActivityReportBillsWebSearchRequests(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := webSearchUsageDB(t, "claude-websearch-test", 2)
-
-	report, err := d.GetActivityReport(ctx,
-		AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-07-30", "UTC"))
-	require.NoError(t, err)
-	assert.Equal(t, money.MustParseDollars("0.62"),
-		report.Totals.Cost)
-}
-
-func TestSessionUsageRowsCarryWebSearchRequests(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := webSearchUsageDB(t, "claude-websearch-test", 2)
-
-	rowSet, err := d.GetSessionUsageRows(ctx, []string{"sess-ws"})
-	require.NoError(t, err)
-	rows := rowSet.Rows
-	require.Len(t, rows, 2)
-	assert.Equal(t, 2, rows[0].WebSearchRequests)
-	assert.Equal(t, money.MustParseDollars("0.32"), rows[0].Cost)
-	assert.Zero(t, rows[1].WebSearchRequests)
-	assert.Equal(t, money.MustParseDollars("0.30"), rows[1].Cost)
-}
-
 // A row that carries its own reported cost is authoritative for the whole
 // row, so the fee is not stacked on top of it.
 func TestSessionRowCostSkipsWebSearchFeeOnReportedCost(t *testing.T) {
@@ -395,12 +292,12 @@ func TestSessionRowCostSkipsWebSearchFeeOnReportedCost(t *testing.T) {
 			OutputPerMTok: money.MustParseDollars("2.0"),
 		},
 	}})
-	row := usageScanRow{
-		usageSource: "message",
-		model:       "claude-websearch-test",
+	row := UsageScanRow{
+		UsageSource: "message",
+		Model:       "claude-websearch-test",
 		tokenJSON: `{"input_tokens":100000,"output_tokens":100000,` +
 			`"server_tool_use":{"web_search_requests":2}}`,
-		cost: sql.NullInt64{Int64: 500_000, Valid: true},
+		Cost: sql.NullInt64{Int64: 500_000, Valid: true},
 	}
 	cost, priced, contributes, err := sessionRowCost(row, resolver)
 	require.NoError(t, err)

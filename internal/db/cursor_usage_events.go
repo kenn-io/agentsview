@@ -375,7 +375,7 @@ func formatMicrodollarsAsLegacyCents(microdollars int64) string {
 // when there are no rows. Mirrors compare it with their high-water id
 // before asking their target for it.
 func (db *DB) MaxCursorUsageEventID(ctx context.Context) (int64, error) {
-	if !db.hasCursorUsageTable(ctx) {
+	if !db.HasCursorUsageTable(ctx) {
 		return 0, nil
 	}
 	var id int64
@@ -393,7 +393,7 @@ func (db *DB) MaxCursorUsageEventID(ctx context.Context) (int64, error) {
 func (db *DB) GetCursorUsageEvents(
 	ctx context.Context, sinceID int64,
 ) ([]CursorUsageEvent, error) {
-	if !db.hasCursorUsageTable(ctx) {
+	if !db.HasCursorUsageTable(ctx) {
 		return nil, nil
 	}
 	rows, err := db.Reader().QueryContext(ctx, `
@@ -433,7 +433,7 @@ func (db *DB) GetCursorUsageEvents(
 }
 
 func (db *DB) CursorUsageEventFingerprint(ctx context.Context) (string, error) {
-	if !db.hasCursorUsageTable(ctx) {
+	if !db.HasCursorUsageTable(ctx) {
 		return "", nil
 	}
 	rows, err := db.Reader().Query(ctx, `

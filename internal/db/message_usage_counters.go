@@ -65,7 +65,7 @@ const usageCounterFillPendingSQL = `SELECT EXISTS(SELECT 1 FROM stats WHERE key=
 // must not call t.Parallel().
 var usageCounterFillBatchSize = 5000
 
-func usageCounterFillPending(row rowScanner) (bool, error) {
+func usageCounterFillPending(row RowScanner) (bool, error) {
 	var pending bool
 	err := row.Scan(&pending)
 	return pending, err

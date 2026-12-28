@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
@@ -663,8 +664,8 @@ func (b *directBackend) ChildSessions(
 
 func (b *directBackend) RecentFileActivity(
 	ctx context.Context, f RecentFileActivityFilter,
-) (*db.RecentFileActivityResult, error) {
-	res, err := b.db.RecentFileActivity(ctx, db.RecentFileActivityParams{
+) (*analyticsdb.RecentFileActivityResult, error) {
+	res, err := b.db.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{
 		Project:         f.Project,
 		Search:          f.Search,
 		Category:        f.Category,
@@ -1926,7 +1927,7 @@ func (b *directBackend) Stats(
 		return nil, db.ErrReadOnly
 	}
 	f.Agent = normalizeStatsAgentFilter(f.Agent)
-	stats, err := b.local.GetSessionStats(ctx, db.StatsFilter{
+	stats, err := b.local.GetSessionStats(ctx, analyticsdb.StatsFilter{
 		Since:                  f.Since,
 		Until:                  f.Until,
 		Agent:                  f.Agent,
@@ -1959,11 +1960,11 @@ func collectCodeAttribution(ctx context.Context,
 	f StatsFilter,
 	stats *SessionStats,
 	archiveOnly bool,
-) *db.CodeAttribution {
+) *analyticsdb.CodeAttribution {
 	if stats == nil {
 		return nil
 	}
-	sources := []db.CodeAttributionSource{}
+	sources := []analyticsdb.CodeAttributionSource{}
 	if archiveOnly {
 		for _, outcome := range []struct {
 			provider  string
@@ -1972,7 +1973,7 @@ func collectCodeAttribution(ctx context.Context,
 			{"git", f.IncludeGitOutcomes}, {"github", f.IncludeGitHubOutcomes},
 		} {
 			if outcome.requested {
-				sources = append(sources, db.CodeAttributionSource{
+				sources = append(sources, analyticsdb.CodeAttributionSource{
 					Provider: outcome.provider, Scope: "machine_local", Status: "unavailable",
 					Warnings: []string{outcome.provider + " outcomes are unavailable in an archive-only database"},
 				})
@@ -1985,7 +1986,7 @@ func collectCodeAttribution(ctx context.Context,
 	if len(sources) == 0 {
 		return nil
 	}
-	slices.SortFunc(sources, func(a, b db.CodeAttributionSource) int {
+	slices.SortFunc(sources, func(a, b analyticsdb.CodeAttributionSource) int {
 		if n := strings.Compare(a.Provider, b.Provider); n != 0 {
 			return n
 		}
@@ -1994,21 +1995,21 @@ func collectCodeAttribution(ctx context.Context,
 		}
 		return strings.Compare(a.Status, b.Status)
 	})
-	return &db.CodeAttribution{Sources: sources}
+	return &analyticsdb.CodeAttribution{Sources: sources}
 }
 
 func collectCursorAttribution(ctx context.Context,
 	f StatsFilter,
 	stats *SessionStats,
 	archiveOnly bool,
-) (db.CodeAttributionSource, bool) {
+) (analyticsdb.CodeAttributionSource, bool) {
 	decision := cursorAttributionDecision(f)
 	if archiveOnly && decision != cursorAttributionSkip {
 		return cursorAttributionSource("unavailable", "Cursor attribution is unavailable in an archive-only database"), true
 	}
 	switch decision {
 	case cursorAttributionSkip:
-		return db.CodeAttributionSource{}, false
+		return analyticsdb.CodeAttributionSource{}, false
 	case cursorAttributionUnsupportedProjectFilter:
 		return cursorAttributionSource(
 			"unsupported_filter",
@@ -2089,7 +2090,7 @@ func cursorAttributionDecision(f StatsFilter) cursorAttributionLoadDecision {
 func mapCursorAttributionSource(
 	attr *cursor.CursorAttribution,
 	status cursor.CursorAttributionStatus,
-) db.CodeAttributionSource {
+) analyticsdb.CodeAttributionSource {
 	if attr == nil {
 		out := cursorAttributionSource(string(status), "")
 		if status == cursor.CursorAttributionUnavailable {
@@ -2100,7 +2101,7 @@ func mapCursorAttributionSource(
 		return out
 	}
 	out := cursorAttributionSource(string(status), "")
-	out.Metrics = &db.CursorAttributionMetrics{
+	out.Metrics = &analyticsdb.CursorAttributionMetrics{
 		ScoredCommits:        attr.ScoredCommits,
 		LinesAdded:           attr.LinesAdded,
 		LinesDeleted:         attr.LinesDeleted,
@@ -2118,14 +2119,14 @@ func mapCursorAttributionSource(
 		return out
 	}
 	out.Metrics.ConversationCounts = make(
-		[]db.CursorConversationCount,
+		[]analyticsdb.CursorConversationCount,
 		0,
 		len(attr.ConversationCounts),
 	)
 	for _, entry := range attr.ConversationCounts {
 		out.Metrics.ConversationCounts = append(
 			out.Metrics.ConversationCounts,
-			db.CursorConversationCount{
+			analyticsdb.CursorConversationCount{
 				Model: entry.Model,
 				Mode:  entry.Mode,
 				Count: entry.Count,
@@ -2135,8 +2136,8 @@ func mapCursorAttributionSource(
 	return out
 }
 
-func cursorAttributionSource(status, warning string) db.CodeAttributionSource {
-	out := db.CodeAttributionSource{
+func cursorAttributionSource(status, warning string) analyticsdb.CodeAttributionSource {
+	out := analyticsdb.CodeAttributionSource{
 		Provider: "cursor",
 		Status:   status,
 		Scope:    cursorAttributionScopeMachineLocal,

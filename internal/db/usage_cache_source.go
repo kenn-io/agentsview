@@ -20,7 +20,7 @@ import (
 type UsageSourceVersion = usageSourceVersion
 
 // UsageSourceSession is the metadata that determines attribution and filters.
-type UsageSourceSession = usageQuerySession
+type UsageSourceSession = UsageQuerySession
 
 // UsageSourceSnapshot contains values copied from one source transaction.
 type UsageSourceSnapshot = usageQuerySnapshot
@@ -186,7 +186,7 @@ func (reader *UsageCacheReader) warmUnready(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cache, release, err := reader.engine.UsageCache.acquireGeneration(ctx, id)
+	cache, release, err := reader.engine.UsageCache.AcquireGeneration(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -213,7 +213,7 @@ func (reader *UsageCacheReader) LoadReadiness(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cache, release, err := reader.engine.UsageCache.acquireGeneration(ctx, id)
+	cache, release, err := reader.engine.UsageCache.AcquireGeneration(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -310,7 +310,7 @@ func (reader *UsageCacheReader) GetHourlyUsage(ctx context.Context, filter Usage
 	if reader.DeferRead(filter) {
 		return HourlyUsageResult{}, ErrUsageCacheWarming
 	}
-	result, err := reader.engine.getHourlyUsageUncached(reader.readContext(ctx), filter)
+	result, err := reader.engine.GetHourlyUsageUncached(reader.readContext(ctx), filter)
 	return result, reader.deferred(filter, err)
 }
 
@@ -349,7 +349,7 @@ func (reader *UsageCacheReader) deferRead(filter UsageFilter, requested bool) bo
 	if !reader.deferWork {
 		return false
 	}
-	key := usageTimezoneIdentityFor(filter.Location(), nil).Key
+	key := UsageTimezoneIdentityFor(filter.Location(), nil).Key
 	id := reader.engine.usageSourceDatabaseID.Load()
 	reader.warmMu.Lock()
 	defer reader.warmMu.Unlock()
@@ -473,7 +473,7 @@ func (reader *UsageCacheReader) flushWarmRequests(parent context.Context) {
 	var release func()
 	var err error
 	if id != nil {
-		cache, release, err = reader.engine.UsageCache.acquireGeneration(ctx, *id)
+		cache, release, err = reader.engine.UsageCache.AcquireGeneration(ctx, *id)
 	} else {
 		err = ErrUsageSourceUnavailable
 	}
@@ -483,7 +483,7 @@ func (reader *UsageCacheReader) flushWarmRequests(parent context.Context) {
 	for timezone, stamp := range requests {
 		writeErr := err
 		if writeErr == nil && cache != nil {
-			identity := usageTimezoneIdentityFor((UsageFilter{Timezone: timezone}).Location(), nil)
+			identity := UsageTimezoneIdentityFor((UsageFilter{Timezone: timezone}).Location(), nil)
 			writeErr = insertUsageTimezone(ctx, cache.writeDB(), identity, stamp)
 			if writeErr == nil {
 				writeErr = cache.recordUsageTimezoneRequestAt(ctx, identity, stamp)
@@ -602,7 +602,7 @@ func (db *DB) captureExternalUsage(ctx context.Context, filter UsageFilter, ids 
 	if err != nil {
 		return usageQuerySnapshot{}, err
 	}
-	cache, release, err := db.UsageCache.acquireGeneration(ctx, databaseID)
+	cache, release, err := db.UsageCache.AcquireGeneration(ctx, databaseID)
 	if err != nil {
 		return usageQuerySnapshot{}, err
 	}
@@ -897,5 +897,5 @@ func (cache *usageCache) sweepAbsentUsageOwners(ctx context.Context, snapshot us
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	return cache.fill.deleteNotificationSessions(deleted, snapshot.ChangeRevision, snapshot.resetEpoch)
+	return cache.Fill.deleteNotificationSessions(deleted, snapshot.ChangeRevision, snapshot.resetEpoch)
 }

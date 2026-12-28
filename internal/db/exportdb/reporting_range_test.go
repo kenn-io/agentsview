@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -190,7 +192,7 @@ func TestReportingRangeWithoutCursorUsageTable(t *testing.T) {
 	path := d.Path()
 	require.NoError(t, d.Close())
 	readOnlyCore, err := db.OpenReadOnly(t.Context(), path)
-	readOnly := New(readOnlyCore)
+	readOnly := New(analyticsdb.New(readOnlyCore))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, readOnly.Close()) })
 	got, err := readOnly.ExportReportingRange(t.Context(), time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC))
@@ -244,15 +246,15 @@ func TestReportingRangeBeforeAndAfterIndexBuild(t *testing.T) {
 	require.NoError(t, d.Close())
 	reopened, err := db.OpenDaemonWithProgress(ctx, path, policy, nil)
 	require.NoError(t, err)
-	d = New(reopened)
+	d = New(analyticsdb.New(reopened))
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	require.True(t, d.DeferredMaintenancePending())
 	reader, err := db.OpenReadOnly(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-	check(New(reader), "2024-04-02")
+	check(New(analyticsdb.New(reader)), "2024-04-02")
 	require.NoError(t, d.RunDeferredMaintenance(ctx))
-	check(New(reader), "2024-04-02")
+	check(New(analyticsdb.New(reader)), "2024-04-02")
 	assertReportingRangeSeeks(t, reader)
 	_, err = d.Writer().ExecContext(ctx, `UPDATE messages SET timestamp = '2024-04-02T00:30:00+02:00'
 		WHERE session_id = 'active' AND ordinal = 2`)

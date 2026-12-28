@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 const sessionCols = `id, project, project_assigned, machine, agent,
@@ -269,7 +270,7 @@ func scanIDs(rows *sql.Rows) ([]string, error) {
 	return ids, rows.Err()
 }
 
-func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (db.Stats, error) {
+func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (analyticsdb.Stats, error) {
 	count, args := db.StatsRootCountSQL(db.ClickHouseQueryDialect(), excludeOneShot, excludeAutomated)
 	filter := sessionWhere(db.StatsTotalsRootWhere(db.ClickHouseQueryDialect()), excludeOneShot, excludeAutomated)
 	query := `
@@ -282,14 +283,14 @@ func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated b
 			(SELECT MIN(occurred_at) FROM cursor_usage_events)
 		FROM sessions
 		WHERE ` + filter
-	var stats db.Stats
+	var stats analyticsdb.Stats
 	var earliest any
 	var earliestAccount any
 	if err := s.pageQueryRowContext(ctx, query, args...).Scan(
 		&stats.SessionCount, &stats.MessageCount,
 		&stats.ProjectCount, &stats.MachineCount, &earliest, &earliestAccount,
 	); err != nil {
-		return db.Stats{}, fmt.Errorf("fetching clickhouse stats: %w", err)
+		return analyticsdb.Stats{}, fmt.Errorf("fetching clickhouse stats: %w", err)
 	}
 	if v := formatDBTime(earliest); v != "" {
 		stats.EarliestSession = &v

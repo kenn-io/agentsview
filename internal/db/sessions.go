@@ -51,7 +51,7 @@ func (s *Session) KeepLongerCopy() { s.keepLongerCopy = true }
 // one in place: it has more messages and comes from a file with the same name
 // in another folder. Counts from another parser version are not comparable.
 func (s Session) YieldsTo(storedPath string, storedMessages, storedDataVersion int) bool {
-	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == dataVersion &&
+	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == DataVersion &&
 		storedMessages > s.MessageCount && storedPath != *s.FilePath &&
 		sourceFileName(storedPath) == sourceFileName(*s.FilePath)
 }
@@ -212,20 +212,20 @@ const (
 	MaxSessionLimit = 500
 )
 
-// rowScanner is satisfied by both *sql.Row and *sql.Rows,
+// RowScanner is satisfied by both *sql.Row and *sql.Rows,
 // allowing a single scan helper for both.
-type rowScanner = interface {
+type RowScanner = interface {
 	Scan(dest ...any) error
 }
 
 // scanSessionRow scans sessionBaseCols into a Session.
-func scanSessionRow(rs rowScanner) (Session, error) {
+func scanSessionRow(rs RowScanner) (Session, error) {
 	return scanSessionRowWithSource(rs, false)
 }
 
 // scanSessionRowWithSource scans sessionBaseCols and an optional trailing
 // source metadata into a Session.
-func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error) {
+func scanSessionRowWithSource(rs RowScanner, includeSource bool) (Session, error) {
 	var s Session
 	targets := []any{
 		&s.ID, &s.Project, &s.Machine, &s.Agent,
@@ -757,7 +757,7 @@ const activityCoalesceSQLite = "COALESCE(NULLIF(ended_at, ''), " +
 const activityExprSQLite = "CAST(strftime('%s', " +
 	activityCoalesceSQLite + ") AS INTEGER)"
 
-var sidebarActivityExprSQLiteS = sqliteInstant("COALESCE(" +
+var sidebarActivityExprSQLiteS = SQLiteInstant("COALESCE(" +
 	"NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)")
 
 func sidebarStarredRootCTE(enabled bool) string {
@@ -900,7 +900,7 @@ func (db *DB) ListSessions(
 		// page from each group so the larger group can walk the time index.
 		ended := append([]ResolvedSort(nil), rs...)
 		ended[0].Sort.expr = func(*QueryBuilder, SessionFilter) string {
-			return sqliteInstant(activityCoalesceSQLite)
+			return SQLiteInstant(activityCoalesceSQLite)
 		}
 		withEnd := pageSQL("id", where+" AND ended_at IS NOT NULL AND ended_at != ''", ended)
 		withoutEnd := pageSQL("id", where+" AND (ended_at IS NULL OR ended_at = '')", rs)
@@ -999,7 +999,7 @@ func (db *DB) GetSidebarSessionIndex(
 			INSTR(COALESCE(first_message, ''), '<teammate-message') > 0
 		FROM sessions
 		WHERE ` + where + `
-		ORDER BY ` + sqliteInstant(activityCoalesceSQLite) + ` DESC, id DESC`
+		ORDER BY ` + SQLiteInstant(activityCoalesceSQLite) + ` DESC, id DESC`
 
 	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1084,7 +1084,7 @@ func sidebarRootPageQuery(f SessionFilter, cur SessionCursor, predicates sidebar
 	cursorWhere := ""
 	if f.Cursor != "" {
 		cursorWhere = "WHERE (activity, id) < (" +
-			sqliteInstant(pageBuilder.Add(cur.EndedAt)) + ", " +
+			SQLiteInstant(pageBuilder.Add(cur.EndedAt)) + ", " +
 			pageBuilder.Add(cur.ID) + ")"
 	}
 	query := `
@@ -1137,10 +1137,10 @@ func sidebarRecentWhere(f SessionFilter) string {
 // Stale parent-index statistics can make SQLite scan all children once per
 // ancestor. Keep up on the outside and seek sessions by primary key.
 func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, window int) string {
-	activity := sqliteInstant(activityCoalesceSQLite)
+	activity := SQLiteInstant(activityCoalesceSQLite)
 	bound, recentBound, rootBound := "", "", ""
 	if f.Cursor != "" {
-		bound = "bound(activity, id) AS (SELECT " + sqliteInstant("?") + ", ?),"
+		bound = "bound(activity, id) AS (SELECT " + SQLiteInstant("?") + ", ?),"
 		recentBound = " AND " + activity + " <= (SELECT activity FROM bound)"
 		rootBound = " AND (root_activity.activity, root_activity.id) < (SELECT activity, id FROM bound)"
 	}
@@ -2305,7 +2305,7 @@ func upsertSessionExec(
 	result := sessionUpsertResult{
 		inserted:                 errors.Is(err, sql.ErrNoRows),
 		structuredPRLinksChanged: err == nil && previousStructuredPRLinks != EncodePRLinks(s.PRLinks),
-		stale:                    err == nil && previousDataVersion > 0 && previousDataVersion < dataVersion,
+		stale:                    err == nil && previousDataVersion > 0 && previousDataVersion < DataVersion,
 		previousProject:          previousProject,
 		currentProject:           s.Project,
 	}
@@ -2608,7 +2608,7 @@ func openCodeSessionSQL(alias string) string {
 // session cannot spawn itself, and treating the edge as evidence would
 // make the row its own parent and drop it from the hierarchy roots. The
 // same guard is applied wherever spawn edges are enumerated (the driver
-// sets below, clearDanglingSubagentParentQuery, SubagentChildSessionIDs).
+// sets below, ClearDanglingSubagentParentQuery, SubagentChildSessionIDs).
 // Push references remain transcript metadata and never grant hierarchy writes.
 const activeSubagentSpawnerSQL = `NOT EXISTS (
 	SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = tc.session_id
@@ -2871,7 +2871,7 @@ func linkSubagentSessionsForSessionsQuery(ph string) string {
 	` + subagentLinkConditions
 }
 
-// clearDanglingSubagentParentQuery repairs a captured former child whose LAST spawn
+// ClearDanglingSubagentParentQuery repairs a captured former child whose LAST spawn
 // edge was removed together with its spawner: both UNION branches of the
 // linking statement select from remaining tool_calls, so an edge-less child
 // can never be re-resolved there, and its parent now points at a session
@@ -2882,7 +2882,7 @@ func linkSubagentSessionsForSessionsQuery(ph string) string {
 // proves membership), so the safer failure mode is to keep the historical
 // claim. relationship_type stays 'subagent'; if an edge reappears, linking
 // re-parents the NULL-parent row (see the null-safe IS NOT predicate).
-func clearDanglingSubagentParentQuery(ph string) string {
+func ClearDanglingSubagentParentQuery(ph string) string {
 	return `
 	UPDATE sessions AS s
 	SET parent_session_id = NULL,
@@ -3158,7 +3158,7 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 		cleanupSeeds := `(SELECT session_id
 			FROM subagent_parent_cleanup_queue WHERE session_id IN ` + ph + `)`
 		res, err := tx.ExecContext(ctx,
-			clearDanglingSubagentParentQuery(cleanupSeeds), args...,
+			ClearDanglingSubagentParentQuery(cleanupSeeds), args...,
 		)
 		if err != nil {
 			return 0, fmt.Errorf(
@@ -5041,7 +5041,7 @@ func (db *DB) ListStaleForkSessionOwnerships(ctx context.Context,
 			" AND relationship_type = 'fork' AND data_version < ?"+
 			" AND file_path IS NOT NULL"+
 			" ORDER BY file_path, id",
-		agent, dataVersion,
+		agent, DataVersion,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("listing stale fork session ownerships: %w", err)
@@ -5082,7 +5082,7 @@ func (db *DB) ListStaleForkSessionIDsByFilePath(ctx context.Context,
 			" AND source_missing_at IS NULL"+
 			" AND relationship_type = 'fork' AND data_version < ?"+
 			" ORDER BY id",
-		path, agent, dataVersion,
+		path, agent, DataVersion,
 	)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -6745,7 +6745,7 @@ func (db *DB) GetProjects(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
 ) ([]ProjectInfo, error) {
-	rows, err := db.Reader().QueryContext(ctx, projectsSQL(excludeOneShot, excludeAutomated))
+	rows, err := db.Reader().QueryContext(ctx, ProjectsSQL(excludeOneShot, excludeAutomated))
 	if err != nil {
 		return nil, fmt.Errorf("querying projects: %w", err)
 	}
@@ -6762,7 +6762,7 @@ func (db *DB) GetProjects(
 	return projects, rows.Err()
 }
 
-func projectsSQL(excludeOneShot, excludeAutomated bool) string {
+func ProjectsSQL(excludeOneShot, excludeAutomated bool) string {
 	q := `SELECT project, COUNT(*) as session_count
 		FROM sessions
 		WHERE message_count > 0
@@ -6818,7 +6818,7 @@ func (db *DB) GetAgents(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
 ) ([]AgentInfo, error) {
-	rows, err := db.Reader().QueryContext(ctx, agentsSQL(excludeOneShot, excludeAutomated))
+	rows, err := db.Reader().QueryContext(ctx, AgentsSQL(excludeOneShot, excludeAutomated))
 	if err != nil {
 		return nil, fmt.Errorf("querying agents: %w", err)
 	}
@@ -6835,7 +6835,7 @@ func (db *DB) GetAgents(
 	return agents, rows.Err()
 }
 
-func agentsSQL(excludeOneShot, excludeAutomated bool) string {
+func AgentsSQL(excludeOneShot, excludeAutomated bool) string {
 	q := `SELECT agent, COUNT(*) as session_count
 		FROM sessions
 		WHERE message_count > 0 AND agent <> ''
@@ -7087,8 +7087,8 @@ func (r *activityRow) Scan(dest ...any) error {
 }
 
 // ScanSessionRows reads a store's session projection and optional trailing recent sort key.
-func ScanSessionRows(rows *sql.Rows, includeSource, activity bool, scan func(rowScanner, bool) (Session, error)) ([]Session, error) {
-	var row rowScanner = rows
+func ScanSessionRows(rows *sql.Rows, includeSource, activity bool, scan func(RowScanner, bool) (Session, error)) ([]Session, error) {
+	var row RowScanner = rows
 	var recent activityRow
 	if activity {
 		recent.Rows = rows
@@ -8031,20 +8031,20 @@ func (db *DB) lockWriterCtx(ctx context.Context) error {
 }
 
 var (
-	cacheWriteWait    = time.Second
-	errCacheWriteBusy = errors.New("cache write skipped: archive writer busy")
+	CacheWriteWait    = time.Second
+	ErrCacheWriteBusy = errors.New("cache write skipped: archive writer busy")
 )
 
-// beginCacheWrite bounds writer acquisition but leaves the transaction on the request context.
-func (db *DB) beginCacheWrite(ctx context.Context) (*sql.Tx, func(), error) {
-	waitCtx, cancel := context.WithTimeout(ctx, cacheWriteWait)
+// BeginCacheWrite bounds writer acquisition but leaves the transaction on the request context.
+func (db *DB) BeginCacheWrite(ctx context.Context) (*sql.Tx, func(), error) {
+	waitCtx, cancel := context.WithTimeout(ctx, CacheWriteWait)
 	defer cancel()
 	busy := func(err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if waitCtx.Err() != nil {
-			return errCacheWriteBusy
+			return ErrCacheWriteBusy
 		}
 		return err
 	}
@@ -8228,7 +8228,7 @@ func (db *DB) loadSessionMirrorSnapshot(ctx context.Context, id string, afterSes
 		afterSession()
 	}
 	result := &SessionMirrorSnapshot{Session: *session}
-	if err := tx.QueryRowContext(ctx, `SELECT `+activityLaunchedSQL()+` FROM sessions s WHERE s.id = ?`, id).Scan(&result.IsLaunched); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT `+ActivityLaunchedSQL()+` FROM sessions s WHERE s.id = ?`, id).Scan(&result.IsLaunched); err != nil {
 		return nil, err
 	}
 	if result.Messages, err = AllMessagesWithQuerier(ctx, tx, id, selectMessageCols); err != nil {

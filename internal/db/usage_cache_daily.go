@@ -36,7 +36,7 @@ func (db *DB) GetDailyUsageUncached(
 	ctx context.Context, filter UsageFilter,
 ) (DailyUsageResult, error) {
 	defer db.holdUsageRollup()()
-	kind := usageQueryKindToken
+	kind := UsageQueryKindToken
 	if filter.ActiveSince == "" && filter.Termination == "" {
 		kind = usageQueryKindDayTotals
 	}
@@ -49,7 +49,7 @@ func (db *DB) GetDailyUsageUncached(
 	// needs the full rollups to distinguish reasoning-only usage from zero.
 	for _, group := range facts.Groups {
 		if group.SessionID == usageDayTotalsSessionID && !group.hasTokens() {
-			snapshot, facts, resolver, err = db.queryUsageRollups(ctx, filter, usageQueryKindToken, true, 0)
+			snapshot, facts, resolver, err = db.queryUsageRollups(ctx, filter, UsageQueryKindToken, true, 0)
 			if err != nil {
 				return DailyUsageResult{}, err
 			}
@@ -61,7 +61,7 @@ func (db *DB) GetDailyUsageUncached(
 	return result, err
 }
 
-func (snapshot *usageQuerySnapshot) dropDeleted(
+func (snapshot *usageQuerySnapshot) DropDeleted(
 	results map[string]usageFillResult,
 ) {
 	if len(results) == 0 {

@@ -52,10 +52,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
     ON provider_freshness(updated_at);
 `
 
-// Increment dataVersion for parser changes; declare safe scopes in data_version_scope.go.
+// Increment DataVersion for parser changes; declare safe scopes in data_version_scope.go.
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 287
+	DataVersion                         = 287
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -77,13 +77,13 @@ const (
 	walCheckpointAttempts   = 3
 	walCheckpointRetryDelay = 250 * time.Millisecond
 	sqliteCacheSizeKiB      = -8 * 1024
-	bulkReadSlots           = 3
+	BulkReadSlots           = 3
 	quickReadReserve        = 2
 	ftsSearchSlots          = 3
 	contentScanSlots        = 3
 	readAheadSlots          = 16
-	readerMaxOpenConns      = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
-	usageCacheReaderConns   = 4
+	readerMaxOpenConns      = BulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
+	UsageCacheReaderConns   = 4
 	readerConnMaxIdleTime   = 5 * time.Minute
 )
 
@@ -319,8 +319,7 @@ type DB struct {
 	reader     atomic.Pointer[sql.DB]
 	reads      readRegistry
 	UsageCache *usageCacheManager
-	analyticsState
-	followers []Follower
+	followers  []Follower
 	// cacheGeneration advances when a pricing change or a reopen makes kept
 	// results stale.
 	cacheGeneration      atomic.Uint64
@@ -328,7 +327,7 @@ type DB struct {
 	afterSearchRead      func()
 	conversationTestHook func()
 	repairBatchHook      func()
-	trendsDisk           kept.Disk
+	TrendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
 	usageKept            kept.Memo[DailyUsageResult]
 	usageFlights         kept.Flights[DailyUsageResult]
@@ -426,7 +425,7 @@ type DB struct {
 
 	cjkFTSUnavailableLog sync.Once
 
-	bulkReads    readerLane
+	BulkReads    readerLane
 	ftsSearches  readerLane
 	contentScans readerLane
 	readAheads   readerLane
@@ -648,7 +647,7 @@ func (w *WriteHandle) QueryContext(
 	return rows, err
 }
 
-func (w *WriteHandle) QueryRow(ctx context.Context, query string, args ...any) rowScanner {
+func (w *WriteHandle) QueryRow(ctx context.Context, query string, args ...any) RowScanner {
 	w.owner.connMu.RLock()
 	defer w.owner.connMu.RUnlock()
 	db, err := w.current()
@@ -662,7 +661,7 @@ func (w *WriteHandle) QueryRow(ctx context.Context, query string, args ...any) r
 
 func (w *WriteHandle) QueryRowContext(
 	ctx context.Context, query string, args ...any,
-) rowScanner {
+) RowScanner {
 	w.owner.connMu.RLock()
 	defer w.owner.connMu.RUnlock()
 	db, err := w.current()
@@ -877,7 +876,7 @@ func (db *DB) waitForUsageRollups(ctx context.Context) error {
 
 type readerLane struct {
 	once         sync.Once
-	slots        chan struct{}
+	Slots        chan struct{}
 	waitMu       sync.Mutex
 	waitCount    int64
 	waitDuration time.Duration
@@ -885,11 +884,11 @@ type readerLane struct {
 
 func (lane *readerLane) tryAcquire(size int) (func(), bool) {
 	lane.once.Do(func() {
-		lane.slots = make(chan struct{}, size)
+		lane.Slots = make(chan struct{}, size)
 	})
 	select {
-	case lane.slots <- struct{}{}:
-		return func() { <-lane.slots }, true
+	case lane.Slots <- struct{}{}:
+		return func() { <-lane.Slots }, true
 	default:
 		return nil, false
 	}
@@ -918,21 +917,21 @@ func (lane *readerLane) acquire(ctx context.Context, size int, recordWait bool) 
 		}
 	}()
 	select {
-	case lane.slots <- struct{}{}:
-		return func() { <-lane.slots }, nil
+	case lane.Slots <- struct{}{}:
+		return func() { <-lane.Slots }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 }
 
-// holdFill grants a place to an analytics fill whose requests timed out. One
+// HoldFill grants a place to an analytics fill whose requests timed out. One
 // bulk read place stays free of held fills for requests still being waited on.
 // A read pause means the pools are about to close, so nothing is held then.
-func (db *DB) holdFill() (func(), bool) {
+func (db *DB) HoldFill() (func(), bool) {
 	if db.readPause.Load() != nil {
 		return nil, false
 	}
-	return db.heldFills.tryAcquire(bulkReadSlots - 1)
+	return db.heldFills.tryAcquire(BulkReadSlots - 1)
 }
 
 // cancelHeldFills stops held fills so they release their connections.
@@ -942,12 +941,12 @@ func (db *DB) cancelHeldFills() {
 	}
 }
 
-func (db *DB) tryAcquireBulkRead() (func(), bool) {
-	return db.bulkReads.tryAcquire(bulkReadSlots)
+func (db *DB) TryAcquireBulkRead() (func(), bool) {
+	return db.BulkReads.tryAcquire(BulkReadSlots)
 }
 
 func (db *DB) AcquireBulkRead(ctx context.Context) (func(), error) {
-	return db.bulkReads.acquire(ctx, bulkReadSlots, true)
+	return db.BulkReads.acquire(ctx, BulkReadSlots, true)
 }
 
 func (db *DB) acquireFTSLane(ctx context.Context) (func(), error) {
@@ -1745,7 +1744,7 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 	}
 	if _, err := make(migrationColumns).applyColumnMigrations(
 		exportIdentityColumnMigrations,
-		func(query string, args ...any) rowScanner {
+		func(query string, args ...any) RowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		},
 		func(query string, args ...any) (sql.Result, error) {
@@ -1860,7 +1859,6 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		UsageCache: newUsageCacheManager(path),
 		usageKept:  newDailyUsageMemo(),
 	}
-	db.followArchive()
 	db.dataStale.Store(dataStale)
 	db.UsageCache.attachArchive(db)
 	db.reader.Store(reader)
@@ -1986,7 +1984,7 @@ func readOnlyRequiredSchema(ctx context.Context) (map[string][]string, error) {
 	return out, nil
 }
 
-func columnNames(queryRow func(string, ...any) rowScanner, table string) ([]string, error) {
+func columnNames(queryRow func(string, ...any) RowScanner, table string) ([]string, error) {
 	var encoded []byte
 	err := queryRow(`SELECT json_group_array(c.name ORDER BY c.cid)
  FROM sqlite_master AS t CROSS JOIN pragma_table_info(t.name) AS c
@@ -2125,7 +2123,7 @@ func checkReadOnlySchemaCompatibility(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
-func (db *DB) hasCursorUsageTable(ctx context.Context) bool {
+func (db *DB) HasCursorUsageTable(ctx context.Context) bool {
 	var n int
 	err := db.Reader().QueryRow(ctx,
 		"SELECT 1 FROM sqlite_master WHERE type='table' AND name='cursor_usage_events'",
@@ -2175,10 +2173,10 @@ func probeDatabaseConn(ctx context.Context,
 	if err != nil {
 		return false, false, false, false, err
 	}
-	if version > dataVersion {
+	if version > DataVersion {
 		return false, false, false, false, &DataVersionTooNewError{
 			DatabaseVersion: version,
-			BinaryVersion:   dataVersion,
+			BinaryVersion:   DataVersion,
 		}
 	}
 
@@ -2198,11 +2196,11 @@ func probeDatabaseConn(ctx context.Context,
 			return false, pending, pending && fullRebuild, pending, err
 		}
 	}
-	if version >= dataVersion {
+	if version >= DataVersion {
 		return false, false, false, false, nil
 	}
 	if !archiveOnly && !fullRebuild {
-		providers := ScopedDataVersionProviders(version, dataVersion)
+		providers := ScopedDataVersionProviders(version, DataVersion)
 		if providers != nil && len(providers) == 0 {
 			return false, false, false, false, nil
 		}
@@ -2256,8 +2254,8 @@ const usageCounterFillVersionBase = 1 << 30
 
 func isUsageCounterFillVersion(version int) bool {
 	version -= usageCounterFillVersionBase
-	return (version >= 0 && version <= dataVersion) ||
-		(version >= archiveOnlyVersionBase && version <= archiveOnlyVersionBase+dataVersion)
+	return (version >= 0 && version <= DataVersion) ||
+		(version >= archiveOnlyVersionBase && version <= archiveOnlyVersionBase+DataVersion)
 }
 
 // DecodeUserVersion returns the parser version and permanent archive-only mode.
@@ -2733,7 +2731,7 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE sessions ADD COLUMN is_truncated INTEGER NOT NULL DEFAULT 0",
 		},
 		{
-			// Non-destructive column add: no dataVersion bump and no
+			// Non-destructive column add: no DataVersion bump and no
 			// resync. The column defaults false and self-heals to true on
 			// the next incremental write of each row; a pre-migration
 			// archive simply reads false everywhere until then, which
@@ -2992,14 +2990,14 @@ WHEN OLD.ordinal IS NOT NEW.ordinal OR OLD.timestamp IS NOT NEW.timestamp BEGIN
     WHERE tool_call_id IN (SELECT id FROM tool_calls WHERE message_id = NEW.id);
 END;`
 
-const toolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_files_v1' AND value = 1)
+const ToolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_files_v1' AND value = 1)
     AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_file_activity'))`
 
 const toolCallFilesCursorKey = "tool_call_files_cursor"
 
 var toolCallFilesBatchSize = 5000
 
-func backfillToolCallFilesLocked(ctx context.Context, w *WriteHandle) error {
+func BackfillToolCallFilesLocked(ctx context.Context, w *WriteHandle) error {
 	for done := false; !done; {
 		var err error
 		if done, err = backfillToolCallFilesBatchLocked(ctx, w); err != nil {
@@ -3014,7 +3012,7 @@ func backfillToolCallFilesLocked(ctx context.Context, w *WriteHandle) error {
 // between batches.
 func backfillToolCallFilesBatchLocked(ctx context.Context, w *WriteHandle) (bool, error) {
 	var done bool
-	if err := w.QueryRow(ctx, "SELECT "+toolCallFilesReady).Scan(&done); err != nil {
+	if err := w.QueryRow(ctx, "SELECT "+ToolCallFilesReady).Scan(&done); err != nil {
 		return false, fmt.Errorf("checking file activity copy: %w", err)
 	}
 	if done {
@@ -3162,7 +3160,7 @@ func applySchemaColumnMigrations(ctx context.Context, w *WriteHandle, progress O
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, usageChangeJournalTriggerDropsSQL); err != nil {
+	if _, err := tx.ExecContext(ctx, UsageChangeJournalTriggerDropsSQL); err != nil {
 		return fmt.Errorf("dropping usage change journal triggers: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, provider_freshnessDDL); err != nil {
@@ -3172,7 +3170,7 @@ func applySchemaColumnMigrations(ctx context.Context, w *WriteHandle, progress O
 
 	if _, err := make(migrationColumns).applyColumnMigrations(
 		schemaColumnMigrations(),
-		func(query string, args ...any) rowScanner {
+		func(query string, args ...any) RowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		},
 		tx.Exec,
@@ -3214,7 +3212,7 @@ type migrationColumns map[string][]string
 
 func (columns migrationColumns) applyColumnMigrations(
 	migrations []schemaColumnMigration,
-	queryRow func(string, ...any) rowScanner,
+	queryRow func(string, ...any) RowScanner,
 	exec func(string, ...any) (sql.Result, error),
 	progress OpenProgressFunc,
 ) (map[string]bool, error) {
@@ -3280,7 +3278,7 @@ var pathEvidenceRepublishSQL = []string{
 
 // republishPathEvidenceMigration refreshes active conversation exports when
 // previously published paths become unverified. Each session gets a revision.
-func republishPathEvidenceMigration(queryRow func(string, ...any) rowScanner, exec func(string, ...any) (sql.Result, error)) error {
+func republishPathEvidenceMigration(queryRow func(string, ...any) RowScanner, exec func(string, ...any) (sql.Result, error)) error {
 	var tables int
 	if err := queryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('archive_metadata', 'conversation_session_changes', 'conversation_tool_changes')`).Scan(&tables); err != nil {
 		return fmt.Errorf("checking conversation export tables: %w", err)
@@ -3316,7 +3314,7 @@ func repairLegacySchemaBeforeInit(ctx context.Context, w *WriteHandle, progress 
 
 	if _, err := make(migrationColumns).applyColumnMigrations(
 		legacySchemaColumnMigrations(),
-		func(query string, args ...any) rowScanner {
+		func(query string, args ...any) RowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		},
 		func(query string, args ...any) (sql.Result, error) {
@@ -3635,7 +3633,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 				return fmt.Errorf("creating %s: %w", spec.name, err)
 			}
 		}
-		if err := backfillToolCallFilesLocked(ctx, w); err != nil {
+		if err := BackfillToolCallFilesLocked(ctx, w); err != nil {
 			return err
 		}
 	}
@@ -4288,11 +4286,11 @@ func (db *DB) createPartialIndexesLocked(ctx context.Context, w *WriteHandle) er
 	return ensureActiveSessionSourceAndInsightIndexesLocked(ctx, w)
 }
 
-var messageSessionRoleIndexColumns = []string{
+var MessageSessionRoleIndexColumns = []string{
 	"session_id", "role", "is_system", "has_thinking", "has_tool_use", "source_subtype",
 }
 
-var messageVelocityIndexColumns = []string{
+var MessageVelocityIndexColumns = []string{
 	"session_id", "ordinal", "role", "timestamp", "content_length",
 	"model", "is_system", "source_subtype", "source_type", "has_thinking",
 }
@@ -4907,7 +4905,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
-		OR NOT `+toolCallFilesReady+`
+		OR NOT `+ToolCallFilesReady+`
 		OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey,
@@ -4917,19 +4915,19 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 	if needed {
 		return true, nil
 	}
-	wide, err := indexHasColumns(ctx, w, "idx_messages_velocity", messageVelocityIndexColumns)
+	wide, err := IndexHasColumns(ctx, w, "idx_messages_velocity", MessageVelocityIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}
-	wide, err = indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	wide, err = IndexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}
-	wide, err = indexHasColumns(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns)
+	wide, err = IndexHasColumns(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}
-	wide, err = indexHasColumns(ctx, w, "idx_sessions_message_count", sessionMessageCountIndexColumns)
+	wide, err = IndexHasColumns(ctx, w, "idx_sessions_message_count", sessionMessageCountIndexColumns)
 	return !wide, err
 }
 
@@ -5389,7 +5387,7 @@ func (db *DB) MarkDataCurrent() {
 
 // CurrentDataVersion returns the current parser data version.
 func CurrentDataVersion() int {
-	return dataVersion
+	return DataVersion
 }
 
 // Vacuum runs VACUUM on the database to reclaim space.
@@ -5445,7 +5443,6 @@ func openAndInitDSN(
 		searchRepairQueued: make(chan struct{}, 1),
 		usageKept:          newDailyUsageMemo(),
 	}
-	db.followArchive()
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.openReaderDSN(readerDSN)
@@ -5884,7 +5881,7 @@ func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfil
 		if err := backfillSessionPRLinksTx(ctx, tx); err != nil {
 			return err
 		}
-		return advanceDataVersionForArchive(ctx, tx, dataVersion, db.UsageOnlyStorage())
+		return advanceDataVersionForArchive(ctx, tx, DataVersion, db.UsageOnlyStorage())
 	})
 }
 
@@ -5917,7 +5914,7 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 	// This additive search column requires no schema-repair rebuild.
 	if _, err := make(migrationColumns).applyColumnMigrations(
 		[]schemaColumnMigration{{"messages", "dialogue_text", "ALTER TABLE messages ADD COLUMN dialogue_text TEXT"}},
-		func(query string, args ...any) rowScanner { return w.QueryRowContext(ctx, query, args...) },
+		func(query string, args ...any) RowScanner { return w.QueryRowContext(ctx, query, args...) },
 		func(query string, args ...any) (sql.Result, error) { return w.ExecContext(ctx, query, args...) },
 		progress,
 	); err != nil {
@@ -6018,7 +6015,7 @@ func (db *DB) CloseContext(ctx context.Context) error {
 	// A detached fill can reach the cache after its last query. Finish or
 	// prevent lazy initialization before disabling disk access.
 	db.trendsDiskOnce.Do(func() {})
-	db.trendsDisk.Close()
+	db.TrendsDisk.Close()
 	var cacheErr error
 	if db.UsageCache != nil {
 		cacheErr = db.UsageCache.Close()
@@ -6085,12 +6082,12 @@ func SetCloseDrainTimeoutForTest(d time.Duration) (restore func()) {
 	return func() { closeDrainTimeout = prev }
 }
 
-// pauseReadsLocked holds new ReadHandle queries until reopenLockedWithBarrier
+// PauseReadsLocked holds new ReadHandle queries until reopenLockedWithBarrier
 // installs a fresh reader pool or the returned resume function runs. The caller
 // must hold db.Mu for the entire paused interval so no other db.Mu-holding
 // method can block on paused reads and deadlock Reopen. In-flight queries that
 // already leased a connection keep running and drain in closeConnectionsLocked.
-func (db *DB) pauseReadsLocked() func() {
+func (db *DB) PauseReadsLocked() func() {
 	ch := make(chan struct{})
 	db.connMu.Lock()
 	if prev := db.readPause.Swap(&ch); prev != nil {
@@ -6152,7 +6149,7 @@ func (db *DB) WithArchiveSwap(
 	db.StopUsageCacheBackfill()
 	db.stopWALCheckpointLoop()
 	db.Mu.Lock()
-	resumeReads := db.pauseReadsLocked()
+	resumeReads := db.PauseReadsLocked()
 	swap := &ArchiveSwap{db: db}
 	err := func() error {
 		defer db.Mu.Unlock()

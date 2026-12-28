@@ -141,7 +141,7 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 			name:            "v0.6 archive with range insight",
 			schema:          v06LegacySchema,
 			wantInsightDate: "2026-02-23",
-			userVersion:     dataVersion,
+			userVersion:     DataVersion,
 			wantVersion:     fullRebuildDataVersion() - 1,
 		},
 	}
@@ -246,11 +246,11 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 		version     int
 		archiveOnly bool
 	}{
-		{usageCounterFillVersionBase + dataVersion, false},
-		{usageCounterFillVersionBase + archiveOnlyVersionBase + dataVersion, true},
+		{usageCounterFillVersionBase + DataVersion, false},
+		{usageCounterFillVersionBase + archiveOnlyVersionBase + DataVersion, true},
 	} {
 		decoded, archiveOnly := DecodeUserVersion(tc.version)
-		assert.Equal(t, dataVersion, decoded)
+		assert.Equal(t, DataVersion, decoded)
 		assert.Equal(t, tc.archiveOnly, archiveOnly)
 	}
 	d := testDB(t)
@@ -282,7 +282,7 @@ func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
 		)`)
 	require.NoError(t, err, "insert legacy child")
 	_, err = conn.ExecContext(t.Context(), fmt.Sprintf(
-		"PRAGMA user_version = %d", dataVersion,
+		"PRAGMA user_version = %d", DataVersion,
 	))
 	require.NoError(t, err, "set current data version")
 	require.NoError(t, conn.Close(), "close legacy database")
@@ -321,7 +321,7 @@ func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) 
 		END;`)
 	require.NoError(t, err, "prepare failing legacy migration")
 	_, err = conn.ExecContext(t.Context(), fmt.Sprintf(
-		"PRAGMA user_version = %d", dataVersion,
+		"PRAGMA user_version = %d", DataVersion,
 	))
 	require.NoError(t, err, "set current data version")
 	require.NoError(t, conn.Close(), "close legacy database")
@@ -367,7 +367,7 @@ func TestLegacySchemaAddsArtifactImportAuthorityNonDestructively(t *testing.T) {
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), legacyArchiveRows)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", dataVersion))
+	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", DataVersion))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 

@@ -265,7 +265,7 @@ func (db *DB) GetSessionPlanUsage(
 }
 
 func sessionPlanUsageWithQuerier(
-	ctx context.Context, q messageRowsQuerier, sessionID string,
+	ctx context.Context, q MessageRowsQuerier, sessionID string,
 ) (*SessionPlanUsage, error) {
 	rows, err := q.QueryContext(ctx,
 		`SELECT `+SessionPlanUsageColumns+` FROM session_plan_usage WHERE session_id = ?`,
@@ -306,7 +306,7 @@ func (db *DB) PlanUsageFingerprints(
 }
 
 func appendPlanUsageFingerprints(
-	ctx context.Context, q messageRowsQuerier, out map[string]string, sessionIDs []string,
+	ctx context.Context, q MessageRowsQuerier, out map[string]string, sessionIDs []string,
 ) error {
 	args := make([]any, len(sessionIDs))
 	for i, id := range sessionIDs {

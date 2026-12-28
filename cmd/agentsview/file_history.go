@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/publish"
@@ -53,7 +54,7 @@ func newFileCommand() *cobra.Command {
 		p.Path = raw
 		resolvedPath := db.ResolveRecordedPath(raw, "")
 		if since != "" {
-			p.Since, err = db.ParseWindowPoint(since, time.Now())
+			p.Since, err = analyticsdb.ParseWindowPoint(since, time.Now())
 			if err != nil {
 				return cliUsageError(fmt.Errorf("--since: %w", err), "")
 			}

@@ -26,7 +26,7 @@ func MirrorDataVersion(version int, hasImageText bool) int {
 }
 
 // CurrentMirrorDataVersion is the version mirror sessions written now carry.
-func CurrentMirrorDataVersion() int { return MirrorDataVersion(dataVersion, false) }
+func CurrentMirrorDataVersion() int { return MirrorDataVersion(DataVersion, false) }
 
 type ImageTextOccurrence struct {
 	CallID, EventID int64
@@ -233,7 +233,7 @@ func (db *DB) SessionImageTextRowsBySession(ctx context.Context, ids []string) (
 	return out, tx.Commit()
 }
 
-func sessionImageTextRows(ctx context.Context, q messageRowsQuerier, ids []string) ([]ImageTextRow, error) {
+func sessionImageTextRows(ctx context.Context, q MessageRowsQuerier, ids []string) ([]ImageTextRow, error) {
 	selected, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err

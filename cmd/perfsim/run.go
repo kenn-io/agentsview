@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	syncengine "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -24,13 +25,13 @@ type observation struct {
 type report struct {
 	Provenance       buildProvenance `json:"provenance"`
 	completedUpdates int
-	Options          options       `json:"options"`
-	GoVersion        string        `json:"go_version"`
-	GOOS             string        `json:"goos"`
-	GOARCH           string        `json:"goarch"`
-	Observations     []observation `json:"observations"`
-	Initial          db.Stats      `json:"initial_stats"`
-	Final            db.Stats      `json:"final_stats"`
+	Options          options           `json:"options"`
+	GoVersion        string            `json:"go_version"`
+	GOOS             string            `json:"goos"`
+	GOARCH           string            `json:"goarch"`
+	Observations     []observation     `json:"observations"`
+	Initial          analyticsdb.Stats `json:"initial_stats"`
+	Final            analyticsdb.Stats `json:"final_stats"`
 }
 
 func (r *report) measure(phase, name string, fn func() error) error {

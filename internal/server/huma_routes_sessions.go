@@ -23,6 +23,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/launch"
@@ -737,12 +738,12 @@ func projectSessionToolSequenceCall(
 func (s *Server) humaGetSessionActivity(
 	ctx context.Context,
 	in *idPathInput,
-) (*jsonOutput[*db.SessionActivityResponse], error) {
+) (*jsonOutput[*analyticsdb.SessionActivityResponse], error) {
 	resp, err := s.db.GetSessionActivity(ctx, in.ID)
 	if err != nil {
 		return nil, serverError(err)
 	}
-	return &jsonOutput[*db.SessionActivityResponse]{Body: resp}, nil
+	return &jsonOutput[*analyticsdb.SessionActivityResponse]{Body: resp}, nil
 }
 
 func (s *Server) humaSessionTiming(

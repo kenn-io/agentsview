@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/signals"
@@ -229,7 +230,7 @@ func TestSkillAnalyticsBothBackends(t *testing.T) {
 					AnalyticsRequest: window, Granularity: tc.granularity,
 				})
 				require.NoError(t, err)
-				assert.Equal(t, []db.SkillTrendEntry{{Date: tc.date, BySkill: map[string]int{"review": 1}}}, got.Trend, "granularity %q", tc.granularity)
+				assert.Equal(t, []analyticsdb.SkillTrendEntry{{Date: tc.date, BySkill: map[string]int{"review": 1}}}, got.Trend, "granularity %q", tc.granularity)
 			}
 
 			_, err := svc.SkillAnalytics(t.Context(), service.SkillAnalyticsRequest{Granularity: "year"})

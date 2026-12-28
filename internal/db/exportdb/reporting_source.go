@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -33,7 +34,7 @@ type reportingExportSource struct {
 	activitySessions    []reportingSourceSession
 	activityEvents      []activity.ActivityEvent
 	usageSessions       []activity.SessionMeta
-	usageCandidates     []db.ActivityReportUsageCandidate
+	usageCandidates     []analyticsdb.ActivityReportUsageCandidate
 	reportedUsage       map[time.Time][]activity.UsageRow
 	standaloneUsage     []activity.UsageRow
 	accountUsage        []reportingAccountRow
@@ -72,7 +73,7 @@ type reportingDaySource struct {
 	activityIDs        []string
 	activityEvents     []activity.ActivityEvent
 	usageSessions      []activity.SessionMeta
-	usageCandidates    []db.ActivityReportUsageCandidate
+	usageCandidates    []analyticsdb.ActivityReportUsageCandidate
 	reportedUsage      []activity.UsageRow
 	standaloneUsage    []activity.UsageRow
 	accountUsage       []reportingAccountRow
@@ -115,7 +116,7 @@ func (store *Export) loadReportingExportSource(
 	source := reportingExportSource{
 		activityEvents:  []activity.ActivityEvent{},
 		usageSessions:   []activity.SessionMeta{},
-		usageCandidates: []db.ActivityReportUsageCandidate{},
+		usageCandidates: []analyticsdb.ActivityReportUsageCandidate{},
 		standaloneUsage: []activity.UsageRow{},
 		createdAt:       map[string]time.Time{},
 		references:      map[string]export.ProjectReference{},
@@ -133,7 +134,7 @@ func (store *Export) loadReportingExportSource(
 	if err != nil {
 		return source, fmt.Errorf("resolve reporting source range: %w", err)
 	}
-	rangeStartUTC, rangeEndUTC := db.ActivityReportRangeBoundsUTC(query)
+	rangeStartUTC, rangeEndUTC := analyticsdb.ActivityReportRangeBoundsUTC(query)
 	sessions, activityIDs, err := store.ActivityReportSessionsFrom(
 		ctx,
 		tx,
@@ -213,7 +214,7 @@ func (store *Export) loadReportingExportSource(
 	}); err != nil {
 		return source, fmt.Errorf("querying reported session costs: %w", err)
 	}
-	var complete []db.ActivityReportUsageCandidate
+	var complete []analyticsdb.ActivityReportUsageCandidate
 	if len(reportedIDs) > 0 {
 		complete, err = store.QueryActivityReportUsageCandidatesFrom(ctx, tx, db.SortedKeys(reportedIDs), "", "9999", true)
 		if err != nil {
@@ -234,10 +235,10 @@ func (store *Export) loadReportingExportSource(
 			}
 			spans[candidate.Scan.SessionID] = span
 		}
-		usageCandidates = slices.DeleteFunc(usageCandidates, func(row db.ActivityReportUsageCandidate) bool {
+		usageCandidates = slices.DeleteFunc(usageCandidates, func(row analyticsdb.ActivityReportUsageCandidate) bool {
 			return reportedIDs[row.Scan.SessionID]
 		})
-		rows, _, err := db.MaterializeActivityReportUsageCandidates(complete, nil, nil, nil, rateMemo.Resolver, rateMemo, false)
+		rows, _, err := analyticsdb.MaterializeActivityReportUsageCandidates(complete, nil, nil, nil, rateMemo.Resolver, rateMemo, false)
 		if err != nil {
 			return source, err
 		}
@@ -430,7 +431,7 @@ func (src reportingExportSource) forDate(
 
 	lowerBound := db.PaddedUTCBound(date.Format(time.RFC3339), -14)
 	upperBound := db.PaddedUTCBound(end.Format(time.RFC3339), 14)
-	usageCandidates := filterReportingRows(src.usageCandidates, func(candidate *db.ActivityReportUsageCandidate) bool {
+	usageCandidates := filterReportingRows(src.usageCandidates, func(candidate *analyticsdb.ActivityReportUsageCandidate) bool {
 		return candidate.Scan.Ts >= lowerBound && candidate.Scan.Ts <= upperBound
 	})
 	reportedUsage := src.reportedUsage[date]

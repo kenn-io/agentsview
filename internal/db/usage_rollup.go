@@ -62,7 +62,7 @@ const usageRollupBuilders = 2
 
 var usageTimezoneIdentityCache sync.Map
 
-func usageTimezoneIdentityFor(
+func UsageTimezoneIdentityFor(
 	location *time.Location, _ []usageQueryInterval,
 ) usageTimezoneIdentity {
 	if location == nil {
@@ -264,7 +264,7 @@ func (c *usageRollupCoordinator) Ensure(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	identity := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
+	identity := UsageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
 	conn, err := c.cache.DB.Conn(ctx)
 	if err != nil {
 		return nil, usageRollupMetrics{}, err
@@ -283,7 +283,7 @@ func (c *usageRollupCoordinator) Ensure(
 	// The catalog digest only keys single-flight; staleness is per session.
 	catalogHash := snapshot.PricingIdentity
 	batch := snapshot
-	batch.Sessions = make([]usageQuerySession, 0, len(stale))
+	batch.Sessions = make([]UsageQuerySession, 0, len(stale))
 	batch.Versions = make([]usageSourceVersion, 0, len(stale))
 	for i, session := range snapshot.Sessions {
 		if stale[session.ID] {
@@ -312,7 +312,7 @@ func (c *usageRollupCoordinator) ensureWindow(
 	c.mu.Lock()
 	call := c.calls[key]
 	if call == nil {
-		zoneKey := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals).Key
+		zoneKey := UsageTimezoneIdentityFor(snapshot.location, snapshot.Intervals).Key
 		zone := c.zones[zoneKey]
 		if zone == nil {
 			zone = &sync.Mutex{}
@@ -487,7 +487,7 @@ func (c *usageRollupCoordinator) ensureNow(
 	fills map[string]usageFillResult, resolver *export.PricingResolver, catalogHash string,
 	canInstall func() bool,
 ) (map[string]usageRollupInstall, usageRollupMetrics, error) {
-	identity := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
+	identity := UsageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
 	pricing := NewUsagePricingIdentities(resolver)
 	var err error
 	var metrics usageRollupMetrics
@@ -536,7 +536,7 @@ func (c *usageRollupCoordinator) ensureAttempt(
 			return installs, err == nil, usageRollupMetrics{}, err
 		}
 	}
-	staleSessions := make(map[string]usageQuerySession, len(stale))
+	staleSessions := make(map[string]UsageQuerySession, len(stale))
 	staleVersions := make(map[string]usageSourceVersion, len(stale))
 	staleFills := make(map[string]usageFillResult, len(stale))
 	for _, session := range snapshot.Sessions {
@@ -728,7 +728,7 @@ func readUsageRollupInstalls(
 			delete(installs, usageRollupCursorSessionID)
 		}
 	}
-	sessions := make(map[string]usageQuerySession, len(snapshot.Sessions))
+	sessions := make(map[string]UsageQuerySession, len(snapshot.Sessions))
 	for _, session := range snapshot.Sessions {
 		sessions[session.ID] = session
 	}
@@ -1079,12 +1079,12 @@ func usageRollupCallKey(
 ) string {
 	digest := sha256.New()
 	writeUsageHashString(digest,
-		usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals).Key)
+		UsageTimezoneIdentityFor(snapshot.location, snapshot.Intervals).Key)
 	writeUsageHashString(digest, catalogHash)
 	writeUsageHashBool(digest, snapshot.deferAccountBuild)
 	writeUsageHashInt64(digest, snapshot.CursorHighWater)
 	writeUsageHashInt64(digest, snapshot.ChangeRevision)
-	sessions := make(map[string]usageQuerySession, len(snapshot.Sessions))
+	sessions := make(map[string]UsageQuerySession, len(snapshot.Sessions))
 	for _, session := range snapshot.Sessions {
 		sessions[session.ID] = session
 	}
@@ -1138,7 +1138,7 @@ type usageBakedSession struct {
 	UserMessageCount                              int
 }
 
-func bakedUsageSession(session usageQuerySession) usageBakedSession {
+func bakedUsageSession(session UsageQuerySession) usageBakedSession {
 	groupLabel := ""
 	if session.GroupKey != "" {
 		groupLabel = parser.HermesCronJobName(session.GroupKey, session.SessionName)

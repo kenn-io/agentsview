@@ -1112,7 +1112,7 @@ func candidateFilter(temp, alias, table string, n, threshold int64) substringFil
 
 // sessionNarrower returns nil unless every searched branch has a
 // bounded candidate set.
-func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, groups [][]string, readAhead func(context.Context, messageRowsQuerier, string, ...any)) func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) {
+func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, groups [][]string, readAhead func(context.Context, MessageRowsQuerier, string, ...any)) func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) {
 	var queries, idQueries []string
 	var count int64
 	branches := []struct {

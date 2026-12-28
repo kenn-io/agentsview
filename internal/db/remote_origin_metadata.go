@@ -186,7 +186,7 @@ func loadLocalOriginMetadataTx(
 		if err != nil {
 			return RemoteOriginMetadataSnapshot{}, err
 		}
-		currentRev, err = readArchiveMetadataInt64Tx(ctx, tx, archiveMetadataProjectIdentityRevisionKey)
+		currentRev, err = readArchiveMetadataInt64Tx(ctx, tx, ArchiveMetadataProjectIdentityRevisionKey)
 		if err != nil {
 			return RemoteOriginMetadataSnapshot{}, err
 		}

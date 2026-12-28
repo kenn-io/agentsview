@@ -169,7 +169,7 @@ func (db *DB) BuildRecallEvidenceWindow(
 
 func buildRecallEvidenceWindow(
 	ctx context.Context,
-	queryer messageRowsQuerier,
+	queryer MessageRowsQuerier,
 	sessionID string,
 	messageStartOrdinal int,
 	messageEndOrdinal int,

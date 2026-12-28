@@ -202,7 +202,7 @@ func TestPriceUsageFactRoundsEachSurvivor(t *testing.T) {
 			InputPerMTok: money.Money{Microdollars: 1},
 		},
 	}})
-	input := usagePriceInput{ReportedModel: "model-a", Fact: usagefacts.Fact{
+	input := UsagePriceInput{ReportedModel: "model-a", Fact: usagefacts.Fact{
 		Model: "model-a", InputTokens: 500_000, RequestScoped: true,
 	}}
 
@@ -228,7 +228,7 @@ func TestPriceUsageFactSelectsRequestBand(t *testing.T) {
 		},
 	}})
 
-	got, err := priceUsageFact(usagePriceInput{
+	got, err := priceUsageFact(UsagePriceInput{
 		ReportedModel: "model-a",
 		Fact: usagefacts.Fact{
 			Model: "model-a", InputTokens: 101, RequestScoped: true,
@@ -248,7 +248,7 @@ func TestPriceUsageFactPreservesReportedAndAuthoritativeCosts(t *testing.T) {
 	resolver := export.NewPricingResolver(nil)
 	reported := int64(77)
 
-	ordinary, err := priceUsageFact(usagePriceInput{
+	ordinary, err := priceUsageFact(UsagePriceInput{
 		ReportedModel: "model-a",
 		Fact: usagefacts.Fact{
 			Model: "model-a", ReportedCostMicrodollars: &reported,
@@ -260,7 +260,7 @@ func TestPriceUsageFactPreservesReportedAndAuthoritativeCosts(t *testing.T) {
 	assert.Nil(t, ordinary.AuthoritativeCost)
 	assert.Equal(t, 1, ordinary.Reported)
 
-	authoritative, err := priceUsageFact(usagePriceInput{
+	authoritative, err := priceUsageFact(UsagePriceInput{
 		ReportedModel: "model-a",
 		Fact: usagefacts.Fact{
 			Model: "model-a", ReportedCostMicrodollars: &reported,
@@ -282,7 +282,7 @@ func TestPriceUsageFactRateHashFollowsChargedRates(t *testing.T) {
 	reported := int64(77)
 	rateHash := func(providerID string, reportedCost *int64) string {
 		t.Helper()
-		priced, err := priceUsageFact(usagePriceInput{
+		priced, err := priceUsageFact(UsagePriceInput{
 			ProviderID: providerID, ReportedModel: "model-a",
 			Fact: usagefacts.Fact{
 				Model: "model-a", OutputTokens: 1_000,
@@ -313,7 +313,7 @@ func TestPriceUsageFactUsesBilledRatesForReportedCacheSavings(t *testing.T) {
 	}})
 	reported := int64(77)
 
-	got, err := priceUsageFact(usagePriceInput{
+	got, err := priceUsageFact(UsagePriceInput{
 		ProviderID:    "positai",
 		ReportedModel: "model-a",
 		Fact: usagefacts.Fact{
@@ -336,7 +336,7 @@ func TestPriceUsageFactPricesReasoningAsOutputWhenOutputIsZero(t *testing.T) {
 		},
 	}})
 
-	got, err := priceUsageFact(usagePriceInput{
+	got, err := priceUsageFact(UsagePriceInput{
 		ReportedModel: "model-a",
 		Fact: usagefacts.Fact{
 			Model: "model-a", ReasoningTokens: 7, RequestScoped: true,
@@ -356,7 +356,7 @@ func TestPriceUsageFactComputesCacheSavingsAndWebSearchFee(t *testing.T) {
 		},
 	}})
 
-	got, err := priceUsageFact(usagePriceInput{
+	got, err := priceUsageFact(UsagePriceInput{
 		ReportedModel: "model-a",
 		Fact: usagefacts.Fact{
 			Model: "model-a", CacheReadTokens: 1_000_000,
@@ -478,7 +478,7 @@ func TestPriceCopilotRequestsWithoutMessageOrdinal(t *testing.T) {
 					Source: tc.source, Model: "gpt-5.4", InputTokens: input,
 				})
 				require.True(t, ok)
-				got, err := priceUsageFact(usagePriceInput{ReportedModel: fact.Model, Fact: fact}, resolver)
+				got, err := priceUsageFact(UsagePriceInput{ReportedModel: fact.Model, Fact: fact}, resolver)
 				require.NoError(t, err)
 				total += got.Cost.Microdollars
 			}

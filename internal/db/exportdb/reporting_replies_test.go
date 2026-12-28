@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -40,7 +42,7 @@ func ambiguousTouchReportingFixture(t *testing.T) (*db.DB, ReportingExportOption
 func TestReportingAmbiguousTouchesShareOneGroup(t *testing.T) {
 	t.Parallel()
 	dCore, opts := ambiguousTouchReportingFixture(t)
-	d := New(dCore)
+	d := New(analyticsdb.New(dCore))
 	ctx := t.Context()
 	day, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
@@ -70,7 +72,7 @@ func TestReportingAmbiguousTouchesShareOneGroup(t *testing.T) {
 func TestReportingScopeLoadsOnlyCandidateReplies(t *testing.T) {
 	t.Parallel()
 	dCore, opts := ambiguousTouchReportingFixture(t)
-	d := New(dCore)
+	d := New(analyticsdb.New(dCore))
 	coretest.InsertSession(t, d.DB, "other", "other", func(s *db.Session) {
 		s.Agent, s.Machine = "codex", "local"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")

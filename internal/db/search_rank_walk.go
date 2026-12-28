@@ -16,7 +16,7 @@ var searchTierMatches = 1 << 16
 
 // searchTierFloor returns the lowest rowid of the newest searchTierMatches
 // eligible matches when older ones exist. Smaller result sets keep one tier.
-func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL string, matchArg any, innerWhereSQL string, args []any, readAhead func()) (int64, error) {
+func searchTierFloor(ctx context.Context, q MessageRowsQuerier, table, matchSQL string, matchArg any, innerWhereSQL string, args []any, readAhead func()) (int64, error) {
 	// The posting count bounds eligible matches before applying filters.
 	postingQuery := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` LIMIT 1 OFFSET ?`, "messages_fts", table)
 	more, err := func() (bool, error) {
@@ -108,7 +108,7 @@ type searchRankWalk struct {
 // A floor limits the walk to the first tier; it returns nil if that tier
 // cannot fill the page. The second return value reports overflow within a tier.
 func walkSearchRanks(
-	ctx context.Context, q messageRowsQuerier, table, innerWhereSQL string, ftsArgs []any, plainQuery string, need int, floor int64,
+	ctx context.Context, q MessageRowsQuerier, table, innerWhereSQL string, ftsArgs []any, plainQuery string, need int, floor int64,
 ) (*searchRankWalk, bool, error) {
 	if need > searchRankWalkMaxSessions {
 		return nil, false, nil

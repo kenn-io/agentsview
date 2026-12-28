@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 )
@@ -192,7 +193,7 @@ func (s *Server) resolveActivityReportBuildInputs(
 		return nil, err
 	}
 	if err := preflightActivityReportToken(tokenStore, selection, probe, allSessions); err != nil {
-		if errors.Is(err, db.ErrActivityReportTokenTooLong) {
+		if errors.Is(err, analyticsdb.ErrActivityReportTokenTooLong) {
 			return nil, apiError(http.StatusBadRequest,
 				"activity filters produce an oversized report ID")
 		}

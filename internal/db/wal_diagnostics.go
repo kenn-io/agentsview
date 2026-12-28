@@ -197,7 +197,7 @@ func (db *DB) walMaintenanceTick(ctx context.Context, diag *walDiagnostics) {
 		slots    int
 		name     string
 	}{
-		{&db.bulkReads, &diag.bulkStats, bulkReadSlots, "bulk read"},
+		{&db.BulkReads, &diag.bulkStats, BulkReadSlots, "bulk read"},
 		{&db.contentScans, &diag.contentStats, contentScanSlots, "content scan"},
 	} {
 		lane.lane.waitMu.Lock()

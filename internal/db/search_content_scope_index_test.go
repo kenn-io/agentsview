@@ -177,7 +177,7 @@ func TestOpenWidensSearchRecencyIndex(t *testing.T) {
 	reopened, err := Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	wide, err := indexHasColumns(ctx, reopened.Reader(), "idx_sessions_search_recency", searchRecencyIndexColumns)
+	wide, err := IndexHasColumns(ctx, reopened.Reader(), "idx_sessions_search_recency", searchRecencyIndexColumns)
 	require.NoError(t, err)
 	assert.True(t, wide)
 }

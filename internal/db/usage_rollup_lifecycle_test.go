@@ -47,7 +47,7 @@ func TestUsageTimezoneIdentityUsesNamedZone(t *testing.T) {
 		From: "2026-03-07", To: "2026-03-09", Timezone: "America/Chicago",
 	})
 
-	got := usageTimezoneIdentityFor(loc, intervals)
+	got := UsageTimezoneIdentityFor(loc, intervals)
 
 	assert.Equal(t, "America/Chicago", got.Name)
 	assert.NotEmpty(t, got.IntervalFingerprint)
@@ -116,11 +116,11 @@ func TestUsageTimezoneIdentityIsIndependentOfQueryWindow(t *testing.T) {
 	t.Parallel()
 	location, err := time.LoadLocation("America/Denver")
 	require.NoError(t, err)
-	short := usageTimezoneIdentityFor(location, []usageQueryInterval{{
+	short := UsageTimezoneIdentityFor(location, []usageQueryInterval{{
 		FromMillis: 0, ToMillis: 86_400_000,
 		FromLocalDate: "2026-01-01", ToLocalDate: "2026-01-01",
 	}})
-	long := usageTimezoneIdentityFor(location, []usageQueryInterval{{
+	long := UsageTimezoneIdentityFor(location, []usageQueryInterval{{
 		FromMillis: 0, ToMillis: 2_592_000_000,
 		FromLocalDate: "2026-01-01", ToLocalDate: "2026-01-30",
 	}})
@@ -138,8 +138,8 @@ func TestUsageTimezoneIdentityCachesPerZoneNameNotPerPointer(t *testing.T) {
 	second, err := time.LoadLocation("Pacific/Chatham")
 	require.NoError(t, err)
 
-	assert.Equal(t, usageTimezoneIdentityFor(first, nil),
-		usageTimezoneIdentityFor(second, nil))
+	assert.Equal(t, UsageTimezoneIdentityFor(first, nil),
+		UsageTimezoneIdentityFor(second, nil))
 
 	entries := 0
 	usageTimezoneIdentityCache.Range(func(_, value any) bool {
@@ -154,9 +154,9 @@ func TestUsageTimezoneIdentityCachesPerZoneNameNotPerPointer(t *testing.T) {
 
 func TestUsageTimezoneIdentitySurvivesLocalInitialization(t *testing.T) {
 	t.Parallel()
-	before := usageTimezoneIdentityFor(time.Local, nil) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
+	before := UsageTimezoneIdentityFor(time.Local, nil) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	_, _ = time.Now().In(time.Local).Zone()             //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	after := usageTimezoneIdentityFor(time.Local, nil)  //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
+	after := UsageTimezoneIdentityFor(time.Local, nil)  //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	assert.Equal(t, before, after)
 }
 
@@ -177,16 +177,16 @@ func TestUsageLocalRequestsShareNamedZoneIdentity(t *testing.T) {
 	newYork, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	setUsageLocalLocation(t, newYork)
-	want := usageTimezoneIdentityFor(newYork, nil)
+	want := UsageTimezoneIdentityFor(newYork, nil)
 	require.Equal(t, "America/New_York", want.Name)
 
 	for _, filter := range []UsageFilter{
 		{}, {Timezone: "Local"}, {Timezone: "America/New_York"},
 	} {
-		got := usageTimezoneIdentityFor(filter.Location(), nil)
+		got := UsageTimezoneIdentityFor(filter.Location(), nil)
 		assert.Equal(t, want.Key, got.Key, "timezone %q", filter.Timezone)
 	}
-	assert.Equal(t, "UTC", usageTimezoneIdentityFor(
+	assert.Equal(t, "UTC", UsageTimezoneIdentityFor(
 		UsageFilter{Timezone: "UTC"}.Location(), nil).Name)
 }
 
@@ -231,7 +231,7 @@ func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
 				_, _, err := cache.rollup.Ensure(t.Context(), zoned, fills,
 					export.NewPricingResolver(zoned.PricingRows))
 				require.NoError(t, err)
-				return usageTimezoneIdentityFor(location, nil).Key
+				return UsageTimezoneIdentityFor(location, nil).Key
 			}
 			named := install(newYork)
 			current := install(anonymous)
@@ -247,7 +247,7 @@ func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
 			require.Equal(t, 3, usageCacheCount(t, cache, "usage_rollup_days"))
 
 			snapshot.location = tt.local
-			zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(snapshot.location, nil).Key)
+			zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(snapshot.location, nil).Key)
 			require.NoError(t, err)
 			require.NoError(t, runCapturedUsageBackfill(t, database, snapshot, zone.installSeq))
 			locations, err := usageBackfillLocations(t.Context(), cache, tt.local)
@@ -291,7 +291,7 @@ func TestUsageRollupSameZoneBuildsRunOneAtATime(t *testing.T) {
 		abandoned bool
 	}{
 		{name: "overlapping sessions", queued: 1},
-		{name: "warm reads with queued builds", queued: usageCacheReaderConns, warmRead: true},
+		{name: "warm reads with queued builds", queued: UsageCacheReaderConns, warmRead: true},
 		{name: "abandoned queued chunk", queued: 1, abandoned: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -537,7 +537,7 @@ func TestUsageRollupCallKeyIncludesBakedSessionMetadata(t *testing.T) {
 	snapshot := usageQuerySnapshot{
 		location: time.UTC,
 		Versions: []usageSourceVersion{{SessionID: "session-a"}},
-		Sessions: []usageQuerySession{{
+		Sessions: []UsageQuerySession{{
 			ID: "session-a", Agent: "codex", StartedAt: "2026-08-10T08:00:00Z",
 		}},
 	}
@@ -561,7 +561,7 @@ func TestUsageRollupCallKeyTracksOnlyGroupedSessionNames(t *testing.T) {
 			snapshot := usageQuerySnapshot{
 				location: time.UTC,
 				Versions: []usageSourceVersion{{SessionID: "session-a"}},
-				Sessions: []usageQuerySession{{ID: "session-a", GroupKey: groupKey, SessionName: "Original report · run"}},
+				Sessions: []UsageQuerySession{{ID: "session-a", GroupKey: groupKey, SessionName: "Original report · run"}},
 			}
 			before := usageRollupCallKey(snapshot, nil, "pricing")
 			baked := bakedUsageSession(snapshot.Sessions[0])
@@ -648,7 +648,7 @@ func TestUsageQuerySnapshotPinsPricingRows(t *testing.T) {
 		InputPerMTok: money.Money{Microdollars: 1_000_000},
 	}}))
 
-	before, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	before, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	beforeRate := effectivePricingRateForTest(t, before.PricingRows, "snapshot-model")
 
@@ -656,7 +656,7 @@ func TestUsageQuerySnapshotPinsPricingRows(t *testing.T) {
 		ModelPattern: "snapshot-model",
 		InputPerMTok: money.Money{Microdollars: 9_000_000},
 	}}))
-	after, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	after, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	afterRate := effectivePricingRateForTest(t, after.PricingRows, "snapshot-model")
 
@@ -974,7 +974,7 @@ func TestUsageRollupPublishesOnlyCurrentFactRevisions(t *testing.T) {
 			if tc.account {
 				source.revision = 20
 				source.accounts[0].OutputTokens, source.accounts[0].ChargedMicrodollars = 20, 200
-				require.NoError(t, cache.fill.replaceExternalAccounts(t.Context(), 20))
+				require.NoError(t, cache.Fill.replaceExternalAccounts(t.Context(), 20))
 			} else {
 				tx, err := database.Writer().BeginTx(t.Context(), nil)
 				require.NoError(t, err)
@@ -1207,7 +1207,7 @@ func TestUsageRollupCursorAppendsOnlyNewEvents(t *testing.T) {
 	filter := UsageFilter{Timezone: "America/New_York", SkipSessionCounts: true}
 	_, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
-	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -1261,12 +1261,12 @@ func TestUsageRollupOlderCursorBuildCannotReplaceNewerEvents(t *testing.T) {
 		InputTokens: 1, DedupKey: "cursor-one",
 	}}))
 	filter := UsageFilter{Timezone: "UTC", SkipSessionCounts: true}
-	oldSnapshot, err := database.captureUsageQuery(
-		t.Context(), filter, usageQueryKindToken)
+	oldSnapshot, err := database.CaptureUsageQuery(
+		t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), oldSnapshot.DatabaseID)
 	require.NoError(t, err)
-	oldFills, err := cache.fill.Ensure(
+	oldFills, err := cache.Fill.Ensure(
 		t.Context(), nil, oldSnapshot.CursorHighWater)
 	require.NoError(t, err)
 	conn, err := cache.DB.Conn(t.Context())
@@ -1285,16 +1285,16 @@ func TestUsageRollupOlderCursorBuildCannotReplaceNewerEvents(t *testing.T) {
 		OccurredAt: "2026-08-10T10:00:00Z", Model: "cursor-model",
 		InputTokens: 2, DedupKey: "cursor-two",
 	}}))
-	newSnapshot, err := database.captureUsageQuery(
-		t.Context(), filter, usageQueryKindToken)
+	newSnapshot, err := database.CaptureUsageQuery(
+		t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
-	newFills, err := cache.fill.Ensure(
+	newFills, err := cache.Fill.Ensure(
 		t.Context(), nil, newSnapshot.CursorHighWater)
 	require.NoError(t, err)
 	newBuild, err := loadCursorUsageRollupBuild(
 		t.Context(), conn, 0, newSnapshot, pricing)
 	require.NoError(t, err)
-	identity := usageTimezoneIdentityFor(newSnapshot.location, newSnapshot.Intervals)
+	identity := UsageTimezoneIdentityFor(newSnapshot.location, newSnapshot.Intervals)
 	require.NoError(t, installUsageRollupBuilds(t.Context(), conn, identity, newSnapshot.location,
 		[]usageRollupBuild{newBuild}, cross, newSnapshot.resetEpoch))
 	newInstalls, stale, err := readUsageRollupInstalls(
@@ -1359,7 +1359,7 @@ func TestUsageRollupInstallReadScopesToSnapshotBatch(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	installs, stale, err := readUsageRollupInstalls(
 		t.Context(), conn,
-		usageTimezoneIdentityFor(batch.location, batch.Intervals),
+		UsageTimezoneIdentityFor(batch.location, batch.Intervals),
 		batch, fills, NewUsagePricingIdentities(
 			export.NewPricingResolver(batch.PricingRows)))
 	require.NoError(t, err)
@@ -1374,13 +1374,13 @@ func prepareUsageRollupTest(
 ) (usageQuerySnapshot, map[string]usageFillResult, *usageCache) {
 	t.Helper()
 
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{
+	snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
-	}, usageQueryKindToken)
+	}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	fills, err := cache.fill.Ensure(
+	fills, err := cache.Fill.Ensure(
 		t.Context(), snapshot.Versions, snapshot.CursorHighWater,
 	)
 	require.NoError(t, err)
@@ -1422,7 +1422,7 @@ type rollupAccountSource struct {
 }
 
 func (s *rollupAccountSource) CaptureUsage(ctx context.Context, request UsageSourceRequest) (UsageSourceSnapshot, error) {
-	snapshot, err := s.database.captureUsageQuery(ctx, request.Filter, usageQueryKindToken)
+	snapshot, err := s.database.CaptureUsageQuery(ctx, request.Filter, UsageQueryKindToken)
 	snapshot.CursorHighWater = s.revision
 	return snapshot, err
 }

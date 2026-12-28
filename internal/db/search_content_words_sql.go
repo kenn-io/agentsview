@@ -76,12 +76,12 @@ func wordTermPattern(b *QueryBuilder, term [][]string) string {
 }
 
 func wordPredicate(b *QueryBuilder, raw, pattern string) string {
-	if b.dialect.name == "postgres" {
+	if b.Dialect.Name == "postgres" {
 		return b.RegexPredicate(raw, pattern)
 	}
 	ascii := strings.ReplaceAll(pattern, `[^\p{L}\p{N}]`, `[^a-zA-Z0-9]`)
 	isASCII := "octet_length(encode(" + raw + ")) = length(" + raw + ")"
-	if b.dialect.name == "clickhouse" {
+	if b.Dialect.Name == "clickhouse" {
 		isASCII = "length(" + raw + ") = lengthUTF8(" + raw + ")"
 	}
 	return "(CASE WHEN " + isASCII + " THEN " + b.RegexPredicate(raw, ascii) + " ELSE " + b.RegexPredicate(raw, pattern) + " END)"
@@ -133,7 +133,7 @@ func WordRankedSQL(b *QueryBuilder, branches []string, f ContentSearchFilter, q 
 func boundedPattern(b *QueryBuilder, words ...string) string {
 	gap := wordGap(b)
 	pattern := "(^|" + gap + ")" + strings.Join(words, gap+"+") + "($|" + gap + ")"
-	if b.dialect.name == "postgres" {
+	if b.Dialect.Name == "postgres" {
 		return pattern
 	}
 	return "(?i)" + pattern
@@ -141,7 +141,7 @@ func boundedPattern(b *QueryBuilder, words ...string) string {
 
 // wordGap is the character class between words.
 func wordGap(b *QueryBuilder) string {
-	if b.dialect.name == "postgres" {
+	if b.Dialect.Name == "postgres" {
 		return "[^" + postgresWordCharacters() + "]"
 	}
 	return `[^\p{L}\p{N}]`

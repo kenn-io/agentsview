@@ -239,7 +239,7 @@ func TestSearchKeptDiskPages(t *testing.T) {
 	require.NoError(t, err)
 	normalized := filter
 	normalized.Limit = DefaultSearchLimit
-	require.True(t, d.trendsDisk.Put("search|"+normalized.Slot()+"|false", fmt.Sprintf("%s|%s|", id, token), oldPage))
+	require.True(t, d.TrendsDisk.Put("search|"+normalized.Slot()+"|false", fmt.Sprintf("%s|%s|", id, token), oldPage))
 	require.NoError(t, d.Close())
 	d = openSearchArchive(t, path)
 	loads = 0
@@ -300,7 +300,7 @@ func TestSearchRejectsOldRankDiskPage(t *testing.T) {
 	require.NoError(t, err)
 	old, err := json.Marshal(SearchPage{Results: []SearchResult{{SessionID: "old"}}})
 	require.NoError(t, err)
-	require.True(t, d.trendsDisk.Put("search|"+f.Slot()+"|false", strings.Replace(d.searchVersion(ctx, false), "rank-v4|", "rank-v3|", 1), old))
+	require.True(t, d.TrendsDisk.Put("search|"+f.Slot()+"|false", strings.Replace(d.searchVersion(ctx, false), "rank-v4|", "rank-v3|", 1), old))
 	require.NoError(t, d.Close())
 	d = openSearchArchive(t, path)
 	page, err := d.Search(ctx, f)

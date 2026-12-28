@@ -35,7 +35,7 @@ func (db *DB) LoadExportPricingSnapshot(
 			return rows, digest, nil
 		}
 	}
-	rows, err := db.loadPricingMapFrom(ctx, q)
+	rows, err := db.LoadPricingMapFrom(ctx, q)
 	if err != nil {
 		return nil, "", fmt.Errorf("loading pricing: %w", err)
 	}
@@ -46,38 +46,38 @@ func (db *DB) LoadExportPricingSnapshot(
 	return rows, digest, nil
 }
 
-// usageRowTokens holds one usage row's normalized token counters.
-type usageRowTokens struct {
-	input, output, reasoning, cacheCreation, cacheCreation1h, cacheRead int
+// UsageRowTokens holds one usage row's normalized token counters.
+type UsageRowTokens struct {
+	Input, Output, Reasoning, CacheCreation, CacheCreation1h, CacheRead int
 }
 
-func extractUsageRowTokens(
+func ExtractUsageRowTokens(
 	usageSource string,
 	parsed usagefacts.ParsedTokenUsage,
 	input, output, cacheCreation, cacheRead, reasoning int,
-) usageRowTokens {
+) UsageRowTokens {
 	if usageSource == "message" {
-		var t usageRowTokens
-		t.input, t.output, t.cacheCreation, t.cacheRead, t.reasoning = clampedUsageTokenCountersWithReasoning(parsed)
-		t.cacheCreation1h = clampedCacheCreation1hTokens(parsed)
+		var t UsageRowTokens
+		t.Input, t.Output, t.CacheCreation, t.CacheRead, t.Reasoning = ClampedUsageTokenCountersWithReasoning(parsed)
+		t.CacheCreation1h = clampedCacheCreation1hTokens(parsed)
 		return t
 	}
 	inTok, outTok, crTok, rdTok := UsageEventRowTokens(
 		usageSource, input, output, cacheCreation, cacheRead,
 	)
-	return usageRowTokens{
-		input:         inTok,
-		output:        outTok,
-		reasoning:     reasoning,
-		cacheCreation: crTok,
-		cacheRead:     rdTok,
+	return UsageRowTokens{
+		Input:         inTok,
+		Output:        outTok,
+		Reasoning:     reasoning,
+		CacheCreation: crTok,
+		CacheRead:     rdTok,
 	}
 }
 
-// extractAuthoritativeSessionCost extracts a Copilot-reported whole-session
+// ExtractAuthoritativeSessionCost extracts a Copilot-reported whole-session
 // cost so callers allocate it across rows instead of treating it as a single
 // row's reported cost.
-func extractAuthoritativeSessionCost(
+func ExtractAuthoritativeSessionCost(
 	costSource string, cost sql.NullInt64, resolver *export.PricingResolver,
 ) (*money.Money, sql.NullInt64) {
 	if costSource != CopilotReportedCostSource || !cost.Valid {
@@ -189,12 +189,12 @@ func (m *UsageRateMemo) Resolve(
 	return rate, rate.BilledErr
 }
 
-// priceUsageRowTokens prices one usage row from its normalized tokens,
+// PriceUsageRowTokens prices one usage row from its normalized tokens,
 // applying ReportedCostForPricing, web-search fees, and pricing provenance.
 // When rateMemo is non-nil, repeated rows share interval-memoized rate lookups.
-func priceUsageRowTokens(
+func PriceUsageRowTokens(
 	providerID, model, pricingTS string,
-	tokens usageRowTokens, webSearches int,
+	tokens UsageRowTokens, webSearches int,
 	requestScoped bool,
 	reportedCost sql.NullInt64, costStatus string,
 	resolver *export.PricingResolver, rateMemo *UsageRateMemo,
@@ -216,8 +216,8 @@ func priceUsageRowTokens(
 		return money.Money{Microdollars: reportedCost.Int64}, true, true, true, nil
 	}
 	if !activity.UsageDataContributes(
-		false, tokens.input, tokens.output, tokens.reasoning,
-		tokens.cacheCreation, tokens.cacheRead, webSearches,
+		false, tokens.Input, tokens.Output, tokens.Reasoning,
+		tokens.CacheCreation, tokens.CacheRead, webSearches,
 	) {
 		return money.Money{}, true, false, false, nil
 	}
@@ -234,8 +234,8 @@ func priceUsageRowTokens(
 	}
 	cost, err = rate.Billed.Rates.CostForTokensScoped(
 		requestScoped,
-		tokens.input, tokens.output, tokens.reasoning,
-		tokens.cacheCreation, tokens.cacheCreation1h, tokens.cacheRead,
+		tokens.Input, tokens.Output, tokens.Reasoning,
+		tokens.CacheCreation, tokens.CacheCreation1h, tokens.CacheRead,
 	)
 	if err != nil {
 		return money.Money{}, false, false, false,
@@ -252,9 +252,9 @@ func priceUsageRowTokens(
 		rate.BilledModel,
 		rate.Billed,
 		requestScoped,
-		tokens.input,
-		tokens.cacheCreation,
-		tokens.cacheRead,
+		tokens.Input,
+		tokens.CacheCreation,
+		tokens.CacheRead,
 	)
 	return cost, true, true, false, nil
 }

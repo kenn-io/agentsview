@@ -825,7 +825,7 @@ func (db *DB) scanContentMatches(
 // body. Columns after the standard ones scan into extra, which holds the last
 // row's values.
 func scanContentRows(
-	ctx context.Context, reader messageRowsQuerier, query string, args []any,
+	ctx context.Context, reader MessageRowsQuerier, query string, args []any,
 	makeSnippet func(body, termHits string) string, extra ...any,
 ) ([]ContentMatch, error) {
 	rows, err := reader.QueryContext(ctx, query, args...)
@@ -1373,7 +1373,7 @@ func (p *regexPage) read(rows *sql.Rows) error {
 // sort_ts, src, row_id, legacy_thinking. Indexed branches keep only the rows
 // candidates lists.
 func regexCandidateRows(
-	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, groups [][]RegexText,
+	ctx context.Context, q MessageRowsQuerier, f ContentSearchFilter, groups [][]RegexText,
 	scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (*sql.Rows, error) {
 	eventAnchorJoin := LexicalEventAnchorJoinSQL() + toolEventCallJoin

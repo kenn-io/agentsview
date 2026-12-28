@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 const testSchema = "agentsview_store_test"
@@ -1276,7 +1277,7 @@ func TestStoreAnalyticsTopSessionsDisplayName(t *testing.T) {
 	)
 	require.NoError(t, err, "GetAnalyticsTopSessions")
 
-	byID := map[string]db.TopSession{}
+	byID := map[string]analyticsdb.TopSession{}
 	for _, session := range top.Sessions {
 		byID[session.ID] = session
 	}
@@ -1332,7 +1333,7 @@ func TestStoreAnalyticsTopSessionsMessagesAllowRunningSessions(t *testing.T) {
 	)
 	require.NoError(t, err, "GetAnalyticsTopSessions")
 
-	byID := map[string]db.TopSession{}
+	byID := map[string]analyticsdb.TopSession{}
 	for _, session := range top.Sessions {
 		byID[session.ID] = session
 	}

@@ -35,13 +35,13 @@ func TestUsageResetRejectsOldPublications(t *testing.T) {
 		_, err := cache.DB.ExecContext(t.Context(), `DELETE FROM usage_cached_sessions`)
 		require.NoError(t, err)
 		versions := []usageSourceVersion{{SessionID: "session"}}
-		expected, err := cache.fill.captureFillInstallExpectations(t.Context(), versions)
+		expected, err := cache.Fill.captureFillInstallExpectations(t.Context(), versions)
 		require.NoError(t, err)
-		spool, extracted, err := cache.fill.extractSessions(t.Context(), versions, expected)
+		spool, extracted, err := cache.Fill.ExtractSessions(t.Context(), versions, expected)
 		require.NoError(t, err)
 		defer spool.Close()
 		require.NoError(t, cache.resetRewoundUsage(t.Context(), 0))
-		_, _, err = cache.fill.installSpool(t.Context(), spool, []usageSourceVersion{extracted["session"]}, nil, expected, 0)
+		_, _, err = cache.Fill.installSpool(t.Context(), spool, []usageSourceVersion{extracted["session"]}, nil, expected, 0)
 		require.ErrorIs(t, err, errUsageCacheSourceChanged)
 		require.Zero(t, usageCacheCount(t, cache, "usage_facts"))
 	})
@@ -50,10 +50,10 @@ func TestUsageResetRejectsOldPublications(t *testing.T) {
 		seedJournaledUsage(t, database, "session")
 		filter := UsageFilter{Timezone: "UTC"}
 		cache := warmJournaledUsage(t, database, filter)
-		identity := usageTimezoneIdentityFor(filter.Location(), nil)
+		identity := UsageTimezoneIdentityFor(filter.Location(), nil)
 		zone, err := readUsageZoneCoverage(t.Context(), cache.DB, identity.Key)
 		require.NoError(t, err)
-		otherIdentity := usageTimezoneIdentityFor(time.FixedZone("other", 3600), nil)
+		otherIdentity := UsageTimezoneIdentityFor(time.FixedZone("other", 3600), nil)
 		unclaimed, err := readUsageZoneCoverage(t.Context(), cache.DB, otherIdentity.Key)
 		require.NoError(t, err)
 		require.False(t, unclaimed.revision.Valid)
@@ -83,7 +83,7 @@ func TestUsageResetRejectsOldPublications(t *testing.T) {
 		done := make(chan error, 1)
 		release := sync.OnceFunc(func() { close(source.release) })
 		t.Cleanup(release)
-		go func() { done <- cache.fill.replaceExternalAccounts(t.Context(), 10) }()
+		go func() { done <- cache.Fill.replaceExternalAccounts(t.Context(), 10) }()
 		select {
 		case <-source.read:
 		case <-time.After(10 * time.Second):
@@ -138,9 +138,9 @@ func TestUsageDeferredAccountFillAfterReset(t *testing.T) {
 	cache, err := reader.engine.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	require.NoError(t, cache.resetRewoundUsage(t.Context(), 0))
-	err = cache.fill.ensureCursor(withUsageWorkDeferred(t.Context()), 10)
+	err = cache.Fill.ensureCursor(withUsageWorkDeferred(t.Context()), 10)
 	require.ErrorIs(t, err, ErrUsageCacheWarming)
 	require.Zero(t, usageCacheCount(t, cache, "cursor_usage_facts"))
-	require.NoError(t, cache.fill.ensureCursor(t.Context(), 10))
+	require.NoError(t, cache.Fill.ensureCursor(t.Context(), 10))
 	require.Equal(t, 1, usageCacheCount(t, cache, "cursor_usage_facts"))
 }

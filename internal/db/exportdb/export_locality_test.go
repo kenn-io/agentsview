@@ -4,6 +4,8 @@ import (
 	"encoding/json/v2"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -15,7 +17,7 @@ func TestExportLocality(t *testing.T) {
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const foreign = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const reporting = "cccccccccccccccccccccccccccccccc"
-	d := New(coretest.TestSessionExportDB(t))
+	d := New(analyticsdb.New(coretest.TestSessionExportDB(t)))
 	ctx := t.Context()
 	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", host))
 	require.NoError(t, d.SetSyncState(ctx, "machine_origin:remote", foreign))
@@ -85,7 +87,7 @@ func TestLocalityRecordedDevices(t *testing.T) {
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	for _, source := range []string{"archive", "filesystem"} {
 		t.Run(source, func(t *testing.T) {
-			d := New(coretest.TestSessionExportDB(t))
+			d := New(analyticsdb.New(coretest.TestSessionExportDB(t)))
 			ctx := t.Context()
 			d.SetReportingMachine(host)
 			coretest.InsertExportSession(t, d.DB, db.Session{ID: "imported", Machine: device, Agent: "claude"})
@@ -128,7 +130,7 @@ func TestLocalityMissingSourceTables(t *testing.T) {
 				require.NoError(t, err)
 			}
 			readerCore, err := db.OpenReadOnly(ctx, d.Path())
-			reader := New(readerCore)
+			reader := New(analyticsdb.New(readerCore))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 			reader.SetReportingMachine(host)

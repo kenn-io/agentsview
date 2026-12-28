@@ -169,13 +169,13 @@ func (db *DB) prepareJournaledUsageWindowWithPricing(ctx context.Context, filter
 	if err != nil {
 		return usagePreparedWindow{}, false, err
 	}
-	cache, release, err := db.UsageCache.acquireGeneration(ctx, databaseID)
+	cache, release, err := db.UsageCache.AcquireGeneration(ctx, databaseID)
 	if err != nil {
 		return usagePreparedWindow{}, false, err
 	}
 	defer release()
-	identity := usageTimezoneIdentityFor(filter.Location(), nil)
-	partial := filter.Partial && (kind == usageQueryKindDayTotals || kind == usageQueryKindToken) && db.usageSource == nil
+	identity := UsageTimezoneIdentityFor(filter.Location(), nil)
+	partial := filter.Partial && (kind == usageQueryKindDayTotals || kind == UsageQueryKindToken) && db.usageSource == nil
 	zone, lost, window, err := cache.captureUsageZoneWindow(ctx, identity, filter, kind, partial)
 	if err != nil {
 		return usagePreparedWindow{}, false, err
@@ -191,7 +191,7 @@ func (db *DB) prepareJournaledUsageWindowWithPricing(ctx context.Context, filter
 		// An unretained zone cannot gain coverage from this pass. Serving its
 		// fallback updates recency, making a later request eligible instead.
 		for _, location := range locations {
-			if usageTimezoneIdentityFor(location, nil).Key == identity.Key {
+			if UsageTimezoneIdentityFor(location, nil).Key == identity.Key {
 				// The pass belongs to the archive; StopUsageCacheBackfill joins it.
 				return db.startUsageCacheBackfill(context.Background(), false)
 			}
@@ -208,7 +208,7 @@ func (db *DB) prepareJournaledUsageWindowWithPricing(ctx context.Context, filter
 		}
 		snapshot, err := db.captureUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 			snapshot.Intervals = usageQueryIntervals(filter)
-			if kind == usageQueryKindToken {
+			if kind == UsageQueryKindToken {
 				if err := loadUsageSnapshotSessions(ctx, tx, window, filter, true, snapshot); err != nil {
 					return err
 				}
@@ -398,7 +398,7 @@ func (cache *usageCache) refreshJournaledUsageWindow(ctx context.Context, snapsh
 	refresh.CursorHighWater = snapshot.CursorHighWater
 	if len(refreshIDs) > 0 || refresh.CursorHighWater > 0 {
 		report("Checking the usage cache for this report")
-		return cache.fillAndRollupUsageWindow(ctx, &refresh, snapshot, usageFillShardMinSessions, func(string) {})
+		return cache.fillAndRollupUsageWindow(ctx, &refresh, snapshot, UsageFillShardMinSessions, func(string) {})
 	}
 	return nil, usageRollupRequestTimings{}, nil
 }
@@ -532,7 +532,7 @@ func verifyJournaledUsageRollup(ctx context.Context, conn *sql.Conn, prepared us
 		return 0, false, err
 	}
 	defer rows.Close()
-	var sessions map[string]*usageQuerySession
+	var sessions map[string]*UsageQuerySession
 	var usedForward bool
 	for rows.Next() {
 		var id, pricing, agent, startedAt string

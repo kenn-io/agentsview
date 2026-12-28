@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // ErrSearchUnavailable is returned by Search when the backing store has
@@ -88,7 +89,7 @@ type SessionService interface {
 	ChildSessions(ctx context.Context, id string) ([]db.Session, error)
 	// RecentFileActivity pages paths by their latest matching tool call
 	// and includes the sessions that made those calls.
-	RecentFileActivity(ctx context.Context, f RecentFileActivityFilter) (*db.RecentFileActivityResult, error)
+	RecentFileActivity(ctx context.Context, f RecentFileActivityFilter) (*analyticsdb.RecentFileActivityResult, error)
 	Sync(ctx context.Context, in SyncInput) (*SessionDetail, error)
 	Watch(ctx context.Context, id string) (<-chan Event, error)
 	Stats(ctx context.Context, f StatsFilter) (*SessionStats, error)
@@ -106,12 +107,12 @@ type SessionService interface {
 	// ActivityReport returns the Activity report for one range with every
 	// session row in BySession.
 	ActivityReport(ctx context.Context, req ActivityReportRequest) (*activity.Report, error)
-	ToolAnalytics(ctx context.Context, req AnalyticsRequest) (*db.ToolsAnalyticsResponse, error)
-	SkillAnalytics(ctx context.Context, req SkillAnalyticsRequest) (*db.SkillsAnalyticsResponse, error)
-	SignalAnalytics(ctx context.Context, req AnalyticsRequest) (*db.SignalsAnalyticsResponse, error)
-	SignalSessions(ctx context.Context, req SignalSessionsRequest) (*db.SignalSessionsResponse, error)
+	ToolAnalytics(ctx context.Context, req AnalyticsRequest) (*analyticsdb.ToolsAnalyticsResponse, error)
+	SkillAnalytics(ctx context.Context, req SkillAnalyticsRequest) (*analyticsdb.SkillsAnalyticsResponse, error)
+	SignalAnalytics(ctx context.Context, req AnalyticsRequest) (*analyticsdb.SignalsAnalyticsResponse, error)
+	SignalSessions(ctx context.Context, req SignalSessionsRequest) (*analyticsdb.SignalSessionsResponse, error)
 	// TermTrends returns legacy term-frequency counts over time.
-	TermTrends(ctx context.Context, req TermTrendsRequest) (*db.TrendsTermsResponse, error)
+	TermTrends(ctx context.Context, req TermTrendsRequest) (*analyticsdb.TrendsTermsResponse, error)
 	ListRecallEntries(ctx context.Context, f RecallFilter) (*RecallList, error)
 	GetRecallEntry(ctx context.Context, id string) (*db.RecallEntry, error)
 	QueryRecallEntries(ctx context.Context, req RecallQuery) (*RecallQueryResult, error)

@@ -16,7 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-// dataVersionScopes maps a parser data version to the providers whose stored
+// DataVersionScopes maps a parser data version to the providers whose stored
 // output it changes. A declared version reparses those providers' sources in
 // place; an undeclared version requires a full rebuild.
 //
@@ -25,7 +25,7 @@ import (
 // whose output changes, including each provider that shares the changed
 // parser. A provider left out keeps stale output marked as current.
 // Validate the map with validateDataVersionScopes.
-var dataVersionScopes = map[int][]parser.AgentType{
+var DataVersionScopes = map[int][]parser.AgentType{
 	132: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentGrok},
 	133: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode},
 	135: {parser.AgentVibe},
@@ -228,9 +228,9 @@ var dataVersionSessionScopes = map[int]string{
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
 var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
 
-// dataVersionUsageOnlyProviders adds providers that need reparsing on a version
+// DataVersionUsageOnlyProviders adds providers that need reparsing on a version
 // only when the archive strips tool metadata under archive_content="usage".
-var dataVersionUsageOnlyProviders = map[int][]parser.AgentType{
+var DataVersionUsageOnlyProviders = map[int][]parser.AgentType{
 	213: {parser.AgentClaude},
 }
 
@@ -239,9 +239,9 @@ func versionScopedProviders(version int, usageOnly bool) []parser.AgentType {
 		return nil
 	}
 	if usageOnly {
-		return slices.Concat(dataVersionScopes[version], dataVersionUsageOnlyProviders[version])
+		return slices.Concat(DataVersionScopes[version], DataVersionUsageOnlyProviders[version])
 	}
-	return dataVersionScopes[version]
+	return DataVersionScopes[version]
 }
 
 // transcriptContains matches transcript bytes after decoding JSON's ASCII
@@ -391,7 +391,7 @@ func ScopedDataVersionProviders(from, to int) []parser.AgentType {
 	}
 	affected := []parser.AgentType{}
 	for version := from + 1; version <= to; version++ {
-		providers, ok := dataVersionScopes[version]
+		providers, ok := DataVersionScopes[version]
 		if !ok {
 			return nil
 		}
@@ -410,7 +410,7 @@ func ScopedDataVersionProvidersForArchive(from, to int, usageOnly bool) []parser
 	}
 	affected := []parser.AgentType{}
 	for version := from + 1; version <= to; version++ {
-		if _, ok := dataVersionScopes[version]; !ok {
+		if _, ok := DataVersionScopes[version]; !ok {
 			return nil
 		}
 		affected = append(affected, versionScopedProviders(version, usageOnly)...)
@@ -427,8 +427,8 @@ func AgentDataVersion(agent parser.AgentType) int { return agentDataVersion(agen
 func AgentCacheDataVersion(agent parser.AgentType) int { return agentDataVersion(agent, true) }
 
 func agentDataVersion(agent parser.AgentType, skipConditioned bool) int {
-	for version := dataVersion; version > 0; version-- {
-		providers, ok := dataVersionScopes[version]
+	for version := DataVersion; version > 0; version-- {
+		providers, ok := DataVersionScopes[version]
 		if !ok {
 			return version
 		}
@@ -447,8 +447,8 @@ func agentDataVersion(agent parser.AgentType, skipConditioned bool) int {
 // fullRebuildDataVersion returns the newest parser version that requires a
 // full rebuild.
 func fullRebuildDataVersion() int {
-	for version := dataVersion; version > 0; version-- {
-		if _, ok := dataVersionScopes[version]; !ok {
+	for version := DataVersion; version > 0; version-- {
+		if _, ok := DataVersionScopes[version]; !ok {
 			return version
 		}
 	}
@@ -467,10 +467,10 @@ func validateDataVersionScopes(scopes map[int][]parser.AgentType) error {
 				)
 			}
 		}
-		if version < firstScopedDataVersion || version > dataVersion {
+		if version < firstScopedDataVersion || version > DataVersion {
 			return fmt.Errorf(
 				"data version %d: declare only versions %d through %d",
-				version, firstScopedDataVersion, dataVersion,
+				version, firstScopedDataVersion, DataVersion,
 			)
 		}
 	}
@@ -482,7 +482,7 @@ func validateDataVersionScopes(scopes map[int][]parser.AgentType) error {
 func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
 	var pending bool
 	if err := db.Update(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ? AND value <= ?", scopedUpgradePendingKey, dataVersion)
+		result, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ? AND value <= ?", scopedUpgradePendingKey, DataVersion)
 		if err != nil {
 			return err
 		}

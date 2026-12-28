@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -68,9 +70,9 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 				reader, err := db.OpenReadOnly(ctx, copyPath)
 				require.NoError(t, err)
 				t.Cleanup(func() { assert.NoError(t, reader.Close()) })
-				target := New(reader)
+				target := New(analyticsdb.New(reader))
 				if writable {
-					target = New(d)
+					target = New(analyticsdb.New(d))
 				}
 				switch route {
 				case "changes":

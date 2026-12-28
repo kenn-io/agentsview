@@ -146,7 +146,7 @@ func readUsageOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snap
 		defer rows.Close()
 		for rows.Next() {
 			var installID int64
-			var session usageQuerySession
+			var session UsageQuerySession
 			if authoritative {
 				session.PassesFilter = true
 				err = rows.Scan(&installID, &session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.GitBranch)

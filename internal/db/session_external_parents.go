@@ -177,7 +177,7 @@ func (db *DB) setSessionExternalParentLocked(ctx context.Context, sessionID, par
 }
 
 func setSessionExternalParentTx(ctx context.Context, tx *sql.Tx, sessionID, parentID string) (SessionExternalParent, error) {
-	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
+	queryRow := func(ctx context.Context, query string, args ...any) RowScanner {
 		return tx.QueryRowContext(ctx, query, args...)
 	}
 	if _, err := storeExternalParent(ctx, tx.ExecContext, queryRow, sessionID, parentID, true); err != nil {
@@ -299,7 +299,7 @@ func spawnEdgeExistsSQL(alias string) string {
 // launched elsewhere, so neither side of an edge may be a pushed session.
 // SQLite keeps push receipts; PostgreSQL mirrors them as received_by_push.
 func SpawnEdgeExistsDialectSQL(alias string, dialect QueryDialect) string {
-	if dialect.name != "sqlite" {
+	if dialect.Name != "sqlite" {
 		return `EXISTS (
 			SELECT 1 FROM tool_calls tc
 			WHERE tc.subagent_session_id = ` + alias + `.id
@@ -553,7 +553,7 @@ func execSessionExternalParents(
 // rejectExternalParentCycle refuses a parent that already descends from the
 // session.
 func rejectExternalParentCycle(
-	ctx context.Context, queryRow func(context.Context, string, ...any) rowScanner,
+	ctx context.Context, queryRow func(context.Context, string, ...any) RowScanner,
 	sessionID, parentID string,
 ) error {
 	var cyclic bool
@@ -573,7 +573,7 @@ func rejectExternalParentCycle(
 func storeExternalParent(
 	ctx context.Context,
 	exec func(context.Context, string, ...any) (sql.Result, error),
-	queryRow func(context.Context, string, ...any) rowScanner,
+	queryRow func(context.Context, string, ...any) RowScanner,
 	sessionID, parentID string, replace bool,
 ) (bool, error) {
 	if err := rejectExternalParentCycle(ctx, queryRow, sessionID, parentID); err != nil {
@@ -609,7 +609,7 @@ func saveLaunchedRuns(
 	tx sessionWriter,
 	parentID string, runs []string,
 ) (int, error) {
-	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
+	queryRow := func(ctx context.Context, query string, args ...any) RowScanner {
 		return tx.QueryRowContext(ctx, query, args...)
 	}
 	var saved []string

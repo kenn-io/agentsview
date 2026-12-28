@@ -374,7 +374,7 @@ func TestRewindCopyNotifications(t *testing.T) {
 			require.NoError(t, err)
 			fill := &usageFillCoordinator{archive: d, ctx: ctx}
 			old := d.UsageCache
-			d.UsageCache = &usageCacheManager{generations: map[string]*usageCache{"test": {fill: fill}}}
+			d.UsageCache = &usageCacheManager{generations: map[string]*usageCache{"test": {Fill: fill}}}
 			defer func() { d.UsageCache = old }()
 			write = messageCountWrite(id, 1)
 			write.Session.Machine = "peer"

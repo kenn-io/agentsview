@@ -220,8 +220,8 @@ func TestScopedDataVersionProviders(t *testing.T) {
 
 func TestScopedUpgradeFromOldestVersion(t *testing.T) {
 	t.Parallel()
-	oldest := dataVersion - 1
-	for oldest > 0 && ScopedDataVersionProviders(oldest-1, dataVersion) != nil {
+	oldest := DataVersion - 1
+	for oldest > 0 && ScopedDataVersionProviders(oldest-1, DataVersion) != nil {
 		oldest--
 	}
 	d := testDB(t)
@@ -229,7 +229,7 @@ func TestScopedUpgradeFromOldestVersion(t *testing.T) {
 		if err := writeUserVersion(t.Context(), tx, oldest); err != nil {
 			return err
 		}
-		return advanceDataVersion(t.Context(), tx, dataVersion)
+		return advanceDataVersion(t.Context(), tx, DataVersion)
 	}), "upgrading from version %d", oldest)
 }
 
@@ -302,8 +302,8 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 	// An earlier scoped upgrade still waits for its full sync pass. A version
 	// that reparses nothing must not clear that marker, or the earlier
 	// upgrade's sources are never reparsed.
-	const previous = dataVersion - 1
-	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{dataVersion: {}}))
+	const previous = DataVersion - 1
+	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{DataVersion: {}}))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "empty scope upgrade")
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
@@ -348,9 +348,9 @@ func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 }
 
 func TestValidateDataVersionScopes(t *testing.T) {
-	require.NoError(t, validateDataVersionScopes(dataVersionScopes),
+	require.NoError(t, validateDataVersionScopes(DataVersionScopes),
 		"declared parser upgrades must stay within the scoped-upgrade rules")
-	require.NoError(t, validateDataVersionScopes(dataVersionUsageOnlyProviders),
+	require.NoError(t, validateDataVersionScopes(DataVersionUsageOnlyProviders),
 		"declared usage-only parser upgrades must stay within the scoped-upgrade rules")
 	tests := []struct {
 		name    string
@@ -365,13 +365,13 @@ func TestValidateDataVersionScopes(t *testing.T) {
 		{
 			name: "future version",
 			scopes: map[int][]parser.AgentType{
-				dataVersion + 1: {parser.AgentHermes},
+				DataVersion + 1: {parser.AgentHermes},
 			},
 			wantErr: "declare only versions",
 		},
 		{
 			name:    "stored alias",
-			scopes:  map[int][]parser.AgentType{dataVersion: {parser.AgentFreebuff}},
+			scopes:  map[int][]parser.AgentType{DataVersion: {parser.AgentFreebuff}},
 			wantErr: `"freebuff" is not a registered provider`,
 		},
 	}
@@ -383,7 +383,7 @@ func TestValidateDataVersionScopes(t *testing.T) {
 }
 
 func TestAgentDataVersionConditionedScope(t *testing.T) {
-	version := dataVersion
+	version := DataVersion
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {parser.AgentCursorIDE}, version - 1: {parser.AgentCursorIDE}}))
 	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{version: "1"}))
 	assert.Equal(t, version, AgentDataVersion(parser.AgentCursorIDE))
@@ -535,7 +535,7 @@ func TestScopedUpgradePending(t *testing.T) {
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
 			"INSERT INTO stats(key, value) VALUES (?, ?)",
-			scopedUpgradePendingKey, dataVersion,
+			scopedUpgradePendingKey, DataVersion,
 		)
 		return err
 	}))

@@ -34,8 +34,8 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 	}
 	if values := CSVFilterValues(f.Model); len(values) > 0 {
 		pred := inPredicate("m.model", values, b)
-		if b.dialect.messageMembership != nil {
-			preds = append(preds, b.dialect.messageMembership(sessionID, pred))
+		if b.Dialect.messageMembership != nil {
+			preds = append(preds, b.Dialect.messageMembership(sessionID, pred))
 		} else {
 			preds = append(preds, "EXISTS (SELECT 1 FROM messages m WHERE m.session_id = "+sessionID+" AND "+pred+")")
 		}
@@ -47,16 +47,16 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 	if f.ExcludeOneShot {
 		pred := q("user_message_count") + " > 1"
 		if scope != "human" {
-			pred = "(" + pred + " OR " + q("is_automated") + " = " + b.dialect.TrueLiteral() + ")"
+			pred = "(" + pred + " OR " + q("is_automated") + " = " + b.Dialect.TrueLiteral() + ")"
 		}
 		pred = f.oneShotExclusionSQL(pred, prefix)
 		preds = append(preds, pred)
 	}
-	if pred := b.dialect.AutomatedScopePredicate(scope, q("is_automated")); pred != "" {
+	if pred := b.Dialect.AutomatedScopePredicate(scope, q("is_automated")); pred != "" {
 		preds = append(preds, pred)
 	}
 	if f.ExcludeInteractive {
-		preds = append(preds, q("is_automated")+" = "+b.dialect.TrueLiteral())
+		preds = append(preds, q("is_automated")+" = "+b.Dialect.TrueLiteral())
 	}
 	if f.ActiveSince != "" {
 		preds = append(preds, b.activitySincePredicate(prefix, f.ActiveSince))
@@ -71,17 +71,17 @@ func (b *QueryBuilder) activitySincePredicate(prefix, cutoff string) string {
 	if t, err := time.Parse(time.RFC3339Nano, cutoff); err == nil {
 		cutoff = t.UTC().Format(time.RFC3339Nano)
 	}
-	param := b.dialect.activityParam(b.Add(cutoff))
-	return b.dialect.instant(b.activityExpr(prefix)) + " >= " + b.dialect.instant(param)
+	param := b.Dialect.activityParam(b.Add(cutoff))
+	return b.Dialect.Instant(b.activityExpr(prefix)) + " >= " + b.Dialect.Instant(param)
 }
 
 func (b *QueryBuilder) activityExpr(prefix string) string {
-	return "COALESCE(" + b.dialect.timestampExpr(prefix+"ended_at") + ", " + b.dialect.timestampExpr(prefix+"started_at") + ", " + prefix + "created_at)"
+	return "COALESCE(" + b.Dialect.timestampExpr(prefix+"ended_at") + ", " + b.Dialect.timestampExpr(prefix+"started_at") + ", " + prefix + "created_at)"
 }
 
 func (b *QueryBuilder) reportTerminationPredicate(status, prefix string) string {
 	activity := b.activityExpr(prefix)
-	if b.dialect.terminationKind == timestampUnixSeconds {
+	if b.Dialect.terminationKind == timestampUnixSeconds {
 		activity = "CAST(strftime('%s', " + activity + ") AS INTEGER)"
 	}
 	return renderTerminationPredicate(status, prefix+"termination_status", func(cutoff time.Time) string {

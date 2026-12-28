@@ -112,7 +112,7 @@ func (c *archiveReaderConnector) Connect(context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &diagnosticReaderConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), reads: c.reads}, nil
+	return &DiagnosticReaderConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), reads: c.reads}, nil
 }
 
 func (db *DB) openReader(path string) *sql.DB {
@@ -159,7 +159,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_trend_timestamp", func(message, started, created string) string {
-		_, value := trendTimestamp(message, started, created)
+		_, value := TrendTimestamp(message, started, created)
 		return value
 	}, true); err != nil {
 		return err
@@ -209,7 +209,7 @@ func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	if err := configureSQLiteConnection(conn); err != nil {
 		return err
 	}
-	if err := conn.RegisterFunc("agentsview_fold_path", foldFilePath, true); err != nil {
+	if err := conn.RegisterFunc("agentsview_fold_path", FoldFilePath, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc(

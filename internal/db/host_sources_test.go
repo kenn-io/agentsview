@@ -49,7 +49,7 @@ func TestClearHostSourcesPreservesCachedUsage(t *testing.T) {
 	cache, err := d.UsageCache.Generation(ctx, id)
 	require.NoError(t, err)
 	var extracted []usageSourceVersion
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
 	var installed int
 	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
 	for _, zone := range []string{"UTC", "America/New_York"} {

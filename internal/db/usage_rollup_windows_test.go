@@ -38,7 +38,7 @@ func TestUsageDefaultLocationUsesMappedWindowsZone(t *testing.T) {
 			location := UsageFilter{}.Location()
 
 			assert.Equal(t, mapped, location.String())
-			key := usageTimezoneIdentityFor(location, nil).Key
+			key := UsageTimezoneIdentityFor(location, nil).Key
 			assert.False(t, strings.HasPrefix(key, "local:"), key)
 		})
 	}

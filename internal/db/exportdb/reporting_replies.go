@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -35,7 +36,7 @@ type reportingReplies map[string][]reportingReply
 
 // reportingReplyCandidates keeps whole sessions when any touch or fallback
 // project may match the requested keys, preserving last-touch attribution.
-func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta, references map[string]export.ProjectReference, observations []export.ProjectIdentityObservation, scope export.IdentityScope, localKeys map[string]string, selected []string, usage []db.ActivityReportUsageCandidate) ([]activity.SessionMeta, error) {
+func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta, references map[string]export.ProjectReference, observations []export.ProjectIdentityObservation, scope export.IdentityScope, localKeys map[string]string, selected []string, usage []analyticsdb.ActivityReportUsageCandidate) ([]activity.SessionMeta, error) {
 	if len(selected) == 0 {
 		return sessions, nil
 	}
@@ -96,7 +97,7 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 	return slices.DeleteFunc(slices.Clone(sessions), func(session activity.SessionMeta) bool { return !include[session.SessionID] }), nil
 }
 
-func includeReportingUsagePeers(include map[string]bool, usage []db.ActivityReportUsageCandidate) {
+func includeReportingUsagePeers(include map[string]bool, usage []analyticsdb.ActivityReportUsageCandidate) {
 	type snapshot struct{ message, request string }
 	keys := map[snapshot]bool{}
 	for _, candidate := range usage {

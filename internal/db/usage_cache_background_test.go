@@ -38,18 +38,18 @@ func TestUsageCacheBackfillNewestFirstAndResumesInstalledCoverage(t *testing.T) 
 		}}))
 	}
 
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	activity, err := database.usageBackfillActivity(t.Context())
+	activity, err := database.UsageBackfillActivity(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "2026-08-10T10:00:00Z", activity["new"])
 	assert.Equal(t, "2026-08-05T10:00:00Z", activity["middle"])
 	var extracted [][]string
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 		ids := make([]string, len(versions))
 		for index, version := range versions {
 			ids[index] = version.SessionID
@@ -86,15 +86,15 @@ func TestUsageCacheBackfillPicksUpSourceChangedDuringPass(t *testing.T) {
 		TokenUsage: json.RawMessage(`{"input_tokens":1}`),
 	}}))
 
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	var mutations atomic.Int32
 	var mutationErr atomic.Value
-	cache.fill.observer.afterExtract = func([]usageSourceVersion) {
+	cache.Fill.observer.afterExtract = func([]usageSourceVersion) {
 		if mutations.Add(1) != 1 {
 			return
 		}
@@ -144,8 +144,8 @@ func TestUsageCacheBackfillPublishesStableCoverageWhileNewestSessionChanges(
 	}
 	require.NoError(t, database.InsertMessages(t.Context(), messages))
 
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
@@ -215,22 +215,22 @@ func TestUsageCacheBackfillBatchesNewestSessionsFirst(t *testing.T) {
 	seedUsageBatchSessions(t, database, usageCacheBackfillBatchSize+1,
 		time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC))
 
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	var extracted [][]string
 	maintenanceCalls := 0
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 		ids := make([]string, len(versions))
 		for index, version := range versions {
 			ids[index] = version.SessionID
 		}
 		extracted = append(extracted, ids)
 	}
-	cache.fill.observer.afterMaintenance = func() { maintenanceCalls++ }
+	cache.Fill.observer.afterMaintenance = func() { maintenanceCalls++ }
 
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
@@ -258,8 +258,8 @@ func TestUsageCacheBackfillRewarmsEightRecentExplicitTimezones(t *testing.T) {
 		Timestamp: started, Model: "model",
 		TokenUsage: json.RawMessage(`{"input_tokens":1}`),
 	}}))
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
@@ -269,7 +269,7 @@ func TestUsageCacheBackfillRewarmsEightRecentExplicitTimezones(t *testing.T) {
 		name := fmt.Sprintf("Etc/GMT+%d", index)
 		location, err := time.LoadLocation(name)
 		require.NoError(t, err)
-		identity := usageTimezoneIdentityFor(location, nil)
+		identity := UsageTimezoneIdentityFor(location, nil)
 		if index == 1 {
 			oldestKey = identity.Key
 		}
@@ -301,13 +301,13 @@ func TestUsageCacheBackfillObserverAttachesToActivePass(t *testing.T) {
 	insertSession(t, database, "active", "project")
 	started := make(chan struct{})
 	release := make(chan struct{})
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	cache.fill.observer.beforeExtract = func([]usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func([]usageSourceVersion) {
 		close(started)
 		<-release
 	}
@@ -338,8 +338,8 @@ func TestUsageCacheBackfillSweepsHardDeletionTombstones(t *testing.T) {
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
@@ -364,7 +364,7 @@ func TestUsageCacheBackfillContinuesWhenSessionIsDeletedDuringRollup(t *testing.
 		Timestamp: "2026-08-10T10:00:00Z", Model: "model",
 		TokenUsage: json.RawMessage(`{"input_tokens":1}`),
 	}}))
-	snapshot, err := database.captureUsageQuery(
+	snapshot, err := database.CaptureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindActivity)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
@@ -378,7 +378,7 @@ func TestUsageCacheBackfillContinuesWhenSessionIsDeletedDuringRollup(t *testing.
 		}
 		deleteErr := database.DeleteSession(t.Context(), "deleted-during-rollup")
 		if deleteErr == nil {
-			deleteErr = cache.fill.deleteNotificationSessions(
+			deleteErr = cache.Fill.deleteNotificationSessions(
 				[]string{"deleted-during-rollup"}, snapshot.ChangeRevision, snapshot.resetEpoch)
 		}
 		deleted <- deleteErr
@@ -415,8 +415,8 @@ func TestUsageMatchingCountDiscoversWritesAfterCompletedBackfill(t *testing.T) {
 func TestUsageCacheIncrementalVacuumThreshold(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
@@ -460,15 +460,15 @@ func TestUsageCacheBackfillStopJoinsWorker(t *testing.T) {
 func TestCloseConnectionsStopsUsageCacheBackfill(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	started := make(chan struct{})
 	release := make(chan struct{})
-	cache.fill.observer.beforeExtract = func([]usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func([]usageSourceVersion) {
 		close(started)
 		<-release
 	}
@@ -494,7 +494,7 @@ func TestCloseConnectionsStopsUsageCacheBackfill(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		require.Fail(t, "CloseConnections did not join cancelled usage cache backfill")
 	}
-	cache.fill.observer = usageFillObserver{}
+	cache.Fill.observer = usageFillObserver{}
 	require.NoError(t, database.Reopen())
 }
 
@@ -527,8 +527,8 @@ func TestUsageCacheBackfillRebuildsRollupsInvalidatedByLaterBatches(t *testing.T
 	}
 	require.NoError(t, database.InsertMessages(t.Context(), messages))
 
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
@@ -598,7 +598,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 			require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 			setUsageModelPrice(t, database, "model", 1_500_000)
-			snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+			snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 			require.NoError(t, err)
 			cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 			require.NoError(t, err)
@@ -614,7 +614,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 				openGate()
 				database.StopUsageCacheBackfill()
 			})
-			cache.fill.observer.afterMaintenance = func() {
+			cache.Fill.observer.afterMaintenance = func() {
 				select {
 				case arrived <- struct{}{}:
 				case <-open:
@@ -686,7 +686,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 		}
 		require.NoError(t, database.InsertMessages(t.Context(), messages))
 		setUsageModelPrice(t, database, "model", 1_000_000)
-		snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+		snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 		require.NoError(t, err)
 		cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 		require.NoError(t, err)
@@ -723,7 +723,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 		seedUsageBatchSessions(t, database, sessionCount,
 			time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC))
 		setUsageModelPrice(t, database, "model", 1_000_000)
-		snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+		snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 		require.NoError(t, err)
 		cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 		require.NoError(t, err)
@@ -776,8 +776,8 @@ func TestRewarmUsageCacheRerunsAfterActivePassWithNewPrices(t *testing.T) {
 
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -870,9 +870,9 @@ func TestUsageBackfillJournalCapture(t *testing.T) {
 		SessionID: "two", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-11T09:00:00Z", Model: "model",
 		TokenUsage: json.RawMessage(`{"input_tokens":2}`),
 	}}))
-	current, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindActivity)
+	current, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindActivity)
 	require.NoError(t, err)
-	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_revision = ? WHERE timezone_key = ?`, current.ChangeRevision, usageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
+	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_revision = ? WHERE timezone_key = ?`, current.ChangeRevision, UsageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
 	require.NoError(t, err)
 	snapshot, delta = capture()
 	require.False(t, delta)
@@ -949,7 +949,7 @@ func TestUsageBackfillCaptureExternalSource(t *testing.T) {
 	require.NoError(t, err)
 	cache, err := reader.engine.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
-	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
+	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
 	require.NoError(t, err)
 	require.True(t, zone.revision.Valid)
 	snapshot, _, _, delta, err := reader.engine.captureUsageBackfill(t.Context(), cache, id, 0)
@@ -967,7 +967,7 @@ func capturedUsageBackfillCoverage(t *testing.T, database *DB, snapshot usageQue
 	require.NoError(t, err)
 	zones := make([]usageZoneCoverage, len(locations))
 	for i, location := range locations {
-		zones[i], err = readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(location, nil).Key)
+		zones[i], err = readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(location, nil).Key)
 		require.NoError(t, err)
 		zones[i].installSeq = installSeq
 		zones[i].resetEpoch = snapshot.resetEpoch

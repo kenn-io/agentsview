@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 type frustrationFixture struct {
@@ -269,7 +270,7 @@ func TestFrustrationCountsParallelScanSeesOneCommittedSync(t *testing.T) {
 	got := <-done
 	require.NoError(t, got.err)
 	assert.Empty(t, got.counts)
-	versions, err := db.ScanTrendVersions(f.pg.QueryContext(ctx, `SELECT id, `+frustrationSessionVersion(f.versionColumn)+` FROM sessions WHERE id = ANY($1)`, []string{"one", "two"}))
+	versions, err := analyticsdb.ScanTrendVersions(f.pg.QueryContext(ctx, `SELECT id, `+frustrationSessionVersion(f.versionColumn)+` FROM sessions WHERE id = ANY($1)`, []string{"one", "two"}))
 	require.NoError(t, err)
 	assert.Equal(t, versions, got.versions)
 	assert.EqualValues(t, 3, tracer.queries.Load())
@@ -926,7 +927,7 @@ func TestFrustrationFillConcurrentSignalsShareOneLoad(t *testing.T) {
 	defer func() { tx.Rollback(); stop() }()
 	require.Eventually(t, func() bool { return counter.scanSessions.Load() == 2 }, 10*time.Second, 10*time.Millisecond)
 	type response struct {
-		result db.SignalsAnalyticsResponse
+		result analyticsdb.SignalsAnalyticsResponse
 		err    error
 	}
 	done := make(chan response, 2)

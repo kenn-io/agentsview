@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func hostedMapped[T any](ctx context.Context, h *HostedStore, read func(*HostedStore) (T, error), collect func(*T, *hostedRefs)) (T, error) {
@@ -106,7 +107,7 @@ func (h *HostedStore) GetSessionTiming(ctx context.Context, id string) (*db.Sess
 		if err != nil {
 			return nil, err
 		}
-		return db.AssembleTiming(session, turns, calls, time.Now().UTC()), nil
+		return analyticsdb.AssembleTiming(session, turns, calls, time.Now().UTC()), nil
 	}, func(p **db.SessionTiming, r *hostedRefs) {
 		if *p == nil {
 			return
@@ -189,10 +190,10 @@ func (h *HostedStore) GetTopSessionsByCost(ctx context.Context, f db.UsageFilter
 	})
 }
 
-func (h *HostedStore) GetAnalyticsTopSessions(ctx context.Context, f db.AnalyticsFilter, metric string) (db.TopSessionsResponse, error) {
-	return hostedMapped(ctx, h, func(h *HostedStore) (db.TopSessionsResponse, error) {
+func (h *HostedStore) GetAnalyticsTopSessions(ctx context.Context, f db.AnalyticsFilter, metric string) (analyticsdb.TopSessionsResponse, error) {
+	return hostedMapped(ctx, h, func(h *HostedStore) (analyticsdb.TopSessionsResponse, error) {
 		return h.physical.GetAnalyticsTopSessions(ctx, f, metric)
-	}, func(p *db.TopSessionsResponse, r *hostedRefs) {
+	}, func(p *analyticsdb.TopSessionsResponse, r *hostedRefs) {
 		p.Sessions = slices.Clone(p.Sessions)
 		for i := range p.Sessions {
 			r.add(&p.Sessions[i].ID)
@@ -200,10 +201,10 @@ func (h *HostedStore) GetAnalyticsTopSessions(ctx context.Context, f db.Analytic
 	})
 }
 
-func (h *HostedStore) GetAnalyticsSignalSessions(ctx context.Context, f db.AnalyticsFilter, signal string, limit int) (db.SignalSessionsResponse, error) {
-	return hostedMapped(ctx, h, func(h *HostedStore) (db.SignalSessionsResponse, error) {
+func (h *HostedStore) GetAnalyticsSignalSessions(ctx context.Context, f db.AnalyticsFilter, signal string, limit int) (analyticsdb.SignalSessionsResponse, error) {
+	return hostedMapped(ctx, h, func(h *HostedStore) (analyticsdb.SignalSessionsResponse, error) {
 		return h.physical.GetAnalyticsSignalSessions(ctx, f, signal, limit)
-	}, func(p *db.SignalSessionsResponse, r *hostedRefs) {
+	}, func(p *analyticsdb.SignalSessionsResponse, r *hostedRefs) {
 		p.Sessions = slices.Clone(p.Sessions)
 		for i := range p.Sessions {
 			r.add(&p.Sessions[i].SessionID)
@@ -211,10 +212,10 @@ func (h *HostedStore) GetAnalyticsSignalSessions(ctx context.Context, f db.Analy
 	})
 }
 
-func (h *HostedStore) RecentFileActivity(ctx context.Context, f db.RecentFileActivityParams) (db.RecentFileActivityResult, error) {
-	return hostedMapped(ctx, h, func(h *HostedStore) (db.RecentFileActivityResult, error) {
+func (h *HostedStore) RecentFileActivity(ctx context.Context, f analyticsdb.RecentFileActivityParams) (analyticsdb.RecentFileActivityResult, error) {
+	return hostedMapped(ctx, h, func(h *HostedStore) (analyticsdb.RecentFileActivityResult, error) {
 		return h.physical.RecentFileActivity(ctx, f)
-	}, func(p *db.RecentFileActivityResult, r *hostedRefs) {
+	}, func(p *analyticsdb.RecentFileActivityResult, r *hostedRefs) {
 		p.Files = slices.Clone(p.Files)
 		for i := range p.Files {
 			f := &p.Files[i]

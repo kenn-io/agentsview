@@ -17,6 +17,7 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
@@ -677,12 +678,12 @@ func (b *httpBackend) ChildSessions(
 
 func (b *httpBackend) RecentFileActivity(
 	ctx context.Context, f service.RecentFileActivityFilter,
-) (*db.RecentFileActivityResult, error) {
+) (*analyticsdb.RecentFileActivityResult, error) {
 	if err := b.requireAPIVersion(ctx, service.FileActivityAPIVersion, "recent file activity"); err != nil {
 		return nil, err
 	}
 	// Clamp like the direct backend so out-of-range paging is not rejected.
-	p := db.NormalizeRecentFileActivityParams(db.RecentFileActivityParams{
+	p := analyticsdb.NormalizeRecentFileActivityParams(analyticsdb.RecentFileActivityParams{
 		Project: f.Project, Search: f.Search, Category: f.Category, Limit: f.Limit, Offset: f.Offset,
 	})
 	q := &apiclient.GetAPIV1RecentEditsQuery{Limit: new(int64(p.Limit))}

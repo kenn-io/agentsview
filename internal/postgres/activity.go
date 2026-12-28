@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // GetSessionActivity returns time-bucketed message counts for a
 // session, using PostgreSQL-specific timestamp functions.
 func (s *Store) GetSessionActivity(
 	ctx context.Context, sessionID string,
-) (*db.SessionActivityResponse, error) {
+) (*analyticsdb.SessionActivityResponse, error) {
 	// 1. Count total messages (ALL, including system).
 	var totalMessages int
 	err := s.pg.QueryRowContext(ctx,
@@ -43,8 +44,8 @@ func (s *Store) GetSessionActivity(
 	}
 
 	if minTS == nil || maxTS == nil {
-		return &db.SessionActivityResponse{
-			Buckets:       []db.SessionActivityBucket{},
+		return &analyticsdb.SessionActivityResponse{
+			Buckets:       []analyticsdb.SessionActivityBucket{},
 			TotalMessages: totalMessages,
 		}, nil
 	}
@@ -54,7 +55,7 @@ func (s *Store) GetSessionActivity(
 	// to preserve sub-second precision.
 	epochMin := minTS.Unix()
 	durationSec := int64(maxTS.Sub(*minTS).Seconds())
-	interval := db.SnapInterval(durationSec)
+	interval := analyticsdb.SnapInterval(durationSec)
 
 	// 4. Bucket query with PG-specific EXTRACT(EPOCH FROM ...).
 	// Use floor() on the float division to handle sub-second
@@ -108,8 +109,8 @@ func (s *Store) GetSessionActivity(
 	}
 
 	if len(populated) == 0 {
-		return &db.SessionActivityResponse{
-			Buckets:         []db.SessionActivityBucket{},
+		return &analyticsdb.SessionActivityResponse{
+			Buckets:         []analyticsdb.SessionActivityBucket{},
 			IntervalSeconds: interval,
 			TotalMessages:   totalMessages,
 		}, nil
@@ -117,14 +118,14 @@ func (s *Store) GetSessionActivity(
 
 	// 6. Build full bucket array with empty gaps.
 	buckets := make(
-		[]db.SessionActivityBucket, 0, maxIdx+1,
+		[]analyticsdb.SessionActivityBucket, 0, maxIdx+1,
 	)
 	for i := int64(0); i <= maxIdx; i++ {
 		start := time.Unix(epochMin+i*interval, 0).UTC()
 		end := time.Unix(
 			epochMin+(i+1)*interval, 0,
 		).UTC()
-		b := db.SessionActivityBucket{
+		b := analyticsdb.SessionActivityBucket{
 			StartTime: start.Format(time.RFC3339),
 			EndTime:   end.Format(time.RFC3339),
 		}
@@ -137,7 +138,7 @@ func (s *Store) GetSessionActivity(
 		buckets = append(buckets, b)
 	}
 
-	return &db.SessionActivityResponse{
+	return &analyticsdb.SessionActivityResponse{
 		Buckets:         buckets,
 		IntervalSeconds: interval,
 		TotalMessages:   totalMessages,

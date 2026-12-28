@@ -48,16 +48,16 @@ func BuildUsageSessionFilter(f UsageFilter, b *QueryBuilder, sessionID string) [
 		preds = append(preds, "s.user_message_count >= "+b.Add(f.MinUserMessages))
 	}
 	scope := NormalizeAutomatedScope(f.AutomatedScope, f.ExcludeAutomated)
-	falseLiteral := b.dialect.falseLiteral
+	falseLiteral := b.Dialect.falseLiteral
 	automated := "COALESCE(s.is_automated, " + falseLiteral + ")"
 	if f.ExcludeOneShot {
 		pred := "s.user_message_count > 1"
 		if scope != "human" {
-			pred = "(" + pred + " OR " + automated + " = " + b.dialect.TrueLiteral() + ")"
+			pred = "(" + pred + " OR " + automated + " = " + b.Dialect.TrueLiteral() + ")"
 		}
 		preds = append(preds, pred)
 	}
-	if pred := b.dialect.AutomatedScopePredicate(scope, automated); pred != "" {
+	if pred := b.Dialect.AutomatedScopePredicate(scope, automated); pred != "" {
 		preds = append(preds, pred)
 	}
 	if f.ActiveSince != "" {

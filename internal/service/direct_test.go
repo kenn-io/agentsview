@@ -24,6 +24,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
@@ -506,7 +507,7 @@ func TestDirectBackend_Stats_CursorAttributionIgnoredWhenAllMixedWithNonCursorFi
 func requireCursorAttributionSource(
 	t *testing.T,
 	stats *service.SessionStats,
-) db.CodeAttributionSource {
+) analyticsdb.CodeAttributionSource {
 	t.Helper()
 	require.NotNil(t, stats.CodeAttribution)
 	require.Len(t, stats.CodeAttribution.Sources, 1)

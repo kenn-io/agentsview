@@ -307,7 +307,7 @@ func (db *DB) ApplyProjectIdentityBackfillBatch(
 			}
 			if err := upsertSessionProjectIdentitySnapshotExec(
 				ctx, tx,
-				func(ctx context.Context, query string, args ...any) rowScanner {
+				func(ctx context.Context, query string, args ...any) RowScanner {
 					return tx.QueryRowContext(ctx, query, args...)
 				},
 				observation, false,

@@ -7,6 +7,7 @@ package archivedb
 
 import (
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 )
@@ -14,6 +15,7 @@ import (
 // DB is an open archive. It has every method of its core and of the query areas.
 type DB struct {
 	*db.DB
+	*analyticsdb.Analytics
 	*exportdb.Export
 	*frictiondb.Friction
 }
@@ -25,5 +27,8 @@ func Wrap(core *db.DB, err error) (*DB, error) {
 	if core == nil {
 		return nil, err
 	}
-	return &DB{DB: core, Export: exportdb.New(core), Friction: frictiondb.New(core)}, err
+	analytics := analyticsdb.New(core)
+	return &DB{
+		DB: core, Analytics: analytics, Export: exportdb.New(analytics), Friction: frictiondb.New(core),
+	}, err
 }

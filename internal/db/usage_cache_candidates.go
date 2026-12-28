@@ -17,7 +17,7 @@ import (
 type usageQueryKind int
 
 const (
-	usageQueryKindToken usageQueryKind = iota
+	UsageQueryKindToken usageQueryKind = iota
 	usageQueryKindActivity
 	usageQueryKindDayTotals
 	usageQueryKindTopSessions
@@ -44,7 +44,7 @@ func (v usageSourceVersion) Equal(other usageSourceVersion) bool {
 		v.UsageEventFingerprint == other.UsageEventFingerprint
 }
 
-type usageQuerySession struct {
+type UsageQuerySession struct {
 	ID                string
 	GroupKey          string
 	SessionName       string
@@ -83,7 +83,7 @@ type usageQuerySnapshot struct {
 	ChangeIDs            []string
 	ChangeRevision       int64
 	DatabaseID           string
-	Sessions             []usageQuerySession
+	Sessions             []UsageQuerySession
 	Versions             []usageSourceVersion
 	Intervals            []usageQueryInterval
 	CursorHighWater      int64
@@ -101,11 +101,11 @@ type usageQuerySnapshot struct {
 func (*usageQuerySnapshot) Close() error { return nil }
 
 type usageQuerySessionRecord struct {
-	session usageQuerySession
+	session UsageQuerySession
 	version usageSourceVersion
 }
 
-func (db *DB) captureUsageQuery(
+func (db *DB) CaptureUsageQuery(
 	ctx context.Context, filter UsageFilter, kind usageQueryKind,
 ) (usageQuerySnapshot, error) {
 	if db.usageSource != nil {
@@ -261,7 +261,7 @@ func (db *DB) SnapshotPricing(ctx context.Context, tx *sql.Tx, databaseID string
 		cached.revision == revision && cached.configGen == configGen {
 		return cached.rows, cached.digest, nil
 	}
-	rows, err := db.loadPricingMapFrom(ctx, tx)
+	rows, err := db.LoadPricingMapFrom(ctx, tx)
 	if err != nil {
 		return nil, "", fmt.Errorf("reading usage snapshot pricing: %w", err)
 	}

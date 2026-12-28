@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -488,7 +489,7 @@ func contractAnalyticsTrendsAndUsage(
 		From:     "2026-01-09",
 		To:       "2026-01-12",
 		Timezone: "UTC",
-	}, []db.TrendTermInput{
+	}, []analyticsdb.TrendTermInput{
 		{Term: "trend", Variants: []string{"trend"}, Matchers: []string{"trend"}},
 	}, "day")
 	require.NoError(t, err)

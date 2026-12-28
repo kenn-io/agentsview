@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -307,7 +308,7 @@ func reportingHoursFromSource(
 			rateMemo = db.NewUsageRateMemo(export.NewPricingResolverWithDigest(source.pricing, source.pricingDigest))
 		}
 		var err error
-		sessionUsage, _, err = db.MaterializeActivityReportUsageCandidates(
+		sessionUsage, _, err = analyticsdb.MaterializeActivityReportUsageCandidates(
 			source.usageCandidates, nil, nil, nil, rateMemo.Resolver, rateMemo, false,
 		)
 		if err != nil {

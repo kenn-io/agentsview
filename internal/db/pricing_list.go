@@ -53,7 +53,7 @@ func (db *DB) listModelPricing(
 }
 
 func listModelPricingFrom(
-	ctx context.Context, q messageRowsQuerier,
+	ctx context.Context, q MessageRowsQuerier,
 ) ([]ModelPricing, error) {
 	rows, err := q.QueryContext(
 		ctx,

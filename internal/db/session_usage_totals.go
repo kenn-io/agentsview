@@ -173,7 +173,7 @@ func (db *DB) GetSessionUsageTotal(
 }
 
 func sessionUsageTotalWithQuerier(
-	ctx context.Context, q messageRowsQuerier, sessionID string,
+	ctx context.Context, q MessageRowsQuerier, sessionID string,
 ) (*SessionUsageTotal, error) {
 	rows, err := q.QueryContext(ctx,
 		`SELECT `+SessionUsageTotalColumns+` FROM session_usage_totals WHERE session_id = ?`,

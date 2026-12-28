@@ -7,27 +7,28 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func (s *Store) GetTrendsTerms(
 	ctx context.Context,
 	f db.AnalyticsFilter,
-	terms []db.TrendTermInput,
+	terms []analyticsdb.TrendTermInput,
 	granularity string,
-) (db.TrendsTermsResponse, error) {
-	return keptAnalytics(ctx, s, "trends|"+db.TrendsKeptVariant(terms, granularity), f, func(ctx context.Context, f db.AnalyticsFilter) (db.TrendsTermsResponse, error) {
+) (analyticsdb.TrendsTermsResponse, error) {
+	return keptAnalytics(ctx, s, "trends|"+analyticsdb.TrendsKeptVariant(terms, granularity), f, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.TrendsTermsResponse, error) {
 		return s.loadTrendsTerms(ctx, f, terms, granularity)
 	})
 }
 
-func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms []db.TrendTermInput, granularity string) (db.TrendsTermsResponse, error) {
+func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms []analyticsdb.TrendTermInput, granularity string) (analyticsdb.TrendsTermsResponse, error) {
 	if granularity == "" {
 		granularity = "week"
 	}
-	if result, handled, err := db.TrendsFromParts(ctx, &s.trendsDisk, s.trendsIdentity, f, terms, granularity, s); handled {
+	if result, handled, err := analyticsdb.TrendsFromParts(ctx, &s.trendsDisk, s.trendsIdentity, f, terms, granularity, s); handled {
 		return result, err
 	}
-	acc := db.NewTrendWorkers(ctx, f.From, f.To, granularity, terms)
+	acc := analyticsdb.NewTrendWorkers(ctx, f.From, f.To, granularity, terms)
 	defer func() {
 		if acc != nil {
 			_, _ = acc.Finish()
@@ -81,7 +82,7 @@ func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms
 
 	rows, err := s.pg.QueryContext(ctx, query, pb.args...)
 	if err != nil {
-		return db.TrendsTermsResponse{}, fmt.Errorf("querying trends terms: %w", err)
+		return analyticsdb.TrendsTermsResponse{}, fmt.Errorf("querying trends terms: %w", err)
 	}
 	defer rows.Close()
 
@@ -108,7 +109,7 @@ func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms
 		if !modelFiltering {
 			var timestamp *time.Time
 			if err := rows.Scan(&row.content, &timestamp); err != nil {
-				return db.TrendsTermsResponse{}, fmt.Errorf("scanning trends term row: %w", err)
+				return analyticsdb.TrendsTermsResponse{}, fmt.Errorf("scanning trends term row: %w", err)
 			}
 			if timestamp != nil {
 				local := timestamp.In(loc)
@@ -122,7 +123,7 @@ func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms
 			&row.sessionID, &ordinal, &row.role, &row.isSystem, &row.model,
 			&row.content, &row.msgTS, &row.startedAt, &row.createdAt,
 		); err != nil {
-			return db.TrendsTermsResponse{}, fmt.Errorf("scanning trends term row: %w", err)
+			return analyticsdb.TrendsTermsResponse{}, fmt.Errorf("scanning trends term row: %w", err)
 		}
 
 		msgTime, has := trendMessageLocalTime(row.msgTS, row.startedAt, row.createdAt, loc)
@@ -137,11 +138,11 @@ func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms
 			HasLocalTime: has,
 			Content:      row.content,
 		}); err != nil {
-			return db.TrendsTermsResponse{}, err
+			return analyticsdb.TrendsTermsResponse{}, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return db.TrendsTermsResponse{}, fmt.Errorf("iterating trends term rows: %w", err)
+		return analyticsdb.TrendsTermsResponse{}, fmt.Errorf("iterating trends term rows: %w", err)
 	}
 
 	response, err := acc.Finish()

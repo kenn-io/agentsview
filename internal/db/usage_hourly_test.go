@@ -585,7 +585,7 @@ func TestGetHourlyUsageWarmReadUsesCacheWithoutExtracting(t *testing.T) {
 	cache := warmJournaledUsage(t, database, filter)
 
 	var extracted []usageSourceVersion
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 		extracted = append(extracted, versions...)
 	}
 

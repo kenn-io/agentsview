@@ -50,10 +50,10 @@ actions:
         name: db
   - target: $.components.schemas.DbRecentFileActivityResult
     update:
-      x-go-type: db.RecentFileActivityResult
+      x-go-type: analyticsdb.RecentFileActivityResult
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/analyticsdb
+        name: analyticsdb
   - target: $.components.schemas.DbSearchResult
     update:
       x-go-type: db.SearchResult
@@ -74,16 +74,16 @@ actions:
         name: db
   - target: $.components.schemas.DbSignalSessionsResponse
     update:
-      x-go-type: db.SignalSessionsResponse
+      x-go-type: analyticsdb.SignalSessionsResponse
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/analyticsdb
+        name: analyticsdb
   - target: $.components.schemas.DbSignalsAnalyticsResponse
     update:
-      x-go-type: db.SignalsAnalyticsResponse
+      x-go-type: analyticsdb.SignalsAnalyticsResponse
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/analyticsdb
+        name: analyticsdb
   - target: $.components.schemas.DbSessionExternalParent
     update:
       x-go-type: db.SessionExternalParent
@@ -98,28 +98,28 @@ actions:
         name: db
   - target: $.components.schemas.DbSessionStats
     update:
-      x-go-type: db.SessionStats
+      x-go-type: analyticsdb.SessionStats
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/analyticsdb
+        name: analyticsdb
   - target: $.components.schemas.DbSkillsAnalyticsResponse
     update:
-      x-go-type: db.SkillsAnalyticsResponse
+      x-go-type: analyticsdb.SkillsAnalyticsResponse
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/analyticsdb
+        name: analyticsdb
   - target: $.components.schemas.DbToolsAnalyticsResponse
     update:
-      x-go-type: db.ToolsAnalyticsResponse
+      x-go-type: analyticsdb.ToolsAnalyticsResponse
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/analyticsdb
+        name: analyticsdb
   - target: $.components.schemas.DbTrendsTermsResponse
     update:
-      x-go-type: db.TrendsTermsResponse
+      x-go-type: analyticsdb.TrendsTermsResponse
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/analyticsdb
+        name: analyticsdb
   - target: $.components.schemas.ServiceContentSearchResult
     update:
       x-go-type: service.ContentSearchResult

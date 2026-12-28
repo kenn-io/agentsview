@@ -450,7 +450,7 @@ type usageCache struct {
 	path       string
 	temporary  bool
 	databaseID string
-	fill       *usageFillCoordinator
+	Fill       *usageFillCoordinator
 	rollup     *usageRollupCoordinator
 	cancel     context.CancelFunc
 	lease      *flock.Flock
@@ -649,7 +649,7 @@ func (m *usageCacheManager) Generation(
 	cache.retired = make(chan struct{})
 	m.generations[databaseID] = cache
 	if m.archive != nil {
-		cache.fill = newUsageFillCoordinator(cacheContext, m.archive, cache)
+		cache.Fill = newUsageFillCoordinator(cacheContext, m.archive, cache)
 		cache.rollup = newUsageRollupCoordinator(cacheContext, cache)
 	}
 	if !cache.temporary {
@@ -662,7 +662,7 @@ func (m *usageCacheManager) Generation(
 	return cache, nil
 }
 
-func (m *usageCacheManager) acquireGeneration(
+func (m *usageCacheManager) AcquireGeneration(
 	ctx context.Context, databaseID string,
 ) (*usageCache, func(), error) {
 	cache, err := m.Generation(ctx, databaseID)
@@ -991,8 +991,8 @@ func openUsageCacheDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)
 	}
-	database.SetMaxOpenConns(usageCacheReaderConns)
-	database.SetMaxIdleConns(usageCacheReaderConns)
+	database.SetMaxOpenConns(UsageCacheReaderConns)
+	database.SetMaxIdleConns(UsageCacheReaderConns)
 	if err := database.PingContext(ctx); err != nil {
 		_ = database.Close()
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)
@@ -1341,8 +1341,8 @@ func retireUsageCaches(
 	var errs []error
 	for index, cache := range caches {
 		<-retired[index]
-		if cache.fill != nil {
-			cache.fill.Close()
+		if cache.Fill != nil {
+			cache.Fill.Close()
 		}
 		closeErr := cache.closeHandles()
 		if closeErr != nil {

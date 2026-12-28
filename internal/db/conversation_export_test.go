@@ -558,7 +558,7 @@ func TestConversationExportCopyRefreshesSanitizedMessages(t *testing.T) {
 			// projection must no longer describe after resync cleans them.
 			_, err = source.Writer().Exec(t.Context(), `UPDATE messages SET content=?`, "After\x00cleanup")
 			require.NoError(t, err)
-			_, err = source.Writer().Exec(t.Context(), fmt.Sprintf("PRAGMA user_version=%d", sanitizedSourceDataVersion-1))
+			_, err = source.Writer().Exec(t.Context(), fmt.Sprintf("PRAGMA user_version=%d", SanitizedSourceDataVersion-1))
 			require.NoError(t, err)
 			if trashed {
 				require.NoError(t, source.SoftDeleteSession(t.Context(), "chat"))

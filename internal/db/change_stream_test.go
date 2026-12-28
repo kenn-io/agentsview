@@ -93,8 +93,8 @@ func TestChangeStreamReadWaitsForBulkReadPermit(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	releases := make([]func(), 0, bulkReadSlots)
-	for range bulkReadSlots {
+	releases := make([]func(), 0, BulkReadSlots)
+	for range BulkReadSlots {
 		release, err := d.AcquireBulkRead(t.Context())
 		require.NoError(t, err)
 		releases = append(releases, release)

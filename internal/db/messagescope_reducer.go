@@ -73,7 +73,7 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 	_, selected := r.filter.Models[row.Model]
 	switch row.Role {
 	case "assistant":
-		if hiddenUsageRow(row.Role, row.IsSystem, row.ContentLength) {
+		if HiddenUsageRow(row.Role, row.IsSystem, row.ContentLength) {
 			// Keep the request on its model without consuming a pending prompt.
 			if selected {
 				r.appendMatched(scoped)

@@ -178,7 +178,7 @@ func (db *DB) prepareUsageWindow(ctx context.Context, filter UsageFilter, kind u
 		if err != nil {
 			return usagePreparedWindow{}, err
 		}
-		cache, release, err := db.UsageCache.acquireGeneration(ctx, observedID)
+		cache, release, err := db.UsageCache.AcquireGeneration(ctx, observedID)
 		if err != nil {
 			return usagePreparedWindow{}, err
 		}
@@ -190,14 +190,14 @@ func (db *DB) prepareUsageWindow(ctx context.Context, filter UsageFilter, kind u
 	}
 	snapshot := prepared.snapshot
 	if snapshot.DatabaseID == "" || full {
-		snapshot, err = db.captureUsageQuery(ctx, filter, kind)
+		snapshot, err = db.CaptureUsageQuery(ctx, filter, kind)
 		if err != nil {
 			return usagePreparedWindow{}, err
 		}
 	}
 	timings := usageRollupRequestTimings{capture: time.Since(started), candidates: len(snapshot.Versions)}
 	report("Checking the usage cache for this report")
-	cache, release, err := db.UsageCache.acquireGeneration(ctx, snapshot.DatabaseID)
+	cache, release, err := db.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
 	if err != nil {
 		return usagePreparedWindow{}, err
 	}
@@ -235,7 +235,7 @@ func (db *DB) prepareUsageWindow(ctx context.Context, filter UsageFilter, kind u
 		}
 	}
 	timings.sweep = time.Since(sweepStarted)
-	installs, measured, err := cache.fillAndRollupUsageWindow(ctx, &snapshot, &snapshot, usageFillShardMinSessions, report)
+	installs, measured, err := cache.fillAndRollupUsageWindow(ctx, &snapshot, &snapshot, UsageFillShardMinSessions, report)
 	if err != nil {
 		return usagePreparedWindow{}, err
 	}
@@ -254,7 +254,7 @@ func (cache *usageCache) usageActivityWindowReady(
 	ctx context.Context, filter UsageFilter, snapshot usageQuerySnapshot,
 ) (bool, error) {
 	zone, err := readUsageZoneCoverage(ctx, cache.DB,
-		usageTimezoneIdentityFor(filter.Location(), nil).Key)
+		UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 	if err != nil {
 		return false, err
 	}
@@ -311,11 +311,11 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 	var fills map[string]usageFillResult
 	var err error
 	checkpoint, warming := ctx.Value(usageWarmCheckpointKey{}).(func())
-	if cache.fill.archive.usageSource != nil && len(snapshot.Versions) > batchSize {
+	if cache.Fill.archive.usageSource != nil && len(snapshot.Versions) > batchSize {
 		// Install each batch before extracting the next so an interrupted warm
 		// pass can reuse both its facts and daily totals.
 		fills = make(map[string]usageFillResult, len(snapshot.Versions))
-		sessions := make(map[string]usageQuerySession, len(snapshot.Sessions))
+		sessions := make(map[string]UsageQuerySession, len(snapshot.Sessions))
 		for _, session := range snapshot.Sessions {
 			sessions[session.ID] = session
 		}
@@ -330,7 +330,7 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 			end := min(start+batchSize, len(snapshot.Versions))
 			batch := *snapshot
 			batch.Versions = slices.Clone(snapshot.Versions[start:end])
-			batch.Sessions = make([]usageQuerySession, 0, len(batch.Versions))
+			batch.Sessions = make([]UsageQuerySession, 0, len(batch.Versions))
 			for _, version := range batch.Versions {
 				if session, ok := sessions[version.SessionID]; ok {
 					batch.Sessions = append(batch.Sessions, session)
@@ -339,12 +339,12 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 			if start > 0 || warming {
 				batch.CursorHighWater = 0
 			}
-			batchFills, fillErr := cache.fill.Ensure(ctx, batch.Versions, batch.CursorHighWater)
+			batchFills, fillErr := cache.Fill.Ensure(ctx, batch.Versions, batch.CursorHighWater)
 			if fillErr != nil {
 				return nil, timings, fillErr
 			}
 			maps.Copy(fills, batchFills)
-			batch.dropDeleted(batchFills)
+			batch.DropDeleted(batchFills)
 			_, metrics, rollupErr := cache.rollup.Ensure(ctx, batch, batchFills, resolver)
 			timings.rollup = timings.rollup.plus(metrics)
 			if rollupErr != nil {
@@ -358,7 +358,7 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 					return nil, timings, err
 				}
 				if snapshot.CursorHighWater > 0 {
-					if err := cache.fill.ensureCursor(ctx, snapshot.CursorHighWater); err != nil {
+					if err := cache.Fill.ensureCursor(ctx, snapshot.CursorHighWater); err != nil {
 						return nil, timings, err
 					}
 				}
@@ -368,7 +368,7 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 		if warming {
 			checkpoint()
 		}
-		fills, err = cache.fillUsageWindow(ctx, snapshot, batchSize)
+		fills, err = cache.FillUsageWindow(ctx, snapshot, batchSize)
 	}
 	if err != nil {
 		return nil, timings, err
@@ -377,9 +377,9 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 	// A journal refresh builds only changed sessions, but deletions also
 	// remove those sessions from the report's complete window.
 	if window != snapshot {
-		window.dropDeleted(maps.Clone(fills))
+		window.DropDeleted(maps.Clone(fills))
 	}
-	snapshot.dropDeleted(fills)
+	snapshot.DropDeleted(fills)
 	if warming {
 		checkpoint()
 		if err := ctx.Err(); err != nil {
@@ -397,18 +397,18 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 	return installs, timings, nil
 }
 
-// fillUsageWindow brings the facts of every snapshot session up to date,
+// FillUsageWindow brings the facts of every snapshot session up to date,
 // splitting large windows across the bulk-read slots.
-func (cache *usageCache) fillUsageWindow(ctx context.Context, snapshot *usageQuerySnapshot, batchSize int) (map[string]usageFillResult, error) {
-	shards := max(1, min(bulkReadSlots, len(snapshot.Versions)/batchSize))
-	remote := cache.fill.archive.usageSource != nil
+func (cache *usageCache) FillUsageWindow(ctx context.Context, snapshot *usageQuerySnapshot, batchSize int) (map[string]usageFillResult, error) {
+	shards := max(1, min(BulkReadSlots, len(snapshot.Versions)/batchSize))
+	remote := cache.Fill.archive.usageSource != nil
 	if remote {
 		shards = 1
 	}
 	var fills map[string]usageFillResult
 	var err error
 	if shards == 1 && (!remote || len(snapshot.Versions) <= batchSize) {
-		fills, err = cache.fill.Ensure(ctx, snapshot.Versions, snapshot.CursorHighWater)
+		fills, err = cache.Fill.Ensure(ctx, snapshot.Versions, snapshot.CursorHighWater)
 	} else {
 		fills = make(map[string]usageFillResult, len(snapshot.Versions))
 		var wait sync.WaitGroup
@@ -420,7 +420,7 @@ func (cache *usageCache) fillUsageWindow(ctx context.Context, snapshot *usageQue
 		for range shards {
 			wait.Go(func() {
 				for unit := next.Add(1) - 1; unit < int64(len(units)); unit = next.Add(1) - 1 {
-					results, fillErr := cache.fill.Ensure(ctx, units[unit], 0)
+					results, fillErr := cache.Fill.Ensure(ctx, units[unit], 0)
 					mu.Lock()
 					maps.Copy(fills, results)
 					err = errors.Join(err, fillErr)
@@ -433,7 +433,7 @@ func (cache *usageCache) fillUsageWindow(ctx context.Context, snapshot *usageQue
 		}
 		wait.Wait()
 		if err == nil && snapshot.CursorHighWater > 0 {
-			err = cache.fill.ensureCursor(ctx, snapshot.CursorHighWater)
+			err = cache.Fill.ensureCursor(ctx, snapshot.CursorHighWater)
 		}
 	}
 	return fills, err
@@ -487,7 +487,7 @@ func (db *DB) runUsageCacheWindow(
 		}
 		snapshot := prepared.snapshot
 		resolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
-		cache, release, err := db.UsageCache.acquireGeneration(ctx, snapshot.DatabaseID)
+		cache, release, err := db.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
 		if err != nil {
 			if errors.Is(err, errUsageCacheSourceChanged) {
 				lastErr = err
@@ -504,14 +504,14 @@ func (db *DB) runUsageCacheWindow(
 		timings.read = time.Since(readStarted)
 		if queryErr == nil {
 			if prepared.claimZone != nil && !usedForward {
-				queryErr = cache.claimUsageZone(ctx, usageTimezoneIdentityFor(filter.Location(), nil), *prepared.claimZone, updated.ChangeRevision, updated.PricingIdentity, prepared.installs)
+				queryErr = cache.claimUsageZone(ctx, UsageTimezoneIdentityFor(filter.Location(), nil), *prepared.claimZone, updated.ChangeRevision, updated.PricingIdentity, prepared.installs)
 				if queryErr != nil {
 					release()
 					return usageQuerySnapshot{}, nil, queryErr
 				}
 			}
 			if ctx.Value(usageWarmCheckpointKey{}) == nil {
-				cache.recordUsageTimezoneRequest(ctx, usageTimezoneIdentityFor(updated.location, updated.Intervals))
+				cache.recordUsageTimezoneRequest(ctx, UsageTimezoneIdentityFor(updated.location, updated.Intervals))
 			}
 			release()
 			timings.logIfSlow(started)
@@ -559,7 +559,7 @@ func (db *DB) queryUsageRollups(
 func (db *DB) GetTopSessionsByCost(
 	ctx context.Context, filter UsageFilter, limit int,
 ) ([]TopSessionEntry, error) {
-	kind := usageQueryKindToken
+	kind := UsageQueryKindToken
 	if filter.ActiveSince == "" && filter.Termination == "" {
 		kind = usageQueryKindTopSessions
 	}
@@ -584,7 +584,7 @@ func (db *DB) GetTopSessionsByCost(
 	return SortAndLimitTopSessions(result, limit, filter.TopSessionsSort, filter.TopSessionsTokenTypes), nil
 }
 
-func foldUsageTopSessions(sessions []usageQuerySession, groups []usageFactsGroup, filter UsageFilter) ([]TopSessionEntry, error) {
+func foldUsageTopSessions(sessions []UsageQuerySession, groups []usageFactsGroup, filter UsageFilter) ([]TopSessionEntry, error) {
 	var err error
 	type totals struct {
 		unpriced                             bool
@@ -618,7 +618,7 @@ func foldUsageTopSessions(sessions []usageQuerySession, groups []usageFactsGroup
 			current.authoritative = &value
 		}
 	}
-	metadata := make(map[string]usageQuerySession, len(sessions))
+	metadata := make(map[string]UsageQuerySession, len(sessions))
 	for _, session := range sessions {
 		metadata[session.ID] = session
 	}
@@ -656,7 +656,7 @@ func (db *DB) GetUsageSessionCounts(
 	ctx context.Context, filter UsageFilter,
 ) (UsageSessionCounts, error) {
 	_, facts, _, err := db.queryUsageRollups(
-		ctx, filter, usageQueryKindToken, false, 0)
+		ctx, filter, UsageQueryKindToken, false, 0)
 	if err != nil {
 		return UsageSessionCounts{}, err
 	}

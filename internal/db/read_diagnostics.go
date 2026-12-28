@@ -73,14 +73,14 @@ func (r *readRegistry) logOpenReads() {
 
 // Embedding preserves the SQLite driver's optional capabilities, including
 // context-aware execution, row type metadata, and Raw registration hooks.
-type diagnosticReaderConn struct {
+type DiagnosticReaderConn struct {
 	*sqlite3.SQLiteConn
 	reads *readRegistry
 }
 
 type readerQueryUnlockKey struct{}
 
-func (c *diagnosticReaderConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+func (c *DiagnosticReaderConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	read := c.reads.start()
 	// database/sql has leased this connection. Cached SQL executes its first
 	// step here, so release the pool-swap lock before that work can block.
@@ -95,13 +95,13 @@ func (c *diagnosticReaderConn) QueryContext(ctx context.Context, query string, a
 	return &diagnosticReaderRows{SQLiteRows: rows.(*sqlite3.SQLiteRows), reads: c.reads, read: read}, nil
 }
 
-func (c *diagnosticReaderConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+func (c *DiagnosticReaderConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	read := c.reads.start()
 	defer c.reads.finish(read)
 	return c.SQLiteConn.ExecContext(ctx, query, args)
 }
 
-func (c *diagnosticReaderConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+func (c *DiagnosticReaderConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	read := c.reads.start()
 	tx, err := c.SQLiteConn.BeginTx(ctx, opts)
 	if err != nil {

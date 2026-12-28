@@ -2184,7 +2184,7 @@ func TestArtifactSessionTriggersSurviveLegacySchemaMigration(t *testing.T) {
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), legacyArchiveRows)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", dataVersion))
+	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", DataVersion))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 

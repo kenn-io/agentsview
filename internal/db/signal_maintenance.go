@@ -388,7 +388,7 @@ func (q signalTxQuery) toolCallsByPositionChunk(
 	const eventCountSQL = `(SELECT COUNT(*) FROM (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_call_message_ordinal=m.ordinal AND tre.call_index=COALESCE(tc.call_index,0) LIMIT 2))`
 	rows, err := q.tx.QueryContext(ctx, `
 		WITH wanted(message_ordinal, call_index) AS (
-			VALUES `+multiRowPlaceholders(len(positions), 2)+`
+			VALUES `+MultiRowPlaceholders(len(positions), 2)+`
 		)
 		SELECT m.ordinal, COALESCE(tc.call_index, 0),
 		       tc.tool_name, tc.category, COALESCE(tc.input_json, ''),
@@ -456,7 +456,7 @@ func (q signalTxQuery) toolCallsByPositionChunk(
 	if len(multiple) > 0 {
 		args = append(args, q.sessionID)
 		evidence, err := q.tx.QueryContext(ctx, `
-		WITH wanted(message_ordinal, call_index) AS (VALUES `+multiRowPlaceholders(len(multiple), 2)+`)
+		WITH wanted(message_ordinal, call_index) AS (VALUES `+MultiRowPlaceholders(len(multiple), 2)+`)
 		SELECT s.message_ordinal,s.call_index,s.agent_id,e.content
 		FROM wanted JOIN tool_call_occurrence_agent_state s ON s.message_ordinal=wanted.message_ordinal AND s.call_index=wanted.call_index
 		JOIN tool_result_events e ON e.session_id=s.session_id AND e.tool_call_message_ordinal=s.message_ordinal AND e.call_index=s.call_index AND e.event_index=s.latest_evidence_event_index

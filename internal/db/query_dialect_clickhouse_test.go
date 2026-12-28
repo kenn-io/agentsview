@@ -36,19 +36,6 @@ func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 	}, args)
 }
 
-func TestClickHouseRecentFileActivityCategoryAndSessionCounts(t *testing.T) {
-	t.Parallel()
-	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
-	query := BuildRecentFileActivityQuery(NormalizeRecentFileActivityParams(RecentFileActivityParams{
-		Category: "Read", Project: "proj", Search: "src/", Limit: 1, Offset: 2,
-	}), b, "activity_paths AS paths")
-
-	assert.Contains(t, query, "tc.category = ?")
-	assert.NotContains(t, query, "tc.category IN")
-	assert.Contains(t, normalizeSQL(query), "toInt64(uniqExact(session_id)) AS session_count FROM ranked GROUP BY project, path_key")
-	assert.Equal(t, []any{"Read", "proj", 2, 2, 20}, b.Args())
-}
-
 func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {
 	t.Parallel()
 	got, _ := BuildSessionFilterSQL(SessionFilter{

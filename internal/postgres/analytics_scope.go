@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // resolveAnalyticsMessageScope streams candidate messages for sessionIDs and
@@ -18,11 +19,11 @@ func (s *Store) resolveAnalyticsMessageScope(
 	sessionIDs []string,
 	f db.AnalyticsFilter,
 	includeContent bool,
-) (db.MessageScope, error) {
+) (analyticsdb.MessageScope, error) {
 	return s.readMessageScope(ctx, sessionIDs, f, includeContent, "content_length")
 }
 
-func (s *Store) readMessageScope(ctx context.Context, sessionIDs []string, f db.AnalyticsFilter, includeContent bool, lengthExpr string) (db.MessageScope, error) {
+func (s *Store) readMessageScope(ctx context.Context, sessionIDs []string, f db.AnalyticsFilter, includeContent bool, lengthExpr string) (analyticsdb.MessageScope, error) {
 	if strings.TrimSpace(f.Model) == "" {
 		return nil, nil
 	}
@@ -39,7 +40,7 @@ func (s *Store) readMessageScope(ctx context.Context, sessionIDs []string, f db.
 
 	flt := f.MessageScopeFilter()
 	loc := analyticsLocation(f)
-	bySession := make(db.MessageScope, len(unique))
+	bySession := make(analyticsdb.MessageScope, len(unique))
 	emit := func(m db.ScopedMessage) {
 		bySession[m.SessionID] = append(bySession[m.SessionID], m)
 	}
@@ -123,15 +124,15 @@ func (s *Store) readMessageScope(ctx context.Context, sessionIDs []string, f db.
 	return bySession, nil
 }
 
-func (s *Store) analyticsUsageOutput(ctx context.Context, scope db.MessageScope, f db.AnalyticsFilter) (db.UsageOutput, error) {
-	output := make(db.UsageOutput)
+func (s *Store) analyticsUsageOutput(ctx context.Context, scope analyticsdb.MessageScope, f db.AnalyticsFilter) (analyticsdb.UsageOutput, error) {
+	output := make(analyticsdb.UsageOutput)
 	flt := f.MessageScopeFilter()
 	loc := analyticsLocation(f)
 	if err := pgQueryChunked(db.SortedKeys(scope), func(chunk []string) error {
 		pb := &paramBuilder{}
 		ph := pgInPlaceholders(chunk, pb)
 		rows, err := s.pg.QueryContext(ctx, `
-			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(u.occurred_at, s.started_at)`+db.UsageOutputSQL(ph), pb.args...)
+			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(u.occurred_at, s.started_at)`+analyticsdb.UsageOutputSQL(ph), pb.args...)
 		if err != nil {
 			return fmt.Errorf("querying analytics usage output: %w", err)
 		}

@@ -283,16 +283,16 @@ func (b *HourlyUsageBuilder) Build(ctx context.Context, resolver *export.Pricing
 // GetHourlyUsage serves exact hourly usage from the usage cache without
 // scanning the archive's messages table on warm reads.
 func (db *DB) GetHourlyUsage(ctx context.Context, filter UsageFilter) (HourlyUsageResult, error) {
-	return db.getHourlyUsageUncached(ctx, filter)
+	return db.GetHourlyUsageUncached(ctx, filter)
 }
 
-func (db *DB) getHourlyUsageUncached(ctx context.Context, filter UsageFilter) (HourlyUsageResult, error) {
-	kind := usageQueryKindToken
+func (db *DB) GetHourlyUsageUncached(ctx context.Context, filter UsageFilter) (HourlyUsageResult, error) {
+	kind := UsageQueryKindToken
 	if filter.ActiveSince == "" && filter.Termination == "" {
 		kind = usageQueryKindDayTotals
 	}
 	var facts []usageRollupFact
-	var sessions map[string]*usageQuerySession
+	var sessions map[string]*UsageQuerySession
 	snapshot, resolver, err := db.runUsageCacheWindow(ctx, filter, kind, true, "",
 		func(cache *usageCache, prepared usagePreparedWindow, resolver *export.PricingResolver) (usageQuerySnapshot, bool, error) {
 			return cache.readHourlyUsageFacts(ctx, prepared, filter, resolver, &facts, &sessions)
@@ -307,15 +307,15 @@ func (db *DB) getHourlyUsageUncached(ctx context.Context, filter UsageFilter) (H
 func (cache *usageCache) readHourlyUsageFacts(
 	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
 	resolver *export.PricingResolver,
-	outFacts *[]usageRollupFact, outSessions *map[string]*usageQuerySession,
+	outFacts *[]usageRollupFact, outSessions *map[string]*UsageQuerySession,
 ) (usageQuerySnapshot, bool, error) {
 	*outFacts = nil
-	*outSessions = make(map[string]*usageQuerySession)
+	*outSessions = make(map[string]*UsageQuerySession)
 	return cache.withVerifiedUsageRead(ctx, prepared, filter, resolver,
 		func(conn *sql.Conn, timezoneID int64, snapshot *usageQuerySnapshot) error {
 			from, to := usageRollupDateBounds(*snapshot)
 			useCachedMeta := prepared.journaled && prepared.kind == usageQueryKindDayTotals
-			var sessions map[string]*usageQuerySession
+			var sessions map[string]*UsageQuerySession
 			if !useCachedMeta {
 				sessions = usageRollupSessionMap(*snapshot)
 			}
@@ -389,8 +389,8 @@ func hourlyPadMillisPred(b *QueryBuilder, col string, minPadMs, maxPadMs int64) 
 // otherwise presetSessions supplies archive-evaluated metadata and filters.
 func readHourlyWindowSessions(
 	ctx context.Context, conn *sql.Conn, timezoneID int64,
-	from, to string, filter UsageFilter, presetSessions map[string]*usageQuerySession,
-) (map[string]*usageQuerySession, []string, error) {
+	from, to string, filter UsageFilter, presetSessions map[string]*UsageQuerySession,
+) (map[string]*UsageQuerySession, []string, error) {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	fromCache := presetSessions == nil
 	var passing string
@@ -435,7 +435,7 @@ func readHourlyWindowSessions(
 	defer rows.Close()
 	sessions := presetSessions
 	if fromCache {
-		sessions = make(map[string]*usageQuerySession)
+		sessions = make(map[string]*UsageQuerySession)
 	}
 	var candidateIDs []string
 	for rows.Next() {
@@ -443,7 +443,7 @@ func readHourlyWindowSessions(
 		var factRev int64
 		var cachedRev sql.NullInt64
 		if fromCache {
-			s := &usageQuerySession{}
+			s := &UsageQuerySession{}
 			if err := rows.Scan(&s.ID, &s.Project, &s.Agent, &s.Machine, &s.StartedAt, &s.GitBranch, &factRev, &cachedRev, &s.PassesFilter); err != nil {
 				return nil, nil, err
 			}
@@ -476,7 +476,7 @@ func readHourlyWindowSessions(
 
 func readHourlySessionFacts(
 	ctx context.Context, conn *sql.Conn,
-	candidateIDs []string, sessions map[string]*usageQuerySession,
+	candidateIDs []string, sessions map[string]*UsageQuerySession,
 	loc *time.Location, minPadMs, maxPadMs int64, hasPadBounds bool,
 ) ([]usageRollupFact, error) {
 	encoded, err := json.Marshal(candidateIDs)
@@ -574,7 +574,7 @@ func readHourlyCursorFacts(
 
 func aggregateHourlyUsageFacts(
 	ctx context.Context, facts []usageRollupFact,
-	sessions map[string]*usageQuerySession, snapshot usageQuerySnapshot,
+	sessions map[string]*UsageQuerySession, snapshot usageQuerySnapshot,
 	filter UsageFilter, resolver *export.PricingResolver,
 ) (HourlyUsageResult, error) {
 	useAuthoritative := !filter.HasModelFilter()
@@ -635,7 +635,7 @@ func aggregateHourlyUsageFacts(
 		if !ok {
 			continue
 		}
-		priced, err := priceUsageFactWithMemo(usagePriceInput{
+		priced, err := PriceUsageFactWithMemo(UsagePriceInput{
 			Fact: fact.Fact, Timestamp: fact.Fact.RawTimestamp, ReportedModel: fact.Model, ProviderID: fact.Fact.ProviderID,
 		}, resolver, rateMemo)
 		if err != nil {

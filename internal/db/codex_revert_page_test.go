@@ -55,7 +55,7 @@ func TestCodexRevertPageSessionIDsReportsQueryError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// Before dataVersion 131 a revert page's parse overwrote its thread's row. On
+// Before DataVersion 131 a revert page's parse overwrote its thread's row. On
 // resync that stale row must go wherever the page's file now lives and for
 // every Codex-format agent, while a row whose file names no live session stays.
 func TestCopyOrphanedDataFromDropsStaleCodexFormatThreadRows(t *testing.T) {

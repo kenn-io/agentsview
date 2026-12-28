@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/readbase"
 )
 
@@ -140,7 +141,7 @@ func (s sessionsSQL) ToolResultEventsSQL(ordinals int) string {
 		ORDER BY tool_call_message_ordinal, call_index, event_index`
 }
 
-func (s *Store) GetSessionActivity(ctx context.Context, sessionID string) (*db.SessionActivityResponse, error) {
+func (s *Store) GetSessionActivity(ctx context.Context, sessionID string) (*analyticsdb.SessionActivityResponse, error) {
 	return s.sessions().GetSessionActivity(ctx, sessionID)
 }
 

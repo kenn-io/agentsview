@@ -388,7 +388,7 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 	defer conn.Close()
 	var sqlite *sqlite3.SQLiteConn
 	require.NoError(t, conn.Raw(func(raw any) error {
-		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		sqlite = raw.(*DiagnosticReaderConn).SQLiteConn
 		return nil
 	}))
 	tx, err := conn.BeginTx(ctx, nil)
@@ -467,7 +467,7 @@ func TestTermsWalkFallback(t *testing.T) {
 					require.NoError(t, err)
 					defer conn.Close()
 					var sqlite *sqlite3.SQLiteConn
-					require.NoError(t, conn.Raw(func(raw any) error { sqlite = raw.(*diagnosticReaderConn).SQLiteConn; return nil }))
+					require.NoError(t, conn.Raw(func(raw any) error { sqlite = raw.(*DiagnosticReaderConn).SQLiteConn; return nil }))
 					tx, err := conn.BeginTx(ctx, nil)
 					require.NoError(t, err)
 					defer tx.Rollback()
@@ -530,7 +530,7 @@ func TestTermsWalkJumpsToSparseOldMatches(t *testing.T) {
 	require.NoError(t, err)
 	var sqlite *sqlite3.SQLiteConn
 	require.NoError(t, conn.Raw(func(raw any) error {
-		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		sqlite = raw.(*DiagnosticReaderConn).SQLiteConn
 		return nil
 	}))
 	tx, err := conn.BeginTx(ctx, nil)
@@ -629,7 +629,7 @@ func TestTermsWalkExhaustedCandidatesAvoidFallback(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 	var sqlite *sqlite3.SQLiteConn
-	require.NoError(t, conn.Raw(func(raw any) error { sqlite = raw.(*diagnosticReaderConn).SQLiteConn; return nil }))
+	require.NoError(t, conn.Raw(func(raw any) error { sqlite = raw.(*DiagnosticReaderConn).SQLiteConn; return nil }))
 	tx, err := conn.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
@@ -667,7 +667,7 @@ func TestTermsWalkTwoWordsSkipCandidateJump(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 	var sqlite *sqlite3.SQLiteConn
-	require.NoError(t, conn.Raw(func(raw any) error { sqlite = raw.(*diagnosticReaderConn).SQLiteConn; return nil }))
+	require.NoError(t, conn.Raw(func(raw any) error { sqlite = raw.(*DiagnosticReaderConn).SQLiteConn; return nil }))
 	tx, err := conn.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer tx.Rollback()

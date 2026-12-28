@@ -221,7 +221,7 @@ func (db *DB) SessionSecretFindings(
 	return sessionSecretFindingsWithQuerier(ctx, db.Reader(), sessionID)
 }
 
-func sessionSecretFindingsWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID string) ([]SecretFinding, error) {
+func sessionSecretFindingsWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID string) ([]SecretFinding, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT session_id, rule_name, confidence,
 		       location_kind, message_ordinal, call_index, event_index,

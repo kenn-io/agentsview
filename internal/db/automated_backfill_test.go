@@ -1269,7 +1269,7 @@ func TestSpawnedHeadlessWorkerStaysSubagentAfterParentDeletion(t *testing.T) {
 
 			require.NoError(t, d.DeleteSession(ctx, "parent"))
 			if link == "spawn edge" {
-				_, err = d.Writer().Exec(ctx, clearDanglingSubagentParentQuery("(?)"), "worker")
+				_, err = d.Writer().Exec(ctx, ClearDanglingSubagentParentQuery("(?)"), "worker")
 				require.NoError(t, err)
 			}
 			// A later sync rewrites the worker from its source, which has no parent.

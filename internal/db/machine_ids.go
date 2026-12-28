@@ -7,7 +7,7 @@ import (
 
 // MatchingMachineIDs returns stored identities that exactly match candidates.
 // Queries are deduplicated and chunked to stay within backend parameter limits.
-func MatchingMachineIDs(ctx context.Context, reader messageRowsQuerier, dialect QueryDialect, candidates []string,
+func MatchingMachineIDs(ctx context.Context, reader MessageRowsQuerier, dialect QueryDialect, candidates []string,
 ) ([]string, error) {
 	candidates = slices.Clone(candidates)
 	slices.Sort(candidates)

@@ -527,7 +527,7 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 			} else {
 				r.CallIndex = pos
 			}
-			r.appendTo(builders.get(sessionID))
+			r.AppendTo(builders.get(sessionID))
 		}
 		if err := rows.Err(); err != nil {
 			return err
@@ -805,7 +805,7 @@ func (r ToolCallFingerprintFields) sanitized() ToolCallFingerprintFields {
 	return r
 }
 
-func (r ToolCallFingerprintFields) appendTo(b *strings.Builder) {
+func (r ToolCallFingerprintFields) AppendTo(b *strings.Builder) {
 	AppendToolCallFingerprintFields(b, r.sanitized())
 }
 

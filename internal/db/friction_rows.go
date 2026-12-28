@@ -196,7 +196,7 @@ func replaceSessionFrictionRowsTx(
 				session_id, kind, detector, message_ordinal, call_index,
 				tool_name, label, text, evidence, title, fingerprint,
 				occurred_at, seq, rules_version, error_group_key
-			) VALUES `+multiRowPlaceholders(len(batch), columns), args...,
+			) VALUES `+MultiRowPlaceholders(len(batch), columns), args...,
 		); err != nil {
 			return false, fmt.Errorf("inserting friction finding for %s: %w", sessionID, err)
 		}

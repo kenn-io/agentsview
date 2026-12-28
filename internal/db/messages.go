@@ -510,7 +510,7 @@ func backfillToolCallAgentStateTx(ctx context.Context,
 			`INSERT INTO tool_call_occurrence_agent_state
 				(session_id, message_ordinal, call_index, agent_id,
 				 first_event_index, latest_event_index, latest_evidence_event_index)
-			 VALUES `+multiRowPlaceholders(len(chunk)/7, 7)+`
+			 VALUES `+MultiRowPlaceholders(len(chunk)/7, 7)+`
 			 ON CONFLICT(session_id, message_ordinal, call_index, agent_id)
 			 DO UPDATE SET first_event_index = excluded.first_event_index, latest_event_index = excluded.latest_event_index, latest_evidence_event_index = excluded.latest_evidence_event_index`,
 			chunk...,
@@ -663,7 +663,7 @@ func (s *MessageSnapshot) Close() error {
 }
 
 func getMessagesWith(
-	ctx context.Context, q messageRowsQuerier,
+	ctx context.Context, q MessageRowsQuerier,
 	sessionID string, from, limit int, asc bool,
 ) ([]Message, error) {
 	if limit <= 0 || limit > MaxMessageLimit {
@@ -860,7 +860,7 @@ func (db *DB) GetAllMessages(
 	return AllMessagesWithQuerier(ctx, db.Reader(), sessionID, selectMessageCols)
 }
 
-func AllMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID, columns string) ([]Message, error) {
+func AllMessagesWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID, columns string) ([]Message, error) {
 	rows, err := q.QueryContext(ctx, fmt.Sprintf(`
 		SELECT %s
 		FROM messages
@@ -1382,7 +1382,7 @@ func insertMessagesTx(
 		query := fmt.Sprintf(
 			"INSERT INTO messages (id, %s) VALUES %s",
 			insertMessageCols,
-			multiRowPlaceholders(len(batch), 33),
+			MultiRowPlaceholders(len(batch), 33),
 		)
 		if _, err := tx.Exec(query, args...); err != nil {
 			first := batch[0].Ordinal
@@ -1407,7 +1407,7 @@ func nextMessageIDTx(tx transactionQueries) (int64, error) {
 	return n.Int64 + 1, nil
 }
 
-func multiRowPlaceholders(rows, cols int) string {
+func MultiRowPlaceholders(rows, cols int) string {
 	var b strings.Builder
 	for i := range rows {
 		if i > 0 {
@@ -1459,7 +1459,7 @@ func insertToolCallsChunkTx(
 			 result_content_length, result_content, subagent_session_id,
 			 file_path, call_index, observed_outcome, observed_repeat, sequence_ending,
 			 repository_touches)
-		VALUES ` + multiRowPlaceholders(len(calls), 16)
+		VALUES ` + MultiRowPlaceholders(len(calls), 16)
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf(
 			"inserting tool_calls batch (%d rows): %w",
@@ -1531,7 +1531,7 @@ func insertToolResultEventsChunkTx(
 			 tool_use_id, agent_id, subagent_session_id,
 			 source, status, content, content_length,
 			 timestamp, event_index, raw_content_digest, summary_participates)
-		VALUES ` + multiRowPlaceholders(len(rows), 14)
+		VALUES ` + MultiRowPlaceholders(len(rows), 14)
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf(
 			"inserting tool_result_events batch (%d rows): %w",
@@ -1575,7 +1575,7 @@ func upsertToolCallAgentStateRows(
 			INSERT INTO tool_call_occurrence_agent_state
 				(session_id, message_ordinal, call_index, agent_id,
 				 first_event_index, latest_event_index, latest_evidence_event_index)
-			VALUES ` + multiRowPlaceholders(len(args)/7, 7) + `
+			VALUES ` + MultiRowPlaceholders(len(args)/7, 7) + `
 			ON CONFLICT(session_id, message_ordinal, call_index, agent_id)
 			DO UPDATE SET
 			 first_event_index = CASE WHEN tool_call_occurrence_agent_state.first_event_index=-1 THEN excluded.first_event_index ELSE tool_call_occurrence_agent_state.first_event_index END,
@@ -2570,7 +2570,7 @@ func deleteSessionMessageRowsTx(
 
 func deleteSessionMessagesTx(tx transactionQueries, sessionID string) error {
 	if _, err := tx.Exec(
-		"DELETE FROM tool_calls WHERE session_id = ?;"+strings.ReplaceAll(counterTemplate, "{{counter}}", archiveMetadataAnalyticsChangeRevisionKey),
+		"DELETE FROM tool_calls WHERE session_id = ?;"+strings.ReplaceAll(counterTemplate, "{{counter}}", ArchiveMetadataAnalyticsChangeRevisionKey),
 		sessionID,
 	); err != nil {
 		return fmt.Errorf("deleting old tool_calls: %w", err)
@@ -3441,14 +3441,14 @@ func (db *DB) attachToolCalls(
 	return attachToolCallsWithQuerier(ctx, db.Reader(), msgs)
 }
 
-type messageRowsQuerier interface {
+type MessageRowsQuerier interface {
 	QueryContext(
 		ctx context.Context, query string, args ...any,
 	) (*sql.Rows, error)
 }
 
 func attachToolCallsWithQuerier(
-	ctx context.Context, q messageRowsQuerier, msgs []Message,
+	ctx context.Context, q MessageRowsQuerier, msgs []Message,
 ) error {
 	if len(msgs) == 0 {
 		return nil
@@ -3480,7 +3480,7 @@ func attachToolCallsWithQuerier(
 
 func attachToolCallsBatch(
 	ctx context.Context,
-	q messageRowsQuerier,
+	q MessageRowsQuerier,
 	msgs []Message,
 	idToIdx map[int64]int,
 	batch []int64,
@@ -3568,7 +3568,7 @@ func attachToolCallsBatch(
 }
 
 func attachToolResultEvents(
-	ctx context.Context, q messageRowsQuerier, msgs []Message,
+	ctx context.Context, q MessageRowsQuerier, msgs []Message,
 ) error {
 	if len(msgs) == 0 {
 		return nil
@@ -3594,7 +3594,7 @@ func attachToolResultEvents(
 
 func attachToolResultEventsBatch(
 	ctx context.Context,
-	q messageRowsQuerier,
+	q MessageRowsQuerier,
 	msgs []Message,
 	ordToIdx map[int]int,
 	sessionID string,
@@ -4469,7 +4469,7 @@ func (db *DB) ToolCallFingerprint(ctx context.Context, sessionID string) (string
 	return toolCallFingerprintWithQuerier(ctx, db.Reader(), sessionID)
 }
 
-func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID string) (string, error) {
+func toolCallFingerprintWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID string) (string, error) {
 	rows, err := q.QueryContext(ctx,
 		`SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 			COALESCE(tc.tool_use_id, ''), COALESCE(tc.input_json, ''),
@@ -4508,7 +4508,7 @@ func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, s
 		} else {
 			r.CallIndex = pos
 		}
-		r.appendTo(&b)
+		r.AppendTo(&b)
 	}
 	return b.String(), rows.Err()
 }

@@ -11,7 +11,7 @@ import (
 // LoadSessionModels fills Models on each session from its messages and usage events, with one
 // query for the whole page.
 func LoadSessionModels(
-	ctx context.Context, q messageRowsQuerier, dialect QueryDialect,
+	ctx context.Context, q MessageRowsQuerier, dialect QueryDialect,
 	sessions []Session,
 ) error {
 	if len(sessions) == 0 {

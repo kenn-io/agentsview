@@ -9,13 +9,13 @@ import (
 var TranscriptContainsForTest = transcriptContains
 
 func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
-	previous, previousSession, previousUsageOnly, previousUsageOnlyProviders := dataVersionScopes, dataVersionSessionScopes, dataVersionUsageOnlyScopes, dataVersionUsageOnlyProviders
-	dataVersionScopes = scopes
+	previous, previousSession, previousUsageOnly, previousUsageOnlyProviders := DataVersionScopes, dataVersionSessionScopes, dataVersionUsageOnlyScopes, DataVersionUsageOnlyProviders
+	DataVersionScopes = scopes
 	dataVersionSessionScopes = nil
 	dataVersionUsageOnlyScopes = nil
-	dataVersionUsageOnlyProviders = nil
+	DataVersionUsageOnlyProviders = nil
 	return func() {
-		dataVersionScopes, dataVersionSessionScopes, dataVersionUsageOnlyScopes, dataVersionUsageOnlyProviders = previous, previousSession, previousUsageOnly, previousUsageOnlyProviders
+		DataVersionScopes, dataVersionSessionScopes, dataVersionUsageOnlyScopes, DataVersionUsageOnlyProviders = previous, previousSession, previousUsageOnly, previousUsageOnlyProviders
 	}
 }
 
@@ -23,18 +23,18 @@ func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
 // makes every version after the given one reparse nothing, so a test of one
 // version's scope does not break when a later version is added.
 func EmptyDataVersionScopesAfterForTest(version int) func() {
-	previous, previousUsageOnlyProviders := dataVersionScopes, dataVersionUsageOnlyProviders
-	scopes := maps.Clone(dataVersionScopes)
-	usageOnlyProviders := maps.Clone(dataVersionUsageOnlyProviders)
-	for later := version + 1; later <= dataVersion; later++ {
+	previous, previousUsageOnlyProviders := DataVersionScopes, DataVersionUsageOnlyProviders
+	scopes := maps.Clone(DataVersionScopes)
+	usageOnlyProviders := maps.Clone(DataVersionUsageOnlyProviders)
+	for later := version + 1; later <= DataVersion; later++ {
 		scopes[later] = []parser.AgentType{}
 		delete(usageOnlyProviders, later)
 	}
-	dataVersionScopes = scopes
-	dataVersionUsageOnlyProviders = usageOnlyProviders
+	DataVersionScopes = scopes
+	DataVersionUsageOnlyProviders = usageOnlyProviders
 	return func() {
-		dataVersionScopes = previous
-		dataVersionUsageOnlyProviders = previousUsageOnlyProviders
+		DataVersionScopes = previous
+		DataVersionUsageOnlyProviders = previousUsageOnlyProviders
 	}
 }
 

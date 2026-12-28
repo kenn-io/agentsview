@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -364,7 +365,7 @@ func TestReportingSourceForDateCopiesOnlyTheDatesRows(t *testing.T) {
 			source.activityEvents = append(source.activityEvents, activity.ActivityEvent{
 				SessionID: id, Ordinal: ordinal, Timestamp: start,
 			})
-			source.usageCandidates = append(source.usageCandidates, db.ActivityReportUsageCandidate{
+			source.usageCandidates = append(source.usageCandidates, analyticsdb.ActivityReportUsageCandidate{
 				Scan: db.DailyUsageScanRow{
 					SessionID: id, Ts: fmt.Sprintf("2026-07-%02dT10:30:00Z", day),
 				},

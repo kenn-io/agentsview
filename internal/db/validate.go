@@ -48,7 +48,7 @@ import (
 // text contract as Message.Content, with length fields reduced by the
 // stripped-byte delta so re-ingest rewrites historical poison rows into the
 // stable stored shape. Persisted tool-call input JSON (tool_calls.input_json,
-// as of dataVersion 59) is sanitized without length tracking since no length
+// as of DataVersion 59) is sanitized without length tracking since no length
 // column exists for it.
 //
 // CRITICAL idempotency invariant: SanitizeUTF8 is the shared

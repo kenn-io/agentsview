@@ -5,12 +5,13 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func (s *Store) TrendSessionVersions(ctx context.Context, f db.AnalyticsFilter) (map[string]string, error) {
 	pb := &paramBuilder{}
 	where := buildAnalyticsWhereWithDate(f.TrendsSessionFilter(), "", pb, false, "s.id", s.sessionDialect())
-	return db.ScanTrendVersions(s.pg.QueryContext(ctx, `SELECT s.id, `+frustrationSessionVersion("s."+s.trendsVersion)+` FROM sessions s WHERE `+where, pb.args...))
+	return analyticsdb.ScanTrendVersions(s.pg.QueryContext(ctx, `SELECT s.id, `+frustrationSessionVersion("s."+s.trendsVersion)+` FROM sessions s WHERE `+where, pb.args...))
 }
 
 // pgTrendSessionWindow selects sessions that start or have a message in the
@@ -31,7 +32,7 @@ func (s *Store) TrendWindowSessions(ctx context.Context, f db.AnalyticsFilter, i
 	if window := pgTrendSessionWindow(f); window != "" {
 		query += " AND " + window
 	}
-	return db.ScanTrendIDs(s.pg.QueryContext(ctx, query, ids))
+	return analyticsdb.ScanTrendIDs(s.pg.QueryContext(ctx, query, ids))
 }
 
 func (s *Store) VisitTrendMessages(ctx context.Context, f db.AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {

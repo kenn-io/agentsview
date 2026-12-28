@@ -291,7 +291,7 @@ func transcriptMessages(messages []Message) []Message {
 func redactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
 	var pairs []parser.ToolUseRenderingPair
 	for _, call := range calls {
-		full, redacted := toolUseRenderingToReplace(content, call)
+		full, redacted := ToolUseRenderingToReplace(content, call)
 		if full == "" || full == redacted {
 			continue
 		}
@@ -316,10 +316,10 @@ func redactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
 	return redacted, redacted != content
 }
 
-// toolUseRenderingToReplace finds the text a parser inlined for call inside
+// ToolUseRenderingToReplace finds the text a parser inlined for call inside
 // content. A freshly parsed call carries the exact text; a copied row only
 // has the call's name and input, so every renderer's output is tried.
-func toolUseRenderingToReplace(content string, call ToolCall) (string, string) {
+func ToolUseRenderingToReplace(content string, call ToolCall) (string, string) {
 	if call.Rendering != "" && strings.Contains(content, call.Rendering) {
 		return call.Rendering, parser.RedactToolUseRendering(
 			call.Rendering, call.Category, call.ToolName, call.InputJSON,
@@ -653,7 +653,7 @@ func applyArchiveContentToCopiedSessionsTx(
 	case config.ArchiveContentFull:
 		// Skip unchanged projections only when the source already carries
 		// visible metadata. Older indexes must derive it from copied dialogue.
-		if sourceVersion >= sanitizedSourceDataVersion && oldDBHasColumn(ctx, tx, "conversation_messages", "visible_digest") {
+		if sourceVersion >= SanitizedSourceDataVersion && oldDBHasColumn(ctx, tx, "conversation_messages", "visible_digest") {
 			return nil
 		}
 	case config.ArchiveContentTranscripts:
@@ -1058,7 +1058,7 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 		if call.Category == "Read" {
 			known = append(known, knownRendering{full: "[Read: ]", complete: true})
 		}
-		full, redacted := toolUseRenderingToReplace(content, call)
+		full, redacted := ToolUseRenderingToReplace(content, call)
 		if full != "" {
 			path := parser.ResolveFilePathFromJSON(call.InputJSON)
 			known = append(known, knownRendering{

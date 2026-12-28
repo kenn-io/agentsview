@@ -34,7 +34,7 @@ func TestUsageJournaledWindowDiscoverySeeksDates(t *testing.T) {
 	// Pin the tiny-table statistics that can make a join prefer an install scan.
 	_, err := cache.DB.ExecContext(t.Context(), `ANALYZE`)
 	require.NoError(t, err)
-	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 	require.NoError(t, err)
 	capture := &sessionExportQueryCapture{inner: cache.DB}
 	_, err = usageRollupWindowSessions(t.Context(), capture, zone.id, filter)
@@ -68,7 +68,7 @@ func TestUsageJournaledWindowDiscoveryBoundaries(t *testing.T) {
 	}))
 	filter := UsageFilter{Timezone: "UTC"}
 	cache := warmJournaledUsage(t, database, filter)
-	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name, from, to string
@@ -91,7 +91,7 @@ func TestUsageJournaledWindowDiscoveryBoundaries(t *testing.T) {
 	t.Run("another timezone", func(t *testing.T) {
 		otherFilter := UsageFilter{Timezone: "Asia/Tokyo"}
 		warmJournaledUsage(t, database, otherFilter)
-		otherZone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(otherFilter.Location(), nil).Key)
+		otherZone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(otherFilter.Location(), nil).Key)
 		require.NoError(t, err)
 		require.True(t, otherZone.revision.Valid)
 		require.NotEqual(t, zone.id, otherZone.id)
@@ -116,7 +116,7 @@ func warmJournaledUsage(t *testing.T, database *DB, filter UsageFilter) *usageCa
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 	// Keep races under the test's control. Request-triggered passes remain enabled.
 	database.StopUsageCacheBackfill()
-	prepared, err := database.prepareUsageWindow(t.Context(), filter, usageQueryKindToken, false, true, nil)
+	prepared, err := database.prepareUsageWindow(t.Context(), filter, UsageQueryKindToken, false, true, nil)
 	require.NoError(t, err)
 	require.True(t, prepared.journaled)
 	cache, err := database.UsageCache.Generation(t.Context(), prepared.snapshot.DatabaseID)
@@ -327,7 +327,7 @@ func TestUsageJournaledTrustBoundaries(t *testing.T) {
 			case "custom pricing":
 				database.SetCustomPricing(map[string]config.CustomModelRate{"journal-model": {InputMicrodollarsPerMTok: 3_000_000}})
 			}
-			prepared, err := database.prepareUsageWindow(t.Context(), filter, usageQueryKindToken, false, true, nil)
+			prepared, err := database.prepareUsageWindow(t.Context(), filter, UsageQueryKindToken, false, true, nil)
 			require.NoError(t, err)
 			assert.False(t, prepared.journaled)
 			assertJournaledUsageLegacy(t, database, filter)
@@ -378,12 +378,12 @@ func TestUsageJournaledRestoreBetweenCaptureAndFill(t *testing.T) {
 	require.NoError(t, database.SoftDeleteSession(t.Context(), "a"))
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{{SessionID: "b", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-11T01:00:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":50}`)}}))
 
-	identity := usageTimezoneIdentityFor(filter.Location(), nil)
-	zone, lost, window, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, usageQueryKindToken, false)
+	identity := UsageTimezoneIdentityFor(filter.Location(), nil)
+	zone, lost, window, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, UsageQueryKindToken, false)
 	require.NoError(t, err)
 	databaseID, err := database.GetDatabaseID(t.Context())
 	require.NoError(t, err)
-	snapshot, refresh, ids, trusted, err := database.captureJournaledUsageWindow(t.Context(), filter, usageQueryKindToken, false, databaseID, zone, lost, window)
+	snapshot, refresh, ids, trusted, err := database.captureJournaledUsageWindow(t.Context(), filter, UsageQueryKindToken, false, databaseID, zone, lost, window)
 	require.NoError(t, err)
 	require.True(t, trusted)
 	require.Equal(t, []string{"a", "b"}, ids)
@@ -424,7 +424,7 @@ func TestUsageJournaledStaleDeletionAfterPeerRestore(t *testing.T) {
 			filter := UsageFilter{Timezone: "UTC"}
 			cache := warmJournaledUsage(t, database, filter)
 			require.NoError(t, database.SoftDeleteSession(t.Context(), "session"))
-			versions, revision, err := cache.fill.recheckSourceVersions(t.Context(), []usageSourceVersion{{SessionID: "session"}})
+			versions, revision, err := cache.Fill.RecheckSourceVersions(t.Context(), []usageSourceVersion{{SessionID: "session"}})
 			require.NoError(t, err)
 			require.Empty(t, versions)
 
@@ -436,12 +436,12 @@ func TestUsageJournaledStaleDeletionAfterPeerRestore(t *testing.T) {
 			got, err := other.GetDailyUsage(t.Context(), filter)
 			require.NoError(t, err)
 			require.Equal(t, 100, got.Totals.InputTokens)
-			zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+			zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 			require.NoError(t, err)
 			require.Greater(t, zone.revision.Int64, revision)
 			// Resume the deletion batch after its archive recheck, once the other
 			// handle has restored the session and advanced coverage past the restore.
-			require.NoError(t, cache.fill.deleteNotificationSessions([]string{"session"}, revision, 0))
+			require.NoError(t, cache.Fill.deleteNotificationSessions([]string{"session"}, revision, 0))
 			assert.Zero(t, usageCacheCount(t, cache, "usage_cached_sessions"), "the stale notification must delete cached facts before reads repair them")
 			for range 2 {
 				got, err = database.GetDailyUsage(t.Context(), filter)
@@ -459,21 +459,21 @@ func TestUsageJournaledStaleDeletionAfterPeerRestore(t *testing.T) {
 			require.NoError(t, err)
 			filter := UsageFilter{Timezone: "UTC"}
 			cache := warmJournaledUsage(t, database, filter)
-			snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+			snapshot, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 			require.NoError(t, err)
 			other, err := OpenIsolatedContext(t.Context(), database.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, other.Close()) })
 			require.NoError(t, database.SoftDeleteSession(t.Context(), "session"))
-			cache.fill.observer.afterExtract = func([]usageSourceVersion) {
+			cache.Fill.observer.afterExtract = func([]usageSourceVersion) {
 				_, err := other.RestoreSession(t.Context(), "session")
 				require.NoError(t, err)
 				got, err := other.GetDailyUsage(t.Context(), filter)
 				require.NoError(t, err)
 				require.Equal(t, 100, got.Totals.InputTokens)
 			}
-			results, err := cache.fill.fillSessionsDetached(t.Context(), snapshot.Versions)
-			cache.fill.observer.afterExtract = nil
+			results, err := cache.Fill.fillSessionsDetached(t.Context(), snapshot.Versions)
+			cache.Fill.observer.afterExtract = nil
 			require.NoError(t, err)
 			require.True(t, results["session"].Deleted, "resume the deletion captured before restore")
 			assert.Zero(t, usageCacheCount(t, cache, "usage_cached_sessions"), "the foreground fill must apply its captured deletion")
@@ -496,7 +496,7 @@ func TestUsageJournaledStaleDeletionAfterPeerRestore(t *testing.T) {
 			other, err := OpenIsolatedContext(t.Context(), database.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, other.Close()) })
-			cache.fill.observer.beforeDeletionSweep = func() {
+			cache.Fill.observer.beforeDeletionSweep = func() {
 				// The sweep has captured the tombstone, but has yet to take the cache
 				// writer. Another handle reimports and serves the same source first.
 				seedJournaledUsage(t, other, "session")
@@ -526,7 +526,7 @@ func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
 			filter := UsageFilter{Timezone: "UTC"}
 			cache := warmJournaledUsage(t, database, filter)
 			require.NoError(t, database.SoftDeleteSession(t.Context(), "session"))
-			versions, revision, err := cache.fill.recheckSourceVersions(t.Context(), []usageSourceVersion{{SessionID: "session"}})
+			versions, revision, err := cache.Fill.RecheckSourceVersions(t.Context(), []usageSourceVersion{{SessionID: "session"}})
 			require.NoError(t, err)
 			require.Empty(t, versions)
 			_, err = database.RestoreSession(t.Context(), "session")
@@ -534,13 +534,13 @@ func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
 			// Eviction forces fresh installations after the restore.
 			_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs`)
 			require.NoError(t, err)
-			identity := usageTimezoneIdentityFor(filter.Location(), nil)
+			identity := UsageTimezoneIdentityFor(filter.Location(), nil)
 			zone, err := readUsageZoneCoverage(t.Context(), cache.DB, identity.Key)
 			require.NoError(t, err)
 			if scenario == "backfill" {
 				// A single batch must retain its own installs for the claim;
 				// multiple batches get another complete verification afterward.
-				snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindActivity)
+				snapshot, err := database.CaptureUsageQuery(t.Context(), filter, usageQueryKindActivity)
 				require.NoError(t, err)
 				// Publish a separate tombstone while the pass builds. Its final
 				// sweep provides the boundary after installation, before claiming.
@@ -551,39 +551,39 @@ func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
 						require.NoError(t, database.DeleteSession(t.Context(), "tombstone"))
 					}
 				}
-				cache.fill.observer.beforeDeletionSweep = func() {
+				cache.Fill.observer.beforeDeletionSweep = func() {
 					if published.Load() && resumed.CompareAndSwap(false, true) {
-						require.NoError(t, cache.fill.deleteNotificationSessions([]string{"session"}, revision, 0))
+						require.NoError(t, cache.Fill.deleteNotificationSessions([]string{"session"}, revision, 0))
 					}
 				}
 				require.NoError(t, runCapturedUsageBackfill(t, database, snapshot, zone.installSeq))
 				require.True(t, resumed.Load(), "resume the captured deletion after the pass installs restored usage")
 				cache.rollup.observer.beforeInstall = nil
-				cache.fill.observer.beforeDeletionSweep = nil
+				cache.Fill.observer.beforeDeletionSweep = nil
 				after, err := readUsageZoneCoverage(t.Context(), cache.DB, identity.Key)
 				require.NoError(t, err)
 				require.True(t, after.revision.Valid)
 				assert.Less(t, after.revision.Int64, snapshot.ChangeRevision, "a missing single-batch install must prevent the coverage claim")
 			} else {
-				zone, lost, window, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, usageQueryKindToken, false)
+				zone, lost, window, err := cache.captureUsageZoneWindow(t.Context(), identity, filter, UsageQueryKindToken, false)
 				require.NoError(t, err)
 				databaseID, err := database.GetDatabaseID(t.Context())
 				require.NoError(t, err)
-				snapshot, refresh, ids, trusted, err := database.captureJournaledUsageWindow(t.Context(), filter, usageQueryKindToken, false, databaseID, zone, lost, window)
+				snapshot, refresh, ids, trusted, err := database.captureJournaledUsageWindow(t.Context(), filter, UsageQueryKindToken, false, databaseID, zone, lost, window)
 				require.NoError(t, err)
 				require.True(t, trusted)
 				installs, _, err := cache.refreshJournaledUsageWindow(t.Context(), &snapshot, refresh, ids, func(string) {})
 				require.NoError(t, err)
 				required := installs["session"]
 				require.Positive(t, required.ID)
-				require.NoError(t, cache.fill.deleteNotificationSessions([]string{"session"}, revision, 0))
+				require.NoError(t, cache.Fill.deleteNotificationSessions([]string{"session"}, revision, 0))
 				// A different session reuses the highest deleted SQLite row ID.
 				seedJournaledUsage(t, database, "replacement")
-				peer, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+				peer, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 				require.NoError(t, err)
-				peer.Sessions = slices.DeleteFunc(peer.Sessions, func(s usageQuerySession) bool { return s.ID != "replacement" })
+				peer.Sessions = slices.DeleteFunc(peer.Sessions, func(s UsageQuerySession) bool { return s.ID != "replacement" })
 				peer.Versions = slices.DeleteFunc(peer.Versions, func(v usageSourceVersion) bool { return v.SessionID != "replacement" })
-				fills, err := cache.fill.Ensure(t.Context(), peer.Versions, 0)
+				fills, err := cache.Fill.Ensure(t.Context(), peer.Versions, 0)
 				require.NoError(t, err)
 				built, _, err := cache.rollup.Ensure(t.Context(), peer, fills, export.NewPricingResolver(peer.PricingRows))
 				require.NoError(t, err)
@@ -616,16 +616,16 @@ func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), databaseID)
 	require.NoError(t, err)
-	_, revision, err := cache.fill.recheckSourceVersions(t.Context(), []usageSourceVersion{{SessionID: "session-000"}})
+	_, revision, err := cache.Fill.RecheckSourceVersions(t.Context(), []usageSourceVersion{{SessionID: "session-000"}})
 	require.NoError(t, err)
 	_, err = database.RestoreSession(t.Context(), "session-000")
 	require.NoError(t, err)
-	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindActivity)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), filter, usageQueryKindActivity)
 	require.NoError(t, err)
-	identity := usageTimezoneIdentityFor(filter.Location(), nil)
+	identity := UsageTimezoneIdentityFor(filter.Location(), nil)
 	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, identity.Key)
 	require.NoError(t, err)
-	activity, err := database.usageBackfillActivity(t.Context())
+	activity, err := database.UsageBackfillActivity(t.Context())
 	require.NoError(t, err)
 	orderUsageBackfillSnapshot(&snapshot, activity)
 	firstID := snapshot.Versions[0].SessionID
@@ -639,18 +639,18 @@ func TestUsageJournaledBackfillClaimChecksEarlierBatch(t *testing.T) {
 		}
 	}
 	var resumed atomic.Bool
-	cache.fill.observer.beforeDeletionSweep = func() {
+	cache.Fill.observer.beforeDeletionSweep = func() {
 		var installed int
 		err := cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs i
 			JOIN usage_rollup_timezones z ON z.id = i.timezone_id WHERE z.timezone_key = ?`, identity.Key).Scan(&installed)
 		require.NoError(t, err)
 		if installed == usageCacheBackfillBatchSize+1 && resumed.CompareAndSwap(false, true) {
-			require.NoError(t, cache.fill.deleteNotificationSessions([]string{firstID}, revision, 0))
+			require.NoError(t, cache.Fill.deleteNotificationSessions([]string{firstID}, revision, 0))
 		}
 	}
 	require.NoError(t, runCapturedUsageBackfill(t, database, snapshot, zone.installSeq))
 	cache.rollup.observer.beforeInstall = nil
-	cache.fill.observer.beforeDeletionSweep = nil
+	cache.Fill.observer.beforeDeletionSweep = nil
 	require.True(t, resumed.Load(), "resume the deletion after every batch installs")
 	after, err := readUsageZoneCoverage(t.Context(), cache.DB, identity.Key)
 	require.NoError(t, err)
@@ -696,7 +696,7 @@ func TestUsageJournaledClaimFailureWhileCacheWriterBusy(t *testing.T) {
 	seedJournaledUsage(t, database, "unchanged")
 	filter := UsageFilter{Timezone: "UTC"}
 	cache := warmJournaledUsage(t, database, filter)
-	identity := usageTimezoneIdentityFor(filter.Location(), nil)
+	identity := UsageTimezoneIdentityFor(filter.Location(), nil)
 	before, err := readUsageZoneCoverage(t.Context(), cache.DB, identity.Key)
 	require.NoError(t, err)
 	// Rename and restore the project so the journal advances while the fields
@@ -725,7 +725,7 @@ func TestUsageJournaledRefreshDiagnostics(t *testing.T) {
 	filter := UsageFilter{Timezone: "UTC"}
 	warmJournaledUsage(t, database, filter)
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{{SessionID: "session", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-10T23:31:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":50}`)}}))
-	prepared, err := database.prepareUsageWindow(t.Context(), filter, usageQueryKindToken, false, true, nil)
+	prepared, err := database.prepareUsageWindow(t.Context(), filter, UsageQueryKindToken, false, true, nil)
 	require.NoError(t, err)
 	require.True(t, prepared.journaled)
 	var output bytes.Buffer
@@ -747,7 +747,7 @@ func TestUsageJournaledPartialRefresh(t *testing.T) {
 	_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET local_modified_at=?`, time.Now().UTC().Format(time.RFC3339Nano))
 	require.NoError(t, err)
 	var extracted atomic.Int64
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 		for _, version := range versions {
 			assert.Equal(t, "session-000", version.SessionID, "only the appended session needs extraction")
 		}
@@ -771,7 +771,7 @@ func TestUsageJournaledForeignInstall(t *testing.T) {
 				filter.From = "2026-08-11"
 				filter.To = filter.From
 			}
-			prepared, err := database.prepareUsageWindow(t.Context(), filter, usageQueryKindToken, false, true, nil)
+			prepared, err := database.prepareUsageWindow(t.Context(), filter, UsageQueryKindToken, false, true, nil)
 			require.NoError(t, err)
 			require.True(t, prepared.journaled)
 			if name == "lost install" {
@@ -781,9 +781,9 @@ func TestUsageJournaledForeignInstall(t *testing.T) {
 				_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET project='moved' WHERE id='session'`)
 				require.NoError(t, err)
 				require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", replacementUsageMessages900Tokens()))
-				snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+				snapshot, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 				require.NoError(t, err)
-				fills, err := cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+				fills, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 				require.NoError(t, err)
 				_, _, err = cache.rollup.Ensure(t.Context(), snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
 				require.NoError(t, err)
@@ -802,7 +802,7 @@ func TestUsageJournaledForeignInstall(t *testing.T) {
 }
 
 func TestUsageJournaledNotificationCapturesNewerMetadata(t *testing.T) {
-	for _, kind := range []usageQueryKind{usageQueryKindToken, usageQueryKindDayTotals} {
+	for _, kind := range []usageQueryKind{UsageQueryKindToken, usageQueryKindDayTotals} {
 		for _, field := range []string{"started_at", "agent"} {
 			t.Run(fmt.Sprintf("%d/%s", kind, field), func(t *testing.T) {
 				database := testDB(t)
@@ -813,7 +813,7 @@ func TestUsageJournaledNotificationCapturesNewerMetadata(t *testing.T) {
 				cache := warmJournaledUsage(t, database, filter)
 				captured, err := database.captureUsageSessions(t.Context(), []string{"session"})
 				require.NoError(t, err)
-				fills, err := cache.fill.Ensure(t.Context(), captured.Versions, 0)
+				fills, err := cache.Fill.Ensure(t.Context(), captured.Versions, 0)
 				require.NoError(t, err)
 				prepared, err := database.prepareUsageWindow(t.Context(), filter, kind, false, true, nil)
 				require.NoError(t, err)
@@ -857,9 +857,9 @@ func TestUsageJournaledOlderRollupRepaired(t *testing.T) {
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{Timezone: "UTC"}
 	cache := warmJournaledUsage(t, database, filter)
-	old, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+	old, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
-	fills, err := cache.fill.Ensure(t.Context(), old.Versions, 0)
+	fills, err := cache.Fill.Ensure(t.Context(), old.Versions, 0)
 	require.NoError(t, err)
 	held, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
@@ -907,7 +907,7 @@ func TestUsageJournaledOlderRollupRepaired(t *testing.T) {
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT id, baked_agent FROM usage_rollup_installs WHERE session_id='session'`).Scan(&replacedInstallID, &replacedAgent))
 	assert.Equal(t, newerInstallID, replacedInstallID)
 	assert.Equal(t, "codex", replacedAgent)
-	coverage, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+	coverage, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 	require.NoError(t, err)
 	require.True(t, coverage.revision.Valid)
 	assert.LessOrEqual(t, coverage.revision.Int64, old.ChangeRevision, "replay changes after the older snapshot")
@@ -928,7 +928,7 @@ func TestUsageJournaledPassUsesCapturedPrices(t *testing.T) {
 			cache := warmJournaledUsage(t, database, filter)
 			_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs`)
 			require.NoError(t, err)
-			snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+			snapshot, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 			require.NoError(t, err)
 			// The archive now has different prices before the pass starts building.
 			require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 2_000_000}}}))
@@ -940,7 +940,7 @@ func TestUsageJournaledPassUsesCapturedPrices(t *testing.T) {
 					}
 				}
 			}
-			zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+			zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 			require.NoError(t, err)
 			require.NoError(t, runCapturedUsageBackfill(t, database, snapshot, zone.installSeq))
 			require.True(t, once.Load(), "the pass must build before the catalog can revert")
@@ -949,7 +949,7 @@ func TestUsageJournaledPassUsesCapturedPrices(t *testing.T) {
                 FROM usage_daily_rollups d JOIN usage_rollup_installs i ON i.id=d.rollup_install_id
                 WHERE i.session_id='session' AND i.timezone_id=?`, zone.id).Scan(&capturedCost))
 			assert.EqualValues(t, 100, capturedCost)
-			_, ok, err := database.prepareJournaledUsageWindow(t.Context(), filter, usageQueryKindToken, false, func(string) {})
+			_, ok, err := database.prepareJournaledUsageWindow(t.Context(), filter, UsageQueryKindToken, false, func(string) {})
 			require.NoError(t, err)
 			assert.False(t, ok, "a catalog change invalidates the captured pass, even when rates revert")
 			require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
@@ -971,35 +971,35 @@ func TestUsageJournaledPassRejectsForeignCatalog(t *testing.T) {
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{Timezone: "UTC"}
 	cache := warmJournaledUsage(t, database, filter)
-	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
 	// Rebuild an evicted install without advancing the zone claim. The pass
 	// captures an install sequence newer than that claim's boundary.
 	_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs`)
 	require.NoError(t, err)
-	fills, err := cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+	fills, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 	_, _, err = cache.rollup.Ensure(t.Context(), snapshot, fills, export.NewPricingResolver(snapshot.PricingRows))
 	require.NoError(t, err)
-	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 	require.NoError(t, err)
 	other, err := OpenIsolatedContext(t.Context(), database.Path())
 	require.NoError(t, err)
 	other.SetCustomPricing(map[string]config.CustomModelRate{"journal-model": {InputMicrodollarsPerMTok: 3_000_000}})
 	// Install the peer's catalog without making its own zone claim, so the
 	// old pass still matches the compare-and-set and must hit the catalog guard.
-	foreign, err := other.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+	foreign, err := other.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
 	peerCache, err := other.UsageCache.Generation(t.Context(), foreign.DatabaseID)
 	require.NoError(t, err)
-	peerFills, err := peerCache.fill.Ensure(t.Context(), foreign.Versions, 0)
+	peerFills, err := peerCache.Fill.Ensure(t.Context(), foreign.Versions, 0)
 	require.NoError(t, err)
 	_, _, err = peerCache.rollup.Ensure(t.Context(), foreign, peerFills, export.NewPricingResolver(foreign.PricingRows))
 	require.NoError(t, err)
 	require.NoError(t, other.Close())
 	// The old pass reuses its captured catalog; a foreign install after its
 	// start prevents that pass from recording a catalog claim.
-	identity := usageTimezoneIdentityFor(filter.Location(), nil)
+	identity := UsageTimezoneIdentityFor(filter.Location(), nil)
 	catalog, err := usagePricingIdentity(snapshot.PricingRows)
 	require.NoError(t, err)
 	var beforePricing string
@@ -1015,7 +1015,7 @@ func TestUsageJournaledPassRejectsForeignCatalog(t *testing.T) {
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT change_pricing, change_install_revision FROM usage_rollup_timezones WHERE timezone_key=?`, identity.Key).Scan(&afterPricing, &afterInstallRevision))
 	assert.Equal(t, beforePricing, afterPricing)
 	assert.Equal(t, beforeInstallRevision, afterInstallRevision)
-	_, ok, err := database.prepareJournaledUsageWindow(t.Context(), filter, usageQueryKindToken, false, func(string) {})
+	_, ok, err := database.prepareJournaledUsageWindow(t.Context(), filter, UsageQueryKindToken, false, func(string) {})
 	require.NoError(t, err)
 	assert.False(t, ok)
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
@@ -1078,16 +1078,16 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 			filter := UsageFilter{From: "2026-08-11", To: "2026-08-11", Timezone: "UTC", SkipSessionCounts: true}
 			cache := warmJournaledUsage(t, database, filter)
 			// A request or pass retains this metadata while newer reads catch up.
-			delayed, err := database.captureUsageQuery(t.Context(), UsageFilter{Timezone: "UTC"}, usageQueryKindToken)
+			delayed, err := database.CaptureUsageQuery(t.Context(), UsageFilter{Timezone: "UTC"}, UsageQueryKindToken)
 			require.NoError(t, err)
-			fills, err := cache.fill.Ensure(t.Context(), delayed.Versions, 0)
+			fills, err := cache.Fill.Ensure(t.Context(), delayed.Versions, 0)
 			require.NoError(t, err)
 			resume := func() {
 				_, _, err := cache.rollup.Ensure(t.Context(), delayed, fills, export.NewPricingResolver(delayed.PricingRows))
 				require.NoError(t, err)
 			}
 			if consumer == "pass" {
-				zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(delayed.location, nil).Key)
+				zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(delayed.location, nil).Key)
 				require.NoError(t, err)
 				_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id='original'`)
 				require.NoError(t, err)
@@ -1116,15 +1116,15 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 100, first.Totals.InputTokens)
 			seedUsageSnapshotSession(t, database, "sibling", "project-b", "2026-08-10T10:00:00Z", 0, 20, "model-a")
-			sibling, err := database.captureUsageQuery(t.Context(), UsageFilter{Timezone: "UTC"}, usageQueryKindToken)
+			sibling, err := database.CaptureUsageQuery(t.Context(), UsageFilter{Timezone: "UTC"}, UsageQueryKindToken)
 			require.NoError(t, err)
-			_, err = cache.fill.Ensure(t.Context(), sibling.Versions, 0)
+			_, err = cache.Fill.Ensure(t.Context(), sibling.Versions, 0)
 			require.NoError(t, err)
 			var remaining int
 			require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id='original'`).Scan(&remaining))
 			require.Zero(t, remaining)
 			resume()
-			coverage, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+			coverage, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 			require.NoError(t, err)
 			require.True(t, coverage.revision.Valid)
 			assert.LessOrEqual(t, coverage.revision.Int64, delayed.ChangeRevision, "replay changes after the delayed snapshot")
@@ -1136,7 +1136,7 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 					require.NoError(t, err)
 					assert.Equal(t, 100, got.Totals.InputTokens)
 				case "matching":
-					prepared, err := database.prepareUsageWindow(t.Context(), filter, usageQueryKindToken, false, true, nil)
+					prepared, err := database.prepareUsageWindow(t.Context(), filter, UsageQueryKindToken, false, true, nil)
 					require.NoError(t, err)
 					require.True(t, prepared.journaled)
 					facts, err := cache.usageRollupQuery(t.Context(), prepared, filter, export.NewPricingResolver(prepared.snapshot.PricingRows), 0)
@@ -1175,7 +1175,7 @@ func TestUsageJournaledConcurrentWriter(t *testing.T) {
 			if err == nil {
 				// Exercise the daemon's normal notification fill and rollup
 				// refresh while the foreground request prepares and reads.
-				cache.fill.processNotificationBatch(map[string]bool{"session": true}, false)
+				cache.Fill.processNotificationBatch(map[string]bool{"session": true}, false)
 			}
 			results <- err
 		}
@@ -1292,20 +1292,20 @@ func TestUsageJournaledUntrustedReadsSharePass(t *testing.T) {
 	var starts atomic.Int64
 	database.SetUsageCacheBackfillStarted(func() { starts.Add(1) })
 	t.Cleanup(func() { unblock(); database.StopUsageCacheBackfill() })
-	_, trusted, err := database.prepareJournaledUsageWindow(t.Context(), filter, usageQueryKindToken, false, func(string) {})
+	_, trusted, err := database.prepareJournaledUsageWindow(t.Context(), filter, UsageQueryKindToken, false, func(string) {})
 	require.NoError(t, err)
 	assert.False(t, trusted)
 	require.EqualValues(t, 1, starts.Load())
 	<-held
 	for range 10 {
-		_, trusted, err := database.prepareJournaledUsageWindow(t.Context(), filter, usageQueryKindToken, false, func(string) {})
+		_, trusted, err := database.prepareJournaledUsageWindow(t.Context(), filter, UsageQueryKindToken, false, func(string) {})
 		require.NoError(t, err)
 		assert.False(t, trusted)
 	}
 	unblock()
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 	for range 2 {
-		prepared, trusted, err := database.prepareJournaledUsageWindow(t.Context(), filter, usageQueryKindToken, false, func(string) {})
+		prepared, trusted, err := database.prepareJournaledUsageWindow(t.Context(), filter, UsageQueryKindToken, false, func(string) {})
 		require.NoError(t, err)
 		assert.True(t, trusted)
 		assert.True(t, prepared.journaled)
@@ -1317,7 +1317,7 @@ func TestUsageJournaledDefaultZoneRewarmOutsideRetained(t *testing.T) {
 	// Model a platform whose resolved report zone differs from time.Local.
 	local, err := time.LoadLocation("Asia/Kolkata")
 	require.NoError(t, err)
-	if usageTimezoneIdentityFor(local, nil).Key == usageTimezoneIdentityFor(nil, nil).Key {
+	if UsageTimezoneIdentityFor(local, nil).Key == UsageTimezoneIdentityFor(nil, nil).Key {
 		local, err = time.LoadLocation("Europe/Berlin")
 		require.NoError(t, err)
 	}
@@ -1347,7 +1347,7 @@ func TestUsageJournaledDefaultZoneRewarmOutsideRetained(t *testing.T) {
 	assert.EqualValues(t, 200, got.Totals.TotalCost.Microdollars)
 	require.EqualValues(t, 1, starts.Load(), "the default zone always belongs to the coverage pass")
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
-	_, trusted, err := database.prepareJournaledUsageWindow(t.Context(), UsageFilter{}, usageQueryKindToken, false, nil)
+	_, trusted, err := database.prepareJournaledUsageWindow(t.Context(), UsageFilter{}, UsageQueryKindToken, false, nil)
 	require.NoError(t, err)
 	assert.True(t, trusted, "the next default-zone read must reuse journaled coverage")
 }
@@ -1370,7 +1370,7 @@ func TestUsageJournaledUnretainedZoneBoundsPasses(t *testing.T) {
 	// This zone is older than the eight explicit zones retained by a pass.
 	// Preparation itself doesn't refresh recency; serving the fallback does.
 	for range 3 {
-		_, trusted, err := database.prepareJournaledUsageWindow(t.Context(), UsageFilter{Timezone: zones[0]}, usageQueryKindToken, false, func(string) {})
+		_, trusted, err := database.prepareJournaledUsageWindow(t.Context(), UsageFilter{Timezone: zones[0]}, UsageQueryKindToken, false, func(string) {})
 		require.NoError(t, err)
 		assert.False(t, trusted)
 		require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
@@ -1388,7 +1388,7 @@ func TestUsageJournaledWarmSevenDaysReuseInstalledTotals(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 100, want.Totals.InputTokens)
 	var fills, builds, reads atomic.Int64
-	cache.fill.observer.beforeInstall = func([]usageSourceVersion) { fills.Add(1) }
+	cache.Fill.observer.beforeInstall = func([]usageSourceVersion) { fills.Add(1) }
 	cache.rollup.observer.beforeEnsure = func() { builds.Add(1) }
 	database.UsageCache.usageWindowObserver.afterRead = func(journaled bool) {
 		assert.True(t, journaled, "warm reads must skip archive discovery and fact checks")
@@ -1556,7 +1556,7 @@ func TestUsageJournaledRepricesSavedZeroCostGemini4AfterUpgrade(t *testing.T) {
 				t.Cleanup(database.StopUsageCacheBackfill)
 				require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 				database.StopUsageCacheBackfill()
-				zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+				zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 				require.NoError(t, err)
 				assert.Equal(t, currentPricing, zone.pricing)
 				got, err := database.GetDailyUsage(t.Context(), filter)
@@ -1720,7 +1720,7 @@ func TestUsageJournaledRepricesSavedZeroCostGemini31ProAfterUpgrade(t *testing.T
 				t.Cleanup(database.StopUsageCacheBackfill)
 				require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 				database.StopUsageCacheBackfill()
-				zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+				zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 				require.NoError(t, err)
 				assert.Equal(t, currentPricing, zone.pricing)
 				got, err := database.GetDailyUsage(t.Context(), filter)
@@ -1886,7 +1886,7 @@ func TestUsageJournaledRepricesSavedZeroCostVersionlessGeminiAfterUpgrade(t *tes
 				t.Cleanup(database.StopUsageCacheBackfill)
 				require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 				database.StopUsageCacheBackfill()
-				zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(filter.Location(), nil).Key)
+				zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor(filter.Location(), nil).Key)
 				require.NoError(t, err)
 				assert.Equal(t, currentPricing, zone.pricing)
 				got, err := database.GetDailyUsage(t.Context(), filter)

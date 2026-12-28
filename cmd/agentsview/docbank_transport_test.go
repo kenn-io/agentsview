@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // Session and stats reads never call Docbank, so an invalid Docbank section
@@ -46,7 +46,7 @@ func TestReadCommandsIgnoreInvalidDocbankConfig(t *testing.T) {
 				require.Len(t, got.Sessions, 1)
 				assert.Equal(t, "remote-session", got.Sessions[0]["id"])
 			} else {
-				got := decodeCLIJSON[db.SessionStats](t, out)
+				got := decodeCLIJSON[analyticsdb.SessionStats](t, out)
 				assert.Equal(t, 5, got.Totals.SessionsAll)
 			}
 		})

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -400,20 +401,20 @@ func TestBuildCannedPromptContextSetupPressureUnavailable(t *testing.T) {
 		Kind:     CannedContextSetupReview,
 		DateFrom: "2025-01-15",
 		DateTo:   "2025-01-16",
-		Signals: db.SignalsAnalyticsResponse{
-			ContextHealth: db.SignalsContextHealth{
+		Signals: analyticsdb.SignalsAnalyticsResponse{
+			ContextHealth: analyticsdb.SignalsContextHealth{
 				SessionsWithContextData:   0,
 				AvgContextPressure:        nil,
 				SessionsWithCompaction:    5,
 				MidTaskCompactionCount:    2,
 				SessionsWithMidTaskCompac: 2,
 			},
-			QualityHealth: db.SignalsQualityHealth{
+			QualityHealth: analyticsdb.SignalsQualityHealth{
 				ComputedSessions: 10,
-				Totals: db.QualitySignalTotals{
+				Totals: analyticsdb.QualitySignalTotals{
 					NoCodeContextCount: 3,
 				},
-				SessionsWithSignal: db.QualitySignalTotals{
+				SessionsWithSignal: analyticsdb.QualitySignalTotals{
 					NoCodeContextCount: 3,
 				},
 			},
@@ -543,7 +544,7 @@ func TestCannedEvidenceRefsIncludesCoachSummary(t *testing.T) {
 		},
 	}
 
-	refs := CannedEvidenceRefs(db.SignalsAnalyticsResponse{}, nil, coach)
+	refs := CannedEvidenceRefs(analyticsdb.SignalsAnalyticsResponse{}, nil, coach)
 	var ids []string
 	for _, ref := range refs {
 		ids = append(ids, ref.ID)
@@ -574,7 +575,7 @@ func TestCannedEvidenceRefsIncludesUsageModelBreakdown(t *testing.T) {
 	}
 
 	refs := CannedEvidenceRefs(
-		db.SignalsAnalyticsResponse{}, usage, nil,
+		analyticsdb.SignalsAnalyticsResponse{}, usage, nil,
 	)
 	var ids []string
 	for _, ref := range refs {

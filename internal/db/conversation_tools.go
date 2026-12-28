@@ -306,7 +306,7 @@ func AttachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		 CASE WHEN `+NotWithdrawnSQL("m")+` THEN TRIM(COALESCE(tc.skill_name,'')) ELSE '' END,
 		 COALESCE(tc.observed_outcome,''),
 		 tc.message_id,tc.tool_name,COALESCE(tc.tool_use_id,''),
-		 tc.subagent_session_id,`+toolExecutionStartedSQL+`,`+toolExecutionCompletedSQL+`,s_sub.started_at,s_sub.ended_at,`+touchColumn+`
+		 tc.subagent_session_id,`+ToolExecutionStartedSQL+`,`+ToolExecutionCompletedSQL+`,s_sub.started_at,s_sub.ended_at,`+touchColumn+`
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
@@ -365,7 +365,7 @@ func AttachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		// Session timing measures the intervals, so these durations match the
 		// session's timing view.
 		timing := &SessionTiming{Running: session.EndedAt == nil || *session.EndedAt == ""}
-		intervals := assembleTurnActivity(timing, session, nil, callRows, now)
+		intervals := AssembleTurnActivity(timing, session, nil, callRows, now)
 		summary := &ConversationToolSummary{DurationMs: timing.ToolDurationMs, Categories: []ConversationToolCategory{}, Skills: []ConversationSkillUse{}}
 		categories := map[string]ConversationToolCategory{}
 		skills := map[string]int{}

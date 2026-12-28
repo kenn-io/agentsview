@@ -537,7 +537,7 @@ func TestLoadPricingMapKeepsCustomSourceWhenRatesMatchFallback(t *testing.T) {
 		},
 	})
 
-	rows, err := d.loadPricingMap(ctx)
+	rows, err := d.LoadPricingMap(ctx)
 	require.NoError(t, err, "loadPricingMap")
 	resolver := export.NewPricingResolver(rows)
 	lookup := resolver.Lookup("gpt-5.5")
@@ -608,7 +608,7 @@ func TestLoadPricingMapTreatsBandOnlyFallbackMismatchAsFetched(t *testing.T) {
 		CacheReadPerMTok:     fallback.CacheReadPerMTok,
 	}}))
 
-	rows, err := d.loadPricingMap(t.Context())
+	rows, err := d.LoadPricingMap(t.Context())
 	require.NoError(t, err)
 	lookup := export.NewPricingResolver(rows).Lookup("gpt-5.5")
 	require.True(t, lookup.OK)

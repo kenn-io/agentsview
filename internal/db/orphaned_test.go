@@ -10,77 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/config"
 )
-
-func TestCopyReparsedFrustrationCounts(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	source := testDB(t)
-	for _, id := range []string{"unchanged", "changed", "stale", "orphan", "sanitized", "trashed-clean"} {
-		seedFrustrationSession(t, source, id, "project")
-	}
-	_, err := source.Writer().ExecContext(ctx, `UPDATE messages SET content = ? WHERE session_id = 'sanitized'`, "this is brok\xffen")
-	require.NoError(t, err)
-	_, err = source.Writer().ExecContext(ctx, `UPDATE sessions SET transcript_revision = '7', created_at = '2020-01-01T00:00:00Z'`)
-	require.NoError(t, err)
-	_, err = source.Writer().ExecContext(ctx, `UPDATE sessions SET agent = 'codex', data_version = 0 WHERE id = 'orphan'`)
-	require.NoError(t, err)
-	rows, err := source.signalRows(ctx, AnalyticsFilter{})
-	require.NoError(t, err)
-	require.NoError(t, source.populateFrustrationMarkers(ctx, rows))
-	require.NoError(t, source.SoftDeleteSession(ctx, "trashed-clean"))
-	_, err = source.Writer().ExecContext(ctx, `UPDATE session_frustration_markers SET transcript_key = 'stale' WHERE session_id = 'stale'`)
-	require.NoError(t, err)
-	_, err = source.Writer().ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, sanitizedSourceDataVersion-1))
-	require.NoError(t, err)
-
-	destination := testDB(t)
-	for _, id := range []string{"unchanged", "changed", "stale"} {
-		insertSession(t, destination, id, "project")
-		content := "this is broken"
-		if id == "changed" {
-			content = "please explain this"
-		}
-		require.NoError(t, destination.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: content}}))
-		require.NoError(t, destination.UpdateSessionSignals(ctx, id, SessionSignalUpdate{QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion}}))
-	}
-	_, err = destination.Writer().ExecContext(ctx, `UPDATE sessions SET created_at = '2030-01-01T00:00:00Z'`)
-	require.NoError(t, err)
-	_, err = destination.CopyTrashedDataFrom(ctx, source.Path())
-	require.NoError(t, err)
-	_, err = destination.CopyOrphanedDataFrom(ctx, source.Path())
-	require.NoError(t, err)
-	saved, err := destination.Reader().QueryContext(ctx, `SELECT session_id, transcript_key, count FROM session_frustration_markers`)
-	require.NoError(t, err)
-	defer saved.Close()
-	got := make(map[string]string)
-	for saved.Next() {
-		var id, key string
-		var count int
-		require.NoError(t, saved.Scan(&id, &key, &count))
-		got[id] = fmt.Sprintf("%s:%d", key, count)
-	}
-	require.NoError(t, saved.Err())
-	require.NoError(t, saved.Close())
-	assert.Equal(t, map[string]string{"unchanged": "7|2030-01-01T00:00:00Z:1", "orphan": "7|2020-01-01T00:00:00Z:1"}, got)
-	compacted := testDB(t)
-	compacted.SetArchiveContent(config.ArchiveContentTranscripts)
-	_, err = compacted.CopyOrphanedDataFrom(ctx, source.Path())
-	require.NoError(t, err)
-	var compactedCount int
-	require.NoError(t, compacted.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers WHERE session_id = 'orphan'`).Scan(&compactedCount))
-	assert.Zero(t, compactedCount)
-	_, err = source.Writer().ExecContext(ctx, `DROP TABLE session_frustration_markers`)
-	require.NoError(t, err)
-	legacy := testDB(t)
-	insertSession(t, legacy, "unchanged", "project")
-	_, err = legacy.CopyOrphanedDataFrom(ctx, source.Path())
-	require.NoError(t, err)
-	var count int
-	require.NoError(t, legacy.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers`).Scan(&count))
-	assert.Zero(t, count)
-}
 
 func TestCopyOrphanedDataCodexTrashIsNotAReparse(t *testing.T) {
 	for _, trash := range []bool{false, true} {
@@ -561,7 +491,7 @@ func TestCopyOrphanedDataPreservesHermesCronGroups(t *testing.T) {
 			if legacySchema {
 				conn, err := sql.Open("sqlite3", srcPath)
 				require.NoError(t, err)
-				_, err = conn.ExecContext(ctx, usageChangeJournalTriggerDropsSQL+`DROP TRIGGER IF EXISTS artifact_sessions_update_queue; ALTER TABLE sessions DROP COLUMN group_key`)
+				_, err = conn.ExecContext(ctx, UsageChangeJournalTriggerDropsSQL+`DROP TRIGGER IF EXISTS artifact_sessions_update_queue; ALTER TABLE sessions DROP COLUMN group_key`)
 				require.NoError(t, err)
 				require.NoError(t, conn.Close())
 			}
@@ -693,10 +623,10 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 	)
 	require.NoError(t, err, "plant poisoned tool result event")
 	// Dirty content only exists in archives written before
-	// sanitizedSourceDataVersion; sources at or above it skip the
+	// SanitizedSourceDataVersion; sources at or above it skip the
 	// sanitize pass entirely.
 	_, err = srcDB.Writer().ExecContext(ctx, fmt.Sprintf(
-		"PRAGMA user_version = %d", sanitizedSourceDataVersion-1,
+		"PRAGMA user_version = %d", SanitizedSourceDataVersion-1,
 	))
 	require.NoError(t, err, "downgrade source data version")
 	require.NoError(t, srcDB.EnableArchiveOnly(ctx))
@@ -785,7 +715,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 // TestCopySkipsSanitizeForSanitizedSource guards the resync fast
 // path: each sanitize pass is skipped once the source data version
 // proves ingest already sanitized that field — content/results at
-// sanitizedSourceDataVersion, input_json at the later
+// SanitizedSourceDataVersion, input_json at the later
 // sanitizedInputSourceDataVersion — and skipped rows survive the
 // copy verbatim.
 func TestCopySkipsSanitizeForSanitizedSource(t *testing.T) {
@@ -821,7 +751,7 @@ func TestCopySkipsSanitizeForSanitizedSource(t *testing.T) {
 			// Ingest at v58 sanitized content and results but not
 			// input_json, so only the input pass runs for it.
 			name:          "content-sanitized source pays input pass",
-			sourceVersion: sanitizedSourceDataVersion,
+			sourceVersion: SanitizedSourceDataVersion,
 			wantInput:     SanitizeUTF8(rawToolInput),
 		},
 		{

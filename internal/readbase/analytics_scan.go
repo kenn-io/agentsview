@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func scanAnalyticsModelTimes(rows *sql.Rows, backend string, formatTime func(any) string, emit func(model, timestamp string)) error {
@@ -45,7 +46,7 @@ func ScanAnalyticsAutonomy(rows *sql.Rows, backend string) (map[string]int, erro
 			return nil, fmt.Errorf("scanning %s autonomy: %w", backend, err)
 		}
 		if userCount > 0 {
-			counts[db.AutonomyBucket(float64(toolCount)/float64(userCount))]++
+			counts[analyticsdb.AutonomyBucket(float64(toolCount)/float64(userCount))]++
 		}
 	}
 	return counts, rows.Err()
@@ -112,9 +113,9 @@ func ScanAnalyticsSkills(rows *sql.Rows, backend string, formatTime func(any) st
 	return rows.Err()
 }
 
-func scanAnalyticsSignalMessages(rows *sql.Rows, backend string, formatTime func(any) string, emit func(db.SignalMessage)) error {
+func scanAnalyticsSignalMessages(rows *sql.Rows, backend string, formatTime func(any) string, emit func(analyticsdb.SignalMessage)) error {
 	for rows.Next() {
-		var m db.SignalMessage
+		var m analyticsdb.SignalMessage
 		var ts any
 		if err := rows.Scan(
 			&m.SessionID, &m.Ordinal, &m.Role,

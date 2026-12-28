@@ -101,22 +101,22 @@ func SessionExportMetadataValue(
 // session other than the one that stored it.
 type SessionUsageCredit struct {
 	Owner                      string
-	cacheCreation1hInputTokens int
-	requestScoped              bool
-	row                        usageScanRow
-	inputTokens                int
-	outputTokens               int
-	cacheCreationInputTokens   int
-	cacheReadInputTokens       int
-	reasoningTokens            int
-	cost                       money.Money
+	CacheCreation1hInputTokens int
+	RequestScoped              bool
+	Row                        UsageScanRow
+	InputTokens                int
+	OutputTokens               int
+	CacheCreationInputTokens   int
+	CacheReadInputTokens       int
+	ReasoningTokens            int
+	Cost                       money.Money
 	priced                     bool
 	contributes                bool
 	// reported is set when the row's own cost was used.
-	reported bool
+	Reported bool
 	// authoritative is a reported session total that replaces every
 	// computed row cost of the owner.
-	authoritative *money.Money
+	Authoritative *money.Money
 }
 
 type SessionExportUsageSessionMeta struct {
@@ -141,7 +141,7 @@ func ForEachSessionUsageCreditWithMemo(
 	resolver *export.PricingResolver, rateMemo *UsageRateMemo,
 	fn func(SessionUsageCredit) error,
 ) error {
-	usageRows, err := querySessionExportUsageForSessions(ctx, q, sessionIDs, knownMeta)
+	usageRows, err := QuerySessionExportUsageForSessions(ctx, q, sessionIDs, knownMeta)
 	if err != nil {
 		return err
 	}
@@ -152,20 +152,20 @@ func ForEachSessionUsageCreditWithMemo(
 		}
 		usageRows = append(usageRows, peers...)
 	}
-	return forEachUsageCreditInRows(usageRows, sessionIDs, resolver, rateMemo, fn)
+	return ForEachUsageCreditInRows(usageRows, sessionIDs, resolver, rateMemo, fn)
 }
 
-func hasClaudeSnapshot(rows []usageScanRow) bool {
+func hasClaudeSnapshot(rows []UsageScanRow) bool {
 	for i := range rows {
-		if rows[i].claudeMessageID != "" {
+		if rows[i].ClaudeMessageID != "" {
 			return true
 		}
 	}
 	return false
 }
 
-// forEachUsageCreditInRows resolves snapshots among the supplied rows only.
-func forEachUsageCreditInRows(usageRows []usageScanRow, sessionIDs []string, resolver *export.PricingResolver, rateMemo *UsageRateMemo, fn func(SessionUsageCredit) error) error {
+// ForEachUsageCreditInRows resolves snapshots among the supplied rows only.
+func ForEachUsageCreditInRows(usageRows []UsageScanRow, sessionIDs []string, resolver *export.PricingResolver, rateMemo *UsageRateMemo, fn func(SessionUsageCredit) error) error {
 	var snapshotMask []bool
 	var snapshotAttribution []string
 	var snapshotWebSearchRequests []int
@@ -173,23 +173,23 @@ func forEachUsageCreditInRows(usageRows []usageScanRow, sessionIDs []string, res
 		snapshotRows := make([]activity.UsageRow, len(usageRows))
 		for i := range usageRows {
 			r := &usageRows[i]
-			tokens := extractUsageRowTokens(
-				r.usageSource, r.tokenUsage(),
-				r.inputTokens, r.outputTokens,
-				r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
+			tokens := ExtractUsageRowTokens(
+				r.UsageSource, r.TokenUsage(),
+				r.InputTokens, r.OutputTokens,
+				r.CacheCreationInputTokens, r.CacheReadInputTokens, r.ReasoningTokens,
 			)
 			ordinal := int64(-1)
-			if r.messageOrdinal.Valid {
-				ordinal = r.messageOrdinal.Int64
+			if r.MessageOrdinal.Valid {
+				ordinal = r.MessageOrdinal.Int64
 			}
 			snapshotRows[i] = activity.UsageRow{
-				SessionID:         r.sessionID,
-				Timestamp:         r.ts,
+				SessionID:         r.SessionID,
+				Timestamp:         r.Ts,
 				MessageOrdinal:    ordinal,
-				OutputTokens:      tokens.output,
-				WebSearchRequests: scanRowWebSearchRequests(*r),
-				ClaudeMessageID:   r.claudeMessageID,
-				ClaudeRequestID:   r.claudeRequestID,
+				OutputTokens:      tokens.Output,
+				WebSearchRequests: ScanRowWebSearchRequests(*r),
+				ClaudeMessageID:   r.ClaudeMessageID,
+				ClaudeRequestID:   r.ClaudeRequestID,
 			}
 		}
 		snapshotMask, snapshotAttribution, snapshotWebSearchRequests = activity.ClaudeSnapshotSurvivorSelection(snapshotRows)
@@ -211,8 +211,8 @@ func forEachUsageCreditInRows(usageRows []usageScanRow, sessionIDs []string, res
 			owner = snapshotAttribution[i]
 			webSearches = snapshotWebSearchRequests[i]
 		} else {
-			owner = usageRows[i].sessionID
-			webSearches = scanRowWebSearchRequests(usageRows[i])
+			owner = usageRows[i].SessionID
+			webSearches = ScanRowWebSearchRequests(usageRows[i])
 		}
 		ownerSeen, ok := seen[owner]
 		if !ok {
@@ -222,29 +222,29 @@ func forEachUsageCreditInRows(usageRows []usageScanRow, sessionIDs []string, res
 		if !activity.KeepSessionUsageRow(ownerSeen, r.UsageIdentity()) {
 			continue
 		}
-		tokens := extractUsageRowTokens(
-			r.usageSource, r.tokenUsage(),
-			r.inputTokens, r.outputTokens,
-			r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
+		tokens := ExtractUsageRowTokens(
+			r.UsageSource, r.TokenUsage(),
+			r.InputTokens, r.OutputTokens,
+			r.CacheCreationInputTokens, r.CacheReadInputTokens, r.ReasoningTokens,
 		)
 		credit := SessionUsageCredit{
 			Owner:                    owner,
-			row:                      r,
-			inputTokens:              tokens.input,
-			outputTokens:             tokens.output,
-			cacheCreationInputTokens: tokens.cacheCreation,
-			cacheReadInputTokens:     tokens.cacheRead,
-			reasoningTokens:          tokens.reasoning,
+			Row:                      r,
+			InputTokens:              tokens.Input,
+			OutputTokens:             tokens.Output,
+			CacheCreationInputTokens: tokens.CacheCreation,
+			CacheReadInputTokens:     tokens.CacheRead,
+			ReasoningTokens:          tokens.Reasoning,
 		}
 		var cost sql.NullInt64
-		credit.authoritative, cost = extractAuthoritativeSessionCost(r.costSource, r.cost, resolver)
-		credit.requestScoped = UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal)
-		credit.cacheCreation1hInputTokens = tokens.cacheCreation1h
+		credit.Authoritative, cost = ExtractAuthoritativeSessionCost(r.CostSource, r.Cost, resolver)
+		credit.RequestScoped = UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal)
+		credit.CacheCreation1hInputTokens = tokens.CacheCreation1h
 		var err error
-		credit.cost, credit.priced, credit.contributes, credit.reported, err = priceUsageRowTokens(
-			r.providerID, r.model, r.pricingTS,
-			tokens, webSearches, credit.requestScoped,
-			cost, r.costStatus, resolver, rateMemo,
+		credit.Cost, credit.priced, credit.contributes, credit.Reported, err = PriceUsageRowTokens(
+			r.ProviderID, r.Model, r.PricingTS,
+			tokens, webSearches, credit.RequestScoped,
+			cost, r.CostStatus, resolver, rateMemo,
 		)
 		if err != nil {
 			return err
@@ -257,23 +257,23 @@ func forEachUsageCreditInRows(usageRows []usageScanRow, sessionIDs []string, res
 }
 
 func (a *SessionExportUsageAccum) Add(credit SessionUsageCredit) error {
-	if credit.authoritative != nil {
-		a.authoritativeCost = credit.authoritative
+	if credit.Authoritative != nil {
+		a.authoritativeCost = credit.Authoritative
 	}
 	if !credit.contributes {
 		return nil
 	}
-	model := credit.row.model
+	model := credit.Row.Model
 	a.contributing = true
 	a.models[model] = struct{}{}
-	a.inputTokens += credit.inputTokens
-	a.outputTokens += credit.outputTokens
-	a.cacheCreationInputTokens += credit.cacheCreationInputTokens
-	a.cacheReadInputTokens += credit.cacheReadInputTokens
-	a.reasoningTokens += credit.reasoningTokens
+	a.inputTokens += credit.InputTokens
+	a.outputTokens += credit.OutputTokens
+	a.cacheCreationInputTokens += credit.CacheCreationInputTokens
+	a.cacheReadInputTokens += credit.CacheReadInputTokens
+	a.reasoningTokens += credit.ReasoningTokens
 	var err error
 	if credit.priced {
-		a.cost, err = money.Add(a.cost, credit.cost)
+		a.cost, err = money.Add(a.cost, credit.Cost)
 		if err != nil {
 			return fmt.Errorf("summing session export cost: %w", err)
 		}
@@ -286,18 +286,18 @@ func (a *SessionExportUsageAccum) Add(credit SessionUsageCredit) error {
 		a.byModel[model] = ma
 	}
 	ma.Contributing = true
-	ma.InputTokens += credit.inputTokens
-	ma.OutputTokens += credit.outputTokens
-	ma.CacheCreationInputTokens += credit.cacheCreationInputTokens
-	ma.CacheReadInputTokens += credit.cacheReadInputTokens
-	ma.ReasoningTokens += credit.reasoningTokens
-	if credit.reported {
+	ma.InputTokens += credit.InputTokens
+	ma.OutputTokens += credit.OutputTokens
+	ma.CacheCreationInputTokens += credit.CacheCreationInputTokens
+	ma.CacheReadInputTokens += credit.CacheReadInputTokens
+	ma.ReasoningTokens += credit.ReasoningTokens
+	if credit.Reported {
 		ma.Reported = true
 	} else {
 		ma.Computed = true
 	}
 	if credit.priced {
-		ma.Cost, err = money.Add(ma.Cost, credit.cost)
+		ma.Cost, err = money.Add(ma.Cost, credit.Cost)
 		if err != nil {
 			return fmt.Errorf("summing session export model cost: %w", err)
 		}
@@ -379,20 +379,20 @@ func loadSessionExportUsageSessionMeta(
 	return meta, err
 }
 
-func sortSessionExportUsageRows(rows []usageScanRow) {
-	slices.SortStableFunc(rows, func(a, b usageScanRow) int {
-		if d := cmp.Compare(a.sessionID, b.sessionID); d != 0 {
+func sortSessionExportUsageRows(rows []UsageScanRow) {
+	slices.SortStableFunc(rows, func(a, b UsageScanRow) int {
+		if d := cmp.Compare(a.SessionID, b.SessionID); d != 0 {
 			return d
 		}
-		if d := cmp.Compare(a.ts, b.ts); d != 0 {
+		if d := cmp.Compare(a.Ts, b.Ts); d != 0 {
 			return d
 		}
 		ao, bo := int64(-1), int64(-1)
-		if a.messageOrdinal.Valid {
-			ao = a.messageOrdinal.Int64
+		if a.MessageOrdinal.Valid {
+			ao = a.MessageOrdinal.Int64
 		}
-		if b.messageOrdinal.Valid {
-			bo = b.messageOrdinal.Int64
+		if b.MessageOrdinal.Valid {
+			bo = b.MessageOrdinal.Int64
 		}
 		return cmp.Compare(ao, bo)
 	})
@@ -414,48 +414,48 @@ const sessionExportMessageUsageSelectSQL = `
 func scanSessionExportMessageUsage(
 	sqlRows *sql.Rows,
 	meta map[string]SessionExportUsageSessionMeta,
-) (usageScanRow, bool, error) {
-	var r usageScanRow
+) (UsageScanRow, bool, error) {
+	var r UsageScanRow
 	var ordinal int64
 	if err := sqlRows.Scan(
-		&r.sessionID,
+		&r.SessionID,
 		&ordinal,
-		&r.pricingTS,
-		&r.model,
-		&r.providerID,
+		&r.PricingTS,
+		&r.Model,
+		&r.ProviderID,
 		&r.tokenJSON,
-		&r.claudeMessageID,
-		&r.claudeRequestID,
-		&r.sourceUUID,
+		&r.ClaudeMessageID,
+		&r.ClaudeRequestID,
+		&r.SourceUUID,
 	); err != nil {
-		return usageScanRow{}, false, err
+		return UsageScanRow{}, false, err
 	}
-	m, ok := meta[r.sessionID]
+	m, ok := meta[r.SessionID]
 	if !ok {
-		return usageScanRow{}, false, nil
+		return UsageScanRow{}, false, nil
 	}
-	r.messageOrdinal = sql.NullInt64{Int64: ordinal, Valid: true}
-	r.usageSource = "message"
-	r.agent = m.Agent
-	r.ts = r.pricingTS
-	if r.ts == "" {
-		r.ts = m.StartedAt
+	r.MessageOrdinal = sql.NullInt64{Int64: ordinal, Valid: true}
+	r.UsageSource = "message"
+	r.Agent = m.Agent
+	r.Ts = r.PricingTS
+	if r.Ts == "" {
+		r.Ts = m.StartedAt
 	}
 	if r.tokenJSON != "" {
 		r.tokens = usagefacts.ParseTokenUsage(r.tokenJSON)
 		r.tokensParsed = true
-		r.cost, r.costStatus = recordedCost(r.tokens)
+		r.Cost, r.CostStatus = recordedCost(r.tokens)
 		r.tokenJSON = ""
 	}
 	return r, true, nil
 }
 
-func querySessionExportUsageForSessions(
+func QuerySessionExportUsageForSessions(
 	ctx context.Context,
 	q SessionExportQuerier,
 	sessionIDs []string,
 	knownMeta map[string]SessionExportUsageSessionMeta,
-) ([]usageScanRow, error) {
+) ([]UsageScanRow, error) {
 	if len(sessionIDs) == 0 {
 		return nil, nil
 	}
@@ -480,7 +480,7 @@ func querySessionExportUsageForSessions(
 		return nil, nil
 	}
 
-	usageRows := []usageScanRow{}
+	usageRows := []UsageScanRow{}
 
 	// Messages branch: hits covering index idx_messages_usage_session_covering
 	// without touching message bodies or sessions.first_message.
@@ -538,37 +538,37 @@ func querySessionExportUsageForSessions(
 		}
 		defer sqlRows.Close()
 		for sqlRows.Next() {
-			var r usageScanRow
+			var r UsageScanRow
 			var occurredAt sql.NullString
 			if err := sqlRows.Scan(
-				&r.sessionID,
-				&r.messageOrdinal,
-				&r.usageSource,
+				&r.SessionID,
+				&r.MessageOrdinal,
+				&r.UsageSource,
 				&occurredAt,
-				&r.model,
-				&r.providerID,
-				&r.inputTokens,
-				&r.outputTokens,
-				&r.cacheCreationInputTokens,
-				&r.cacheReadInputTokens,
-				&r.reasoningTokens,
-				&r.cost,
-				&r.costStatus,
-				&r.costSource,
-				&r.usageDedupKey,
+				&r.Model,
+				&r.ProviderID,
+				&r.InputTokens,
+				&r.OutputTokens,
+				&r.CacheCreationInputTokens,
+				&r.CacheReadInputTokens,
+				&r.ReasoningTokens,
+				&r.Cost,
+				&r.CostStatus,
+				&r.CostSource,
+				&r.UsageDedupKey,
 			); err != nil {
 				return fmt.Errorf("scanning session export usage event: %w", err)
 			}
-			m, ok := meta[r.sessionID]
+			m, ok := meta[r.SessionID]
 			if !ok {
 				continue
 			}
-			r.agent = m.Agent
+			r.Agent = m.Agent
 			if occurredAt.Valid {
-				r.pricingTS = occurredAt.String
-				r.ts = occurredAt.String
+				r.PricingTS = occurredAt.String
+				r.Ts = occurredAt.String
 			} else {
-				r.ts = m.StartedAt
+				r.Ts = m.StartedAt
 			}
 			usageRows = append(usageRows, r)
 		}
@@ -584,21 +584,21 @@ func querySessionExportUsageForSessions(
 func sessionExportClaudeSnapshotPeers(
 	ctx context.Context,
 	q SessionExportQuerier,
-	pageRows []usageScanRow,
+	pageRows []UsageScanRow,
 	pageSessionIDs []string,
-) ([]usageScanRow, error) {
+) ([]UsageScanRow, error) {
 	type snapshotKey struct {
 		messageID string
 		requestID string
 	}
 	keySet := make(map[snapshotKey]struct{})
 	for i := range pageRows {
-		if pageRows[i].claudeMessageID == "" {
+		if pageRows[i].ClaudeMessageID == "" {
 			continue
 		}
 		keySet[snapshotKey{
-			messageID: pageRows[i].claudeMessageID,
-			requestID: pageRows[i].claudeRequestID,
+			messageID: pageRows[i].ClaudeMessageID,
+			requestID: pageRows[i].ClaudeRequestID,
 		}] = struct{}{}
 	}
 	if len(keySet) == 0 {
@@ -697,7 +697,7 @@ func sessionExportClaudeSnapshotPeers(
 		return livePeerKeys[i].ordinal < livePeerKeys[j].ordinal
 	})
 
-	peers := make([]usageScanRow, 0, len(livePeerKeys))
+	peers := make([]UsageScanRow, 0, len(livePeerKeys))
 	for i := 0; i < len(livePeerKeys); i += snapshotKeyChunk {
 		end := min(i+snapshotKeyChunk, len(livePeerKeys))
 		if err := func() error {

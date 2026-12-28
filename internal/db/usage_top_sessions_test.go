@@ -376,7 +376,7 @@ func TestUsageTopSessionsGroupRenameAfterWarmup(t *testing.T) {
 			// and its general update trigger does not journal session_name. Only the
 			// dedicated trigger can then report this rename.
 			const name = "trg_sessions_usage_change_group_label"
-			drops := strings.Replace(usageChangeJournalTriggerDropsSQL, "DROP TRIGGER IF EXISTS "+name+";\n", "", 1)
+			drops := strings.Replace(UsageChangeJournalTriggerDropsSQL, "DROP TRIGGER IF EXISTS "+name+";\n", "", 1)
 			creates := usageChangeJournalTriggerSQL
 			start := strings.Index(creates, "CREATE TRIGGER "+name+" ")
 			require.GreaterOrEqual(t, start, 0)
@@ -433,7 +433,7 @@ func TestUsageTopSessionsGroupAgentMatchesAcrossReaders(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, tc.agent, got[0].Agent)
 
-			_, facts, _, err = database.queryUsageRollups(t.Context(), fallback, usageQueryKindToken, false, 1)
+			_, facts, _, err = database.queryUsageRollups(t.Context(), fallback, UsageQueryKindToken, false, 1)
 			require.NoError(t, err)
 			require.Nil(t, facts.TopSessions, "an ActiveSince read folds in Go")
 			// The fold's map order changes per read, so one read could pass by chance.

@@ -138,7 +138,7 @@ func TestUsageCacheRewindAfterInterruptedDeletion(t *testing.T) {
 	require.Equal(t, want, got)
 	cache, err := reader.engine.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
-	require.NoError(t, cache.fill.deleteNotificationSessions([]string{"rollup-race"}, 20, 0))
+	require.NoError(t, cache.Fill.deleteNotificationSessions([]string{"rollup-race"}, 20, 0))
 	require.NoError(t, reader.Close())
 	source.revision = 15
 	reader, err = NewUsageCacheReader(directory, source)
@@ -358,7 +358,7 @@ func TestUsageWindowMemoSeparatesCursorPreparation(t *testing.T) {
 	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
 	ctx := WithUsageWindowMemo(t.Context())
 	// Exercise the memo boundary directly; Pairwise only reads daily usage.
-	_, err := database.sharedUsageWindow(ctx, usageWindowKey(filter, usageQueryKindToken, false), filter, usageQueryKindToken, false)
+	_, err := database.sharedUsageWindow(ctx, usageWindowKey(filter, UsageQueryKindToken, false), filter, UsageQueryKindToken, false)
 	require.NoError(t, err)
 	daily, err := database.GetDailyUsageUncached(ctx, filter)
 	require.NoError(t, err)
@@ -377,7 +377,7 @@ func TestUsageWindowMemoRecapturesAfterInstallChange(t *testing.T) {
 	first, err := database.GetDailyUsageUncached(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, first)
-	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)

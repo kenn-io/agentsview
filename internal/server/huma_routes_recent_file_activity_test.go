@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -63,7 +64,7 @@ func TestRecentEditsReturnsFiles(t *testing.T) {
 	w := serveGet(t, s, "/api/v1/recent-edits")
 	assertRecorderStatus(t, w, http.StatusOK)
 
-	var result db.RecentFileActivityResult
+	var result analyticsdb.RecentFileActivityResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Len(t, result.Files, 1)
 	assert.Equal(t, "proj", result.Files[0].Project)
@@ -109,10 +110,10 @@ func TestRecentEditsCategory(t *testing.T) {
 			w := serveGet(t, s, "/api/v1/recent-edits"+tc.query)
 			assertRecorderStatus(t, w, http.StatusOK)
 
-			var res db.RecentFileActivityResult
+			var res analyticsdb.RecentFileActivityResult
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
 			if len(tc.categories) == 0 {
-				assert.Equal(t, []db.FileActivity{}, res.Files)
+				assert.Equal(t, []analyticsdb.FileActivity{}, res.Files)
 				return
 			}
 			require.Len(t, res.Files, 1)
@@ -144,7 +145,7 @@ func TestRecentEditsHasMoreTrue(t *testing.T) {
 	w := serveGet(t, s, "/api/v1/recent-edits?limit=2")
 	assertRecorderStatus(t, w, http.StatusOK)
 
-	var result db.RecentFileActivityResult
+	var result analyticsdb.RecentFileActivityResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	assert.Len(t, result.Files, 2, "limit=2 should return 2 files")
 	assert.True(t, result.HasMore, "has_more must be true when a third file exists")
@@ -163,7 +164,7 @@ func TestRecentEditsProjectFilter(t *testing.T) {
 	w := serveGet(t, s, "/api/v1/recent-edits?project=alpha")
 	assertRecorderStatus(t, w, http.StatusOK)
 
-	var result db.RecentFileActivityResult
+	var result analyticsdb.RecentFileActivityResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Len(t, result.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", result.Files[0].Project)
@@ -184,7 +185,7 @@ func TestRecentEditsOffset(t *testing.T) {
 	w := serveGet(t, s, "/api/v1/recent-edits?offset=1")
 	assertRecorderStatus(t, w, http.StatusOK)
 
-	var result db.RecentFileActivityResult
+	var result analyticsdb.RecentFileActivityResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Len(t, result.Files, 1, "offset=1 should skip first file")
 	assert.Equal(t, "b.go", result.Files[0].FilePath)

@@ -6,7 +6,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func AssertFrictionRulesVersion(t *testing.T, d *db.DB, sessionID, want string) {
@@ -553,4 +557,110 @@ func ToolSummaryChanges(t *testing.T, d *db.DB, opts db.ConversationExportOption
 		require.NotEmpty(t, page.NextCursor)
 		opts.Checkpoint, opts.Cursor = "", page.NextCursor
 	}
+}
+
+// AsstMsgAt creates an assistant message with the given content
+// and timestamp.
+func AsstMsgAt(
+	sid string, ordinal int, content, ts string,
+) db.Message {
+	m := AsstMsg(sid, ordinal, content)
+	m.Timestamp = ts
+	return m
+}
+
+// CanceledCtx returns an already-canceled context.
+func CanceledCtx() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+func CopyTemplateDBFile(src, dst string, required bool) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		if !required && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("reading test db template %s: %w", src, err)
+	}
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		return fmt.Errorf("writing test db copy %s: %w", dst, err)
+	}
+	return nil
+}
+
+// EmptyDataVersionScopesAfterForTest keeps the real scopes and conditions but
+// makes every version after the given one reparse nothing, so a test of one
+// version's scope does not break when a later version is added.
+func EmptyDataVersionScopesAfterForTest(version int) func() {
+	previous, previousUsageOnlyProviders := db.DataVersionScopes, db.DataVersionUsageOnlyProviders
+	scopes := maps.Clone(db.DataVersionScopes)
+	usageOnlyProviders := maps.Clone(db.DataVersionUsageOnlyProviders)
+	for later := version + 1; later <= db.DataVersion; later++ {
+		scopes[later] = []parser.AgentType{}
+		delete(usageOnlyProviders, later)
+	}
+	db.DataVersionScopes = scopes
+	db.DataVersionUsageOnlyProviders = usageOnlyProviders
+	return func() {
+		db.DataVersionScopes = previous
+		db.DataVersionUsageOnlyProviders = previousUsageOnlyProviders
+	}
+}
+
+// RequireCanceledErr asserts that err is context.Canceled.
+func RequireCanceledErr(t *testing.T, err error) {
+	t.Helper()
+	require.ErrorIs(t, err, context.Canceled,
+		"expected context.Canceled")
+}
+
+// RequireNoError fails the test if err is not nil. Wraps testify's
+// require.NoError to preserve the legacy helper signature used throughout
+// the package.
+func RequireNoError(t *testing.T, err error, msg string) {
+	t.Helper()
+	require.NoError(t, err, msg)
+}
+
+// RequireSessionExists asserts that a session exists and returns it.
+func RequireSessionExists(t *testing.T, d *db.DB, id string) *db.Session {
+	t.Helper()
+	s, err := d.GetSession(t.Context(), id)
+	require.NoError(t, err, "GetSession %q", id)
+	require.NotNil(t, s, "session %q should exist", id)
+	return s
+}
+
+// RequireSessionGone asserts that a session does not exist.
+func RequireSessionGone(tb testing.TB, d *db.DB, id string) {
+	tb.Helper()
+	s, err := d.GetSession(tb.Context(), id)
+	require.NoError(tb, err, "GetSession %q", id)
+	require.Nil(tb, s, "session %q should be gone", id)
+}
+
+const TsMidYear = "2024-06-01T10:00:00Z"
+
+const TsZeroS1 = "2024-01-01T00:00:01Z"
+
+// UpdateSignals is a helper that updates session signal columns
+// and fails the test on error.
+func UpdateSignals(
+	t *testing.T, d *db.DB, id string, u db.SessionSignalUpdate,
+) {
+	t.Helper()
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), id, u),
+		"updateSignals %s", id)
+}
+
+// UserMsgAt creates a user message with the given content and
+// timestamp.
+func UserMsgAt(
+	sid string, ordinal int, content, ts string,
+) db.Message {
+	m := UserMsg(sid, ordinal, content)
+	m.Timestamp = ts
+	return m
 }

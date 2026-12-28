@@ -137,7 +137,7 @@ func ScopeStats(rows []ScopedMessage) MessageStats {
 }
 
 // Parsers retain usage without a visible reply as an empty system assistant row.
-func hiddenUsageRow(role string, system bool, length int) bool {
+func HiddenUsageRow(role string, system bool, length int) bool {
 	return role == "assistant" && system && length == 0
 }
 
@@ -151,7 +151,7 @@ func ScopeTiming(rows []ScopedMessage) []TimingMessage {
 	ordered := orderedScope(rows)
 	out := make([]TimingMessage, 0, len(ordered))
 	for _, row := range ordered {
-		if hiddenUsageRow(row.Role, row.IsSystem, row.ContentLength) {
+		if HiddenUsageRow(row.Role, row.IsSystem, row.ContentLength) {
 			continue
 		}
 		out = append(out, TimingMessage{

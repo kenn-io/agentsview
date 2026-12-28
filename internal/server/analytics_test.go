@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -358,7 +359,7 @@ func TestAnalyticsSummary(t *testing.T) {
 		w := te.get(t, buildURLWithRange("summary", map[string]string{"timezone": "UTC"}))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.AnalyticsSummary](t, w)
+		resp := decode[analyticsdb.AnalyticsSummary](t, w)
 		assert.Equal(t, stats.TotalSessions, resp.TotalSessions)
 		assert.Equal(t, stats.TotalMessages, resp.TotalMessages)
 		assert.Equal(t, stats.ActiveProjects, resp.ActiveProjects)
@@ -371,7 +372,7 @@ func TestAnalyticsSummary(t *testing.T) {
 	t.Run("ExcludeProject", func(t *testing.T) {
 		w := te.get(t, buildURLWithRange("summary", map[string]string{"exclude_project": "alpha"}))
 		assertStatus(t, w, http.StatusOK)
-		resp := decode[db.AnalyticsSummary](t, w)
+		resp := decode[analyticsdb.AnalyticsSummary](t, w)
 		assert.Equal(t, 1, resp.TotalSessions)
 		assert.Equal(t, 30, resp.TotalMessages)
 	})
@@ -383,7 +384,7 @@ func TestAnalyticsSummary(t *testing.T) {
 		}))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.AnalyticsSummary](t, w)
+		resp := decode[analyticsdb.AnalyticsSummary](t, w)
 		assert.Equal(t, 1, resp.TotalSessions)
 		assert.Equal(t, 20, resp.TotalMessages)
 		assert.Equal(t, []string{"gpt-4o"}, resp.Models)
@@ -406,7 +407,7 @@ func TestAnalyticsSummary_OutputTokenCoverage(t *testing.T) {
 	w := te.get(t, buildURLWithRange("summary", map[string]string{"timezone": "UTC"}))
 	assertStatus(t, w, http.StatusOK)
 
-	resp := decode[db.AnalyticsSummary](t, w)
+	resp := decode[analyticsdb.AnalyticsSummary](t, w)
 	assert.Equal(t, stats.TotalOutputTokens, resp.TotalOutputTokens)
 	assert.Equal(t, stats.TokenReportingSessions, resp.TokenReportingSessions)
 }
@@ -496,7 +497,7 @@ func TestAnalyticsToolEvidenceOptionalCategory(t *testing.T) {
 	}
 	w := te.get(t, "/api/v1/analytics/signal-sessions?signal=tool_empty_rate&from=2026-04-26&to=2026-04-26&tool_name=readFile&tool_category=MCP")
 	assertStatus(t, w, http.StatusOK)
-	got := decode[db.SignalSessionsResponse](t, w)
+	got := decode[analyticsdb.SignalSessionsResponse](t, w)
 	require.Len(t, got.Sessions, 1)
 	document := decode[map[string]any](t, w)
 	for _, row := range document["sessions"].([]any) {
@@ -725,7 +726,7 @@ func TestAnalyticsActivity(t *testing.T) {
 			assertStatus(t, w, tt.wantStatus)
 
 			if tt.wantStatus == http.StatusOK {
-				resp := decode[db.ActivityResponse](t, w)
+				resp := decode[analyticsdb.ActivityResponse](t, w)
 				expectedGran := tt.granularity
 				if expectedGran == "" {
 					expectedGran = "day" // default
@@ -771,7 +772,7 @@ func TestAnalyticsHeatmap(t *testing.T) {
 			assertStatus(t, w, tt.wantStatus)
 
 			if tt.wantStatus == http.StatusOK {
-				resp := decode[db.HeatmapResponse](t, w)
+				resp := decode[analyticsdb.HeatmapResponse](t, w)
 				expectedMetric := tt.metric
 				if expectedMetric == "" {
 					expectedMetric = "messages" // default
@@ -805,8 +806,8 @@ func TestAnalyticsHeatmap(t *testing.T) {
 		w := te.get(t, buildURL("heatmap", params))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.HeatmapResponse](t, w)
-		assert.LessOrEqual(t, len(resp.Entries), db.MaxHeatmapDays)
+		resp := decode[analyticsdb.HeatmapResponse](t, w)
+		assert.LessOrEqual(t, len(resp.Entries), analyticsdb.MaxHeatmapDays)
 		require.NotEmpty(t, resp.EntriesFrom)
 		assert.Greater(t, resp.EntriesFrom, "2022-01-01",
 			"EntriesFrom should be later than 2022-01-01")
@@ -817,7 +818,7 @@ func TestAnalyticsHeatmap(t *testing.T) {
 		w := te.get(t, buildURLWithRange("heatmap", nil))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.HeatmapResponse](t, w)
+		resp := decode[analyticsdb.HeatmapResponse](t, w)
 		assert.Equal(t, "2024-06-01", resp.EntriesFrom)
 	})
 
@@ -842,7 +843,7 @@ func TestAnalyticsHeatmap(t *testing.T) {
 		w := te.get(t, buildURL("heatmap", params))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.HeatmapResponse](t, w)
+		resp := decode[analyticsdb.HeatmapResponse](t, w)
 
 		// The outlier at 2020-01-15 should be clamped out.
 		// Verify no entry has the outlier date.
@@ -867,7 +868,7 @@ func TestAnalyticsHeatmap_OutputTokens(t *testing.T) {
 	}))
 	assertStatus(t, w, http.StatusOK)
 
-	resp := decode[db.HeatmapResponse](t, w)
+	resp := decode[analyticsdb.HeatmapResponse](t, w)
 	require.Equal(t, "output_tokens", resp.Metric)
 
 	total := 0
@@ -888,7 +889,7 @@ func TestAnalyticsHeatmap_OutputTokensNoReporting(
 	}))
 	assertStatus(t, w, http.StatusOK)
 
-	resp := decode[db.HeatmapResponse](t, w)
+	resp := decode[analyticsdb.HeatmapResponse](t, w)
 	require.Equal(t, "output_tokens", resp.Metric)
 	assert.Empty(t, resp.Entries,
 		"no sessions report token coverage")
@@ -901,7 +902,7 @@ func TestAnalyticsProjects(t *testing.T) {
 		w := te.get(t, buildURLWithRange("projects", nil))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.ProjectsAnalyticsResponse](t, w)
+		resp := decode[analyticsdb.ProjectsAnalyticsResponse](t, w)
 		require.Len(t, resp.Projects, stats.ActiveProjects)
 
 		total := 0
@@ -919,7 +920,7 @@ func TestAnalyticsHourOfWeek(t *testing.T) {
 		w := te.get(t, buildURLWithRange("hour-of-week", map[string]string{"timezone": "UTC"}))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.HourOfWeekResponse](t, w)
+		resp := decode[analyticsdb.HourOfWeekResponse](t, w)
 		assert.Len(t, resp.Cells, 168)
 	})
 }
@@ -931,7 +932,7 @@ func TestAnalyticsSessionShape(t *testing.T) {
 		w := te.get(t, buildURLWithRange("sessions", map[string]string{"timezone": "UTC"}))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.SessionShapeResponse](t, w)
+		resp := decode[analyticsdb.SessionShapeResponse](t, w)
 		assert.Equal(t, stats.TotalSessions, resp.Count)
 	})
 }
@@ -943,7 +944,7 @@ func TestAnalyticsVelocity(t *testing.T) {
 		w := te.get(t, buildURLWithRange("velocity", map[string]string{"timezone": "UTC"}))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.VelocityResponse](t, w)
+		resp := decode[analyticsdb.VelocityResponse](t, w)
 		assert.Len(t, resp.ByAgent, stats.Agents)
 	})
 }
@@ -955,7 +956,7 @@ func TestAnalyticsTools(t *testing.T) {
 		w := te.get(t, buildURLWithRange("tools", map[string]string{"timezone": "UTC"}))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.ToolsAnalyticsResponse](t, w)
+		resp := decode[analyticsdb.ToolsAnalyticsResponse](t, w)
 		assert.Equal(t, stats.TotalToolCalls, resp.TotalCalls)
 		assert.NotEmpty(t, resp.ByCategory)
 		require.NotEmpty(t, resp.ByTool)
@@ -969,7 +970,7 @@ func TestAnalyticsTools(t *testing.T) {
 		w := te.get(t, buildURLWithRange("tools", map[string]string{"project": "alpha", "timezone": "UTC"}))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.ToolsAnalyticsResponse](t, w)
+		resp := decode[analyticsdb.ToolsAnalyticsResponse](t, w)
 		assert.NotZero(t, resp.TotalCalls, "TotalCalls for alpha")
 	})
 
@@ -986,7 +987,7 @@ func TestAnalyticsSkills(t *testing.T) {
 		w := te.get(t, buildURLWithRange("skills", map[string]string{"timezone": "UTC"}))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.SkillsAnalyticsResponse](t, w)
+		resp := decode[analyticsdb.SkillsAnalyticsResponse](t, w)
 		assert.Equal(t, stats.TotalSkillCalls, resp.TotalSkillCalls)
 		assert.Equal(t, 1, resp.DistinctSkills)
 		require.NotEmpty(t, resp.BySkill)
@@ -997,7 +998,7 @@ func TestAnalyticsSkills(t *testing.T) {
 		w := te.get(t, buildURLWithRange("skills", map[string]string{"project": "alpha", "timezone": "UTC"}))
 		assertStatus(t, w, http.StatusOK)
 
-		resp := decode[db.SkillsAnalyticsResponse](t, w)
+		resp := decode[analyticsdb.SkillsAnalyticsResponse](t, w)
 		assert.NotZero(t, resp.TotalSkillCalls, "TotalSkillCalls for alpha")
 	})
 
@@ -1040,7 +1041,7 @@ func TestAnalyticsTopSessions(t *testing.T) {
 			assertStatus(t, w, tt.wantStatus)
 
 			if tt.wantStatus == http.StatusOK {
-				resp := decode[db.TopSessionsResponse](t, w)
+				resp := decode[analyticsdb.TopSessionsResponse](t, w)
 				expectedMetric := tt.metric
 				if expectedMetric == "" {
 					expectedMetric = "messages"
@@ -1070,7 +1071,7 @@ func TestAnalyticsTopSessions_OutputTokens(t *testing.T) {
 	}))
 	assertStatus(t, w, http.StatusOK)
 
-	resp := decode[db.TopSessionsResponse](t, w)
+	resp := decode[analyticsdb.TopSessionsResponse](t, w)
 	require.Equal(t, "output_tokens", resp.Metric)
 	require.NotEmpty(t, resp.Sessions)
 	assert.Equal(t, stats.TopSessionOutputTokens, resp.Sessions[0].OutputTokens)
@@ -1092,7 +1093,7 @@ func TestAnalyticsModelGroups(t *testing.T) {
 	} {
 		w := te.get(t, buildURLWithRange("summary", map[string]string{"model": tt.model, "group_models": tt.grouped}))
 		assertStatus(t, w, http.StatusOK)
-		result := decode[db.AnalyticsSummary](t, w)
+		result := decode[analyticsdb.AnalyticsSummary](t, w)
 		assert.Equal(t, tt.sessions, result.TotalSessions)
 		assert.Equal(t, tt.models, result.Models)
 		body := decode[map[string]any](t, w)

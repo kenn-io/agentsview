@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -229,7 +231,7 @@ func TestSessionExportWarmCacheParityWithUncached(t *testing.T) {
 
 	// Capture pure uncached raw baseline before any usage cache exists.
 	roColdCore, err := db.OpenReadOnly(ctx, path)
-	roCold := New(roColdCore)
+	roCold := New(analyticsdb.New(roColdCore))
 	require.NoError(t, err)
 	defer func() { _ = roCold.Close() }()
 
@@ -245,7 +247,7 @@ func TestSessionExportWarmCacheParityWithUncached(t *testing.T) {
 	// Reopen read-only and verify openSessionExportUsageCache activates and
 	// hits Tier 1 for clean sessions.
 	roWarmCore, err := db.OpenReadOnly(ctx, path)
-	roWarm := New(roWarmCore)
+	roWarm := New(analyticsdb.New(roWarmCore))
 	require.NoError(t, err)
 	defer func() { _ = roWarm.Close() }()
 
@@ -307,7 +309,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		}}))
 
 		roWarmCore, err := db.OpenReadOnly(ctx, path)
-		roWarm := New(roWarmCore)
+		roWarm := New(analyticsdb.New(roWarmCore))
 		require.NoError(t, err)
 		defer func() { _ = roWarm.Close() }()
 
@@ -327,7 +329,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, os.Remove(cachePath))
 
 		roColdCore, err := db.OpenReadOnly(ctx, path)
-		roCold := New(roColdCore)
+		roCold := New(analyticsdb.New(roColdCore))
 		require.NoError(t, err)
 		defer func() { _ = roCold.Close() }()
 		wantCold, err := roCold.ExportAllSessionSummaries(ctx, opts)
@@ -396,7 +398,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		}))
 
 		roWarmCore, err := db.OpenReadOnly(ctx, path)
-		roWarm := New(roWarmCore)
+		roWarm := New(analyticsdb.New(roWarmCore))
 		require.NoError(t, err)
 		defer func() { _ = roWarm.Close() }()
 
@@ -424,7 +426,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, os.Remove(db.UsageCacheGenerationPath(path, db.UsageCacheFormatVersion, dbID)))
 
 		roColdCore, err := db.OpenReadOnly(ctx, path)
-		roCold := New(roColdCore)
+		roCold := New(analyticsdb.New(roColdCore))
 		require.NoError(t, err)
 		defer func() { _ = roCold.Close() }()
 		wantCold, err := roCold.ExportAllSessionSummaries(ctx, opts)
@@ -443,7 +445,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, d.SoftDeleteSession(ctx, "s-peer-owner"))
 
 		roWarmCore, err := db.OpenReadOnly(ctx, path)
-		roWarm := New(roWarmCore)
+		roWarm := New(analyticsdb.New(roWarmCore))
 		require.NoError(t, err)
 		defer func() { _ = roWarm.Close() }()
 
@@ -461,7 +463,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, os.Remove(db.UsageCacheGenerationPath(path, db.UsageCacheFormatVersion, dbID)))
 
 		roColdCore, err := db.OpenReadOnly(ctx, path)
-		roCold := New(roColdCore)
+		roCold := New(analyticsdb.New(roColdCore))
 		require.NoError(t, err)
 		defer func() { _ = roCold.Close() }()
 		wantCold, err := roCold.ExportAllSessionSummaries(ctx, opts)
@@ -476,7 +478,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		warmSessionExportUsageCache(t, d)
 
 		roCore, err := db.OpenReadOnly(ctx, path)
-		ro := New(roCore)
+		ro := New(analyticsdb.New(roCore))
 		require.NoError(t, err)
 		defer func() { _ = ro.Close() }()
 
@@ -527,7 +529,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		warmSessionExportUsageCache(t, d)
 
 		roCore, err := db.OpenReadOnly(ctx, path)
-		ro := New(roCore)
+		ro := New(analyticsdb.New(roCore))
 		require.NoError(t, err)
 		defer func() { _ = ro.Close() }()
 
@@ -625,7 +627,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 			Limit:  50,
 		}
 		roBaselineCore, err := db.OpenReadOnly(ctx, path)
-		roBaseline := New(roBaselineCore)
+		roBaseline := New(analyticsdb.New(roBaselineCore))
 		require.NoError(t, err)
 		want, err := roBaseline.ExportAllSessionSummaries(ctx, opts)
 		require.NoError(t, err)
@@ -658,7 +660,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, rawCache.Close())
 
 		roWarmCore, err := db.OpenReadOnly(ctx, path)
-		roWarm := New(roWarmCore)
+		roWarm := New(analyticsdb.New(roWarmCore))
 		require.NoError(t, err)
 		defer func() { _ = roWarm.Close() }()
 		got, err := roWarm.ExportAllSessionSummaries(ctx, opts)
@@ -680,7 +682,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 			Limit:  50,
 		}
 		roBaselineCore, err := db.OpenReadOnly(ctx, path)
-		roBaseline := New(roBaselineCore)
+		roBaseline := New(analyticsdb.New(roBaselineCore))
 		require.NoError(t, err)
 		want, err := roBaseline.ExportAllSessionSummaries(ctx, opts)
 		require.NoError(t, err)
@@ -703,7 +705,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, rawCache.Close())
 
 		roDamagedInstallCore, err := db.OpenReadOnly(ctx, path)
-		roDamagedInstall := New(roDamagedInstallCore)
+		roDamagedInstall := New(analyticsdb.New(roDamagedInstallCore))
 		require.NoError(t, err)
 		gotDamagedInstall, err := roDamagedInstall.ExportAllSessionSummaries(ctx, opts)
 		require.NoError(t, err)
@@ -757,7 +759,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		warmSessionExportUsageCache(t, d)
 
 		roBeforeCore, err := db.OpenReadOnly(ctx, path)
-		roBefore := New(roBeforeCore)
+		roBefore := New(analyticsdb.New(roBeforeCore))
 		require.NoError(t, err)
 		opts := SessionExportOptions{
 			Filter: db.SessionFilter{IncludeChildren: true},
@@ -788,7 +790,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
 		roAfterCore, err := db.OpenReadOnly(ctx, path)
-		roAfter := New(roAfterCore)
+		roAfter := New(analyticsdb.New(roAfterCore))
 		require.NoError(t, err)
 		defer func() { _ = roAfter.Close() }()
 
@@ -920,7 +922,7 @@ func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
 	}
 
 	roColdCore, err := db.OpenReadOnly(ctx, path)
-	roCold := New(roColdCore)
+	roCold := New(analyticsdb.New(roColdCore))
 	require.NoError(t, err)
 	wantAll, err := roCold.ExportAllSessionSummaries(ctx, opts)
 	require.NoError(t, err)
@@ -931,7 +933,7 @@ func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
 	warmSessionExportUsageCache(t, d)
 
 	roWarmCore, err := db.OpenReadOnly(ctx, path)
-	roWarm := New(roWarmCore)
+	roWarm := New(analyticsdb.New(roWarmCore))
 	require.NoError(t, err)
 	defer func() { _ = roWarm.Close() }()
 
@@ -1051,7 +1053,7 @@ func TestSessionExportRecordedCostOnUnpricedModel(t *testing.T) {
 	}
 
 	roColdCore, err := db.OpenReadOnly(ctx, path)
-	roCold := New(roColdCore)
+	roCold := New(analyticsdb.New(roColdCore))
 	require.NoError(t, err)
 	wantCold, err := roCold.ExportAllSessionSummaries(ctx, opts)
 	require.NoError(t, err)
@@ -1061,7 +1063,7 @@ func TestSessionExportRecordedCostOnUnpricedModel(t *testing.T) {
 	warmSessionExportUsageCache(t, d)
 
 	roWarmCore, err := db.OpenReadOnly(ctx, path)
-	roWarm := New(roWarmCore)
+	roWarm := New(analyticsdb.New(roWarmCore))
 	require.NoError(t, err)
 	gotWarm, err := roWarm.ExportAllSessionSummaries(ctx, opts)
 	require.NoError(t, err)
@@ -1128,7 +1130,7 @@ func TestSessionExportWarmCacheParityAcrossPricingEras(t *testing.T) {
 		Limit:  50,
 	}
 	roColdCore, err := db.OpenReadOnly(ctx, path)
-	roCold := New(roColdCore)
+	roCold := New(analyticsdb.New(roColdCore))
 	require.NoError(t, err)
 	wantCold, err := roCold.ExportAllSessionSummaries(ctx, opts)
 	require.NoError(t, err)
@@ -1137,7 +1139,7 @@ func TestSessionExportWarmCacheParityAcrossPricingEras(t *testing.T) {
 	warmSessionExportUsageCache(t, d)
 
 	roWarmCore, err := db.OpenReadOnly(ctx, path)
-	roWarm := New(roWarmCore)
+	roWarm := New(analyticsdb.New(roWarmCore))
 	require.NoError(t, err)
 	defer func() { _ = roWarm.Close() }()
 	gotWarm, err := roWarm.ExportAllSessionSummaries(ctx, opts)
@@ -1258,7 +1260,7 @@ func TestSessionExportUsageCacheSurvivesWritesDuringOpen(t *testing.T) {
 			warmSessionExportUsageCache(t, d)
 
 			roCore, err := db.OpenReadOnly(ctx, path)
-			ro := New(roCore)
+			ro := New(analyticsdb.New(roCore))
 			require.NoError(t, err)
 			defer func() { _ = ro.Close() }()
 			dbID, err := ro.GetDatabaseID(ctx)
@@ -1321,7 +1323,7 @@ func TestSessionExportSmallWindowCancelsWholeZoneLoad(t *testing.T) {
 		Limit:  50,
 	}
 	roColdCore, err := db.OpenReadOnly(ctx, path)
-	roCold := New(roColdCore)
+	roCold := New(analyticsdb.New(roColdCore))
 	require.NoError(t, err)
 	want, err := roCold.ExportAllSessionSummaries(ctx, opts)
 	require.NoError(t, err)
@@ -1334,7 +1336,7 @@ func TestSessionExportSmallWindowCancelsWholeZoneLoad(t *testing.T) {
 	t.Cleanup(func() { sessionExportChunkedUsageCost = saved })
 
 	roCore, err := db.OpenReadOnly(ctx, path)
-	ro := New(roCore)
+	ro := New(analyticsdb.New(roCore))
 	require.NoError(t, err)
 	defer func() { _ = ro.Close() }()
 	got, err := ro.ExportAllSessionSummaries(ctx, opts)

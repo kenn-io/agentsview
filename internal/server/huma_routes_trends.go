@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -25,12 +25,12 @@ type trendsTermsInput struct {
 func (s *Server) humaTrendsTerms(
 	ctx context.Context,
 	in *trendsTermsInput,
-) (*jsonOutput[db.TrendsTermsResponse], error) {
+) (*jsonOutput[analyticsdb.TrendsTermsResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, in.AnalyticsFilterInput)
 	if err != nil {
 		return nil, err
 	}
-	terms, err := db.ParseTrendTerms(in.Term)
+	terms, err := analyticsdb.ParseTrendTerms(in.Term)
 	if err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
@@ -38,5 +38,5 @@ func (s *Server) humaTrendsTerms(
 	if err != nil {
 		return nil, internalError("trends terms error", err)
 	}
-	return &jsonOutput[db.TrendsTermsResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.TrendsTermsResponse]{Body: result}, nil
 }

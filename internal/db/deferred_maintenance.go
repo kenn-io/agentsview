@@ -143,7 +143,7 @@ var deferredPartialIndexSpecs = []struct {
 	{
 		"idx_sessions_recent_utc",
 		`CREATE INDEX IF NOT EXISTS idx_sessions_recent_utc
-		 ON sessions(` + sqliteInstant(activityCoalesceSQLite) + ` DESC, id DESC)`,
+		 ON sessions(` + SQLiteInstant(activityCoalesceSQLite) + ` DESC, id DESC)`,
 	},
 	{
 		"idx_sessions_without_end",
@@ -226,13 +226,13 @@ var widenedArchiveIndexSpecs = []struct {
 	},
 	{
 		"idx_messages_session_role",
-		messageSessionRoleIndexColumns,
+		MessageSessionRoleIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_messages_session_role
 		 ON messages(session_id, role, is_system, has_thinking, has_tool_use, source_subtype)`,
 	},
 	{
 		"idx_messages_velocity",
-		messageVelocityIndexColumns,
+		MessageVelocityIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_messages_velocity
 		 ON messages(session_id, ordinal, role, timestamp, content_length,
 	             model, is_system, source_subtype, source_type, has_thinking, ` + VelocityCharsSQL + `)`,
@@ -282,9 +282,9 @@ var searchRecencyIndexColumns = []string{
 const indexColumnsSQL = `(SELECT group_concat(name, ',')
 	FROM (SELECT name FROM pragma_index_info(?) ORDER BY seqno))`
 
-// indexHasColumns reports whether index name exists and its named columns, in
+// IndexHasColumns reports whether index name exists and its named columns, in
 // order, equal want.
-func indexHasColumns(ctx context.Context, q messageRowsQuerier, name string, want []string) (bool, error) {
+func IndexHasColumns(ctx context.Context, q MessageRowsQuerier, name string, want []string) (bool, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+indexColumnsSQL, name)
 	if err != nil {
 		return false, fmt.Errorf("probing index %s: %w", name, err)

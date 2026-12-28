@@ -30,10 +30,10 @@ func benchmarkUsageRollupInstall(b *testing.B, replace bool) {
 	require.NoError(b, err)
 	b.Cleanup(func() { require.NoError(b, conn.Close()) })
 	builds := make([]usageRollupBuild, usageFillInstallBatchSize)
-	sessions := make(map[string]usageQuerySession, len(builds))
+	sessions := make(map[string]UsageQuerySession, len(builds))
 	for i := range builds {
 		id := fmt.Sprintf("session-%d", i)
-		sessions[id] = usageQuerySession{ID: id}
+		sessions[id] = UsageQuerySession{ID: id}
 		_, err := conn.ExecContext(b.Context(), `INSERT INTO usage_cached_sessions(session_id, source_sync_marker, source_transcript_rev, usage_event_fingerprint, install_revision, source_usage_generation) VALUES (?, '', '', '', 1, '')`, id)
 		require.NoError(b, err)
 		builds[i] = usageRollupBuild{
@@ -48,7 +48,7 @@ func benchmarkUsageRollupInstall(b *testing.B, replace bool) {
 	}
 	_, err = loadUsageRollupFacts(b.Context(), conn, sessions)
 	require.NoError(b, err)
-	identity := usageTimezoneIdentityFor(time.UTC, nil)
+	identity := UsageTimezoneIdentityFor(time.UTC, nil)
 	if replace {
 		require.NoError(b, installUsageRollupBuilds(b.Context(), conn, identity, time.UTC, builds, usageDedupIdentitySet{}, 0))
 	}

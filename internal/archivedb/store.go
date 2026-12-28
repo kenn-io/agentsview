@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -37,7 +38,7 @@ type Store interface {
 	GetMessagesWindow(ctx context.Context, sessionID string, w db.MessageWindow) ([]db.Message, error)
 	GetAllMessages(ctx context.Context, sessionID string) ([]db.Message, error)
 	GetResumeModelCounts(ctx context.Context, sessionID string) ([]db.ModelCount, error)
-	GetSessionActivity(ctx context.Context, sessionID string) (*db.SessionActivityResponse, error)
+	GetSessionActivity(ctx context.Context, sessionID string) (*analyticsdb.SessionActivityResponse, error)
 
 	// Timing.
 	GetSessionTiming(ctx context.Context, sessionID string) (*db.SessionTiming, error)
@@ -57,7 +58,7 @@ type Store interface {
 	GetSessionTreeMarker(ctx context.Context, id string) (db.SessionTreeSnapshot, error)
 
 	// Metadata.
-	GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (db.Stats, error)
+	GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (analyticsdb.Stats, error)
 	GetProjects(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.ProjectInfo, error)
 	GetActiveProjectLabels(ctx context.Context) ([]string, error)
 	GetAgents(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.AgentInfo, error)
@@ -78,22 +79,22 @@ type Store interface {
 	) ([]db.WorktreeReclassificationCandidate, error)
 
 	// Analytics.
-	GetAnalyticsSummary(ctx context.Context, f db.AnalyticsFilter) (db.AnalyticsSummary, error)
-	GetAnalyticsActivity(ctx context.Context, f db.AnalyticsFilter, granularity string) (db.ActivityResponse, error)
-	GetAnalyticsHeatmap(ctx context.Context, f db.AnalyticsFilter, metric string) (db.HeatmapResponse, error)
-	GetAnalyticsProjects(ctx context.Context, f db.AnalyticsFilter) (db.ProjectsAnalyticsResponse, error)
-	GetAnalyticsHourOfWeek(ctx context.Context, f db.AnalyticsFilter) (db.HourOfWeekResponse, error)
-	GetAnalyticsSessionShape(ctx context.Context, f db.AnalyticsFilter) (db.SessionShapeResponse, error)
+	GetAnalyticsSummary(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.AnalyticsSummary, error)
+	GetAnalyticsActivity(ctx context.Context, f db.AnalyticsFilter, granularity string) (analyticsdb.ActivityResponse, error)
+	GetAnalyticsHeatmap(ctx context.Context, f db.AnalyticsFilter, metric string) (analyticsdb.HeatmapResponse, error)
+	GetAnalyticsProjects(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.ProjectsAnalyticsResponse, error)
+	GetAnalyticsHourOfWeek(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.HourOfWeekResponse, error)
+	GetAnalyticsSessionShape(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.SessionShapeResponse, error)
 	// Tools, Velocity, Signals, and Trends reports may be shared; callers must not modify them.
-	GetAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error)
-	GetAnalyticsSkills(ctx context.Context, f db.AnalyticsFilter, granularity string) (db.SkillsAnalyticsResponse, error)
-	GetAnalyticsVelocity(ctx context.Context, f db.AnalyticsFilter) (db.VelocityResponse, error)
-	GetAnalyticsTopSessions(ctx context.Context, f db.AnalyticsFilter, metric string) (db.TopSessionsResponse, error)
-	GetAnalyticsSignals(ctx context.Context, f db.AnalyticsFilter) (db.SignalsAnalyticsResponse, error)
-	GetAnalyticsSignalSessions(ctx context.Context, f db.AnalyticsFilter, signal string, limit int) (db.SignalSessionsResponse, error)
-	GetTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms []db.TrendTermInput, granularity string) (db.TrendsTermsResponse, error)
+	GetAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.ToolsAnalyticsResponse, error)
+	GetAnalyticsSkills(ctx context.Context, f db.AnalyticsFilter, granularity string) (analyticsdb.SkillsAnalyticsResponse, error)
+	GetAnalyticsVelocity(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.VelocityResponse, error)
+	GetAnalyticsTopSessions(ctx context.Context, f db.AnalyticsFilter, metric string) (analyticsdb.TopSessionsResponse, error)
+	GetAnalyticsSignals(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.SignalsAnalyticsResponse, error)
+	GetAnalyticsSignalSessions(ctx context.Context, f db.AnalyticsFilter, signal string, limit int) (analyticsdb.SignalSessionsResponse, error)
+	GetTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms []analyticsdb.TrendTermInput, granularity string) (analyticsdb.TrendsTermsResponse, error)
 	GetActivityReport(ctx context.Context, f db.AnalyticsFilter, q activity.Query) (activity.Report, error)
-	RecentFileActivity(ctx context.Context, p db.RecentFileActivityParams) (db.RecentFileActivityResult, error)
+	RecentFileActivity(ctx context.Context, p analyticsdb.RecentFileActivityParams) (analyticsdb.RecentFileActivityResult, error)
 
 	// Usage (token cost).
 	GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error)

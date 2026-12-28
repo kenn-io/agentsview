@@ -699,7 +699,7 @@ func TestOpenDataVersionBump_PreservesData(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
-	// Create a valid DB (sets user_version = dataVersion).
+	// Create a valid DB (sets user_version = DataVersion).
 	d, err := Open(t.Context(), path)
 	requireNoError(t, err, "initial open")
 
@@ -998,7 +998,7 @@ func TestMigration_ToolResultEventsTable(t *testing.T) {
 
 	conn, err := sql.Open("sqlite3", path)
 	requireNoError(t, err, "raw open")
-	legacyVersion := dataVersion - 1
+	legacyVersion := DataVersion - 1
 	_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`
 		DROP TABLE tool_result_events;
 		PRAGMA user_version = %d;
@@ -1134,15 +1134,15 @@ func TestOpenRejectsNewerDataVersion(t *testing.T) {
 	requireNoError(t, err, "initial open")
 
 	// Simulate a newer build by setting user_version higher
-	// than our dataVersion.
-	futureVersion := dataVersion + 10
+	// than our DataVersion.
+	futureVersion := DataVersion + 10
 	_, err = d.Writer().Exec(t.Context(),
 		fmt.Sprintf("PRAGMA user_version = %d", futureVersion),
 	)
 	requireNoError(t, err, "set future version")
 	d.Close()
 
-	// Reopen with current (lower) dataVersion.
+	// Reopen with current (lower) DataVersion.
 	d2, openErr := Open(t.Context(), path)
 	require.Nil(t, d2, "newer database must not open")
 	require.Error(t, openErr, "newer database must be rejected")
@@ -1200,19 +1200,19 @@ func TestArchiveResyncState(t *testing.T) {
 		version                                             int
 		pending, repair, archiveOnly, needs, full, additive bool
 	}{
-		{name: "current", version: dataVersion},
-		{name: "additive", version: dataVersion - 1, additive: true},
-		{name: "additive with pending scope", version: dataVersion - 1, additive: true, pending: true, needs: true},
+		{name: "current", version: DataVersion},
+		{name: "additive", version: DataVersion - 1, additive: true},
+		{name: "additive with pending scope", version: DataVersion - 1, additive: true, pending: true, needs: true},
 		{name: "data stale", version: 129, needs: true, full: true},
-		{name: "scoped version", version: dataVersion - 1, needs: true},
-		{name: "scoped pending", version: dataVersion, pending: true, needs: true},
-		{name: "schema repair", version: dataVersion, repair: true, needs: true},
-		{name: "archive only", version: dataVersion - 1, archiveOnly: true, needs: true, full: true},
+		{name: "scoped version", version: DataVersion - 1, needs: true},
+		{name: "scoped pending", version: DataVersion, pending: true, needs: true},
+		{name: "schema repair", version: DataVersion, repair: true, needs: true},
+		{name: "archive only", version: DataVersion - 1, archiveOnly: true, needs: true, full: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			scopes := map[int][]parser.AgentType{dataVersion: {parser.AgentClaude}}
+			scopes := map[int][]parser.AgentType{DataVersion: {parser.AgentClaude}}
 			if tc.additive {
-				scopes[dataVersion] = []parser.AgentType{}
+				scopes[DataVersion] = []parser.AgentType{}
 			}
 			t.Cleanup(InstallDataVersionScopesForTest(scopes))
 			d := testDB(t)
@@ -2696,132 +2696,6 @@ func TestSearchExcludesSystemMessages(t *testing.T) {
 	assert.Equal(t, 0, page.Results[0].Ordinal, "ordinal")
 }
 
-func TestCanceledContext(t *testing.T) {
-	d := testDB(t)
-
-	insertSession(t, d, "s1", "p", func(s *Session) {
-		s.MessageCount = 1
-	})
-	insertMessages(t, d, userMsg("s1", 0, "searchable content"))
-
-	ctx := canceledCtx()
-
-	tests := []struct {
-		name string
-		fn   func() error
-		skip bool
-	}{
-		{"Search", func() error {
-			_, err := d.Search(ctx, SearchFilter{
-				Query: "searchable", Limit: 10,
-			})
-			return err
-		}, !d.HasFTS(ctx)},
-		{"ListSessions", func() error {
-			_, err := d.ListSessions(ctx, SessionFilter{Limit: 10})
-			return err
-		}, false},
-		{"GetMessages", func() error {
-			_, err := d.GetMessages(ctx, "s1", 0, 10, true)
-			return err
-		}, false},
-		{"GetStats", func() error {
-			_, err := d.GetStats(ctx, false, false)
-			return err
-		}, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.skip {
-				t.Skip("no FTS support")
-			}
-			requireCanceledErr(t, tt.fn())
-		})
-	}
-}
-
-func TestStats(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-
-	// Empty DB returns nil EarliestSession
-	stats, err := d.GetStats(t.Context(), false, false)
-	requireNoError(t, err, "GetStats empty")
-	assert.Nil(t, stats.EarliestSession, "earliest_session")
-
-	early := "2024-01-15T09:00:00Z"
-	late := "2024-06-01T14:00:00Z"
-	insertSession(t, d, "s1", "p1", func(s *Session) {
-		s.StartedAt = &late
-	})
-	insertSession(t, d, "s2", "p2", func(s *Session) {
-		s.Machine = "remote"
-		s.Agent = "codex"
-		s.StartedAt = &early
-	})
-	insertMessages(t, d,
-		userMsg("s1", 0, "hi"),
-		userMsg("s2", 0, "bye"),
-	)
-
-	stats, err = d.GetStats(t.Context(), false, false)
-	requireNoError(t, err, "GetStats")
-	assert.Equal(t, 2, stats.SessionCount, "session_count")
-	assert.Equal(t, 2, stats.MessageCount, "message_count")
-	assert.Equal(t, 2, stats.ProjectCount, "project_count")
-	assert.Equal(t, 2, stats.MachineCount, "machine_count")
-	require.NotNil(t, stats.EarliestSession,
-		"earliest_session is nil, want non-nil")
-	assert.Equal(t, early, *stats.EarliestSession,
-		"earliest_session")
-}
-
-func TestStatsEarliestFallsBackToCreatedAt(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-
-	// Session with NULL started_at — earliest should fall
-	// back to created_at instead of being nil.
-	insertSession(t, d, "s-null-start", "proj")
-	insertMessages(t, d, userMsg("s-null-start", 0, "hi"))
-
-	stats, err := d.GetStats(t.Context(), false, false)
-	requireNoError(t, err, "GetStats null started_at")
-	require.NotNil(t, stats.EarliestSession,
-		"earliest_session nil when started_at is NULL; "+
-			"should fall back to created_at")
-
-	// Session with empty-string started_at — NULLIF should
-	// treat it the same as NULL.
-	insertSession(t, d, "s-empty-start", "proj", func(s *Session) {
-		s.StartedAt = new("")
-	})
-	insertMessages(t, d, userMsg("s-empty-start", 0, "hey"))
-
-	stats, err = d.GetStats(t.Context(), false, false)
-	requireNoError(t, err, "GetStats empty started_at")
-	require.NotNil(t, stats.EarliestSession,
-		"earliest_session nil when started_at is ''; "+
-			"should fall back to created_at")
-	require.NotEmpty(t, *stats.EarliestSession,
-		"earliest_session is empty string; "+
-			"NULLIF should have converted '' to NULL")
-
-	// Add a session with an explicit started_at that is
-	// older than the auto-generated created_at.
-	old := "2020-01-01T00:00:00Z"
-	insertSession(t, d, "s-old", "proj", func(s *Session) {
-		s.StartedAt = &old
-	})
-	insertMessages(t, d, userMsg("s-old", 0, "hello"))
-
-	stats, err = d.GetStats(t.Context(), false, false)
-	requireNoError(t, err, "GetStats with old session")
-	require.NotNil(t, stats.EarliestSession, "earliest_session nil")
-	assert.Equal(t, old, *stats.EarliestSession, "earliest_session")
-}
-
 func TestGetProjects(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -3296,49 +3170,6 @@ func TestFindPruneCandidatesIgnoresSystemMessages(t *testing.T) {
 	)
 	requireNoError(t, err, "FindPruneCandidates")
 	require.Empty(t, got, "expected 0 results")
-}
-
-func TestDeleteSessions(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-
-	for _, id := range []string{"s1", "s2", "s3"} {
-		insertSession(t, d, id, "p")
-		insertMessages(t, d, userMsg(id, 0, "msg for "+id))
-	}
-
-	stats, _ := d.GetStats(t.Context(), false, false)
-	require.Equal(t, 3, stats.SessionCount, "initial sessions")
-	require.Equal(t, 3, stats.MessageCount, "initial messages")
-
-	deleted, err := d.DeleteSessions(t.Context(), []string{"s1", "s3"})
-	requireNoError(t, err, "DeleteSessions")
-	assert.Equal(t, 2, deleted, "deleted")
-
-	requireSessionGone(t, d, "s1")
-	requireSessionExists(t, d, "s2")
-	requireSessionGone(t, d, "s3")
-
-	msgs, _ := d.GetAllMessages(t.Context(), "s1")
-	assert.Empty(t, msgs, "s1 messages")
-	msgs, _ = d.GetAllMessages(t.Context(), "s2")
-	assert.Len(t, msgs, 1, "s2 messages")
-
-	stats, _ = d.GetStats(t.Context(), false, false)
-	assert.Equal(t, 1, stats.SessionCount, "session_count")
-	assert.Equal(t, 1, stats.MessageCount, "message_count")
-
-	// Deleted sessions must be excluded.
-	assert.True(t, d.IsSessionExcluded(t.Context(), "s1"),
-		"s1 should be excluded after DeleteSessions")
-	assert.True(t, d.IsSessionExcluded(t.Context(), "s3"),
-		"s3 should be excluded after DeleteSessions")
-	assert.False(t, d.IsSessionExcluded(t.Context(), "s2"),
-		"s2 should not be excluded (not deleted)")
-
-	deleted, err = d.DeleteSessions(t.Context(), nil)
-	requireNoError(t, err, "DeleteSessions empty")
-	assert.Equal(t, 0, deleted, "deleted empty")
 }
 
 func TestDeleteSessionNonExistentNoGhostExclusion(t *testing.T) {
@@ -6384,7 +6215,7 @@ func TestCopyOrphanedDataFrom_DuplicateSourceUUIDKeepsOnePin(t *testing.T) {
 }
 
 // TestCopyOrphanedDataFrom_SkipsStaleCodexForkRows covers the
-// dataVersion 40 upgrade path (#643): a pre-fix DB stored a forked
+// DataVersion 40 upgrade path (#643): a pre-fix DB stored a forked
 // Codex rollout under the replayed parent's id with double-counted
 // totals. After the fresh sync reparses the same file under the
 // fork's own id, the stale parent-ID row must not be resurrected as
@@ -8666,7 +8497,7 @@ CREATE TABLE IF NOT EXISTS insights (
 
 	// Stamp data version to current so we don't trigger resync.
 	_, err = conn.ExecContext(t.Context(),
-		fmt.Sprintf("PRAGMA user_version = %d", dataVersion),
+		fmt.Sprintf("PRAGMA user_version = %d", DataVersion),
 	)
 	requireNoError(t, err, "setting user_version")
 
@@ -8787,7 +8618,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 	_, err = conn.ExecContext(t.Context(), legacySchema)
 	requireNoError(t, err, "creating legacy schema")
 	_, err = conn.ExecContext(t.Context(),
-		fmt.Sprintf("PRAGMA user_version = %d", dataVersion),
+		fmt.Sprintf("PRAGMA user_version = %d", DataVersion),
 	)
 	requireNoError(t, err, "setting user_version")
 
@@ -9969,7 +9800,7 @@ func TestMigration_TerminationStatusColumn(t *testing.T) {
 	requireNoError(t, err, "drop termination_status index")
 	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER IF EXISTS artifact_sessions_update_queue`)
 	requireNoError(t, err, "drop artifact_sessions_update_queue trigger")
-	_, err = conn.ExecContext(t.Context(), usageChangeJournalTriggerDropsSQL)
+	_, err = conn.ExecContext(t.Context(), UsageChangeJournalTriggerDropsSQL)
 	requireNoError(t, err, "drop usage change journal triggers")
 	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER IF EXISTS trg_dashboard_sessions_update`)
 	requireNoError(t, err, "drop dashboard sessions update trigger")
@@ -10290,7 +10121,7 @@ func TestCopySessionMetadataKeepsIdentityRevisionMonotonic(t *testing.T) {
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, '1')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		archiveMetadataProjectIdentityRevisionKey,
+		ArchiveMetadataProjectIdentityRevisionKey,
 	)
 	requireNoError(t, err, "set old revision")
 	requireNoError(t, oldDB.Close(), "close old")
@@ -10757,7 +10588,7 @@ func TestSessionGroupColumnsMigrateWithoutLosingRuns(t *testing.T) {
 	require.NoError(t, database.Close())
 	conn, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), usageChangeJournalTriggerDropsSQL+`DROP TRIGGER IF EXISTS artifact_sessions_update_queue; ALTER TABLE sessions DROP COLUMN group_key`)
+	_, err = conn.ExecContext(t.Context(), UsageChangeJournalTriggerDropsSQL+`DROP TRIGGER IF EXISTS artifact_sessions_update_queue; ALTER TABLE sessions DROP COLUMN group_key`)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	database, err = Open(t.Context(), path)

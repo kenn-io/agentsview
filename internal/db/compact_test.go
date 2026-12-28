@@ -238,7 +238,7 @@ func TestCompactBackupAndInstallLinksAndPermissions(t *testing.T) {
 			var backupInfo, installedInfo, candidateInfo os.FileInfo
 			var expectedHash string
 			var hookErr error
-			compactTestHookAfterInstall = func() {
+			CompactTestHookAfterInstall = func() {
 				var m compactManifest
 				m, hookErr = readCompactManifest(compactManifestPath(database.Path()))
 				if hookErr != nil {
@@ -255,7 +255,7 @@ func TestCompactBackupAndInstallLinksAndPermissions(t *testing.T) {
 				}
 				candidateInfo, hookErr = os.Stat(m.CompactedPath)
 			}
-			defer func() { compactTestHookAfterInstall = nil }()
+			defer func() { CompactTestHookAfterInstall = nil }()
 			result, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), KeepBackup: true})
 			require.NoError(t, err)
 			require.NoError(t, hookErr)
@@ -313,11 +313,11 @@ func TestCompactBarsRawWritesBetweenInstallAndCommit(t *testing.T) {
 	// the compaction has not committed; a write landing here would be lost
 	// by a rollback, so the barrier must hold even with a live writer pool.
 	var rawErr error
-	compactTestHookAfterInstall = func() {
+	CompactTestHookAfterInstall = func() {
 		rawErr = database.UpsertProviderStatHash(
 			t.Context(), parser.AgentCodex, "probe.jsonl", 1)
 	}
-	defer func() { compactTestHookAfterInstall = nil }()
+	defer func() { CompactTestHookAfterInstall = nil }()
 
 	_, err := database.Compact(t.Context(), CompactOptions{
 		StagingDir: t.TempDir(),
@@ -325,45 +325,6 @@ func TestCompactBarsRawWritesBetweenInstallAndCommit(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, rawErr, ErrWriterClosed,
 		"raw writes must stay barred between install and commit")
-}
-
-func TestCompactKeepsGitCacheReadOnlyBetweenInstallAndCommit(t *testing.T) {
-	skipIfNoGit(t)
-	database := testDB(t)
-	repo := statsOutcomeRepo(t)
-	insertSessionFixture(t, database, sessionFixture{
-		id: "compact-git-cache", agent: "claude", userMsgs: 5,
-		startedAt: hoursAgo(5), cwd: repo,
-	})
-
-	var stats *SessionStats
-	var statsErr error
-	compactTestHookAfterInstall = func() {
-		require.True(t, database.WriterClosed(),
-			"the compaction barrier must remain active before commit")
-		require.NotNil(t, database.RawWriter(),
-			"the installed archive must already have a reopened writer pool")
-		stats, statsErr = database.GetSessionStats(t.Context(), StatsFilter{
-			Since: "28d", IncludeGitOutcomes: true,
-		})
-	}
-	defer func() { compactTestHookAfterInstall = nil }()
-
-	_, err := database.Compact(t.Context(), CompactOptions{
-		StagingDir: t.TempDir(),
-	})
-	require.NoError(t, err)
-	require.NoError(t, statsErr, "compute outcome stats before compact commit")
-	require.NotNil(t, stats, "session stats")
-	require.NotNil(t, stats.OutcomeStats, "outcome stats")
-	assert.Equal(t, 3, stats.OutcomeStats.Commits, "Commits")
-
-	var cacheRows int
-	require.NoError(t, database.Reader().QueryRow(t.Context(),
-		`SELECT count(*) FROM git_cache`,
-	).Scan(&cacheRows))
-	assert.Zero(t, cacheRows,
-		"git cache misses must not write until the compact commit point")
 }
 
 func TestCompactConcurrentAttemptReturnsBusy(t *testing.T) {
@@ -397,8 +358,8 @@ func TestCompactSurvivesCallerCancelAfterInstall(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	compactTestHookAfterInstall = func() { cancel() }
-	defer func() { compactTestHookAfterInstall = nil }()
+	CompactTestHookAfterInstall = func() { cancel() }
+	defer func() { CompactTestHookAfterInstall = nil }()
 
 	result, err := database.Compact(ctx, CompactOptions{StagingDir: t.TempDir()})
 	require.NoError(t, err,
@@ -423,7 +384,7 @@ func TestCompactRollbackHoldsReadsUntilOriginalReopens(t *testing.T) {
 	}
 	readDone := make(chan readResult, 1)
 	pausedReadReturned := make(chan bool, 1)
-	compactTestHookAfterInstall = func() {
+	CompactTestHookAfterInstall = func() {
 		// An open read transaction keeps a reader connection leased, so the
 		// rollback's close blocks in its drain until it is released.
 		held, err := database.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
@@ -461,7 +422,7 @@ func TestCompactRollbackHoldsReadsUntilOriginalReopens(t *testing.T) {
 			}
 		}()
 	}
-	defer func() { compactTestHookAfterInstall = nil }()
+	defer func() { CompactTestHookAfterInstall = nil }()
 
 	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir()})
 	require.ErrorContains(t, err, "record committed archive compaction")

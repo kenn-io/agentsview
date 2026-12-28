@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -317,7 +318,7 @@ func TestGetRecentReads_PagesByFile(t *testing.T) {
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{"path": "write-only"}))
 	require.NoError(t, err)
 	empty := decodeStructured[recentFilesOut](t, res)
-	assert.Equal(t, []db.FileActivity{}, empty.Files)
+	assert.Equal(t, []analyticsdb.FileActivity{}, empty.Files)
 	assert.Nil(t, empty.NextCursor)
 }
 

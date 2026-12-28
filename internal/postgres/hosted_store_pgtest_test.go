@@ -5,13 +5,15 @@ package postgres
 import (
 	"database/sql"
 	"encoding/base64"
+	"testing"
+	"time"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/rawderive"
-	"testing"
-	"time"
 )
 
 func TestDiscardedPromptClearsGroupLabelOnUpsert(t *testing.T) {
@@ -277,7 +279,6 @@ func TestHostedSharedChildTraversesBothParentVariants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, sidebar.Total)
 	require.Len(t, sidebar.Sessions, 2)
-
 }
 
 func TestHostedTreeMarkerTracksChildContent(t *testing.T) {
@@ -588,8 +589,8 @@ func TestHostedTrendsKeptPublication(t *testing.T) {
 	counter := &analyticsReadCounter{storeExecutor: h.physical.pg}
 	h.physical.pg = counter
 	filter := db.AnalyticsFilter{From: "2026-01-01", To: "2026-01-02", Timezone: "UTC"}
-	terms := []db.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
-	read := func(f db.AnalyticsFilter) db.TrendsTermsResponse {
+	terms := []analyticsdb.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
+	read := func(f db.AnalyticsFilter) analyticsdb.TrendsTermsResponse {
 		result, err := h.GetTrendsTerms(ctx, f, terms, "day")
 		require.NoError(t, err)
 		return result

@@ -14,30 +14,30 @@ import (
 )
 
 type countingReadAheadQuerier struct {
-	messageRowsQuerier
+	MessageRowsQuerier
 	queries int
 }
 
 func (q *countingReadAheadQuerier) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	q.queries++
-	return q.messageRowsQuerier.QueryContext(ctx, query, args...)
+	return q.MessageRowsQuerier.QueryContext(ctx, query, args...)
 }
 
 func observeReadAhead(t *testing.T) *atomic.Int64 {
 	t.Helper()
 	var rows atomic.Int64
-	previousFinished, previousStarted := readAheadFinished, readAheadStarted
-	readAheadFinished = func(n int64) { rows.Add(n) }
-	t.Cleanup(func() { readAheadFinished, readAheadStarted = previousFinished, previousStarted })
+	previousFinished, previousStarted := ReadAheadFinished, ReadAheadStarted
+	ReadAheadFinished = func(n int64) { rows.Add(n) }
+	t.Cleanup(func() { ReadAheadFinished, ReadAheadStarted = previousFinished, previousStarted })
 	return &rows
 }
 
 func TestReadAheadSearchPages(t *testing.T) {
 	rowsRead := observeReadAhead(t)
-	oldCost, oldSamples, oldTier, oldMax := readAheadMinRowCost, readAheadSamples, searchTierMatches, searchRankWalkMaxSessions
-	readAheadMinRowCost, readAheadSamples, searchTierMatches, searchRankWalkMaxSessions = 0, 4, 12, 0
+	oldCost, oldSamples, oldTier, oldMax := ReadAheadMinRowCost, ReadAheadSamples, searchTierMatches, searchRankWalkMaxSessions
+	ReadAheadMinRowCost, ReadAheadSamples, searchTierMatches, searchRankWalkMaxSessions = 0, 4, 12, 0
 	t.Cleanup(func() {
-		readAheadMinRowCost, readAheadSamples, searchTierMatches, searchRankWalkMaxSessions = oldCost, oldSamples, oldTier, oldMax
+		ReadAheadMinRowCost, ReadAheadSamples, searchTierMatches, searchRankWalkMaxSessions = oldCost, oldSamples, oldTier, oldMax
 	})
 	d := testDB(t)
 	for i := range 22 {
@@ -51,10 +51,10 @@ func TestReadAheadSearchPages(t *testing.T) {
 	}
 	t.Run("recency", func(t *testing.T) {
 		f := SearchFilter{Query: "needle", Sort: "recency", Limit: 5}
-		readAheadMinRowCost = time.Hour
+		ReadAheadMinRowCost = time.Hour
 		want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
 		require.NoError(t, err)
-		readAheadMinRowCost = 0
+		ReadAheadMinRowCost = 0
 		before := rowsRead.Load()
 		got, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
 		require.NoError(t, err)
@@ -72,9 +72,9 @@ func TestReadAheadSearchPages(t *testing.T) {
 
 func TestReadAheadLaneAndPause(t *testing.T) {
 	rowsRead := observeReadAhead(t)
-	oldCost, oldSamples := readAheadMinRowCost, readAheadSamples
-	readAheadMinRowCost, readAheadSamples = 0, 4
-	t.Cleanup(func() { readAheadMinRowCost, readAheadSamples = oldCost, oldSamples })
+	oldCost, oldSamples := ReadAheadMinRowCost, ReadAheadSamples
+	ReadAheadMinRowCost, ReadAheadSamples = 0, 4
+	t.Cleanup(func() { ReadAheadMinRowCost, ReadAheadSamples = oldCost, oldSamples })
 	d := testDB(t)
 	insertSession(t, d, "session", "project")
 	msgs := make([]Message, 8)
@@ -93,33 +93,33 @@ func TestReadAheadLaneAndPause(t *testing.T) {
 			require.True(t, ok)
 			releases = append(releases, release)
 		}
-		q := &countingReadAheadQuerier{messageRowsQuerier: tx}
+		q := &countingReadAheadQuerier{MessageRowsQuerier: tx}
 		d.readAhead(t.Context(), q, ids)
 		assert.Zero(t, q.queries)
 		assert.Zero(t, rowsRead.Load())
 		for _, release := range releases {
 			release()
 		}
-		resume := d.pauseReadsLocked()
+		resume := d.PauseReadsLocked()
 		d.readAhead(t.Context(), tx, ids)
 		resume()
 		assert.Zero(t, rowsRead.Load())
-		readAheadMinRowCost = time.Hour
+		ReadAheadMinRowCost = time.Hour
 		d.readAhead(t.Context(), tx, ids)
 		assert.Zero(t, rowsRead.Load())
-		readAheadMinRowCost = 0
+		ReadAheadMinRowCost = 0
 		var workers atomic.Int64
-		readAheadStarted = func() { workers.Add(1) }
+		ReadAheadStarted = func() { workers.Add(1) }
 		d.readAhead(t.Context(), tx, ids)
 		assert.Positive(t, rowsRead.Load())
 		assert.EqualValues(t, 2, workers.Load())
-		readAheadStarted = nil
+		ReadAheadStarted = nil
 	})
 	t.Run("drain for swap", func(t *testing.T) {
 		before := rowsRead.Load()
 		started, release := make(chan struct{}), make(chan struct{})
 		var once sync.Once
-		readAheadStarted = func() { once.Do(func() { close(started); <-release }) }
+		ReadAheadStarted = func() { once.Do(func() { close(started); <-release }) }
 		searchDone := make(chan error, 1)
 		go func() {
 			_, _, _, err := d.searchAttempt(t.Context(), SearchFilter{Query: "needle", Sort: "recency", Limit: 5}, false, 0)
@@ -147,10 +147,10 @@ func TestReadAheadLaneAndPause(t *testing.T) {
 
 func TestReadAheadContentPages(t *testing.T) {
 	rowsRead := observeReadAhead(t)
-	oldCost, oldSamples, oldBatch, oldNarrow := readAheadMinRowCost, readAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches
-	readAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches = 4, 1, 1
+	oldCost, oldSamples, oldBatch, oldNarrow := ReadAheadMinRowCost, ReadAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches
+	ReadAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches = 4, 1, 1
 	t.Cleanup(func() {
-		readAheadMinRowCost, readAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches = oldCost, oldSamples, oldBatch, oldNarrow
+		ReadAheadMinRowCost, ReadAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches = oldCost, oldSamples, oldBatch, oldNarrow
 	})
 	d := testDB(t)
 	for i := range 12 {
@@ -180,12 +180,12 @@ func TestReadAheadContentPages(t *testing.T) {
 			}
 			var want ContentSearchPage
 			if mode == "substring" && !filtered {
-				readAheadMinRowCost = time.Hour
+				ReadAheadMinRowCost = time.Hour
 				var err error
 				want, err = d.SearchContent(t.Context(), f)
 				require.NoError(t, err)
 			}
-			readAheadMinRowCost = 0
+			ReadAheadMinRowCost = 0
 			before := rowsRead.Load()
 			got, err := d.SearchContent(t.Context(), f)
 			require.NoError(t, err)
@@ -195,27 +195,4 @@ func TestReadAheadContentPages(t *testing.T) {
 			assert.Greater(t, rowsRead.Load(), before)
 		}
 	}
-}
-
-func TestReadAheadSkillPages(t *testing.T) {
-	read := observeReadAhead(t)
-	oldCost, oldSamples := readAheadMinRowCost, readAheadSamples
-	readAheadMinRowCost, readAheadSamples = 0, 4
-	t.Cleanup(func() { readAheadMinRowCost, readAheadSamples = oldCost, oldSamples })
-	d := testDB(t)
-	insertSession(t, d, "session", "project")
-	for i := range 5 {
-		msg := asstMsgAt("session", i, "call", "2024-06-01T09:00:00Z")
-		msg.ToolCalls = []ToolCall{{SessionID: "session", ToolName: "Skill", Category: "Skill", SkillName: "review"}}
-		insertMessages(t, d, msg)
-	}
-	_, err := d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
-	require.NoError(t, err)
-	assert.Positive(t, read.Load())
-	before := read.Load()
-	f := baseFilter()
-	f.Project = "project"
-	_, err = d.GetAnalyticsSkills(t.Context(), f, "week")
-	require.NoError(t, err)
-	assert.Equal(t, before, read.Load())
 }

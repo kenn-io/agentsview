@@ -141,7 +141,7 @@ const recallBaseColsQualified = `recall_entries.id, recall_entries.type,
 // ErrInvalidRecallQuery identifies contradictory or unsupported recall filters.
 var ErrInvalidRecallQuery = errors.New("invalid recall query")
 
-func scanRecallEntryRow(rs rowScanner) (RecallEntry, error) {
+func scanRecallEntryRow(rs RowScanner) (RecallEntry, error) {
 	var m RecallEntry
 	var confidence sql.NullFloat64
 	err := rs.Scan(
@@ -159,7 +159,7 @@ func scanRecallEntryRow(rs rowScanner) (RecallEntry, error) {
 	return m, err
 }
 
-func scanRecallEvidenceRow(rs rowScanner) (RecallEvidence, error) {
+func scanRecallEvidenceRow(rs RowScanner) (RecallEvidence, error) {
 	var e RecallEvidence
 	err := rs.Scan(
 		&e.ID, &e.EntryID, &e.SessionID, &e.MessageStartOrdinal,

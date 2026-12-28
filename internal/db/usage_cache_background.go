@@ -149,7 +149,7 @@ func (db *DB) restartUsageCacheBackfillIfEnabled() error {
 
 // UsagePricingDigest identifies the stored pricing catalog, so callers can tell whether a refresh committed any write.
 func (db *DB) UsagePricingDigest(ctx context.Context) (string, error) {
-	rows, err := db.loadPricingMapFrom(ctx, db.Reader())
+	rows, err := db.LoadPricingMapFrom(ctx, db.Reader())
 	if err != nil {
 		return "", err
 	}
@@ -174,7 +174,7 @@ func (db *DB) isUsageBackfillEnabled() bool {
 }
 
 func (db *DB) usageBackfillPricingChanged(ctx context.Context, revision int64) (bool, error) {
-	_, current, err := db.databaseIDAndUsagePricingRevision(ctx)
+	_, current, err := db.DatabaseIDAndUsagePricingRevision(ctx)
 	// Pricing triggers copy the incremented global revision, so only a
 	// pricing revision above the snapshot's change revision needs a rerun.
 	if err != nil || current <= revision {
@@ -211,7 +211,7 @@ func (db *DB) runUsageCacheBackfill(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cache, release, err := db.UsageCache.acquireGeneration(ctx, databaseID)
+	cache, release, err := db.UsageCache.AcquireGeneration(ctx, databaseID)
 	if err != nil {
 		return err
 	}
@@ -246,7 +246,7 @@ func (db *DB) captureUsageBackfill(ctx context.Context, cache *usageCache, datab
 	var lost bool
 	trusted := db.usageSource == nil
 	for i, location := range locations {
-		zones[i], err = readUsageZoneCoverage(ctx, tx, usageTimezoneIdentityFor(location, nil).Key)
+		zones[i], err = readUsageZoneCoverage(ctx, tx, UsageTimezoneIdentityFor(location, nil).Key)
 		if err != nil {
 			return usageQuerySnapshot{}, nil, nil, false, err
 		}
@@ -265,7 +265,7 @@ func (db *DB) captureUsageBackfill(ctx context.Context, cache *usageCache, datab
 	}
 	var snapshot usageQuerySnapshot
 	if db.usageSource != nil {
-		snapshot, err = db.captureUsageQuery(ctx, filter, usageQueryKindActivity)
+		snapshot, err = db.CaptureUsageQuery(ctx, filter, usageQueryKindActivity)
 	} else {
 		snapshot, err = db.captureUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 			if snapshot.DatabaseID != databaseID {
@@ -309,15 +309,15 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 	ctx context.Context, started time.Time, snapshot usageQuerySnapshot, installSeq int64,
 	locations []*time.Location, zones []usageZoneCoverage, delta bool,
 ) error {
-	cache, release, err := db.UsageCache.acquireGeneration(ctx, snapshot.DatabaseID)
+	cache, release, err := db.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if cache == nil || cache.fill == nil || cache.rollup == nil {
+	if cache == nil || cache.Fill == nil || cache.rollup == nil {
 		return errors.New("usage cache generation is not attached to the archive")
 	}
-	localIdentity := usageTimezoneIdentityFor(snapshot.location, nil)
+	localIdentity := UsageTimezoneIdentityFor(snapshot.location, nil)
 	// Unnamed sets left behind by an earlier local zone resolution are never
 	// read again; the foreign keys cascade to their days and installs.
 	if _, err := cache.writeDB().ExecContext(ctx, `DELETE FROM usage_rollup_timezones
@@ -334,7 +334,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 		if err := cache.sweepAbsentUsageOwners(ctx, snapshot); err != nil {
 			return err
 		}
-		activity, err := db.usageBackfillActivity(ctx)
+		activity, err := db.UsageBackfillActivity(ctx)
 		if err != nil {
 			return err
 		}
@@ -356,7 +356,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 		if start == 0 {
 			cursorTarget = snapshot.CursorHighWater
 		}
-		results, fillErr := cache.fill.FillBackground(
+		results, fillErr := cache.Fill.FillBackground(
 			ctx, snapshot.Versions[start:end], cursorTarget)
 		if fillErr != nil {
 			return fillErr
@@ -377,7 +377,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 			return fmt.Errorf("optimizing usage cache during backfill: %w", err)
 		}
 		if end < len(snapshot.Versions) {
-			cache.fill.maintainBetweenInstallBatches(ctx)
+			cache.Fill.maintainBetweenInstallBatches(ctx)
 		}
 		for id, result := range results {
 			allResults[id] = result
@@ -407,7 +407,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 		exceptionRows += metrics.ExceptionRows
 	}
 	if len(snapshot.Versions) == 0 {
-		results, err := cache.fill.FillBackground(ctx, nil, snapshot.CursorHighWater)
+		results, err := cache.Fill.FillBackground(ctx, nil, snapshot.CursorHighWater)
 		if err != nil {
 			return err
 		}
@@ -444,7 +444,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 		return fmt.Errorf("recording usage cache completion time: %w", err)
 	}
 	for i, expected := range installs {
-		if err := cache.claimUsageZone(ctx, usageTimezoneIdentityFor(locations[i], nil), zones[i], snapshot.ChangeRevision, snapshot.PricingIdentity, expected); err != nil {
+		if err := cache.claimUsageZone(ctx, UsageTimezoneIdentityFor(locations[i], nil), zones[i], snapshot.ChangeRevision, snapshot.PricingIdentity, expected); err != nil {
 			return err
 		}
 	}
@@ -500,7 +500,7 @@ func insertUsageTimezone(ctx context.Context, conn sqlContextExecer, identity us
 func usageBackfillLocations(
 	ctx context.Context, cache *usageCache, local *time.Location,
 ) ([]*time.Location, error) {
-	localIdentity := usageTimezoneIdentityFor(local, nil)
+	localIdentity := UsageTimezoneIdentityFor(local, nil)
 	// A coarse wall clock, as on Windows, gives zones requested moments apart
 	// the same stamp. Ids grow as zones are first requested, so a tie goes to
 	// the zone added last instead of to whatever order SQLite returns.
@@ -525,7 +525,7 @@ func usageBackfillLocations(
 		if err != nil {
 			continue
 		}
-		key := usageTimezoneIdentityFor(location, nil).Key
+		key := UsageTimezoneIdentityFor(location, nil).Key
 		if !seen[key] {
 			seen[key] = true
 			locations = append(locations, location)
@@ -537,7 +537,7 @@ func usageBackfillLocations(
 	return locations, nil
 }
 
-func (db *DB) usageBackfillActivity(ctx context.Context) (map[string]string, error) {
+func (db *DB) UsageBackfillActivity(ctx context.Context) (map[string]string, error) {
 	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
@@ -580,7 +580,7 @@ func orderUsageBackfillSnapshot(
 	snapshot *usageQuerySnapshot, activity map[string]string,
 ) {
 	type record struct {
-		session usageQuerySession
+		session UsageQuerySession
 		version usageSourceVersion
 		latest  string
 	}
@@ -645,8 +645,8 @@ func (cache *usageCache) sweepDeletionJournal(ctx context.Context, archive *DB) 
 	if err != nil {
 		return err
 	}
-	if cache.fill.observer.beforeDeletionSweep != nil {
-		cache.fill.observer.beforeDeletionSweep()
+	if cache.Fill.observer.beforeDeletionSweep != nil {
+		cache.Fill.observer.beforeDeletionSweep()
 	}
 	conn, err := cache.writeDB().Conn(ctx)
 	if err != nil {
@@ -698,7 +698,7 @@ func (cache *usageCache) sweepDeletionJournal(ctx context.Context, archive *DB) 
 		return fmt.Errorf("committing usage cache deletion sweep: %w", err)
 	}
 	committed = true
-	cache.fill.requeueSessions(sharers)
+	cache.Fill.requeueSessions(sharers)
 	return nil
 }
 

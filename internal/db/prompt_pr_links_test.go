@@ -193,7 +193,7 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 					); err != nil {
 						return err
 					}
-					return writeUserVersion(ctx, tx, dataVersion)
+					return writeUserVersion(ctx, tx, DataVersion)
 				}))
 
 				existingFilter, err := ParsePRFilter("owner/repo#2")
@@ -212,7 +212,7 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 					assert.False(t, d.NeedsResync())
 					version, archiveOnly, err := readUserVersion(ctx, d.Reader())
 					require.NoError(t, err)
-					assert.Equal(t, dataVersion, version)
+					assert.Equal(t, DataVersion, version)
 					assert.Equal(t, tc.archiveOnly, archiveOnly)
 				}
 				cursor := func() string {
@@ -873,7 +873,7 @@ func TestPRLinksBackfillRecomputesCombinedShortFlagCommands(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, prLinksBackfillStateKey); err != nil {
 			return err
 		}
-		return writeUserVersion(ctx, tx, dataVersion)
+		return writeUserVersion(ctx, tx, DataVersion)
 	}))
 
 	require.NoError(t, d.Close())

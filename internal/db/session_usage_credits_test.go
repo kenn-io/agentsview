@@ -44,15 +44,15 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 	ctx := t.Context()
 	const pairCount = MaxSQLVars/2 + 1
 
-	pageRows := make([]usageScanRow, 0, pairCount)
+	pageRows := make([]UsageScanRow, 0, pairCount)
 	for i := range pairCount {
-		pageRows = append(pageRows, usageScanRow{
-			sessionID:       fmt.Sprintf("page-%03d", i),
-			claudeMessageID: fmt.Sprintf("message-%03d", i),
-			claudeRequestID: fmt.Sprintf("request-%03d", i),
+		pageRows = append(pageRows, UsageScanRow{
+			SessionID:       fmt.Sprintf("page-%03d", i),
+			ClaudeMessageID: fmt.Sprintf("message-%03d", i),
+			ClaudeRequestID: fmt.Sprintf("request-%03d", i),
 		})
 	}
-	pageRows[0].sessionID = "page-owned"
+	pageRows[0].SessionID = "page-owned"
 
 	for _, id := range []string{
 		"page-owned", "peer-first", "peer-last", "cross-pair", "unmatched",
@@ -128,7 +128,7 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 	require.Len(t, peers, 2)
 	gotIDs := make([]string, 0, len(peers))
 	for _, peer := range peers {
-		gotIDs = append(gotIDs, peer.sessionID)
+		gotIDs = append(gotIDs, peer.SessionID)
 	}
 	assert.Equal(t, []string{"peer-first", "peer-last"}, gotIDs)
 	assert.NotContains(t, gotIDs, "page-owned")
@@ -136,10 +136,10 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 	assert.NotContains(t, gotIDs, "empty-message")
 	assert.NotContains(t, gotIDs, "empty-request")
 	assert.NotContains(t, gotIDs, "unmatched")
-	assert.Equal(t, "message-001", peers[0].claudeMessageID)
-	assert.Equal(t, "request-001", peers[0].claudeRequestID)
-	assert.Equal(t, "message-250", peers[1].claudeMessageID)
-	assert.Equal(t, "request-250", peers[1].claudeRequestID)
+	assert.Equal(t, "message-001", peers[0].ClaudeMessageID)
+	assert.Equal(t, "request-001", peers[0].ClaudeRequestID)
+	assert.Equal(t, "message-250", peers[1].ClaudeMessageID)
+	assert.Equal(t, "request-250", peers[1].ClaudeRequestID)
 }
 
 func testSessionExportDB(t *testing.T) *DB {

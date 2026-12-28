@@ -459,8 +459,8 @@ func TestUsageCacheReopenRetiresMismatchedGeneration(t *testing.T) {
 	require.NoError(t, err)
 	original, err := database.UsageCache.Generation(t.Context(), originalID)
 	require.NoError(t, err)
-	require.NotNil(t, original.fill)
-	originalDone := original.fill.done
+	require.NotNil(t, original.Fill)
+	originalDone := original.Fill.done
 
 	const replacementID = "replacement-database-id"
 	_, err = database.Writer().Exec(t.Context(), `UPDATE archive_metadata SET value = ?
@@ -486,10 +486,10 @@ func TestUsageCacheRetirementWaitsForActiveGeneration(t *testing.T) {
 	database := testDB(t)
 	databaseID, err := database.GetDatabaseID(t.Context())
 	require.NoError(t, err)
-	cache, release, err := database.UsageCache.acquireGeneration(
+	cache, release, err := database.UsageCache.AcquireGeneration(
 		t.Context(), databaseID)
 	require.NoError(t, err)
-	fill, rollup := cache.fill, cache.rollup
+	fill, rollup := cache.Fill, cache.rollup
 
 	retired := make(chan error, 1)
 	go func() {
@@ -505,7 +505,7 @@ func TestUsageCacheRetirementWaitsForActiveGeneration(t *testing.T) {
 		require.FailNow(t, "retirement closed an actively pinned generation", "%v", err)
 	default:
 	}
-	assert.Same(t, fill, cache.fill)
+	assert.Same(t, fill, cache.Fill)
 	assert.Same(t, rollup, cache.rollup)
 	require.NoError(t, cache.DB.PingContext(t.Context()))
 
@@ -513,7 +513,7 @@ func TestUsageCacheRetirementWaitsForActiveGeneration(t *testing.T) {
 	require.NoError(t, <-retired)
 	require.Error(t, cache.DB.PingContext(t.Context()))
 	assert.NoFileExists(t, cache.path)
-	_, _, err = database.UsageCache.acquireGeneration(t.Context(), databaseID)
+	_, _, err = database.UsageCache.AcquireGeneration(t.Context(), databaseID)
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
 }
 
@@ -526,10 +526,10 @@ func TestUsageCacheRetirementWaitsForDetachedFill(t *testing.T) {
 		Timestamp: "2026-08-10T09:00:00Z", Model: "model",
 		TokenUsage: []byte(`{"input_tokens":1}`),
 	}}))
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
-	cache, releaseGeneration, err := database.UsageCache.acquireGeneration(
+	cache, releaseGeneration, err := database.UsageCache.AcquireGeneration(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 
@@ -540,14 +540,14 @@ func TestUsageCacheRetirementWaitsForDetachedFill(t *testing.T) {
 		releaseOnce.Do(func() { close(releaseWork) })
 	}
 	t.Cleanup(releaseDetachedWork)
-	cache.fill.observer.beforeExtract = func([]usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func([]usageSourceVersion) {
 		close(started)
 		<-releaseWork
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	fillDone := make(chan error, 1)
 	go func() {
-		_, fillErr := cache.fill.Ensure(ctx, snapshot.Versions, 0)
+		_, fillErr := cache.Fill.Ensure(ctx, snapshot.Versions, 0)
 		fillDone <- fillErr
 	}()
 	<-started
@@ -564,7 +564,7 @@ func TestUsageCacheRetirementWaitsForDetachedFill(t *testing.T) {
 	go func() {
 		retireDone <- database.UsageCache.RetireExcept("replacement-database-id")
 	}()
-	<-cache.fill.ctx.Done()
+	<-cache.Fill.ctx.Done()
 	select {
 	case <-cache.retired:
 		assert.Fail(t, "retirement ignored detached fill")
@@ -581,15 +581,15 @@ func TestUsageCacheRetirementWaitsForDetachedRollup(t *testing.T) {
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "retired-rollup", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{
+	snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
-	}, usageQueryKindToken)
+	}, UsageQueryKindToken)
 	require.NoError(t, err)
-	cache, releaseGeneration, err := database.UsageCache.acquireGeneration(
+	cache, releaseGeneration, err := database.UsageCache.AcquireGeneration(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	// Seed facts synchronously so only the caller and rollup hold generation leases.
-	fills, err := cache.fill.fillSessionsDetached(t.Context(), snapshot.Versions)
+	fills, err := cache.Fill.fillSessionsDetached(t.Context(), snapshot.Versions)
 	require.NoError(t, err)
 
 	started := make(chan struct{})

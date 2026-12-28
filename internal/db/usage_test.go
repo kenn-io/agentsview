@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -106,10 +105,10 @@ func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			resolver := pricingBandTestResolver()
 			_, _, _, _, cost, _, _, err := dailyUsageAmounts(DailyUsageScanRow{
-				messageOrdinal: tt.messageOrdinal,
-				usageSource:    tt.usageSource,
-				model:          "banded-model",
-				inputTokens:    300_000,
+				MessageOrdinal: tt.messageOrdinal,
+				UsageSource:    tt.usageSource,
+				Model:          "banded-model",
+				InputTokens:    300_000,
 			}, resolver)
 			require.NoError(t, err)
 			block, err := resolver.BuildBlock()
@@ -128,12 +127,12 @@ func TestDailyUsageAmountsPricingBandSavings(t *testing.T) {
 	t.Parallel()
 	resolver := pricingBandTestResolver()
 	_, _, _, _, cost, savings, _, err := dailyUsageAmounts(DailyUsageScanRow{
-		messageOrdinal:           sql.NullInt64{Int64: 1, Valid: true},
-		usageSource:              "usage-event",
-		model:                    "banded-model",
-		inputTokens:              100_001,
-		cacheCreationInputTokens: 50_000,
-		cacheReadInputTokens:     50_000,
+		MessageOrdinal:           sql.NullInt64{Int64: 1, Valid: true},
+		UsageSource:              "usage-event",
+		Model:                    "banded-model",
+		InputTokens:              100_001,
+		CacheCreationInputTokens: 50_000,
+		CacheReadInputTokens:     50_000,
 	}, resolver)
 	require.NoError(t, err)
 
@@ -146,26 +145,26 @@ func TestDailyUsageAmountsPricingBandApplicationCounts(t *testing.T) {
 	resolver := pricingBandTestResolver()
 	rows := []DailyUsageScanRow{
 		{
-			messageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
-			usageSource:    "usage-event",
-			model:          "banded-model",
-			inputTokens:    150_000,
+			MessageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
+			UsageSource:    "usage-event",
+			Model:          "banded-model",
+			InputTokens:    150_000,
 		},
 		{
-			messageOrdinal: sql.NullInt64{Int64: 2, Valid: true},
-			usageSource:    "usage-event",
-			model:          "banded-model",
-			inputTokens:    150_000,
+			MessageOrdinal: sql.NullInt64{Int64: 2, Valid: true},
+			UsageSource:    "usage-event",
+			Model:          "banded-model",
+			InputTokens:    150_000,
 		},
 		{
-			usageSource: "message",
-			model:       "banded-model",
-			tokenJSON:   `{"input_tokens":300000}`,
+			UsageSource: "message",
+			Model:       "banded-model",
+			TokenJSON:   `{"input_tokens":300000}`,
 		},
 		{
-			usageSource: "session",
-			model:       "banded-model",
-			inputTokens: 300_000,
+			UsageSource: "session",
+			Model:       "banded-model",
+			InputTokens: 300_000,
 		},
 	}
 	var total money.Money
@@ -211,8 +210,8 @@ func TestDailyUsageAmountsRecordsChargedLookup(t *testing.T) {
 				Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1_000_000}},
 			}})
 			_, _, _, _, cost, _, _, err := dailyUsageAmounts(DailyUsageScanRow{
-				usageSource: "session", model: "model-a", providerID: "positai",
-				outputTokens: 1_000_000, cost: tt.reported, costSource: "provider-reported",
+				UsageSource: "session", Model: "model-a", ProviderID: "positai",
+				OutputTokens: 1_000_000, Cost: tt.reported, CostSource: "provider-reported",
 			}, resolver)
 			require.NoError(t, err)
 			block, err := resolver.BuildBlock()
@@ -229,27 +228,11 @@ func TestDailyUsageAmountsRecordsChargedLookup(t *testing.T) {
 func TestSessionRowCostPricingBandRequestScope(t *testing.T) {
 	t.Parallel()
 	resolver := pricingBandTestResolver()
-	cost, priced, contributes, err := sessionRowCost(usageScanRow{
-		messageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
-		usageSource:    "usage-event",
-		model:          "banded-model",
-		inputTokens:    300_000,
-	}, resolver)
-	require.NoError(t, err)
-
-	assert.Equal(t, money.Money{Microdollars: 600_000}, cost)
-	assert.True(t, priced)
-	assert.True(t, contributes)
-}
-
-func TestSQLiteActivityReportRowStatusPricingBandRequestScope(t *testing.T) {
-	t.Parallel()
-	resolver := pricingBandTestResolver()
-	cost, priced, contributes, err := sqliteActivityReportRowStatus(DailyUsageScanRow{
-		messageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
-		usageSource:    "usage-event",
-		model:          "banded-model",
-		inputTokens:    300_000,
+	cost, priced, contributes, err := sessionRowCost(UsageScanRow{
+		MessageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
+		UsageSource:    "usage-event",
+		Model:          "banded-model",
+		InputTokens:    300_000,
 	}, resolver)
 	require.NoError(t, err)
 
@@ -4120,8 +4103,8 @@ func BenchmarkUsageRollup(b *testing.B) {
 			},
 		},
 	}
-	allSnapshot, err := database.captureUsageQuery(
-		ctx, windows[len(windows)-1].filter, usageQueryKindToken)
+	allSnapshot, err := database.CaptureUsageQuery(
+		ctx, windows[len(windows)-1].filter, UsageQueryKindToken)
 	require.NoError(b, err, "capture all-history snapshot")
 	require.Len(b, allSnapshot.Sessions, 505)
 	cache, err := database.UsageCache.Generation(ctx, allSnapshot.DatabaseID)
@@ -4129,15 +4112,15 @@ func BenchmarkUsageRollup(b *testing.B) {
 
 	for _, window := range windows {
 		b.Run("candidate/"+window.name, func(b *testing.B) {
-			captured, captureErr := database.captureUsageQuery(
-				ctx, window.filter, usageQueryKindToken)
+			captured, captureErr := database.CaptureUsageQuery(
+				ctx, window.filter, UsageQueryKindToken)
 			require.NoError(b, captureErr)
 			require.Len(b, captured.Sessions, window.wantSessions)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
-				captured, captureErr = database.captureUsageQuery(
-					ctx, window.filter, usageQueryKindToken)
+				captured, captureErr = database.CaptureUsageQuery(
+					ctx, window.filter, UsageQueryKindToken)
 				if captureErr != nil {
 					require.NoError(b, captureErr)
 				}
@@ -4222,14 +4205,14 @@ func BenchmarkUsageRollup(b *testing.B) {
 	}
 	for _, window := range windows[2:] {
 		b.Run("exceptions/"+window.name, func(b *testing.B) {
-			snapshot, captureErr := database.captureUsageQuery(
-				ctx, window.filter, usageQueryKindToken)
+			snapshot, captureErr := database.CaptureUsageQuery(
+				ctx, window.filter, UsageQueryKindToken)
 			require.NoError(b, captureErr)
 			resolver := export.NewPricingResolver(snapshot.PricingRows)
 			conn, connErr := cache.DB.Conn(ctx)
 			require.NoError(b, connErr)
 			defer conn.Close()
-			identity := usageTimezoneIdentityFor(
+			identity := UsageTimezoneIdentityFor(
 				snapshot.location, snapshot.Intervals)
 			var timezoneID int64
 			require.NoError(b, conn.QueryRowContext(ctx,
@@ -4269,7 +4252,7 @@ func BenchmarkUsageRollup(b *testing.B) {
 
 	b.Run("fill-throughput", func(b *testing.B) {
 		clearUsageFactsBenchmarkCache(b, cache)
-		fills, fillErr := cache.fill.Ensure(
+		fills, fillErr := cache.Fill.Ensure(
 			ctx, allSnapshot.Versions, allSnapshot.CursorHighWater)
 		require.NoError(b, fillErr)
 		require.Len(b, fills, 505)
@@ -4282,7 +4265,7 @@ func BenchmarkUsageRollup(b *testing.B) {
 			b.StopTimer()
 			clearUsageFactsBenchmarkCache(b, cache)
 			b.StartTimer()
-			if _, fillErr = cache.fill.Ensure(
+			if _, fillErr = cache.Fill.Ensure(
 				ctx, allSnapshot.Versions, allSnapshot.CursorHighWater,
 			); fillErr != nil {
 				require.NoError(b, fillErr)
@@ -4296,14 +4279,14 @@ func BenchmarkUsageRollup(b *testing.B) {
 
 	b.Run("relaxed-discovery", func(b *testing.B) {
 		filter := windows[2].filter
-		captured, captureErr := database.captureUsageQuery(
+		captured, captureErr := database.CaptureUsageQuery(
 			ctx, filter, usageQueryKindActivity)
 		require.NoError(b, captureErr)
 		require.Len(b, captured.Sessions, 253)
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			captured, captureErr = database.captureUsageQuery(
+			captured, captureErr = database.CaptureUsageQuery(
 				ctx, filter, usageQueryKindActivity)
 			if captureErr != nil {
 				require.NoError(b, captureErr)
@@ -4346,7 +4329,7 @@ func usageRollupExceptionMetrics(
 	tb testing.TB, cache *usageCache, filter UsageFilter,
 ) (int64, int64) {
 	tb.Helper()
-	identity := usageTimezoneIdentityFor(filter.Location(), nil)
+	identity := UsageTimezoneIdentityFor(filter.Location(), nil)
 	var rows, groups int64
 	require.NoError(tb, cache.DB.QueryRowContext(tb.Context(), `SELECT COUNT(*),
 		COUNT(DISTINCT e.group_kind || char(0) || e.group_key)
@@ -5442,206 +5425,6 @@ func TestGetDailyUsage_CodebuffCostOnly(t *testing.T) {
 		"the day's TotalCost must include the reported cost")
 }
 
-// TestGetDailyUsage_KimiAliasPricing proves Kimi alias pricing end to end on
-// SQLite: the date-ambiguous aliases
-// (kimi-for-coding, daimon-kimi-code, daimon-kimi-messages) price each
-// row by its timestamp — K2.6 rates before the 2026-07-19T00:00:00Z
-// UTC cutoff and K3 rates at and after it. The explicit k2d6-agent alias stays
-// on K2.6, while static k3/k3-agent rows price flat at K3.
-func TestGetDailyUsage_KimiAliasPricing(t *testing.T) {
-	pricingpkg.SetConfiguredAliases(map[string]string{"gateway-kimi": "kimi-for-coding"})
-	t.Cleanup(func() { pricingpkg.SetConfiguredAliases(nil) })
-	d := testDB(t)
-	d.SetCustomPricing(map[string]config.CustomModelRate{"gateway-kimi": {PriceAs: "kimi-for-coding"}})
-	ctx := t.Context()
-
-	// K2.6 era rates (matching the moonshot/kimi-k2.6 snapshot row) and
-	// K3 era rates (matching the static supplemental rows).
-	requireNoError(t, d.UpsertModelPricing([]ModelPricing{
-		{
-			ModelPattern:     "moonshot/kimi-k2.6",
-			InputPerMTok:     money.MustParseDollars("0.95"),
-			OutputPerMTok:    money.MustParseDollars("4.0"),
-			CacheReadPerMTok: money.MustParseDollars("0.16"),
-		},
-		{
-			ModelPattern:     "kimi-k3",
-			InputPerMTok:     money.MustParseDollars("3.00"),
-			OutputPerMTok:    money.MustParseDollars("15.00"),
-			CacheReadPerMTok: money.MustParseDollars("0.30"),
-		},
-		{
-			ModelPattern:     "k3",
-			InputPerMTok:     money.MustParseDollars("3.00"),
-			OutputPerMTok:    money.MustParseDollars("15.00"),
-			CacheReadPerMTok: money.MustParseDollars("0.30"),
-		},
-		{
-			ModelPattern:     "k3-agent",
-			InputPerMTok:     money.MustParseDollars("3.00"),
-			OutputPerMTok:    money.MustParseDollars("15.00"),
-			CacheReadPerMTok: money.MustParseDollars("0.30"),
-		},
-	}), "UpsertModelPricing")
-
-	// Token mix per message: 1M input + 100k output + 1M cache read.
-	// K2.6 cost: 0.95 + 0.40 + 0.16 = 1.51
-	// K3 cost:   3.00 + 1.50 + 0.30 = 4.80
-	k26Cost := money.MustParseDollars("1.51")
-	k3Cost := money.MustParseDollars("4.80")
-	tokenUsage := jsontext.Value(
-		`{"input_tokens":1000000,"output_tokens":100000,` +
-			`"cache_creation_input_tokens":0,"cache_read_input_tokens":1000000}`)
-
-	tests := []struct {
-		name           string
-		model          string
-		ts             string
-		wantCost       money.Money
-		wantPriceModel string // key expected in the pricing block
-	}{
-		{
-			name: "gateway before cutoff", model: "gateway-kimi", ts: "2026-07-18T23:59:58Z", wantCost: k26Cost, wantPriceModel: "moonshot/kimi-k2.6",
-		},
-		{
-			name: "gateway at cutoff", model: "gateway-kimi", ts: "2026-07-19T00:00:00Z", wantCost: k3Cost, wantPriceModel: "kimi-k3",
-		},
-		{
-			name:           "kimi-for-coding one second before cutoff",
-			model:          "kimi-for-coding",
-			ts:             "2026-07-18T23:59:59Z",
-			wantCost:       k26Cost,
-			wantPriceModel: "moonshot/kimi-k2.6",
-		},
-		{
-			name:           "kimi-for-coding exactly at cutoff",
-			model:          "kimi-for-coding",
-			ts:             "2026-07-19T00:00:00Z",
-			wantCost:       k3Cost,
-			wantPriceModel: "kimi-k3",
-		},
-		{
-			name:           "kimi-for-coding after cutoff",
-			model:          "kimi-for-coding",
-			ts:             "2026-07-20T12:00:00Z",
-			wantCost:       k3Cost,
-			wantPriceModel: "kimi-k3",
-		},
-		{
-			name:           "daimon-kimi-code before cutoff",
-			model:          "daimon-kimi-code",
-			ts:             "2026-07-18T12:00:00Z",
-			wantCost:       k26Cost,
-			wantPriceModel: "moonshot/kimi-k2.6",
-		},
-		{
-			name:           "daimon-kimi-code after cutoff",
-			model:          "daimon-kimi-code",
-			ts:             "2026-07-20T12:00:00Z",
-			wantCost:       k3Cost,
-			wantPriceModel: "kimi-k3",
-		},
-		{
-			name:           "daimon-kimi-messages before cutoff",
-			model:          "daimon-kimi-messages",
-			ts:             "2026-07-18T12:00:00Z",
-			wantCost:       k26Cost,
-			wantPriceModel: "moonshot/kimi-k2.6",
-		},
-		{
-			name:           "daimon-kimi-messages after cutoff",
-			model:          "daimon-kimi-messages",
-			ts:             "2026-07-20T12:00:00Z",
-			wantCost:       k3Cost,
-			wantPriceModel: "kimi-k3",
-		},
-		{
-			name:           "provider-prefixed alias before cutoff",
-			model:          "kimi-code/kimi-for-coding",
-			ts:             "2026-07-18T12:00:00Z",
-			wantCost:       k26Cost,
-			wantPriceModel: "moonshot/kimi-k2.6",
-		},
-		{
-			name:           "explicit k2d6-agent stays K2.6 after cutoff",
-			model:          "k2d6-agent",
-			ts:             "2026-07-20T12:00:00Z",
-			wantCost:       k26Cost,
-			wantPriceModel: "moonshot/kimi-k2.6",
-		},
-		{
-			name:           "static k3 stays flat before cutoff",
-			model:          "k3",
-			ts:             "2026-07-18T12:00:00Z",
-			wantCost:       k3Cost,
-			wantPriceModel: "k3",
-		},
-		{
-			name:           "static k3-agent stays flat after cutoff",
-			model:          "k3-agent",
-			ts:             "2026-07-20T12:00:00Z",
-			wantCost:       k3Cost,
-			wantPriceModel: "k3-agent",
-		},
-	}
-
-	for i, tt := range tests {
-		sessionID := "kimi-dates-" + strconv.Itoa(i)
-		project := "proj"
-		if tt.model == "gateway-kimi" {
-			project = "gateway-project"
-		}
-		insertSession(t, d, sessionID, project, func(s *Session) {
-			s.Agent = "kimi"
-			s.StartedAt = new(tt.ts)
-		})
-		insertMessages(t, d, Message{
-			SessionID:  sessionID,
-			Ordinal:    0,
-			Role:       "assistant",
-			Timestamp:  tt.ts,
-			Model:      tt.model,
-			TokenUsage: tokenUsage,
-		})
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			day := tt.ts[:10]
-			result, err := d.GetDailyUsage(ctx, UsageFilter{
-				From:     day,
-				To:       day,
-				Timezone: "UTC",
-				Model:    tt.model,
-			})
-			requireNoError(t, err, "GetDailyUsage")
-
-			assert.Equal(t, tt.wantCost, result.Totals.TotalCost,
-				"TotalCost")
-			require.NotNil(t, result.Pricing, "pricing block")
-			require.Contains(t, result.Pricing.Models, tt.model)
-			resolutions := result.Pricing.Models[tt.model].Resolutions
-			require.Len(t, resolutions, 1)
-			assert.Equal(t, tt.wantPriceModel,
-				resolutions[0].PricedModel)
-			if tt.wantPriceModel != tt.model {
-				assert.NotContains(t, result.Pricing.Models,
-					tt.wantPriceModel)
-			}
-		})
-	}
-	for i, tc := range tests[:2] {
-		session, err := d.GetSessionUsage(ctx, "kimi-dates-"+strconv.Itoa(i), true)
-		require.NoError(t, err)
-		assert.Equal(t, tc.wantCost, session.Cost)
-		q, err := activity.ResolveQuery(activity.QueryInput{Preset: "day", Date: tc.ts[:10], Timezone: "UTC"}, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
-		require.NoError(t, err)
-		report, err := d.GetActivityReport(ctx, AnalyticsFilter{Project: "gateway-project", Timezone: "UTC"}, q)
-		require.NoError(t, err)
-		assert.Equal(t, tc.wantCost, report.Totals.Cost)
-	}
-}
-
 // TestGetDailyUsage_GPTReserveLunaPricing proves Codex Luna Reserve turns
 // that persist gpt-reserve keep that reported name in the pricing block
 // while costing the same as an explicit gpt-5.6-luna row. There is no
@@ -5912,10 +5695,10 @@ func TestDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
 	})
 
 	_, _, _, _, cost, _, _, err := dailyUsageAmounts(DailyUsageScanRow{
-		usageSource: "provider",
-		model:       "kimi-for-coding",
+		UsageSource: "provider",
+		Model:       "kimi-for-coding",
 		Ts:          "2026-07-19T00:00:00Z",
-		inputTokens: 1_000_000,
+		InputTokens: 1_000_000,
 	}, resolver)
 
 	require.NoError(t, err)

@@ -143,7 +143,7 @@ type conversationPosition struct {
 const conversationChangeColumns = `session_id, message_id, CAST(revision AS TEXT), ordinal,
 	role, NULLIF(timestamp,''), deleted, gap, digest, text_bytes`
 
-func scanConversationChange(row rowScanner, change *ConversationChange) error {
+func scanConversationChange(row RowScanner, change *ConversationChange) error {
 	return row.Scan(&change.SessionID, &change.MessageID, &change.Revision,
 		&change.Ordinal, &change.Role, &change.Timestamp, &change.Deleted,
 		&change.Gap, &change.Digest, &change.TextBytes)

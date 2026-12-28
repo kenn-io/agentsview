@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -115,7 +116,7 @@ func resolveUsageWindowPoint(
 	if t, _, err := timeutil.DateBounds(raw, loc); err == nil {
 		return t, raw, nil
 	}
-	t, err := db.ParseWindowPoint(raw, anchor)
+	t, err := analyticsdb.ParseWindowPoint(raw, anchor)
 	if err != nil {
 		return time.Time{}, "", err
 	}

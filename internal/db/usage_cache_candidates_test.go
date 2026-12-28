@@ -21,8 +21,8 @@ func TestCaptureUsageQueryBoundedCandidatesAndMetadata(t *testing.T) {
 		Project: "keep", Model: "model-x",
 	}
 
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), filter, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), filter, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	require.NoError(t, snapshot.Close())
@@ -38,11 +38,11 @@ func TestCaptureUsageQueryBoundedCandidatesAndMetadata(t *testing.T) {
 		"blank-message", "event", "filtered-competitor", "inside-message",
 		"model-filtered",
 	}, usageQuerySessionIDs(snapshot.Sessions))
-	byID := make(map[string]usageQuerySession, len(snapshot.Sessions))
+	byID := make(map[string]UsageQuerySession, len(snapshot.Sessions))
 	for _, session := range snapshot.Sessions {
 		byID[session.ID] = session
 	}
-	assert.Equal(t, usageQuerySession{
+	assert.Equal(t, UsageQuerySession{
 		ID: "inside-message", Project: "keep", Machine: "machine-a",
 		Agent: "claude", GitBranch: "main",
 		CreatedAt:   "2026-08-01T00:00:00.000Z",
@@ -79,7 +79,7 @@ func TestCaptureUsageQueryRelaxedAndAllHistoryCandidates(t *testing.T) {
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 	}
 
-	relaxed, err := database.captureUsageQuery(
+	relaxed, err := database.CaptureUsageQuery(
 		t.Context(), filter, usageQueryKindActivity,
 	)
 	require.NoError(t, err)
@@ -88,8 +88,8 @@ func TestCaptureUsageQueryRelaxedAndAllHistoryCandidates(t *testing.T) {
 		"model-filtered", "relaxed",
 	}, usageQuerySessionIDs(relaxed.Sessions))
 
-	allHistory, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	allHistory, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
@@ -114,7 +114,7 @@ func TestUsageCandidateDiscoveryQueryPlans(t *testing.T) {
 		kind     usageQueryKind
 		searches []rangeSearch
 	}{
-		{"token", usageQueryKindToken, []rangeSearch{
+		{"token", UsageQueryKindToken, []rangeSearch{
 			{"m", "idx_messages_usage_timestamp", "(timestamp>? AND timestamp<?)", false},
 			{"ue", "idx_usage_events_occurred_us", "(occurred_at_us>? AND occurred_at_us<?)", false},
 			{"ue", "idx_usage_events_occurred_unparsed", "(occurred_at>? AND occurred_at<?)", false},
@@ -223,9 +223,9 @@ func TestUsageCandidateDiscoveryCoversOppositeDateLineOffsets(t *testing.T) {
 		Timestamp: started, Model: "model",
 		TokenUsage: json.RawMessage(`{"input_tokens":1}`),
 	}}))
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{
+	snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{
 		From: "2026-08-10", To: "2026-08-10", Timezone: "Pacific/Kiritimati",
-	}, usageQueryKindToken)
+	}, UsageQueryKindToken)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"date-line"}, usageQuerySessionIDs(snapshot.Sessions))
 }
@@ -301,7 +301,7 @@ func usageCandidateFixture(t *testing.T) *DB {
 	return database
 }
 
-func usageQuerySessionIDs(sessions []usageQuerySession) []string {
+func usageQuerySessionIDs(sessions []UsageQuerySession) []string {
 	ids := make([]string, len(sessions))
 	for i, session := range sessions {
 		ids[i] = session.ID

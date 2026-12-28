@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
@@ -189,7 +190,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 			name: "stats tool mix",
 			print: func(w io.Writer) {
 				printToolMix(w, &service.SessionStats{
-					ToolMix: db.StatsToolMix{ByCategory: map[string]int{wideName: 2, "plain": 1}, TotalCalls: 3},
+					ToolMix: analyticsdb.StatsToolMix{ByCategory: map[string]int{wideName: 2, "plain": 1}, TotalCalls: 3},
 				})
 			},
 			skip:       1,
@@ -249,7 +250,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 			name: "model mix",
 			print: func(w io.Writer) {
 				printModelMix(w, &service.SessionStats{
-					ModelMix: db.StatsModelMix{ByTokens: map[string]int64{wideName: 2, "plain": 1}},
+					ModelMix: analyticsdb.StatsModelMix{ByTokens: map[string]int64{wideName: 2, "plain": 1}},
 				})
 			},
 			skip:       1,
@@ -258,8 +259,8 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "conversation counts",
 			print: func(w io.Writer) {
-				printCursorAttributionMetrics(w, &db.CursorAttributionMetrics{
-					ConversationCounts: []db.CursorConversationCount{
+				printCursorAttributionMetrics(w, &analyticsdb.CursorAttributionMetrics{
+					ConversationCounts: []analyticsdb.CursorConversationCount{
 						{Model: wideName, Mode: "agent", Count: 2},
 						{Model: "plain", Mode: "agent", Count: 1},
 					},

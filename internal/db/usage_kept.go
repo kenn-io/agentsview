@@ -26,7 +26,7 @@ func (db *DB) dailyUsageVersion(ctx context.Context) string {
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), '0'),
 		COALESCE((SELECT MAX(id) FROM cursor_usage_events), 0)`,
 		ArchiveMetadataDatabaseIDKey, ArchiveMetadataUsageChangeRevisionKey,
-		archiveMetadataProjectIdentityRevisionKey,
+		ArchiveMetadataProjectIdentityRevisionKey,
 	).Scan(&id, &usage, &project, &cursor)
 	if err != nil || strings.TrimSpace(id) == "" || cursor < 0 {
 		return ""

@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
 	"golang.org/x/sync/semaphore"
@@ -1031,7 +1032,7 @@ func (s *Store) GetChildSessionsForUsage(
 func (s *Store) GetStats(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
-) (db.Stats, error) {
+) (analyticsdb.Stats, error) {
 	filter := "message_count > 0 AND deleted_at IS NULL AND " + db.StatsTotalsRootWhere(s.sessionDialect())
 	if excludeOneShot {
 		if !excludeAutomated {
@@ -1065,7 +1066,7 @@ func (s *Store) GetStats(
 		FROM filtered_sessions`
 	}
 
-	var st db.Stats
+	var st analyticsdb.Stats
 	var earliest *time.Time
 	var earliestAccount *time.Time
 	err := s.pg.QueryRowContext(ctx, query, args...).Scan(
@@ -1077,7 +1078,7 @@ func (s *Store) GetStats(
 		&earliestAccount,
 	)
 	if err != nil {
-		return db.Stats{},
+		return analyticsdb.Stats{},
 			fmt.Errorf("fetching stats: %w", err)
 	}
 	if earliest != nil {

@@ -248,7 +248,7 @@ func TestPlanUsageCountsWaitForBulkReadSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := testDB(t)
 		var releases []func()
-		for range bulkReadSlots {
+		for range BulkReadSlots {
 			release, err := d.AcquireBulkRead(t.Context())
 			require.NoError(t, err)
 			releases = append(releases, release)

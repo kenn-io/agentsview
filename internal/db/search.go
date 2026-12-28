@@ -473,9 +473,9 @@ func (db *DB) Search(
 	if version == "" {
 		return db.search(ctx, f, cjk)
 	}
-	db.trendsPartsDisk()
+	db.TrendsPartsDisk()
 	return db.searchKept.DoChecked(ctx, key, version, func(ctx context.Context) (SearchPage, bool, error) {
-		return kept.LoadJSON(&db.trendsDisk, "search|"+key, version, func() bool {
+		return kept.LoadJSON(&db.TrendsDisk, "search|"+key, version, func() bool {
 			return db.searchVersion(ctx, cjk) == version
 		}, func() (SearchPage, error) {
 			if db.afterSearchRead != nil {

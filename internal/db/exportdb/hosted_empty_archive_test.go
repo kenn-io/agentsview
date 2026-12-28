@@ -3,6 +3,8 @@ package exportdb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -13,7 +15,7 @@ func TestOpenEmptyReadOnlyEnforcesReadOnlyAndSupportsComplexReads(t *testing.T) 
 
 	ctx := t.Context()
 	dCore, err := db.OpenEmptyReadOnly(ctx)
-	d := New(dCore)
+	d := New(analyticsdb.New(dCore))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 

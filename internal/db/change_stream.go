@@ -608,7 +608,7 @@ func (db *DB) computeChangeStreamUsageTx(
 	if len(ids) == 0 {
 		return nil
 	}
-	pricing, err := db.loadPricingMapFrom(ctx, tx)
+	pricing, err := db.LoadPricingMapFrom(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("loading pricing: %w", err)
 	}
@@ -634,10 +634,10 @@ func (db *DB) computeChangeStreamUsageTx(
 				return nil
 			}
 			// A row credited to another session's totals has no message there.
-			attributed := credit.row.messageOrdinal.Valid && credit.row.sessionID == credit.Owner
-			ordinal := credit.row.messageOrdinal.Int64
+			attributed := credit.Row.MessageOrdinal.Valid && credit.Row.SessionID == credit.Owner
+			ordinal := credit.Row.MessageOrdinal.Int64
 			contributions[credit.Owner] = append(contributions[credit.Owner],
-				changeStreamCreditCost{ordinal: ordinal, attributed: attributed, cost: credit.cost})
+				changeStreamCreditCost{ordinal: ordinal, attributed: attributed, cost: credit.Cost})
 			if !attributed {
 				return nil
 			}
@@ -647,16 +647,16 @@ func (db *DB) computeChangeStreamUsageTx(
 				tally = &changeStreamTally{allPriced: true}
 				tallies[ordinal] = tally
 			}
-			tally.total.InputTokens += credit.inputTokens
-			tally.total.OutputTokens += credit.outputTokens
-			tally.total.CacheCreationTokens += credit.cacheCreationInputTokens
-			tally.total.CacheReadTokens += credit.cacheReadInputTokens
+			tally.total.InputTokens += credit.InputTokens
+			tally.total.OutputTokens += credit.OutputTokens
+			tally.total.CacheCreationTokens += credit.CacheCreationInputTokens
+			tally.total.CacheReadTokens += credit.CacheReadInputTokens
 			if !credit.priced {
 				tally.allPriced = false
 				return nil
 			}
 			var err error
-			tally.cost, err = money.Add(tally.cost, credit.cost)
+			tally.cost, err = money.Add(tally.cost, credit.Cost)
 			return err
 		})
 		if err != nil {
@@ -694,7 +694,7 @@ func readChangeStreamSessionMachinesTx(
 	ctx context.Context, tx *sql.Tx, ids []string, fn func(id, machine, agent string, live bool),
 ) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,machine,agent,deleted_at IS NULL FROM sessions WHERE id IN (`+placeholderList(len(ids))+`)`,
-		stringArgs(ids)...)
+		StringArgs(ids)...)
 	if err != nil {
 		return fmt.Errorf("reading changed session machines: %w", err)
 	}
@@ -718,7 +718,7 @@ func readChangeStreamSessionRowsTx(
 ) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,agent,is_automated,relationship_type='subagent',project,machine,
 		NULLIF(started_at,''),`+SessionExportLastActivityExprFor("sessions")+`,message_count
-		FROM sessions WHERE deleted_at IS NULL AND id IN (`+placeholderList(len(ids))+`)`, stringArgs(ids)...)
+		FROM sessions WHERE deleted_at IS NULL AND id IN (`+placeholderList(len(ids))+`)`, StringArgs(ids)...)
 	if err != nil {
 		return fmt.Errorf("reading changed sessions: %w", err)
 	}
@@ -775,7 +775,7 @@ func allocateChangeStreamReportedCost(
 	return nil
 }
 
-func stringArgs(values []string) []any {
+func StringArgs(values []string) []any {
 	args := make([]any, len(values))
 	for i, value := range values {
 		args[i] = value

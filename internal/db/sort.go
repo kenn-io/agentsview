@@ -367,11 +367,11 @@ func intValue(get func(*Session) int) func(*Session, SessionFilter) (string, boo
 }
 
 func recentExpr(b *QueryBuilder, _ SessionFilter) string {
-	return b.dialect.instant(b.dialect.lastActivity())
+	return b.Dialect.Instant(b.Dialect.lastActivity())
 }
 
 func startedExpr(b *QueryBuilder, _ SessionFilter) string {
-	return b.dialect.instant("COALESCE(" + b.dialect.timestampExpr("started_at") + ", created_at)")
+	return b.Dialect.Instant("COALESCE(" + b.Dialect.timestampExpr("started_at") + ", created_at)")
 }
 
 func plainExpr(col string) func(*QueryBuilder, SessionFilter) string {

@@ -478,29 +478,6 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 	}
 }
 
-func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
-	d := testDB(t)
-	for i := range 4 {
-		insertSession(t, d, fmt.Sprintf("session-%03d", i), fmt.Sprintf("project-%d", i%4))
-	}
-	_, err := d.Writer().Exec(t.Context(), `ANALYZE`)
-	require.NoError(t, err)
-	for _, oneShot := range []bool{false, true} {
-		for _, automated := range []bool{false, true} {
-			t.Run(fmt.Sprintf("oneShot=%t/automated=%t", oneShot, automated), func(t *testing.T) {
-				query, args := statsSQL(oneShot, automated, "NULL")
-				for _, plan := range []string{
-					queryPlanDetails(t, d, true, query, args...),
-					queryPlanDetails(t, d, true, projectsSQL(oneShot, automated)),
-					queryPlanDetails(t, d, true, agentsSQL(oneShot, automated)),
-				} {
-					assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_message_count")
-				}
-			})
-		}
-	}
-}
-
 func TestSidebarActivityInstants(t *testing.T) {
 	d := testDB(t)
 	for id, fraction := range map[string]string{"early": "31", "also": "310", "late": "319"} {
@@ -520,45 +497,5 @@ func TestSidebarActivityInstants(t *testing.T) {
 			f.Cursor = page.NextCursor
 		}
 		assert.Equal(t, []string{"late", "early", "also"}, ids)
-	}
-}
-
-func TestProjectListFilters(t *testing.T) {
-	d := testDB(t)
-	for _, name := range []string{"alpha", "beta", "team,core", "team", "core", "unknown"} {
-		insertSession(t, d, name, name, func(s *Session) { s.StartedAt = new("2026-06-01T12:00:00Z") })
-	}
-	for _, tc := range []struct {
-		include, exclude string
-		want             []string
-	}{
-		{"alpha,beta", "", []string{"alpha", "beta"}},
-		{"", "alpha,beta", []string{"team,core", "team", "core", "unknown"}},
-		{"", "team,core", []string{"alpha", "beta", "team", "core", "unknown"}},
-		{"", "team,core,unknown", []string{"alpha", "beta", "team,core"}},
-		{"team,core", "", []string{"team,core"}},
-	} {
-		filter := SessionFilter{Project: tc.include, ExcludeProject: tc.exclude, Limit: 10}
-		page, err := d.ListSessions(t.Context(), filter)
-		require.NoError(t, err)
-		var ids []string
-		for _, s := range page.Sessions {
-			ids = append(ids, s.ID)
-		}
-		assert.ElementsMatch(t, tc.want, ids)
-		filter.SidebarTree = true
-		filter.IncludeChildren = true
-		index, err := d.GetSidebarSessionIndex(t.Context(), filter)
-		require.NoError(t, err)
-		ids = nil
-		for _, s := range index.Sessions {
-			ids = append(ids, s.ID)
-		}
-		assert.ElementsMatch(t, tc.want, ids)
-		if tc.include != "" {
-			summary, err := d.GetAnalyticsSummary(t.Context(), AnalyticsFilter{From: "2026-06-01", To: "2026-06-01", Timezone: "UTC", Project: tc.include})
-			require.NoError(t, err)
-			assert.Equal(t, len(tc.want), summary.TotalSessions)
-		}
 	}
 }

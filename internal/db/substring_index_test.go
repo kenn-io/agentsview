@@ -125,7 +125,7 @@ func TestToolSubstringSelectivityBoundsSizing(t *testing.T) {
 	require.NoError(t, err)
 	var steps atomic.Int64
 	require.NoError(t, conn.Raw(func(raw any) error {
-		return raw.(*diagnosticReaderConn).RegisterAggregator("count", func() *countedRows { return &countedRows{steps: &steps} }, true)
+		return raw.(*DiagnosticReaderConn).RegisterAggregator("count", func() *countedRows { return &countedRows{steps: &steps} }, true)
 	}))
 	require.NoError(t, conn.Close())
 	for _, source := range []string{"tool_input", "tool_result"} {
@@ -948,7 +948,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	var indexQueries atomic.Int64
 	var sqlite *sqlite3.SQLiteConn
 	require.NoError(t, conn.Raw(func(raw any) error {
-		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		sqlite = raw.(*DiagnosticReaderConn).SQLiteConn
 		sqlite.RegisterAuthorizer(func(op int, _, name, _ string) int {
 			if op == sqlite3.SQLITE_FUNCTION && strings.EqualFold(name, "match") {
 				indexQueries.Add(1)
@@ -1061,7 +1061,7 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 	var reads [3]atomic.Int64
 	var sqlite *sqlite3.SQLiteConn
 	require.NoError(t, conn.Raw(func(raw any) error {
-		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		sqlite = raw.(*DiagnosticReaderConn).SQLiteConn
 		sqlite.RegisterAuthorizer(func(op int, table, _, _ string) int {
 			if op == sqlite3.SQLITE_READ {
 				for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
@@ -1817,7 +1817,7 @@ func TestSubstringCandidatesLookUpOnce(t *testing.T) {
 	var count atomic.Int64
 	var sqlite *sqlite3.SQLiteConn
 	require.NoError(t, conn.Raw(func(raw any) error {
-		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		sqlite = raw.(*DiagnosticReaderConn).SQLiteConn
 		sqlite.RegisterAuthorizer(func(op int, _, name, _ string) int {
 			if op == sqlite3.SQLITE_FUNCTION && strings.EqualFold(name, "match") {
 				count.Add(1)

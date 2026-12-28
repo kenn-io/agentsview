@@ -45,7 +45,7 @@ func TestUsageDayTotalsNotificationDuringReadStaysJournaled(t *testing.T) {
 	cache := warmJournaledUsage(t, database, filter)
 	captured, err := database.captureUsageSessions(t.Context(), []string{"session"})
 	require.NoError(t, err)
-	fills, err := cache.fill.Ensure(t.Context(), captured.Versions, 0)
+	fills, err := cache.Fill.Ensure(t.Context(), captured.Versions, 0)
 	require.NoError(t, err)
 	var reads []bool
 	database.UsageCache.usageWindowObserver.afterRead = func(journaled bool) {
@@ -129,7 +129,7 @@ func CheckUsageDayTotalsFiltersMatchLegacy(t *testing.T, database *DB) {
 		require.NoError(t, err)
 		conn, err := cache.DB.Conn(t.Context())
 		require.NoError(t, err)
-		identity := usageTimezoneIdentityFor(prepared.snapshot.location, prepared.snapshot.Intervals)
+		identity := UsageTimezoneIdentityFor(prepared.snapshot.location, prepared.snapshot.Intervals)
 		timezoneID, err := verifyPreparedUsageRollup(t.Context(), conn, identity.Key, prepared)
 		require.NoError(t, err)
 		_, err = readUsageDayTotals(t.Context(), conn, timezoneID, &prepared.snapshot, tc.filter)

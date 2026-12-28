@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/update"
@@ -121,12 +122,12 @@ type agentsResponse struct {
 func (s *Server) humaGetStats(
 	ctx context.Context,
 	in *statsInput,
-) (*jsonOutput[db.Stats], error) {
+) (*jsonOutput[analyticsdb.Stats], error) {
 	stats, err := s.db.GetStats(ctx, !in.IncludeOneShot, !in.IncludeAutomated)
 	if err != nil {
 		return nil, serverError(err)
 	}
-	return &jsonOutput[db.Stats]{Body: stats}, nil
+	return &jsonOutput[analyticsdb.Stats]{Body: stats}, nil
 }
 
 func (s *Server) humaGetSessionStats(
@@ -160,7 +161,7 @@ func (s *Server) humaGetSessionStats(
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
 		}
-		if inputErr, ok := errors.AsType[*db.StatsInputError](err); ok {
+		if inputErr, ok := errors.AsType[*analyticsdb.StatsInputError](err); ok {
 			return nil, apiError(http.StatusBadRequest, inputErr.Msg)
 		}
 		return nil, internalError("session stats error", err)

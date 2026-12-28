@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -39,7 +40,7 @@ type dashboardFacts struct {
 	frustrationMarkers int
 	// velocity is the session's velocity contribution over its messages
 	// without Claude hooks, with timestamps at the stored precision.
-	velocity db.SessionVelocity
+	velocity analyticsdb.SessionVelocity
 }
 
 func dashboardToolCalls(m db.Message) int {
@@ -96,7 +97,7 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		}
 		timings = append(timings, timing)
 	}
-	f.velocity = db.ComputeSessionVelocity(timings)
+	f.velocity = analyticsdb.ComputeSessionVelocity(timings)
 	return f
 }
 

@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	mcpserver "go.kenn.io/agentsview/internal/mcp"
 	"go.kenn.io/agentsview/internal/service"
@@ -530,8 +531,8 @@ func (s *mcpDaemonService) ChildSessions(
 
 func (s *mcpDaemonService) RecentFileActivity(
 	ctx context.Context, f service.RecentFileActivityFilter,
-) (*db.RecentFileActivityResult, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecentFileActivityResult, error) {
+) (*analyticsdb.RecentFileActivityResult, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.RecentFileActivityResult, error) {
 		return svc.RecentFileActivity(ctx, f)
 	})
 }
@@ -546,40 +547,40 @@ func (s *mcpDaemonService) ActivityReport(
 
 func (s *mcpDaemonService) ToolAnalytics(
 	ctx context.Context, req service.AnalyticsRequest,
-) (*db.ToolsAnalyticsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.ToolsAnalyticsResponse, error) {
+) (*analyticsdb.ToolsAnalyticsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.ToolsAnalyticsResponse, error) {
 		return svc.ToolAnalytics(ctx, req)
 	})
 }
 
 func (s *mcpDaemonService) SkillAnalytics(
 	ctx context.Context, req service.SkillAnalyticsRequest,
-) (*db.SkillsAnalyticsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SkillsAnalyticsResponse, error) {
+) (*analyticsdb.SkillsAnalyticsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.SkillsAnalyticsResponse, error) {
 		return svc.SkillAnalytics(ctx, req)
 	})
 }
 
 func (s *mcpDaemonService) SignalAnalytics(
 	ctx context.Context, req service.AnalyticsRequest,
-) (*db.SignalsAnalyticsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SignalsAnalyticsResponse, error) {
+) (*analyticsdb.SignalsAnalyticsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.SignalsAnalyticsResponse, error) {
 		return svc.SignalAnalytics(ctx, req)
 	})
 }
 
 func (s *mcpDaemonService) TermTrends(
 	ctx context.Context, req service.TermTrendsRequest,
-) (*db.TrendsTermsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.TrendsTermsResponse, error) {
+) (*analyticsdb.TrendsTermsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.TrendsTermsResponse, error) {
 		return svc.TermTrends(ctx, req)
 	})
 }
 
 func (s *mcpDaemonService) SignalSessions(
 	ctx context.Context, req service.SignalSessionsRequest,
-) (*db.SignalSessionsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SignalSessionsResponse, error) {
+) (*analyticsdb.SignalSessionsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.SignalSessionsResponse, error) {
 		return svc.SignalSessions(ctx, req)
 	})
 }

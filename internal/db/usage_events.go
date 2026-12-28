@@ -338,7 +338,7 @@ func (db *DB) SortedUsageEventFingerprints(
 }
 
 func usageEventFingerprintsWithQuerier(
-	ctx context.Context, q messageRowsQuerier, sessionIDs []string,
+	ctx context.Context, q MessageRowsQuerier, sessionIDs []string,
 	normalizeTimestamp func(string) string, sorted bool,
 ) (map[string]string, error) {
 	out := make(map[string]string, len(sessionIDs))
@@ -362,7 +362,7 @@ func usageEventFingerprintsWithQuerier(
 }
 
 func appendUsageEventFingerprints(
-	ctx context.Context, q messageRowsQuerier,
+	ctx context.Context, q MessageRowsQuerier,
 	out map[string]string, sessionIDs []string,
 	normalizeTimestamp func(string) string, sorted bool,
 ) error {
@@ -463,7 +463,7 @@ func (db *DB) GetUsageEvents(
 }
 
 func usageEventsWithQuerier(
-	ctx context.Context, q messageRowsQuerier, sessionID string, limit int,
+	ctx context.Context, q MessageRowsQuerier, sessionID string, limit int,
 ) ([]UsageEvent, error) {
 	query := `
 		SELECT id, session_id, message_ordinal, source, model,

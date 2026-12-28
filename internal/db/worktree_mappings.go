@@ -111,7 +111,7 @@ func worktreePathMatches(prefix string, cwd string) bool {
 	return strings.HasPrefix(cwd, strings.TrimSuffix(prefix, "/")+"/")
 }
 
-func scanWorktreeMapping(row rowScanner) (WorktreeProjectMapping, error) {
+func scanWorktreeMapping(row RowScanner) (WorktreeProjectMapping, error) {
 	var m WorktreeProjectMapping
 	var enabled int
 	if err := row.Scan(
@@ -570,7 +570,7 @@ type worktreeMappingSessionUpdate struct {
 	nextProject    string
 }
 
-func (db *DB) loadActiveWorktreeMappings(ctx context.Context, q messageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
+func (db *DB) loadActiveWorktreeMappings(ctx context.Context, q MessageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
 	mappings, err := storedActiveWorktreeMappings(ctx, q, machine)
 	if err != nil || machine == "" {
 		return mappings, err
@@ -578,7 +578,7 @@ func (db *DB) loadActiveWorktreeMappings(ctx context.Context, q messageRowsQueri
 	return db.mergeConfiguredWorktreeMappings(machine, mappings), nil
 }
 
-func storedActiveWorktreeMappings(ctx context.Context, q messageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
+func storedActiveWorktreeMappings(ctx context.Context, q MessageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings

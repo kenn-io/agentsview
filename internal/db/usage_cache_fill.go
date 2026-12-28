@@ -20,7 +20,7 @@ import (
 const (
 	usageFillMaxAttempts          = 3
 	usageFillInstallBatchSize     = 256
-	usageFillShardMinSessions     = 1024
+	UsageFillShardMinSessions     = 1024
 	usageCursorCopyBatchSize      = 1_000
 	usageFillNotificationDebounce = 100 * time.Millisecond
 	usageFillNotificationCapacity = 1024
@@ -296,7 +296,7 @@ func (c *usageFillCoordinator) fillSessionsDetached(
 		// version they belong to, so the install never has to consult the
 		// archive again. The cache expectation prevents an older concurrent
 		// extraction from replacing facts installed after this attempt began.
-		spool, extracted, err := c.extractSessions(ctx, pending, expected)
+		spool, extracted, err := c.ExtractSessions(ctx, pending, expected)
 		if err != nil {
 			return nil, err
 		}
@@ -482,12 +482,12 @@ func (s *usageFactSpool) Close() error {
 	return errors.Join(s.db.Close(), removeUsageCacheFiles(s.path))
 }
 
-// extractSessions reads the requested sessions' usage facts and their source
+// ExtractSessions reads the requested sessions' usage facts and their source
 // versions inside one archive read transaction. Equal cached facts are omitted
 // from the spool only when the cache still matches the installation expectation.
 // The complete snapshot's fact counts let installation remove obsolete tails.
 // Sessions missing from the returned map were deleted as of the snapshot.
-func (c *usageFillCoordinator) extractSessions(
+func (c *usageFillCoordinator) ExtractSessions(
 	ctx context.Context, versions []usageSourceVersion,
 	expected map[string]usageFillInstallExpectation,
 ) (*usageFactSpool, map[string]usageSourceVersion, error) {
@@ -1196,11 +1196,11 @@ func (c *usageFillCoordinator) invalidateChangedIdentitySharers(
 	return invalidateUsageDedupSharers(ctx, conn, changed, excluded)
 }
 
-// recheckSourceVersions resolves the archive's current source versions for the
+// RecheckSourceVersions resolves the archive's current source versions for the
 // given sessions. It backs the mutation-notification path, which has to decide
 // which sessions to refill or delete; fills and rollup builds read their own
 // consistent snapshot instead and never call it.
-func (c *usageFillCoordinator) recheckSourceVersions(
+func (c *usageFillCoordinator) RecheckSourceVersions(
 	ctx context.Context, observed []usageSourceVersion,
 ) (map[string]usageSourceVersion, int64, error) {
 	release, err := c.archive.AcquireBulkRead(ctx)
@@ -1586,7 +1586,7 @@ func (c *usageFillCoordinator) copyCursorThrough(ctx context.Context, target int
 		return err
 	}
 	for from < target {
-		installs, complete, err := c.readCursorBatch(ctx, from, target)
+		installs, complete, err := c.ReadCursorBatch(ctx, from, target)
 		if err != nil {
 			return err
 		}
@@ -1605,7 +1605,7 @@ func (c *usageFillCoordinator) copyCursorThrough(ctx context.Context, target int
 	return nil
 }
 
-func (c *usageFillCoordinator) readCursorBatch(
+func (c *usageFillCoordinator) ReadCursorBatch(
 	ctx context.Context, from, target int64,
 ) ([]usageCursorInstall, bool, error) {
 	release, err := c.archive.AcquireBulkRead(ctx)
@@ -1724,8 +1724,8 @@ func (m *usageCacheManager) NotifySessions(sessionIDs []string) {
 	m.mu.Lock()
 	coordinators := make([]*usageFillCoordinator, 0, len(m.generations))
 	for _, cache := range m.generations {
-		if cache.fill != nil {
-			coordinators = append(coordinators, cache.fill)
+		if cache.Fill != nil {
+			coordinators = append(coordinators, cache.Fill)
 		}
 	}
 	m.mu.Unlock()
@@ -1780,8 +1780,8 @@ func (m *usageCacheManager) NotifyCursorUsage() {
 	m.mu.Lock()
 	coordinators := make([]*usageFillCoordinator, 0, len(m.generations))
 	for _, cache := range m.generations {
-		if cache.fill != nil {
-			coordinators = append(coordinators, cache.fill)
+		if cache.Fill != nil {
+			coordinators = append(coordinators, cache.Fill)
 		}
 	}
 	m.mu.Unlock()
@@ -1956,7 +1956,7 @@ func (c *usageFillCoordinator) processNotificationBatch(
 			}
 			return
 		}
-		versions, revision, err := c.recheckSourceVersions(c.ctx, requested)
+		versions, revision, err := c.RecheckSourceVersions(c.ctx, requested)
 		if err != nil {
 			if c.ctx.Err() == nil {
 				log.Printf("usage cache notification source check: %v", err)

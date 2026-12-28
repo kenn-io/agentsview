@@ -6,12 +6,13 @@ import (
 	"io"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
 func (h *HostedStore) HasFTS(ctx context.Context) bool { return h.physical.HasFTS(ctx) }
 func (h *HostedStore) HasSemantic() bool               { return h.physical.HasSemantic() }
-func (h *HostedStore) GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (db.Stats, error) {
+func (h *HostedStore) GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (analyticsdb.Stats, error) {
 	return h.physical.GetStats(ctx, excludeOneShot, excludeAutomated)
 }
 
@@ -55,47 +56,47 @@ func (h *HostedStore) ListProjectRules(ctx context.Context, machine string) (db.
 	return h.physical.ListProjectRules(ctx, machine)
 }
 
-func (h *HostedStore) GetAnalyticsSummary(ctx context.Context, f db.AnalyticsFilter) (db.AnalyticsSummary, error) {
+func (h *HostedStore) GetAnalyticsSummary(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.AnalyticsSummary, error) {
 	return h.physical.GetAnalyticsSummary(ctx, f)
 }
 
-func (h *HostedStore) GetAnalyticsActivity(ctx context.Context, f db.AnalyticsFilter, granularity string) (db.ActivityResponse, error) {
+func (h *HostedStore) GetAnalyticsActivity(ctx context.Context, f db.AnalyticsFilter, granularity string) (analyticsdb.ActivityResponse, error) {
 	return h.physical.GetAnalyticsActivity(ctx, f, granularity)
 }
 
-func (h *HostedStore) GetAnalyticsHeatmap(ctx context.Context, f db.AnalyticsFilter, metric string) (db.HeatmapResponse, error) {
+func (h *HostedStore) GetAnalyticsHeatmap(ctx context.Context, f db.AnalyticsFilter, metric string) (analyticsdb.HeatmapResponse, error) {
 	return h.physical.GetAnalyticsHeatmap(ctx, f, metric)
 }
 
-func (h *HostedStore) GetAnalyticsProjects(ctx context.Context, f db.AnalyticsFilter) (db.ProjectsAnalyticsResponse, error) {
+func (h *HostedStore) GetAnalyticsProjects(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.ProjectsAnalyticsResponse, error) {
 	return h.physical.GetAnalyticsProjects(ctx, f)
 }
 
-func (h *HostedStore) GetAnalyticsHourOfWeek(ctx context.Context, f db.AnalyticsFilter) (db.HourOfWeekResponse, error) {
+func (h *HostedStore) GetAnalyticsHourOfWeek(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.HourOfWeekResponse, error) {
 	return h.physical.GetAnalyticsHourOfWeek(ctx, f)
 }
 
-func (h *HostedStore) GetAnalyticsSessionShape(ctx context.Context, f db.AnalyticsFilter) (db.SessionShapeResponse, error) {
+func (h *HostedStore) GetAnalyticsSessionShape(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.SessionShapeResponse, error) {
 	return h.physical.GetAnalyticsSessionShape(ctx, f)
 }
 
-func (h *HostedStore) GetAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error) {
+func (h *HostedStore) GetAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.ToolsAnalyticsResponse, error) {
 	return h.physical.GetAnalyticsTools(ctx, f)
 }
 
-func (h *HostedStore) GetAnalyticsSkills(ctx context.Context, f db.AnalyticsFilter, granularity string) (db.SkillsAnalyticsResponse, error) {
+func (h *HostedStore) GetAnalyticsSkills(ctx context.Context, f db.AnalyticsFilter, granularity string) (analyticsdb.SkillsAnalyticsResponse, error) {
 	return h.physical.GetAnalyticsSkills(ctx, f, granularity)
 }
 
-func (h *HostedStore) GetAnalyticsVelocity(ctx context.Context, f db.AnalyticsFilter) (db.VelocityResponse, error) {
+func (h *HostedStore) GetAnalyticsVelocity(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.VelocityResponse, error) {
 	return h.physical.GetAnalyticsVelocity(ctx, f)
 }
 
-func (h *HostedStore) GetAnalyticsSignals(ctx context.Context, f db.AnalyticsFilter) (db.SignalsAnalyticsResponse, error) {
+func (h *HostedStore) GetAnalyticsSignals(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.SignalsAnalyticsResponse, error) {
 	return h.physical.GetAnalyticsSignals(ctx, f)
 }
 
-func (h *HostedStore) GetTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms []db.TrendTermInput, granularity string) (db.TrendsTermsResponse, error) {
+func (h *HostedStore) GetTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms []analyticsdb.TrendTermInput, granularity string) (analyticsdb.TrendsTermsResponse, error) {
 	version := func(ctx context.Context, _ string) string {
 		if h.readTx != nil {
 			return ""
@@ -106,7 +107,7 @@ func (h *HostedStore) GetTrendsTerms(ctx context.Context, f db.AnalyticsFilter, 
 		}
 		return fmt.Sprintf("hosted|%d|%d|%d", r.Identity, r.Selection, r.Corpus)
 	}
-	return keptAnalyticsWith(ctx, h.physical, "trends|"+db.TrendsKeptVariant(terms, granularity), f, version, func(ctx context.Context, f db.AnalyticsFilter) (db.TrendsTermsResponse, error) {
+	return keptAnalyticsWith(ctx, h.physical, "trends|"+analyticsdb.TrendsKeptVariant(terms, granularity), f, version, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.TrendsTermsResponse, error) {
 		return h.physical.loadTrendsTerms(ctx, f, terms, granularity)
 	})
 }

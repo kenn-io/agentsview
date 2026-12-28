@@ -17,7 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
-type usagePriceInput struct {
+type UsagePriceInput struct {
 	Fact                                 usagefacts.Fact
 	Timestamp, ReportedModel, ProviderID string
 }
@@ -115,13 +115,13 @@ type usageRollupBuild struct {
 }
 
 func priceUsageFact(
-	input usagePriceInput, resolver *export.PricingResolver,
+	input UsagePriceInput, resolver *export.PricingResolver,
 ) (usagePriceResult, error) {
-	return priceUsageFactWithMemo(input, resolver, nil)
+	return PriceUsageFactWithMemo(input, resolver, nil)
 }
 
-func priceUsageFactWithMemo(
-	input usagePriceInput, resolver *export.PricingResolver, memo *UsageRateMemo,
+func PriceUsageFactWithMemo(
+	input UsagePriceInput, resolver *export.PricingResolver, memo *UsageRateMemo,
 ) (usagePriceResult, error) {
 	model := input.ReportedModel
 	if model == "" {
@@ -317,7 +317,7 @@ func buildUsageDailyContributions(
 	for _, survivor := range survivors {
 		fact := survivor.Fact
 		timestamp := fact.Fact.RawTimestamp
-		priced, err := priceUsageFact(usagePriceInput{
+		priced, err := priceUsageFact(UsagePriceInput{
 			Fact: fact.Fact, Timestamp: timestamp, ReportedModel: fact.Model,
 			ProviderID: fact.Fact.ProviderID,
 		}, resolver)
@@ -479,7 +479,7 @@ func scanUsageRollupFactRow(rows *sql.Rows) (usageRollupFact, error) {
 	return item, nil
 }
 
-func bindUsageRollupFactSession(item *usageRollupFact, session usageQuerySession) {
+func bindUsageRollupFactSession(item *usageRollupFact, session UsageQuerySession) {
 	item.AttributionSessionID = item.SourceSessionID
 	item.Agent, item.Model = session.Agent, item.Fact.Model
 	item.EffectiveMillis, item.EffectiveNanos = item.Fact.TimestampMillis, item.Fact.TimestampNanos
@@ -491,7 +491,7 @@ func bindUsageRollupFactSession(item *usageRollupFact, session usageQuerySession
 }
 
 func loadUsageRollupFacts(
-	ctx context.Context, conn *sql.Conn, sessions map[string]usageQuerySession,
+	ctx context.Context, conn *sql.Conn, sessions map[string]UsageQuerySession,
 ) ([]usageRollupFact, error) {
 	ids := make([]string, 0, len(sessions))
 	for id := range sessions {
@@ -691,7 +691,7 @@ func (b *usageAccountTotalsBuilder) add(fact usageRollupFact) error {
 		b.exceptions = append(b.exceptions, fact)
 		return nil
 	}
-	priced, err := priceUsageFact(usagePriceInput{
+	priced, err := priceUsageFact(UsagePriceInput{
 		Fact: fact.Fact, Timestamp: fact.Fact.RawTimestamp,
 		ReportedModel: fact.Model, ProviderID: fact.Fact.ProviderID,
 	}, b.resolver)
@@ -750,7 +750,7 @@ func (b *usageAccountTotalsBuilder) result() []usageAccountTotal {
 }
 
 func buildUsageRollupSessions(
-	facts []usageRollupFact, sessions map[string]usageQuerySession,
+	facts []usageRollupFact, sessions map[string]UsageQuerySession,
 	versions map[string]usageSourceVersion, fills map[string]usageFillResult,
 	location *time.Location, pricing *UsagePricingIdentities,
 	cross usageDedupIdentitySet,

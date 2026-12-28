@@ -35,11 +35,11 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 	lanes := []waitLane{
 		{
 			name:  "bulk read",
-			slots: bulkReadSlots,
+			slots: BulkReadSlots,
 			acquire: func(d *DB, ctx context.Context) (func(), error) {
 				return d.AcquireBulkRead(ctx)
 			},
-			lane:  func(d *DB) *readerLane { return &d.bulkReads },
+			lane:  func(d *DB) *readerLane { return &d.BulkReads },
 			stats: func(diag *walDiagnostics) *sql.DBStats { return &diag.bulkStats },
 			cases: []waitCase{
 				{"admitted wait", false, 2 * time.Second, true, false, true},

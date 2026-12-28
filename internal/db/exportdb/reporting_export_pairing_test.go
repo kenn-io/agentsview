@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -250,7 +251,7 @@ func perHourPairingReportingHoursFromSource(
 	query.Bucket = activity.BucketSpec{Unit: activity.BucketMinute, NominalSeconds: int(bucket / time.Second)}
 	resolver := export.NewPricingResolver(source.pricing)
 	sessionUsageCandidates := source.usageCandidates
-	sessionUsage, _, err := db.MaterializeActivityReportUsageCandidates(
+	sessionUsage, _, err := analyticsdb.MaterializeActivityReportUsageCandidates(
 		sessionUsageCandidates, nil, nil, nil, resolver, nil, false,
 	)
 	if err != nil {

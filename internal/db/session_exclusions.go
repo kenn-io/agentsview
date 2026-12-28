@@ -45,7 +45,7 @@ func BuildSessionExclusionCountsSQL(f SessionFilter, dialect QueryDialect) (stri
 }
 
 // CountSessionExclusions executes the shared aggregate for every list backend.
-func CountSessionExclusions(ctx context.Context, q messageRowsQuerier, f SessionFilter, dialect QueryDialect) (int, *SessionExclusionCounts, error) {
+func CountSessionExclusions(ctx context.Context, q MessageRowsQuerier, f SessionFilter, dialect QueryDialect) (int, *SessionExclusionCounts, error) {
 	query, args := BuildSessionExclusionCountsSQL(f, dialect)
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -72,7 +72,7 @@ func CountSessionExclusions(ctx context.Context, q messageRowsQuerier, f Session
 }
 
 // LoadChildren preserves flat counts and the visible page if the probe fails.
-func (c *SessionExclusionCounts) LoadChildren(ctx context.Context, q messageRowsQuerier, f SessionFilter, dialect QueryDialect, visible int) {
+func (c *SessionExclusionCounts) LoadChildren(ctx context.Context, q MessageRowsQuerier, f SessionFilter, dialect QueryDialect, visible int) {
 	if c == nil || f.ExclusionCounts == nil || !*f.ExclusionCounts || f.IDs != nil || f.HasAnnotationFilter() {
 		return
 	}

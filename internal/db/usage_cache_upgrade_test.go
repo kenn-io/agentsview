@@ -68,7 +68,7 @@ func TestUsageCacheUpgradePreservesWarmFacts(t *testing.T) {
 	cache, err := database.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	var extracted []usageSourceVersion
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
 	var installed int
 	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
 	freshPath, freshOld, _ := copyUsageFixture(t, 23)
@@ -258,7 +258,7 @@ func TestUsageCacheUpgradeSkipsCorruptNewer(t *testing.T) {
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_facts`).Scan(&got))
 	assert.Equal(t, facts, got)
 	var extracted []usageSourceVersion
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
 	_, err = database.GetDailyUsage(t.Context(), UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Empty(t, extracted)
@@ -285,7 +285,7 @@ func TestUsageCacheUpgradeReleasedFacts(t *testing.T) {
 	assert.Zero(t, zones)
 	assert.Empty(t, readUsageCacheMetadata(t, cache.DB)[usageCacheMetadataBackfillCompletedAt])
 	var extracted []string
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 		for _, version := range versions {
 			extracted = append(extracted, version.SessionID)
 		}
@@ -343,7 +343,7 @@ func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
 			cache, err := database.UsageCache.Generation(t.Context(), id)
 			require.NoError(t, err)
 			var extracted []string
-			cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+			cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 				for _, version := range versions {
 					extracted = append(extracted, version.SessionID)
 				}
@@ -439,7 +439,7 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	cache, err := reopened.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	var extracted int
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted += len(versions) }
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted += len(versions) }
 	var installed int
 	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
 

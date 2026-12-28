@@ -100,7 +100,7 @@ func ensureConversationSchemaOptionsLocked(ctx context.Context, w *WriteHandle, 
 		return fmt.Errorf("creating conversation export state: %w", err)
 	}
 	columns := make(migrationColumns)
-	queryRow := func(query string, args ...any) rowScanner { return tx.QueryRowContext(ctx, query, args...) }
+	queryRow := func(query string, args ...any) RowScanner { return tx.QueryRowContext(ctx, query, args...) }
 	exec := func(query string, args ...any) (sql.Result, error) { return tx.ExecContext(ctx, query, args...) }
 	added, err := columns.applyColumnMigrations([]schemaColumnMigration{
 		{"conversation_messages", "visible_digest", "ALTER TABLE conversation_messages ADD COLUMN visible_digest TEXT NOT NULL DEFAULT ''"},

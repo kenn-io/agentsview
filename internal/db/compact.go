@@ -50,7 +50,7 @@ const (
 // and exercise caller-cancellation after the point of no return.
 var (
 	compactTestHookDuringBuild  func()
-	compactTestHookAfterInstall func()
+	CompactTestHookAfterInstall func()
 	linkCompactFile             = linkStagedFile
 	compactProgressInterval     = 15 * time.Second
 )
@@ -484,8 +484,8 @@ func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *C
 	if err := db.installCompactCandidate(ctx, op); err != nil {
 		return err
 	}
-	if compactTestHookAfterInstall != nil {
-		compactTestHookAfterInstall()
+	if CompactTestHookAfterInstall != nil {
+		CompactTestHookAfterInstall()
 	}
 
 	// Point of no return passed: verification and commit must finish even if
@@ -776,7 +776,7 @@ func checkpointWALTruncateConn(ctx context.Context, conn *sql.DB) error {
 // serving again before the error returns.
 func (db *DB) installCompactCandidate(ctx context.Context, op *compactOperation) error {
 	db.Mu.Lock()
-	resumeReads := db.pauseReadsLocked()
+	resumeReads := db.PauseReadsLocked()
 	defer resumeReads()
 	if err := db.closeConnectionsLocked(ctx); err != nil {
 		return db.reopenUnchangedAfterSwapFailureLocked(
@@ -877,7 +877,7 @@ func (db *DB) restoreOriginalAfterSwapFailureLocked(primary error, op *compactOp
 // restoring the backup is lossless.
 func (db *DB) rollbackCompactInstall(ctx context.Context, primary error, op *compactOperation) error {
 	db.Mu.Lock()
-	resumeReads := db.pauseReadsLocked()
+	resumeReads := db.PauseReadsLocked()
 	defer resumeReads()
 	if err := db.closeConnectionsLocked(ctx); err != nil {
 		// The installed candidate keeps serving reads; the barrier stays up

@@ -3020,9 +3020,9 @@ func removeGeneratedIdentitySnapshotsWithoutSource(
 	return nil
 }
 
-// sanitizedSourceDataVersion is the first data version at which write
+// SanitizedSourceDataVersion is the first data version at which write
 // paths into an archive sanitize message content, tool result content,
-// and tool result events: dataVersion 58 forced a full resync that
+// and tool result events: DataVersion 58 forced a full resync that
 // re-ingested live sessions through SanitizeUTF8 and ran the copy-time
 // sanitize pass over preserved orphans, and later writers sanitize at
 // ingest. Copying from a source at or above this version skips those
@@ -3031,14 +3031,14 @@ func removeGeneratedIdentitySnapshotsWithoutSource(
 //
 // sanitizedInputSourceDataVersion is the same watermark for
 // tool_calls.input_json, which ingest did not sanitize until
-// dataVersion 59. Sources between the two versions only pay the
+// DataVersion 59. Sources between the two versions only pay the
 // single-column input pass.
 //
-// Bump the relevant constant to the then-current dataVersion if
+// Bump the relevant constant to the then-current DataVersion if
 // SanitizeUTF8 ever gains rules that must apply to already-stored
 // rows.
 const (
-	sanitizedSourceDataVersion      = 58
+	SanitizedSourceDataVersion      = 58
 	sanitizedInputSourceDataVersion = 59
 )
 
@@ -3062,7 +3062,7 @@ func sanitizeCopiedSessionContent(
 			return err
 		}
 	}
-	if sourceVersion >= sanitizedSourceDataVersion {
+	if sourceVersion >= SanitizedSourceDataVersion {
 		return nil
 	}
 	if err := sanitizeCopiedMessageContent(ctx, tx, tempIDsTable); err != nil {

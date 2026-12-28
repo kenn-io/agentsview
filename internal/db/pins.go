@@ -29,7 +29,7 @@ type PinnedMessage struct {
 
 const pinnedBaseCols = `id, session_id, message_id, ordinal, note, created_at`
 
-func scanPinnedRow(rs rowScanner) (PinnedMessage, error) {
+func scanPinnedRow(rs RowScanner) (PinnedMessage, error) {
 	var p PinnedMessage
 	err := rs.Scan(
 		&p.ID, &p.SessionID, &p.MessageID,
@@ -38,7 +38,7 @@ func scanPinnedRow(rs rowScanner) (PinnedMessage, error) {
 	return p, err
 }
 
-func scanPinnedRowWithContent(rs rowScanner) (PinnedMessage, error) {
+func scanPinnedRowWithContent(rs RowScanner) (PinnedMessage, error) {
 	var p PinnedMessage
 	err := rs.Scan(
 		&p.ID, &p.SessionID, &p.MessageID,
@@ -117,7 +117,7 @@ func (db *DB) ListPinnedMessages(
 	return pinnedMessagesWithQuerier(ctx, db.Reader(), sessionID, project)
 }
 
-func pinnedMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID, project string) ([]PinnedMessage, error) {
+func pinnedMessagesWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID, project string) ([]PinnedMessage, error) {
 	var query string
 	var args []any
 	if sessionID != "" {

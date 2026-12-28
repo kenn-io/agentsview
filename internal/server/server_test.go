@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -2809,7 +2810,7 @@ func TestGetStats(t *testing.T) {
 	w := te.get(t, "/api/v1/stats")
 	assertStatus(t, w, http.StatusOK)
 
-	resp := decode[db.Stats](t, w)
+	resp := decode[analyticsdb.Stats](t, w)
 	if resp.SessionCount != 1 {
 		require.FailNowf(t, "test failed", "expected 1 session, got %d",
 			resp.SessionCount)
@@ -2835,7 +2836,7 @@ func TestGetStats_ExcludeOneShotDefault(t *testing.T) {
 	// Default: exclude one-shot sessions.
 	w := te.get(t, "/api/v1/stats")
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.Stats](t, w)
+	resp := decode[analyticsdb.Stats](t, w)
 	if resp.SessionCount != 1 {
 		assert.Failf(t, "test failed", "default: session_count = %d, want 1",
 			resp.SessionCount)
@@ -2848,7 +2849,7 @@ func TestGetStats_ExcludeOneShotDefault(t *testing.T) {
 	// Explicit include: all sessions.
 	w = te.get(t, "/api/v1/stats?include_one_shot=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.Stats](t, w)
+	resp = decode[analyticsdb.Stats](t, w)
 	if resp.SessionCount != 2 {
 		assert.Failf(t, "test failed", "include: session_count = %d, want 2",
 			resp.SessionCount)
@@ -2887,25 +2888,25 @@ func TestSessionStats_DefaultVisibilityMatchesListDefaults(t *testing.T) {
 
 	w := te.get(t, "/api/v1/session-stats")
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.SessionStats](t, w)
+	resp := decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 1, resp.Totals.SessionsAll, "default sessions_all")
 	assert.Equal(t, 10, resp.Totals.MessagesTotal, "default messages_total")
 
 	w = te.get(t, "/api/v1/session-stats?include_one_shot=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SessionStats](t, w)
+	resp = decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 2, resp.Totals.SessionsAll, "include_one_shot sessions_all")
 	assert.Equal(t, 15, resp.Totals.MessagesTotal, "include_one_shot messages_total")
 
 	w = te.get(t, "/api/v1/session-stats?include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SessionStats](t, w)
+	resp = decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 2, resp.Totals.SessionsAll, "include_automated sessions_all")
 	assert.Equal(t, 16, resp.Totals.MessagesTotal, "include_automated messages_total")
 
 	w = te.get(t, "/api/v1/session-stats?include_one_shot=true&include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SessionStats](t, w)
+	resp = decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 3, resp.Totals.SessionsAll, "include_all sessions_all")
 	assert.Equal(t, 21, resp.Totals.MessagesTotal, "include_all messages_total")
 }

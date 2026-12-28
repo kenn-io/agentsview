@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -251,14 +253,14 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runAll(b, New(ro), f.activeSince, true, f.activeCount)
+		runAll(b, New(analyticsdb.New(ro)), f.activeSince, true, f.activeCount)
 	})
 	b.Run("all_cold_cache", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, false)
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runAll(b, New(ro), f.activeSince, true, f.activeCount)
+		runAll(b, New(analyticsdb.New(ro)), f.activeSince, true, f.activeCount)
 	})
 	// Root-only windows that include one-shot and automated sessions, as
 	// reporting clients request them. The wide window matches more roots
@@ -273,7 +275,7 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		// Sessions 2000..7999 are active; every fifth one is a child.
 		since := time.Date(2026, 4, 1, 0, 10, 0, 0, time.UTC).
 			Add(2000 * 11 * time.Minute).Format(time.RFC3339)
-		runAll(b, New(ro), since, false, 4800)
+		runAll(b, New(analyticsdb.New(ro)), since, false, 4800)
 	})
 	b.Run("all_warm_cache_roots_tiny", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
@@ -284,14 +286,14 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		// so the export loads their rollups in chunks.
 		since := time.Date(2026, 4, 1, 0, 10, 0, 0, time.UTC).
 			Add(7800 * 11 * time.Minute).Format(time.RFC3339)
-		runAll(b, New(ro), since, false, 160)
+		runAll(b, New(analyticsdb.New(ro)), since, false, 160)
 	})
 	b.Run("all_warm_cache_roots_narrow", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runAll(b, New(ro), f.activeSince, false, f.activeCount*4/5)
+		runAll(b, New(analyticsdb.New(ro)), f.activeSince, false, f.activeCount*4/5)
 	})
 	b.Run("fields_start_folder", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, false)
@@ -299,7 +301,7 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 			`INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'bench-machine')`)
 		require.NoError(b, err)
 		roCore, err := db.OpenReadOnly(b.Context(), f.path)
-		ro := New(roCore)
+		ro := New(analyticsdb.New(roCore))
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
 		ro.SetReportingMachine("bench-machine")
@@ -324,14 +326,14 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runPaginated(b, New(ro), f.activeSince, f.activeCount, 0)
+		runPaginated(b, New(analyticsdb.New(ro)), f.activeSince, f.activeCount, 0)
 	})
 	b.Run("v8_paginated_warm_cache", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, true)
 		ro, err := db.OpenReadOnly(b.Context(), f.path)
 		require.NoError(b, err)
 		b.Cleanup(func() { _ = ro.Close() })
-		runPaginated(b, New(ro), f.activeSince, f.activeCount, export.SessionSummaryIDOrderSchemaVersion)
+		runPaginated(b, New(analyticsdb.New(ro)), f.activeSince, f.activeCount, export.SessionSummaryIDOrderSchemaVersion)
 	})
 }
 
@@ -364,7 +366,7 @@ func BenchmarkSessionExportFolderFields(b *testing.B) {
 	run := func(tc benchCase) {
 		b.Run(tc.name, func(b *testing.B) {
 			opts := SessionExportOptions{Fields: tc.fields, Filter: db.SessionFilter{Project: tc.project}}
-			pages, err := New(fixture.db).ExportAllSessionSummaries(b.Context(), opts)
+			pages, err := New(analyticsdb.New(fixture.db)).ExportAllSessionSummaries(b.Context(), opts)
 			require.NoError(b, err)
 			total := 0
 			for _, page := range pages {
@@ -379,7 +381,7 @@ func BenchmarkSessionExportFolderFields(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				_, err := New(fixture.db).ExportAllSessionSummaries(b.Context(), opts)
+				_, err := New(analyticsdb.New(fixture.db)).ExportAllSessionSummaries(b.Context(), opts)
 				require.NoError(b, err)
 			}
 		})

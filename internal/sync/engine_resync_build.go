@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -113,7 +114,7 @@ func (e *Engine) resyncBuildLocked(
 		// A disabled ICodeMate provider discovers nothing, so its CLI JSONL
 		// rows are preserved rather than rediscovered and must leave the
 		// protected count with the container rows.
-		excludedAgents := []db.RebuildAgentExclusion{
+		excludedAgents := []analyticsdb.RebuildAgentExclusion{
 			{Agent: string(parser.AgentOpenCode)},
 			{Agent: string(parser.AgentKilo)},
 			{Agent: string(parser.AgentMiMoCode)},
@@ -127,7 +128,7 @@ func (e *Engine) resyncBuildLocked(
 		}
 		for _, agent := range disabledStorage {
 			excludedAgents = append(
-				excludedAgents, db.RebuildAgentExclusion{Agent: string(agent)},
+				excludedAgents, analyticsdb.RebuildAgentExclusion{Agent: string(agent)},
 			)
 		}
 		localOldFileSessions, err = origDB.FileBackedSessionCountForRebuildOwner(

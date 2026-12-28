@@ -124,7 +124,7 @@ func newContentSessions(ctx context.Context, q SessionExportQuerier, f ContentSe
 	wide := false
 	var err error
 	if f.SessionID == "" {
-		wide, err = indexHasColumns(ctx, q, "idx_sessions_search_recency", searchRecencyIndexColumns)
+		wide, err = IndexHasColumns(ctx, q, "idx_sessions_search_recency", searchRecencyIndexColumns)
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +254,7 @@ func (s *contentSessions) rowsAtLeast(ctx context.Context, table string, require
 // listScopeSessions lists the sessions matching where, newest first, then by
 // ID.
 func listScopeSessions(
-	ctx context.Context, q messageRowsQuerier, where string, args []any, sessionID string, capMessages int64,
+	ctx context.Context, q MessageRowsQuerier, where string, args []any, sessionID string, capMessages int64,
 ) ([]contentSession, bool, error) {
 	query, err := scopeSessionsSQL(ctx, q, where, sessionID)
 	if err != nil {
@@ -290,9 +290,9 @@ func listScopeSessions(
 // Before deferred maintenance widens that index, it returns the plain query,
 // which gives the same order: julianday of an empty string and of NULL are
 // both NULL.
-func scopeSessionsSQL(ctx context.Context, q messageRowsQuerier, where, sessionID string) (string, error) {
+func scopeSessionsSQL(ctx context.Context, q MessageRowsQuerier, where, sessionID string) (string, error) {
 	if sessionID == "" {
-		wide, err := indexHasColumns(ctx, q, "idx_sessions_search_recency", searchRecencyIndexColumns)
+		wide, err := IndexHasColumns(ctx, q, "idx_sessions_search_recency", searchRecencyIndexColumns)
 		if err != nil {
 			return "", err
 		}

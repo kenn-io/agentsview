@@ -17,9 +17,9 @@ func TestArchiveOnlyPreservesPendingRebuild(t *testing.T) {
 		wantRaw     int
 		stale       bool
 	}{
-		{"pending archive", dataVersion - 1, true, (1 << 20) + dataVersion - 1, true},
-		{"current archive", dataVersion, true, (1 << 20) + dataVersion, false},
-		{"ordinary archive", dataVersion, false, dataVersion, false},
+		{"pending archive", DataVersion - 1, true, (1 << 20) + DataVersion - 1, true},
+		{"current archive", DataVersion, true, (1 << 20) + DataVersion, false},
+		{"ordinary archive", DataVersion, false, DataVersion, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
@@ -43,7 +43,7 @@ func TestArchiveOnlyPreservesPendingRebuild(t *testing.T) {
 			assert.Equal(t, tc.wantRaw, raw)
 			if tc.archiveOnly {
 				require.ErrorIs(t, reopened.RequireSourceSync(ctx), ErrArchiveOnly)
-				assert.Greater(t, raw, dataVersion, "readers without archive-only support reject the encoded version")
+				assert.Greater(t, raw, DataVersion, "readers without archive-only support reject the encoded version")
 			} else {
 				assert.NoError(t, reopened.RequireSourceSync(ctx))
 			}
@@ -68,5 +68,5 @@ func TestArchiveOnlySurvivesRebuildMetadataCopy(t *testing.T) {
 	require.ErrorIs(t, reopened.RequireSourceSync(ctx), ErrArchiveOnly)
 	var raw int
 	require.NoError(t, reopened.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&raw))
-	assert.Equal(t, (1<<20)+dataVersion, raw)
+	assert.Equal(t, (1<<20)+DataVersion, raw)
 }

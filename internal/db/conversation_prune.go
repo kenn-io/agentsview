@@ -123,7 +123,7 @@ func requireConversationGenerationTx(ctx context.Context, tx SessionExportQuerie
 // database generation, which an empty generation takes from the scan, and
 // stops if a resync replaced the archive.
 func (db *DB) pruneConversationTombstonesThrough(ctx context.Context, through int64, generation string) (int64, error) {
-	floor, maxRowID, generation, err := db.scanConversationTombstones(ctx, through, generation)
+	floor, maxRowID, generation, err := db.ScanConversationTombstones(ctx, through, generation)
 	if err != nil || floor == 0 {
 		return 0, err
 	}
@@ -164,10 +164,10 @@ func raiseConversationPrunedFloorTx(ctx context.Context, tx *sql.Tx, floor int64
 	return err
 }
 
-// scanConversationTombstones finds the newest prunable revision and the
+// ScanConversationTombstones finds the newest prunable revision and the
 // highest rowid to visit. The scan reads the whole index, so it waits in the
 // bulk-read lane instead of holding the writer or a quick reader.
-func (db *DB) scanConversationTombstones(ctx context.Context, through int64, generation string) (floor, maxRowID int64, current string, err error) {
+func (db *DB) ScanConversationTombstones(ctx context.Context, through int64, generation string) (floor, maxRowID int64, current string, err error) {
 	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return 0, 0, "", err

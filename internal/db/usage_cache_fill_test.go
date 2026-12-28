@@ -6,10 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,270 +23,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
-
-func TestBulkReadEntryPointsWaitInLane(t *testing.T) {
-	t.Run("saturated lane", func(t *testing.T) { testBulkReadEntryPoints(t, true) })
-	t.Run("one reader connection", func(t *testing.T) { testBulkReadEntryPoints(t, false) })
-}
-
-func testBulkReadEntryPoints(t *testing.T, blocked bool) {
-	t.Helper()
-	database := usageCandidateFixture(t)
-	message := asstMsgAt("inside-message", 1, "skill call", "2026-08-10T10:01:00Z")
-	message.HasToolUse = true
-	message.ToolCalls = []ToolCall{
-		{SessionID: "inside-message", ToolName: "Skill", Category: "Skill", SkillName: "review-code"},
-		{SessionID: "inside-message", ToolName: "Edit", Category: "Edit", FilePath: "example.go", CallIndex: 1},
-	}
-	insertMessages(t, database, message)
-	database.RawReader().SetMaxOpenConns(1)
-	filter := AnalyticsFilter{From: "2026-08-01", To: "2026-08-20", Timezone: "UTC"}
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
-	require.NoError(t, err)
-	defer snapshot.Close()
-	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
-	require.NoError(t, err)
-	q, err := activity.ResolveQuery(activity.QueryInput{
-		Preset: "day", Date: "2026-08-10", Timezone: "UTC",
-	}, time.Now())
-	require.NoError(t, err)
-	if blocked {
-		for range bulkReadSlots {
-			release, err := database.AcquireBulkRead(t.Context())
-			require.NoError(t, err)
-			defer release()
-		}
-	}
-	for _, tc := range []struct {
-		name        string
-		read        func(context.Context) error
-		wantError   error
-		blockedOnly bool
-	}{
-		{"summary", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsSummary(ctx, filter)
-			return err
-		}, nil, false},
-		{"activity", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsActivity(ctx, filter, "day")
-			return err
-		}, nil, false},
-		{"heatmap", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsHeatmap(ctx, filter, "messages")
-			return err
-		}, nil, false},
-		{"projects", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsProjects(ctx, filter)
-			return err
-		}, nil, false},
-		{"project inventory", func(ctx context.Context) error {
-			_, err := database.GetProjectInventory(ctx, ProjectDateFilter{})
-			return err
-		}, nil, false},
-		{"hour of week", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsHourOfWeek(ctx, filter)
-			return err
-		}, nil, false},
-		{"session shape", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsSessionShape(ctx, filter)
-			return err
-		}, nil, false},
-		{"tools", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsTools(ctx, filter)
-			return err
-		}, nil, false},
-		{"skills", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsSkills(ctx, filter, "week")
-			return err
-		}, nil, false},
-		{"velocity", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsVelocity(ctx, filter)
-			return err
-		}, nil, false},
-		{"signals", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsSignals(ctx, filter)
-			return err
-		}, nil, false},
-		{"signal sessions", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsSignalSessions(ctx, filter, "outcome_completed", 10)
-			return err
-		}, nil, false},
-		{"tool signal sessions", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsSignalSessions(ctx, filter, "tool_empty_rate", 10)
-			return err
-		}, nil, false},
-		{"top sessions", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsTopSessions(ctx, filter, "messages")
-			return err
-		}, nil, false},
-		{"session stats", func(ctx context.Context) error {
-			_, err := database.GetSessionStats(ctx, StatsFilter{Since: "2026-08-01", Until: "2026-08-21", Timezone: "UTC"})
-			return err
-		}, nil, false},
-		{"embeddable units", func(ctx context.Context) error {
-			var units []EmbeddableUnit
-			_, err := database.ScanEmbeddableUnits(ctx, "", false, nil, UncappedRunRunes, func(unit EmbeddableUnit) error {
-				units = append(units, unit)
-				return nil
-			})
-			if blocked {
-				assert.Empty(t, units)
-			}
-			return err
-		}, nil, false},
-		{"recall embedding units", func(ctx context.Context) error {
-			var units []EmbeddableUnit
-			_, err := database.ScanRecallEmbeddingUnits(ctx, "", func(unit EmbeddableUnit) error {
-				units = append(units, unit)
-				return nil
-			})
-			if blocked {
-				assert.Empty(t, units)
-			}
-			return err
-		}, nil, false},
-		{"recent file activity", func(ctx context.Context) error {
-			_, err := database.RecentFileActivity(ctx, RecentFileActivityParams{})
-			return err
-		}, nil, false},
-		{"trends", func(ctx context.Context) error {
-			_, err := database.GetTrendsTerms(ctx, filter, []TrendTermInput{{Term: "test"}}, "week")
-			return err
-		}, nil, false},
-		{"activity artifacts", func(ctx context.Context) error {
-			_, err := database.BuildActivityReportArtifacts(ctx, filter, q, nil)
-			return err
-		}, nil, true},
-		{"usage capture", func(ctx context.Context) error {
-			captured, err := database.captureUsageQuery(ctx, UsageFilter{}, usageQueryKindToken)
-			if err != nil {
-				return err
-			}
-			defer captured.Close()
-			return nil
-		}, nil, true},
-		{"usage source recheck", func(ctx context.Context) error {
-			_, _, err := cache.fill.recheckSourceVersions(ctx, snapshot.Versions)
-			return err
-		}, nil, true},
-		{"usage backfill activity", func(ctx context.Context) error {
-			_, err := database.usageBackfillActivity(ctx)
-			return err
-		}, nil, false},
-		{"usage extraction", func(ctx context.Context) error {
-			spool, versions, err := cache.fill.extractSessions(ctx, snapshot.Versions, nil)
-			if spool != nil {
-				defer spool.Close()
-			}
-			if blocked {
-				assert.Nil(t, spool)
-				assert.Nil(t, versions)
-			}
-			return err
-		}, nil, false},
-		{"Cursor batch", func(ctx context.Context) error {
-			_, _, err := cache.fill.readCursorBatch(ctx, 0, snapshot.CursorHighWater)
-			return err
-		}, nil, false},
-		{"conversation tombstone scan", func(ctx context.Context) error {
-			_, _, _, err := database.scanConversationTombstones(ctx, math.MaxInt64, "")
-			return err
-		}, nil, false},
-		{"unsupported signal", func(ctx context.Context) error {
-			_, err := database.GetAnalyticsSignalSessions(ctx, filter, "unsupported", 10)
-			return err
-		}, ErrUnsupportedAnalyticsSignal, false},
-		{"invalid stats timezone", func(ctx context.Context) error {
-			_, err := database.GetSessionStats(ctx, StatsFilter{Timezone: "invalid"})
-			return err
-		}, &StatsInputError{}, false},
-		{"invalid stats window", func(ctx context.Context) error {
-			_, err := database.GetSessionStats(ctx, StatsFilter{Since: "2026-08-11", Until: "2026-08-10"})
-			return err
-		}, &StatsInputError{}, false},
-		{"invalid regex", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, ContentSearchFilter{Pattern: "[", Mode: "regex"})
-			return err
-		}, &SearchInputError{}, false},
-		{"invalid terms scope", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, ContentSearchFilter{Pattern: "question", Mode: "terms", Scope: "invalid"})
-			return err
-		}, &SearchInputError{}, false},
-		{"invalid substring source", func(ctx context.Context) error {
-			_, err := database.SearchContent(ctx, ContentSearchFilter{Pattern: "skill", Mode: "substring", Sources: []string{"invalid"}})
-			return err
-		}, &SearchInputError{}, false},
-	} {
-		if !blocked && tc.wantError != nil {
-			continue
-		}
-		if !blocked && tc.blockedOnly {
-			continue
-		}
-		t.Run(tc.name, func(t *testing.T) {
-			budget := 30 * time.Second
-			if blocked && tc.wantError == nil {
-				budget = 25 * time.Millisecond
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), budget)
-			defer cancel()
-			err := tc.read(ctx)
-			if tc.wantError != nil {
-				if statsError, ok := errors.AsType[*StatsInputError](tc.wantError); ok {
-					require.ErrorAs(t, err, &statsError)
-				} else if searchError, ok := errors.AsType[*SearchInputError](tc.wantError); ok {
-					require.ErrorAs(t, err, &searchError)
-				} else {
-					require.ErrorIs(t, err, tc.wantError)
-				}
-				require.NoError(t, ctx.Err())
-			} else if blocked {
-				require.ErrorIs(t, err, context.DeadlineExceeded)
-			} else {
-				require.NoError(t, err, "bulk holder must complete with one reader connection")
-			}
-			if blocked {
-				assert.Zero(t, database.RawReader().Stats().InUse)
-			}
-		})
-	}
-	if !blocked {
-		return
-	}
-	for _, tc := range []struct {
-		mode, sessionID, pattern, snippet string
-	}{
-		{"substring", "inside-message", "skill", "skill call"},
-		{"terms", "user-only", "question", "question"},
-		{"regex", "inside-message", "skill", "skill call"},
-	} {
-		t.Run("session-scoped "+tc.mode+" search bypasses lane", func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-			defer cancel()
-			page, err := database.SearchContent(ctx, ContentSearchFilter{Pattern: tc.pattern, Mode: tc.mode, SessionID: tc.sessionID, Sources: []string{"messages"}, IncludeOneShot: true})
-			require.NoError(t, err)
-			require.Len(t, page.Matches, 1)
-			assert.Equal(t, tc.sessionID, page.Matches[0].SessionID)
-			assert.Equal(t, tc.snippet, page.Matches[0].Snippet)
-			require.NoError(t, ctx.Err())
-			assert.Zero(t, database.RawReader().Stats().InUse)
-		})
-	}
-	t.Run("fts search bypasses lane", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		defer cancel()
-		page, err := database.SearchContent(ctx, ContentSearchFilter{Pattern: "skill", Mode: "fts", Sources: []string{"messages"}})
-		require.NoError(t, err)
-		require.Len(t, page.Matches, 1)
-		assert.Equal(t, "inside-message", page.Matches[0].SessionID)
-		require.NoError(t, ctx.Err())
-		assert.Zero(t, database.RawReader().Stats().InUse)
-	})
-}
 
 func TestUsageCacheFillInstallsCompleteSessionFacts(t *testing.T) {
 	t.Parallel()
@@ -315,13 +52,13 @@ func TestUsageCacheFillInstallsCompleteSessionFacts(t *testing.T) {
 		OccurredAt: "2026-06-01T09:00:00Z", DedupKey: "event-1",
 	}}))
 
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{
+	snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 	}, usageQueryKindActivity)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	results, err := cache.fill.Ensure(
+	results, err := cache.Fill.Ensure(
 		t.Context(), snapshot.Versions, snapshot.CursorHighWater,
 	)
 	require.NoError(t, err)
@@ -370,11 +107,11 @@ func TestUsageCacheFillPreservesMessageTimestampOrder(t *testing.T) {
 		{SessionID: "session-b", Ordinal: 0, Role: "assistant", Timestamp: "2026-08-10T09:01:00Z", Model: "model", TokenUsage: json.RawMessage(`{"input_tokens":5}`)},
 		{SessionID: "session-b", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-10T09:03:00Z", Model: "model", TokenUsage: json.RawMessage(`{"input_tokens":7}`)},
 	}))
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), snapshot.Versions, snapshot.CursorHighWater)
+	_, err = cache.Fill.Ensure(t.Context(), snapshot.Versions, snapshot.CursorHighWater)
 	require.NoError(t, err)
 
 	rows, err := cache.DB.QueryContext(t.Context(), `
@@ -449,7 +186,7 @@ func (r *countingUsageCacheStatementRunner) QueryContext(
 func TestReadUsageCachedSessionsCrossesChunkBoundary(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -498,7 +235,7 @@ func usageFactInstallFixture(tb testing.TB, count int, sessionIDs ...string) (*s
 		sessionIDs = []string{"session"}
 	}
 	database := testDB(tb)
-	snapshot, err := database.captureUsageQuery(tb.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(tb.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(tb, err)
 	defer snapshot.Close()
 	cache, err := database.UsageCache.Generation(tb.Context(), snapshot.DatabaseID)
@@ -698,12 +435,12 @@ func usageSpoolExtractionFixture(tb testing.TB, count int) (*DB, *usageCache) {
 		}
 	}
 	require.NoError(tb, database.InsertMessages(tb.Context(), messages))
-	snapshot, err := database.captureUsageQuery(tb.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(tb.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(tb, err)
 	defer snapshot.Close()
 	cache, err := database.UsageCache.Generation(tb.Context(), snapshot.DatabaseID)
 	require.NoError(tb, err)
-	_, err = cache.fill.Ensure(tb.Context(), snapshot.Versions, 0)
+	_, err = cache.Fill.Ensure(tb.Context(), snapshot.Versions, 0)
 	require.NoError(tb, err)
 	return database, cache
 }
@@ -748,7 +485,7 @@ func TestUsageSpoolRetainsOnlyChangedFacts(t *testing.T) {
 			require.NoError(t, database.InsertMessages(t.Context(), activities))
 			require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", events))
 			versions := []usageSourceVersion{{SessionID: "session"}}
-			_, err := cache.fill.fillSessionsDetached(t.Context(), versions)
+			_, err := cache.Fill.fillSessionsDetached(t.Context(), versions)
 			require.NoError(t, err)
 			// Simulate the dense layout from before fact kinds had separate ranges.
 			_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_facts SET fact_index = CASE
@@ -788,9 +525,9 @@ func TestUsageSpoolRetainsOnlyChangedFacts(t *testing.T) {
 					_, err := database.Writer().Exec(t.Context(), step.mutation)
 					require.NoError(t, err, step.name)
 				}
-				expected, err := cache.fill.captureFillInstallExpectations(t.Context(), versions)
+				expected, err := cache.Fill.captureFillInstallExpectations(t.Context(), versions)
 				require.NoError(t, err)
-				spool, extracted, err := cache.fill.extractSessions(t.Context(), versions, expected)
+				spool, extracted, err := cache.Fill.ExtractSessions(t.Context(), versions, expected)
 				require.NoError(t, err, step.name)
 				var spooled, total int
 				require.NoError(t, spool.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM facts`).Scan(&spooled))
@@ -798,12 +535,12 @@ func TestUsageSpoolRetainsOnlyChangedFacts(t *testing.T) {
 					WHERE session_id='session'`).Scan(&total))
 				assert.Equal(t, step.spooled, spooled, step.name)
 				assert.Equal(t, step.total, total, step.name)
-				_, lost, err := cache.fill.installSpool(t.Context(), spool,
+				_, lost, err := cache.Fill.installSpool(t.Context(), spool,
 					[]usageSourceVersion{extracted["session"]}, nil, expected, 0)
 				require.NoError(t, err, step.name)
 				assert.Empty(t, lost, step.name)
 				require.NoError(t, spool.Close())
-				full, _, err := cache.fill.extractSessions(t.Context(), versions, nil)
+				full, _, err := cache.Fill.ExtractSessions(t.Context(), versions, nil)
 				require.NoError(t, err)
 				want := usageSpoolFactValues(t, full.db, `SELECT * FROM facts ORDER BY fact_index`)
 				assert.Len(t, want, step.total, step.name)
@@ -864,9 +601,9 @@ func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
 		_, err := database.Writer().Exec(t.Context(), `UPDATE messages SET token_usage='{"input_tokens":99}' WHERE session_id='session' AND ordinal BETWEEN 1 AND 1000`)
 		require.NoError(t, err)
 		versions := []usageSourceVersion{{SessionID: "a-uncached"}, {SessionID: "session"}, {SessionID: "z-uncached"}}
-		expected, err := cache.fill.captureFillInstallExpectations(t.Context(), versions)
+		expected, err := cache.Fill.captureFillInstallExpectations(t.Context(), versions)
 		require.NoError(t, err)
-		spool, extracted, err := cache.fill.extractSessions(t.Context(), versions, expected)
+		spool, extracted, err := cache.Fill.ExtractSessions(t.Context(), versions, expected)
 		require.NoError(t, err)
 		defer spool.Close()
 		var count int
@@ -877,7 +614,7 @@ func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
 		for i := range versions {
 			versions[i] = extracted[versions[i].SessionID]
 		}
-		_, lost, err := cache.fill.installSpool(t.Context(), spool, versions, nil, expected, 0)
+		_, lost, err := cache.Fill.installSpool(t.Context(), spool, versions, nil, expected, 0)
 		require.NoError(t, err)
 		require.Empty(t, lost)
 		filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
@@ -891,21 +628,21 @@ func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
 func TestUsageSpoolFallsBackAfterCacheRevisionChanges(t *testing.T) {
 	t.Run("new cache entry", func(t *testing.T) {
 		database := usageCandidateFixture(t)
-		snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+		snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 		require.NoError(t, err)
 		defer snapshot.Close()
 		cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 		require.NoError(t, err)
 		versions := []usageSourceVersion{{SessionID: "inside-message"}}
-		expected, err := cache.fill.captureFillInstallExpectations(t.Context(), versions)
+		expected, err := cache.Fill.captureFillInstallExpectations(t.Context(), versions)
 		require.NoError(t, err)
 		require.False(t, expected["inside-message"].Exists)
-		spool, extracted, err := cache.fill.extractSessions(t.Context(), versions, expected)
+		spool, extracted, err := cache.Fill.ExtractSessions(t.Context(), versions, expected)
 		require.NoError(t, err)
 		defer spool.Close()
-		_, err = cache.fill.fillSessionsDetached(t.Context(), versions)
+		_, err = cache.Fill.fillSessionsDetached(t.Context(), versions)
 		require.NoError(t, err)
-		installed, lost, err := cache.fill.installSpool(t.Context(), spool,
+		installed, lost, err := cache.Fill.installSpool(t.Context(), spool,
 			[]usageSourceVersion{extracted["inside-message"]}, nil, expected, 0)
 		require.NoError(t, err)
 		assert.Empty(t, installed)
@@ -914,17 +651,17 @@ func TestUsageSpoolFallsBackAfterCacheRevisionChanges(t *testing.T) {
 	t.Run("changed revision", func(t *testing.T) {
 		_, cache := usageSpoolExtractionFixture(t, 8)
 		versions := []usageSourceVersion{{SessionID: "session"}}
-		expected, err := cache.fill.captureFillInstallExpectations(t.Context(), versions)
+		expected, err := cache.Fill.captureFillInstallExpectations(t.Context(), versions)
 		require.NoError(t, err)
-		_, err = cache.fill.fillSessionsDetached(t.Context(), versions)
+		_, err = cache.Fill.fillSessionsDetached(t.Context(), versions)
 		require.NoError(t, err)
-		spool, extracted, err := cache.fill.extractSessions(t.Context(), versions, expected)
+		spool, extracted, err := cache.Fill.ExtractSessions(t.Context(), versions, expected)
 		require.NoError(t, err)
 		defer spool.Close()
 		var rows int
 		require.NoError(t, spool.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM facts`).Scan(&rows))
 		assert.Equal(t, 8, rows, "a changed baseline requires the complete snapshot")
-		installed, lost, err := cache.fill.installSpool(t.Context(), spool,
+		installed, lost, err := cache.Fill.installSpool(t.Context(), spool,
 			[]usageSourceVersion{extracted["session"]}, nil, expected, 0)
 		require.NoError(t, err)
 		assert.Empty(t, installed)
@@ -955,7 +692,7 @@ func TestUsageSpoolInvalidatesOnlyChangedIdentityPeers(t *testing.T) {
 		SET source_uuid='new-identity' WHERE session_id='session' AND ordinal=1;
 		UPDATE sessions SET transcript_revision='changed' WHERE id='session'`)
 	require.NoError(t, err)
-	_, err = cache.fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
+	_, err = cache.Fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
 	require.NoError(t, err)
 	var afterRevision int64
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT install_revision
@@ -974,7 +711,7 @@ func BenchmarkUsageSpoolWarmSingleChange(b *testing.B) {
 		b.Run(fmt.Sprintf("messages=%d", count), func(b *testing.B) {
 			database, cache := usageSpoolExtractionFixture(b, count)
 			versions := []usageSourceVersion{{SessionID: "session"}}
-			expected, err := cache.fill.captureFillInstallExpectations(b.Context(), versions)
+			expected, err := cache.Fill.captureFillInstallExpectations(b.Context(), versions)
 			require.NoError(b, err)
 			_, err = database.Writer().Exec(b.Context(), `UPDATE messages
 				SET token_usage='{"input_tokens":11}' WHERE session_id='session' AND ordinal=0`)
@@ -982,7 +719,7 @@ func BenchmarkUsageSpoolWarmSingleChange(b *testing.B) {
 			var totalRows, totalBytes int64
 			b.ReportAllocs()
 			for b.Loop() {
-				spool, _, err := cache.fill.extractSessions(b.Context(), versions, expected)
+				spool, _, err := cache.Fill.ExtractSessions(b.Context(), versions, expected)
 				require.NoError(b, err)
 				var rows int64
 				require.NoError(b, spool.db.QueryRowContext(b.Context(), `SELECT COUNT(*) FROM facts`).Scan(&rows))
@@ -1011,7 +748,7 @@ func BenchmarkUsageFillWarmSingleChange(b *testing.B) {
 					SET token_usage=? WHERE session_id='session' AND ordinal=0`,
 					fmt.Sprintf(`{"input_tokens":%d}`, tokens))
 				require.NoError(b, err)
-				_, err = cache.fill.fillSessionsDetached(b.Context(), versions)
+				_, err = cache.Fill.fillSessionsDetached(b.Context(), versions)
 				require.NoError(b, err)
 			}
 		})
@@ -1028,21 +765,21 @@ func TestUsageFillEnsureRefillsOnlyChangedSessions(t *testing.T) {
 		insertSession(t, database, id, "project")
 		insertMessages(t, database, asstMsgAt(id, 0, "answer", "2026-08-10T10:00:00Z"))
 	}
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	require.Len(t, snapshot.Versions, 2)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	first, err := cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+	first, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 	insertMessages(t, database, asstMsgAt("changed", 1, "more", "2026-08-10T10:01:00Z"))
-	snapshot, err = database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err = database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	var extracted []string
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 		extracted = append(extracted, usageSourceVersionIDs(versions)...)
 	}
-	second, err := cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+	second, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"changed"}, extracted)
 	assert.Equal(t, first["unchanged"], second["unchanged"])
@@ -1056,8 +793,8 @@ func TestUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
 
 func testUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
@@ -1066,7 +803,7 @@ func testUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var extractions atomic.Int32
-	cache.fill.observer = usageFillObserver{
+	cache.Fill.observer = usageFillObserver{
 		beforeExtract: func([]usageSourceVersion) {
 			if extractions.Add(1) == 1 {
 				close(started)
@@ -1078,13 +815,13 @@ func testUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
 	defer cancel()
 	firstDone := make(chan error, 1)
 	go func() {
-		_, fillErr := cache.fill.Ensure(ctx, snapshot.Versions[:1], 0)
+		_, fillErr := cache.Fill.Ensure(ctx, snapshot.Versions[:1], 0)
 		firstDone <- fillErr
 	}()
 	<-started
 	secondDone := make(chan error, 1)
 	go func() {
-		_, fillErr := cache.fill.Ensure(
+		_, fillErr := cache.Fill.Ensure(
 			t.Context(), snapshot.Versions[:1], 0,
 		)
 		secondDone <- fillErr
@@ -1118,7 +855,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 			'{"input_tokens":10,"output_tokens":5}'
 		FROM sessions s CROSS JOIN (SELECT 0 AS ordinal UNION ALL SELECT 1) o`)
 	require.NoError(t, err)
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{Timezone: "UTC"}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), UsageFilter{Timezone: "UTC"}, UsageQueryKindToken)
 	require.NoError(t, err)
 	defer snapshot.Close()
 	require.Len(t, snapshot.Versions, sessions)
@@ -1127,7 +864,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	// A session can already be cached before the reader starts.
-	_, err = cache.fill.Ensure(ctx, snapshot.Versions[sessions-previouslyFilled:], 0)
+	_, err = cache.Fill.Ensure(ctx, snapshot.Versions[sessions-previouslyFilled:], 0)
 	require.NoError(t, err)
 	extracted := make(map[string]usageSourceVersion)
 	var started int
@@ -1137,7 +874,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
 	var mu sync.Mutex
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 		mu.Lock()
 		// Lost-install retries can extract a session again.
 		for _, version := range versions {
@@ -1204,8 +941,8 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 func TestUsageFillCoordinatorDoesNotJoinOlderSourceVersion(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -1213,7 +950,7 @@ func TestUsageFillCoordinatorDoesNotJoinOlderSourceVersion(t *testing.T) {
 	oldStarted := make(chan struct{})
 	newStarted := make(chan struct{})
 	releaseOld := make(chan struct{})
-	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+	cache.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 		if versions[0].TranscriptRevision == oldVersion.TranscriptRevision {
 			select {
 			case <-oldStarted:
@@ -1231,7 +968,7 @@ func TestUsageFillCoordinatorDoesNotJoinOlderSourceVersion(t *testing.T) {
 	}
 	oldDone := make(chan error, 1)
 	go func() {
-		_, fillErr := cache.fill.Ensure(
+		_, fillErr := cache.Fill.Ensure(
 			t.Context(), []usageSourceVersion{oldVersion}, 0)
 		oldDone <- fillErr
 	}()
@@ -1240,13 +977,13 @@ func TestUsageFillCoordinatorDoesNotJoinOlderSourceVersion(t *testing.T) {
 		UPDATE sessions SET transcript_revision = 'newer' WHERE id = ?`,
 		oldVersion.SessionID)
 	require.NoError(t, err)
-	current, _, err := cache.fill.recheckSourceVersions(
+	current, _, err := cache.Fill.RecheckSourceVersions(
 		t.Context(), []usageSourceVersion{{SessionID: oldVersion.SessionID}})
 	require.NoError(t, err)
 	newVersion := current[oldVersion.SessionID]
 	newDone := make(chan error, 1)
 	go func() {
-		_, fillErr := cache.fill.Ensure(
+		_, fillErr := cache.Fill.Ensure(
 			t.Context(), []usageSourceVersion{newVersion}, 0)
 		newDone <- fillErr
 	}()
@@ -1267,8 +1004,8 @@ func TestUsageFillCoordinatorDoesNotJoinOlderSourceVersion(t *testing.T) {
 func TestUsageFillOlderExtractionCannotReplaceNewerCachedFacts(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -1282,18 +1019,18 @@ func TestUsageFillOlderExtractionCannotReplaceNewerCachedFacts(t *testing.T) {
 	require.Equal(t, "inside-message", oldVersion.SessionID)
 	// Seed a baseline, then change only its source version: the older fill
 	// must preserve all facts through an empty delta until it loses the race.
-	_, err = cache.fill.fillSessionsDetached(t.Context(), []usageSourceVersion{oldVersion})
+	_, err = cache.Fill.fillSessionsDetached(t.Context(), []usageSourceVersion{oldVersion})
 	require.NoError(t, err)
 	_, err = database.Writer().Exec(t.Context(), `UPDATE sessions
 		SET transcript_revision='pending' WHERE id=?`, oldVersion.SessionID)
 	require.NoError(t, err)
-	current, _, err := cache.fill.recheckSourceVersions(t.Context(), []usageSourceVersion{oldVersion})
+	current, _, err := cache.Fill.RecheckSourceVersions(t.Context(), []usageSourceVersion{oldVersion})
 	require.NoError(t, err)
 	oldVersion = current[oldVersion.SessionID]
 	oldExtracted := make(chan struct{})
 	releaseOld := make(chan struct{})
 	var oldExtractions atomic.Int32
-	cache.fill.observer.afterExtract = func(versions []usageSourceVersion) {
+	cache.Fill.observer.afterExtract = func(versions []usageSourceVersion) {
 		if versions[0].TranscriptRevision != oldVersion.TranscriptRevision {
 			return
 		}
@@ -1308,7 +1045,7 @@ func TestUsageFillOlderExtractionCannotReplaceNewerCachedFacts(t *testing.T) {
 	}
 	oldDone := make(chan fillOutcome, 1)
 	go func() {
-		results, fillErr := cache.fill.Ensure(
+		results, fillErr := cache.Fill.Ensure(
 			t.Context(), []usageSourceVersion{oldVersion}, 0)
 		oldDone <- fillOutcome{results: results, err: fillErr}
 	}()
@@ -1322,11 +1059,11 @@ func TestUsageFillOlderExtractionCannotReplaceNewerCachedFacts(t *testing.T) {
 		WHERE id = ?`, oldVersion.SessionID)
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
-	current, _, err = cache.fill.recheckSourceVersions(
+	current, _, err = cache.Fill.RecheckSourceVersions(
 		t.Context(), []usageSourceVersion{{SessionID: oldVersion.SessionID}})
 	require.NoError(t, err)
 	newVersion := current[oldVersion.SessionID]
-	newResults, err := cache.fill.Ensure(
+	newResults, err := cache.Fill.Ensure(
 		t.Context(), []usageSourceVersion{newVersion}, 0)
 	require.NoError(t, err)
 	close(releaseOld)
@@ -1354,12 +1091,12 @@ func TestUsageFillRecheckRestoresReaderBusyTimeout(t *testing.T) {
 	_, err = conn.ExecContext(t.Context(), `PRAGMA busy_timeout=4321`)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	_, _, err = cache.fill.recheckSourceVersions(t.Context(), snapshot.Versions[:1])
+	_, _, err = cache.Fill.RecheckSourceVersions(t.Context(), snapshot.Versions[:1])
 	require.NoError(t, err)
 	var timeout int
 	require.NoError(t, database.Reader().QueryRow(t.Context(),
@@ -1370,8 +1107,8 @@ func TestUsageFillRecheckRestoresReaderBusyTimeout(t *testing.T) {
 func TestUsageCacheFillReportsDeletedSession(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
@@ -1381,14 +1118,14 @@ func TestUsageCacheFillReportsDeletedSession(t *testing.T) {
 	// Deletion is now observed by the fill's own archive read transaction, so
 	// the delete has to land before extraction rather than after it.
 	var deleteErr error
-	cache.fill.observer = usageFillObserver{
+	cache.Fill.observer = usageFillObserver{
 		beforeExtract: func([]usageSourceVersion) {
 			_, deleteErr = database.Writer().Exec(t.Context(),
 				`DELETE FROM sessions WHERE id = ?`, version.SessionID,
 			)
 		},
 	}
-	results, err := cache.fill.Ensure(t.Context(), []usageSourceVersion{version}, 0)
+	results, err := cache.Fill.Ensure(t.Context(), []usageSourceVersion{version}, 0)
 	require.NoError(t, err)
 	require.NoError(t, deleteErr)
 	assert.True(t, results[version.SessionID].Deleted)
@@ -1401,8 +1138,8 @@ func TestUsageCacheFillReportsDeletedSession(t *testing.T) {
 func TestUsageCacheFillInstallsExtractedSnapshotDespiteLaterWrite(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{From: "2026-08-10", To: "2026-08-10"}, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{From: "2026-08-10", To: "2026-08-10"}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
@@ -1415,7 +1152,7 @@ func TestUsageCacheFillInstallsExtractedSnapshotDespiteLaterWrite(t *testing.T) 
 		version.SessionID).Scan(&expectedGeneration, &expectedOrdinal))
 	var mutations atomic.Int32
 	var mutationErr atomic.Value
-	cache.fill.observer = usageFillObserver{
+	cache.Fill.observer = usageFillObserver{
 		afterExtract: func([]usageSourceVersion) {
 			if mutations.Add(1) != 1 {
 				return
@@ -1428,7 +1165,7 @@ func TestUsageCacheFillInstallsExtractedSnapshotDespiteLaterWrite(t *testing.T) 
 			}
 		},
 	}
-	results, err := cache.fill.Ensure(
+	results, err := cache.Fill.Ensure(
 		t.Context(), []usageSourceVersion{version}, 0,
 	)
 	require.NoError(t, err)
@@ -1458,14 +1195,14 @@ func TestDailyUsageAnswersFromRequestSnapshot(t *testing.T) {
 		Timestamp: "2026-08-10T09:00:00Z", Model: "model",
 		TokenUsage: json.RawMessage(`{"input_tokens":1}`),
 	}}))
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	var mutations atomic.Int32
 	var mutationErr atomic.Value
-	cache.fill.observer.afterExtract = func([]usageSourceVersion) {
+	cache.Fill.observer.afterExtract = func([]usageSourceVersion) {
 		if mutations.Add(1) != 1 {
 			return
 		}
@@ -1495,15 +1232,15 @@ func TestDailyUsageAnswersFromRequestSnapshot(t *testing.T) {
 func TestUsageCacheFillCompletesUnderContinuousWrites(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	version := snapshot.Versions[0]
 	var mutations atomic.Int32
-	cache.fill.observer = usageFillObserver{
+	cache.Fill.observer = usageFillObserver{
 		afterExtract: func([]usageSourceVersion) {
 			n := mutations.Add(1)
 			_, _ = database.Writer().Exec(t.Context(), `
@@ -1511,7 +1248,7 @@ func TestUsageCacheFillCompletesUnderContinuousWrites(t *testing.T) {
 				fmt.Sprintf("moving-%d", n), version.SessionID)
 		},
 	}
-	results, err := cache.fill.Ensure(
+	results, err := cache.Fill.Ensure(
 		t.Context(), []usageSourceVersion{version}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), mutations.Load())
@@ -1521,8 +1258,8 @@ func TestUsageCacheFillCompletesUnderContinuousWrites(t *testing.T) {
 func TestUsageCacheFillTwoHandlesRaceIdempotently(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	first, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
@@ -1536,7 +1273,7 @@ func TestUsageCacheFillTwoHandlesRaceIdempotently(t *testing.T) {
 	errorsCh := make(chan error, 2)
 	for _, cache := range []*usageCache{first, second} {
 		go func(cache *usageCache) {
-			_, fillErr := cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+			_, fillErr := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 			errorsCh <- fillErr
 		}(cache)
 	}
@@ -1558,13 +1295,13 @@ func TestUsageCacheFillTokenCoverageRepairIsByteEquivalent(t *testing.T) {
 		Timestamp:  "2026-08-10T09:00:00Z",
 		TokenUsage: json.RawMessage(`{"input_tokens":2,"output_tokens":3}`),
 	}}))
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+	_, err = cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 	before := dumpCachedFacts(t, cache, "repair")
 
@@ -1577,11 +1314,11 @@ func TestUsageCacheFillTokenCoverageRepairIsByteEquivalent(t *testing.T) {
 	require.NoError(t, database.backfillTokenCoverageFlagsLocked(t.Context(), database.Writer()))
 	require.NoError(t, database.markTokenCoverageRepairDoneLocked(t.Context(), database.Writer()))
 	database.Mu.Unlock()
-	afterRepair, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	afterRepair, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), afterRepair.Versions, 0)
+	_, err = cache.Fill.Ensure(t.Context(), afterRepair.Versions, 0)
 	require.NoError(t, err)
 	assert.Equal(t, before, dumpCachedFacts(t, cache, "repair"))
 }
@@ -1594,24 +1331,24 @@ func TestUsageCursorFactsResumeAndReplaceClaimedConversation(t *testing.T) {
 		InputTokens: 4, DedupKey: "cursor-2",
 	}
 	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 
-	_, err = cache.fill.Ensure(t.Context(), nil, 1)
+	_, err = cache.Fill.Ensure(t.Context(), nil, 1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, usageCacheCount(t, cache, "cursor_usage_facts"))
 	event.ConversationID = "conversation-a"
 	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	_, err = cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
+	_, err = cache.Fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
 	require.NoError(t, err)
 	assert.Equal(t, 2, usageCacheCount(t, cache, "cursor_usage_facts"))
-	snapshot, err = database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err = database.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
+	_, err = cache.Fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
 	require.NoError(t, err)
 	assert.Equal(t, 2, usageCacheCount(t, cache, "cursor_usage_facts"))
 }
@@ -1627,8 +1364,8 @@ func usageCursorBatchFailureFixture(t *testing.T, database *DB) (usageQuerySnaps
 		})
 	}
 	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), events))
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -1650,7 +1387,7 @@ func TestUsageCursorFactsRetainBoundedBatchProgress(t *testing.T) {
 	snapshot, cache := usageCursorBatchFailureFixture(t, database)
 	const batchSize = usageCursorCopyBatchSize
 
-	_, err := cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
+	_, err := cache.Fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
 	require.Error(t, err)
 	assert.Equal(t, batchSize, usageCacheCount(t, cache, "cursor_usage_facts"))
 	assert.Equal(t, strconv.Itoa(batchSize), readUsageCacheMetadata(
@@ -1658,7 +1395,7 @@ func TestUsageCursorFactsRetainBoundedBatchProgress(t *testing.T) {
 
 	_, err = cache.DB.ExecContext(t.Context(), `DROP TRIGGER reject_late_cursor_fact`)
 	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
+	_, err = cache.Fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
 	require.NoError(t, err)
 	assert.Equal(t, batchSize+1, usageCacheCount(t, cache, "cursor_usage_facts"))
 }
@@ -1666,8 +1403,8 @@ func TestUsageCursorFactsRetainBoundedBatchProgress(t *testing.T) {
 func TestUsageCursorFactsRejectChangedArchiveGeneration(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -1675,7 +1412,7 @@ func TestUsageCursorFactsRejectChangedArchiveGeneration(t *testing.T) {
 		UPDATE archive_metadata SET value = 'replacement-database'
 		WHERE key = ?`, ArchiveMetadataDatabaseIDKey)
 	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
+	_, err = cache.Fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
 	assert.Zero(t, usageCacheCount(t, cache, "cursor_usage_facts"))
 }
@@ -1697,14 +1434,14 @@ func TestUsageCursorFactsPreserveBillingCounters(t *testing.T) {
 func TestUsageCacheNotificationIsNonblocking(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	blocked := make(chan struct{})
-	cache.fill.observer = usageFillObserver{
+	cache.Fill.observer = usageFillObserver{
 		beforeExtract: func([]usageSourceVersion) { <-blocked },
 	}
 
@@ -1732,16 +1469,16 @@ func TestUsageCacheNotificationsCoalesceChangedSessions(t *testing.T) {
 			TokenUsage: json.RawMessage(`{"input_tokens":1}`),
 		}}))
 	}
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+	_, err = cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 
 	batch := make(chan []usageSourceVersion, 1)
-	cache.fill.observer = usageFillObserver{
+	cache.Fill.observer = usageFillObserver{
 		beforeExtract: func(versions []usageSourceVersion) { batch <- versions },
 	}
 	_, err = database.Writer().Exec(t.Context(), `UPDATE sessions
@@ -1778,17 +1515,17 @@ func TestUsageCacheNotificationObservesOnlyCommittedWrites(t *testing.T) {
 		TokenUsage: json.RawMessage(`{"input_tokens":1}`),
 	}
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{initial}))
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken,
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken,
 	)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+	_, err = cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 
 	observed := make(chan string, 1)
-	cache.fill.observer = usageFillObserver{
+	cache.Fill.observer = usageFillObserver{
 		beforeExtract: func([]usageSourceVersion) {
 			var tokenUsage string
 			queryErr := database.Reader().QueryRow(t.Context(), `
@@ -1864,22 +1601,22 @@ func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			database, cache := usageSpoolExtractionFixture(t, count)
 			read := 0
-			cache.fill.observer.messageNormalized = func() { read++ }
+			cache.Fill.observer.messageNormalized = func() { read++ }
 			require.NoError(t, database.InsertMessages(t.Context(), []Message{{
 				SessionID: "session", Ordinal: count, Role: "assistant", Model: "model",
 				Timestamp: "2026-08-10T09:00:00Z", TokenUsage: json.RawMessage(`{"input_tokens":17}`),
 			}}))
 			versions := []usageSourceVersion{{SessionID: "session"}}
-			expected, err := cache.fill.captureFillInstallExpectations(t.Context(), versions)
+			expected, err := cache.Fill.captureFillInstallExpectations(t.Context(), versions)
 			require.NoError(t, err)
-			spool, extracted, err := cache.fill.extractSessions(t.Context(), versions, expected)
+			spool, extracted, err := cache.Fill.ExtractSessions(t.Context(), versions, expected)
 			require.NoError(t, err)
 			defer spool.Close()
 			assert.Equal(t, 1, read)
 			var rows int
 			require.NoError(t, spool.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM facts`).Scan(&rows))
 			assert.Equal(t, 1, rows)
-			_, lost, err := cache.fill.installSpool(t.Context(), spool, []usageSourceVersion{extracted["session"]}, nil, expected, 0)
+			_, lost, err := cache.Fill.installSpool(t.Context(), spool, []usageSourceVersion{extracted["session"]}, nil, expected, 0)
 			require.NoError(t, err)
 			assert.Empty(t, lost)
 			for _, messages := range [][]Message{
@@ -1892,8 +1629,8 @@ func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
 			} {
 				require.NoError(t, database.InsertMessages(t.Context(), messages))
 				read = 0
-				cache.fill.observer.messageNormalized = func() { read++ }
-				_, err := cache.fill.fillSessionsDetached(t.Context(), versions)
+				cache.Fill.observer.messageNormalized = func() { read++ }
+				_, err := cache.Fill.fillSessionsDetached(t.Context(), versions)
 				require.NoError(t, err)
 				assert.Equal(t, len(messages), read, "seek past every consumed message, including user messages and out-of-order token facts")
 			}
@@ -1902,7 +1639,7 @@ func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
 				SessionID: "fallback", Role: "assistant", Model: "model",
 				Timestamp: "2026-08-10T09:00:00Z", TokenUsage: json.RawMessage(`{"input_tokens":11}`),
 			})
-			_, err = cache.fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "fallback"}})
+			_, err = cache.Fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "fallback"}})
 			require.NoError(t, err)
 			_, err = database.Writer().Exec(t.Context(), `UPDATE messages SET token_usage='{"input_tokens":31}' WHERE session_id='fallback'`)
 			require.NoError(t, err)
@@ -1912,12 +1649,12 @@ func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
 			}}))
 			versions = append(versions, usageSourceVersion{SessionID: "fallback"})
 			read = 0
-			_, err = cache.fill.fillSessionsDetached(t.Context(), versions)
+			_, err = cache.Fill.fillSessionsDetached(t.Context(), versions)
 			require.NoError(t, err)
 			assert.Equal(t, 2, read, "one appended message and one edited history share the extraction batch")
 			_, err = database.Writer().Exec(t.Context(), `DELETE FROM messages WHERE session_id='session' AND ordinal>=4`)
 			require.NoError(t, err)
-			_, err = cache.fill.fillSessionsDetached(t.Context(), versions)
+			_, err = cache.Fill.fillSessionsDetached(t.Context(), versions)
 			require.NoError(t, err)
 
 			require.NoError(t, database.InsertMessages(t.Context(), []Message{{
@@ -1925,10 +1662,10 @@ func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
 				Timestamp: "2026-08-10T09:00:00Z", TokenUsage: json.RawMessage(`{"input_tokens":17}`),
 			}}))
 			read = 0
-			_, err = cache.fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
+			_, err = cache.Fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
 			require.NoError(t, err)
 			assert.Equal(t, 1, read, "an append after a separately refilled removal retains the surviving prefix")
-			full, _, err := cache.fill.extractSessions(t.Context(), versions, nil)
+			full, _, err := cache.Fill.ExtractSessions(t.Context(), versions, nil)
 			require.NoError(t, err)
 			defer full.Close()
 			assert.Equal(t, usageSpoolFactValues(t, full.db, `SELECT * FROM facts ORDER BY session_id, fact_index`),
@@ -1957,7 +1694,7 @@ func TestUsageSpoolAppendFallbacks(t *testing.T) {
 		{name: "gap insert", setup: func(t *testing.T, database *DB, cache *usageCache) {
 			t.Helper()
 			mutate(`DELETE FROM messages WHERE ordinal=2; INSERT INTO messages(session_id,ordinal,role,content,model,timestamp,token_usage) VALUES ('session',8,'assistant','','model','2026-08-10T09:00:00Z','{"input_tokens":11}')`)(t, database, cache)
-			_, err := cache.fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
+			_, err := cache.Fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
 			require.NoError(t, err)
 			mutate(`INSERT INTO messages(session_id,ordinal,role,content,model,timestamp,token_usage) VALUES ('session',2,'assistant','','model','2026-08-10T09:00:00Z','{"input_tokens":11}')`)(t, database, cache)
 		}},
@@ -1969,8 +1706,8 @@ func TestUsageSpoolAppendFallbacks(t *testing.T) {
 				Timestamp: "2026-08-10T11:00:00Z", TokenUsage: json.RawMessage(`{"input_tokens":17}`),
 			}}))
 			read := 0
-			cache.fill.observer.messageNormalized = func() { read++ }
-			_, err := cache.fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
+			cache.Fill.observer.messageNormalized = func() { read++ }
+			_, err := cache.Fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
 			require.NoError(t, err)
 			assert.Equal(t, 9, read, "a cached activity fact requires complete extraction")
 		}},
@@ -1983,7 +1720,7 @@ func TestUsageSpoolAppendFallbacks(t *testing.T) {
 			_, err := ValidateAndSanitizeContext(t.Context(), nil, nil, events)
 			require.NoError(t, err)
 			require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", events))
-			_, err = cache.fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
+			_, err = cache.Fill.fillSessionsDetached(t.Context(), []usageSourceVersion{{SessionID: "session"}})
 			require.NoError(t, err)
 			require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", nil))
 			require.NoError(t, database.InsertMessages(t.Context(), []Message{{
@@ -2005,11 +1742,11 @@ func TestUsageSpoolAppendFallbacks(t *testing.T) {
 			database, cache := usageSpoolExtractionFixture(t, 8)
 			tc.setup(t, database, cache)
 			versions := []usageSourceVersion{{SessionID: "session"}}
-			_, err := cache.fill.fillSessionsDetached(t.Context(), versions)
+			_, err := cache.Fill.fillSessionsDetached(t.Context(), versions)
 			require.NoError(t, err)
 			assertFullExtraction := func() {
 				t.Helper()
-				full, _, err := cache.fill.extractSessions(t.Context(), versions, nil)
+				full, _, err := cache.Fill.ExtractSessions(t.Context(), versions, nil)
 				require.NoError(t, err)
 				defer full.Close()
 				assert.Equal(t, usageSpoolFactValues(t, full.db, `SELECT * FROM facts ORDER BY fact_index`),
@@ -2031,10 +1768,10 @@ func TestUsageColdFillSharerReachesInFlightRollup(t *testing.T) {
 	t.Parallel()
 	database, cache := usageSpoolExtractionFixture(t, 2)
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
-	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
 	require.Len(t, snapshot.Sessions, 1)
-	fills, err := cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+	fills, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 	require.Zero(t, usageCacheCount(t, cache, "usage_rollup_installs"))
 
@@ -2050,7 +1787,7 @@ func TestUsageColdFillSharerReachesInFlightRollup(t *testing.T) {
 			Timestamp: "2026-08-10T09:00:00Z", SourceUUID: "message-0",
 			TokenUsage: json.RawMessage(`{"input_tokens":10}`),
 		})
-		_, fillErr := cache.fill.fillSessionsDetached(t.Context(),
+		_, fillErr := cache.Fill.fillSessionsDetached(t.Context(),
 			[]usageSourceVersion{{SessionID: "resumed"}})
 		require.NoError(t, fillErr)
 		require.Zero(t, usageCacheCount(t, cache, "usage_rollup_installs"),

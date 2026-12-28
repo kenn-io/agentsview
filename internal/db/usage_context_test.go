@@ -58,27 +58,3 @@ func TestGetSessionUsageStopsDuringInMemoryAggregation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, usage)
 }
-
-func TestGetSessionUsageRowsStopsDuringInMemoryAggregation(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	insertSession(t, database, "rows-context", "project", func(session *Session) {
-		session.Agent = "claude"
-	})
-	messages := make([]Message, 512)
-	for i := range messages {
-		messages[i] = Message{
-			SessionID: "rows-context", Ordinal: i, Role: "assistant",
-			Timestamp: "2026-08-19T12:00:00Z", Model: "test-model",
-			TokenUsage: json.RawMessage(`{"input_tokens":1,"output_tokens":1}`),
-		}
-	}
-	insertMessages(t, database, messages...)
-
-	rows, err := database.GetSessionUsageRows(
-		newUsageCountdownContext(32), []string{"rows-context"},
-	)
-
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Nil(t, rows)
-}

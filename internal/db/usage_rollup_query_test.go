@@ -20,8 +20,8 @@ import (
 func TestVerifyUsageRollupQueryChecksEveryChunk(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -39,7 +39,7 @@ func TestVerifyUsageRollupQueryChecksEveryChunk(t *testing.T) {
 			snapshot.CursorHighWater = 1
 		} else {
 			snapshot.Sessions = append(snapshot.Sessions,
-				usageQuerySession{ID: sessionID})
+				UsageQuerySession{ID: sessionID})
 		}
 		install := usageRollupInstall{
 			ID: int64(i + 1), InstallRevision: int64(i + 10),
@@ -205,8 +205,8 @@ func TestUsageRollupDailyMatchesLastCopilotReportedCost(t *testing.T) {
 func countUsageRollupExceptionRows(t *testing.T, database *DB) int {
 	t.Helper()
 
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -347,8 +347,8 @@ func TestUsageRollupWarmReadDoesNotScanFacts(t *testing.T) {
 	}
 	want, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err, "warm rollup")
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), filter, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -365,8 +365,8 @@ func TestUsageRollupCrossIdentityQueriesUseIndexes(t *testing.T) {
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "plan", "project",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), UsageFilter{}, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), UsageFilter{}, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -606,11 +606,11 @@ func TestUsageRollupQueryRejectsDifferentInstallOrPricing(t *testing.T) {
 	seedUsageSnapshotSession(t, database, "session-a", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
-	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	fills, err := cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
+	fills, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
 	resolver := export.NewPricingResolver(snapshot.PricingRows)
 	installs, _, err := cache.rollup.Ensure(t.Context(), snapshot, fills, resolver)
@@ -650,15 +650,15 @@ func getDailyUsageRollupForTest(
 ) DailyUsageResult {
 	t.Helper()
 
-	snapshot, err := database.captureUsageQuery(
-		t.Context(), filter, usageQueryKindToken)
+	snapshot, err := database.CaptureUsageQuery(
+		t.Context(), filter, UsageQueryKindToken)
 	require.NoError(t, err)
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	fills, err := cache.fill.Ensure(
+	fills, err := cache.Fill.Ensure(
 		t.Context(), snapshot.Versions, snapshot.CursorHighWater)
 	require.NoError(t, err)
-	snapshot.dropDeleted(fills)
+	snapshot.DropDeleted(fills)
 	resolver := export.NewPricingResolver(snapshot.PricingRows)
 	installs, _, err := cache.rollup.Ensure(
 		t.Context(), snapshot, fills, resolver)

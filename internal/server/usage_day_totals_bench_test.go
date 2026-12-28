@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/testdata/usagefixture"
 	"go.kenn.io/agentsview/internal/service"
@@ -96,7 +97,8 @@ func BenchmarkUsageDayTotalsPage(b *testing.B) {
 		require.NoError(b, err)
 		require.Positive(b, count)
 	}
-	database := usagefixture.SeedPage(b, count)
+	database, err := archivedb.Wrap(usagefixture.SeedPage(b, count), nil)
+	require.NoError(b, err)
 	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
 	for _, window := range usageDayTotalsPageWindows {
 		name := window.name
@@ -134,7 +136,8 @@ func BenchmarkUsageDayTotalsPage(b *testing.B) {
 }
 
 func BenchmarkUsageDayTotalsPageBudget(b *testing.B) {
-	database := usagefixture.SeedPage(b, 30000)
+	database, err := archivedb.Wrap(usagefixture.SeedPage(b, 30000), nil)
+	require.NoError(b, err)
 	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
 	for _, window := range usageDayTotalsPageWindows {
 		name := window.name
@@ -155,7 +158,8 @@ func BenchmarkUsageDayTotalsPageBudget(b *testing.B) {
 }
 
 func BenchmarkUsageTopSessionsBudget(b *testing.B) {
-	database := usagefixture.SeedPage(b, 30000)
+	database, err := archivedb.Wrap(usagefixture.SeedPage(b, 30000), nil)
+	require.NoError(b, err)
 	conn, err := sql.Open("sqlite3", database.Path())
 	require.NoError(b, err)
 	_, err = conn.ExecContext(b.Context(), `UPDATE sessions SET group_key='cron:'||agent||':'||substr(id,9,2), session_name='Daily report · run' WHERE id LIKE 'journal-%' AND CAST(substr(id,9) AS INTEGER)%3=0`)
@@ -213,7 +217,8 @@ func BenchmarkUsageHourly(b *testing.B) {
 		require.NoError(b, err)
 		require.Positive(b, count)
 	}
-	database := usagefixture.SeedPage(b, count)
+	database, err := archivedb.Wrap(usagefixture.SeedPage(b, count), nil)
+	require.NoError(b, err)
 	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
 	for _, tc := range []struct {
 		name     string

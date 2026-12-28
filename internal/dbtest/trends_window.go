@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // SeedTrendsWindow writes messages on both sides of 2025-03-10 in the
@@ -68,7 +69,7 @@ func SeedTrendsWindow(t *testing.T, d *archivedb.DB) {
 // fixture against the counts the archive defines.
 func AssertTrendsWindow(t *testing.T, store archivedb.Store) {
 	t.Helper()
-	terms, err := db.ParseTrendTerms([]string{"kiri", "baker", "fallback", "prompt", "reply"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"kiri", "baker", "fallback", "prompt", "reply"})
 	require.NoError(t, err)
 	type want struct {
 		messages                             int
@@ -124,11 +125,11 @@ func AssertTrendsWindow(t *testing.T, store archivedb.Store) {
 // AssertTrendsPartsReuse checks the persisted result across reopen and rewrite.
 func AssertTrendsPartsReuse(t *testing.T, open func(bool) archivedb.Store, change func(string)) {
 	t.Helper()
-	terms, err := db.ParseTrendTerms([]string{"fallback", "offset"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"fallback", "offset"})
 	require.NoError(t, err)
 	f := db.AnalyticsFilter{From: "2025-03-10", To: "2025-03-10", Timezone: "UTC"}
 	var reads [][]string
-	reset := db.SetTrendPartsReadObserver(func(ids []string) {
+	reset := analyticsdb.SetTrendPartsReadObserver(func(ids []string) {
 		reads = append(reads, append([]string(nil), ids...))
 	})
 	t.Cleanup(reset)

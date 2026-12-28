@@ -47,7 +47,7 @@ const insightBaseCols = `id, type, date_from, date_to,
 	aggregate_hash, cache_key, cache_status,
 	provenance_json, structured_json, created_at`
 
-func scanInsightRow(rs rowScanner) (Insight, error) {
+func scanInsightRow(rs RowScanner) (Insight, error) {
 	var s Insight
 	err := rs.Scan(
 		&s.ID, &s.Type, &s.DateFrom, &s.DateTo,

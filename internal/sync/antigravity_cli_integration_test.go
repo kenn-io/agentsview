@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -1367,7 +1368,7 @@ func TestAntigravityCLIRecentEdits(t *testing.T) {
 			})
 			t.Cleanup(reparse.Close)
 			require.Equal(t, 1, reparse.SyncAll(ctx, nil).Synced)
-			result, err := upgraded.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: ".ini"})
+			result, err := upgraded.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{Search: ".ini"})
 			require.NoError(t, err)
 			var paths []string
 			for _, file := range result.Files {

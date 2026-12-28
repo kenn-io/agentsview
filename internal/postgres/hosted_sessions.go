@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -362,8 +363,8 @@ func (h *HostedStore) GetResumeModelCounts(ctx context.Context, id string) ([]db
 	})
 }
 
-func (h *HostedStore) GetSessionActivity(ctx context.Context, id string) (*db.SessionActivityResponse, error) {
-	return hostedDetail(ctx, h, id, func(h *HostedStore, p string) (*db.SessionActivityResponse, error) {
+func (h *HostedStore) GetSessionActivity(ctx context.Context, id string) (*analyticsdb.SessionActivityResponse, error) {
+	return hostedDetail(ctx, h, id, func(h *HostedStore, p string) (*analyticsdb.SessionActivityResponse, error) {
 		return h.physical.GetSessionActivity(ctx, p)
 	})
 }

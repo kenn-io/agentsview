@@ -10,7 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.kenn.io/agentsview/internal/activity"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -47,8 +47,8 @@ func (t *toolset) analyticsRequest(in analyticsIn) (service.AnalyticsRequest, er
 // --- get_tool_usage ---
 
 type toolUsageOut struct {
-	Timezone                   string `json:"timezone"`
-	*db.ToolsAnalyticsResponse `json:",inline"`
+	Timezone                            string `json:"timezone"`
+	*analyticsdb.ToolsAnalyticsResponse `json:",inline"`
 }
 
 func (t *toolset) toolUsage(
@@ -73,8 +73,8 @@ type skillUsageIn struct {
 }
 
 type skillUsageOut struct {
-	Timezone                    string `json:"timezone"`
-	*db.SkillsAnalyticsResponse `json:",inline"`
+	Timezone                             string `json:"timezone"`
+	*analyticsdb.SkillsAnalyticsResponse `json:",inline"`
 }
 
 func (t *toolset) skillUsage(
@@ -102,15 +102,15 @@ type qualitySignalsIn struct {
 }
 
 type qualitySignalsOut struct {
-	Timezone string                       `json:"timezone"`
-	Signals  *db.SignalsAnalyticsResponse `json:"signals"`
-	Examples *db.SignalSessionsResponse   `json:"examples,omitempty"`
+	Timezone string                                `json:"timezone"`
+	Signals  *analyticsdb.SignalsAnalyticsResponse `json:"signals"`
+	Examples *analyticsdb.SignalSessionsResponse   `json:"examples,omitempty"`
 }
 
 func (t *toolset) qualitySignals(
 	ctx context.Context, _ *mcp.CallToolRequest, in qualitySignalsIn,
 ) (*mcp.CallToolResult, qualitySignalsOut, error) {
-	if in.Signal != "" && !db.IsSupportedAnalyticsSignal(in.Signal) {
+	if in.Signal != "" && !analyticsdb.IsSupportedAnalyticsSignal(in.Signal) {
 		return nil, qualitySignalsOut{}, fmt.Errorf("unsupported signal %q", in.Signal)
 	}
 	filter, err := t.analyticsRequest(in.analyticsIn)
@@ -143,8 +143,8 @@ type termTrendsIn struct {
 }
 
 type termTrendsOut struct {
-	Timezone                string `json:"timezone"`
-	*db.TrendsTermsResponse `json:",inline"`
+	Timezone                         string `json:"timezone"`
+	*analyticsdb.TrendsTermsResponse `json:",inline"`
 }
 
 func (t *toolset) termTrends(

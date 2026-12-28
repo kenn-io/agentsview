@@ -203,7 +203,7 @@ func (db *DB) writeSessionLabels(
 }
 
 func querySessionLabels(
-	ctx context.Context, q messageRowsQuerier, sessionID string,
+	ctx context.Context, q MessageRowsQuerier, sessionID string,
 ) ([]string, error) {
 	rows, err := q.QueryContext(ctx,
 		"SELECT label FROM session_labels WHERE session_id = ? ORDER BY label",

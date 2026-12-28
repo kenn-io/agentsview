@@ -102,7 +102,7 @@ func (cache *usageCache) withVerifiedUsageRead(
 	if !prepared.journaled && len(snapshot.Sessions) == 0 && snapshot.CursorHighWater == 0 {
 		return snapshot, false, nil
 	}
-	identity := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
+	identity := UsageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
 	timezoneID, usedForward, err := verifyPreparedUsageRollupWithOptions(
 		ctx, conn, identity.Key, prepared, &snapshot, filter, resolver,
 	)
@@ -481,7 +481,7 @@ func readUsageDailyRollups(
 }
 
 func scanUsageDailyRollupRows(
-	rows *sql.Rows, sessions map[string]*usageQuerySession,
+	rows *sql.Rows, sessions map[string]*UsageQuerySession,
 	filter UsageFilter, result *usageFactsResult,
 ) error {
 	for rows.Next() {
@@ -557,7 +557,7 @@ func readUsageRollupExceptions(
 	}
 	defer rows.Close()
 	var result []usageRollupFact
-	var sessions map[string]*usageQuerySession
+	var sessions map[string]*UsageQuerySession
 	for rows.Next() {
 		var fact usageRollupFact
 		var ordinal, millis, nanos, reported sql.NullInt64
@@ -607,7 +607,7 @@ func readUsageRollupExceptions(
 		fact.DedupTimestamp = fact.Fact.RawTimestamp
 		session := sessions[fact.SourceSessionID]
 		if session == nil {
-			session = &usageQuerySession{}
+			session = &UsageQuerySession{}
 		}
 		fact.Agent = session.Agent
 		if fact.SourceSessionID == "" {
@@ -649,7 +649,7 @@ func (cache *usageCache) usageRollupActivityQuery(
 	if len(snapshot.Sessions) == 0 {
 		return make(map[string]UsageSessionInfo), false, nil
 	}
-	identity := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
+	identity := UsageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
 	timezoneID, usedForward, err := verifyUsageRollupQueryWithOptions(
 		ctx, conn, identity.Key, &snapshot, prepared.installs, filter, resolver,
 		prepared.allowForwardInstalls,
@@ -791,7 +791,7 @@ func aggregateUsageRollupExceptions(
 	authoritative := make(map[string]authoritativeCandidate)
 	rateMemo := NewUsageRateMemo(resolver)
 	for _, fact := range survivors {
-		priced, err := priceUsageFactWithMemo(usagePriceInput{
+		priced, err := PriceUsageFactWithMemo(UsagePriceInput{
 			Fact: fact.Fact, Timestamp: fact.Fact.RawTimestamp,
 			ReportedModel: fact.Model,
 			ProviderID:    fact.Fact.ProviderID,
@@ -811,7 +811,7 @@ func aggregateUsageRollupExceptions(
 		}
 		group := groups[itemKey]
 		if group == nil {
-			var session usageQuerySession
+			var session UsageQuerySession
 			if captured := sessions[fact.AttributionSessionID]; captured != nil {
 				session = *captured
 			}
@@ -1022,7 +1022,7 @@ func rankUsageRollupSnapshots(
 }
 
 func filterUsageRollupOwners(
-	facts []usageRollupFact, sessions map[string]*usageQuerySession,
+	facts []usageRollupFact, sessions map[string]*UsageQuerySession,
 	filter UsageFilter,
 ) []usageRollupFact {
 	result := facts[:0]
@@ -1058,7 +1058,7 @@ func usageCursorAutomatedScopePasses(filter UsageFilter, isHeadless bool) bool {
 	}
 }
 
-func deduplicateUsageRollupGeneral(facts []usageRollupFact, sessions map[string]*usageQuerySession, sides *UsagePairwiseSides, missingLast bool) []usageRollupFact {
+func deduplicateUsageRollupGeneral(facts []usageRollupFact, sessions map[string]*UsageQuerySession, sides *UsagePairwiseSides, missingLast bool) []usageRollupFact {
 	byKey := make(map[string][]usageRollupFact)
 	for _, fact := range facts {
 		byKey[usageRollupGeneralKey(fact)] = append(
@@ -1248,8 +1248,8 @@ func usageRollupModelPasses(filter UsageFilter, model string) bool {
 	return !slices.Contains(CSVFilterValues(filter.ExcludeModel), model)
 }
 
-func usageRollupSessionMap(snapshot usageQuerySnapshot) map[string]*usageQuerySession {
-	result := make(map[string]*usageQuerySession, len(snapshot.Sessions))
+func usageRollupSessionMap(snapshot usageQuerySnapshot) map[string]*UsageQuerySession {
+	result := make(map[string]*UsageQuerySession, len(snapshot.Sessions))
 	for i := range snapshot.Sessions {
 		session := &snapshot.Sessions[i]
 		result[session.ID] = session

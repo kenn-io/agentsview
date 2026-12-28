@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	activity "go.kenn.io/agentsview/internal/activity"
 	db "go.kenn.io/agentsview/internal/db"
+	analyticsdb "go.kenn.io/agentsview/internal/db/analyticsdb"
 	frictiondb "go.kenn.io/agentsview/internal/db/frictiondb"
 	export "go.kenn.io/agentsview/internal/export"
 	kata "go.kenn.io/agentsview/internal/kata"
@@ -28947,7 +28948,7 @@ type GetAPIV1ActivityReportReportIDSessionsErrorResponseJSON503 = APIErrorRespon
 
 type GetAPIV1ActivityReportReportIDSessionsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsSignalSessionsResponse = db.SignalSessionsResponse
+type GetAPIV1AnalyticsSignalSessionsResponse = analyticsdb.SignalSessionsResponse
 
 type GetAPIV1AnalyticsSignalSessionsErrorResponse = APIErrorResponse
 
@@ -28971,7 +28972,7 @@ type GetAPIV1AnalyticsSignalSessionsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSignalSessionsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsSignalsResponse = db.SignalsAnalyticsResponse
+type GetAPIV1AnalyticsSignalsResponse = analyticsdb.SignalsAnalyticsResponse
 
 type GetAPIV1AnalyticsSignalsErrorResponse = APIErrorResponse
 
@@ -28995,7 +28996,7 @@ type GetAPIV1AnalyticsSignalsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSignalsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsSkillsResponse = db.SkillsAnalyticsResponse
+type GetAPIV1AnalyticsSkillsResponse = analyticsdb.SkillsAnalyticsResponse
 
 type GetAPIV1AnalyticsSkillsErrorResponse = APIErrorResponse
 
@@ -29019,7 +29020,7 @@ type GetAPIV1AnalyticsSkillsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSkillsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsToolsResponse = db.ToolsAnalyticsResponse
+type GetAPIV1AnalyticsToolsResponse = analyticsdb.ToolsAnalyticsResponse
 
 type GetAPIV1AnalyticsToolsErrorResponse = APIErrorResponse
 
@@ -30136,7 +30137,7 @@ type PostAPIV1RecallQueryErrorResponseJSON503 = APIErrorResponse
 
 type PostAPIV1RecallQueryErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1RecentEditsResponse = db.RecentFileActivityResult
+type GetAPIV1RecentEditsResponse = analyticsdb.RecentFileActivityResult
 
 type GetAPIV1RecentEditsErrorResponse = APIErrorResponse
 
@@ -30410,7 +30411,7 @@ type GetAPIV1SessionIdsResolveErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SessionIdsResolveErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1SessionStatsResponse = db.SessionStats
+type GetAPIV1SessionStatsResponse = analyticsdb.SessionStats
 
 type GetAPIV1SessionStatsErrorResponse = APIErrorResponse
 
@@ -30868,7 +30869,7 @@ type GetAPIV1SyncStatusErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SyncStatusErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1TrendsTermsResponse = db.TrendsTermsResponse
+type GetAPIV1TrendsTermsResponse = analyticsdb.TrendsTermsResponse
 
 type GetAPIV1TrendsTermsErrorResponse = APIErrorResponse
 
@@ -33885,7 +33886,7 @@ type DBRecallImportResult = db.RecallImportResult
 
 type DBRecallResult = db.RecallResult
 
-type DBRecentFileActivityResult = db.RecentFileActivityResult
+type DBRecentFileActivityResult = analyticsdb.RecentFileActivityResult
 
 type DBRemoteOriginSessionIdentity struct {
 	CheckoutState        *string `json:"checkout_state,omitempty"`
@@ -34035,7 +34036,7 @@ func (d DBSessionRecordedCost) Validate() error {
 	return errors
 }
 
-type DBSessionStats = db.SessionStats
+type DBSessionStats = analyticsdb.SessionStats
 
 type DBSessionUsageTotal struct {
 	Cost          *MoneyMoney                `json:"cost,omitempty"`
@@ -34138,7 +34139,7 @@ func (d DBSignalSessionExample) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBSignalSessionsResponse = db.SignalSessionsResponse
+type DBSignalSessionsResponse = analyticsdb.SignalSessionsResponse
 
 type DBSignalsAgentRow struct {
 	Agent             string   `json:"agent" validate:"required"`
@@ -34152,7 +34153,7 @@ func (d DBSignalsAgentRow) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBSignalsAnalyticsResponse = db.SignalsAnalyticsResponse
+type DBSignalsAnalyticsResponse = analyticsdb.SignalsAnalyticsResponse
 
 type DBSignalsContextHealth struct {
 	AvgCompactionCount            float64  `json:"avg_compaction_count"`
@@ -34293,7 +34294,7 @@ func (d DBSkillUsage) Validate() error {
 	return errors
 }
 
-type DBSkillsAnalyticsResponse = db.SkillsAnalyticsResponse
+type DBSkillsAnalyticsResponse = analyticsdb.SkillsAnalyticsResponse
 
 type DBStatsAdoption struct {
 	ClaudeOnly          bool    `json:"claude_only"`
@@ -34670,7 +34671,7 @@ func (d DBToolUsageAnalysis) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBToolsAnalyticsResponse = db.ToolsAnalyticsResponse
+type DBToolsAnalyticsResponse = analyticsdb.ToolsAnalyticsResponse
 
 type DBTrendBucket struct {
 	Date         string `json:"date" validate:"required"`
@@ -34721,7 +34722,7 @@ func (d DBTrendSeries) Validate() error {
 	return errors
 }
 
-type DBTrendsTermsResponse = db.TrendsTermsResponse
+type DBTrendsTermsResponse = analyticsdb.TrendsTermsResponse
 
 type DBUsageSessionCounts = db.UsageSessionCounts
 

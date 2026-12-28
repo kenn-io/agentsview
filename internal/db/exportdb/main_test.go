@@ -3,6 +3,8 @@ package exportdb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
@@ -10,5 +12,5 @@ func TestMain(m *testing.M) { coretest.Main(m) }
 
 func testDB(tb testing.TB) *Export {
 	tb.Helper()
-	return New(coretest.Open(tb))
+	return New(analyticsdb.New(coretest.Open(tb)))
 }

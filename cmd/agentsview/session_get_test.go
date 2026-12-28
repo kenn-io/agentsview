@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
@@ -228,7 +229,7 @@ func (s *stubGetService) ChildSessions(context.Context, string) ([]db.Session, e
 	panic("ChildSessions not expected")
 }
 
-func (s *stubGetService) RecentFileActivity(context.Context, service.RecentFileActivityFilter) (*db.RecentFileActivityResult, error) {
+func (s *stubGetService) RecentFileActivity(context.Context, service.RecentFileActivityFilter) (*analyticsdb.RecentFileActivityResult, error) {
 	panic("RecentFileActivity not expected")
 }
 
@@ -236,23 +237,23 @@ func (s *stubGetService) ActivityReport(context.Context, service.ActivityReportR
 	panic("ActivityReport not expected")
 }
 
-func (s *stubGetService) TermTrends(context.Context, service.TermTrendsRequest) (*db.TrendsTermsResponse, error) {
+func (s *stubGetService) TermTrends(context.Context, service.TermTrendsRequest) (*analyticsdb.TrendsTermsResponse, error) {
 	panic("TermTrends not expected")
 }
 
-func (s *stubGetService) ToolAnalytics(context.Context, service.AnalyticsRequest) (*db.ToolsAnalyticsResponse, error) {
+func (s *stubGetService) ToolAnalytics(context.Context, service.AnalyticsRequest) (*analyticsdb.ToolsAnalyticsResponse, error) {
 	panic("ToolAnalytics not expected")
 }
 
-func (s *stubGetService) SkillAnalytics(context.Context, service.SkillAnalyticsRequest) (*db.SkillsAnalyticsResponse, error) {
+func (s *stubGetService) SkillAnalytics(context.Context, service.SkillAnalyticsRequest) (*analyticsdb.SkillsAnalyticsResponse, error) {
 	panic("SkillAnalytics not expected")
 }
 
-func (s *stubGetService) SignalAnalytics(context.Context, service.AnalyticsRequest) (*db.SignalsAnalyticsResponse, error) {
+func (s *stubGetService) SignalAnalytics(context.Context, service.AnalyticsRequest) (*analyticsdb.SignalsAnalyticsResponse, error) {
 	panic("SignalAnalytics not expected")
 }
 
-func (s *stubGetService) SignalSessions(context.Context, service.SignalSessionsRequest) (*db.SignalSessionsResponse, error) {
+func (s *stubGetService) SignalSessions(context.Context, service.SignalSessionsRequest) (*analyticsdb.SignalSessionsResponse, error) {
 	panic("SignalSessions not expected")
 }
 
