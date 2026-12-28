@@ -8,7 +8,7 @@ import "go.kenn.io/agentsview/internal/sync/sessionwrite"
 // what to reconcile. Sessions from providers that become disabled stay in
 // the archive, exactly as when the engine starts with them disabled.
 func (e *Engine) ReconfigureSources(cfg sessionwrite.SourceConfig) {
-	if e.sourceSyncErr != nil {
+	if e.files.SourceSyncErr != nil {
 		return
 	}
 	next := sessionwrite.NewSourceSet(e.baseProviderFactories, cfg)

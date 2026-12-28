@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/docbank/document/ocr"
 
@@ -6299,7 +6300,7 @@ func TestSyncEngineCodexNoTrailingNewline(t *testing.T) {
 func TestSyncPathsTrailingSlashDirs(t *testing.T) {
 	t.Parallel()
 	// Dirs with trailing slashes should still work after
-	// filepath.Clean normalisation in isUnder.
+	// filepath.Clean normalisation in IsUnder.
 	claudeDir := t.TempDir() + "/"
 	codexDir := t.TempDir() + "/"
 	env := setupTestEnv(t, WithClaudeDirs([]string{claudeDir}), WithCodexDirs([]string{codexDir}))
@@ -6743,7 +6744,7 @@ func TestSyncAllSinceCodexRefreshesSessionNameFromIndex(t *testing.T) {
 // TestSyncAllSinceCodexIndexRenameBelowStoredMtimeRefreshesName covers the
 // quick-sync sibling of the incremental masking race: a title-only index rename
 // whose mtime lands at/after the cutoff but at or below the stored (index-folded)
-// file_mtime must still refresh the session_name. codexIndexNeedsRefreshSince
+// file_mtime must still refresh the session_name. CodexIndexNeedsRefreshSince
 // must compare the title directly instead of gating on indexMtime > storedMtime.
 func TestSyncAllSinceCodexIndexRenameBelowStoredMtimeRefreshesName(t *testing.T) {
 	t.Parallel()
@@ -9777,11 +9778,11 @@ func TestMiMoCodeSessionDiffStorageWatcherEvents(t *testing.T) {
 }
 
 // TestSyncPathsMiMoCodeStorageIgnoresStaleSessionSkipCache covers the
-// shouldCacheSkip change: a MiMoCode session JSON under
+// ShouldCacheSkip change: a MiMoCode session JSON under
 // storage/session_diff must never be skip-cached by its own mtime,
 // because its content depends on message/part files that change
 // independently. With the session subdir hard-coded to storage/session,
-// shouldCacheSkip would treat the session_diff file as cacheable, and a
+// ShouldCacheSkip would treat the session_diff file as cacheable, and a
 // stale skip-cache entry at an unchanged session mtime would suppress a
 // child-driven update.
 func TestSyncPathsMiMoCodeStorageIgnoresStaleSessionSkipCache(t *testing.T) {
@@ -13420,7 +13421,7 @@ func TestIncrementalSync_ClaudeAppend(t *testing.T) {
 	require.NotEmpty(t, *updated.FileHash, "file_hash empty after incremental append")
 	assert.NotEqual(t, origHash, *updated.FileHash,
 		"file_hash = %q, want it refreshed away from the pre-append snapshot", origHash)
-	wantHash, err := sync.ComputeFileHash(path)
+	wantHash, err := sourcefile.ComputeFileHash(path)
 	require.NoError(t, err, "hash appended file")
 	assert.Equal(t, wantHash, *updated.FileHash,
 		"file_hash does not match the appended file content")
@@ -15603,7 +15604,7 @@ func TestSyncAllCodexPathRewriterSameStatRewriteUsesContentHash(t *testing.T) {
 	require.NotNil(t, after.FileHash)
 	assert.False(t, after.LastWriteIncremental)
 	assert.NotEqual(t, beforeHash, *after.FileHash)
-	wantHash, err := sync.ComputeFileHash(secondPath)
+	wantHash, err := sourcefile.ComputeFileHash(secondPath)
 	require.NoError(t, err)
 	assert.Equal(t, wantHash, *after.FileHash)
 }

@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 const growingCopilotStart = `{"kind":0,"v":{"version":3,"sessionId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","creationDate":1786000235709,"requests":[{"requestId":"r1","timestamp":1786000291425,"message":{"text":"What is the newest release?"},"response":[]}]}}
@@ -157,7 +158,7 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 func reopenCopilotUpgrade(t *testing.T, engine *Engine, path, id string, version int) *db.DB {
 	t.Helper()
 	ctx := t.Context()
-	hash, err := ComputeFileHash(path)
+	hash, err := sourcefile.ComputeFileHash(path)
 	require.NoError(t, err)
 	info, err := os.Stat(path)
 	require.NoError(t, err)

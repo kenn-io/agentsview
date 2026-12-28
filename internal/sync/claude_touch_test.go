@@ -46,9 +46,9 @@ func TestClaudeModifiedTimeTouchDoesNotReparse(t *testing.T) {
 	requireUntouched()
 
 	// The touch is remembered, so the next look costs no content read.
-	read := fx.engine.contentCheckBytes.Load()
+	read := fx.engine.files.ContentCheckBytes.Load()
 	fx.engine.SyncPaths([]string{path})
-	assert.Equal(t, read, fx.engine.contentCheckBytes.Load())
+	assert.Equal(t, read, fx.engine.files.ContentCheckBytes.Load())
 
 	touch(2 * time.Hour)
 	assert.Zero(t, fx.engine.SyncAll(t.Context(), nil).Synced)

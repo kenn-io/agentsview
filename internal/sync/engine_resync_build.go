@@ -12,7 +12,9 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // resyncBuildLocked builds a complete replacement archive at the temp path from
@@ -33,11 +35,11 @@ func (e *Engine) resyncBuildLocked(
 		opts.Contributors = append(opts.Contributors, sources.Contributors...)
 		opts.UnavailableContributorIDPrefixes = append(opts.UnavailableContributorIDPrefixes, sources.UnavailableContributorIDPrefixes...)
 	}
-	if e.sourceSyncErr != nil && (!errors.Is(e.sourceSyncErr, db.ErrArchiveOnly) || len(opts.Contributors) > 0) {
-		return SyncStats{Aborted: true}, e.sourceSyncErr
+	if e.files.SourceSyncErr != nil && (!errors.Is(e.files.SourceSyncErr, db.ErrArchiveOnly) || len(opts.Contributors) > 0) {
+		return SyncStats{Aborted: true}, e.files.SourceSyncErr
 	}
-	e.clearPiebaldFailureMemo()
-	defer e.clearPiebaldFailureMemo()
+	e.files.ClearPiebaldFailureMemo()
+	defer e.files.ClearPiebaldFailureMemo()
 	// Rebuild tombstones and links commit only inside the replacement, and every
 	// aborted or failed build discards it. Hold them here and publish the
 	// count only on the successful return, so no failure branch stores or
@@ -61,8 +63,8 @@ func (e *Engine) resyncBuildLocked(
 	// Resync rebuilds the archive from scratch, so every shared-SQLite
 	// container and storage session must be re-verified against the
 	// fresh database.
-	e.clearTrustedSQLiteContainers()
-	e.clearTrustedOpenCodeStorageSessions()
+	e.files.ClearTrustedSQLiteContainers()
+	e.files.ClearTrustedOpenCodeStorageSessions()
 	e.clearResyncDiscoveryCaches()
 
 	origDB := e.writer.DB
@@ -185,7 +187,7 @@ func (e *Engine) resyncBuildLocked(
 	// A resync parses every source again, so the failures it records replace
 	// the old ones. They describe source files, not archive rows, and stay
 	// valid when the build is discarded; they are not restored with the rest.
-	e.failures.Reset()
+	e.files.Failures.Reset()
 
 	restoreSkipCache := func() {
 		e.writer.SkipMu.Lock()
@@ -194,7 +196,7 @@ func (e *Engine) resyncBuildLocked(
 		e.writer.SkipHashKeys = savedSkipHashKeys
 		e.writer.SkipMu.Unlock()
 		if ctx.Err() == nil {
-			e.flushFailureCacheInto(ctx, origDB)
+			e.files.FlushFailureCacheInto(ctx, origDB)
 		}
 	}
 
@@ -341,7 +343,7 @@ func (e *Engine) resyncBuildLocked(
 	// its source ownership serves every parsed file. Querying the archive
 	// per file would open cold reader connections while workers are busy,
 	// which SQLite's busy handler turns into sleeps on every open.
-	archiveIndex, err := loadArchiveRebuildIndex(ctx, origDB, e.collisionPolicyAgents(opts.Contributors))
+	archiveIndex, err := sourcefile.LoadArchiveRebuildIndex(ctx, origDB, e.collisionPolicyAgents(opts.Contributors))
 	if err != nil {
 		log.Printf("resync: snapshot archive source ownership: %v", err)
 		newDB.Close()
@@ -363,9 +365,9 @@ func (e *Engine) resyncBuildLocked(
 	e.writer.LongerArchived = longerArchived
 	defer func() { e.writer.LongerArchived = nil }()
 	e.writer.ArchiveRebuildIndex = archiveIndex
-	deferredSourceCwd := newSourceCwdReconciliationBatch()
-	e.deferredSourceCwd = deferredSourceCwd
-	defer func() { e.deferredSourceCwd = nil }()
+	deferredSourceCwd := sourcefile.NewSourceCwdReconciliationBatch()
+	e.files.DeferredSourceCwd = deferredSourceCwd
+	defer func() { e.files.DeferredSourceCwd = nil }()
 	deferredTitles := make(map[string]*string)
 	e.deferredNativeTitles = deferredTitles
 	defer func() { e.deferredNativeTitles = nil }()
@@ -382,7 +384,7 @@ func (e *Engine) resyncBuildLocked(
 		// Rediscover once so a surviving duplicate can be imported into the replacement.
 		first := stats
 		// Retry parse failures as well so the swap guard sees unresolved failures.
-		e.failures.Reset()
+		e.files.Failures.Reset()
 		stats = e.syncAllLocked(ctx, reportResyncProgress, time.Time{}, nil, sessionwrite.ModeBulk, true, false)
 		for source := range first.rebuildSuccessfulSources {
 			if stats.rebuildSuccessfulSources == nil {
@@ -469,11 +471,11 @@ func (e *Engine) resyncBuildLocked(
 		contributorEngine.writer.ArchiveStore = origDB
 		contributorEngine.writer.LongerArchived = longerArchived
 		contributorEngine.writer.ArchiveRebuildIndex = archiveIndex
-		contributorEngine.deferredSourceCwd = deferredSourceCwd
+		contributorEngine.files.DeferredSourceCwd = deferredSourceCwd
 		contributorEngine.deferredNativeTitles = deferredTitles
-		contributorEngine.forceFullParse = contributor.ForceParse ||
+		contributorEngine.files.ForceFullParse = contributor.ForceParse ||
 			contributor.ForceFullParseAfterCache
-		contributorEngine.forceFullParseAllowsCache = contributor.ForceFullParseAfterCache && !contributor.ForceParse
+		contributorEngine.files.ForceFullParseAllowsCache = contributor.ForceFullParseAfterCache && !contributor.ForceParse
 		contributorProgress := func(p Progress) {
 			if contributor.Progress != nil {
 				p = contributor.Progress(p)
@@ -492,7 +494,7 @@ func (e *Engine) resyncBuildLocked(
 		} else {
 			contributorStats = contributorEngine.syncAllLocked(ctx, contributorProgress, time.Time{}, nil, sessionwrite.ModeBulk, true, contributor.ForceParse)
 		}
-		e.failures.Merge(&contributorEngine.failures)
+		e.files.Failures.Merge(&contributorEngine.files.Failures)
 		contributorEngine.writer.PhaseStats.Log("resync contributor " + contributor.Name)
 		phase := phaseSnapshot(contributor.Name, &contributorEngine.writer.PhaseStats)
 		contributorSafetyReason := resyncSwapAbortReason(
@@ -513,7 +515,7 @@ func (e *Engine) resyncBuildLocked(
 			stats.RebuildPhases = append(stats.RebuildPhases, phase)
 		}
 		runAfterFailure := func() error {
-			defer e.failures.Merge(&contributorEngine.failures)
+			defer e.files.Failures.Merge(&contributorEngine.files.Failures)
 			if restoreActiveWriterOnAbort && origDB.WriterClosed() {
 				if err := origDB.ReopenWriter(); err != nil {
 					return fmt.Errorf(
@@ -664,7 +666,7 @@ func (e *Engine) resyncBuildLocked(
 		return stats, err
 	}
 
-	if err := e.restoreLongerCopies(ctx, newDB, origDB, stats.parserExcludedIDs); err != nil {
+	if err := e.files.RestoreLongerCopies(ctx, newDB, origDB, stats.parserExcludedIDs); err != nil {
 		log.Printf("resync: compare with longer archived copies: %v", err)
 		stats.Aborted = true
 		stats.Warnings = append(stats.Warnings,
@@ -831,7 +833,7 @@ func (e *Engine) resyncBuildLocked(
 			return stats, fmt.Errorf("apply deferred native title: %w", err)
 		}
 	}
-	deferredCwdUpdated, err := e.applyDeferredSourceCwd(ctx,
+	deferredCwdUpdated, err := e.files.ApplyDeferredSourceCwd(ctx,
 		newDB, deferredSourceCwd,
 	)
 	if err != nil {
@@ -850,7 +852,7 @@ func (e *Engine) resyncBuildLocked(
 		return stats, err
 	}
 	stats.RecordCwdUpdated(deferredCwdUpdated)
-	e.deferredSourceCwd = nil
+	e.files.DeferredSourceCwd = nil
 
 	// Scan once every session and its cwd have been restored.
 	e.writer.DB = newDB
@@ -1172,7 +1174,7 @@ func (e *Engine) resyncBuildLocked(
 	// checkpoint or close means committed rows may sit only in its WAL; the
 	// swap renames only the main file and deletes that WAL, so proceeding
 	// would install an archive missing those rows. Abort instead.
-	e.persistSkipCacheInto(ctx, newDB)
+	e.files.PersistSkipCacheInto(ctx, newDB)
 	tCheckpoint := time.Now()
 	reportResyncPhase(PhaseFinalizing, "Checkpointing rebuilt database", "")
 	if err := newDB.CheckpointWALTruncate(ctx); err != nil {
@@ -1226,8 +1228,40 @@ func (e *Engine) resyncBuildLocked(
 
 // clearResyncDiscoveryCaches forces a rebuild to observe current checkout identity.
 func (e *Engine) clearResyncDiscoveryCaches() {
-	e.clearVerifiedSources()
+	e.files.ClearVerifiedSources()
 	e.writer.ProjectIdentityMu.Lock()
 	clear(e.writer.ProjectIdentityCache)
 	e.writer.ProjectIdentityMu.Unlock()
+}
+
+// collisionPolicyAgents lists shared-id providers with roots participating in
+// this rebuild, including contributors whose roots are absent locally.
+func (e *Engine) collisionPolicyAgents(contributors []RebuildContributor) []string {
+	var agents []string
+	add := func(agent parser.AgentType, factory parser.ProviderFactory) {
+		if factory != nil && factory.Capabilities().Source.SharedSessionIDs == parser.CapabilitySupported &&
+			!slices.Contains(agents, string(agent)) {
+			agents = append(agents, string(agent))
+		}
+	}
+	sources := e.writer.Sources()
+	for agent, roots := range sources.AgentDirs {
+		if len(roots) > 0 {
+			add(agent, sources.ProviderFactories[agent])
+		}
+	}
+	for _, contributor := range contributors {
+		cfg := contributor.Config
+		factories := cfg.ProviderFactories
+		if factories == nil {
+			factories = providers.Factories()
+		}
+		for _, factory := range factories {
+			agent := factory.Definition().Type
+			if len(cfg.AgentDirs[agent]) > 0 && !slices.Contains(cfg.DisabledAgents, agent) {
+				add(agent, factory)
+			}
+		}
+	}
+	return agents
 }

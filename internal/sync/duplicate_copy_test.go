@@ -5,16 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	gosync "sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // A backup or a synced folder can hold an older copy of a session that is
@@ -133,26 +131,14 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 	}
 }
 
-func writePiCopy(t *testing.T, root, id string, prompts int) string {
-	t.Helper()
-	lines := []string{fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-01-01T00:00:00Z","cwd":"/workspace/app"}`, id)}
-	for i := range prompts {
-		lines = append(lines, fmt.Sprintf(`{"type":"message","id":"m%d","message":{"role":"user","content":[{"type":"text","text":"prompt %d"}]}}`, i, i))
-	}
-	path := filepath.Join(root, "encoded-cwd", id+".jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600))
-	return path
-}
-
 // The folder of the longer copy can leave the configuration while its files
 // stay on disk. The rebuild does not read them then.
 func TestResyncKeepsLongerCopyFromRemovedRoot(t *testing.T) {
 	t.Parallel()
 	const id = "0198c0de-0000-7000-8000-000000004716"
 	live, backup := t.TempDir(), t.TempDir()
-	writePiCopy(t, live, id, 8)
-	writePiCopy(t, backup, id, 2)
+	syncfixture.WritePiCopy(t, live, id, 8)
+	syncfixture.WritePiCopy(t, backup, id, 2)
 	database := openTestDB(t)
 	for _, roots := range [][]string{{live, backup}, {backup}} {
 		engine := NewEngine(t.Context(), database, EngineConfig{
@@ -241,42 +227,13 @@ func TestResyncKeepsLongerQwenCopyItMisses(t *testing.T) {
 	}
 }
 
-// The orphan copy leaves out sessions that a parser excluded. Removing the
-// rebuilt one as well would lose the session.
-func TestRestoreLongerCopiesKeepsExcludedSession(t *testing.T) {
-	t.Parallel()
-	rebuilt, archive := openTestDB(t), openTestDB(t)
-	for _, id := range []string{"pi:carried", "pi:excluded"} {
-		for path, database := range map[string]*db.DB{"/backup/a.jsonl": rebuilt, "/live/a.jsonl": archive} {
-			messages := map[*db.DB]int{rebuilt: 2, archive: 8}[database]
-			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-				ID: id, Agent: "pi", Machine: "local", Project: "app", FilePath: &path, MessageCount: messages,
-			}))
-			require.NoError(t, database.SetSessionDataVersion(t.Context(), id, db.CurrentDataVersion()))
-		}
-	}
-	engine := NewEngine(t.Context(), rebuilt, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	engine.writer.LongerArchived = &gosync.Map{}
-	engine.writer.LongerArchived.Store("pi:carried", nil)
-	engine.writer.LongerArchived.Store("pi:excluded", nil)
-	require.NoError(t, engine.restoreLongerCopies(t.Context(), rebuilt, archive, []string{"pi:excluded"}))
-
-	carried, err := rebuilt.GetSessionFull(t.Context(), "pi:carried")
-	require.NoError(t, err)
-	assert.Nil(t, carried, "removed for the orphan copy")
-	excluded, err := rebuilt.GetSessionFull(t.Context(), "pi:excluded")
-	require.NoError(t, err)
-	assert.NotNil(t, excluded)
-}
-
 // A file that did not change is not parsed again, whether its copy won or lost.
 func TestSyncParsesUnchangedCopiesOnce(t *testing.T) {
 	t.Parallel()
 	const id = "0198c0de-0000-7000-8000-000000004714"
 	live, backup := t.TempDir(), t.TempDir()
-	writePiCopy(t, live, id, 8)
-	path := writePiCopy(t, backup, id, 2)
+	syncfixture.WritePiCopy(t, live, id, 8)
+	path := syncfixture.WritePiCopy(t, backup, id, 2)
 	database := openTestDB(t)
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {live, backup}}, Machine: "local"}
 	engine := NewEngine(t.Context(), database, cfg)
@@ -291,42 +248,13 @@ func TestSyncParsesUnchangedCopiesOnce(t *testing.T) {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	writePiCopy(t, backup, id, 9)
+	syncfixture.WritePiCopy(t, backup, id, 9)
 	// Some file systems keep times too coarse to tell the two writes apart.
 	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	msgs, err := database.GetAllMessages(t.Context(), "pi:"+id)
 	require.NoError(t, err)
 	assert.Len(t, msgs, 9, "a changed copy is read again")
-}
-
-// A shorter copy can grow between the read and the note that it lost, and some
-// file systems keep times too coarse to show it.
-func TestShorterCopyThatGrewAfterReadIsReadAgain(t *testing.T) {
-	t.Parallel()
-	const id = "0198c0de-0000-7000-8000-000000004719"
-	root := t.TempDir()
-	path := writePiCopy(t, root, id, 2)
-	read, err := os.Stat(path)
-	require.NoError(t, err)
-	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local",
-	})
-	t.Cleanup(engine.Close)
-	lost := sessionwrite.PendingWrite{Sess: parser.ParsedSession{Agent: parser.AgentPi, File: parser.FileInfo{
-		Path: path, Size: read.Size(), Mtime: read.ModTime().UnixNano(),
-	}}}
-	file := parser.DiscoveredFile{Path: path, Agent: parser.AgentPi}
-
-	writePiCopy(t, root, id, 9)
-	require.NoError(t, os.Chtimes(path, read.ModTime(), read.ModTime()))
-	engine.writer.CacheLongerCopyKept(lost)
-	assert.False(t, engine.longerCopyKept(file), "grown since the read")
-
-	writePiCopy(t, root, id, 2)
-	require.NoError(t, os.Chtimes(path, read.ModTime(), read.ModTime()))
-	engine.writer.CacheLongerCopyKept(lost)
-	assert.True(t, engine.longerCopyKept(file), "unchanged since the read")
 }
 
 // Editing a prompt in VS Code Copilot removes the later ones, so a copy from

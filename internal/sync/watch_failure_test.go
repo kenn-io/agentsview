@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 type reconciliationRetryRootError interface {
@@ -103,7 +104,7 @@ func partialDiscoverySessionContents(t *testing.T, database *db.DB, id string) [
 }
 
 type partialFailureStreamingProvider struct {
-	*directStreamingProvider
+	*syncfixture.StreamingProvider
 	discoveryErr error
 }
 
@@ -113,8 +114,8 @@ func (provider *partialFailureStreamingProvider) DiscoverEach(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if provider.source != nil {
-		if err := yield(*provider.source); err != nil {
+	if provider.Source != nil {
+		if err := yield(*provider.Source); err != nil {
 			return err
 		}
 	}
@@ -149,12 +150,12 @@ func (factory partialFailureStreamingFactory) NewProvider(
 ) parser.Provider {
 	return partialFailureStreamingScopedProvider{
 		partialFailureStreamingProvider: factory.provider,
-		scopes:                          perCallScopeProviderBase(factory.provider.ProviderBase, cfg),
+		scopes:                          syncfixture.PerCallScopeProviderBase(factory.provider.ProviderBase, cfg),
 	}
 }
 
 type fingerprintCountingProvider struct {
-	*directStreamingProvider
+	*syncfixture.StreamingProvider
 	fingerprintCalls int
 }
 
@@ -228,7 +229,7 @@ func (f changedPathFailureFactory) NewProvider(
 ) parser.Provider {
 	return changedPathFailureScopedProvider{
 		changedPathFailureProvider: f.provider,
-		scopes:                     perCallScopeProviderBase(f.provider.ProviderBase, cfg),
+		scopes:                     syncfixture.PerCallScopeProviderBase(f.provider.ProviderBase, cfg),
 	}
 }
 
@@ -359,21 +360,21 @@ func TestSyncPathsContextDoesNotTombstoneAfterIncompleteReplacement(t *testing.T
 		Provider: "watch-failure", Key: changedPath,
 		DisplayPath: changedPath, FingerprintKey: changedPath,
 	}
-	provider := &directStreamingProvider{
+	provider := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: "watch-failure", FileBased: true},
 		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources: parser.CapabilitySupported,
 			WatchSources:    parser.CapabilitySupported,
 			FindSource:      parser.CapabilitySupported,
 		}},
-		source:   &source,
-		parseErr: errors.New("replacement parse failed"),
+		Source:   &source,
+		ParseErr: errors.New("replacement parse failed"),
 	}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{"watch-failure": {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			directStreamingFactory{provider: provider},
+			syncfixture.StreamingFactory{Provider: provider},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			"watch-failure": parser.ProviderMigrationProviderAuthoritative,
@@ -413,7 +414,7 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 		DisplayPath: healthyPath, FingerprintKey: healthyPath,
 	}
 	started := time.Unix(1704067200, 0)
-	healthy := &directStreamingProvider{
+	healthy := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: "healthy-stream", FileBased: true},
 		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources:    parser.CapabilitySupported,
@@ -421,8 +422,8 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 			WatchSources:       parser.CapabilitySupported,
 			FindSource:         parser.CapabilitySupported,
 		}},
-		source: &healthySource,
-		parseOutcome: parser.ParseOutcome{
+		Source: &healthySource,
+		ParseOutcome: parser.ParseOutcome{
 			Results: []parser.ParseResultOutcome{{
 				Result: parser.ParseResult{Session: parser.ParsedSession{
 					ID: "healthy-session", Agent: "healthy-stream",
@@ -448,7 +449,7 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 		},
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
-			directStreamingFactory{provider: healthy},
+			syncfixture.StreamingFactory{Provider: healthy},
 			failingDBBackedFactory{provider: failed},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
@@ -518,7 +519,7 @@ func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testi
 		DisplayPath: healthyPath, FingerprintKey: healthyPath,
 	}
 	started := time.Unix(1704067200, 0)
-	healthy := &directStreamingProvider{
+	healthy := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: "healthy-stream", FileBased: true},
 		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources:    parser.CapabilitySupported,
@@ -526,8 +527,8 @@ func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testi
 			WatchSources:       parser.CapabilitySupported,
 			FindSource:         parser.CapabilitySupported,
 		}},
-		source: &healthySource,
-		parseOutcome: parser.ParseOutcome{
+		Source: &healthySource,
+		ParseOutcome: parser.ParseOutcome{
 			Results: []parser.ParseResultOutcome{{
 				Result: parser.ParseResult{Session: parser.ParsedSession{
 					ID: "healthy-session", Agent: "healthy-stream",
@@ -553,7 +554,7 @@ func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testi
 		},
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
-			directStreamingFactory{provider: healthy},
+			syncfixture.StreamingFactory{Provider: healthy},
 			failingDBBackedFactory{provider: failed},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
@@ -643,11 +644,11 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 	))
 
 	started := time.Unix(1704067200, 0)
-	newProvider := func(agent parser.AgentType, path, id string) *directStreamingProvider {
+	newProvider := func(agent parser.AgentType, path, id string) *syncfixture.StreamingProvider {
 		source := parser.SourceRef{
 			Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path,
 		}
-		return &directStreamingProvider{
+		return &syncfixture.StreamingProvider{
 			Def: parser.AgentDef{Type: agent, FileBased: true},
 			Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 				DiscoverSources:    parser.CapabilitySupported,
@@ -655,8 +656,8 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 				WatchSources:       parser.CapabilitySupported,
 				FindSource:         parser.CapabilitySupported,
 			}},
-			source: &source,
-			parseOutcome: parser.ParseOutcome{
+			Source: &source,
+			ParseOutcome: parser.ParseOutcome{
 				Results: []parser.ParseResultOutcome{{
 					Result: parser.ParseResult{Session: parser.ParsedSession{
 						ID: id, Agent: agent, Project: "project", Machine: "local",
@@ -671,8 +672,8 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 	}
 	discoveryErr := errors.New("partial provider discovery failed")
 	failed := &partialFailureStreamingProvider{
-		directStreamingProvider: newProvider("partial-failure", failedPath, "partial-session"),
-		discoveryErr:            discoveryErr,
+		StreamingProvider: newProvider("partial-failure", failedPath, "partial-session"),
+		discoveryErr:      discoveryErr,
 	}
 	healthy := newProvider("partial-healthy", healthyPath, "healthy-session")
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -683,7 +684,7 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
 			partialFailureStreamingFactory{provider: failed},
-			directStreamingFactory{provider: healthy},
+			syncfixture.StreamingFactory{Provider: healthy},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			"partial-failure": parser.ProviderMigrationProviderAuthoritative,
@@ -1001,12 +1002,12 @@ func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T
 		Provider: "join-healthy", Key: healthyPath,
 		DisplayPath: healthyPath, FingerprintKey: healthyPath,
 	}
-	healthy := &directStreamingProvider{
+	healthy := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: "join-healthy", FileBased: true},
 		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 			StreamingDiscovery: parser.CapabilitySupported,
 		}},
-		source: &healthySource,
+		Source: &healthySource,
 	}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1016,7 +1017,7 @@ func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
 			failingDBBackedFactory{provider: failed},
-			directStreamingFactory{provider: healthy},
+			syncfixture.StreamingFactory{Provider: healthy},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			"join-failed":  parser.ProviderMigrationProviderAuthoritative,
@@ -1071,11 +1072,11 @@ func TestReconciliationCandidateDoesNotHashStableClaudeSource(t *testing.T) {
 	assert.Equal(t, size, storedSize)
 	assert.Equal(t, mtime, storedMtime)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), "stable-session"))
-	base := &directStreamingProvider{
+	base := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: parser.AgentClaude, FileBased: true},
 	}
-	provider := &fingerprintCountingProvider{directStreamingProvider: base}
-	engine := &Engine{writer: sessionwrite.Writer{DB: database}}
+	provider := &fingerprintCountingProvider{StreamingProvider: base}
+	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: database}})
 	source := parser.SourceRef{
 		Provider: parser.AgentClaude, Key: path,
 		DisplayPath: path, FingerprintKey: path,

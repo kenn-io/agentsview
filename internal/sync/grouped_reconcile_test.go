@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -99,7 +100,7 @@ func TestReconcileProviderRootsGroupedRunsSharedEpilogueOnce(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	seedGroupedSubagentFixture(t, database)
-	// Seed a skip entry directly: persistSkipCache snapshots this map, so the
+	// Seed a skip entry directly: PersistSkipCache snapshots this map, so the
 	// skipped_files table observably distinguishes "persisted" from "deferred".
 	engine.writer.CacheSkip(filepath.Join(rootA, "seeded-skip.jsonl"), 42)
 
@@ -212,12 +213,12 @@ func TestGroupedReconcileContainerProbesDoNotScaleWithProviderGroups(t *testing.
 	countContainerProbes := func(t *testing.T) *atomic.Int32 {
 		t.Helper()
 		var probes atomic.Int32
-		orig := statSQLiteContainerState
-		statSQLiteContainerState = func(dbPath string) (parser.SQLiteContainerState, bool) {
+		orig := sourcefile.StatSQLiteContainerState
+		sourcefile.StatSQLiteContainerState = func(dbPath string) (parser.SQLiteContainerState, bool) {
 			probes.Add(1)
 			return orig(dbPath)
 		}
-		t.Cleanup(func() { statSQLiteContainerState = orig })
+		t.Cleanup(func() { sourcefile.StatSQLiteContainerState = orig })
 		return &probes
 	}
 	newContainerEngine := func(t *testing.T, claudeRoots []string) *Engine {
@@ -314,12 +315,12 @@ func TestInFamilyContainerCaptureBoundedByBatchRoots(t *testing.T) {
 			t.Cleanup(engine.Close)
 
 			var probes atomic.Int32
-			orig := statSQLiteContainerState
-			statSQLiteContainerState = func(dbPath string) (parser.SQLiteContainerState, bool) {
+			orig := sourcefile.StatSQLiteContainerState
+			sourcefile.StatSQLiteContainerState = func(dbPath string) (parser.SQLiteContainerState, bool) {
 				probes.Add(1)
 				return orig(dbPath)
 			}
-			t.Cleanup(func() { statSQLiteContainerState = orig })
+			t.Cleanup(func() { sourcefile.StatSQLiteContainerState = orig })
 
 			// The pass may report provider failures for the unreadable
 			// container; only the capture cardinality is under test.

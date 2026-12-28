@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 type handoffPassKey struct{}
@@ -64,20 +65,20 @@ func (e *Engine) passTurnAfter(handoff time.Duration) time.Duration {
 
 // suspendedPass holds the state a pass owns while other live work uses the lock.
 type suspendedPass struct {
-	pass      *sqliteContainerPass
+	pass      *sourcefile.SqliteContainerPass
 	claims    map[string]string
 	anomalies sessionwrite.AnomalySnapshot
 }
 
 // suspendPass clears pass-owned state for live work. The caller holds syncMu.
 func (e *Engine) suspendPass() suspendedPass {
-	e.containerMu.Lock()
-	s := suspendedPass{pass: e.containerPass}
+	e.files.ContainerMu.Lock()
+	s := suspendedPass{pass: e.files.ContainerPass}
 	if s.pass != nil {
-		s.pass.poisoned = true
+		s.pass.Poisoned = true
 	}
-	e.containerPass = nil
-	e.containerMu.Unlock()
+	e.files.ContainerPass = nil
+	e.files.ContainerMu.Unlock()
 	s.claims = e.swapSourceClaims(nil)
 	s.anomalies = e.writer.Anomalies.Swap(sessionwrite.AnomalySnapshot{})
 	e.clearCurrentProgress()
@@ -85,9 +86,9 @@ func (e *Engine) suspendPass() suspendedPass {
 }
 
 func (e *Engine) resumePass(s suspendedPass) {
-	e.containerMu.Lock()
-	e.containerPass = s.pass
-	e.containerMu.Unlock()
+	e.files.ContainerMu.Lock()
+	e.files.ContainerPass = s.pass
+	e.files.ContainerMu.Unlock()
 	e.swapSourceClaims(s.claims)
 	e.writer.Anomalies.Swap(s.anomalies)
 }
@@ -134,10 +135,10 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 }
 
 func (e *Engine) swapSourceClaims(next map[string]string) map[string]string {
-	e.sourceClaimsMu.Lock()
-	defer e.sourceClaimsMu.Unlock()
-	prev := e.sourceClaims
-	e.sourceClaims = next
+	e.files.SourceClaimsMu.Lock()
+	defer e.files.SourceClaimsMu.Unlock()
+	prev := e.files.SourceClaims
+	e.files.SourceClaims = next
 	return prev
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/kit/stacktest"
 )
 
@@ -387,7 +388,7 @@ func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
 
 			if tt.seedCache {
 				engine.writer.CacheSkip(
-					providerProcessCacheKeyWithHash(
+					sourcefile.ProviderProcessCacheKeyWithHash(
 						virtualPath,
 						parser.SourceFingerprint{Hash: initialHash},
 						parser.ProviderSyncSemantics{
@@ -408,16 +409,16 @@ func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
 				defer engine.Close()
 			}
 
-			second := engine.processFile(t.Context(), parser.DiscoveredFile{
+			second := engine.files.Process(t.Context(), parser.DiscoveredFile{
 				Path:  virtualPath,
 				Agent: parser.AgentWindsurf,
 			})
-			require.NoError(t, second.err)
-			assert.False(t, second.skip)
-			require.Len(t, second.results, 1)
-			require.Len(t, second.results[0].Messages, 2)
-			assert.Equal(t, "Bravo reply", second.results[0].Messages[1].Content)
-			assert.NotEqual(t, initialHash, second.results[0].Session.File.Hash)
+			require.NoError(t, second.Err)
+			assert.False(t, second.Skip)
+			require.Len(t, second.Results, 1)
+			require.Len(t, second.Results[0].Messages, 2)
+			assert.Equal(t, "Bravo reply", second.Results[0].Messages[1].Content)
+			assert.NotEqual(t, initialHash, second.Results[0].Session.File.Hash)
 		})
 	}
 }

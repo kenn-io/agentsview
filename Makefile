@@ -476,7 +476,7 @@ bench-backends: pricing-snapshot ensure-embed-dir
 # aggregation, secret scanning, signal analysis). For a local comparison,
 # run this target before and after a change, then compare the outputs with
 # `go run ./cmd/benchgate -old old.txt -new new.txt`.
-BENCH_GATE_PACKAGES ?= ./internal/sync ./internal/sync/sessionwrite ./internal/db ./internal/secrets \
+BENCH_GATE_PACKAGES ?= ./internal/sync ./internal/sync/sessionwrite ./internal/sync/sourcefile ./internal/db ./internal/secrets \
 	./internal/requestsign \
 	./internal/signals ./internal/rawcheckpoint
 # Count must stay >= 5: benchgate's time gate needs at least 5

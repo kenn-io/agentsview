@@ -8,25 +8,26 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // Check every unreserved member before staging freshness or session writes.
-func (e *Engine) validateSourceSessionOwnership(ctx context.Context, res processResult) (map[string]bool, error) {
-	ids := make([]string, 0, len(res.results)+len(res.excludedSessionIDs)+len(res.emptyPlaceholderSessionIDs)+1)
-	for _, result := range res.results {
+func (e *Engine) validateSourceSessionOwnership(ctx context.Context, res sourcefile.Result) (map[string]bool, error) {
+	ids := make([]string, 0, len(res.Results)+len(res.ExcludedSessionIDs)+len(res.EmptyPlaceholderSessionIDs)+1)
+	for _, result := range res.Results {
 		ids = append(ids, sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID))
 	}
-	ids = append(ids, e.writer.ApplyIDPrefixToSessionIDs(res.excludedSessionIDs)...)
-	ids = append(ids, e.writer.ApplyIDPrefixToSessionIDs(res.emptyPlaceholderSessionIDs)...)
-	if res.incremental != nil {
-		ids = append(ids, sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, res.incremental.SessionID))
+	ids = append(ids, e.writer.ApplyIDPrefixToSessionIDs(res.ExcludedSessionIDs)...)
+	ids = append(ids, e.writer.ApplyIDPrefixToSessionIDs(res.EmptyPlaceholderSessionIDs)...)
+	if res.Incremental != nil {
+		ids = append(ids, sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, res.Incremental.SessionID))
 	}
 	reserved, err := e.writer.DB.SessionPushReservations(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	baseline := e.writer.HistoryDB()
-	for _, result := range res.results {
+	for _, result := range res.Results {
 		if reserved[sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID)] {
 			continue
 		}
@@ -50,11 +51,11 @@ func (e *Engine) validateSourceSessionOwnership(ctx context.Context, res process
 			return nil, err
 		}
 	}
-	if !e.sourceAllowsParserExclusions(res) {
+	if !e.files.SourceAllowsParserExclusions(res) {
 		return reserved, nil
 	}
 	var excluded []string
-	for _, id := range e.writer.ApplyIDPrefixToSessionIDs(res.excludedSessionIDs) {
+	for _, id := range e.writer.ApplyIDPrefixToSessionIDs(res.ExcludedSessionIDs) {
 		if id == "" || reserved[id] {
 			continue
 		}
@@ -135,7 +136,7 @@ func (e *Engine) SyncAttachedSource(ctx context.Context, source db.ArchiveSource
 		child := NewEngine(ctx, e.writer.DB, cfg)
 		defer child.Close()
 		child.writer.ArchiveStore, child.writer.ArchiveRebuildIndex = e.writer.ArchiveStore, e.writer.ArchiveRebuildIndex
-		child.deferredSourceCwd, child.deferredNativeTitles = e.deferredSourceCwd, e.deferredNativeTitles
+		child.files.DeferredSourceCwd, child.deferredNativeTitles = e.files.DeferredSourceCwd, e.deferredNativeTitles
 		if progress != nil {
 			progress(Progress{Phase: PhaseSyncing, Detail: "Reading archived session"})
 		}

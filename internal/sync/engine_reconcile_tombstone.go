@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // tombstoneMissingWatchSourcesLocked adapts a raw changed-path root list to
@@ -191,7 +192,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 				withhold()
 				return true
 			}
-			ownershipScopes := storedSourceDBHintScopes(scope.proofScopes)
+			ownershipScopes := sourcefile.StoredSourceDBHintScopes(scope.proofScopes)
 			if len(ownershipScopes) == 0 {
 				continue
 			}
@@ -265,14 +266,14 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						persistentMemberContainerExists := false
 						missing, ok := missingByPath[statPath]
 						if !ok {
-							_, statErr := e.lstatSource(statPath)
+							_, statErr := e.files.LstatSource(statPath)
 							missing = os.IsNotExist(statErr)
 							if !missing && agent == parser.AgentCline {
 								dir := filepath.Dir(statPath)
 								sessionID := filepath.Base(dir)
 								metaPath := filepath.Join(dir, sessionID+".json")
 								if metaPath != statPath {
-									_, metaErr := e.lstatSource(metaPath)
+									_, metaErr := e.files.LstatSource(metaPath)
 									missing = os.IsNotExist(metaErr)
 								}
 							}
@@ -411,7 +412,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 										// absence is authoritative for rows bound to it.
 										continue
 									}
-									if _, statErr := e.lstatSource(physicalPath); statErr != nil {
+									if _, statErr := e.files.LstatSource(physicalPath); statErr != nil {
 										// A vanished or unreadable persistent container cannot
 										// authoritatively prove that an archived member was deleted.
 										continue
@@ -469,7 +470,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 							}
 							if found {
 								container, _, virtual := parser.ParseVirtualSourcePath(
-									providerDiscoveredPath(source),
+									sourcefile.ProviderDiscoveredPath(source),
 								)
 								if virtual && !allProviderRootsCovered &&
 									!reconciliationProofCoversContainerMembership(
@@ -515,7 +516,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						if !persistentMemberContainerExists {
 							missing, ok = missingByPath[statPath]
 							if !ok {
-								_, statErr := e.lstatSource(statPath)
+								_, statErr := e.files.LstatSource(statPath)
 								missing = os.IsNotExist(statErr)
 								missingByPath[statPath] = missing
 							}
@@ -600,10 +601,10 @@ func (e *Engine) markSessionSourceMissing(
 	// Clear durable freshness state first. If this fails, leave the session
 	// unchanged so a later reconciliation can retry the cache invalidation and
 	// source-state transition as one recoverable operation.
-	if _, err := e.clearSkipPersistent(ctx, filePath); err != nil {
+	if _, err := e.files.ClearSkipPersistent(ctx, filePath); err != nil {
 		return false, fmt.Errorf("clear source skip cache: %w", err)
 	}
-	if _, err := e.clearSkipPersistent(ctx, sessionwrite.ProviderAgentSkipCacheKey(
+	if _, err := e.files.ClearSkipPersistent(ctx, sessionwrite.ProviderAgentSkipCacheKey(
 		filePath, parser.AgentType(agent),
 	)); err != nil {
 		return false, fmt.Errorf("clear agent source skip cache: %w", err)
@@ -633,7 +634,7 @@ func (e *Engine) markSessionSourceMissing(
 	// The skip family was removed before the database transition. Drop the
 	// remaining source trust so a byte-identical return is reverified and can
 	// clear the source-missing state.
-	e.invalidateVerifiedSource(parser.AgentType(agent), filePath)
+	e.files.InvalidateVerifiedSource(parser.AgentType(agent), filePath)
 	return true, nil
 }
 
@@ -649,7 +650,7 @@ func (e *Engine) reconcileSourceMissingMembers(
 ) (int, []sessionwrite.SourceMissingMember, error) {
 	admitted := make([]bool, len(members))
 	for i, member := range members {
-		allowed, err := e.missingMemberTombstoneAllowed(
+		allowed, err := e.files.MissingMemberTombstoneAllowed(
 			ctx, member.SessionID,
 		)
 		if err != nil {
@@ -743,8 +744,8 @@ func (e *Engine) reconcileCopiedSourceMissingMembers(
 	}
 	var needsBaseline []db.SessionSourceOwnership
 	for i, member := range members {
-		e.clearSkipInMemory(member.FilePath)
-		e.clearSkipInMemory(sessionwrite.ProviderAgentSkipCacheKey(
+		e.files.ClearSkipInMemory(member.FilePath)
+		e.files.ClearSkipInMemory(sessionwrite.ProviderAgentSkipCacheKey(
 			member.FilePath, member.Agent,
 		))
 		if err := target.DeleteProviderStatHash(
@@ -767,7 +768,7 @@ func (e *Engine) reconcileCopiedSourceMissingMembers(
 		}
 		if changed {
 			tombstoned++
-			e.invalidateVerifiedSource(member.Agent, member.FilePath)
+			e.files.InvalidateVerifiedSource(member.Agent, member.FilePath)
 			continue
 		}
 		needsBaseline = append(needsBaseline, ownerships[i])
@@ -817,13 +818,6 @@ func (e *Engine) buildReconciliationReplacementIndex(
 	}
 	keep = true
 	return spool, nil
-}
-
-func (e *Engine) lstatSource(path string) (os.FileInfo, error) {
-	if e.lstat != nil {
-		return e.lstat(path)
-	}
-	return os.Lstat(path)
 }
 
 func isRemoteReconciliationRoot(root string) bool {

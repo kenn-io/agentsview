@@ -78,7 +78,7 @@ func (e *Engine) classifyAntigravitySummariesPath(
 		log.Printf("%s summaries %s: %v", agent, store, digestErr)
 		return nil, digestErr, nil, nil
 	}
-	if e.writer.PathRewriter != nil && e.storedPathResolver == nil {
+	if e.writer.PathRewriter != nil && e.files.StoredPathResolver == nil {
 		return nil, nil, nil, nil
 	}
 	queryRoot := storeRoot

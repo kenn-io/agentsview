@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // Phase describes the current sync phase.
@@ -158,7 +159,7 @@ type SyncStats struct {
 	fileRetryScheduled     bool
 	// retryCauses keeps the first retryCauseLimit provider results held for
 	// retry this pass; retryCauseCount counts all of them.
-	retryCauses     []retryCause
+	retryCauses     []sourcefile.RetryCause
 	retryCauseCount int
 	// abortCause names the condition that set Aborted when no error or
 	// cancellation reports it.
@@ -321,27 +322,9 @@ const retryCauseLimit = 20
 // error message.
 const retryCauseSampleSize = 5
 
-// retryCause records one provider result held for retry and why.
-type retryCause struct {
-	sessionID string
-	path      string
-	reason    string
-}
-
-func (c retryCause) String() string {
-	reason := c.reason
-	if reason == "" {
-		reason = "no reason given"
-	}
-	if c.sessionID == "" {
-		return fmt.Sprintf("%s: %s", c.path, reason)
-	}
-	return fmt.Sprintf("%s (%s): %s", c.sessionID, c.path, reason)
-}
-
 // recordRetryCause counts a result held for retry and logs it while the pass
 // is under retryCauseLimit.
-func (s *SyncStats) recordRetryCause(c retryCause) {
+func (s *SyncStats) recordRetryCause(c sourcefile.RetryCause) {
 	s.retryCauseCount++
 	if len(s.retryCauses) >= retryCauseLimit {
 		return

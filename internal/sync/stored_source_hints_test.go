@@ -18,6 +18,8 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parser/zed"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 type hintRecordingFactory struct {
@@ -102,15 +104,17 @@ func TestClassifyProviderChangedPathSchedulesStoredSourceHintsByCapability(t *te
 				StoredSourceHints:   tc.caps,
 			}}
 			factory := hintRecordingFactory{agent: "hint-agent", caps: caps, seen: &seen}
-			engine := withTestSources(&Engine{
-				writer: sessionwrite.Writer{
+			engine := withTestSources(bareEngine(&Engine{
+				writer: &sessionwrite.Writer{
 					DB:      database,
 					Machine: "local",
 				},
-				providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-					"hint-agent": parser.ProviderMigrationProviderAuthoritative,
+				files: sourcefile.Processor{
+					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+						"hint-agent": parser.ProviderMigrationProviderAuthoritative,
+					},
 				},
-			}, &sessionwrite.SourceSet{
+			}), &sessionwrite.SourceSet{
 				AgentDirs:         map[parser.AgentType][]string{"hint-agent": {root}},
 				ProviderFactories: map[parser.AgentType]parser.ProviderFactory{"hint-agent": factory},
 			})
@@ -142,15 +146,17 @@ func setupStoredHintWindsurfFixture(tb testing.TB, hintCount int) (*Engine, stri
 			Project: "archive", Machine: "local", FilePath: sessionwrite.StrPtr(hint),
 		}))
 	}
-	engine := withTestSources(&Engine{
-		writer: sessionwrite.Writer{
+	engine := withTestSources(bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
 			DB:      database,
 			Machine: "local",
 		},
-		providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-			parser.AgentWindsurf: parser.ProviderMigrationProviderAuthoritative,
+		files: sourcefile.Processor{
+			ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+				parser.AgentWindsurf: parser.ProviderMigrationProviderAuthoritative,
+			},
 		},
-	}, &sessionwrite.SourceSet{
+	}), &sessionwrite.SourceSet{
 		AgentDirs:         map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
 		ProviderFactories: sessionwrite.ProviderFactoryMap(providers.Factories()),
 	})
@@ -205,7 +211,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 				t.Helper()
 
 				root := t.TempDir()
-				path := writeProcessProviderForgeDB(t, root)
+				path := syncfixture.WriteForgeDB(t, root)
 				conn, err := sql.Open("sqlite3", path)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `DELETE FROM conversations WHERE conversation_id = 'conv-001'`)
@@ -240,7 +246,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 				t.Helper()
 
 				root := t.TempDir()
-				path, _ := writeProcessProviderDevinFixture(
+				path, _ := syncfixture.WriteDevinFixture(
 					t, root, "deleted", "reply", 1710000000, 1710000005,
 				)
 				conn, err := sql.Open("sqlite3", path)
@@ -303,7 +309,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 
 				root := t.TempDir()
 				path := filepath.Join(root, "globalStorage", "state.vscdb")
-				writeTraeSyncDB(t, path, "reply")
+				syncfixture.WriteTraeDB(t, path, "reply")
 				store, err := sql.Open("sqlite3", path)
 				require.NoError(t, err)
 				_, err = store.ExecContext(t.Context(), `UPDATE ItemTable SET value = ? WHERE key = ?`, `{"list":[]}`, "memento/icube-ai-agent-storage")
@@ -323,16 +329,18 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 				ID: string(tc.agent) + ":deleted", Agent: string(tc.agent),
 				Project: "fixture", Machine: "local", FilePath: sessionwrite.StrPtr(deletedPath),
 			}))
-			engine := withTestSources(&Engine{
-				writer: sessionwrite.Writer{
+			engine := withTestSources(bareEngine(&Engine{
+				writer: &sessionwrite.Writer{
 					DB:        database,
 					Machine:   "local",
 					SkipCache: make(map[string]int64),
 				},
-				providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-					tc.agent: parser.ProviderMigrationProviderAuthoritative,
+				files: sourcefile.Processor{
+					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+						tc.agent: parser.ProviderMigrationProviderAuthoritative,
+					},
 				},
-			}, &sessionwrite.SourceSet{
+			}), &sessionwrite.SourceSet{
 				AgentDirs:         map[parser.AgentType][]string{tc.agent: {root}},
 				ProviderFactories: sessionwrite.ProviderFactoryMap(providers.Factories()),
 			})
@@ -347,10 +355,10 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 			require.Equal(t, deletedPath, tombstone.Path)
 			assert.Equal(t, tc.agent, tombstone.Agent)
 
-			result := engine.processFile(t.Context(), tombstone)
-			require.NoError(t, result.err)
-			assert.True(t, result.forceReplace)
-			assert.Empty(t, result.results)
+			result := engine.files.Process(t.Context(), tombstone)
+			require.NoError(t, result.Err)
+			assert.True(t, result.ForceReplace)
+			assert.Empty(t, result.Results)
 		})
 	}
 }

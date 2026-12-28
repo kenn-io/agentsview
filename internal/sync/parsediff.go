@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/warp"
 	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // ParseDiffOptions configures a report-only re-parse comparison.
@@ -167,7 +168,7 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 			return nil, ctx.Err()
 		case r = <-results:
 		}
-		if r.err != nil && runCtx.Err() != nil {
+		if r.Err != nil && runCtx.Err() != nil {
 			// Workers emit ctx.Err() for files skipped after
 			// cancellation.
 			cancel()
@@ -175,7 +176,7 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 			drainResults(results, total-i-1)
 			return nil, ctx.Err()
 		}
-		if r.incremental != nil {
+		if r.Incremental != nil {
 			cancel()
 			r.releaseAll()
 			drainResults(results, total-i-1)
@@ -273,7 +274,7 @@ func (e *Engine) parseDiffProviderSources(
 	def := provider.Definition()
 	var files []parser.DiscoveredFile
 	for _, source := range sources {
-		sourcePath := providerDiscoveredPath(source)
+		sourcePath := sourcefile.ProviderDiscoveredPath(source)
 		if sourcePath == "" {
 			continue
 		}
@@ -320,7 +321,7 @@ func (e *Engine) parseDiffAgentDiscoverable(def parser.AgentDef) bool {
 	// satisfy the same provider Discover() contract parse-diff needs.
 	// Import-only agents are not provider-authoritative, so the switch still
 	// rejects them.
-	switch e.providerMigrationModes[def.Type] {
+	switch e.files.ProviderMigrationModes[def.Type] {
 	case parser.ProviderMigrationProviderAuthoritative:
 		factory, ok := e.writer.Sources().ProviderFactories[def.Type]
 		return ok && factory != nil
@@ -522,7 +523,7 @@ func stripVirtualSourceSuffix(path string) string {
 	if historyPath, _, ok := parser.ParseAiderVirtualPath(path); ok {
 		return historyPath
 	}
-	if dbPath, _, ok := parseKiroSQLiteVirtualPath(path); ok {
+	if dbPath, _, ok := sourcefile.ParseKiroSQLiteVirtualPath(path); ok {
 		return dbPath
 	}
 	if dbPath, _, ok := parser.ParseVirtualSourcePathForBase(path, "threads.db"); ok {
@@ -541,7 +542,7 @@ func stripVirtualSourceSuffix(path string) string {
 	if dbPath, _, ok := parser.ParseVirtualSourcePathForBase(path, "icodemate.db"); ok {
 		return dbPath
 	}
-	if dbPath, _, ok := parser.ParseVirtualSourcePathForBase(path, shelleyDBFile); ok {
+	if dbPath, _, ok := parser.ParseVirtualSourcePathForBase(path, sourcefile.ShelleyDBFile); ok {
 		return dbPath
 	}
 	return path
@@ -632,7 +633,7 @@ func (e *Engine) parseDiffSourceReliableForRaced(
 //     Codex-format forks join it: they write no index file, so the transcript
 //     stat is already their whole story.
 //   - OpenHands folds base_state.json/TASKS.json/events/* (OpenHandsSnapshot).
-//   - Copilot folds workspace.yaml (copilotEffectiveMtime).
+//   - Copilot folds workspace.yaml (CopilotEffectiveMtime).
 //
 // Every other reliable agent is handled by discoveredFileMtime, which already
 // recomputes their effective mtime at stat time (Cowork/CommandCode/Vibe/
@@ -660,7 +661,7 @@ func parseDiffLiveMtime(ctx context.Context,
 		if err != nil {
 			return 0, err
 		}
-		return copilotEffectiveMtime(path, info), nil
+		return sourcefile.CopilotEffectiveMtime(path, info), nil
 	case agent == parser.AgentCodebuff, agent == parser.AgentFreebuff:
 		// Codebuff and Freebuff share the same on-disk layout with
 		// companion files (run-state.json, chat-meta.json) that can
@@ -728,14 +729,14 @@ func (e *Engine) parseDiffCollectFile(
 ) error {
 	base := parseDiffSourceKey(fileAgents[job.path], job.path)
 
-	if job.err != nil {
+	if job.Err != nil {
 		storedHere := storedByPath[base]
 		if len(storedHere) == 0 {
 			report.Sessions = append(report.Sessions, SessionDiff{
 				Agent:    string(fileAgents[job.path]),
 				FilePath: job.path,
 				Class:    DiffParseError,
-				Reason:   job.err.Error(),
+				Reason:   job.Err.Error(),
 			})
 			report.Totals.ParseErrors++
 			return nil
@@ -747,7 +748,7 @@ func (e *Engine) parseDiffCollectFile(
 				Agent:             s.Agent,
 				FilePath:          job.path,
 				Class:             DiffParseError,
-				Reason:            job.err.Error(),
+				Reason:            job.Err.Error(),
 				StoredDataVersion: s.DataVersion,
 			})
 			report.Totals.ParseErrors++
@@ -762,20 +763,20 @@ func (e *Engine) parseDiffCollectFile(
 	// would race-mask genuine drift on its siblings. Those are skipped by the
 	// raced guard below (count > 1) and keep their real changed/unchanged
 	// verdict, failing closed the same way virtual fan-out sources do.
-	sourceSessionCount := make(map[string]int, len(job.results))
-	for _, pr := range job.results {
+	sourceSessionCount := make(map[string]int, len(job.Results))
+	for _, pr := range job.Results {
 		sourceSessionCount[pr.Session.File.Path]++
 	}
 
-	for _, pr := range job.results {
+	for _, pr := range job.Results {
 		pw := sessionwrite.PendingWrite{
 			Sess:                pr.Session,
 			Msgs:                pr.Messages,
 			UsageEvents:         pr.UsageEvents,
-			NeedsRetry:          job.needsRetryForSession(pr.Session.ID),
-			SourceCwdResolution: job.sourceCwdResolution,
-			SourceCwdStored:     job.sourceCwdStored,
-			SourceCwdStoredOK:   job.sourceCwdStoredOK,
+			NeedsRetry:          job.NeedsRetryForSession(pr.Session.ID),
+			SourceCwdResolution: job.SourceCwdResolution,
+			SourceCwdStored:     job.SourceCwdStored,
+			SourceCwdStoredOK:   job.SourceCwdStoredOK,
 		}
 		preserved, err := e.writer.PreserveUnavailableSourceProjects(
 			ctx, []sessionwrite.PendingWrite{pw},
@@ -996,18 +997,18 @@ func (e *Engine) parseDiffCollectFile(
 	// could not be parsed. Each becomes a DiffParseError; matching the
 	// stored row by its virtual source path marks it visited so the
 	// presence sweep does not double-report it as "not emitted".
-	for _, se := range job.sessionErrs {
+	for _, se := range job.SessionErrs {
 		entry := SessionDiff{
 			Agent:    string(fileAgents[job.path]),
-			FilePath: se.virtualPath,
+			FilePath: se.VirtualPath,
 			Class:    DiffParseError,
-			Reason:   se.err.Error(),
+			Reason:   se.Err.Error(),
 		}
 		if entry.FilePath == "" {
 			entry.FilePath = job.path
 		}
 		for _, s := range storedByPath[base] {
-			if sessionwrite.DerefString(s.FilePath) == se.virtualPath {
+			if sessionwrite.DerefString(s.FilePath) == se.VirtualPath {
 				visited[s.ID] = true
 				entry.SessionID = s.ID
 				entry.Agent = s.Agent
@@ -1020,7 +1021,7 @@ func (e *Engine) parseDiffCollectFile(
 	}
 
 	for _, exID := range e.writer.ApplyIDPrefixToSessionIDs(
-		job.excludedSessionIDs,
+		job.ExcludedSessionIDs,
 	) {
 		stored := storedByID[exID]
 		if stored == nil {
@@ -1040,14 +1041,14 @@ func (e *Engine) parseDiffCollectFile(
 
 	var present []*db.Session
 	var presentIDs []string
-	for _, id := range e.writer.ApplyIDPrefixToSessionIDs(job.emptyPlaceholderSessionIDs) {
+	for _, id := range e.writer.ApplyIDPrefixToSessionIDs(job.EmptyPlaceholderSessionIDs) {
 		if stored := storedByID[id]; stored != nil {
 			present = append(present, stored)
 			presentIDs = append(presentIDs, stored.ID)
 		}
 	}
 	eligibleSet := make(map[string]bool, len(present))
-	if len(presentIDs) > 0 && e.sourceAllowsParserExclusions(job.processResult) {
+	if len(presentIDs) > 0 && e.files.SourceAllowsParserExclusions(job.Result) {
 		eligibleIDs, err := e.writer.DB.EmptyPlaceholderSessionIDs(ctx, presentIDs)
 		if err != nil {
 			return fmt.Errorf("checking empty placeholder session eligibility: %w", err)
@@ -1081,7 +1082,7 @@ func (e *Engine) parseDiffCollectFile(
 	// source-missing on a real sync only when their archived CWD passes the active
 	// allow-list. Mark both source-missing and policy-preserved members visited so
 	// the presence sweep does not misreport them as parser drift.
-	for _, member := range job.sourceMissingMembers {
+	for _, member := range job.SourceMissingMembers {
 		stored := storedByID[member.SessionID]
 		if stored == nil {
 			continue
@@ -1115,7 +1116,7 @@ func (e *Engine) parseDiffCollectFile(
 	// there are expected, not parser drift. Provider per-session
 	// retry state is handled above and should not hide unrelated
 	// missing sessions from the same complete source.
-	if !job.suppressesPresenceSweepForRetry() && !job.suppressPresenceSweep {
+	if !job.SuppressesPresenceSweepForRetry() && !job.SuppressPresenceSweep {
 		*presencePaths = append(*presencePaths, base)
 	}
 	return nil

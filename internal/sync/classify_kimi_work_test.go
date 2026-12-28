@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // TestEngineClassifyKimiWorkPaths covers provider changed-path
@@ -48,14 +49,16 @@ func TestEngineClassifyKimiWorkPaths(t *testing.T) {
 		require.NoError(t, os.WriteFile(p, []byte("{}"), 0o644))
 	}
 
-	eng := withTestSources(&Engine{
-		writer: sessionwrite.Writer{
+	eng := withTestSources(bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
 			DB: openTestDB(t),
 		},
-		providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-			parser.AgentKimiWork: parser.ProviderMigrationProviderAuthoritative,
+		files: sourcefile.Processor{
+			ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+				parser.AgentKimiWork: parser.ProviderMigrationProviderAuthoritative,
+			},
 		},
-	}, &sessionwrite.SourceSet{
+	}), &sessionwrite.SourceSet{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentKimiWork: {dir},
 		},

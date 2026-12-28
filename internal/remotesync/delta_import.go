@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 type JournalOutcome string
@@ -688,7 +689,7 @@ func journalPhysicalPaths(
 
 func remoteCacheFamily(key string) (string, parser.AgentType) {
 	base, _, _ := strings.Cut(key, "?source_hash=")
-	path, suffix := syncpkg.SplitProviderSkipCachePath(base)
+	path, suffix := sourcefile.SplitProviderSkipCachePath(base)
 	if suffix == "" {
 		return path, ""
 	}

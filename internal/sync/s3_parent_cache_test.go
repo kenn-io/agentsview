@@ -8,30 +8,31 @@ import (
 	"strings"
 	gosync "sync"
 	"testing"
-	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // countS3Fetches serves objects from a map and counts fetches per URI.
 func countS3Fetches(t *testing.T, objects map[string]string) func(string) int {
 	t.Helper()
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
+	oldFetch := sourcefile.FetchS3Object
+	t.Cleanup(func() { sourcefile.FetchS3Object = oldFetch })
 	var mu gosync.Mutex
 	counts := make(map[string]int)
-	fetchS3Object = func(uri string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(uri string) (io.ReadCloser, error) {
 		mu.Lock()
 		counts[uri]++
 		mu.Unlock()
 		content, ok := objects[uri]
 		if !ok {
-			return nil, missingS3ObjectError()
+			return nil, syncfixture.MissingS3ObjectError()
 		}
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
@@ -77,22 +78,22 @@ func TestStartWorkersDownloadsSharedS3CodexParentOnce(t *testing.T) {
 			SourceSize: int64(len(objects[childPath])), SourceMtime: 1,
 		})
 	}
-	oldFindParent := findCodexS3ParentSessionObjects
-	t.Cleanup(func() { findCodexS3ParentSessionObjects = oldFindParent })
-	findCodexS3ParentSessionObjects = func(_, _, gotParent string) []parser.S3Object {
+	oldFindParent := sourcefile.FindCodexS3ParentSessionObjects
+	t.Cleanup(func() { sourcefile.FindCodexS3ParentSessionObjects = oldFindParent })
+	sourcefile.FindCodexS3ParentSessionObjects = func(_, _, gotParent string) []parser.S3Object {
 		require.Equal(t, parentID, gotParent)
 		return []parser.S3Object{{URI: parentPath}}
 	}
 	fetches := countS3Fetches(t, objects)
 
-	e := &Engine{writer: sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}})
 	firstMessages := make(map[string]string)
 	for job := range e.startWorkers(t.Context(), files) {
-		require.NoError(t, job.err)
-		require.Len(t, job.results, 1)
-		assert.Zero(t, job.deferredCount, "the fork parent must resolve for %s", job.path)
-		require.NotEmpty(t, job.results[0].Messages)
-		firstMessages[job.results[0].Session.ID] = job.results[0].Messages[0].Content
+		require.NoError(t, job.Err)
+		require.Len(t, job.Results, 1)
+		assert.Zero(t, job.DeferredCount, "the fork parent must resolve for %s", job.path)
+		require.NotEmpty(t, job.Results[0].Messages)
+		firstMessages[job.Results[0].Session.ID] = job.Results[0].Messages[0].Content
 		job.releaseAll()
 	}
 
@@ -133,11 +134,11 @@ func TestS3CodexParentCacheMaterialize(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fetches := countS3Fetches(t, objects)
-			cache := newS3CodexParentCache(tt.maxBytes)
-			cache.tempRoot = t.TempDir()
+			cache := sourcefile.NewS3CodexParentCache(tt.maxBytes)
+			cache.TempRoot = t.TempDir()
 			for i, uri := range tt.steps {
 				dst := filepath.Join(t.TempDir(), filepath.Base(uri))
-				err := cache.materialize(t.Context(), parser.S3Object{URI: uri}, dst)
+				err := cache.Materialize(t.Context(), parser.S3Object{URI: uri}, dst)
 				if uri == missing {
 					require.Error(t, err, "step %d", i)
 					assert.NoFileExists(t, dst)
@@ -151,76 +152,12 @@ func TestS3CodexParentCacheMaterialize(t *testing.T) {
 			for uri, want := range tt.want {
 				assert.Equal(t, want, fetches(uri), uri)
 			}
-			cache.close()
-			leftovers, err := os.ReadDir(cache.tempRoot)
+			cache.Close()
+			leftovers, err := os.ReadDir(cache.TempRoot)
 			require.NoError(t, err)
 			assert.Empty(t, leftovers, "close must remove the cached files")
 		})
 	}
-}
-
-func TestS3CodexParentCacheSharesInFlightDownload(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const uri = "s3://bucket/raw/codex/parent.jsonl"
-		oldFetch := fetchS3Object
-		t.Cleanup(func() { fetchS3Object = oldFetch })
-		release := make(chan struct{})
-		var mu gosync.Mutex
-		fetches := 0
-		fetchS3Object = func(string) (io.ReadCloser, error) {
-			mu.Lock()
-			fetches++
-			mu.Unlock()
-			<-release
-			return io.NopCloser(strings.NewReader("parent")), nil
-		}
-		cache := newS3CodexParentCache(1 << 20)
-		defer cache.close()
-		dir := t.TempDir()
-		const callers = 4
-		errs := make(chan error, callers)
-		for i := range callers {
-			go func() {
-				dst := filepath.Join(dir, "child"+string(rune('a'+i)))
-				errs <- cache.materialize(t.Context(), parser.S3Object{URI: uri}, dst)
-			}()
-		}
-		// Every caller is now parked on the one download or its result.
-		synctest.Wait()
-		close(release)
-		for range callers {
-			require.NoError(t, <-errs)
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(t, 1, fetches)
-	})
-}
-
-func TestS3CodexParentCacheWaitHonorsContext(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const uri = "s3://bucket/raw/codex/parent.jsonl"
-		oldFetch := fetchS3Object
-		t.Cleanup(func() { fetchS3Object = oldFetch })
-		release := make(chan struct{})
-		fetchS3Object = func(string) (io.ReadCloser, error) {
-			<-release
-			return io.NopCloser(strings.NewReader("parent")), nil
-		}
-		cache := newS3CodexParentCache(1 << 20)
-		defer cache.close()
-		dir := t.TempDir()
-		go func() {
-			_ = cache.materialize(t.Context(), parser.S3Object{URI: uri}, filepath.Join(dir, "first"))
-		}()
-		synctest.Wait()
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		err := cache.materialize(ctx, parser.S3Object{URI: uri}, filepath.Join(dir, "second"))
-		require.ErrorIs(t, err, context.Canceled)
-		close(release)
-		synctest.Wait()
-	})
 }
 
 func TestS3CodexParentCacheRefetchesGrownParent(t *testing.T) {
@@ -266,9 +203,9 @@ func TestS3CodexParentCacheRefetchesGrownParent(t *testing.T) {
 			secondChildID, append(append([]string{}, firstTurn...), secondTurn...)...,
 		),
 	}
-	oldFindParent := findCodexS3ParentSessionObjects
-	t.Cleanup(func() { findCodexS3ParentSessionObjects = oldFindParent })
-	findCodexS3ParentSessionObjects = func(_, _, gotParent string) []parser.S3Object {
+	oldFindParent := sourcefile.FindCodexS3ParentSessionObjects
+	t.Cleanup(func() { sourcefile.FindCodexS3ParentSessionObjects = oldFindParent })
+	sourcefile.FindCodexS3ParentSessionObjects = func(_, _, gotParent string) []parser.S3Object {
 		require.Equal(t, parentID, gotParent)
 		// Like a real listing, report the parent's current size.
 		return []parser.S3Object{{URI: parentPath, Size: int64(len(objects[parentPath]))}}
@@ -285,18 +222,18 @@ func TestS3CodexParentCacheRefetchesGrownParent(t *testing.T) {
 		t.Helper()
 		var got string
 		for job := range e.startWorkers(ctx, discovered(childID)) {
-			require.NoError(t, job.err)
-			require.Len(t, job.results, 1)
-			require.NotEmpty(t, job.results[0].Messages)
-			got = job.results[0].Messages[0].Content
+			require.NoError(t, job.Err)
+			require.Len(t, job.Results, 1)
+			require.NotEmpty(t, job.Results[0].Messages)
+			got = job.Results[0].Messages[0].Content
 			job.releaseAll()
 		}
 		return got
 	}
 
-	ctx, closeCache := withS3CodexParentCache(t.Context())
+	ctx, closeCache := sourcefile.WithS3CodexParentCache(t.Context())
 	t.Cleanup(closeCache)
-	e := &Engine{writer: sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}})
 	assert.Equal(t, "child task "+firstChildID, firstMessage(ctx, e, firstChildID))
 
 	// The parent keeps running and is uploaded again before a later child,

@@ -80,6 +80,6 @@ Protect the keep and identity contract with concrete object URIs:
 
 ## Sync Dispatch
 
-After the capability is set, `internal/sync/s3.go` and
-`internal/sync/s3_source.go` dispatch through `S3ProviderFor`. Do not add
+After the capability is set, `internal/sync/sourcefile/s3.go` and
+`internal/sync/sourcefile/s3_source.go` dispatch through `S3ProviderFor`. Do not add
 another `switch file.Agent` for the new agent.

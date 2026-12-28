@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -60,7 +61,7 @@ func TestCodexForkUpgradeDoesNotRestoreReparsedParentIdentity(t *testing.T) {
 		t.Run(filename, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			forkPath := writeCodexRollout(t, root, "01", filename, testjsonl.JoinJSONL(
+			forkPath := syncfixture.WriteCodexRollout(t, root, "01", filename, testjsonl.JoinJSONL(
 				testjsonl.CodexForkedSessionMetaJSON(fork, parent, "/work/project", "user", timestamp),
 				testjsonl.CodexSessionMetaJSON(parent, "/other/project", "user", timestamp),
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", timestamp),
@@ -70,7 +71,7 @@ func TestCodexForkUpgradeDoesNotRestoreReparsedParentIdentity(t *testing.T) {
 			))
 			// The parent is readable for replay detection but outside the CWD
 			// filter, so the fresh archive has no legitimate row under its ID.
-			writeCodexRollout(t, root, "01", "rollout-2026-09-01T09-00-00-"+parent+".jsonl", testjsonl.JoinJSONL(
+			syncfixture.WriteCodexRollout(t, root, "01", "rollout-2026-09-01T09-00-00-"+parent+".jsonl", testjsonl.JoinJSONL(
 				testjsonl.CodexSessionMetaJSON(parent, "/other/project", "user", timestamp),
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", timestamp),
 				testjsonl.CodexMsgJSON("user", "parent question", timestamp),

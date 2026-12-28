@@ -541,7 +541,7 @@ func TestPollProviderRootsGroupedWakesCrossRootCodexForkDuringScopedReconciliati
 	// Pass 1: discovers both roots, stores unresolved fork in liveRoot, keeps snapshots.
 	err := f.engine.PollProviderRootsGrouped(t.Context(), groups, false)
 	require.Error(t, err)
-	assert.True(t, f.engine.isSettledUnresolvedCodexForkOnlyError(err))
+	assert.True(t, f.engine.files.IsSettledUnresolvedCodexForkOnlyError(err))
 	assert.Equal(t, []string{"replayed parent answer", "child answer"}, messageContents(t, f.database, childID))
 
 	// Simultaneously add parent rollout to archivedRoot AND remove transientPath
@@ -585,7 +585,7 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 		deferOnly: true,
 	}
 	assert.True(t, filewatch.IsDeferOnly(untracked))
-	assert.False(t, engine.isSettledUnresolvedCodexForkOnlyError(untracked))
+	assert.False(t, engine.files.IsSettledUnresolvedCodexForkOnlyError(untracked))
 
 	// Overflowed defer-only retries must also avoid keeping snapshots on pass 1.
 	const trackedPath = "/tmp/tracked-orphan-fork.jsonl"
@@ -602,7 +602,7 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 		paths:     []string{trackedPath},
 		deferOnly: true,
 	}
-	assert.True(t, engine.isSettledUnresolvedCodexForkOnlyError(trackedErr))
+	assert.True(t, engine.files.IsSettledUnresolvedCodexForkOnlyError(trackedErr))
 
 	overflowErr := &incompleteReconciliationError{
 		deferred:  2,
@@ -610,12 +610,12 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 		overflow:  true,
 		deferOnly: true,
 	}
-	assert.False(t, engine.isSettledUnresolvedCodexForkOnlyError(overflowErr))
+	assert.False(t, engine.files.IsSettledUnresolvedCodexForkOnlyError(overflowErr))
 
 	// Invalidating the fork (as finishCodexParentInventoryBatch does when a
 	// parent revert page appears mid-batch) immediately rejects snapshot reuse.
 	engine.writer.UnresolvedCodexForks.Invalidate(sessionwrite.VerifiedSourceKey{Agent: parser.AgentCodex, Path: trackedPath})
-	assert.False(t, engine.isSettledUnresolvedCodexForkOnlyError(trackedErr))
+	assert.False(t, engine.files.IsSettledUnresolvedCodexForkOnlyError(trackedErr))
 }
 
 func TestDeferOnlyLostEventsRetryClearsLostEventsFlag(t *testing.T) {

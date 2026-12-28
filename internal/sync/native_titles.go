@@ -388,10 +388,10 @@ func (e *Engine) nativeRootOwns(source nativeTitleSource, root, storedPath strin
 
 func (e *Engine) resolveStoredNativePath(storedPath string) (string, bool) {
 	if e.writer.PathRewriter != nil {
-		if e.storedPathResolver == nil {
+		if e.files.StoredPathResolver == nil {
 			return "", false
 		}
-		return e.storedPathResolver(storedPath)
+		return e.files.StoredPathResolver(storedPath)
 	}
 	return storedPath, true
 }

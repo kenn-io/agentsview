@@ -15,6 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -108,7 +110,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	require.True(t, found)
 	collecting := codex.NewCodexCollectingSink(0)
 	_, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
-		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, collecting,
+		t.Context(), syncfixture.NewCodexTestProvider(t, cfg), cfg.Machine, source, collecting,
 	)
 	require.NoError(t, err)
 	stored, err := database.GetAllMessages(t.Context(), sessionID)
@@ -178,7 +180,7 @@ func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
 		Path: path, Agent: parser.AgentCodex,
 		ProviderSource: &source, ProviderProcess: true,
 	}
-	cacheKey := providerProcessCacheKey(
+	cacheKey := sourcefile.ProviderProcessCacheKey(
 		file, source, fingerprint, provider.Capabilities().Sync,
 	)
 	engine.InjectSkipCache(map[string]int64{cacheKey: fingerprint.MTimeNS})
@@ -461,13 +463,13 @@ func TestCodexIncrementalResumeHashFailureRetainsCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	orig := codexResumeHashFn
-	codexResumeHashFn = func(
+	orig := sourcefile.CodexResumeHashFn
+	sourcefile.CodexResumeHashFn = func(
 		string, int64, int64, []byte,
 	) ([]byte, string, error) {
 		return nil, "", errors.New("injected resume failure")
 	}
-	t.Cleanup(func() { codexResumeHashFn = orig })
+	t.Cleanup(func() { sourcefile.CodexResumeHashFn = orig })
 
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	cp, ok, err := database.GetParserCheckpoint(t.Context(), sessionID)
@@ -481,14 +483,14 @@ func TestCodexIncrementalResumeHashFailureRetainsCheckpoint(t *testing.T) {
 	// hash, while the disposable checkpoint remains at its previous offset.
 	storedHash, hasHash := database.GetFileHashByAgentPath(t.Context(), path, "codex")
 	require.True(t, hasHash)
-	actualHash, err := ComputeFileHash(path)
+	actualHash, err := sourcefile.ComputeFileHash(path)
 	require.NoError(t, err)
 	require.Equal(t, actualHash, storedHash)
 
 	// Lazy checkpoint adoption leaves an unchanged source on the stat-digest
 	// fast path. Restoring the hasher alone must not rewrite the session or
 	// advance the stale checkpoint.
-	codexResumeHashFn = orig
+	sourcefile.CodexResumeHashFn = orig
 	unchanged := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, unchanged.Failed)
 	require.Zero(t, unchanged.Synced)
@@ -522,7 +524,7 @@ func TestCodexIncrementalResumeHashFailureRetainsCheckpoint(t *testing.T) {
 	)
 	storedHash, hasHash = database.GetFileHashByAgentPath(t.Context(), path, "codex")
 	require.True(t, hasHash)
-	actualHash, err = ComputeFileHash(path)
+	actualHash, err = sourcefile.ComputeFileHash(path)
 	require.NoError(t, err)
 	require.Equal(t, actualHash, storedHash)
 	require.Equal(t, storedHash, fixed.Hash)

@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 type issue1476WatchProvider struct {
@@ -356,28 +357,6 @@ func TestSyncWatchBatchThenRunDeferredHardFailureSuppressesRoots(t *testing.T) {
 	assert.Equal(t, filewatch.WatchBatch{Paths: []string{path}, ReconcileRoots: []string{root}}, retry.WatchRetryBatch())
 }
 
-func TestIssue1476SourceProofWithheldCoversDeferredAndHardFailures(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		job  processResult
-		hard bool
-	}{
-		{name: "hard failure", hard: true},
-		{name: "provider failure", job: processResult{providerFailureCount: 1}},
-		{name: "deferred count", job: processResult{deferredCount: 1}},
-		{name: "retry session", job: processResult{
-			retrySessionIDs: map[string]bool{"forked-child": true},
-		}},
-		{name: "legacy retry", job: processResult{needsRetry: true}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.True(t, tc.job.sourceProofWithheld(tc.hard))
-		})
-	}
-	assert.False(t, (&processResult{}).sourceProofWithheld(false))
-	t.Log("proof gate: hard failure, deferred count, retry session IDs, and legacy retry all withhold")
-}
-
 func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 	t.Parallel()
 	stats := SyncStats{}
@@ -452,7 +431,7 @@ func TestReconciliationOverflowRetainsCompletedAndFailedRoots(t *testing.T) {
 			}
 			discoveryErr := errors.New("discovery failed")
 			failed := &partialFailureStreamingProvider{
-				directStreamingProvider: &directStreamingProvider{
+				StreamingProvider: &syncfixture.StreamingProvider{
 					Def:  parser.AgentDef{Type: failedAgent, FileBased: true},
 					Caps: parser.Capabilities{Source: parser.SourceCapabilities{StreamingDiscovery: parser.CapabilitySupported, WatchSources: parser.CapabilitySupported}},
 				},

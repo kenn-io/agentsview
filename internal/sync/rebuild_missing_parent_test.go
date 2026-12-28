@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -67,7 +68,7 @@ func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
 	require.True(t, partial.Aborted)
 	assert.Equal(t, []string{"child answer"}, messageContents(t, database, "codex:"+child))
 	assert.Empty(t, retry.Paths)
-	logs := captureCompressedRolloutLog(t)
+	logs := syncfixture.CaptureCompressedRolloutLog(t)
 	rebuilt := engine.ResyncAll(t.Context(), nil)
 	require.False(t, rebuilt.Aborted)
 	require.True(t, rebuilt.ArchiveRebuilt)

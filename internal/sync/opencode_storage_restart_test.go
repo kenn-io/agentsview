@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -82,7 +83,7 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	require.Greater(t, calls.Load(), int64(3))
 	// Metadata-preserving rewrites need a watcher event or resync on unwatched roots.
-	engine.clearTrustedOpenCodeStorageSessions()
+	engine.files.ClearTrustedOpenCodeStorageSessions()
 	beforeClear := calls.Load()
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.Equal(t, beforeClear+1, calls.Load())
@@ -93,7 +94,7 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 	require.NoError(t, os.WriteFile(part, []byte(strings.Replace(string(raw), "original", "changed!", 1)), 0o600))
 	require.NoError(t, os.Chtimes(part, info.ModTime(), info.ModTime()))
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
-	engine.invalidateOpenCodeStorageSession(session)
+	engine.files.InvalidateOpenCodeStorageSession(session)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	rows, err := archive.GetMessages(t.Context(), "opencode:ses", 0, 10, true)
 	require.NoError(t, err)
@@ -268,12 +269,12 @@ func TestOpenCodeStorageTrashedStaleRow(t *testing.T) {
 	path := filepath.Join(root, "storage", "session", "global", "ses.json")
 	snapshot, err := archive.LoadSourceFreshnessSnapshot(t.Context(), []parser.AgentType{parser.AgentOpenCode}, []string{path})
 	require.NoError(t, err)
-	ctx := context.WithValue(t.Context(), storageGateSnapshotKey{}, snapshot)
+	ctx := context.WithValue(t.Context(), sourcefile.StorageGateSnapshotKey{}, snapshot)
 	// A restore can land after the sync pass takes its snapshot.
 	restored, err := archive.RestoreSession(t.Context(), "opencode:ses")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, restored)
-	require.False(t, engine.providerFreshDigestSourceCurrentInDB(ctx, parser.AgentOpenCode, path))
+	require.False(t, engine.files.ProviderFreshDigestSourceCurrentInDB(ctx, parser.AgentOpenCode, path))
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	require.Greater(t, calls.Load(), before)
 }

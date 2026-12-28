@@ -21,7 +21,7 @@ var SessionIDs = sessionIDs
 
 // SetParseAdmissionObserver installs the result-admission cardinality probe.
 func SetParseAdmissionObserver(e *Engine, fn func(yielded, retained int)) {
-	e.parseAdmissionObserver = fn
+	e.files.ParseAdmissionObserver = fn
 }
 
 // SetWorkerCount fixes the number of parse workers.

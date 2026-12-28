@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -54,17 +55,17 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 				sources, err := provider.Discover(t.Context())
 				require.NoError(t, err)
 				require.Len(t, sources, 1)
-				result, err := engine.codexCheckpointFingerprint(t.Context(), sources[0], parser.DiscoveredFile{
+				result, err := engine.files.CodexCheckpointFingerprint(t.Context(), sources[0], parser.DiscoveredFile{
 					Agent: parser.AgentCodex, Path: path, ProviderSource: &sources[0],
 				})
 				require.NoError(t, err)
-				assert.Equal(t, codexCheckpointFallback, result.decision)
+				assert.Equal(t, sourcefile.CodexCheckpointFallback, result.Decision)
 			}
 
-			original := codexResumeHashFn
-			t.Cleanup(func() { codexResumeHashFn = original })
+			original := sourcefile.CodexResumeHashFn
+			t.Cleanup(func() { sourcefile.CodexResumeHashFn = original })
 			var hashed int64
-			codexResumeHashFn = func(path string, offset, size int64, state []byte) ([]byte, string, error) {
+			sourcefile.CodexResumeHashFn = func(path string, offset, size int64, state []byte) ([]byte, string, error) {
 				hashed += size - offset
 				return original(path, offset, size, state)
 			}
@@ -78,13 +79,13 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 			} {
 				info, err := os.Stat(path)
 				require.NoError(t, err)
-				before := engine.contentCheckBytes.Load()
+				before := engine.files.ContentCheckBytes.Load()
 				hashed = 0
 				appendLine()
 				engine.SyncPaths([]string{path})
 				grown, err := os.Stat(path)
 				require.NoError(t, err)
-				actual, err := ComputeFileHash(path)
+				actual, err := sourcefile.ComputeFileHash(path)
 				require.NoError(t, err)
 				stored, ok := database.GetFileHashByAgentPath(t.Context(), path, "codex")
 				require.True(t, ok)
@@ -99,7 +100,7 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 				require.True(t, ok)
 				assert.Equal(t, grown.Size(), cp.Offset, "append %d", i)
 				assert.Equal(t, actual, cp.Hash, "append %d", i)
-				assert.Equal(t, before, engine.contentCheckBytes.Load(), "append %d", i)
+				assert.Equal(t, before, engine.files.ContentCheckBytes.Load(), "append %d", i)
 				assert.LessOrEqual(t, hashed, grown.Size()-info.Size()+sha256.BlockSize, "append %d", i)
 				if i > 0 {
 					continue

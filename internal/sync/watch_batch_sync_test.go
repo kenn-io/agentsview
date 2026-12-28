@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -13,9 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 type watchBatchTestError struct {
@@ -198,118 +197,6 @@ func TestValidateWatchBatchRejectsMalformedScope(t *testing.T) {
 	}
 }
 
-func seedWatchBatchUnrelatedSessions(
-	t *testing.T, database *db.DB, count int, prefix string,
-) {
-	t.Helper()
-
-	root := t.TempDir()
-	// These rows supply archive cardinality while changed-source ingestion stays real.
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(t.Context(), `INSERT INTO sessions (id, agent, project, machine, file_path, message_count, user_message_count, parser_relationship_type) VALUES (?, 'claude', 'cold', 'local', ?, 1, 1, '')`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for i := range count {
-			id := fmt.Sprintf("%s%05d", prefix, i)
-			path := filepath.Join(root, fmt.Sprintf("%05d.jsonl", i))
-			if _, err := stmt.ExecContext(t.Context(), id, path); err != nil {
-				return err
-			}
-		}
-		return nil
-	}))
-
-	var stored int
-	require.NoError(t, database.Reader().QueryRow(t.Context(),
-		"SELECT count(*) FROM sessions WHERE project = 'cold' AND agent = 'claude' AND machine = 'local' AND message_count = 1 AND user_message_count = 1 AND file_path IS NOT NULL",
-	).Scan(&stored))
-	require.Equal(t, count, stored)
-}
-
-func TestWatchBatchFixtureMatchesUpsertSession(t *testing.T) {
-	t.Parallel()
-	database := openTestDB(t)
-	seedWatchBatchUnrelatedSessions(t, database, 3, "candidate-")
-	referencePath := filepath.Join(t.TempDir(), "reference.jsonl")
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-		ID: "reference", Agent: "claude", Project: "cold", Machine: "local",
-		FilePath: &referencePath, MessageCount: 1, UserMessageCount: 1,
-	}))
-
-	var stored int
-	require.NoError(t, database.Reader().QueryRow(t.Context(),
-		"SELECT count(*) FROM sessions WHERE project = 'cold' AND agent = 'claude' AND machine = 'local' AND message_count = 1 AND user_message_count = 1 AND file_path IS NOT NULL",
-	).Scan(&stored))
-	require.Equal(t, 4, stored)
-
-	read := func(id string) (map[string]any, string) {
-		rows, err := database.Reader().Query(t.Context(), "SELECT * FROM sessions WHERE id = ?", id)
-		require.NoError(t, err)
-		defer rows.Close()
-
-		columns, err := rows.Columns()
-		require.NoError(t, err)
-		require.True(t, rows.Next())
-		values := make([]any, len(columns))
-		pointers := make([]any, len(columns))
-		for i := range values {
-			pointers[i] = &values[i]
-		}
-		require.NoError(t, rows.Scan(pointers...))
-		require.False(t, rows.Next())
-		require.NoError(t, rows.Err())
-
-		result := make(map[string]any, len(columns)-4)
-		var filePath string
-		for i, column := range columns {
-			switch column {
-			case "id":
-				value, ok := values[i].(string)
-				require.True(t, ok, "id must be text")
-				require.Equal(t, id, value)
-			case "file_path":
-				value, ok := values[i].(string)
-				require.True(t, ok, "file_path must be text")
-				filePath = value
-			case "created_at", "sync_marker":
-				value, ok := values[i].(string)
-				require.True(t, ok, "%s must be text", column)
-				_, err := time.Parse(time.RFC3339Nano, value)
-				require.NoError(t, err, "%s must be RFC3339Nano", column)
-			case "trends_generation", "tools_generation":
-				value, ok := values[i].(string)
-				require.True(t, ok, "%s must be text", column)
-				require.NotEmpty(t, value)
-			default:
-				result[column] = values[i]
-			}
-		}
-		return result, filePath
-	}
-
-	reference, _ := read("reference")
-	commonRoot := ""
-	paths := make(map[string]struct{}, 3)
-	for i := range 3 {
-		id := fmt.Sprintf("candidate-%05d", i)
-		candidate, path := read(id)
-		require.Equal(t, reference, candidate)
-		require.Equal(t, fmt.Sprintf("%05d.jsonl", i), filepath.Base(path))
-		root := filepath.Dir(path)
-		require.NotEmpty(t, root)
-		if commonRoot == "" {
-			commonRoot = root
-		} else {
-			require.Equal(t, commonRoot, root)
-		}
-		_, duplicate := paths[path]
-		require.False(t, duplicate)
-		paths[path] = struct{}{}
-	}
-}
-
 func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.T) {
 	const agent parser.AgentType = "watch-batch-cardinality"
 	type outcome struct {
@@ -334,7 +221,7 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 					}
 				},
 			)
-			seedWatchBatchUnrelatedSessions(t, database, unrelated, "unrelated-")
+			syncfixture.SeedUnrelatedSessions(t, database, unrelated, "unrelated-")
 
 			callbackEntered := make(chan struct{})
 			releaseCallback := make(chan struct{})
@@ -379,8 +266,8 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 			require.NoError(t, <-firstDone)
 			require.NoError(t, <-secondDone)
 			outcomes = append(outcomes, outcome{
-				classifications: provider.changedPathCalls.Load(),
-				parses:          provider.parseCalls.Load(),
+				classifications: provider.ChangedPathCalls.Load(),
+				parses:          provider.ParseCalls.Load(),
 			})
 		})
 	}
@@ -413,9 +300,9 @@ func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testin
 				t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil, func() error { return nil },
 			)
 			require.NoError(t, err)
-			seedWatchBatchUnrelatedSessions(t, database, unrelated, "delete-unrelated-")
-			provider.changedPathCalls.Store(0)
-			provider.source = nil
+			syncfixture.SeedUnrelatedSessions(t, database, unrelated, "delete-unrelated-")
+			provider.ChangedPathCalls.Store(0)
+			provider.Source = nil
 			require.NoError(t, os.Remove(path))
 			_, err = engine.SyncWatchBatchThenRun(
 				t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil,
@@ -430,7 +317,7 @@ func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testin
 				},
 			)
 			require.NoError(t, err)
-			classifications = append(classifications, provider.changedPathCalls.Load())
+			classifications = append(classifications, provider.ChangedPathCalls.Load())
 		})
 	}
 	require.Len(t, classifications, 2)
@@ -453,22 +340,22 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeReconciliationDiscoveryReturn
 			default:
 			}
 		}()
-		provider := &directStreamingProvider{
+		provider := &syncfixture.StreamingProvider{
 			Def: parser.AgentDef{Type: agent, FileBased: true},
 			Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 				DiscoverSources:    parser.CapabilitySupported,
 				StreamingDiscovery: parser.CapabilitySupported,
 				WatchSources:       parser.CapabilitySupported,
 			}},
-			discoverStarted: started,
-			discoverRelease: release,
+			DiscoverStarted: started,
+			DiscoverRelease: release,
 		}
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 			AgentDirs:          map[parser.AgentType][]string{agent: {root}},
 			Machine:            "local",
 			ProgressStallAfter: time.Nanosecond,
 			ProviderFactories: []parser.ProviderFactory{
-				directStreamingFactory{provider: provider},
+				syncfixture.StreamingFactory{Provider: provider},
 			},
 			ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 				agent: parser.ProviderMigrationProviderAuthoritative,
@@ -523,7 +410,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 		source := parser.SourceRef{
 			Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path,
 		}
-		provider := &directStreamingProvider{
+		provider := &syncfixture.StreamingProvider{
 			Def: parser.AgentDef{Type: agent, FileBased: true},
 			Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 				DiscoverSources:    parser.CapabilitySupported,
@@ -531,17 +418,17 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 				WatchSources:       parser.CapabilitySupported,
 				FindSource:         parser.CapabilitySupported,
 			}},
-			source:       &source,
-			parseStarted: started,
-			parseRelease: release,
-			parseOutcome: parser.ParseOutcome{ResultSetComplete: true},
+			Source:       &source,
+			ParseStarted: started,
+			ParseRelease: release,
+			ParseOutcome: parser.ParseOutcome{ResultSetComplete: true},
 		}
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 			AgentDirs:          map[parser.AgentType][]string{agent: {root}},
 			Machine:            "local",
 			ProgressStallAfter: time.Nanosecond,
 			ProviderFactories: []parser.ProviderFactory{
-				directStreamingFactory{provider: provider},
+				syncfixture.StreamingFactory{Provider: provider},
 			},
 			ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 				agent: parser.ProviderMigrationProviderAuthoritative,

@@ -4,7 +4,7 @@ This document records the runtime and cost-model contracts that keep active
 session writers from turning into unbounded background work. The implementation
 lives primarily in `internal/filewatch/watcher.go`,
 `internal/parser/codex_cursor_state.go`, and the provider incremental path in
-`internal/sync/engine_incremental.go`.
+`internal/sync/sourcefile/incremental.go`.
 
 ## Startup memory
 

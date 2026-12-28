@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // firstImportWaveSize is how many sources a first import scans before it
@@ -176,7 +177,7 @@ func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncSc
 			continue
 		}
 		err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
-			visit(parser.DiscoveredFile{Agent: agent, Path: providerDiscoveredPath(source), ProviderSource: &source, ProviderProcess: true})
+			visit(parser.DiscoveredFile{Agent: agent, Path: sourcefile.ProviderDiscoveredPath(source), ProviderSource: &source, ProviderProcess: true})
 			return ctx.Err()
 		})
 		if done != nil {

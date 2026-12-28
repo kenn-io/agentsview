@@ -15,23 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
-
-func writeTraeSyncDB(t *testing.T, path, reply string) {
-	t.Helper()
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	db, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	defer db.Close()
-	require.NoError(t, db.PingContext(t.Context()))
-	_, err = db.ExecContext(t.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
-	require.NoError(t, err)
-	value, err := json.Marshal(map[string]any{"list": []any{traeSyncSession("rewrite", reply)}}, json.Deterministic(true))
-	require.NoError(t, err)
-	_, err = db.ExecContext(t.Context(), `INSERT INTO ItemTable(key, value) VALUES (?, ?)`, "memento/icube-ai-agent-storage", value)
-	require.NoError(t, err)
-}
 
 func writeTraeSyncDBWithoutStorageKey(t *testing.T, path string) {
 	t.Helper()
@@ -52,32 +37,6 @@ func writeTraeSyncModularData(t *testing.T, root string) {
 	path := filepath.Join(filepath.Dir(root), "ModularData", "ai-agent", "database.db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte("encrypted header"), 0o644))
-}
-
-func rewriteTraeSyncDB(t *testing.T, path, reply string, mtime time.Time) {
-	t.Helper()
-
-	db, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	value, err := json.Marshal(map[string]any{"list": []any{traeSyncSession("rewrite", reply)}}, json.Deterministic(true))
-	require.NoError(t, err)
-	_, err = db.ExecContext(t.Context(), `UPDATE ItemTable SET value = ? WHERE key = ?`, value, "memento/icube-ai-agent-storage")
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-	require.NoError(t, os.Chtimes(path, mtime, mtime))
-}
-
-func setTraeSyncDBSessions(t *testing.T, path string, sessions []any, mtime time.Time) {
-	t.Helper()
-
-	db, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	value, err := json.Marshal(map[string]any{"list": sessions}, json.Deterministic(true))
-	require.NoError(t, err)
-	_, err = db.ExecContext(t.Context(), `UPDATE ItemTable SET value = ? WHERE key = ?`, value, "memento/icube-ai-agent-storage")
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-	require.NoError(t, os.Chtimes(path, mtime, mtime))
 }
 
 func seedTraeSyncWALDB(t *testing.T, path string, sessions []any) {
@@ -102,16 +61,6 @@ func seedTraeSyncWALDB(t *testing.T, path string, sessions []any) {
 		"memento/icube-ai-agent-storage", value,
 	)
 	require.NoError(t, err)
-}
-
-func traeSyncSession(id, reply string) map[string]any {
-	return map[string]any{
-		"sessionId": id, "createdAt": 1715340600000, "updatedAt": 1715340900000,
-		"messages": []any{
-			map[string]any{"role": "user", "content": "same prompt"},
-			map[string]any{"role": "assistant", "content": reply},
-		},
-	}
 }
 
 func TestTraeEncryptedLayoutReportsUnsupportedSource(t *testing.T) {
@@ -162,17 +111,17 @@ func TestTraeEncryptedLayoutReportsUnsupportedSource(t *testing.T) {
 				AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}},
 				Machine:   "devbox",
 			})
-			res := engine.processFile(t.Context(), parser.DiscoveredFile{
+			res := engine.files.Process(t.Context(), parser.DiscoveredFile{
 				Path:  path,
 				Agent: parser.AgentTrae,
 			})
-			require.NoError(t, res.err)
-			assert.True(t, res.skip)
-			assert.False(t, res.forceReplace)
-			assert.True(t, res.suppressPresenceSweep)
-			assert.Zero(t, res.providerFailureCount)
-			assert.Zero(t, res.providerWideFailureCount)
-			assert.Empty(t, res.results)
+			require.NoError(t, res.Err)
+			assert.True(t, res.Skip)
+			assert.False(t, res.ForceReplace)
+			assert.True(t, res.SuppressPresenceSweep)
+			assert.Zero(t, res.ProviderFailureCount)
+			assert.Zero(t, res.ProviderWideFailureCount)
+			assert.Empty(t, res.Results)
 
 			var stats SyncStats
 			engine.writer.Anomalies.MergeInto(&stats.Anomalies)
@@ -187,12 +136,12 @@ func TestReconcileTraeUnsupportedSiblingPreservesArchiveAuthority(t *testing.T) 
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	globalPath := filepath.Join(root, "globalStorage", "state.vscdb")
 	unsupportedPath := filepath.Join(root, "workspaceStorage", "unsupported", "state.vscdb")
-	writeTraeSyncDB(t, globalPath, "supported reply")
-	writeTraeSyncDB(t, unsupportedPath, "unsupported reply")
+	syncfixture.WriteTraeDB(t, globalPath, "supported reply")
+	syncfixture.WriteTraeDB(t, unsupportedPath, "unsupported reply")
 	workspaceInfo, err := os.Stat(unsupportedPath)
 	require.NoError(t, err)
-	setTraeSyncDBSessions(t, unsupportedPath, []any{
-		traeSyncSession("unsupported", "unsupported reply"),
+	syncfixture.SetTraeSessions(t, unsupportedPath, []any{
+		syncfixture.TraeSession("unsupported", "unsupported reply"),
 	}, workspaceInfo.ModTime())
 	database := dbtest.OpenTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -228,7 +177,7 @@ func TestReconcileTraeUnsupportedSiblingPreservesArchiveAuthority(t *testing.T) 
 
 	globalInfo, err := os.Stat(globalPath)
 	require.NoError(t, err)
-	setTraeSyncDBSessions(t, globalPath, []any{}, globalInfo.ModTime().Add(time.Second))
+	syncfixture.SetTraeSessions(t, globalPath, []any{}, globalInfo.ModTime().Add(time.Second))
 
 	stats, _, err = engine.ReconcileWatchRootsWithStats(
 		t.Context(), nil, true, nil,
@@ -250,12 +199,12 @@ func TestReconcileTraeUnsupportedContainerRemovalPreservesArchive(t *testing.T) 
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	globalPath := filepath.Join(root, "globalStorage", "state.vscdb")
 	unsupportedPath := filepath.Join(root, "workspaceStorage", "unsupported", "state.vscdb")
-	writeTraeSyncDB(t, globalPath, "supported reply")
-	writeTraeSyncDB(t, unsupportedPath, "unsupported reply")
+	syncfixture.WriteTraeDB(t, globalPath, "supported reply")
+	syncfixture.WriteTraeDB(t, unsupportedPath, "unsupported reply")
 	workspaceInfo, err := os.Stat(unsupportedPath)
 	require.NoError(t, err)
-	setTraeSyncDBSessions(t, unsupportedPath, []any{
-		traeSyncSession("unsupported", "unsupported reply"),
+	syncfixture.SetTraeSessions(t, unsupportedPath, []any{
+		syncfixture.TraeSession("unsupported", "unsupported reply"),
 	}, workspaceInfo.ModTime())
 	database := dbtest.OpenTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -288,7 +237,7 @@ func TestWatchBatchTraeMissingContainerPreservesArchive(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
-	writeTraeSyncDB(t, path, "archived reply")
+	syncfixture.WriteTraeDB(t, path, "archived reply")
 	database := dbtest.OpenTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}},
@@ -321,12 +270,12 @@ func TestReconcileTraeCompleteContainerTombstonesRemovedMember(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
-	writeTraeSyncDB(t, path, "first reply")
+	syncfixture.WriteTraeDB(t, path, "first reply")
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	setTraeSyncDBSessions(t, path, []any{
-		traeSyncSession("removed", "first reply"),
-		traeSyncSession("kept", "second reply"),
+	syncfixture.SetTraeSessions(t, path, []any{
+		syncfixture.TraeSession("removed", "first reply"),
+		syncfixture.TraeSession("kept", "second reply"),
 	}, info.ModTime())
 	database := dbtest.OpenTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -341,8 +290,8 @@ func TestReconcileTraeCompleteContainerTombstonesRemovedMember(t *testing.T) {
 
 	info, err = os.Stat(path)
 	require.NoError(t, err)
-	setTraeSyncDBSessions(t, path, []any{
-		traeSyncSession("kept", "second reply"),
+	syncfixture.SetTraeSessions(t, path, []any{
+		syncfixture.TraeSession("kept", "second reply"),
 	}, info.ModTime().Add(time.Second))
 	stats, _, err := engine.ReconcileWatchRootsWithStats(
 		t.Context(), nil, true, nil,
@@ -377,18 +326,18 @@ func TestSyncTraeLegacyDraftsDoNotFailPasses(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	mixedPath := filepath.Join(root, "workspaceStorage", "mixed", "state.vscdb")
 	draftsPath := filepath.Join(root, "workspaceStorage", "drafts", "state.vscdb")
-	writeTraeSyncDB(t, mixedPath, "seed reply")
-	writeTraeSyncDB(t, draftsPath, "seed reply")
+	syncfixture.WriteTraeDB(t, mixedPath, "seed reply")
+	syncfixture.WriteTraeDB(t, draftsPath, "seed reply")
 	mixedInfo, err := os.Stat(mixedPath)
 	require.NoError(t, err)
-	setTraeSyncDBSessions(t, mixedPath, []any{
-		traeSyncSession("kept", "kept reply"),
-		traeSyncSession("removed", "removed reply"),
+	syncfixture.SetTraeSessions(t, mixedPath, []any{
+		syncfixture.TraeSession("kept", "kept reply"),
+		syncfixture.TraeSession("removed", "removed reply"),
 		draft("draft-beside"),
 	}, mixedInfo.ModTime())
 	draftsInfo, err := os.Stat(draftsPath)
 	require.NoError(t, err)
-	setTraeSyncDBSessions(t, draftsPath, []any{
+	syncfixture.SetTraeSessions(t, draftsPath, []any{
 		draft("draft-alone"),
 	}, draftsInfo.ModTime())
 	database := dbtest.OpenTestDB(t)
@@ -411,8 +360,8 @@ func TestSyncTraeLegacyDraftsDoNotFailPasses(t *testing.T) {
 		assert.Nil(t, stored, "%s holds no messages to archive", id)
 	}
 
-	setTraeSyncDBSessions(t, mixedPath, []any{
-		traeSyncSession("kept", "kept reply"),
+	syncfixture.SetTraeSessions(t, mixedPath, []any{
+		syncfixture.TraeSession("kept", "kept reply"),
 		draft("draft-beside"),
 	}, mixedInfo.ModTime().Add(time.Second))
 	stats, _, err := engine.ReconcileWatchRootsWithStats(
@@ -435,7 +384,7 @@ func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
-	writeTraeSyncDB(t, path, "last reply")
+	syncfixture.WriteTraeDB(t, path, "last reply")
 	database := dbtest.OpenTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}},
@@ -449,7 +398,7 @@ func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	setTraeSyncDBSessions(t, path, []any{}, info.ModTime().Add(time.Second))
+	syncfixture.SetTraeSessions(t, path, []any{}, info.ModTime().Add(time.Second))
 	stats, _, err := engine.ReconcileWatchRootsWithStats(
 		t.Context(), nil, true, nil,
 	)
@@ -464,136 +413,13 @@ func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
 	assertSourceMissingState(t, archived)
 }
 
-func TestProcessFileProviderTraeSameSizeSameMtimeRewriteReparses(t *testing.T) {
-	t.Parallel()
-	for _, seedCache := range []bool{true, false} {
-		t.Run(map[bool]string{true: "skip cache", false: "fresh engine"}[seedCache], func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			path := filepath.Join(root, "globalStorage", "state.vscdb")
-			writeTraeSyncDB(t, path, "initial reply")
-			database := dbtest.OpenTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}}, Machine: "devbox"})
-			first := engine.processFile(t.Context(), parser.DiscoveredFile{Path: path, Agent: parser.AgentTrae})
-			require.NoError(t, first.err)
-			require.Len(t, first.results, 1)
-			initialHash := first.results[0].Session.File.Hash
-			written, _, failed, _ := engine.writer.WriteBatch([]sessionwrite.PendingWrite{{Sess: first.results[0].Session, Msgs: first.results[0].Messages, ForceReplace: first.forceReplace}}, sessionwrite.ModeDefault, false)
-			require.Equal(t, 1, written)
-			require.Equal(t, 0, failed)
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			rewriteTraeSyncDB(t, path, "changed reply", info.ModTime())
-			if seedCache {
-				engine.writer.CacheSkip(first.cacheKey, first.results[0].Session.File.Mtime)
-			} else {
-				engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}}, Machine: "devbox"})
-			}
-			second := engine.processFile(t.Context(), parser.DiscoveredFile{Path: path, Agent: parser.AgentTrae})
-			require.NoError(t, second.err)
-			assert.False(t, second.skip)
-			require.Len(t, second.results, 1)
-			assert.Equal(t, "changed reply", second.results[0].Messages[1].Content)
-			assert.NotEqual(t, initialHash, second.results[0].Session.File.Hash)
-		})
-	}
-}
-
-func TestProcessFileProviderTraeUnchangedSecondSyncDropsStoredVirtualResults(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := filepath.Join(root, "globalStorage", "state.vscdb")
-	writeTraeSyncDB(t, path, "steady reply")
-	database := dbtest.OpenTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}},
-		Machine:   "devbox",
-	})
-
-	first := engine.processFile(t.Context(), parser.DiscoveredFile{
-		Path:  path,
-		Agent: parser.AgentTrae,
-	})
-	require.NoError(t, first.err)
-	require.Len(t, first.results, 1)
-
-	written, _, failed, _ := engine.writer.WriteBatch([]sessionwrite.PendingWrite{{
-		Sess:         first.results[0].Session,
-		Msgs:         first.results[0].Messages,
-		ForceReplace: first.forceReplace,
-	}}, sessionwrite.ModeDefault, false)
-	require.Equal(t, 1, written)
-	require.Equal(t, 0, failed)
-
-	second := engine.processFile(t.Context(), parser.DiscoveredFile{
-		Path:  path,
-		Agent: parser.AgentTrae,
-	})
-	require.NoError(t, second.err)
-	assert.False(t, second.skip)
-	assert.Empty(t, second.results)
-}
-
-func TestProcessFileProviderTraeChangedContainerDropsUnchangedSibling(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := filepath.Join(root, "globalStorage", "state.vscdb")
-	writeTraeSyncDB(t, path, "alpha reply")
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	setTraeSyncDBSessions(t, path, []any{
-		traeSyncSession("rewrite", "alpha reply"),
-		traeSyncSession("steady", "steady reply"),
-	}, info.ModTime())
-
-	database := dbtest.OpenTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}},
-		Machine:   "devbox",
-	})
-	first := engine.processFile(t.Context(), parser.DiscoveredFile{
-		Path:  path,
-		Agent: parser.AgentTrae,
-	})
-	require.NoError(t, first.err)
-	require.Len(t, first.results, 2)
-
-	writes := make([]sessionwrite.PendingWrite, 0, len(first.results))
-	for _, result := range first.results {
-		writes = append(writes, sessionwrite.PendingWrite{
-			Sess:         result.Session,
-			Msgs:         result.Messages,
-			ForceReplace: first.forceReplace,
-		})
-	}
-	written, _, failed, _ := engine.writer.WriteBatch(writes, sessionwrite.ModeDefault, false)
-	require.Equal(t, 2, written)
-	require.Equal(t, 0, failed)
-
-	info, err = os.Stat(path)
-	require.NoError(t, err)
-	setTraeSyncDBSessions(t, path, []any{
-		traeSyncSession("rewrite", "bravo reply"),
-		traeSyncSession("steady", "steady reply"),
-	}, info.ModTime())
-
-	second := engine.processFile(t.Context(), parser.DiscoveredFile{
-		Path:  path,
-		Agent: parser.AgentTrae,
-	})
-	require.NoError(t, second.err)
-	require.Len(t, second.results, 1)
-	assert.Equal(t, "trae:rewrite", second.results[0].Session.ID)
-	assert.Equal(t, "bravo reply", second.results[0].Messages[1].Content)
-}
-
 func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	seedTraeSyncWALDB(t, path, []any{
-		traeSyncSession("rewrite", "alpha reply"),
-		traeSyncSession("steady", "steady reply"),
+		syncfixture.TraeSession("rewrite", "alpha reply"),
+		syncfixture.TraeSession("steady", "steady reply"),
 	})
 
 	database := dbtest.OpenTestDB(t)
@@ -601,19 +427,19 @@ func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.
 		AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}},
 		Machine:   "devbox",
 	})
-	first := engine.processFile(t.Context(), parser.DiscoveredFile{
+	first := engine.files.Process(t.Context(), parser.DiscoveredFile{
 		Path:  path,
 		Agent: parser.AgentTrae,
 	})
-	require.NoError(t, first.err)
-	require.Len(t, first.results, 2)
+	require.NoError(t, first.Err)
+	require.Len(t, first.Results, 2)
 
-	writes := make([]sessionwrite.PendingWrite, 0, len(first.results))
-	for _, result := range first.results {
+	writes := make([]sessionwrite.PendingWrite, 0, len(first.Results))
+	for _, result := range first.Results {
 		writes = append(writes, sessionwrite.PendingWrite{
 			Sess:         result.Session,
 			Msgs:         result.Messages,
-			ForceReplace: first.forceReplace,
+			ForceReplace: first.ForceReplace,
 		})
 	}
 	written, _, failed, _ := engine.writer.WriteBatch(writes, sessionwrite.ModeDefault, false)
@@ -622,9 +448,9 @@ func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	setTraeSyncDBSessions(t, path, []any{
-		traeSyncSession("rewrite", "bravo reply"),
-		traeSyncSession("steady", "steady reply"),
+	syncfixture.SetTraeSessions(t, path, []any{
+		syncfixture.TraeSession("rewrite", "bravo reply"),
+		syncfixture.TraeSession("steady", "steady reply"),
 	}, info.ModTime())
 
 	classified, err := engine.classifyPaths(
@@ -636,35 +462,35 @@ func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.
 	assert.Equal(t, parser.AgentTrae, classified[0].Agent)
 	assert.False(t, classified[0].ForceParse)
 
-	second := engine.processFile(t.Context(), classified[0])
-	require.NoError(t, second.err)
-	require.Len(t, second.results, 1)
-	assert.Equal(t, "trae:rewrite", second.results[0].Session.ID)
-	assert.Equal(t, "bravo reply", second.results[0].Messages[1].Content)
+	second := engine.files.Process(t.Context(), classified[0])
+	require.NoError(t, second.Err)
+	require.Len(t, second.Results, 1)
+	assert.Equal(t, "trae:rewrite", second.Results[0].Session.ID)
+	assert.Equal(t, "bravo reply", second.Results[0].Messages[1].Content)
 }
 
 func TestProcessFileProviderTraeRemovedWALSidecarDoesNotForceParse(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
-	writeTraeSyncDB(t, path, "steady reply")
+	syncfixture.WriteTraeDB(t, path, "steady reply")
 
 	database := dbtest.OpenTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}},
 		Machine:   "devbox",
 	})
-	first := engine.processFile(t.Context(), parser.DiscoveredFile{
+	first := engine.files.Process(t.Context(), parser.DiscoveredFile{
 		Path:  path,
 		Agent: parser.AgentTrae,
 	})
-	require.NoError(t, first.err)
-	require.Len(t, first.results, 1)
+	require.NoError(t, first.Err)
+	require.Len(t, first.Results, 1)
 
 	written, _, failed, _ := engine.writer.WriteBatch([]sessionwrite.PendingWrite{{
-		Sess:         first.results[0].Session,
-		Msgs:         first.results[0].Messages,
-		ForceReplace: first.forceReplace,
+		Sess:         first.Results[0].Session,
+		Msgs:         first.Results[0].Messages,
+		ForceReplace: first.ForceReplace,
 	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)

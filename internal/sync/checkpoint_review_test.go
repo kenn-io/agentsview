@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -260,11 +261,11 @@ func TestCodexCheckpointHashStateBoundedToCommittedOffset(t *testing.T) {
 	require.True(t, ok)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	_, resumedHash, err := codexResumeHash(
+	_, resumedHash, err := sourcefile.CodexResumeHash(
 		path, afterAppend.Offset, info.Size(), beforeBlobs.HashState,
 	)
 	require.NoError(t, err)
-	actualHash, err := ComputeFileHash(path)
+	actualHash, err := sourcefile.ComputeFileHash(path)
 	require.NoError(t, err)
 	require.Equal(t, actualHash, resumedHash,
 		"resuming the persisted state must reproduce the real source hash")
@@ -316,7 +317,7 @@ func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
-	result, err := engine.codexCheckpointFingerprint(
+	result, err := engine.files.CodexCheckpointFingerprint(
 		t.Context(), sources[0], parser.DiscoveredFile{
 			Agent:          parser.AgentTraeX,
 			Path:           path,
@@ -324,7 +325,7 @@ func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
 		},
 	)
 	require.NoError(t, err)
-	require.Equal(t, codexCheckpointUnchanged, result.decision,
+	require.Equal(t, sourcefile.CodexCheckpointUnchanged, result.Decision,
 		"a cold TraeX worker should reuse the checkpoint it persisted")
 }
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
@@ -84,7 +85,7 @@ func TestChangedPathPassLogsSummary(t *testing.T) {
 					"rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 				require.NoError(t, os.WriteFile(
-					path, []byte(codexParityTranscript(uuid)), 0o644,
+					path, []byte(syncfixture.CodexParityTranscript(uuid)), 0o644,
 				))
 				return path
 			},
