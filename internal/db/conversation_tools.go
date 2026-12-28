@@ -295,8 +295,8 @@ func AttachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		outcome string
 	}
 	calls := make(map[string][]call, len(ids))
+	allRefs := make(map[string][]export.ProjectReference)
 	refsBySession := make(map[string][]export.ProjectReference)
-	seen := make(map[string]map[string]bool)
 	touchColumn, order := "NULL", ""
 	if repositories {
 		touchColumn = "tc.repository_touches"
@@ -335,15 +335,22 @@ func AttachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 			if err != nil {
 				return err
 			}
-			if seen[sessionID] == nil {
-				seen[sessionID] = map[string]bool{}
-			}
+			allRefs[sessionID] = append(allRefs[sessionID], refs...)
+		}
+	}
+	for sessionID, refs := range allRefs {
+		seen := map[string]bool{}
+		for _, shell := range []bool{false, true} {
 			for _, ref := range refs {
-				if ref.Identity == nil || seen[sessionID][ref.Identity.Key] {
+				if ref.Shell != shell || ref.Identity == nil || seen[ref.Identity.Key] {
 					continue
 				}
-				seen[sessionID][ref.Identity.Key] = true
-				ref.ReadOnly = false
+				seen[ref.Identity.Key] = true
+				if shell {
+					// Command text names a repository without proving work there.
+					ref.Resolution = export.ProjectResolutionAmbiguous
+				}
+				ref.ReadOnly, ref.Shell = false, false
 				refsBySession[sessionID] = append(refsBySession[sessionID], ref)
 			}
 		}
