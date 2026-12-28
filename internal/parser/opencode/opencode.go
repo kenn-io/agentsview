@@ -1219,17 +1219,20 @@ func loadOpenCodeMessages(ctx context.Context,
 	return msgs, rows.Err()
 }
 
+// The decoder and fingerprint builder each sort parts per message.
+// Sorting the whole session here can spill its text to a temporary file.
+const openCodePartsQuery = `
+	SELECT p.id, p.message_id,
+	       COALESCE(p.data, '{}'),
+	       p.time_created
+	FROM part p
+	WHERE p.session_id = ?
+`
+
 func loadOpenCodeParts(ctx context.Context,
 	db *sql.DB, sessionID string,
 ) (map[string][]openCodePartRow, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT p.id, p.message_id,
-		       COALESCE(p.data, '{}'),
-		       p.time_created
-		FROM part p
-		WHERE p.session_id = ?
-		ORDER BY p.time_created
-	`, sessionID)
+	rows, err := db.QueryContext(ctx, openCodePartsQuery, sessionID)
 	if err != nil {
 		return nil, err
 	}
