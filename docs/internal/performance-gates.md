@@ -397,10 +397,10 @@ threshold check.
 1. Write the benchmark next to the code it guards (`*_bench_test.go`,
    `b.ReportAllocs()`, self-assert the invariant it protects where possible).
    Anything the code under test logs must go through the benchmark's own
-   output (`coretest.Open` does this for `internal/db`; see `routeBenchLogs` in
-   `internal/sync/engine_bench_test.go` for the pattern). A log line written
-   straight to stderr mid-result corrupts the capture and benchgate fails on
-   it.
+   output (`coretest.Open` does this for `internal/db`; see `routeBenchLogs`
+   in `internal/sync/engine_bench_test.go` for the pattern). A log line
+   written straight to stderr mid-result corrupts the capture and benchgate
+   fails on it.
 1. If its package is not already gated, add it to `BENCH_GATE_PACKAGES` in the
    Makefile — a benchmark outside the gated packages silently never runs, so
    it looks included while measuring nothing. Each side of a local comparison
