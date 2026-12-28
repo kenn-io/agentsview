@@ -1,6 +1,7 @@
 package sessionwrite
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -83,21 +84,35 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 	if session.Machine == "" {
 		session.Machine = "local"
 	}
+	cache := map[string]export.ProjectReference{}
+	resolve := func(path string) export.ProjectReference {
+		if _, ok := cache[path]; !ok {
+			cache[path], _ = o.reference(session, path)
+		}
+		return cache[path]
+	}
 	for i := range msgs {
 		if msgs[i].SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
 			continue
 		}
 		for j := range msgs[i].ToolCalls {
 			call := &msgs[i].ToolCalls[j]
-			o.observeCall(session, call)
+			o.observeCall(session, call, resolve)
 		}
 	}
 }
 
-func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall) {
+func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall, resolve func(string) export.ProjectReference) {
 	saved := call.RepositoryTouches
 	call.RepositoryTouches = nil
-	locations := repositoryTouchTargets(session.Cwd, *call)
+	var paths []string
+	var shell func(string, string)
+	if (session.Agent == string(parser.AgentClaude) || session.Agent == string(parser.AgentCodex)) && !o.e.DB.ArchiveContent().UsageOnly() {
+		shell = func(base, command string) {
+			paths = append(paths, parser.ShellPaths(command, base, joinTouchPath)...)
+		}
+	}
+	locations := repositoryTouchTargets(session.Cwd, *call, shell)
 	if len(locations) > 0 && o.e.DB.ArchiveContent().UsageOnly() {
 		o.prepareUsageTouch(call, session.ID)
 		if !slices.ContainsFunc(locations, func(loc repositoryTouchLocation) bool { return !loc.readOnly }) {
@@ -106,24 +121,31 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 	}
 	callReadOnly := db.IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName)
 	observed := make([]export.ProjectReference, 0, len(locations))
+	same := func(a, b export.ProjectReference) bool {
+		return a.Identity != nil && a.Identity.Key == b.Identity.Key && a.Identity.RootKey == b.Identity.RootKey
+	}
 	for _, loc := range locations {
-		ref, ok := o.reference(session, loc.path)
-		if !ok || ref.Identity == nil {
+		ref := resolve(loc.path)
+		if ref.Identity == nil {
 			continue
 		}
 		if loc.readOnly && !callReadOnly {
 			ref.ReadOnly = true
 		}
-		if n := len(observed); n > 0 &&
-			observed[n-1].Identity != nil &&
-			observed[n-1].Identity.Key == ref.Identity.Key &&
-			observed[n-1].Identity.RootKey == ref.Identity.RootKey {
+		if n := len(observed); n > 0 && same(observed[n-1], ref) {
 			if !ref.ReadOnly {
 				observed[n-1].ReadOnly = false
 			}
 			continue
 		}
 		observed = append(observed, ref)
+	}
+	for _, path := range paths {
+		ref := resolve(path)
+		if ref.Identity != nil && !same(resolve(session.Cwd), ref) && !slices.ContainsFunc(observed, func(other export.ProjectReference) bool { return same(other, ref) }) {
+			ref.Shell = true
+			observed = append(observed, ref)
+		}
 	}
 	call.RepositoryTouches = observed
 	if len(saved) > 0 {
@@ -147,7 +169,7 @@ type repositoryTouchLocation struct {
 // its file target, resolving a relative target against that directory. Free
 // text such as a shell command is never inspected.
 func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
-	targets := repositoryTouchTargets(sessionCwd, call)
+	targets := repositoryTouchTargets(sessionCwd, call, nil)
 	if len(targets) == 0 {
 		return nil
 	}
@@ -158,7 +180,7 @@ func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
 	return locations
 }
 
-func repositoryTouchTargets(sessionCwd string, call db.ToolCall) []repositoryTouchLocation {
+func repositoryTouchTargets(sessionCwd string, call db.ToolCall, shell func(string, string)) []repositoryTouchLocation {
 	var fields map[string]any
 	_ = json.Unmarshal([]byte(call.InputJSON), &fields)
 	if len(fields) == 0 && call.FilePath == "" {
@@ -166,7 +188,7 @@ func repositoryTouchTargets(sessionCwd string, call db.ToolCall) []repositoryTou
 			return patchedFileTouchTargets(sessionCwd, call.InputJSON)
 		}
 		if call.ToolName == "exec" && call.InputJSON != "" {
-			return codexCodeModeTouchTargets(sessionCwd, call.InputJSON)
+			return codexCodeModeTouchTargets(sessionCwd, call.InputJSON, shell)
 		}
 	}
 	readOnly := db.IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName)
@@ -177,6 +199,12 @@ func repositoryTouchTargets(sessionCwd string, call db.ToolCall) []repositoryTou
 			base = joinTouchPath(sessionCwd, value)
 			locations = append(locations, repositoryTouchLocation{path: base, readOnly: readOnly})
 			break
+		}
+	}
+	if shell != nil && call.Category == "Bash" {
+		commands, _ := parser.ShellInputCommands(call.InputJSON)
+		for _, command := range commands {
+			shell(base, command)
 		}
 	}
 	target := call.FilePath
@@ -238,9 +266,8 @@ func patchedFileTouchTargets(base, patch string) []repositoryTouchLocation {
 }
 
 // codexCodeModeTouchTargets reads the structured workdir/cwd, file-path, and
-// apply_patch arguments a Codex code-mode script passes to its tools. Shell
-// command strings (cmd/command) are never inspected.
-func codexCodeModeTouchTargets(sessionCwd, script string) []repositoryTouchLocation {
+// apply_patch arguments and visits shell commands in their working directory.
+func codexCodeModeTouchTargets(sessionCwd, script string, shell func(string, string)) []repositoryTouchLocation {
 	var locations []repositoryTouchLocation
 	for _, call := range codemode.CodeModeCalls(script) {
 		if call.Tool == "apply_patch" {
@@ -255,6 +282,9 @@ func codexCodeModeTouchTargets(sessionCwd, script string) []repositoryTouchLocat
 				locations = append(locations, repositoryTouchLocation{path: base, readOnly: readOnly})
 				break
 			}
+		}
+		if shell != nil && parser.NormalizeToolCategory(call.Tool) == "Bash" {
+			shell(base, cmp.Or(call.Fields["cmd"], call.Fields["command"]))
 		}
 		for _, key := range []string{"file_path", "path", "filePath", "file"} {
 			if value := call.Fields[key]; strings.TrimSpace(value) != "" {

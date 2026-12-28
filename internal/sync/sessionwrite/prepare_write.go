@@ -21,6 +21,7 @@ const (
 	OK Verdict = iota
 	sessionWritePreserved
 	sessionWritePreservedNeedsFullReparse
+	sessionWritePreservedFromArchive
 	SessionWriteCwdFiltered
 	sessionWriteLongerCopyKept
 )
@@ -147,17 +148,19 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
+	if w.ArchiveStore != nil && history.Action == ingest.HistoryPreserve && ingest.IsEmptiedTranscript(candidate) {
+		return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
+	}
 	if candidate.Parsed.Session.HasOpenClawStrippedNavigation &&
 		len(history.Candidate.Messages) == 0 {
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(w.ArchiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
-		if candidate.Parsed.Session.IsTruncated &&
-			ingest.IsClaudeFormatTranscript(
-				candidate.Parsed.Session.Agent,
-				candidate.Parsed.Session.File.Path,
-			) {
+		s := candidate.Parsed.Session
+		empty := ingest.IsEmptiedTranscript(candidate)
+		if ((s.IsTruncated || empty) && ingest.IsClaudeFormatTranscript(s.Agent, s.File.Path)) ||
+			(empty && parser.IsCodexFormatAgent(s.Agent)) {
 			return preparedSessionWrite{}, sessionWritePreservedNeedsFullReparse, nil
 		}
 		return preparedSessionWrite{}, sessionWritePreserved, nil

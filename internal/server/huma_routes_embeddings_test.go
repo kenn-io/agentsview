@@ -466,6 +466,7 @@ func TestEmbeddingsRetireUnknownGenerationReturnsNotFound(t *testing.T) {
 }
 
 type fakeEmbeddingsRuntime struct {
+	turnOffErr        error
 	messages, recall  EmbeddingsManager
 	includeAutomated  bool
 	busy              bool
@@ -487,6 +488,24 @@ func (r fakeEmbeddingsRuntime) SetupStatus(context.Context) (EmbeddingsSetupStat
 	return EmbeddingsSetupStatus{Enabled: true, Busy: r.busy, RecallAutoEnabled: r.recallAutoEnabled}, nil
 }
 func (fakeEmbeddingsRuntime) Setup(int64) error { return nil }
+
+func (r fakeEmbeddingsRuntime) TurnOff(context.Context) error { return r.turnOffErr }
+
+func TestEmbeddingsTurnOff(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{nil, http.StatusNoContent},
+		{vector.ErrBuildRunning, http.StatusConflict},
+		{vector.ErrInvalidBuildRequest, http.StatusBadRequest},
+	} {
+		s := testServer(t, 0, WithEmbeddingsRuntime(fakeEmbeddingsRuntime{turnOffErr: tc.err}))
+		w := serveJSON(t, s.mux, http.MethodDelete, "/api/v1/embeddings/setup", nil)
+		assertRecorderStatus(t, w, tc.want)
+	}
+}
 
 func TestEmbeddingsStatusReportsRecallAutoSetting(t *testing.T) {
 	for _, enabled := range []bool{false, true} {

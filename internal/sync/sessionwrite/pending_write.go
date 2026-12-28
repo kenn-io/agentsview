@@ -54,6 +54,7 @@ type PendingWrite struct {
 	// other digest-backed providers currently use one.
 	ProviderStatHash         *PendingProviderStatHash
 	SourceWriteCount         int
+	RebuildMemberCount       int
 	SourceCompletionEligible bool
 	PromoteSourceOnComplete  bool
 	// SourceCompletionSkipped marks a user-excluded or trashed member that

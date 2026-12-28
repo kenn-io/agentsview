@@ -162,6 +162,11 @@ func (s *Server) handleSessionPush(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = "created"
 	}
+	response, err := json.Marshal(sessionPushResponse{SessionID: write.Session.ID, Agent: write.Session.Agent, Status: status})
+	if err != nil {
+		http.Error(w, "session ingest response failed", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.MarshalWrite(w, sessionPushResponse{SessionID: write.Session.ID, Agent: write.Session.Agent, Status: status})
+	_, _ = w.Write(response) // The client may have gone away.
 }
