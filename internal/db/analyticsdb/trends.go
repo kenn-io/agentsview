@@ -31,7 +31,7 @@ type TrendTermInput struct {
 const trendsMatchingVersion = 2
 
 // TrendsKeptVariant identifies the ordered terms and their matching rules.
-func TrendsKeptVariant(terms []TrendTermInput, granularity string) string {
+func TrendsKeptVariant(terms []TrendTermInput, granularity string) (string, error) {
 	type term struct {
 		Term               string
 		Variants, Matchers []string
@@ -40,12 +40,15 @@ func TrendsKeptVariant(terms []TrendTermInput, granularity string) string {
 	for i, t := range terms {
 		values[i] = term(t)
 	}
-	key, _ := json.Marshal(struct {
+	key, err := json.Marshal(struct {
 		Version     int
 		Granularity string
 		Terms       []term
 	}{trendsMatchingVersion, granularity, values})
-	return string(key)
+	if err != nil {
+		return "", fmt.Errorf("encode trend terms: %w", err)
+	}
+	return string(key), nil
 }
 
 type TrendBucket struct {
@@ -80,7 +83,11 @@ func (store *Analytics) GetTrendsTerms(
 	terms []TrendTermInput,
 	granularity string,
 ) (TrendsTermsResponse, error) {
-	return keptAnalytics(ctx, store, "trends|"+TrendsKeptVariant(terms, granularity), f, func(ctx context.Context, f db.AnalyticsFilter) (TrendsTermsResponse, error) {
+	variant, err := TrendsKeptVariant(terms, granularity)
+	if err != nil {
+		return TrendsTermsResponse{}, err
+	}
+	return keptAnalytics(ctx, store, "trends|"+variant, f, func(ctx context.Context, f db.AnalyticsFilter) (TrendsTermsResponse, error) {
 		return store.trendsTerms(ctx, f, terms, granularity)
 	})
 }
@@ -286,6 +293,9 @@ func (a *TrendAccumulator) Response() TrendsTermsResponse {
 func ParseTrendTerms(values []string) ([]TrendTermInput, error) {
 	terms := make([]TrendTermInput, 0, min(len(values), MaxTrendTerms))
 	for _, value := range values {
+		if !utf8.ValidString(value) {
+			return nil, errors.New("trend terms must be valid UTF-8")
+		}
 		variants := parseTrendTermVariants(value)
 		if len(variants) == 0 {
 			continue

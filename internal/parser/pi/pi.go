@@ -18,6 +18,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -912,8 +913,7 @@ func formatPiToolUse(name, argsRaw string) string {
 	// read input.* paths as usual.
 	var sb strings.Builder
 	sb.WriteString(`{"name":`)
-	nameJSON, _ := json.Marshal(name)
-	sb.Write(nameJSON)
+	sb.WriteString(stringutil.QuoteJSON(name))
 	sb.WriteString(`,"input":`)
 	if argsRaw == "" {
 		sb.WriteString("{}")
