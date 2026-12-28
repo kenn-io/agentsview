@@ -39,9 +39,9 @@ func TestSyncRewind(t *testing.T) {
 			var err error
 			switch {
 			case !tc.partial:
-				data, err = os.ReadFile(filepath.Join("../parser/testdata/data-version-corpus", string(tc.agent), tc.path))
+				data, err = os.ReadFile(filepath.Join("../../parser/testdata/data-version-corpus", string(tc.agent), tc.path))
 			case tc.agent == parser.AgentQwen:
-				data, err = os.ReadFile("../parser/testdata/qwen-rewind-tool.jsonl")
+				data, err = os.ReadFile("../../parser/testdata/qwen-rewind-tool.jsonl")
 			default:
 				data = []byte(`{"sessionId":"rewind","startTime":"2026-06-21T12:00:00Z"}
 {"id":"first","type":"user","content":"kept"}
