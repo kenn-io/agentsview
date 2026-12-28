@@ -45,6 +45,8 @@ func TestShellPaths(t *testing.T) {
 		{"git -C team --no-pager -C payments log", []string{"team", "team/payments"}},
 		{"git -C .. -C payments diff ./file; cat ./x", []string{"..", "../payments", "../payments/file", "x"}},
 		{"cd .. & cat ../payments/file", []string{"..", "../payments/file"}},
+		{"cd .. | cat ../payments/file", []string{"..", "../payments/file"}},
+		{"echo x |& cd ..; cat ../payments/file", []string{"..", "../payments/file"}},
 		{"cd .. > ../payments/log", []string{"../payments/log", ".."}},
 		{"bash -c 'cat $1' _ ../payments/file", []string{"../payments/file"}},
 		{"[[ -f ../payments/x ]]", []string{"../payments/x"}},

@@ -41,6 +41,10 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 				}
 				n.Redirs = nil
 				local = n.Background
+			case *syntax.BinaryCmd:
+				if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
+					n.X.Background, n.Y.Background = true, true
+				}
 			case *syntax.Subshell, *syntax.CmdSubst, *syntax.FuncDecl, *syntax.ProcSubst:
 				local = true
 			case *syntax.Word:
