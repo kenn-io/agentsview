@@ -322,9 +322,8 @@ type DB struct {
 	followers  []Follower
 	// cacheGeneration advances when a pricing change or a reopen makes kept
 	// results stale.
-	cacheGeneration      atomic.Uint64
-	searchKept           kept.Reads[SearchPage]
-	afterSearchRead      func()
+	cacheGeneration atomic.Uint64
+	searchState
 	conversationTestHook func()
 	repairBatchHook      func()
 	TrendsDisk           kept.Disk
@@ -937,7 +936,9 @@ func (db *DB) HoldFill() (func(), bool) {
 // cancelHeldFills stops held fills so they release their connections.
 func (db *DB) cancelHeldFills() {
 	for _, f := range db.followers {
-		f.CancelHeld()
+		if f.CancelHeld != nil {
+			f.CancelHeld()
+		}
 	}
 }
 
@@ -1859,6 +1860,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		UsageCache: newUsageCacheManager(path),
 		usageKept:  newDailyUsageMemo(),
 	}
+	db.followArchive()
 	db.dataStale.Store(dataStale)
 	db.UsageCache.attachArchive(db)
 	db.reader.Store(reader)
@@ -5443,6 +5445,7 @@ func openAndInitDSN(
 		searchRepairQueued: make(chan struct{}, 1),
 		usageKept:          newDailyUsageMemo(),
 	}
+	db.followArchive()
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.openReaderDSN(readerDSN)
@@ -6008,7 +6011,7 @@ func (db *DB) CloseContext(ctx context.Context) error {
 		defer cancel()
 	}
 	db.StopUsageCacheBackfill()
-	flightErr := errors.Join(db.searchKept.Stop(ctx), db.usageFlights.Stop(ctx))
+	flightErr := db.usageFlights.Stop(ctx)
 	for _, f := range db.followers {
 		flightErr = errors.Join(flightErr, f.Stop(ctx))
 	}
@@ -6374,7 +6377,6 @@ func (db *DB) ReopenLockedWithBarrier(keepWriterBarrier bool) error {
 	retired := append([]*sql.DB(nil), db.retired...)
 	oldWriter := db.writer.Swap(writer)
 	var oldReader *sql.DB
-	db.searchKept.Clear()
 	db.usageKept.DeleteSlots(func(string) bool { return true })
 	db.swapReader(func() { oldReader = db.reader.Swap(reader) })
 	// Reopen fully restores the writer pool, so clear any writer-closed barrier
