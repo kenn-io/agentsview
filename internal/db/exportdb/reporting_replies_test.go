@@ -1213,7 +1213,7 @@ func TestReportingIgnoresShellRepositories(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	coretest.InsertSession(t, d.DB, "s", "notes", func(s *db.Session) {
 		s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/notes"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:02:00Z")

@@ -325,12 +325,14 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 // identifies the same checkout or a more specific nested checkout.
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
 	// Command-only references come last and must never replace chargeable evidence.
-	saved, savedShell := splitShellTouches(saved)
-	observed, observedShell := splitShellTouches(observed)
+	saved, savedShell := SplitShellTouches(saved)
+	observed, observedShell := SplitShellTouches(observed)
 	return append(mergeTouchGroup(saved, observed), mergeTouchGroup(savedShell, observedShell)...)
 }
 
-func splitShellTouches(refs []export.ProjectReference) (charged, shell []export.ProjectReference) {
+// SplitShellTouches separates references that prove work in a repository from
+// those that only a shell command names. The latter must come last in refs.
+func SplitShellTouches(refs []export.ProjectReference) (charged, shell []export.ProjectReference) {
 	if refs == nil {
 		return nil, nil
 	}
