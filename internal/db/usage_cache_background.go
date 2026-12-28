@@ -538,7 +538,7 @@ func usageBackfillLocations(
 }
 
 func (db *DB) usageBackfillActivity(ctx context.Context) (map[string]string, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
 	}

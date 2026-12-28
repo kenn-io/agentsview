@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/kata"
 )
@@ -52,8 +52,8 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 	}
 	count := 0
 	for len(fingerprints) > 0 {
-		n := min(len(fingerprints), db.MaxFrictionFingerprints)
-		filter := db.FrictionPatternFilter{Fingerprints: fingerprints[:n], Limit: db.MaxFrictionFingerprints}
+		n := min(len(fingerprints), frictiondb.MaxFrictionFingerprints)
+		filter := frictiondb.FrictionPatternFilter{Fingerprints: fingerprints[:n], Limit: frictiondb.MaxFrictionFingerprints}
 		rows, _, err := f.Store.ListFrictionPatterns(ctx, filter)
 		if err != nil {
 			return count, err
@@ -86,7 +86,7 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 	return count, nil
 }
 
-func (f *Filer) reopenIfRecurred(ctx context.Context, p db.FrictionPattern, occurred time.Time, loc *time.Location) (bool, error) {
+func (f *Filer) reopenIfRecurred(ctx context.Context, p frictiondb.FrictionPattern, occurred time.Time, loc *time.Location) (bool, error) {
 	is, err := f.Kata.GetIssue(ctx, p.Issue.IssueUID)
 	if err != nil {
 		return false, err

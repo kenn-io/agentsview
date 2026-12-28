@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 )
@@ -99,7 +100,7 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 			ts := localServerProxy(t, archive, dataDir)
 			registerSyncRouteTestRuntime(t, dataDir, ts.URL)
 			out := runFrictionGroupsJSON(t)
-			var got []db.FrictionErrorGroup
+			var got []frictiondb.FrictionErrorGroup
 			require.NoError(t, json.Unmarshal([]byte(out), &got))
 			require.Len(t, got, len(fixture.ExpectedGroups))
 			require.Len(t, members, len(fixture.ExpectedGroups))
@@ -107,7 +108,7 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 				bucket := bucketOf[want.Members[0]]
 				assert.ElementsMatch(t, want.Members, members[bucket], want.Name)
 				assert.Equal(t, want.NoSharedKey, !strings.HasPrefix(bucket, "fg1:"), want.Name)
-				i := slices.IndexFunc(got, func(g db.FrictionErrorGroup) bool {
+				i := slices.IndexFunc(got, func(g frictiondb.FrictionErrorGroup) bool {
 					return slices.Contains(want.Members, labels[groupedCallLocation{g.SessionID, g.MessageOrdinal, g.CallIndex}])
 				})
 				require.GreaterOrEqual(t, i, 0, "missing group: %s", want.Name)
@@ -140,7 +141,7 @@ func TestFrictionGroupsCommandLimitAndScope(t *testing.T) {
 	require.NoError(t, archive.SoftDeleteSession(t.Context(), "trash"))
 
 	ts := localServerProxy(t, archive, dataDir)
-	var got []db.FrictionErrorGroup
+	var got []frictiondb.FrictionErrorGroup
 	require.NoError(t, json.Unmarshal([]byte(runFrictionGroupsJSON(t, "--server", ts.URL, "--limit", "1")), &got))
 	require.Len(t, got, 1)
 	assert.Equal(t, 5, got[0].OccurrenceCount)

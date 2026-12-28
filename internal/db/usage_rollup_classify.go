@@ -392,7 +392,7 @@ func usageFactIdentitiesForSessions(
 	ctx context.Context, runner usageCacheStatementRunner, sessionIDs []string,
 ) (usageDedupIdentitySet, error) {
 	set := newUsageDedupIdentitySet()
-	err := queryChunked(sessionIDs, func(chunk []string) error {
+	err := QueryChunked(sessionIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		return scanUsageIdentityFactRows(ctx, runner, `SELECT DISTINCT
 			f.claude_message_id, f.claude_request_id, f.source_uuid,
@@ -531,7 +531,7 @@ func invalidatePreparedUsageDedupSharers(ctx context.Context, runner usageCacheS
 		usageRollupCursorSessionID); err != nil {
 		return nil, fmt.Errorf("invalidating account usage totals: %w", err)
 	}
-	err = queryChunked(sharers, func(chunk []string) error {
+	err = QueryChunked(sharers, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		if _, err := runner.ExecContext(ctx,
 			`DELETE FROM usage_rollup_installs WHERE session_id IN `+placeholders,

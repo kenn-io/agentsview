@@ -1,4 +1,4 @@
-package db
+package frictiondb
 
 import (
 	"context"
@@ -75,10 +75,10 @@ type FrictionIssueLinkWriter interface {
 
 // SaveFrictionIssueLink records l, replacing any link for its pattern, and
 // clears the pattern's filing state.
-func (db *DB) SaveFrictionIssueLink(ctx context.Context, l FrictionIssueLink) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+func (store *Friction) SaveFrictionIssueLink(ctx context.Context, l FrictionIssueLink) error {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("saving friction issue link: %w", err)
 	}
@@ -109,10 +109,10 @@ func (db *DB) SaveFrictionIssueLink(ctx context.Context, l FrictionIssueLink) er
 
 // SaveFrictionFilingState records st unless the pattern has a link or a
 // person paused it.
-func (db *DB) SaveFrictionFilingState(ctx context.Context, st FrictionFilingState) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	_, err := db.Writer().ExecContext(ctx, `
+func (store *Friction) SaveFrictionFilingState(ctx context.Context, st FrictionFilingState) error {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	_, err := store.Writer().ExecContext(ctx, `
 		INSERT INTO friction_filing_state (fingerprint, state, attempts,
 			first_failed_at, next_attempt_at, last_error, updated_at)
 		SELECT ?, ?, ?, ?, ?, ?, ?
@@ -134,21 +134,21 @@ func (db *DB) SaveFrictionFilingState(ctx context.Context, st FrictionFilingStat
 
 // AddFrictionIssueLink records l unless its pattern is already linked,
 // clearing the filing state when it does, and returns the stored link.
-func (db *DB) AddFrictionIssueLink(ctx context.Context, l FrictionIssueLink) (FrictionIssueLink, error) {
-	link, _, err := db.addFrictionIssueLink(ctx, l, false)
+func (store *Friction) AddFrictionIssueLink(ctx context.Context, l FrictionIssueLink) (FrictionIssueLink, error) {
+	link, _, err := store.addFrictionIssueLink(ctx, l, false)
 	return link, err
 }
 
 // AddFrictionIssueLinkUnlessPaused adds l like AddFrictionIssueLink unless
 // a person paused the pattern, and reports whether the pattern is linked.
-func (db *DB) AddFrictionIssueLinkUnlessPaused(ctx context.Context, l FrictionIssueLink) (FrictionIssueLink, bool, error) {
-	return db.addFrictionIssueLink(ctx, l, true)
+func (store *Friction) AddFrictionIssueLinkUnlessPaused(ctx context.Context, l FrictionIssueLink) (FrictionIssueLink, bool, error) {
+	return store.addFrictionIssueLink(ctx, l, true)
 }
 
-func (db *DB) addFrictionIssueLink(ctx context.Context, l FrictionIssueLink, respectPause bool) (FrictionIssueLink, bool, error) {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+func (store *Friction) addFrictionIssueLink(ctx context.Context, l FrictionIssueLink, respectPause bool) (FrictionIssueLink, bool, error) {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return FrictionIssueLink{}, false, fmt.Errorf("adding friction issue link: %w", err)
 	}
@@ -209,10 +209,10 @@ func timeText(t *time.Time) any {
 // DeleteFrictionIssueLink removes the local link and pauses automatic
 // filing for the pattern, which would otherwise link the same issue again.
 // Both happen in one transaction. The Kata issue stays.
-func (db *DB) DeleteFrictionIssueLink(ctx context.Context, fingerprint string) (bool, error) {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+func (store *Friction) DeleteFrictionIssueLink(ctx context.Context, fingerprint string) (bool, error) {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("deleting friction issue link: %w", err)
 	}
@@ -318,4 +318,4 @@ func (s *frictionIssueScan) link(fingerprint string) (*FrictionIssueLink, error)
 	}, nil
 }
 
-var _ FrictionIssueLinkWriter = (*DB)(nil)
+var _ FrictionIssueLinkWriter = (*Friction)(nil)

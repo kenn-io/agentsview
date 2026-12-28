@@ -1276,7 +1276,7 @@ func prepareQuotedFTS(raw string) string {
 
 // Let SQLite check the expression against an empty index with the same columns.
 var ftsSyntaxDB = sync.OnceValue(func() *sql.DB {
-	conn, err := sql.Open(sqliteArchiveDriverName, ":memory:")
+	conn, err := sql.Open(SQLiteArchiveDriverName, ":memory:")
 	if err != nil {
 		return nil
 	}

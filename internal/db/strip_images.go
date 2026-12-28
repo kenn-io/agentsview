@@ -124,7 +124,7 @@ func (db *DB) rewriteStoredToolResultRows(
 	if err != nil {
 		return false, err
 	}
-	hashes, err := scanStrings(oldHashes)
+	hashes, err := ScanStrings(oldHashes)
 	if err != nil {
 		return false, err
 	}

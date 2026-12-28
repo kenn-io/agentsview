@@ -71,9 +71,9 @@ func InPlaceholders(ids []string) (string, []any) {
 	return "(" + strings.Join(ph, ",") + ")", args
 }
 
-// queryChunked executes a callback for each chunk of IDs,
+// QueryChunked executes a callback for each chunk of IDs,
 // splitting at maxSQLVars to avoid SQLite bind-variable limits.
-func queryChunked(
+func QueryChunked(
 	ids []string,
 	fn func(chunk []string) error,
 ) error {
@@ -475,7 +475,7 @@ func (db *DB) getAnalyticsModelsForSessionIDs(
 
 	modelSet := make(map[string]struct{})
 	models := make([]string, 0)
-	if err := queryChunked(unique, func(chunk []string) error {
+	if err := QueryChunked(unique, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		// The unary plus keeps idx_messages_model_session, the partial index
 		// behind the session model filter, out of this query: at larger chunk
@@ -525,7 +525,7 @@ func (db *DB) getAnalyticsModelsForSessionIDsFiltered(
 	loc := f.location()
 	modelSet := make(map[string]struct{})
 	models := make([]string, 0)
-	if err := queryChunked(unique, func(chunk []string) error {
+	if err := QueryChunked(unique, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT model, COALESCE(timestamp, '')
@@ -894,7 +894,7 @@ type AnalyticsSummary struct {
 func (db *DB) GetAnalyticsSummary(
 	ctx context.Context, f AnalyticsFilter,
 ) (AnalyticsSummary, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return AnalyticsSummary{}, err
 	}
@@ -1139,7 +1139,7 @@ func (db *DB) getModelScopedToolCallCounts(
 	}
 	flt := f.MessageScopeFilter()
 	loc := f.location()
-	if err := queryChunked(sessionIDs, func(chunk []string) error {
+	if err := QueryChunked(sessionIDs, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT tc.session_id, m.model, COALESCE(m.timestamp, ''), `+sqliteToolCallCount+`
@@ -1303,7 +1303,7 @@ func (db *DB) GetAnalyticsActivity(
 	} else if handled {
 		return dashboardActivity(sessions, parts, f, granularity), nil
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return ActivityResponse{}, err
 	}
@@ -1407,7 +1407,7 @@ func (db *DB) GetAnalyticsActivity(
 
 	// Merge tool_call counts per session into buckets.
 	if len(sessionIDs) > 0 {
-		err = queryChunked(sessionIDs,
+		err = QueryChunked(sessionIDs,
 			func(chunk []string) error {
 				return db.mergeActivityToolCalls(
 					ctx, chunk, sessionSeen, buckets, f.Model,
@@ -1542,7 +1542,7 @@ func (db *DB) GetAnalyticsHeatmap(
 	if metric == "" {
 		metric = "messages"
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return HeatmapResponse{}, err
 	}
@@ -1788,7 +1788,7 @@ type ProjectsAnalyticsResponse struct {
 func (db *DB) GetAnalyticsProjects(
 	ctx context.Context, f AnalyticsFilter,
 ) (ProjectsAnalyticsResponse, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return ProjectsAnalyticsResponse{}, err
 	}
@@ -1982,7 +1982,7 @@ func (db *DB) GetAnalyticsHourOfWeek(
 	} else if handled {
 		return dashboardHours(sessions, parts), nil
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return HourOfWeekResponse{}, err
 	}
@@ -2260,7 +2260,7 @@ func AutonomyDistributionBuckets(counts map[string]int) []DistributionBucket {
 func (db *DB) GetAnalyticsSessionShape(
 	ctx context.Context, f AnalyticsFilter,
 ) (SessionShapeResponse, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return SessionShapeResponse{}, err
 	}
@@ -2361,7 +2361,7 @@ func (db *DB) GetAnalyticsSessionShape(
 			}
 		}
 	} else if len(sessionIDs) > 0 {
-		err := queryChunked(sessionIDs,
+		err := QueryChunked(sessionIDs,
 			func(chunk []string) error {
 				return db.queryAutonomyChunk(
 					ctx, chunk, autonomyCounts,
@@ -2986,7 +2986,7 @@ func (db *DB) analyticsTools(ctx context.Context, f AnalyticsFilter) (ToolsAnaly
 }
 
 func (db *DB) analyticsToolsWithIdentity(ctx context.Context, f AnalyticsFilter, identity *string) (ToolsAnalyticsResponse, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return ToolsAnalyticsResponse{}, err
 	}
@@ -3087,7 +3087,7 @@ func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map
 	}
 
 	var toolRows []ToolAnalyticsRow
-	err = queryChunked(sessionIDs,
+	err = QueryChunked(sessionIDs,
 		func(chunk []string) error {
 			ph, chunkArgs := InPlaceholders(chunk)
 			modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
@@ -3200,7 +3200,7 @@ func (db *DB) GetAnalyticsSkills(
 	ctx context.Context, f AnalyticsFilter, granularity string,
 ) (SkillsAnalyticsResponse, error) {
 	f.IncludeSubagents = true
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return SkillsAnalyticsResponse{}, err
 	}
@@ -3357,7 +3357,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 
 	loc := f.location()
 	if strings.TrimSpace(f.Model) == "" {
-		err := queryChunked(sessionIDs, func(chunk []string) error {
+		err := QueryChunked(sessionIDs, func(chunk []string) error {
 			return db.queryVelocityMsgs(ctx, db.Reader(), chunk, loc, sessionMsgs)
 		})
 		return sessionMsgs, err
@@ -3602,7 +3602,7 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 	} else if handled {
 		return dashboardVelocity(sessions, parts), nil
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return VelocityResponse{}, err
 	}
@@ -3698,7 +3698,7 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 		}
 	} else {
 		toolCountMap = make(map[string]int)
-		err = queryChunked(sessionIDs,
+		err = QueryChunked(sessionIDs,
 			func(chunk []string) error {
 				ph, chunkArgs := InPlaceholders(chunk)
 				q := analyticsToolCountsSQL(ph)
@@ -4029,7 +4029,7 @@ func (db *DB) GetAnalyticsSignals(
 }
 
 func (db *DB) analyticsSignals(ctx context.Context, f AnalyticsFilter) (SignalsAnalyticsResponse, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return SignalsAnalyticsResponse{}, err
 	}
@@ -4137,7 +4137,7 @@ func (db *DB) GetAnalyticsSignalSessions(
 	if !IsToolMetric(signal) && !IsSupportedAnalyticsSignal(signal) {
 		return SignalSessionsResponse{}, ErrUnsupportedAnalyticsSignal
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return SignalSessionsResponse{}, err
 	}
@@ -4267,7 +4267,7 @@ func (db *DB) populateFrustrationMarkers(
 		}
 	}
 	if hasMarkers {
-		err := queryChunked(ids, func(chunk []string) error {
+		err := QueryChunked(ids, func(chunk []string) error {
 			ph, args := InPlaceholders(chunk)
 			args = append([]any{signals.FrustrationMarkerVersion}, args...)
 			stored, err := db.Reader().QueryContext(ctx, `SELECT session_id, transcript_key, count
@@ -4301,7 +4301,7 @@ func (db *DB) populateFrustrationMarkers(
 		}
 	}
 	ids = pending
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		q := `SELECT session_id, content
 			FROM messages
@@ -4482,7 +4482,7 @@ func (db *DB) signalMessages(
 		return out, nil
 	}
 	filterModels := CSVFilterValues(f.Model)
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		q := `SELECT session_id, ordinal, role, content,
 					COALESCE(timestamp, ''), is_system, has_tool_use, source_subtype
@@ -5475,7 +5475,7 @@ func (db *DB) GetAnalyticsTopSessions(
 	if metric == "" {
 		metric = "messages"
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return TopSessionsResponse{}, err
 	}

@@ -1,8 +1,7 @@
-package db
+package frictiondb
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"path/filepath"
 	"strconv"
@@ -14,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -22,17 +23,18 @@ func TestFrictionPendingDatesSeeksActivityWindow(t *testing.T) {
 		t.Run(strconv.Itoa(history), func(t *testing.T) {
 			d := testDB(t)
 			for i := range history {
-				seedFrictionSession(t, d, "old-"+strconv.Itoa(i), "2000-01-01T12:00:00Z", "", nil)
+				seedFrictionSession(t, d.DB, "old-"+strconv.Itoa(i), "2000-01-01T12:00:00Z", "", nil)
 			}
-			seedFrictionSession(t, d, "recent", "2026-09-15T12:00:00Z", "", nil)
+			seedFrictionSession(t, d.DB, "recent", "2026-09-15T12:00:00Z", "", nil)
 			if history > 1 {
 				// Reopen an archive created before the activity index existed.
 				_, err := d.Writer().ExecContext(t.Context(), "DROP INDEX idx_sessions_friction_activity")
 				require.NoError(t, err)
 				path := d.Path()
 				require.NoError(t, d.Close())
-				d, err = OpenIsolated(t.Context(), path)
+				core, err := db.OpenIsolated(t.Context(), path)
 				require.NoError(t, err)
+				d = New(core)
 				t.Cleanup(func() { require.NoError(t, d.Close()) })
 			}
 			dates, err := d.FrictionPendingDates(t.Context(), "2026-09-15", "2026-09-15", time.UTC)
@@ -42,7 +44,7 @@ func TestFrictionPendingDatesSeeksActivityWindow(t *testing.T) {
 				friction.SkippedRulesVersion, "2026-09-14T00:00:00Z", "2026-09-17T00:00:00Z")
 			require.NoError(t, err)
 			defer rows.Close()
-			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
+			plan := strings.Join(coretest.ExplainQueryPlanDetails(t, rows), "\n")
 			assert.Contains(t, plan, "SEARCH s ")
 			assert.Contains(t, plan, "(<expr>>? AND <expr><?)", "history outside the window must not be scanned")
 		})
@@ -50,10 +52,10 @@ func TestFrictionPendingDatesSeeksActivityWindow(t *testing.T) {
 }
 
 func seedFrictionSession(
-	t *testing.T, d *DB, id, started, ended string, mutate func(*Session),
+	t *testing.T, d *db.DB, id, started, ended string, mutate func(*db.Session),
 ) {
 	t.Helper()
-	s := Session{ID: id, Project: "proj", Machine: "machine-a", Agent: "claude", MessageCount: 1}
+	s := db.Session{ID: id, Project: "proj", Machine: "machine-a", Agent: "claude", MessageCount: 1}
 	if started != "" {
 		s.StartedAt = &started
 	}
@@ -64,7 +66,7 @@ func seedFrictionSession(
 		mutate(&s)
 	}
 	require.NoError(t, d.UpsertSession(t.Context(), s))
-	require.NoError(t, replaceSessionFriction(t.Context(), d, id, nil, "friction-v1", "h-"+id))
+	require.NoError(t, coretest.ReplaceSessionFriction(t.Context(), d, id, nil, "friction-v1", "h-"+id))
 }
 
 func subjectIDs(subjects []FrictionSubject) []string {
@@ -82,57 +84,57 @@ func TestFrictionSubjectsForDate(t *testing.T) {
 		name            string
 		loc             *time.Location
 		date            string
-		seed            func(t *testing.T, d *DB)
+		seed            func(t *testing.T, d *Friction)
 		includeDigested bool
 		want            []string
 	}{
 		{
 			name: "ended_at decides the date",
 			loc:  time.UTC, date: "2026-09-15",
-			seed: func(t *testing.T, d *DB) {
+			seed: func(t *testing.T, d *Friction) {
 				t.Helper()
-				seedFrictionSession(t, d, "a", "2026-09-14T23:00:00Z", "2026-09-15T00:30:00Z", nil)
-				seedFrictionSession(t, d, "b", "2026-09-15T10:00:00Z", "2026-09-16T00:00:00Z", nil)
+				seedFrictionSession(t, d.DB, "a", "2026-09-14T23:00:00Z", "2026-09-15T00:30:00Z", nil)
+				seedFrictionSession(t, d.DB, "b", "2026-09-15T10:00:00Z", "2026-09-16T00:00:00Z", nil)
 			},
 			want: []string{"a"},
 		},
 		{
 			name: "started_at_only",
 			loc:  time.UTC, date: "2026-09-15",
-			seed: func(t *testing.T, d *DB) {
+			seed: func(t *testing.T, d *Friction) {
 				t.Helper()
-				seedFrictionSession(t, d, "open", "2026-09-15T08:00:00Z", "", nil)
+				seedFrictionSession(t, d.DB, "open", "2026-09-15T08:00:00Z", "", nil)
 			},
 			want: []string{"open"},
 		},
 		{
 			name: "timestamp with offset crosses UTC date",
 			loc:  time.UTC, date: "2026-09-15",
-			seed: func(t *testing.T, d *DB) {
+			seed: func(t *testing.T, d *Friction) {
 				t.Helper()
-				seedFrictionSession(t, d, "offset", "", "2026-09-16T08:30:00+09:00", nil)
+				seedFrictionSession(t, d.DB, "offset", "", "2026-09-16T08:30:00+09:00", nil)
 			},
 			want: []string{"offset"},
 		},
 		{
 			name: "dst_short_day_new_york",
 			loc:  ny, date: "2026-03-08",
-			seed: func(t *testing.T, d *DB) {
+			seed: func(t *testing.T, d *Friction) {
 				t.Helper()
 				// 23:30 EDT on 2026-03-08 is 03:30Z on 2026-03-09.
-				seedFrictionSession(t, d, "late", "", "2026-03-09T03:30:00Z", nil)
+				seedFrictionSession(t, d.DB, "late", "", "2026-03-09T03:30:00Z", nil)
 				// 00:30 EDT on 2026-03-09 is 04:30Z: next local date.
-				seedFrictionSession(t, d, "next", "", "2026-03-09T04:30:00Z", nil)
+				seedFrictionSession(t, d.DB, "next", "", "2026-03-09T04:30:00Z", nil)
 			},
 			want: []string{"late"},
 		},
 		{
 			name: "digested subjects excluded",
 			loc:  time.UTC, date: "2026-09-15",
-			seed: func(t *testing.T, d *DB) {
+			seed: func(t *testing.T, d *Friction) {
 				t.Helper()
-				seedFrictionSession(t, d, "done", "", "2026-09-15T01:00:00Z", nil)
-				seedFrictionSession(t, d, "fresh", "", "2026-09-15T02:00:00Z", nil)
+				seedFrictionSession(t, d.DB, "done", "", "2026-09-15T01:00:00Z", nil)
+				seedFrictionSession(t, d.DB, "fresh", "", "2026-09-15T02:00:00Z", nil)
 				require.NoError(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1),
 					[]FrictionDigestSubject{{SubjectID: "done", Date: "2026-09-15", SubjectKind: friction.SubjectSession}}, nil))
 			},
@@ -141,10 +143,10 @@ func TestFrictionSubjectsForDate(t *testing.T) {
 		{
 			name: "rebuild keeps membership even after activity moved",
 			loc:  time.UTC, date: "2026-09-15", includeDigested: true,
-			seed: func(t *testing.T, d *DB) {
+			seed: func(t *testing.T, d *Friction) {
 				t.Helper()
-				seedFrictionSession(t, d, "moved", "", "2026-09-17T01:00:00Z", nil)
-				seedFrictionSession(t, d, "fresh", "", "2026-09-15T02:00:00Z", nil)
+				seedFrictionSession(t, d.DB, "moved", "", "2026-09-17T01:00:00Z", nil)
+				seedFrictionSession(t, d.DB, "fresh", "", "2026-09-15T02:00:00Z", nil)
 				require.NoError(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1),
 					[]FrictionDigestSubject{{SubjectID: "moved", Date: "2026-09-15", SubjectKind: friction.SubjectSession}}, nil))
 			},
@@ -153,9 +155,9 @@ func TestFrictionSubjectsForDate(t *testing.T) {
 		{
 			name: "trashed sessions excluded",
 			loc:  time.UTC, date: "2026-09-15",
-			seed: func(t *testing.T, d *DB) {
+			seed: func(t *testing.T, d *Friction) {
 				t.Helper()
-				seedFrictionSession(t, d, "gone", "", "2026-09-15T01:00:00Z", nil)
+				seedFrictionSession(t, d.DB, "gone", "", "2026-09-15T01:00:00Z", nil)
 				require.NoError(t, d.SoftDeleteSession(t.Context(), "gone"))
 			},
 			want: []string{},
@@ -163,10 +165,10 @@ func TestFrictionSubjectsForDate(t *testing.T) {
 		{
 			name: "over-budget sessions reach the digest runner",
 			loc:  time.UTC, date: "2026-09-15",
-			seed: func(t *testing.T, d *DB) {
+			seed: func(t *testing.T, d *Friction) {
 				t.Helper()
-				seedFrictionSession(t, d, "excluded", "", "2026-09-15T01:00:00Z", nil)
-				require.NoError(t, replaceSessionFriction(t.Context(), d, "excluded", nil, friction.SkippedRulesVersion, "h2"))
+				seedFrictionSession(t, d.DB, "excluded", "", "2026-09-15T01:00:00Z", nil)
+				require.NoError(t, coretest.ReplaceSessionFriction(t.Context(), d.DB, "excluded", nil, friction.SkippedRulesVersion, "h2"))
 			},
 			want: []string{"excluded"},
 		},
@@ -186,14 +188,14 @@ func TestFrictionSubjectsCarryPathAndRole(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	parent := "root"
-	seedFrictionSession(t, d, "root", "", "2026-09-15T01:00:00Z", nil)
-	seedFrictionSession(t, d, "child", "", "2026-09-15T02:00:00Z", func(s *Session) {
+	seedFrictionSession(t, d.DB, "root", "", "2026-09-15T01:00:00Z", nil)
+	seedFrictionSession(t, d.DB, "child", "", "2026-09-15T02:00:00Z", func(s *db.Session) {
 		s.ParentSessionID = &parent
 		s.RelationshipType = "subagent"
 		fp := "archive/profiles/seat-02/projects/x.jsonl"
 		s.FilePath = &fp
 	})
-	require.NoError(t, replaceSessionFriction(t.Context(), d, "child", nil, "friction-v1", "h2"))
+	require.NoError(t, coretest.ReplaceSessionFriction(t.Context(), d.DB, "child", nil, "friction-v1", "h2"))
 	got, err := d.FrictionSubjectsForDate(t.Context(), "2026-09-15", time.UTC, false)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
@@ -222,9 +224,9 @@ func testDigest(date string, revision int) FrictionDigest {
 func TestSaveFrictionDigest(t *testing.T) {
 	tests := []struct {
 		name string
-		run  func(t *testing.T, d *DB)
+		run  func(t *testing.T, d *Friction)
 	}{
-		{name: "round_trip", run: func(t *testing.T, d *DB) {
+		{name: "round_trip", run: func(t *testing.T, d *Friction) {
 			t.Helper()
 			want := testDigest("2026-09-15", 1)
 			want.SessionsScanned = 3
@@ -234,22 +236,22 @@ func TestSaveFrictionDigest(t *testing.T) {
 			require.NotNil(t, got)
 			assert.Equal(t, want, *got)
 		}},
-		{name: "missing_date_is_nil", run: func(t *testing.T, d *DB) {
+		{name: "missing_date_is_nil", run: func(t *testing.T, d *Friction) {
 			t.Helper()
 			got, err := d.GetFrictionDigest(t.Context(), "2026-01-01")
 			require.NoError(t, err)
 			assert.Nil(t, got)
 		}},
-		{name: "second_insert_conflicts", run: func(t *testing.T, d *DB) {
+		{name: "second_insert_conflicts", run: func(t *testing.T, d *Friction) {
 			t.Helper()
 			require.NoError(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1), nil,
 				[]FrictionPatternUpdate{{Fingerprint: "fl1:a", Kind: "error", Title: "t", Date: "2026-09-15", SubjectID: "s1", Occurrences: 2}}))
 			err := d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1), nil,
 				[]FrictionPatternUpdate{{Fingerprint: "fl1:a", Kind: "error", Title: "t", Date: "2026-09-15", SubjectID: "s2", Occurrences: 5}})
 			require.ErrorIs(t, err, ErrFrictionDigestConflict)
-			assert.Equal(t, 2, frictionPatternCount(t, d, "fl1:a"), "rolled-back save must not count")
+			assert.Equal(t, 2, frictionPatternCount(t, d.DB, "fl1:a"), "rolled-back save must not count")
 		}},
-		{name: "revision_update_requires_previous", run: func(t *testing.T, d *DB) {
+		{name: "revision_update_requires_previous", run: func(t *testing.T, d *Friction) {
 			t.Helper()
 			require.NoError(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1), nil, nil))
 			require.ErrorIs(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 3), nil, nil), ErrFrictionDigestConflict)
@@ -261,29 +263,29 @@ func TestSaveFrictionDigest(t *testing.T) {
 			assert.Equal(t, 2, got.Revision)
 			assert.Equal(t, 9, got.SessionsScanned)
 		}},
-		{name: "subjects_are_recorded_once", run: func(t *testing.T, d *DB) {
+		{name: "subjects_are_recorded_once", run: func(t *testing.T, d *Friction) {
 			t.Helper()
 			subj := []FrictionDigestSubject{{SubjectID: "s1", Date: "2026-09-15", SubjectKind: friction.SubjectSession}}
 			require.NoError(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1), subj, nil))
 			require.NoError(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 2), subj, nil))
-			assert.Equal(t, 1, countRows(t, d, "friction_digest_sessions"))
+			assert.Equal(t, 1, countRows(t, d.DB, "friction_digest_sessions"))
 		}},
-		{name: "patterns_accumulate_across_dates", run: func(t *testing.T, d *DB) {
+		{name: "patterns_accumulate_across_dates", run: func(t *testing.T, d *Friction) {
 			t.Helper()
 			require.NoError(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1), nil, []FrictionPatternUpdate{
-				{Fingerprint: "fl1:a", Kind: "correction", Title: "t", Date: "2026-09-15", SubjectID: "s1", Ordinal: Ptr(4), Occurrences: 2},
-				{Fingerprint: "fl1:a", Kind: "correction", Title: "t", Date: "2026-09-15", SubjectID: "s2", Ordinal: Ptr(7), Occurrences: 1},
+				{Fingerprint: "fl1:a", Kind: "correction", Title: "t", Date: "2026-09-15", SubjectID: "s1", Ordinal: coretest.Ptr(4), Occurrences: 2},
+				{Fingerprint: "fl1:a", Kind: "correction", Title: "t", Date: "2026-09-15", SubjectID: "s2", Ordinal: coretest.Ptr(7), Occurrences: 1},
 			}))
 			require.NoError(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-14", 1), nil, []FrictionPatternUpdate{
-				{Fingerprint: "fl1:a", Kind: "correction", Title: "t", Date: "2026-09-14", SubjectID: "s0", Ordinal: Ptr(1), Occurrences: 1},
+				{Fingerprint: "fl1:a", Kind: "correction", Title: "t", Date: "2026-09-14", SubjectID: "s0", Ordinal: coretest.Ptr(1), Occurrences: 1},
 			}))
-			row := readFrictionPattern(t, d, "fl1:a")
+			row := readFrictionPattern(t, d.DB, "fl1:a")
 			assert.Equal(t, frictionPatternRow{
 				FirstSeen: "2026-09-14", LastSeen: "2026-09-15", Occurrences: 4,
-				Sessions: 3, LastSubject: "s2", LastOrdinal: Ptr(7),
+				Sessions: 3, LastSubject: "s2", LastOrdinal: coretest.Ptr(7),
 			}, row)
 		}},
-		{name: "latest_date", run: func(t *testing.T, d *DB) {
+		{name: "latest_date", run: func(t *testing.T, d *Friction) {
 			t.Helper()
 			latest, err := d.LatestFrictionDigestDate(t.Context())
 			require.NoError(t, err)
@@ -294,7 +296,7 @@ func TestSaveFrictionDigest(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "2026-09-16", latest)
 		}},
-		{name: "update_render_bumps_revision", run: func(t *testing.T, d *DB) {
+		{name: "update_render_bumps_revision", run: func(t *testing.T, d *Friction) {
 			t.Helper()
 			require.NoError(t, d.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1), nil, nil))
 			require.NoError(t, d.UpdateFrictionDigestRender(t.Context(), "2026-09-15", []byte("new md\n"), []byte("{\"x\":1}\n"), 2))
@@ -320,8 +322,8 @@ func TestEarliestSessionDate(t *testing.T) {
 	got, err := d.EarliestSessionDate(t.Context(), time.UTC)
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	seedFrictionSession(t, d, "a", "2026-09-10T20:00:00Z", "2026-09-10T20:30:00Z", nil)
-	seedFrictionSession(t, d, "b", "2026-09-12T01:00:00Z", "", nil)
+	seedFrictionSession(t, d.DB, "a", "2026-09-10T20:00:00Z", "2026-09-10T20:30:00Z", nil)
+	seedFrictionSession(t, d.DB, "b", "2026-09-12T01:00:00Z", "", nil)
 	got, err = d.EarliestSessionDate(t.Context(), time.UTC)
 	require.NoError(t, err)
 	assert.Equal(t, "2026-09-10", got)
@@ -333,8 +335,8 @@ func TestEarliestSessionDate(t *testing.T) {
 func TestEarliestSessionDateUsesInstantAcrossOffsets(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	seedFrictionSession(t, d, "earlier", "", "2026-09-16T08:30:00+09:00", nil)
-	seedFrictionSession(t, d, "later", "", "2026-09-16T00:00:00Z", nil)
+	seedFrictionSession(t, d.DB, "earlier", "", "2026-09-16T08:30:00+09:00", nil)
+	seedFrictionSession(t, d.DB, "later", "", "2026-09-16T00:00:00Z", nil)
 	got, err := d.EarliestSessionDate(t.Context(), time.UTC)
 	require.NoError(t, err)
 	assert.Equal(t, "2026-09-15", got)
@@ -344,14 +346,14 @@ func TestFrictionActivityTimesIgnoreInvalidRows(t *testing.T) {
 	for _, invalid := range []string{"", "not-a-time", "2000-02-30T12:00:00Z", "2026-09-15invalid"} {
 		t.Run(invalid, func(t *testing.T) {
 			d := testDB(t)
-			seedFrictionSession(t, d, "invalid", "", "", func(s *Session) {
+			seedFrictionSession(t, d.DB, "invalid", "", "", func(s *db.Session) {
 				s.StartedAt, s.EndedAt = new(invalid), new(invalid)
 			})
 			got, err := d.EarliestSessionDate(t.Context(), time.UTC)
 			require.NoError(t, err)
 			assert.Empty(t, got, "an archive without usable activity times has no first date")
-			seedFrictionSession(t, d, "fallback", "2026-09-16T08:30:00+09:00", "", func(s *Session) { s.EndedAt = new("") })
-			seedFrictionSession(t, d, "ended", "2026-09-01T00:00:00Z", "2026-09-16T12:00:00Z", nil)
+			seedFrictionSession(t, d.DB, "fallback", "2026-09-16T08:30:00+09:00", "", func(s *db.Session) { s.EndedAt = new("") })
+			seedFrictionSession(t, d.DB, "ended", "2026-09-01T00:00:00Z", "2026-09-16T12:00:00Z", nil)
 			got, err = d.EarliestSessionDate(t.Context(), time.UTC)
 			require.NoError(t, err)
 			assert.Equal(t, "2026-09-15", got)
@@ -388,8 +390,8 @@ func TestFrictionMembershipConflictRollsBack(t *testing.T) {
 			after, err := d.GetFrictionDigest(t.Context(), "2026-09-16")
 			require.NoError(t, err)
 			assert.Equal(t, before, after, "a losing save must leave the digest unchanged")
-			assert.Equal(t, 1, countRows(t, d, "friction_digest_sessions"), "the earlier fresh membership must roll back too")
-			assert.Equal(t, 2, frictionPatternCount(t, d, "fl1:a"))
+			assert.Equal(t, 1, countRows(t, d.DB, "friction_digest_sessions"), "the earlier fresh membership must roll back too")
+			assert.Equal(t, 2, frictionPatternCount(t, d.DB, "fl1:a"))
 		})
 	}
 }
@@ -397,18 +399,18 @@ func TestFrictionMembershipConflictRollsBack(t *testing.T) {
 func TestFrictionFindingsForSubjects(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	seedFrictionSession(t, d, "s1", "", "2026-09-15T01:00:00Z", nil)
-	seedFrictionSession(t, d, "s2", "", "2026-09-15T02:00:00Z", nil)
+	seedFrictionSession(t, d.DB, "s1", "", "2026-09-15T01:00:00Z", nil)
+	seedFrictionSession(t, d.DB, "s2", "", "2026-09-15T02:00:00Z", nil)
 	occurred := time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC)
-	mk := func(sid string, seq int) FrictionFinding {
-		return FrictionFinding{
-			SessionID: sid, Kind: "workaround", Detector: "workaround", MessageOrdinal: Ptr(seq),
+	mk := func(sid string, seq int) db.FrictionFinding {
+		return db.FrictionFinding{
+			SessionID: sid, Kind: "workaround", Detector: "workaround", MessageOrdinal: coretest.Ptr(seq),
 			Label: "for now", Text: "for now", Title: "[friction/workaround] for now: for now",
 			Fingerprint: "fl1:x", OccurredAt: &occurred, Seq: seq, RulesVersion: "friction-v1",
 		}
 	}
-	require.NoError(t, replaceSessionFriction(t.Context(), d, "s1", []FrictionFinding{mk("s1", 1), mk("s1", 0)}, "friction-v1", "h1"))
-	require.NoError(t, replaceSessionFriction(t.Context(), d, "s2", []FrictionFinding{mk("s2", 0)}, "friction-v1", "h2"))
+	require.NoError(t, coretest.ReplaceSessionFriction(t.Context(), d.DB, "s1", []db.FrictionFinding{mk("s1", 1), mk("s1", 0)}, "friction-v1", "h1"))
+	require.NoError(t, coretest.ReplaceSessionFriction(t.Context(), d.DB, "s2", []db.FrictionFinding{mk("s2", 0)}, "friction-v1", "h2"))
 	got, err := d.FrictionFindingsForSubjects(t.Context(), []string{"s2", "s1", "missing"})
 	require.NoError(t, err)
 	require.Len(t, got, 3)
@@ -428,7 +430,7 @@ type frictionPatternRow struct {
 	LastOrdinal         *int
 }
 
-func readFrictionPattern(t *testing.T, d *DB, fp string) frictionPatternRow {
+func readFrictionPattern(t *testing.T, d *db.DB, fp string) frictionPatternRow {
 	t.Helper()
 	var r frictionPatternRow
 	var ord *int64
@@ -438,17 +440,17 @@ func readFrictionPattern(t *testing.T, d *DB, fp string) frictionPatternRow {
 		FROM friction_patterns WHERE fingerprint = ?`, fp,
 	).Scan(&r.FirstSeen, &r.LastSeen, &r.Occurrences, &r.Sessions, &r.LastSubject, &ord))
 	if ord != nil {
-		r.LastOrdinal = Ptr(int(*ord))
+		r.LastOrdinal = coretest.Ptr(int(*ord))
 	}
 	return r
 }
 
-func frictionPatternCount(t *testing.T, d *DB, fp string) int {
+func frictionPatternCount(t *testing.T, d *db.DB, fp string) int {
 	t.Helper()
 	return readFrictionPattern(t, d, fp).Occurrences
 }
 
-func countRows(t *testing.T, d *DB, table string) int {
+func countRows(t *testing.T, d *db.DB, table string) int {
 	t.Helper()
 	var n int
 	require.NoError(t, d.Reader().QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&n))
@@ -459,7 +461,7 @@ func TestCopyFrictionStateFrom(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
-	src := testDBAtPath(t, srcPath, "src")
+	src := New(coretest.OpenUnmanaged(t, srcPath, "src"))
 	require.NoError(t, src.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1),
 		[]FrictionDigestSubject{{SubjectID: "s1", Date: "2026-09-15", SubjectKind: friction.SubjectSession}},
 		[]FrictionPatternUpdate{
@@ -478,7 +480,7 @@ func TestCopyFrictionStateFrom(t *testing.T) {
 	require.NoError(t, src.SaveFrictionFilingState(t.Context(), paused))
 	src.Close()
 
-	dst := testDBAtPath(t, filepath.Join(dir, "dst.db"), "dst")
+	dst := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "dst.db"), "dst"))
 	defer dst.Close()
 	require.NoError(t, dst.CopyFrictionStateFrom(t.Context(), srcPath))
 	require.NoError(t, dst.CopyFrictionStateFrom(t.Context(), srcPath), "copy is idempotent")
@@ -495,40 +497,40 @@ func TestCopyFrictionStateFrom(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, testDigest("2026-09-15", 1), *got)
-	assert.Equal(t, 1, countRows(t, dst, "friction_digest_sessions"))
-	assert.Equal(t, 3, frictionPatternCount(t, dst, "fl1:a"))
+	assert.Equal(t, 1, countRows(t, dst.DB, "friction_digest_sessions"))
+	assert.Equal(t, 3, frictionPatternCount(t, dst.DB, "fl1:a"))
 }
 
 func TestCopyFrictionStateFromOldArchive(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old.db")
-	src := testDBAtPath(t, srcPath, "old")
+	src := coretest.OpenUnmanaged(t, srcPath, "old")
 	_, err := src.Writer().Exec(t.Context(), `
 		DROP TABLE friction_digests;
 		DROP TABLE friction_digest_sessions;
 		DROP TABLE friction_patterns;`)
 	require.NoError(t, err)
 	src.Close()
-	dst := testDBAtPath(t, filepath.Join(dir, "dst.db"), "dst")
+	dst := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "dst.db"), "dst"))
 	defer dst.Close()
 	require.NoError(t, dst.CopyFrictionStateFrom(t.Context(), srcPath))
-	assert.Equal(t, 0, countRows(t, dst, "friction_digests"))
+	assert.Equal(t, 0, countRows(t, dst.DB, "friction_digests"))
 }
 
 func TestCopyFrictionStateFromRejectsUsageOnly(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
-	src := testDBAtPath(t, srcPath, "src")
+	src := New(coretest.OpenUnmanaged(t, srcPath, "src"))
 	require.NoError(t, src.SaveFrictionDigest(t.Context(), testDigest("2026-09-15", 1), nil, nil))
 	require.NoError(t, src.Close())
 
-	dst := testDBAtPath(t, filepath.Join(dir, "dst.db"), "dst")
+	dst := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "dst.db"), "dst"))
 	t.Cleanup(func() { require.NoError(t, dst.Close()) })
 	dst.SetArchiveContent(config.ArchiveContentUsage)
-	require.ErrorIs(t, dst.CopyFrictionStateFrom(t.Context(), srcPath), ErrArchiveContentExcluded)
-	assert.Equal(t, 0, countRows(t, dst, "friction_digests"))
+	require.ErrorIs(t, dst.CopyFrictionStateFrom(t.Context(), srcPath), db.ErrArchiveContentExcluded)
+	assert.Equal(t, 0, countRows(t, dst.DB, "friction_digests"))
 }
 
 func TestFrictionDigestWritesRespectArchiveContent(t *testing.T) {
@@ -541,69 +543,17 @@ func TestFrictionDigestWritesRespectArchiveContent(t *testing.T) {
 	err := d.SaveFrictionDigest(t.Context(), testDigest("2026-09-16", 1),
 		[]FrictionDigestSubject{{SubjectID: "s", Date: "2026-09-16", SubjectKind: friction.SubjectSession}},
 		[]FrictionPatternUpdate{{Fingerprint: "fl1:a", Kind: "error", Title: "transcript text", Date: "2026-09-16", SubjectID: "s", Occurrences: 1}})
-	require.ErrorIs(t, err, ErrArchiveContentExcluded)
-	assert.Equal(t, 1, countRows(t, d, "friction_digests"))
-	assert.Zero(t, countRows(t, d, "friction_digest_sessions"))
-	assert.Zero(t, countRows(t, d, "friction_patterns"))
+	require.ErrorIs(t, err, db.ErrArchiveContentExcluded)
+	assert.Equal(t, 1, countRows(t, d.DB, "friction_digests"))
+	assert.Zero(t, countRows(t, d.DB, "friction_digest_sessions"))
+	assert.Zero(t, countRows(t, d.DB, "friction_patterns"))
 
 	require.ErrorIs(t, d.UpdateFrictionDigestRender(t.Context(), original.Date,
-		[]byte("new transcript text"), []byte("{}"), 2), ErrArchiveContentExcluded)
+		[]byte("new transcript text"), []byte("{}"), 2), db.ErrArchiveContentExcluded)
 	got, err := d.GetFrictionDigest(t.Context(), original.Date)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, original, *got, "rejected writes leave the stored digest unchanged")
-}
-
-// TestFrictionDayBounds builds each zone from one explicit transition, so the
-// expectations do not change with the host's or Go's tzdata release. tzdata
-// releases rewrite future rules: Cuba falls back on November 1, 2026 in
-// tzdata 2026c but stays on daylight time through that winter in 2026f.
-func TestFrictionDayBounds(t *testing.T) {
-	// zone returns a location at offset from until the instant at, then at offset to.
-	zone := func(t *testing.T, at string, from, to time.Duration) *time.Location {
-		t.Helper()
-		when, err := time.Parse(time.RFC3339, at)
-		require.NoError(t, err)
-		data := append([]byte("TZif"), make([]byte, 16)...) // version 1, reserved
-		// Counts: UT indicators, standard/wall indicators, leap seconds,
-		// transitions, local time types, abbreviation bytes.
-		for _, n := range []uint32{0, 0, 0, 1, 2, 4} {
-			data = binary.BigEndian.AppendUint32(data, n)
-		}
-		data = binary.BigEndian.AppendUint32(data, uint32(int32(when.Unix())))
-		data = append(data, 1) // the transition switches to type 1
-		for _, offset := range []time.Duration{from, to} {
-			data = binary.BigEndian.AppendUint32(data, uint32(int32(offset/time.Second)))
-			data = append(data, 0, 0) // not DST, abbreviation at index 0
-		}
-		data = append(data, "TST\x00"...)
-		loc, err := time.LoadLocationFromTZData("Test", data)
-		require.NoError(t, err)
-		return loc
-	}
-	// Midnight on September 6 is skipped: 24:00 at -04 becomes 01:00 at -03.
-	springForward := zone(t, "2026-09-06T04:00:00Z", -4*time.Hour, -3*time.Hour)
-	// Midnight on November 1 repeats: 01:00 at -04 becomes 00:00 at -05.
-	fallBack := zone(t, "2026-11-01T05:00:00Z", -4*time.Hour, -5*time.Hour)
-	// December 30 never happens: 24:00 on December 29 at -10 becomes
-	// 00:00 on December 31 at +14.
-	dateLineJump := zone(t, "2011-12-30T10:00:00Z", -10*time.Hour, 14*time.Hour)
-	for _, tt := range []struct {
-		name, date, start, end string
-		loc                    *time.Location
-	}{
-		{"next midnight skipped", "2026-09-05", "2026-09-05T04:00:00Z", "2026-09-06T04:00:00Z", springForward},
-		{"own midnight skipped", "2026-09-06", "2026-09-06T04:00:00Z", "2026-09-07T03:00:00Z", springForward},
-		{"own midnight repeated", "2026-11-01", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z", fallBack},
-		{"date skipped", "2011-12-30", "2011-12-30T10:00:00Z", "2011-12-30T10:00:00Z", dateLineJump},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			start, end, err := FrictionDayBounds(tt.date, tt.loc)
-			require.NoError(t, err)
-			assert.Equal(t, tt.start, start.UTC().Format(time.RFC3339))
-			assert.Equal(t, tt.end, end.UTC().Format(time.RFC3339))
-		})
-	}
 }
 
 func TestFrictionSubjectsAcrossMissingMidnight(t *testing.T) {
@@ -617,7 +567,7 @@ func TestFrictionSubjectsAcrossMissingMidnight(t *testing.T) {
 		{"late", "2026-09-07T02:59:59Z"},
 		{"after", "2026-09-07T03:00:00Z"},
 	} {
-		seedFrictionSession(t, d, s.id, "", s.ended, nil)
+		seedFrictionSession(t, d.DB, s.id, "", s.ended, nil)
 	}
 	got, err := d.FrictionSubjectsForDate(t.Context(), "2026-09-06", loc, false)
 	require.NoError(t, err)
@@ -629,10 +579,10 @@ func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
 		t.Run(strconv.Itoa(history), func(t *testing.T) {
 			d := testDB(t)
 			for i := range history {
-				seedFrictionSession(t, d, "old-"+strconv.Itoa(i), "2000-01-01T12:00:00Z", "", nil)
+				seedFrictionSession(t, d.DB, "old-"+strconv.Itoa(i), "2000-01-01T12:00:00Z", "", nil)
 			}
-			seedFrictionSession(t, d, "late", "2026-09-15T12:00:00Z", "", nil)
-			seedFrictionSession(t, d, "member", "2026-09-21T12:00:00Z", "", nil)
+			seedFrictionSession(t, d.DB, "late", "2026-09-15T12:00:00Z", "", nil)
+			seedFrictionSession(t, d.DB, "member", "2026-09-21T12:00:00Z", "", nil)
 			_, err := d.Writer().ExecContext(t.Context(), `INSERT INTO friction_digest_sessions(subject_id, subject_kind, date)
     VALUES ('member', 'session', '2026-09-15')`)
 			require.NoError(t, err)
@@ -645,10 +595,10 @@ func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
 				}
 				assert.ElementsMatch(t, want, subjectIDs(subjects))
 				rows, err := d.Reader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+frictionSubjectsSQL,
-					"2026-09-14T00:00:00Z", "2026-09-17T00:00:00Z", boolInt(rebuild), "2026-09-15")
+					"2026-09-14T00:00:00Z", "2026-09-17T00:00:00Z", db.BoolInt(rebuild), "2026-09-15")
 				require.NoError(t, err)
 				defer rows.Close()
-				plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
+				plan := strings.Join(coretest.ExplainQueryPlanDetails(t, rows), "\n")
 				assert.NotContains(t, plan, "SCAN s", "subject selection must not scan unchanged archive history")
 				assert.Contains(t, plan, "(<expr>>? AND <expr><?)")
 				assert.Contains(t, plan, "idx_friction_digest_sessions_date (date=?)")

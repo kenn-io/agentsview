@@ -181,7 +181,7 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 	facts := make(sessionStatsFactsByID, len(ids))
 	var missing, rootMiss, claudeMiss []string
 	if memo != nil {
-		err = queryChunked(ids, func(chunk []string) error {
+		err = QueryChunked(ids, func(chunk []string) error {
 			ph, args := InPlaceholders(chunk)
 			rows, e := tx.QueryContext(ctx, `SELECT session_id,revision FROM usage_session_changes WHERE session_id IN `+ph, args...)
 			if e != nil {
@@ -231,7 +231,7 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 		return nil, nil, nil, err
 	}
 	msgs := map[string][]TimingMessage{}
-	err = queryChunked(rootMiss, func(chunk []string) error { return db.queryVelocityMsgs(ctx, tx, chunk, time.UTC, msgs) })
+	err = QueryChunked(rootMiss, func(chunk []string) error { return db.queryVelocityMsgs(ctx, tx, chunk, time.UTC, msgs) })
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -240,7 +240,7 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 			addSessionVelocity([]*velocityAccumulator{&facts.session(id).velocity}, ComputeSessionVelocity(msgs[id]), 0)
 		}
 	}
-	err = queryChunked(claudeMiss, func(chunk []string) error {
+	err = QueryChunked(claudeMiss, func(chunk []string) error {
 		return accumulateAdoption(ctx, tx, chunk, facts)
 	})
 	if err != nil {
@@ -259,7 +259,7 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 }
 
 func loadSessionStatsCountsAndMix(ctx context.Context, tx *sql.Tx, ids []string, facts sessionStatsFactsByID) error {
-	return queryChunked(ids, func(chunk []string) error {
+	return QueryChunked(ids, func(chunk []string) error {
 		if err := accumulateToolMix(ctx, tx, facts, chunk); err != nil {
 			return err
 		}
@@ -300,7 +300,7 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 		return querySessionExportUsageForSessions(ctx, tx, chunk, nil)
 	}
 	// Memoize each session independently of the current window.
-	err := queryChunked(missing, func(chunk []string) error {
+	err := QueryChunked(missing, func(chunk []string) error {
 		rows, err := load(chunk)
 		if err != nil {
 			return err

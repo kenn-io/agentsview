@@ -2297,7 +2297,7 @@ func loadSessionExportUsageSessionMeta(
 	if len(sessionIDs) == 0 {
 		return meta, nil
 	}
-	err := queryChunked(sessionIDs, func(chunk []string) error {
+	err := QueryChunked(sessionIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := q.QueryContext(ctx,
 			`SELECT id, agent, COALESCE(started_at, '')
@@ -2425,7 +2425,7 @@ func querySessionExportUsageForSessions(
 
 	// Messages branch: hits covering index idx_messages_usage_session_covering
 	// without touching message bodies or sessions.first_message.
-	if err := queryChunked(liveIDs, func(chunk []string) error {
+	if err := QueryChunked(liveIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		sqlRows, err := q.QueryContext(ctx, sessionExportMessageUsageSelectSQL+`
 			WHERE m.session_id IN `+placeholders+`
@@ -2449,7 +2449,7 @@ func querySessionExportUsageForSessions(
 	}
 
 	// Usage events branch: hits idx_usage_events_session.
-	if err := queryChunked(liveIDs, func(chunk []string) error {
+	if err := QueryChunked(liveIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		sqlRows, err := q.QueryContext(ctx, `
 			SELECT
@@ -2851,7 +2851,7 @@ func listSessionExportWorktreeIndexForGOOS(
 	if len(labels) == 0 {
 		return out, nil
 	}
-	if err := queryChunked(labels, loadChunk); err != nil {
+	if err := QueryChunked(labels, loadChunk); err != nil {
 		return nil, err
 	}
 	return out, nil

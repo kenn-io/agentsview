@@ -117,7 +117,7 @@ func LoadLocalOriginMetadataFromPath(
 	if info.IsDir() || info.Size() == 0 {
 		return RemoteOriginMetadataSnapshot{}, nil
 	}
-	conn, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, true))
+	conn, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, true))
 	if err != nil {
 		return RemoteOriginMetadataSnapshot{}, fmt.Errorf("opening origin metadata database: %w", err)
 	}

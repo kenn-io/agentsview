@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction/review"
 )
@@ -38,7 +39,7 @@ func TestDiagnosticPushFilteredAndReset(t *testing.T) {
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM sync_metadata WHERE key LIKE 'diagnostic_marker:%'`).Scan(&markerCount))
 	assert.Zero(t, markerCount)
 	when := time.Date(2026, 1, 1, 23, 55, 0, 0, time.UTC)
-	_, err = local.AppendDiagnostic(t.Context(), db.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: when})
+	_, err = local.AppendDiagnostic(t.Context(), frictiondb.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: when})
 	require.NoError(t, err)
 	_, err = syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
@@ -111,16 +112,16 @@ func TestDiagnosticPushConflictingArchives(t *testing.T) {
 	t.Cleanup(func() { _ = pg.Close() })
 	require.NoError(t, EnsureSchema(t.Context(), pg, schema))
 
-	event := db.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)}
+	event := frictiondb.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)}
 	for _, tc := range []struct {
 		name     string
-		event    db.DiagnosticEvent
+		event    frictiondb.DiagnosticEvent
 		conflict bool
 	}{
 		{name: "original", event: event},
 		{name: "retry", event: event},
-		{name: "different message", event: db.DiagnosticEvent{ID: event.ID, Source: event.Source, Message: "different", OccurredAt: event.OccurredAt}, conflict: true},
-		{name: "different nanosecond", event: db.DiagnosticEvent{ID: event.ID, Source: event.Source, Message: event.Message, OccurredAt: event.OccurredAt.Add(time.Nanosecond)}, conflict: true},
+		{name: "different message", event: frictiondb.DiagnosticEvent{ID: event.ID, Source: event.Source, Message: "different", OccurredAt: event.OccurredAt}, conflict: true},
+		{name: "different nanosecond", event: frictiondb.DiagnosticEvent{ID: event.ID, Source: event.Source, Message: event.Message, OccurredAt: event.OccurredAt.Add(time.Nanosecond)}, conflict: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
@@ -131,7 +132,7 @@ func TestDiagnosticPushConflictingArchives(t *testing.T) {
 			syncer := &Sync{pg: pg, local: local, targetFingerprint: "target"}
 			err = syncer.syncDiagnosticEvents(t.Context(), false, tc.name)
 			if tc.conflict {
-				require.ErrorIs(t, err, db.ErrDiagnosticConflict)
+				require.ErrorIs(t, err, frictiondb.ErrDiagnosticConflict)
 				assert.Contains(t, err.Error(), event.ID)
 			} else {
 				require.NoError(t, err)
@@ -147,12 +148,12 @@ func TestDiagnosticPushConflictingArchives(t *testing.T) {
 	other.Message = "different"
 	_, err = local.AppendDiagnostic(t.Context(), other)
 	require.NoError(t, err)
-	next := db.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "later failure", OccurredAt: event.OccurredAt}
+	next := frictiondb.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "later failure", OccurredAt: event.OccurredAt}
 	_, err = local.AppendDiagnostic(t.Context(), next)
 	require.NoError(t, err)
 	syncer := &Sync{pg: pg, local: local, machine: "machine-b", schema: schema, schemaDone: true, targetFingerprint: "target-b"}
 	_, err = syncer.Push(t.Context(), false, nil)
-	require.ErrorIs(t, err, db.ErrDiagnosticConflict)
+	require.ErrorIs(t, err, frictiondb.ErrDiagnosticConflict)
 	assert.Contains(t, err.Error(), event.ID)
 	var message string
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT message FROM diagnostic_events WHERE id=$1`, event.ID).Scan(&message))
@@ -185,7 +186,7 @@ func TestPushReturnsDiagnosticErrorAfterPublishingSessions(t *testing.T) {
 	const retainedSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	dbtest.SeedRetainedCommitLink(t, local, "deleted-session", retainedSHA)
 	when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	_, err = local.AppendDiagnostic(t.Context(), db.DiagnosticEvent{
+	_, err = local.AppendDiagnostic(t.Context(), frictiondb.DiagnosticEvent{
 		ID: uuid.NewV7().String(), Source: "worker", Message: "reject diagnostic", OccurredAt: when,
 	})
 	require.NoError(t, err)
@@ -210,7 +211,7 @@ func TestPushReturnsDiagnosticErrorAfterPublishingSessions(t *testing.T) {
 		assert.Equal(t, "23514", pgErr.Code)
 		assert.Equal(t, "diagnostic_insert_rejected", pgErr.ConstraintName)
 	}
-	assert.NotErrorIs(t, err, db.ErrDiagnosticConflict)
+	assert.NotErrorIs(t, err, frictiondb.ErrDiagnosticConflict)
 
 	var published bool
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=$1)`, sessionID).Scan(&published))

@@ -223,7 +223,7 @@ func (db *DB) ReadChangeStream(
 ) (ChangeStreamBatch, error) {
 	// A replay page loads and prices usage for up to a page of sessions, so it
 	// waits in the bulk-read lane and leaves a reader free for quick reads.
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return ChangeStreamBatch{}, err
 	}

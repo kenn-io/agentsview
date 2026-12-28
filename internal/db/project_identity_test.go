@@ -1964,7 +1964,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 	for _, id := range []string{"s-live", "s-pruned"} {
 		var raw string
 		require.NoError(t, fresh.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id = ?`, id).Scan(&raw))
-		refs, err := decodeRepositoryTouches(raw)
+		refs, err := DecodeRepositoryTouches(raw)
 		require.NoError(t, err)
 		require.Len(t, refs, 1)
 		assert.Equal(t, "example.com/org/old-name", refs[0].Identity.NormalizedRemote, id)
@@ -2044,7 +2044,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT repository_touches FROM tool_calls WHERE session_id = 'batch-1'`,
 	).Scan(&raw))
-	stored, err := decodeRepositoryTouches(raw)
+	stored, err := DecodeRepositoryTouches(raw)
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
 	// A saved root key cannot say its touch belongs to the renamed checkout.
@@ -2079,7 +2079,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT repository_touches FROM tool_calls WHERE session_id = 'batch-fresh-touch'`,
 	).Scan(&raw))
-	stored, err = decodeRepositoryTouches(raw)
+	stored, err = DecodeRepositoryTouches(raw)
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
 	assert.Equal(t, "example.com/org/other-new", stored[0].Identity.NormalizedRemote)

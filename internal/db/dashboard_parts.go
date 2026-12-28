@@ -177,7 +177,7 @@ func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboar
 	if identity == "" {
 		return nil, nil, false, nil
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -197,7 +197,7 @@ func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboar
 		fmt.Fprintf(hash, "%d:%s%d:%s", len(session.ID), session.ID, len(session.Fingerprint), session.Fingerprint)
 	}
 	result, err := db.dashboardFlights.Do(ctx, fmt.Sprintf("%s|%s|%x", slot, identity, hash.Sum(nil)), func(ctx context.Context) (dashboardPartsResult, error) {
-		release, err := db.acquireBulkRead(ctx)
+		release, err := db.AcquireBulkRead(ctx)
 		if err != nil {
 			return dashboardPartsResult{}, err
 		}
@@ -250,7 +250,7 @@ func (db *DB) fillDashboardParts(ctx context.Context, f AnalyticsFilter, ids []s
 	for _, id := range ids {
 		parts[id] = kept.Part[dashboardPart]{ID: id, Fingerprint: versions[id]}
 	}
-	return queryChunked(ids, func(chunk []string) error {
+	return QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		if err := db.fillDashboardMessageParts(ctx, f, ph, args, parts); err != nil {
 			return err

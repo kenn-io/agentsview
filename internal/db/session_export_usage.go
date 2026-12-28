@@ -366,7 +366,7 @@ func loadSessionExportDeletedSince(
 	if err != nil {
 		return nil, err
 	}
-	return scanStrings(rows)
+	return ScanStrings(rows)
 }
 
 func loadSessionExportInvalidatedRollups(
@@ -379,7 +379,7 @@ func loadSessionExportInvalidatedRollups(
 	if err != nil {
 		return nil, err
 	}
-	return scanStrings(rows)
+	return ScanStrings(rows)
 }
 
 func findSessionExportDirtyClaudePeers(
@@ -389,7 +389,7 @@ func findSessionExportDirtyClaudePeers(
 	pairSet := make(map[claudePair]struct{})
 
 	// Collect Claude snapshot identities from dirty sessions in the archive.
-	err := queryChunked(dirtyIDs, func(chunk []string) error {
+	err := QueryChunked(dirtyIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := archiveTx.QueryContext(ctx, `
 			SELECT DISTINCT claude_message_id, claude_request_id
@@ -414,7 +414,7 @@ func findSessionExportDirtyClaudePeers(
 		return nil, err
 	}
 	// Also collect Claude snapshot identities previously cached for dirty/deleted sessions.
-	err = queryChunked(dirtyIDs, func(chunk []string) error {
+	err = QueryChunked(dirtyIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := cacheTx.QueryContext(ctx, `
 			SELECT DISTINCT f.claude_message_id, f.claude_request_id
@@ -753,7 +753,7 @@ func (c *sessionExportUsageCache) loadZeroTokenData(
 		}
 		return out, nil
 	}
-	err := queryChunked(sessionIDs, func(chunk []string) error {
+	err := QueryChunked(sessionIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := c.tx.QueryContext(ctx,
 			sessionExportZeroTokenBaseSQL+` AND cs.session_id IN `+placeholders,

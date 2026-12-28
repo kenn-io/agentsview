@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/ingest"
 )
 
@@ -40,7 +41,7 @@ func (e *Engine) recomputeFrictionFromDatabase(
 		if err != nil {
 			return false, fmt.Errorf("loading messages %s: %w", sessionID, err)
 		}
-		fu = db.SkippedFriction()
+		fu = frictiondb.SkippedFriction()
 		if withinBudget {
 			projectedSession, msgs := store.ProjectSessionForStorage(*sess, msgs)
 			fu, err = ingest.ComputeSessionFriction(
@@ -50,7 +51,7 @@ func (e *Engine) recomputeFrictionFromDatabase(
 			if err != nil {
 				// Detectors are deterministic, so a retry would fail the same way.
 				log.Printf("friction: skipping %s: %v", sessionID, err)
-				fu = db.SkippedFriction()
+				fu = frictiondb.SkippedFriction()
 			}
 		}
 	}

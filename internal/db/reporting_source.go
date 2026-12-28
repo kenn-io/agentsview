@@ -193,7 +193,7 @@ func (db *DB) loadReportingExportSource(
 		}
 	}
 	reportedIDs := make(map[string]bool)
-	if err := queryChunked(SortedKeys(inRange), func(chunk []string) error {
+	if err := QueryChunked(SortedKeys(inRange), func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		args = append([]any{CopilotReportedCostSource}, args...)
 		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM usage_events WHERE cost_source = ? AND cost_microdollars IS NOT NULL AND session_id IN `+placeholders, args...)
@@ -260,7 +260,7 @@ func (db *DB) loadReportingExportSource(
 				return source, err
 			}
 			for _, row := range selected {
-				at, err := parseTimestamp(row.Timestamp)
+				at, err := ParseTimestamp(row.Timestamp)
 				if err != nil {
 					return source, fmt.Errorf("parsing selected reported usage timestamp: %w", err)
 				}
@@ -361,7 +361,7 @@ func (db *DB) loadReportingExportSource(
 		for i, session := range allSessions {
 			ids[i] = session.SessionID
 		}
-		if err := queryChunked(ids, func(chunk []string) error {
+		if err := QueryChunked(ids, func(chunk []string) error {
 			placeholders, args := InPlaceholders(chunk)
 			rows, err := tx.QueryContext(ctx, `SELECT id, start_cwd FROM sessions WHERE id IN `+placeholders, args...)
 			if err != nil {
@@ -544,7 +544,7 @@ func reportingCreatedAtFrom(
 ) (map[string]string, map[string]time.Time, error) {
 	rawValues := make(map[string]string, len(ids))
 	parsedValues := make(map[string]time.Time, len(ids))
-	if err := queryChunked(ids, func(chunk []string) error {
+	if err := QueryChunked(ids, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := q.QueryContext(
 			ctx,
@@ -561,7 +561,7 @@ func reportingCreatedAtFrom(
 				return fmt.Errorf("scanning reporting session creation time: %w", err)
 			}
 			rawValues[id] = raw
-			if created, err := parseTimestamp(raw); err == nil {
+			if created, err := ParseTimestamp(raw); err == nil {
 				parsedValues[id] = created.UTC()
 			}
 		}
@@ -641,7 +641,7 @@ func reportingCodexCloudAccountsFrom(
 	}
 	newest := make(map[string]time.Time, len(repeated))
 	tokens := make(map[string]int64, len(repeated))
-	err = queryChunked(repeated, func(chunk []string) error {
+	err = QueryChunked(repeated, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := q.QueryContext(ctx,
 			`SELECT s.id,
@@ -707,7 +707,7 @@ func reportingTerminalTimestampsFrom(
 	lowerBound string,
 ) (map[string]string, error) {
 	out := make(map[string]string, len(ids))
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		args = append(args, lowerBound)
 		rows, err := q.QueryContext(ctx, `

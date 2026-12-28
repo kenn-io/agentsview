@@ -234,7 +234,7 @@ func (db *DB) GetPlanUsageSessionCounts(
 	ctx context.Context, f UsageFilter,
 ) (PlanUsageSessionCounts, error) {
 	query, args := planUsageCountSQL(f)
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return PlanUsageSessionCounts{}, err
 	}

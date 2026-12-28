@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
@@ -237,7 +238,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "friction error groups",
 			print: func(w io.Writer) {
-				require.NoError(t, printFrictionGroups(w, []db.FrictionErrorGroup{
+				require.NoError(t, printFrictionGroups(w, []frictiondb.FrictionErrorGroup{
 					{SessionID: wideName, Title: "first"},
 					{SessionID: "plain", Title: "second"},
 				}))

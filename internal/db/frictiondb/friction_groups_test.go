@@ -1,4 +1,4 @@
-package db
+package frictiondb
 
 import (
 	"path/filepath"
@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -23,21 +25,21 @@ func TestFrictionErrorGroupsLatestPosition(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			archive := testDB(t)
-			insertSession(t, archive, "s1", "project")
+			coretest.InsertSession(t, archive.DB, "s1", "project")
 			key := friction.ErrorGroupKey("claude", "Bash", "tool_result", "build failed")
-			var findings []FrictionFinding
+			var findings []db.FrictionFinding
 			for ordinal := range 3 {
-				message := asstMsg("s1", ordinal, "build")
-				message.ToolCalls = []ToolCall{{ToolName: "Bash", Category: "Bash"}}
+				message := coretest.AsstMsg("s1", ordinal, "build")
+				message.ToolCalls = []db.ToolCall{{ToolName: "Bash", Category: "Bash"}}
 				if ordinal == 2 {
-					message.ToolCalls = append(message.ToolCalls, ToolCall{ToolName: "Bash", Category: "Bash"})
+					message.ToolCalls = append(message.ToolCalls, db.ToolCall{ToolName: "Bash", Category: "Bash"})
 				}
-				insertMessages(t, archive, message)
+				coretest.InsertMessages(t, archive.DB, message)
 				for call := range message.ToolCalls {
-					findings = append(findings, FrictionFinding{SessionID: "s1", Kind: "error", Detector: "error", MessageOrdinal: new(ordinal), CallIndex: new(call), ToolName: "Bash", Title: "build error", Fingerprint: "fl1:build", ErrorGroupKey: &key, OccurredAt: tc.times[len(findings)], Seq: len(findings)})
+					findings = append(findings, db.FrictionFinding{SessionID: "s1", Kind: "error", Detector: "error", MessageOrdinal: new(ordinal), CallIndex: new(call), ToolName: "Bash", Title: "build error", Fingerprint: "fl1:build", ErrorGroupKey: &key, OccurredAt: tc.times[len(findings)], Seq: len(findings)})
 				}
 			}
-			require.NoError(t, replaceSessionFriction(t.Context(), archive, "s1", findings, friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
+			require.NoError(t, coretest.ReplaceSessionFriction(t.Context(), archive.DB, "s1", findings, friction.RulesVersion, db.FrictionHash(findings, friction.RulesVersion)))
 			for _, filter := range []string{"", "s1"} {
 				got, err := archive.FrictionErrorGroups(t.Context(), filter, 100)
 				require.NoError(t, err)
@@ -54,18 +56,19 @@ func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
-	archive, err := Open(ctx, path)
+	archive, err := db.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = archive.Close() })
-	insertSession(t, archive, "old", "project")
-	insertMessages(t, archive, userMsg("old", 0, "run the build"))
-	findings := frictionFixture("old")
+	coretest.InsertSession(t, archive, "old", "project")
+	coretest.InsertMessages(t, archive, coretest.UserMsg("old", 0, "run the build"))
+	findings := coretest.FrictionFixture("old")
 	const oldVersion = "friction-v2"
-	require.NoError(t, replaceSessionFriction(ctx, archive, "old", findings, oldVersion, FrictionHash(findings, oldVersion)))
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, archive, "old", findings, oldVersion, db.FrictionHash(findings, oldVersion)))
 	require.NoError(t, archive.Close())
-	execRawSQLite(t, path, "ALTER TABLE friction_findings DROP COLUMN error_group_key")
+	coretest.ExecRawSQLite(t, path, "ALTER TABLE friction_findings DROP COLUMN error_group_key")
 
-	read, err := OpenReadOnly(ctx, path)
+	readCore, err := db.OpenReadOnly(ctx, path)
+	read := New(readCore)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = read.Close() })
 	_, err = read.FrictionErrorGroups(ctx, "", 100)
@@ -82,10 +85,10 @@ func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
 	n, err := copied.CopyOrphanedDataFrom(ctx, path)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
-	upgraded, err := Open(ctx, path)
+	upgraded, err := db.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = upgraded.Close() })
-	for _, d := range []*DB{copied, upgraded} {
+	for _, d := range []*Friction{copied, New(upgraded)} {
 		got, err := d.FrictionErrorGroups(ctx, "", 100)
 		require.NoError(t, err)
 		assert.Empty(t, got, "the copied finding stays pending until backfill")
@@ -101,28 +104,28 @@ func TestFrictionErrorGroupsCountOnlyLiveCallCoordinates(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	archive := testDB(t)
-	insertSession(t, archive, "s1", "project")
-	message := asstMsg("s1", 0, "build")
-	message.ToolCalls = []ToolCall{{ToolName: "Bash", Category: "Bash"}}
-	insertMessages(t, archive, message)
+	coretest.InsertSession(t, archive.DB, "s1", "project")
+	message := coretest.AsstMsg("s1", 0, "build")
+	message.ToolCalls = []db.ToolCall{{ToolName: "Bash", Category: "Bash"}}
+	coretest.InsertMessages(t, archive.DB, message)
 	key := friction.ErrorGroupKey("claude", "Bash", "tool_result", "a build failed")
-	valid := FrictionFinding{
+	valid := db.FrictionFinding{
 		SessionID: "s1", Kind: "error", Detector: "error", MessageOrdinal: new(0), CallIndex: new(0),
 		ToolName: "Bash", Text: "a build failed", Title: "build error", Fingerprint: "fl1:build", ErrorGroupKey: &key,
 	}
 	duplicate, missing := valid, valid
 	duplicate.Seq, missing.Seq = 1, 2
 	missing.CallIndex = new(1)
-	findings := []FrictionFinding{valid, duplicate, missing}
-	require.NoError(t, replaceSessionFriction(ctx, archive, "s1", findings,
-		friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
+	findings := []db.FrictionFinding{valid, duplicate, missing}
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, archive.DB, "s1", findings,
+		friction.RulesVersion, db.FrictionHash(findings, friction.RulesVersion)))
 
 	// An unchanged orphan copy preserves the versioned grouping key as well as
 	// the legacy finding; duplicate and orphaned positions never count.
 	restored := testDB(t)
 	_, err := restored.CopyOrphanedDataFrom(ctx, archive.Path())
 	require.NoError(t, err)
-	for _, d := range []*DB{archive, restored} {
+	for _, d := range []*Friction{archive, restored} {
 		got, err := d.FrictionErrorGroups(ctx, "", 100)
 		require.NoError(t, err)
 		assert.Equal(t, []FrictionErrorGroup{{

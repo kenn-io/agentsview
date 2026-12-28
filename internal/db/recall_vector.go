@@ -101,7 +101,7 @@ func (db *DB) ScanRecallEmbeddingUnits(
 	since string,
 	fn func(EmbeddableUnit) error,
 ) (maxUpdated string, err error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return "", err
 	}

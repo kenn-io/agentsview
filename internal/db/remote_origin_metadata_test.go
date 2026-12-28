@@ -167,7 +167,7 @@ func TestLoadLocalOriginMetadataFromPathMissingAndLegacyArchive(t *testing.T) {
 	// Older archive missing recorded_git_remote and snapshot_changes still loads
 	// cleanly in read-only mode without mutating the database.
 	legacyPath := filepath.Join(t.TempDir(), "legacy.db")
-	rawDB, err := sql.Open(sqliteArchiveDriverName, legacyPath)
+	rawDB, err := sql.Open(SQLiteArchiveDriverName, legacyPath)
 	require.NoError(t, err)
 	_, err = rawDB.ExecContext(ctx, `
 		CREATE TABLE archive_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);

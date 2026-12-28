@@ -524,7 +524,7 @@ func TestCJKFTSJiebaConfigurationSerializesWithQueries(t *testing.T) {
 			for range iterations {
 				if openConnections {
 					conn, err := sql.Open(
-						sqliteArchiveDriverName, makeDSN(path, true),
+						SQLiteArchiveDriverName, makeDSN(path, true),
 					)
 					if err == nil {
 						err = conn.PingContext(t.Context())

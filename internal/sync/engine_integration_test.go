@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/friction"
@@ -18881,12 +18882,12 @@ func TestResyncAllPreservesFrictionDigests(t *testing.T) {
 	require.Len(t, before, 1, "fixture session must be eligible before the digest")
 	assert.Equal(t, "friction-test", before[0].SubjectID)
 
-	require.NoError(t, env.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, env.db.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2024-01-01", Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Revision: 1,
 		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}\n"),
 		Markdown: []byte("# Friction Log — 2024-01-01\n"), MarkdownSHA256: "x", RunID: "r",
-	}, []db.FrictionDigestSubject{{SubjectID: "friction-test", Date: "2024-01-01", SubjectKind: friction.SubjectSession}}, nil))
+	}, []frictiondb.FrictionDigestSubject{{SubjectID: "friction-test", Date: "2024-01-01", SubjectKind: friction.SubjectSession}}, nil))
 
 	stats := env.engine.ResyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced)
@@ -18909,7 +18910,7 @@ func TestResyncAllUsageOnlyDropsFrictionDigestText(t *testing.T) {
 		String()
 	env.writeClaudeSession(t, "test-proj", "friction-private.jsonl", content)
 	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	require.NoError(t, env.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, env.db.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2024-01-01", Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Revision: 1,
 		SnapshotJSON: []byte(`{"prompt":"private prompt"}`), SummaryJSON: []byte("{}"),

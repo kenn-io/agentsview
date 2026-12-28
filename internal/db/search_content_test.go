@@ -639,7 +639,7 @@ func TestSearchContentTermsUnicodeCase(t *testing.T) {
 // rune Go lower-cases it to.
 func TestTermsTrigramSafeMatchesSQLite(t *testing.T) {
 	t.Parallel()
-	probe, err := sql.Open(sqliteArchiveDriverName, ":memory:")
+	probe, err := sql.Open(SQLiteArchiveDriverName, ":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, probe.Close()) })
 	probe.SetMaxOpenConns(1)

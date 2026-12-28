@@ -120,7 +120,7 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 		slots   int
 		acquire func(context.Context) (func(), error)
 	}{
-		{bulkReadSlots, database.acquireBulkRead},
+		{bulkReadSlots, database.AcquireBulkRead},
 		{ftsSearchSlots, database.acquireFTSLane},
 		{contentScanSlots, database.acquireContentScanLane},
 	} {
@@ -151,7 +151,7 @@ func TestAcquireBulkReadHonorsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for range 100 {
-		release, err := database.acquireBulkRead(ctx)
+		release, err := database.AcquireBulkRead(ctx)
 		if release != nil {
 			release()
 		}
@@ -160,7 +160,7 @@ func TestAcquireBulkReadHonorsContext(t *testing.T) {
 	}
 	releases := make([]func(), 0, bulkReadSlots)
 	for range bulkReadSlots {
-		release, err := database.acquireBulkRead(t.Context())
+		release, err := database.AcquireBulkRead(t.Context())
 		require.NoError(t, err)
 		releases = append(releases, release)
 	}
@@ -169,12 +169,12 @@ func TestAcquireBulkReadHonorsContext(t *testing.T) {
 			release()
 		}
 	}()
-	release, err := database.acquireBulkRead(ctx)
+	release, err := database.AcquireBulkRead(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, release)
 	releases[0]()
 	releases = releases[1:]
-	release, err = database.acquireBulkRead(t.Context())
+	release, err = database.AcquireBulkRead(t.Context())
 	require.NoError(t, err)
 	release()
 }

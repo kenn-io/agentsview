@@ -365,7 +365,7 @@ func conversationLocalities(ctx context.Context, tx *sql.Tx, db *DB, archiveID s
 	for _, id := range sessionIDs {
 		values[id] = "unknown"
 	}
-	err = queryChunked(sessionIDs, func(chunk []string) error {
+	err = QueryChunked(sessionIDs, func(chunk []string) error {
 		return readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine, agent string, live bool) {
 			if live {
 				values[id] = identities.locality(agent, machine, archiveID, db.reportingMachine)

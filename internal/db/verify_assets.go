@@ -285,7 +285,7 @@ var assetMention = regexp.MustCompile(`asset://[a-f0-9]{64}\.(?:png|jpeg|jpg|web
 
 // AssetReferenceTimes returns the newest reference time for each stored image.
 func (d *DB) AssetReferenceTimes(ctx context.Context) (map[string]time.Time, error) {
-	release, err := d.acquireBulkRead(ctx)
+	release, err := d.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
 	}

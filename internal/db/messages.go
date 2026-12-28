@@ -42,7 +42,7 @@ const (
 		thinking_text, dialogue_text, dialogue_is_content, ` + selectMessageMetadataCols
 
 	// Bounded transcript loaders don't need the search projection.
-	selectTranscriptMessageCols = `id, session_id, ordinal, role, content,
+	SelectTranscriptMessageCols = `id, session_id, ordinal, role, content,
 		thinking_text, NULL AS dialogue_text, 0 AS dialogue_is_content, ` + selectMessageMetadataCols
 
 	selectMessageMetadataCols = `COALESCE(timestamp, '') AS timestamp,
@@ -857,10 +857,10 @@ func (db *DB) GetAllMessages(
 	ctx context.Context, sessionID string,
 ) ([]Message, error) {
 	db.MessagesLoads.Add(1)
-	return allMessagesWithQuerier(ctx, db.Reader(), sessionID, selectMessageCols)
+	return AllMessagesWithQuerier(ctx, db.Reader(), sessionID, selectMessageCols)
 }
 
-func allMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID, columns string) ([]Message, error) {
+func AllMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID, columns string) ([]Message, error) {
 	rows, err := q.QueryContext(ctx, fmt.Sprintf(`
 		SELECT %s
 		FROM messages
@@ -1001,7 +1001,7 @@ func (db *DB) ScanEmbeddableUnits(
 	ctx context.Context, since string, includeAutomated bool, agents []string, maxRunRunes int,
 	fn func(EmbeddableUnit) error,
 ) (maxEnded string, err error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return "", err
 	}

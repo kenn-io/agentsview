@@ -1,4 +1,4 @@
-package db
+package frictiondb
 
 import (
 	"context"
@@ -12,8 +12,8 @@ import (
 	"slices"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // ErrFrictionDigestConflict reports that another builder wrote the digest
@@ -63,16 +63,6 @@ type FrictionPatternUpdate struct {
 	Occurrences                               int
 }
 
-// FrictionDayBounds returns the first instant of date and the following date.
-// A skipped date has an empty interval; a repeated midnight uses its first occurrence.
-func FrictionDayBounds(date string, loc *time.Location) (time.Time, time.Time, error) {
-	start, end, err := timeutil.DateBounds(date, loc)
-	if err != nil {
-		return time.Time{}, time.Time{}, fmt.Errorf("parsing friction date %q: %w", date, err)
-	}
-	return start, end, nil
-}
-
 const frictionPendingDatesSQL = `
   SELECT COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''))
   FROM sessions s
@@ -84,21 +74,21 @@ const frictionPendingDatesSQL = `
 
 // FrictionPendingDates finds unrecorded sessions across the backfill window,
 // including dates whose digest already exists.
-func (db *DB) FrictionPendingDates(ctx context.Context, first, last string, loc *time.Location) ([]string, error) {
-	from, _, err := FrictionDayBounds(first, loc)
+func (store *Friction) FrictionPendingDates(ctx context.Context, first, last string, loc *time.Location) ([]string, error) {
+	from, _, err := db.FrictionDayBounds(first, loc)
 	if err != nil {
 		return nil, err
 	}
-	_, to, err := FrictionDayBounds(last, loc)
+	_, to, err := db.FrictionDayBounds(last, loc)
 	if err != nil {
 		return nil, err
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := store.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	rows, err := db.Reader().QueryContext(ctx, frictionPendingDatesSQL,
+	rows, err := store.Reader().QueryContext(ctx, frictionPendingDatesSQL,
 		friction.SkippedRulesVersion,
 		from.Add(-24*time.Hour).UTC().Format(time.RFC3339),
 		to.Add(24*time.Hour).UTC().Format(time.RFC3339))
@@ -112,7 +102,7 @@ func (db *DB) FrictionPendingDates(ctx context.Context, first, last string, loc 
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		ts, err := parseTimestamp(raw)
+		ts, err := db.ParseTimestamp(raw)
 		if err != nil {
 			continue
 		}
@@ -152,14 +142,14 @@ const frictionSubjectsSQL = `
 // also returns the subjects already recorded for date (rebuild keeps
 // membership, spec §8.5). Trashed sessions are never subjects. Sessions over
 // budget are included so the runner can report them without recording membership.
-func (db *DB) FrictionSubjectsForDate(
+func (store *Friction) FrictionSubjectsForDate(
 	ctx context.Context, date string, loc *time.Location, includeDigested bool,
 ) ([]FrictionSubject, error) {
-	from, to, err := FrictionDayBounds(date, loc)
+	from, to, err := db.FrictionDayBounds(date, loc)
 	if err != nil {
 		return nil, err
 	}
-	labels, err := db.GetMachineLabels(ctx)
+	labels, err := store.GetMachineLabels(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -167,8 +157,8 @@ func (db *DB) FrictionSubjectsForDate(
 	// text range by a day, then compare instants after parsing each row.
 	lo := from.Add(-24 * time.Hour).UTC().Format(time.RFC3339)
 	hi := to.Add(24 * time.Hour).UTC().Format(time.RFC3339)
-	rows, err := db.Reader().QueryContext(ctx, frictionSubjectsSQL,
-		lo, hi, boolInt(includeDigested), date,
+	rows, err := store.Reader().QueryContext(ctx, frictionSubjectsSQL,
+		lo, hi, db.BoolInt(includeDigested), date,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("listing friction subjects: %w", err)
@@ -187,7 +177,7 @@ func (db *DB) FrictionSubjectsForDate(
 			return nil, fmt.Errorf("scanning friction subject: %w", err)
 		}
 		if last != "" {
-			ts, err := parseTimestamp(last)
+			ts, err := db.ParseTimestamp(last)
 			if err != nil {
 				log.Printf("friction: session %s has unparseable activity time %q", s.SubjectID, last)
 				continue
@@ -211,13 +201,13 @@ func (db *DB) FrictionSubjectsForDate(
 
 // FrictionFindingsForSubjects returns stored findings for the subjects,
 // ordered by (session_id, seq). Callers impose subject order.
-func (db *DB) FrictionFindingsForSubjects(
+func (store *Friction) FrictionFindingsForSubjects(
 	ctx context.Context, subjectIDs []string,
-) ([]FrictionFinding, error) {
-	out := []FrictionFinding{}
-	err := queryChunked(subjectIDs, func(chunk []string) error {
-		ph, args := InPlaceholders(chunk)
-		rows, err := db.Reader().QueryContext(ctx, `
+) ([]db.FrictionFinding, error) {
+	out := []db.FrictionFinding{}
+	err := db.QueryChunked(subjectIDs, func(chunk []string) error {
+		ph, args := db.InPlaceholders(chunk)
+		rows, err := store.Reader().QueryContext(ctx, `
 			SELECT session_id, kind, detector, message_ordinal, call_index,
 				tool_name, label, text, evidence, title, fingerprint,
 				occurred_at, seq, rules_version
@@ -230,7 +220,7 @@ func (db *DB) FrictionFindingsForSubjects(
 		defer rows.Close()
 		for rows.Next() {
 			var (
-				f         FrictionFinding
+				f         db.FrictionFinding
 				ord, call sql.NullInt64
 				occurred  sql.NullString
 			)
@@ -246,7 +236,7 @@ func (db *DB) FrictionFindingsForSubjects(
 				f.CallIndex = new(int(call.Int64))
 			}
 			if occurred.Valid && occurred.String != "" {
-				ts, err := parseTimestamp(occurred.String)
+				ts, err := db.ParseTimestamp(occurred.String)
 				if err == nil {
 					f.OccurredAt = new(ts.UTC())
 				}
@@ -263,16 +253,16 @@ func (db *DB) FrictionFindingsForSubjects(
 
 // SaveFrictionDigest writes a digest, its membership and pattern counts in
 // one transaction (spec §8.3 step 9).
-func (db *DB) SaveFrictionDigest(
+func (store *Friction) SaveFrictionDigest(
 	ctx context.Context, d FrictionDigest,
 	subjects []FrictionDigestSubject, patterns []FrictionPatternUpdate,
 ) error {
-	if err := db.requireDerivedTextStorage("friction digests"); err != nil {
+	if err := store.RequireDerivedTextStorage("friction digests"); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning friction digest tx: %w", err)
 	}
@@ -358,13 +348,13 @@ func (db *DB) SaveFrictionDigest(
 }
 
 // GetFrictionDigest returns the digest for date, or nil when none exists.
-func (db *DB) GetFrictionDigest(ctx context.Context, date string) (*FrictionDigest, error) {
+func (store *Friction) GetFrictionDigest(ctx context.Context, date string) (*FrictionDigest, error) {
 	var (
 		d                     FrictionDigest
 		builtAt               string
 		snapshot, summary, md string
 	)
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT date, timezone, rules_version, built_at, revision,
 			sessions_scanned, snapshot_json, summary_json, markdown,
 			markdown_sha256, run_id
@@ -377,7 +367,7 @@ func (db *DB) GetFrictionDigest(ctx context.Context, date string) (*FrictionDige
 	if err != nil {
 		return nil, fmt.Errorf("reading friction digest %s: %w", date, err)
 	}
-	ts, err := parseTimestamp(builtAt)
+	ts, err := db.ParseTimestamp(builtAt)
 	if err != nil {
 		return nil, fmt.Errorf("parsing friction digest built_at %q: %w", builtAt, err)
 	}
@@ -387,9 +377,9 @@ func (db *DB) GetFrictionDigest(ctx context.Context, date string) (*FrictionDige
 }
 
 // LatestFrictionDigestDate returns the newest digest date, or "".
-func (db *DB) LatestFrictionDigestDate(ctx context.Context) (string, error) {
+func (store *Friction) LatestFrictionDigestDate(ctx context.Context) (string, error) {
 	var date string
-	if err := db.Reader().QueryRowContext(ctx,
+	if err := store.Reader().QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(date), '') FROM friction_digests`,
 	).Scan(&date); err != nil {
 		return "", fmt.Errorf("reading latest friction digest date: %w", err)
@@ -399,13 +389,13 @@ func (db *DB) LatestFrictionDigestDate(ctx context.Context) (string, error) {
 
 // EarliestSessionDate returns the local date of the earliest session
 // activity (nonempty ended_at, else started_at). Unparseable times are ignored.
-func (db *DB) EarliestSessionDate(ctx context.Context, loc *time.Location) (string, error) {
-	release, err := db.acquireBulkRead(ctx)
+func (store *Friction) EarliestSessionDate(ctx context.Context, loc *time.Location) (string, error) {
+	release, err := store.AcquireBulkRead(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer release()
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT COALESCE(NULLIF(ended_at, ''), NULLIF(started_at, ''))
 		FROM sessions
 		WHERE deleted_at IS NULL`)
@@ -424,7 +414,7 @@ func (db *DB) EarliestSessionDate(ctx context.Context, loc *time.Location) (stri
 		if !raw.Valid {
 			continue
 		}
-		ts, err := parseTimestamp(raw.String)
+		ts, err := db.ParseTimestamp(raw.String)
 		if err == nil && (earliest.IsZero() || ts.Before(earliest)) {
 			earliest = ts
 		}
@@ -440,15 +430,15 @@ func (db *DB) EarliestSessionDate(ctx context.Context, loc *time.Location) (stri
 
 // UpdateFrictionDigestRender replaces the rendered forms of a digest and
 // bumps its revision (spec §8.6). revision is the new revision.
-func (db *DB) UpdateFrictionDigestRender(
+func (store *Friction) UpdateFrictionDigestRender(
 	ctx context.Context, date string, markdown, summaryJSON []byte, revision int,
 ) error {
-	if err := db.requireDerivedTextStorage("friction digests"); err != nil {
+	if err := store.RequireDerivedTextStorage("friction digests"); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	res, err := db.Writer().Exec(ctx, `
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	res, err := store.Writer().Exec(ctx, `
 		UPDATE friction_digests
 		SET markdown = ?, summary_json = ?, markdown_sha256 = ?, revision = ?
 		WHERE date = ? AND revision = ?`,
@@ -468,13 +458,13 @@ func (db *DB) UpdateFrictionDigestRender(
 // CopyFrictionStateFrom carries friction review state (digests, membership,
 // recurrence, Kata issue links and filing state) across a full resync, like CopyInsightsFrom. Tables absent
 // from an older source archive are skipped.
-func (db *DB) CopyFrictionStateFrom(ctx context.Context, sourcePath string) error {
-	if err := db.requireDerivedTextStorage("friction review state"); err != nil {
+func (store *Friction) CopyFrictionStateFrom(ctx context.Context, sourcePath string) error {
+	if err := store.RequireDerivedTextStorage("friction review state"); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	conn, err := db.Writer().Conn(ctx)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	conn, err := store.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}
@@ -482,7 +472,7 @@ func (db *DB) CopyFrictionStateFrom(ctx context.Context, sourcePath string) erro
 	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS old_db", sourcePath); err != nil {
 		return fmt.Errorf("attaching source db: %w", err)
 	}
-	defer func() { _, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE old_db") }()
+	defer func() { _, _ = db.ExecWithoutCancel(ctx, conn, "DETACH DATABASE old_db") }()
 
 	copies := []struct{ table, columns string }{
 		{"diagnostic_events", "id, source, message, occurred_at, accepted_at"},
@@ -512,8 +502,8 @@ func (db *DB) CopyFrictionStateFrom(ctx context.Context, sourcePath string) erro
 }
 
 // FrictionDigestDates lists stored dates without loading their snapshots.
-func (db *DB) FrictionDigestDates(ctx context.Context, first, last string) ([]string, error) {
-	rows, err := db.Reader().QueryContext(ctx, `SELECT date FROM friction_digests WHERE date >= ? AND date <= ? ORDER BY date`, first, last)
+func (store *Friction) FrictionDigestDates(ctx context.Context, first, last string) ([]string, error) {
+	rows, err := store.Reader().QueryContext(ctx, `SELECT date FROM friction_digests WHERE date >= ? AND date <= ? ORDER BY date`, first, last)
 	if err != nil {
 		return nil, fmt.Errorf("listing friction digest dates: %w", err)
 	}

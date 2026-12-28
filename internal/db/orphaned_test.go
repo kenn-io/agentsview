@@ -521,7 +521,7 @@ func TestExecWithoutCancelDropsTempTableWithCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(baseCtx)
 	cancel()
 
-	_, err = execWithoutCancel(ctx, conn,
+	_, err = ExecWithoutCancel(ctx, conn,
 		"DROP TABLE IF EXISTS _test_cleanup")
 	require.NoError(t, err, "drop with canceled context")
 

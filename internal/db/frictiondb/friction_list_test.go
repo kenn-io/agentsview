@@ -1,4 +1,4 @@
-package db
+package frictiondb
 
 import (
 	"testing"
@@ -6,31 +6,33 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-func seedFrictionListFixture(t *testing.T, d *DB) {
+func seedFrictionListFixture(t *testing.T, d *Friction) {
 	t.Helper()
 	ctx := t.Context()
 	for _, id := range []string{"claude:s1", "claude:s2", "claude:gone"} {
-		insertSession(t, d, id, "proj")
+		coretest.InsertSession(t, d.DB, id, "proj")
 	}
 	at := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
-	finding := func(sid, kind, detector, fp string, seq int, ord *int) FrictionFinding {
-		return FrictionFinding{
+	finding := func(sid, kind, detector, fp string, seq int, ord *int) db.FrictionFinding {
+		return db.FrictionFinding{
 			SessionID: sid, Kind: kind, Detector: detector,
 			MessageOrdinal: ord, Title: "[friction/" + kind + "] " + sid,
 			Fingerprint: fp, OccurredAt: &at, Seq: seq,
 			RulesVersion: "friction-v1",
 		}
 	}
-	require.NoError(t, replaceSessionFriction(ctx, d, "claude:s1", []FrictionFinding{
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "claude:s1", []db.FrictionFinding{
 		finding("claude:s1", "correction", "correction.coding", "fl1:aaa", 0, new(3)),
 		finding("claude:s1", "error", "error", "fl1:bbb", 1, new(5)),
 	}, "friction-v1", "hash-s1"))
-	require.NoError(t, replaceSessionFriction(ctx, d, "claude:s2", []FrictionFinding{
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "claude:s2", []db.FrictionFinding{
 		finding("claude:s2", "pattern", "pattern.retry_loop", "fl1:ccc", 0, nil),
 	}, "friction-v1", "hash-s2"))
-	require.NoError(t, replaceSessionFriction(ctx, d, "claude:gone", []FrictionFinding{
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "claude:gone", []db.FrictionFinding{
 		finding("claude:gone", "error", "error", "fl1:bbb", 0, new(1)),
 	}, "friction-v1", "hash-gone"))
 	require.NoError(t, d.SoftDeleteSession(ctx, "claude:gone"))
@@ -59,7 +61,7 @@ type findingKey struct {
 	Seq       int
 }
 
-func findingKeys(rows []FrictionFinding) []findingKey {
+func findingKeys(rows []db.FrictionFinding) []findingKey {
 	out := make([]findingKey, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, findingKey{r.SessionID, r.Seq})
@@ -122,7 +124,7 @@ func TestListFrictionFindings(t *testing.T) {
 	for _, bad := range []string{"x", "-1", "1.5"} {
 		t.Run("bad_cursor_"+bad, func(t *testing.T) {
 			_, _, err := d.ListFrictionFindings(t.Context(), FrictionFindingFilter{Cursor: bad})
-			require.ErrorIs(t, err, ErrInvalidCursor)
+			require.ErrorIs(t, err, db.ErrInvalidCursor)
 		})
 	}
 }
@@ -218,7 +220,7 @@ func TestFrictionListHelpers(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 			continue
 		}
-		require.ErrorIs(t, err, ErrInvalidCursor, tt.in)
+		require.ErrorIs(t, err, db.ErrInvalidCursor, tt.in)
 	}
 	assert.Empty(t, EncodeFrictionCursor(0))
 	assert.Equal(t, "40", EncodeFrictionCursor(40))

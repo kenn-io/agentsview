@@ -94,7 +94,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 
 func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize int) (FileHistoryResult, error) {
 	result := FileHistoryResult{Calls: []FileHistoryCall{}}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -130,7 +130,7 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 		c.ToolUseID = toolID.String
 		c.CallIndex = int(index.Int64)
 		c.Timestamp = stamp.String
-		c.instant, _ = parseTimestamp(cmp.Or(c.Timestamp, sessionTime.String))
+		c.instant, _ = ParseTimestamp(cmp.Or(c.Timestamp, sessionTime.String))
 		if !p.Since.IsZero() && c.instant.Before(p.Since) {
 			continue
 		}

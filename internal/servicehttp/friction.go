@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -180,7 +181,7 @@ func (b *httpBackend) FrictionFindings(
 
 func (b *httpBackend) FrictionErrorGroups(
 	ctx context.Context, sessionID string, limit int,
-) ([]db.FrictionErrorGroup, error) {
+) ([]frictiondb.FrictionErrorGroup, error) {
 	if err := b.requireAPIVersion(ctx, service.FrictionErrorGroupsAPIVersion, "friction error groups"); err != nil {
 		return nil, err
 	}

@@ -5,11 +5,15 @@
 // it. Code that serves the whole archive takes a *DB or a Store.
 package archivedb
 
-import "go.kenn.io/agentsview/internal/db"
+import (
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+)
 
-// DB is an open archive. It has every method of its core.
+// DB is an open archive. It has every method of its core and of the query areas.
 type DB struct {
 	*db.DB
+	*frictiondb.Friction
 }
 
 // Wrap adds the queries to an archive that one of the db.Open functions
@@ -19,5 +23,5 @@ func Wrap(core *db.DB, err error) (*DB, error) {
 	if core == nil {
 		return nil, err
 	}
-	return &DB{DB: core}, err
+	return &DB{DB: core, Friction: frictiondb.New(core)}, err
 }

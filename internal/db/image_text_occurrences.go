@@ -33,7 +33,7 @@ func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil {
 		return err
 	}

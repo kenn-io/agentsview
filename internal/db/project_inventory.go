@@ -69,7 +69,7 @@ func (db *DB) GetProjectInventory(ctx context.Context, filter ProjectDateFilter)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return ProjectInventory{}, err
 	}
@@ -133,12 +133,12 @@ func (db *DB) projectInventoryAggregate(
 			return nil, fmt.Errorf("scanning project inventory row: %w", err)
 		}
 		if first.Valid && first.String != "" {
-			if t, err := parseTimestamp(first.String); err == nil {
+			if t, err := ParseTimestamp(first.String); err == nil {
 				agg.First = &t
 			}
 		}
 		if last.Valid && last.String != "" {
-			if t, err := parseTimestamp(last.String); err == nil {
+			if t, err := ParseTimestamp(last.String); err == nil {
 				agg.Last = &t
 			}
 		}

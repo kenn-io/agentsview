@@ -79,7 +79,7 @@ func (db *DB) RecentFileActivity(ctx context.Context, p RecentFileActivityParams
 
 func (db *DB) recentFileActivity(ctx context.Context, p RecentFileActivityParams, afterDiscover func()) (RecentFileActivityResult, error) {
 	p = NormalizeRecentFileActivityParams(p)
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return RecentFileActivityResult{}, err
 	}

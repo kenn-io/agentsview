@@ -1,4 +1,4 @@
-package db
+package frictiondb
 
 import (
 	"strings"
@@ -6,14 +6,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestGetFrictionMessagesBoundsCompleteHistory(t *testing.T) {
 	for _, field := range []string{"content", "thinking", "input", "result", "event", "rows"} {
 		t.Run(field, func(t *testing.T) {
 			d := testDB(t)
-			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "bounded", Agent: "codex", Project: "test", Machine: "local"}))
-			msgs := []Message{{SessionID: "bounded", Role: "assistant", Content: "response", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "call", InputJSON: "{}", ResultContent: "failed", ResultEvents: []ToolResultEvent{{Source: "tool", Status: "errored", Content: "failed"}}}}}}
+			require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "bounded", Agent: "codex", Project: "test", Machine: "local"}))
+			msgs := []db.Message{{SessionID: "bounded", Role: "assistant", Content: "response", ToolCalls: []db.ToolCall{{ToolName: "Bash", ToolUseID: "call", InputJSON: "{}", ResultContent: "failed", ResultEvents: []db.ToolResultEvent{{Source: "tool", Status: "errored", Content: "failed"}}}}}}
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "bounded", msgs))
 			want, err := d.GetAllMessages(t.Context(), "bounded")
 			require.NoError(t, err)
@@ -35,9 +37,9 @@ func TestGetFrictionMessagesBoundsCompleteHistory(t *testing.T) {
 			case "event":
 				msgs[0].ToolCalls[0].ResultEvents[0].Content = large
 			case "rows":
-				msgs = make([]Message, frictionMaxRows+1)
+				msgs = make([]db.Message, frictionMaxRows+1)
 				for i := range msgs {
-					msgs[i] = Message{SessionID: "bounded", Ordinal: i, Role: "user", Content: "hello"}
+					msgs[i] = db.Message{SessionID: "bounded", Ordinal: i, Role: "user", Content: "hello"}
 				}
 			}
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "bounded", msgs))
@@ -53,9 +55,9 @@ func TestGetFrictionMessagesBoundsCompleteHistory(t *testing.T) {
 func TestFrictionBudgetCountsDeduplicatedResultOnce(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "dedup", Agent: "codex", Project: "test", Machine: "local"}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "dedup", Agent: "codex", Project: "test", Machine: "local"}))
 	output := strings.Repeat("x", 3<<20)
-	msgs := []Message{{SessionID: "dedup", Role: "assistant", Content: "running", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "call", InputJSON: "{}", ResultContent: output, ResultEvents: []ToolResultEvent{{Source: "tool", Status: "errored", Content: output}}}}}}
+	msgs := []db.Message{{SessionID: "dedup", Role: "assistant", Content: "running", ToolCalls: []db.ToolCall{{ToolName: "Bash", ToolUseID: "call", InputJSON: "{}", ResultContent: output, ResultEvents: []db.ToolResultEvent{{Source: "tool", Status: "errored", Content: output}}}}}}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "dedup", msgs))
 	got, ok, err := d.GetFrictionMessages(t.Context(), "dedup")
 	require.NoError(t, err)
@@ -67,10 +69,10 @@ func TestFrictionBudgetCountsDeduplicatedResultOnce(t *testing.T) {
 func TestGetFrictionMessagesOmitsDialogueProjection(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "bounded", "test")
+	coretest.InsertSession(t, d.DB, "bounded", "test")
 	dialogue := strings.Repeat("x", 3<<20)
 	content := dialogue + " [Thinking] ponder"
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "bounded", []Message{{
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "bounded", []db.Message{{
 		SessionID: "bounded", Role: "assistant", Content: content, DialogueText: new(dialogue),
 	}}))
 	got, ok, err := d.GetFrictionMessages(t.Context(), "bounded")

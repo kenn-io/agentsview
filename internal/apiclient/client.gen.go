@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	activity "go.kenn.io/agentsview/internal/activity"
 	db "go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	export "go.kenn.io/agentsview/internal/export"
 	kata "go.kenn.io/agentsview/internal/kata"
 	money "go.kenn.io/agentsview/internal/money"
@@ -33642,7 +33643,7 @@ func (d DBFileToolCall) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBFrictionErrorGroup = db.FrictionErrorGroup
+type DBFrictionErrorGroup = frictiondb.FrictionErrorGroup
 
 type DBFrictionRetry struct {
 	CallIndex      int64 `json:"call_index"`

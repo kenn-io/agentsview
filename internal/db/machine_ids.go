@@ -13,7 +13,7 @@ func MatchingMachineIDs(ctx context.Context, reader messageRowsQuerier, dialect 
 	slices.Sort(candidates)
 	candidates = slices.Compact(candidates)
 	var ids []string
-	err := queryChunked(candidates, func(chunk []string) error {
+	err := QueryChunked(candidates, func(chunk []string) error {
 		b := NewQueryBuilder(dialect, 0)
 		predicate := b.ValuesPredicate("machine", chunk, true)
 		rows, err := reader.QueryContext(ctx, "SELECT DISTINCT machine FROM sessions WHERE "+predicate+" ORDER BY machine", b.Args()...)

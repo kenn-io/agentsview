@@ -17,7 +17,7 @@ import (
 // GetProjectInventory, ListProjectRules, and ListArchiveWorktreeCandidates --
 // through the archivedb.Store interface rather than the concrete *Store type,
 // proving the PG backend satisfies the same server-facing capability surface
-// as SQLite (internal/db/store_contract_test.go runs the equivalent case for
+// as SQLite (internal/archivedb/store_contract_test.go runs the equivalent case for
 // that backend). Task 6 and Task 8's tests already cover per-method parity in
 // depth; this test's job is narrower: prove all three methods are reachable
 // through archivedb.Store on a store built the way the HTTP server builds it.

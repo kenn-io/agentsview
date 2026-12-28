@@ -66,7 +66,7 @@ func openReadOnlyTestDB(t *testing.T, path string) *DB {
 func execRawSQLite(t *testing.T, path, query string, args ...any) {
 	t.Helper()
 
-	raw, err := sql.Open(sqliteArchiveDriverName, path)
+	raw, err := sql.Open(SQLiteArchiveDriverName, path)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), query, args...)
 	require.NoError(t, err)

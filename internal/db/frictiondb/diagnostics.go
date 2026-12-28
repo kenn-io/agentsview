@@ -1,4 +1,4 @@
-package db
+package frictiondb
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -47,8 +48,8 @@ func ValidateDiagnostic(e DiagnosticEvent, now time.Time) error {
 }
 
 // AppendDiagnostic stores one event; an identical retry returns the stored row.
-func (db *DB) AppendDiagnostic(ctx context.Context, e DiagnosticEvent) (DiagnosticEvent, error) {
-	if err := db.requireDerivedTextStorage("diagnostics"); err != nil {
+func (store *Friction) AppendDiagnostic(ctx context.Context, e DiagnosticEvent) (DiagnosticEvent, error) {
+	if err := store.RequireDerivedTextStorage("diagnostics"); err != nil {
 		return DiagnosticEvent{}, err
 	}
 	now := time.Now().UTC()
@@ -66,23 +67,23 @@ func (db *DB) AppendDiagnostic(ctx context.Context, e DiagnosticEvent) (Diagnost
 	e.ID = id.String()
 	e.OccurredAt = e.OccurredAt.UTC()
 	e.AcceptedAt = now
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	_, err := db.Writer().Exec(ctx, `INSERT INTO diagnostic_events(id,source,message,occurred_at,accepted_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, e.ID, e.Source, e.Message, diagnosticTime(e.OccurredAt), diagnosticTime(e.AcceptedAt))
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	_, err := store.Writer().Exec(ctx, `INSERT INTO diagnostic_events(id,source,message,occurred_at,accepted_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, e.ID, e.Source, e.Message, diagnosticTime(e.OccurredAt), diagnosticTime(e.AcceptedAt))
 	if err != nil {
 		return DiagnosticEvent{}, fmt.Errorf("append diagnostic: %w", err)
 	}
 	var got DiagnosticEvent
 	var occurred, accepted string
-	err = db.Writer().QueryRow(ctx, `SELECT id,source,message,occurred_at,accepted_at FROM diagnostic_events WHERE id=?`, e.ID).Scan(&got.ID, &got.Source, &got.Message, &occurred, &accepted)
+	err = store.Writer().QueryRow(ctx, `SELECT id,source,message,occurred_at,accepted_at FROM diagnostic_events WHERE id=?`, e.ID).Scan(&got.ID, &got.Source, &got.Message, &occurred, &accepted)
 	if err != nil {
 		return DiagnosticEvent{}, err
 	}
-	got.OccurredAt, err = parseTimestamp(occurred)
+	got.OccurredAt, err = db.ParseTimestamp(occurred)
 	if err != nil {
 		return DiagnosticEvent{}, err
 	}
-	got.AcceptedAt, err = parseTimestamp(accepted)
+	got.AcceptedAt, err = db.ParseTimestamp(accepted)
 	if err != nil {
 		return DiagnosticEvent{}, err
 	}
@@ -93,8 +94,8 @@ func (db *DB) AppendDiagnostic(ctx context.Context, e DiagnosticEvent) (Diagnost
 }
 
 // DiagnosticEventsAfter lists rows in append order for a replica push.
-func (db *DB) DiagnosticEventsAfter(ctx context.Context, after int64, limit int) ([]DiagnosticEvent, error) {
-	rows, err := db.Reader().QueryContext(ctx, `SELECT rowid,id,source,message,occurred_at,accepted_at FROM diagnostic_events WHERE rowid>? ORDER BY rowid LIMIT ?`, after, limit)
+func (store *Friction) DiagnosticEventsAfter(ctx context.Context, after int64, limit int) ([]DiagnosticEvent, error) {
+	rows, err := store.Reader().QueryContext(ctx, `SELECT rowid,id,source,message,occurred_at,accepted_at FROM diagnostic_events WHERE rowid>? ORDER BY rowid LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -106,11 +107,11 @@ func (db *DB) DiagnosticEventsAfter(ctx context.Context, after int64, limit int)
 		if err = rows.Scan(&e.RowID, &e.ID, &e.Source, &e.Message, &occurred, &accepted); err != nil {
 			return nil, err
 		}
-		e.OccurredAt, err = parseTimestamp(occurred)
+		e.OccurredAt, err = db.ParseTimestamp(occurred)
 		if err != nil {
 			return nil, err
 		}
-		e.AcceptedAt, err = parseTimestamp(accepted)
+		e.AcceptedAt, err = db.ParseTimestamp(accepted)
 		if err != nil {
 			return nil, err
 		}
@@ -119,12 +120,12 @@ func (db *DB) DiagnosticEventsAfter(ctx context.Context, after int64, limit int)
 	return events, rows.Err()
 }
 
-func (db *DB) DiagnosticSignalsForDate(ctx context.Context, date string, loc *time.Location) ([]friction.Signal, error) {
-	from, to, err := FrictionDayBounds(date, loc)
+func (store *Friction) DiagnosticSignalsForDate(ctx context.Context, date string, loc *time.Location) ([]friction.Signal, error) {
+	from, to, err := db.FrictionDayBounds(date, loc)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.Reader().QueryContext(ctx, `SELECT e.id,e.source,e.message,e.occurred_at FROM diagnostic_events e LEFT JOIN friction_digest_sessions d ON d.subject_id='diagnostic:'||e.id WHERE e.occurred_at>=? AND e.occurred_at<? AND (d.subject_id IS NULL OR d.date=?) ORDER BY e.occurred_at,e.accepted_at,e.id`, diagnosticTime(from), diagnosticTime(to), date)
+	rows, err := store.Reader().QueryContext(ctx, `SELECT e.id,e.source,e.message,e.occurred_at FROM diagnostic_events e LEFT JOIN friction_digest_sessions d ON d.subject_id='diagnostic:'||e.id WHERE e.occurred_at>=? AND e.occurred_at<? AND (d.subject_id IS NULL OR d.date=?) ORDER BY e.occurred_at,e.accepted_at,e.id`, diagnosticTime(from), diagnosticTime(to), date)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +136,7 @@ func (db *DB) DiagnosticSignalsForDate(ctx context.Context, date string, loc *ti
 		if err = rows.Scan(&id, &source, &message, &raw); err != nil {
 			return nil, err
 		}
-		ts, err := parseTimestamp(raw)
+		ts, err := db.ParseTimestamp(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -144,12 +145,12 @@ func (db *DB) DiagnosticSignalsForDate(ctx context.Context, date string, loc *ti
 	return out, rows.Err()
 }
 
-func (db *DB) FrictionPendingDiagnosticDates(ctx context.Context, last string, loc *time.Location) ([]string, error) {
-	_, to, err := FrictionDayBounds(last, loc)
+func (store *Friction) FrictionPendingDiagnosticDates(ctx context.Context, last string, loc *time.Location) ([]string, error) {
+	_, to, err := db.FrictionDayBounds(last, loc)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.Reader().QueryContext(ctx, `SELECT e.occurred_at FROM diagnostic_events e LEFT JOIN friction_digest_sessions d ON d.subject_id='diagnostic:'||e.id WHERE d.subject_id IS NULL AND e.occurred_at<?`, diagnosticTime(to))
+	rows, err := store.Reader().QueryContext(ctx, `SELECT e.occurred_at FROM diagnostic_events e LEFT JOIN friction_digest_sessions d ON d.subject_id='diagnostic:'||e.id WHERE d.subject_id IS NULL AND e.occurred_at<?`, diagnosticTime(to))
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +161,7 @@ func (db *DB) FrictionPendingDiagnosticDates(ctx context.Context, last string, l
 		if err = rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		ts, err := parseTimestamp(raw)
+		ts, err := db.ParseTimestamp(raw)
 		if err != nil {
 			return nil, err
 		}

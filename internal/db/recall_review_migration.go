@@ -76,7 +76,7 @@ func migrateRecallReviewStateConstraintLocked(
 		if foreignKeys == 0 {
 			return
 		}
-		if _, err := execWithoutCancel(
+		if _, err := ExecWithoutCancel(
 			ctx, conn, `PRAGMA foreign_keys = ON`,
 		); err != nil {
 			retErr = errors.Join(retErr,

@@ -71,7 +71,7 @@ type EvalTrajectoryIngestResult struct {
 func (db *DB) IngestEvalTrajectory(
 	ctx context.Context, in EvalTrajectoryIngest,
 ) (EvalTrajectoryIngestResult, error) {
-	if err := db.requireDerivedTextStorage("eval trajectories"); err != nil {
+	if err := db.RequireDerivedTextStorage("eval trajectories"); err != nil {
 		return EvalTrajectoryIngestResult{}, err
 	}
 	in = normalizeEvalTrajectoryIngest(in)

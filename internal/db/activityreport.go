@@ -192,7 +192,7 @@ func (db *DB) BuildActivityReportArtifacts(
 ) (activity.CandidateArtifacts, error) {
 	f.IncludeSubagents = true
 	f.IncludeForks = true
-	held, err := db.acquireBulkRead(ctx)
+	held, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return activity.CandidateArtifacts{}, err
 	}
@@ -267,7 +267,7 @@ func (db *DB) BuildActivityReportArtifacts(
 		if err != nil {
 			return activity.CandidateArtifacts{}, err
 		}
-		if held, err = db.acquireBulkRead(ctx); err != nil {
+		if held, err = db.AcquireBulkRead(ctx); err != nil {
 			return activity.CandidateArtifacts{}, err
 		}
 		release = held
@@ -332,7 +332,7 @@ func newActivityMessageCounter(
 		if m.user {
 			role = "user"
 		}
-		if parsed, err := parseTimestamp(m.timestamp); err == nil {
+		if parsed, err := ParseTimestamp(m.timestamp); err == nil {
 			counts.Add(sessionID, role, parsed)
 		}
 	}
@@ -369,7 +369,7 @@ func (db *DB) GetSessionUsageRows(
 		sessionOrder[id] = i
 	}
 	var rowsAcc []sqliteSessionUsageOrderedRow
-	err = queryChunked(ids, func(chunk []string) error {
+	err = QueryChunked(ids, func(chunk []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -392,7 +392,7 @@ func (db *DB) GetSessionUsageRows(
 			if r.messageOrdinal.Valid {
 				ordinal = r.messageOrdinal.Int64
 			}
-			parsedTS, tsErr := parseTimestamp(r.ts)
+			parsedTS, tsErr := ParseTimestamp(r.ts)
 			rowsAcc = append(rowsAcc, sqliteSessionUsageOrderedRow{
 				scan:    r,
 				ts:      parsedTS,
@@ -725,7 +725,7 @@ func (db *DB) activityReportActivityFrom(
 	if len(ids) == 0 {
 		return out, nil
 	}
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		query := `SELECT session_id, ordinal, role,
 			timestamp, model, source_type = 'usage_reply_boundary'
@@ -1296,7 +1296,7 @@ func (db *DB) queryActivityReportUsageCandidatesFrom(
 		if r.messageOrdinal.Valid {
 			ord = r.messageOrdinal.Int64
 		}
-		parsedTS, tsErr := parseTimestamp(r.ts)
+		parsedTS, tsErr := ParseTimestamp(r.ts)
 		candidates = append(candidates, activityReportUsageCandidate{
 			ordinal: ord,
 			scan:    r,

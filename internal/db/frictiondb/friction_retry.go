@@ -1,9 +1,10 @@
-package db
+package frictiondb
 
 import (
 	"database/sql"
 	"fmt"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -58,9 +59,9 @@ func FrictionRetrySQL(sqlite bool) (string, string) {
 }
 
 // FrictionRetryPosition converts the optional pair selected by FrictionRetrySQL.
-func FrictionRetryPosition(ordinal, index sql.NullInt64) *FrictionRetry {
+func FrictionRetryPosition(ordinal, index sql.NullInt64) *db.FrictionRetry {
 	if !ordinal.Valid || !index.Valid {
 		return nil
 	}
-	return &FrictionRetry{MessageOrdinal: int(ordinal.Int64), CallIndex: int(index.Int64)}
+	return &db.FrictionRetry{MessageOrdinal: int(ordinal.Int64), CallIndex: int(index.Int64)}
 }

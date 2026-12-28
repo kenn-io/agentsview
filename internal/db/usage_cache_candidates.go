@@ -188,7 +188,7 @@ func (db *DB) captureUsageSnapshot(ctx context.Context, filter UsageFilter, capt
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return usageQuerySnapshot{}, err
 	}

@@ -19,7 +19,7 @@ func (d *DB) CopyAttachedArchiveStateFrom(ctx context.Context, source string) er
 	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS old_db", source); err != nil {
 		return err
 	}
-	defer func() { _, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE old_db") }()
+	defer func() { _, _ = ExecWithoutCancel(ctx, conn, "DETACH DATABASE old_db") }()
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err

@@ -310,7 +310,7 @@ func (db *DB) applyRecordedRepositoryProjectTx(ctx context.Context, tx *sql.Tx, 
 // or checkouts. It also works on archives created before repository names were
 // persisted. Project is an exact source-label filter; empty means all labels.
 func (db *DB) PreviewRepositoryProjects(ctx context.Context, project string) (RepositoryProjectRepair, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return RepositoryProjectRepair{}, err
 	}

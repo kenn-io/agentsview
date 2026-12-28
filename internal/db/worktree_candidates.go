@@ -332,7 +332,7 @@ func (db *DB) loadWorktreeCandidateSessions(
 	filter SessionFilter,
 ) ([]WorktreeCandidateSession, error) {
 	byID := make(map[string]WorktreeCandidateSession, len(ids))
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		filter.IDs = chunk
 		filter.IDsExact = true
 		where, args := BuildSessionBaseFilterSQL(filter, SQLiteQueryDialect())

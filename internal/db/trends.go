@@ -84,7 +84,7 @@ func (db *DB) GetTrendsTerms(
 }
 
 func (db *DB) trendsTerms(ctx context.Context, f AnalyticsFilter, terms []TrendTermInput, granularity string) (TrendsTermsResponse, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return TrendsTermsResponse{}, err
 	}

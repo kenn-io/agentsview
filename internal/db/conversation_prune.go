@@ -168,7 +168,7 @@ func raiseConversationPrunedFloorTx(ctx context.Context, tx *sql.Tx, floor int64
 // highest rowid to visit. The scan reads the whole index, so it waits in the
 // bulk-read lane instead of holding the writer or a quick reader.
 func (db *DB) scanConversationTombstones(ctx context.Context, through int64, generation string) (floor, maxRowID int64, current string, err error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return 0, 0, "", err
 	}

@@ -947,7 +947,7 @@ func (db *DB) tryAcquireBulkRead() (func(), bool) {
 	return db.bulkReads.tryAcquire(bulkReadSlots)
 }
 
-func (db *DB) acquireBulkRead(ctx context.Context) (func(), error) {
+func (db *DB) AcquireBulkRead(ctx context.Context) (func(), error) {
 	return db.bulkReads.acquire(ctx, bulkReadSlots, true)
 }
 
@@ -1714,7 +1714,7 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 		return fmt.Errorf("upgrading database schema: %s is empty", path)
 	}
 
-	writer, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, false))
+	writer, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, false))
 	if err != nil {
 		return fmt.Errorf("opening schema upgrade writer: %w", err)
 	}
@@ -1831,7 +1831,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		)
 	}
 
-	reader, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, true))
+	reader, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, true))
 	if err != nil {
 		return nil, fmt.Errorf("opening read-only reader: %w", err)
 	}
@@ -1949,7 +1949,7 @@ func readOnlyRequiredSchema(ctx context.Context) (map[string][]string, error) {
 	// Checks against each archive still use its open operation context.
 	ctx = context.WithoutCancel(ctx)
 	readOnlyRequiredSchemaOnce.Do(func() {
-		conn, err := sql.Open(sqliteArchiveDriverName, ":memory:")
+		conn, err := sql.Open(SQLiteArchiveDriverName, ":memory:")
 		if err != nil {
 			errReadOnlyRequiredSchema = fmt.Errorf(
 				"opening schema probe: %w", err,
@@ -2157,7 +2157,7 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 			"checking database file: %w", err,
 		)
 	}
-	conn, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, true))
+	conn, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, true))
 	if err != nil {
 		return false, false, false, fmt.Errorf(
 			"probing schema: %w", err,
@@ -6275,7 +6275,7 @@ func checkpointWALWithoutWriter(ctx context.Context, path string) error {
 		}
 		return fmt.Errorf("stat wal before final checkpoint: %w", err)
 	}
-	conn, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, false))
+	conn, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, false))
 	if err != nil {
 		return fmt.Errorf("opening final checkpoint connection: %w", err)
 	}

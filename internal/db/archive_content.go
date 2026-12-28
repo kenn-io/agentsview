@@ -102,11 +102,11 @@ var ErrArchiveContentExcluded = errors.New(
 	"archive content policy excludes this data",
 )
 
-// requireDerivedTextStorage rejects insights and recall entries on a usage
+// RequireDerivedTextStorage rejects insights and recall entries on a usage
 // archive. Both hold transcript-derived text, a rebuild under that policy
 // leaves them behind, and accepting them only to lose them later would be
 // worse than refusing up front.
-func (db *DB) requireDerivedTextStorage(kind string) error {
+func (db *DB) RequireDerivedTextStorage(kind string) error {
 	if !db.usageOnlyStorage() {
 		return nil
 	}
@@ -689,11 +689,11 @@ func applyArchiveContentToCopiedSessionsTx(
 	return applyConversationPolicyGapsTx(ctx, tx, where)
 }
 
-// toolOutputMarkerDataVersion is the first data version whose parsers mark
+// ToolOutputMarkerDataVersion is the first data version whose parsers mark
 // tool output stored as ordinary message text (see the data version notes
 // in db.go). Sessions parsed earlier and never re-parsed, because their
 // source files are gone, carry no marker.
-const toolOutputMarkerDataVersion = 105
+const ToolOutputMarkerDataVersion = 105
 
 func dropCopiedToolContentTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
@@ -708,7 +708,7 @@ func dropCopiedToolContentTx(
 		return ` IN (SELECT s.id FROM sessions s
 			WHERE s.id` + inCopied + `
 			  AND s.data_version < ` +
-			strconv.Itoa(toolOutputMarkerDataVersion) + `
+			strconv.Itoa(ToolOutputMarkerDataVersion) + `
 			  AND s.agent IN (` + agents + `))`
 	}
 	statements := []struct {
@@ -787,7 +787,7 @@ func dropCopiedToolContentTx(
 	if err != nil {
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil {
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
@@ -838,7 +838,7 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 	for _, call := range calls {
 		key := nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, scope.ArchiveSalt))
 		if IsReadOnlyRepositoryTouchCall(call.category, call.toolName) {
-			refs, err := decodeRepositoryTouches(call.raw)
+			refs, err := DecodeRepositoryTouches(call.raw)
 			if err != nil {
 				return err
 			}
@@ -940,7 +940,7 @@ func compactCopiedSessionsForUsageTx(
 	if err != nil {
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil {
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
@@ -955,7 +955,7 @@ func compactCopiedSessionsForUsageTx(
 	return nil
 }
 
-func scanStrings(rows *sql.Rows) ([]string, error) {
+func ScanStrings(rows *sql.Rows) ([]string, error) {
 	defer rows.Close()
 	var values []string
 	for rows.Next() {

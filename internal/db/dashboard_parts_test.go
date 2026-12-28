@@ -297,7 +297,7 @@ func TestDashboardPartsRawMessageEdits(t *testing.T) {
 			require.Equal(t, 1, before.Series[0].ToolCalls)
 			_, err = d.GetAnalyticsVelocity(ctx, f)
 			require.NoError(t, err)
-			other, err := sql.Open(sqliteArchiveDriverName, makeDSN(d.Path(), false))
+			other, err := sql.Open(SQLiteArchiveDriverName, makeDSN(d.Path(), false))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, other.Close()) })
 			_, err = other.ExecContext(ctx, tc.query)
@@ -401,7 +401,7 @@ func TestDashboardPartsReleasesScanPermitBeforeFill(t *testing.T) {
 	permitCtx, stopPermits := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stopPermits()
 	for range bulkReadSlots {
-		release, err := d.acquireBulkRead(permitCtx)
+		release, err := d.AcquireBulkRead(permitCtx)
 		require.NoError(t, err)
 		t.Cleanup(release)
 	}
@@ -741,7 +741,7 @@ func TestDashboardPartsDoNotWaitOnWriterLock(t *testing.T) {
 	}
 	d.Mu.Unlock()
 	for range bulkReadSlots {
-		release, err := d.acquireBulkRead(ctx)
+		release, err := d.AcquireBulkRead(ctx)
 		require.NoError(t, err)
 		t.Cleanup(release)
 	}

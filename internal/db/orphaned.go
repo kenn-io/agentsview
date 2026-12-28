@@ -121,8 +121,8 @@ func reconcileRebuiltGitBranchesTx(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// execWithoutCancel runs cleanup SQL even if the operation context was canceled.
-func execWithoutCancel(
+// ExecWithoutCancel runs cleanup SQL even if the operation context was canceled.
+func ExecWithoutCancel(
 	ctx context.Context,
 	execer sqlContextExecer,
 	query string,
@@ -181,7 +181,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 		)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(
+		_, _ = ExecWithoutCancel(
 			ctx,
 			conn,
 			"DETACH DATABASE old_db",
@@ -192,7 +192,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _, _ = execWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL) }()
+	defer func() { _, _ = ExecWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL) }()
 
 	if _, err := conn.ExecContext(ctx, `
 		CREATE TEMP TABLE _extra_excluded_orphan_ids (
@@ -204,7 +204,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 		)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(
+		_, _ = ExecWithoutCancel(
 			ctx,
 			conn,
 			"DROP TABLE IF EXISTS _extra_excluded_orphan_ids",
@@ -287,7 +287,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 		)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(
+		_, _ = ExecWithoutCancel(
 			ctx,
 			conn,
 			"DROP TABLE IF EXISTS _orphaned_ids",
@@ -457,7 +457,7 @@ func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]stri
 		)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(
+		_, _ = ExecWithoutCancel(
 			ctx, conn, "DETACH DATABASE old_db",
 		)
 	}()
@@ -466,7 +466,7 @@ func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _, _ = execWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL) }()
+	defer func() { _, _ = ExecWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL) }()
 
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -493,7 +493,7 @@ func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]stri
 		)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(
+		_, _ = ExecWithoutCancel(
 			ctx, tx,
 			"DROP TABLE IF EXISTS _trashed_ids",
 		)
@@ -626,7 +626,7 @@ func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
 		return fmt.Errorf("attaching source db: %w", err)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
+		_, _ = ExecWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
 	}()
 
 	tx, err := conn.BeginTx(ctx, nil)
@@ -1271,7 +1271,7 @@ func (d *DB) CopyCommitTrailersFrom(ctx context.Context, sourcePath string) erro
 	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS old_db", sourcePath); err != nil {
 		return fmt.Errorf("attaching source db: %w", err)
 	}
-	defer func() { _, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE old_db") }()
+	defer func() { _, _ = ExecWithoutCancel(ctx, conn, "DETACH DATABASE old_db") }()
 	var hasTrailers bool
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.sqlite_master WHERE type='table' AND name='commit_trailers')`).Scan(&hasTrailers); err != nil {
 		return err
@@ -1333,7 +1333,7 @@ func (d *DB) CopyExcludedSessionsFrom(
 		return fmt.Errorf("attaching source db: %w", err)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(
+		_, _ = ExecWithoutCancel(
 			ctx, conn, "DETACH DATABASE old_db",
 		)
 	}()
@@ -1473,7 +1473,7 @@ func (d *DB) CopySessionMetadataFrom(
 		return fmt.Errorf("attaching source db: %w", err)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(
+		_, _ = ExecWithoutCancel(
 			ctx, conn, "DETACH DATABASE old_db",
 		)
 	}()
@@ -1483,7 +1483,7 @@ func (d *DB) CopySessionMetadataFrom(
 	if err != nil {
 		return err
 	}
-	defer func() { _, _ = execWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL) }()
+	defer func() { _, _ = ExecWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL) }()
 
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -3607,7 +3607,7 @@ const dropCodexSessionIDMapSQL = `DROP VIEW IF EXISTS _codex_page_metadata; DROP
 func prepareCodexSessionIDMap(ctx context.Context, conn *sql.Conn, includeLegacyForks bool) (version int, err error) {
 	defer func() {
 		if err != nil {
-			_, _ = execWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL)
+			_, _ = ExecWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL)
 		}
 	}()
 	if _, err := conn.ExecContext(ctx, `
@@ -3878,7 +3878,7 @@ func copyLegacyVSCodePinsTx(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return fmt.Errorf("listing legacy reply pin sessions: %w", err)
 	}
-	sessions, err := scanStrings(rows)
+	sessions, err := ScanStrings(rows)
 	if err != nil {
 		return fmt.Errorf("scanning legacy reply pin sessions: %w", err)
 	}
@@ -3943,7 +3943,7 @@ func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string)
 	if err != nil {
 		return err
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil || len(ids) == 0 {
 		return err
 	}

@@ -159,7 +159,7 @@ func (d *DB) ListCodexRetryEvents(ctx context.Context, filter CodexRetryFilter) 
 		return out, err
 	}
 	if filter.SessionID == "" {
-		release, err := d.acquireBulkRead(ctx)
+		release, err := d.AcquireBulkRead(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -192,7 +192,7 @@ func (d *DB) SummarizeCodexRetryEvents(ctx context.Context, filter CodexRetryFil
 	if err != nil || !ok {
 		return out, err
 	}
-	release, err := d.acquireBulkRead(ctx)
+	release, err := d.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
 	}

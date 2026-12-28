@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/archivedb"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/kata"
@@ -87,7 +87,7 @@ func TestReconcileRetriesWithGrowingDelays(t *testing.T) {
 	assert.Equal(t, filing.ReconcileReport{Retry: 1}, rep)
 	st := patternRow(t, d, fp).Filing
 	require.NotNil(t, st)
-	assert.Equal(t, db.FrictionFilingRetry, st.State)
+	assert.Equal(t, frictiondb.FrictionFilingRetry, st.State)
 	assert.Equal(t, 1, st.Attempts)
 	assert.Contains(t, st.LastError, "503")
 	assert.Equal(t, start.Add(time.Hour), st.NextAttemptAt.UTC())
@@ -122,8 +122,8 @@ func TestReconcileStopsRetryingAfterTwoWeeks(t *testing.T) {
 	fp := correction.Fingerprint()
 	now := f.Now()
 	first, next := now.Add(-15*24*time.Hour), now.Add(-time.Minute)
-	require.NoError(t, d.SaveFrictionFilingState(t.Context(), db.FrictionFilingState{
-		Fingerprint: fp, State: db.FrictionFilingRetry, Attempts: 20,
+	require.NoError(t, d.SaveFrictionFilingState(t.Context(), frictiondb.FrictionFilingState{
+		Fingerprint: fp, State: frictiondb.FrictionFilingRetry, Attempts: 20,
 		FirstFailedAt: &first, NextAttemptAt: &next, UpdatedAt: next,
 	}))
 	s.Fail(http.MethodPost, "/issues", katatest.Fault{Status: 503, Code: "unavailable", Message: "still down"})
@@ -133,7 +133,7 @@ func TestReconcileStopsRetryingAfterTwoWeeks(t *testing.T) {
 	assert.Equal(t, filing.ReconcileReport{NeedsPerson: 1}, rep)
 	st := patternRow(t, d, fp).Filing
 	require.NotNil(t, st)
-	assert.Equal(t, db.FrictionFilingNeedsPerson, st.State)
+	assert.Equal(t, frictiondb.FrictionFilingNeedsPerson, st.State)
 	assert.Equal(t, 21, st.Attempts)
 	assert.Contains(t, st.LastError, "stopped retrying after 14 days")
 	assert.Nil(t, st.NextAttemptAt)
@@ -174,7 +174,7 @@ func TestReconcileLeavesUnfixableFailuresToAPerson(t *testing.T) {
 			assert.Equal(t, filing.ReconcileReport{NeedsPerson: 1}, rep)
 			st := patternRow(t, d, fp).Filing
 			require.NotNil(t, st)
-			assert.Equal(t, db.FrictionFilingNeedsPerson, st.State)
+			assert.Equal(t, frictiondb.FrictionFilingNeedsPerson, st.State)
 			assert.NotEmpty(t, st.LastError)
 
 			before := issueRequests(s)
@@ -201,7 +201,7 @@ func TestReconcileSkipsAPatternAPersonUnlinked(t *testing.T) {
 	require.NoError(t, f.Unlink(t.Context(), fp))
 	st := patternRow(t, d, fp).Filing
 	require.NotNil(t, st)
-	assert.Equal(t, db.FrictionFilingPaused, st.State)
+	assert.Equal(t, frictiondb.FrictionFilingPaused, st.State)
 
 	rep, err := f.Reconcile(t.Context(), allKinds)
 	require.NoError(t, err)
@@ -232,8 +232,8 @@ func TestReconcileRetriesPatternsOlderThanTheWindow(t *testing.T) {
 	fp := correction.Fingerprint()
 	now := f.Now()
 	first, next := now.Add(-3*24*time.Hour), now.Add(-time.Minute)
-	require.NoError(t, d.SaveFrictionFilingState(t.Context(), db.FrictionFilingState{
-		Fingerprint: fp, State: db.FrictionFilingRetry, Attempts: 3,
+	require.NoError(t, d.SaveFrictionFilingState(t.Context(), frictiondb.FrictionFilingState{
+		Fingerprint: fp, State: frictiondb.FrictionFilingRetry, Attempts: 3,
 		FirstFailedAt: &first, NextAttemptAt: &next, UpdatedAt: next,
 	}))
 	// The pattern was last seen before the window that finds new patterns.
@@ -255,9 +255,9 @@ type unlinkDuringCreate struct {
 }
 
 func (k unlinkDuringCreate) CreateIssue(ctx context.Context, key string, req kata.CreateIssue) (kata.CreateResult, error) {
-	manual := db.FrictionIssueLink{
+	manual := frictiondb.FrictionIssueLink{
 		Fingerprint: k.fingerprint, KataInstanceUID: "i", KataProjectUID: "p", IssueUID: "manual",
-		QualifiedID: "agentsview#m001", Source: db.FrictionIssueSourceManual, LinkedAt: time.Now(),
+		QualifiedID: "agentsview#m001", Source: frictiondb.FrictionIssueSourceManual, LinkedAt: time.Now(),
 	}
 	if err := k.store.SaveFrictionIssueLink(ctx, manual); err != nil {
 		return kata.CreateResult{}, err
@@ -290,13 +290,13 @@ func TestReconcileKeepsAPauseAPersonSetMeanwhile(t *testing.T) {
 			row := patternRow(t, d, fp)
 			assert.Nil(t, row.Issue, "the automatic result does not undo the unlink")
 			require.NotNil(t, row.Filing)
-			assert.Equal(t, db.FrictionFilingPaused, row.Filing.State)
+			assert.Equal(t, frictiondb.FrictionFilingPaused, row.Filing.State)
 		})
 	}
 }
 
 func TestReconcileRetriesEveryPageOfOldRetries(t *testing.T) {
-	n := db.MaxFrictionListLimit + 5
+	n := frictiondb.MaxFrictionListLimit + 5
 	sigs := make([]friction.Signal, n)
 	for i := range sigs {
 		sigs[i] = correction
@@ -307,8 +307,8 @@ func TestReconcileRetriesEveryPageOfOldRetries(t *testing.T) {
 	now := f.Now()
 	first, next := now.Add(-24*time.Hour), now.Add(-time.Minute)
 	for _, sig := range sigs {
-		require.NoError(t, d.SaveFrictionFilingState(t.Context(), db.FrictionFilingState{
-			Fingerprint: sig.Fingerprint(), State: db.FrictionFilingRetry, Attempts: 1,
+		require.NoError(t, d.SaveFrictionFilingState(t.Context(), frictiondb.FrictionFilingState{
+			Fingerprint: sig.Fingerprint(), State: frictiondb.FrictionFilingRetry, Attempts: 1,
 			FirstFailedAt: &first, NextAttemptAt: &next, UpdatedAt: next,
 		}))
 	}
@@ -335,9 +335,9 @@ func (k pauseOtherDuringCreate) CreateIssue(ctx context.Context, key string, req
 			if fp == req.Metadata[filing.MetadataFingerprint] {
 				continue
 			}
-			manual := db.FrictionIssueLink{
+			manual := frictiondb.FrictionIssueLink{
 				Fingerprint: fp, KataInstanceUID: "i", KataProjectUID: "p", IssueUID: "manual",
-				QualifiedID: "agentsview#m001", Source: db.FrictionIssueSourceManual, LinkedAt: time.Now(),
+				QualifiedID: "agentsview#m001", Source: frictiondb.FrictionIssueSourceManual, LinkedAt: time.Now(),
 			}
 			if err := k.store.SaveFrictionIssueLink(ctx, manual); err != nil {
 				return kata.CreateResult{}, err
@@ -455,8 +455,8 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 	f, d := newFiler(t, s, katatest.DefaultProjectName, sigs...)
 	now := f.Now()
 	next := now.Add(-time.Minute)
-	require.NoError(t, d.SaveFrictionFilingState(t.Context(), db.FrictionFilingState{
-		Fingerprint: correction.Fingerprint(), State: db.FrictionFilingRetry, Attempts: 1,
+	require.NoError(t, d.SaveFrictionFilingState(t.Context(), frictiondb.FrictionFilingState{
+		Fingerprint: correction.Fingerprint(), State: frictiondb.FrictionFilingRetry, Attempts: 1,
 		FirstFailedAt: &next, NextAttemptAt: &next, UpdatedAt: next,
 	}))
 

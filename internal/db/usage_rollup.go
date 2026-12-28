@@ -958,7 +958,7 @@ func installUsageRollupRows(
 		_, err := conn.ExecContext(ctx, `INSERT INTO usage_daily_rollups VALUES(
 			?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			installID, row.LocalDate, row.ReportedModel, row.ProviderID,
-			row.PricedModel, row.MatchedPattern, boolInt(row.RateOK), row.RateHash,
+			row.PricedModel, row.MatchedPattern, BoolInt(row.RateOK), row.RateHash,
 			row.PricingTimestamp, band,
 			row.InputTokens, row.OutputTokens, row.ReasoningTokens,
 			row.CacheCreationTokens, row.CacheReadTokens, row.WebSearchRequests,
@@ -978,9 +978,9 @@ func installUsageRollupRows(
 		}
 		_, err := conn.ExecContext(ctx, `INSERT INTO usage_rollup_account_totals VALUES(
 			?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			installID, row.LocalDate, row.Agent, boolInt(row.IsHeadless),
+			installID, row.LocalDate, row.Agent, BoolInt(row.IsHeadless),
 			row.ReportedModel, row.ProviderID, row.PricedModel, row.MatchedPattern,
-			boolInt(row.RateOK), row.RateHash, band, row.PricingKey,
+			BoolInt(row.RateOK), row.RateHash, band, row.PricingKey,
 			row.PricingTimestamp, row.InputTokens, row.OutputTokens,
 			row.ReasoningTokens, row.CacheCreationTokens, row.CacheReadTokens,
 			row.CostMicrodollars, row.SavingsMicrodollars,
@@ -1014,14 +1014,14 @@ func installUsageRollupRows(
 			installID, row.GroupKind, row.GroupKey, fact.CachedSessionID,
 			fact.FactIndex, fact.SourceSessionID, fact.LocalDate, fact.Fact.Source,
 			fact.Fact.MessageOrdinal, fact.Fact.TimestampMillis, fact.Fact.TimestampNanos,
-			fact.Fact.RawTimestamp, boolInt(fact.Fact.UsesSessionStart), fact.Model,
+			fact.Fact.RawTimestamp, BoolInt(fact.Fact.UsesSessionStart), fact.Model,
 			fact.Fact.ProviderID,
 			fact.Fact.InputTokens, fact.Fact.OutputTokens, fact.Fact.ReasoningTokens,
 			fact.Fact.CacheCreationTokens, fact.Fact.CacheCreation1hTokens,
 			fact.Fact.CacheReadTokens,
 			fact.Fact.WebSearchRequests, fact.Fact.ReportedCostMicrodollars,
 			fact.Fact.CostSource, fact.Fact.CostStatus,
-			boolInt(fact.Fact.RequestScoped), boolInt(fact.IsHeadless),
+			BoolInt(fact.Fact.RequestScoped), BoolInt(fact.IsHeadless),
 			fact.Fact.ClaudeMessageID, fact.Fact.ClaudeRequestID,
 			fact.Fact.SourceUUID, fact.Fact.UsageDedupKey, fact.Fact.RankingOutputTokens)
 		if err != nil {

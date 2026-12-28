@@ -530,7 +530,7 @@ func (db *DB) CopyModelPricingFrom(ctx context.Context, sourcePath string) error
 		return fmt.Errorf("attaching source db: %w", err)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
+		_, _ = ExecWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
 	}()
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {

@@ -136,7 +136,7 @@ func (db *DB) readMessageScope(ctx context.Context, sessionIDs []string, f Analy
 		bySession[m.SessionID] = append(bySession[m.SessionID], m)
 	}
 
-	if err := queryChunked(unique, func(chunk []string) error {
+	if err := QueryChunked(unique, func(chunk []string) error {
 		reducer := NewScopeReducer(flt, emit)
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.Reader().QueryContext(ctx, analyticsScopeSQL(ph, includeContent, projection),
@@ -245,7 +245,7 @@ func (db *DB) analyticsUsageOutput(ctx context.Context, scope MessageScope, f An
 	output := make(UsageOutput)
 	flt := f.MessageScopeFilter()
 	loc := f.location()
-	if err := queryChunked(SortedKeys(scope), func(chunk []string) error {
+	if err := QueryChunked(SortedKeys(scope), func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(NULLIF(u.occurred_at, ''), s.started_at, '')`+UsageOutputSQL(ph), append(args, args...)...)

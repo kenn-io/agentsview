@@ -36,7 +36,7 @@ func (db *DB) ExportReportingRange(ctx context.Context, now time.Time) (Reportin
 	}
 	cutoff := now.UTC().Truncate(time.Hour)
 	result := ReportingRange{SchemaVersion: 1, ClosedThrough: cutoff.Format(time.RFC3339)}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return ReportingRange{}, err
 	}

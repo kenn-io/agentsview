@@ -1512,7 +1512,7 @@ func (db *DB) InsertExtractedRecallEntries(
 	if err := db.requireWritable(); err != nil {
 		return 0, err
 	}
-	if err := db.requireDerivedTextStorage("recall entries"); err != nil {
+	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
 		return 0, err
 	}
 	db.Mu.Lock()
@@ -1595,7 +1595,7 @@ func (db *DB) CommitExtractedUnit(
 	if err := db.requireWritable(); err != nil {
 		return 0, err
 	}
-	if err := db.requireDerivedTextStorage("recall entries"); err != nil {
+	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
 		return 0, err
 	}
 	if len(u.ScanVersions) == 0 {

@@ -29,7 +29,7 @@ func scopeLegacyPiSourceUUIDsLocked(ctx context.Context, w *WriteHandle) error {
 	if err != nil {
 		return fmt.Errorf("finding legacy Pi messages: %w", err)
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil || len(ids) == 0 {
 		return err
 	}

@@ -771,7 +771,7 @@ func (c *usageFillCoordinator) replaceExternalAccounts(ctx context.Context, targ
 	defer insert.Close()
 	databaseID, revision, err := c.archive.usageSource.StreamUsageAccounts(ctx, func(account UsageSourceAccount) error {
 		millis, _, _ := usagefacts.ParseTimestamp(account.Timestamp)
-		_, err := insert.ExecContext(ctx, account.ID, account.Agent, millis, account.Timestamp, account.Model, max(account.InputTokens, 0), max(account.OutputTokens, 0), max(account.CacheWriteTokens, 0), max(account.CacheReadTokens, 0), account.ChargedMicrodollars, boolInt(account.Headless), account.DedupKey)
+		_, err := insert.ExecContext(ctx, account.ID, account.Agent, millis, account.Timestamp, account.Model, max(account.InputTokens, 0), max(account.OutputTokens, 0), max(account.CacheWriteTokens, 0), max(account.CacheReadTokens, 0), account.ChargedMicrodollars, BoolInt(account.Headless), account.DedupKey)
 		return err
 	})
 	err = errors.Join(err, insert.Close())

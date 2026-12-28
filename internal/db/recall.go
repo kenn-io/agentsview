@@ -171,7 +171,7 @@ func scanRecallEvidenceRow(rs rowScanner) (RecallEvidence, error) {
 }
 
 func (db *DB) InsertRecallEntry(ctx context.Context, m RecallEntry) (string, error) {
-	if err := db.requireDerivedTextStorage("recall entries"); err != nil {
+	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
 		return "", err
 	}
 	if err := normalizeRecallEntryReviewState(&m); err != nil {
@@ -215,7 +215,7 @@ func (db *DB) InsertRecallEntry(ctx context.Context, m RecallEntry) (string, err
 // covers every entry; parser-excluded sessions are the exception. Any skipped
 // entries are logged.
 func (db *DB) CopyRecallEntriesFrom(ctx context.Context, sourcePath string) error {
-	if err := db.requireDerivedTextStorage("recall entries"); err != nil {
+	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
 		return err
 	}
 	db.Mu.Lock()
@@ -235,13 +235,13 @@ func (db *DB) CopyRecallEntriesFrom(ctx context.Context, sourcePath string) erro
 		return fmt.Errorf("attaching source db: %w", err)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
+		_, _ = ExecWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
 	}()
 
 	if _, err := prepareCodexSessionIDMap(ctx, conn, false); err != nil {
 		return err
 	}
-	defer func() { _, _ = execWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL) }()
+	defer func() { _, _ = ExecWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL) }()
 
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -517,7 +517,7 @@ func (db *DB) SupersedeRecallEntry(
 	oldID string,
 	replacement RecallEntry,
 ) (string, error) {
-	if err := db.requireDerivedTextStorage("recall entries"); err != nil {
+	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
 		return "", err
 	}
 	oldID = strings.TrimSpace(oldID)
@@ -1290,7 +1290,7 @@ func (db *DB) listRecallEntriesByIDs(
 		return nil, nil
 	}
 	var entries []RecallEntry
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		where, filterArgs := buildRecallEntryWhere(q, false)
 		placeholders, idArgs := InPlaceholders(chunk)
 		args := slices.Concat(idArgs, filterArgs)
@@ -1790,7 +1790,7 @@ func (db *DB) listRecallEvidence(
 	if len(ids) == 0 {
 		return result, nil
 	}
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		args := make([]any, len(chunk))
 		for i, id := range chunk {
 			args[i] = id

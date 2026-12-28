@@ -50,7 +50,7 @@ type activityMemoCounted struct {
 }
 
 func (c *activityMemoCounted) add(m activityCountedMessage) {
-	at, err := parseTimestamp(m.timestamp)
+	at, err := ParseTimestamp(m.timestamp)
 	if err != nil {
 		// The message counter cannot count it either.
 		return

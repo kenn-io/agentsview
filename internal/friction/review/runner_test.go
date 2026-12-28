@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -87,7 +88,7 @@ func rowCount(t *testing.T, d *archivedb.DB, table string) int {
 	return n
 }
 
-func stored(t *testing.T, d *archivedb.DB, date string) *db.FrictionDigest {
+func stored(t *testing.T, d *archivedb.DB, date string) *frictiondb.FrictionDigest {
 	t.Helper()
 	got, err := d.GetFrictionDigest(t.Context(), date)
 	require.NoError(t, err)
@@ -116,7 +117,7 @@ func TestBuildDate(t *testing.T) {
 		}},
 		{name: "run_review_preserves_existing_digest_when_nothing_scanned", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
-			seeded := db.FrictionDigest{
+			seeded := frictiondb.FrictionDigest{
 				Date: day, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 				BuiltAt: reviewNow, Revision: 1, SnapshotJSON: []byte(`{"date":"` + day + `"}`),
 				SummaryJSON: []byte("{}\n"), Markdown: []byte("SEEDED-FROM-EARLIER-RUN\n"),
@@ -334,7 +335,7 @@ func TestBuildDate(t *testing.T) {
 			t.Helper()
 			seed(t, d, subject{id: "s1", ended: "2026-09-15T12:00:00Z", findings: []db.FrictionFinding{correction("s1", "no, use the other file please")}})
 			racing := &raceStore{Store: d, beforeSave: func() {
-				require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+				require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 					Date: day, Timezone: "UTC",
 					RulesVersion: friction.RulesVersion, BuiltAt: reviewNow, Revision: 1,
 					SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}\n"), Markdown: []byte("OTHER\n"),
@@ -363,7 +364,7 @@ type raceStore struct {
 	beforeSave func()
 }
 
-func (s *raceStore) SaveFrictionDigest(ctx context.Context, d db.FrictionDigest, subj []db.FrictionDigestSubject, p []db.FrictionPatternUpdate) error {
+func (s *raceStore) SaveFrictionDigest(ctx context.Context, d frictiondb.FrictionDigest, subj []frictiondb.FrictionDigestSubject, p []frictiondb.FrictionPatternUpdate) error {
 	if s.beforeSave != nil {
 		s.beforeSave()
 	}
@@ -445,7 +446,7 @@ func TestPatternLatestExample(t *testing.T) {
 				_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
 				require.NoError(t, err)
 			}
-			rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{})
+			rows, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			assert.Equal(t, evening.id, rows[0].LastSubjectID)
@@ -461,9 +462,9 @@ func TestRebuildPatternCounts(t *testing.T) {
 	failure := func(id string) db.FrictionFinding {
 		return finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", 3, 0)
 	}
-	counted := func(id string) db.FrictionPatternUpdate {
+	counted := func(id string) frictiondb.FrictionPatternUpdate {
 		f := failure(id)
-		return db.FrictionPatternUpdate{Fingerprint: f.Fingerprint, Kind: f.Kind, Title: f.Title, Date: day, SubjectID: id, Occurrences: 1}
+		return frictiondb.FrictionPatternUpdate{Fingerprint: f.Fingerprint, Kind: f.Kind, Title: f.Title, Date: day, SubjectID: id, Occurrences: 1}
 	}
 	earlier, later := counted("c"), counted("c")
 	earlier.Date, later.Date = "2026-09-14", "2026-09-16"
@@ -471,12 +472,12 @@ func TestRebuildPatternCounts(t *testing.T) {
 		name             string
 		initialErrors    int
 		preUpgrade, drop bool
-		patterns         []db.FrictionPatternUpdate
+		patterns         []frictiondb.FrictionPatternUpdate
 	}{
-		{name: "only_earlier", initialErrors: 2, preUpgrade: true, patterns: []db.FrictionPatternUpdate{earlier}},
-		{name: "only_later", initialErrors: 2, preUpgrade: true, patterns: []db.FrictionPatternUpdate{later}},
+		{name: "only_earlier", initialErrors: 2, preUpgrade: true, patterns: []frictiondb.FrictionPatternUpdate{earlier}},
+		{name: "only_later", initialErrors: 2, preUpgrade: true, patterns: []frictiondb.FrictionPatternUpdate{later}},
 		{name: "never_counted", initialErrors: 2, preUpgrade: true},
-		{name: "already_counted", initialErrors: 2, preUpgrade: true, patterns: []db.FrictionPatternUpdate{counted("a"), counted("b")}},
+		{name: "already_counted", initialErrors: 2, preUpgrade: true, patterns: []frictiondb.FrictionPatternUpdate{counted("a"), counted("b")}},
 		{name: "one", initialErrors: 1},
 		{name: "neither"},
 		{name: "disappears_and_returns", initialErrors: 1, drop: true},
@@ -498,10 +499,10 @@ func TestRebuildPatternCounts(t *testing.T) {
 				require.NoError(t, err)
 				snapshot, err := review.EncodeSnapshot(rep.Snapshot)
 				require.NoError(t, err)
-				require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+				require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 					Date: day, Timezone: "UTC", RulesVersion: friction.RulesVersion, BuiltAt: reviewNow, Revision: 1,
 					SnapshotJSON: snapshot, SummaryJSON: []byte("{}\n"), Markdown: []byte("old\n"), MarkdownSHA256: "x", RunID: "r",
-				}, []db.FrictionDigestSubject{
+				}, []frictiondb.FrictionDigestSubject{
 					{SubjectID: "a", Date: day, SubjectKind: friction.SubjectSession},
 					{SubjectID: "b", Date: day, SubjectKind: friction.SubjectSession},
 				}, tc.patterns))
@@ -528,7 +529,7 @@ func TestRebuildPatternCounts(t *testing.T) {
 				rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
 				require.NoError(t, err)
 				require.Len(t, rep.Snapshot.Signals, len(sessions))
-				rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{MinSessions: len(sessions)})
+				rows, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{MinSessions: len(sessions)})
 				require.NoError(t, err)
 				require.Len(t, rows, 1)
 				assert.Equal(t, want, rows[0].SessionCount)

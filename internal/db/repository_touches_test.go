@@ -73,7 +73,7 @@ func savedTouchLabels(t *testing.T, d *DB, sessionID string) map[int]string {
 		var call ToolCall
 		var raw string
 		require.NoError(t, rows.Scan(&ordinal, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath, &raw))
-		refs, err := decodeRepositoryTouches(raw)
+		refs, err := DecodeRepositoryTouches(raw)
 		require.NoError(t, err)
 		if len(refs) > 0 {
 			labels[ordinal] = refs[len(refs)-1].DisplayLabel

@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -25,8 +26,8 @@ type FrictionOptions struct {
 func ComputeSessionFriction(
 	s db.Session, msgs []db.Message, pressureMax *float64, o FrictionOptions,
 ) (u db.SessionFrictionUpdate, err error) {
-	if !db.FrictionInputFits(msgs) {
-		return db.SkippedFriction(), nil
+	if !frictiondb.FrictionInputFits(msgs) {
+		return frictiondb.SkippedFriction(), nil
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -152,7 +153,7 @@ func RefreshFriction(p *PreparedSession, options ContentOptions) error {
 			// Detectors are deterministic, so skip the session like the local
 			// backfill does rather than fail the content write.
 			log.Printf("friction: skipping %s: %v", p.Session.ID, err)
-			p.Friction = db.SkippedFriction()
+			p.Friction = frictiondb.SkippedFriction()
 		}
 	}
 	p.Session.FrictionCount = len(p.Friction.Findings)

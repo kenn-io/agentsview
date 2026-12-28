@@ -58,7 +58,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	require.NoError(t, err)
 	if blocked {
 		for range bulkReadSlots {
-			release, err := database.acquireBulkRead(t.Context())
+			release, err := database.AcquireBulkRead(t.Context())
 			require.NoError(t, err)
 			defer release()
 		}

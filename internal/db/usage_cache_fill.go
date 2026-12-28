@@ -218,7 +218,7 @@ func readUsageCachedSessions(
 	ctx context.Context, runner usageCacheStatementRunner, sessionIDs []string,
 ) (map[string]usageFillResult, error) {
 	results := make(map[string]usageFillResult, len(sessionIDs))
-	err := queryChunked(sessionIDs, func(chunk []string) error {
+	err := QueryChunked(sessionIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := runner.QueryContext(ctx, `SELECT session_id,
 			source_sync_marker, source_transcript_rev,
@@ -494,7 +494,7 @@ func (c *usageFillCoordinator) extractSessions(
 	if c.archive.usageSource != nil {
 		return c.extractExternalSessions(ctx, versions, expected)
 	}
-	release, err := c.archive.acquireBulkRead(ctx)
+	release, err := c.archive.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -904,14 +904,14 @@ func (w *usageFactSpoolWriter) flushBatch(batch int) error {
 		args = append(args,
 			row.sessionID, row.index, fact.Source, fact.MessageOrdinal,
 			fact.TimestampMillis, fact.TimestampNanos, fact.RawTimestamp,
-			boolInt(fact.UsesSessionStart),
+			BoolInt(fact.UsesSessionStart),
 			fact.Model, fact.InputTokens, fact.OutputTokens, fact.ReasoningTokens, fact.ProviderID,
 			fact.CacheCreationTokens, fact.CacheCreation1hTokens,
 			fact.CacheReadTokens, fact.WebSearchRequests,
 			fact.ReportedCostMicrodollars, fact.CostSource, fact.CostStatus,
-			boolInt(fact.RequestScoped), fact.ClaudeMessageID,
+			BoolInt(fact.RequestScoped), fact.ClaudeMessageID,
 			fact.ClaudeRequestID, fact.SourceUUID, fact.UsageDedupKey,
-			boolInt(fact.TokenEligible), boolInt(fact.ActivityEligible), fact.RankingOutputTokens,
+			BoolInt(fact.TokenEligible), BoolInt(fact.ActivityEligible), fact.RankingOutputTokens,
 		)
 	}
 	if batch == 1 {
@@ -963,7 +963,7 @@ func (w *usageFactSpoolWriter) flushBatch(batch int) error {
 	return nil
 }
 
-func boolInt(value bool) int {
+func BoolInt(value bool) int {
 	if value {
 		return 1
 	}
@@ -1203,7 +1203,7 @@ func (c *usageFillCoordinator) invalidateChangedIdentitySharers(
 func (c *usageFillCoordinator) recheckSourceVersions(
 	ctx context.Context, observed []usageSourceVersion,
 ) (map[string]usageSourceVersion, int64, error) {
-	release, err := c.archive.acquireBulkRead(ctx)
+	release, err := c.archive.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1266,7 +1266,7 @@ func loadUsageSourceVersions(
 	ctx context.Context, tx *sql.Tx, ids []string,
 ) (map[string]usageSourceVersion, error) {
 	current := make(map[string]usageSourceVersion, len(ids))
-	if err := queryChunked(ids, func(chunk []string) error {
+	if err := QueryChunked(ids, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, queryErr := tx.QueryContext(ctx, `
 			SELECT id, COALESCE(sync_marker, ''),
@@ -1608,7 +1608,7 @@ func (c *usageFillCoordinator) copyCursorThrough(ctx context.Context, target int
 func (c *usageFillCoordinator) readCursorBatch(
 	ctx context.Context, from, target int64,
 ) ([]usageCursorInstall, bool, error) {
-	release, err := c.archive.acquireBulkRead(ctx)
+	release, err := c.archive.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, false, err
 	}

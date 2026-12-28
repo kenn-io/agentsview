@@ -61,7 +61,7 @@ func TestBulkImportDefersWALCheckpointsOnReplacementOnly(t *testing.T) {
 
 func createEmptyArchiveWithPageSize(t *testing.T, path string, pageSize int) {
 	t.Helper()
-	raw, err := sql.Open(sqliteArchiveDriverName, path)
+	raw, err := sql.Open(SQLiteArchiveDriverName, path)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, raw.Close()) }()
 	for _, stmt := range []string{

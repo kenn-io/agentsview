@@ -1013,7 +1013,7 @@ func TestConversationExportReplacesUnconditionalInsertTrigger(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		triggers, err = scanStrings(rows)
+		triggers, err = ScanStrings(rows)
 		return err
 	}))
 	assert.Equal(t, []string{"conversation_messages_revise", "conversation_messages_revision"}, triggers)
@@ -1146,7 +1146,7 @@ func TestConversationExportInitializesFromStoredArchive(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				names, err := scanStrings(rows)
+				names, err := ScanStrings(rows)
 				if err != nil {
 					return err
 				}

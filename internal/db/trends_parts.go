@@ -52,7 +52,7 @@ func ScanTrendIDs(rows *sql.Rows, err error) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scanStrings(rows)
+	return ScanStrings(rows)
 }
 
 var trendPartsObserver struct {

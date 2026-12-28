@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -167,7 +168,7 @@ func TestPGPushFrictionObservedRetry(t *testing.T) {
 	store, err := NewStore(ctx, pgURL, "agentsview", true)
 	require.NoError(t, err)
 	defer store.Close()
-	f := db.FrictionFindingFilter{SessionID: "fx:retry-session", Kind: "error"}
+	f := frictiondb.FrictionFindingFilter{SessionID: "fx:retry-session", Kind: "error"}
 	want, _, err := local.ListFrictionFindings(ctx, f)
 	require.NoError(t, err)
 	got, _, err := store.ListFrictionFindings(ctx, f)
@@ -223,8 +224,8 @@ func TestPGPushFrictionObservedRetryWithSparseCallIndexes(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 
-	filter := db.FrictionFindingFilter{SessionID: sess.ID, Kind: "error"}
-	for name, reader := range map[string]db.FrictionReader{"sqlite": local, "postgres": store} {
+	filter := frictiondb.FrictionFindingFilter{SessionID: sess.ID, Kind: "error"}
+	for name, reader := range map[string]frictiondb.FrictionReader{"sqlite": local, "postgres": store} {
 		t.Run(name, func(t *testing.T) {
 			rows, _, err := reader.ListFrictionFindings(t.Context(), filter)
 			require.NoError(t, err)

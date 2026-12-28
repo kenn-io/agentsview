@@ -64,7 +64,7 @@ func (db *DB) GetSessionStats(
 	if f.OutcomesOnly {
 		return db.sessionOutcomeStats(ctx, f, tz, from, to, days)
 	}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +188,7 @@ func newSessionStats(f StatsFilter, tz *time.Location, from, to time.Time, days 
 }
 
 func (db *DB) sessionOutcomeStats(ctx context.Context, f StatsFilter, tz *time.Location, from, to time.Time, days int) (*SessionStats, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -597,7 +597,7 @@ func loadSessionsInWindow(
 				"scanning session stats row: %w", err,
 			)
 		}
-		t, err := parseTimestamp(startedAt)
+		t, err := ParseTimestamp(startedAt)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"session %s: parsing started_at %q: %w",
@@ -606,7 +606,7 @@ func loadSessionsInWindow(
 		}
 		r.startedAt = t
 		if endedAt.Valid && endedAt.String != "" {
-			et, err := parseTimestamp(endedAt.String)
+			et, err := ParseTimestamp(endedAt.String)
 			if err != nil {
 				return nil, fmt.Errorf(
 					"session %s: parsing ended_at %q: %w",
@@ -628,9 +628,9 @@ func loadSessionsInWindow(
 	return out, nil
 }
 
-// parseTimestamp accepts RFC3339 and RFC3339Nano — the two forms
+// ParseTimestamp accepts RFC3339 and RFC3339Nano — the two forms
 // the session table writes via timeutil.Format / Ptr.
-func parseTimestamp(s string) (time.Time, error) {
+func ParseTimestamp(s string) (time.Time, error) {
 	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
 		return t, nil
 	}
@@ -1190,7 +1190,7 @@ func (db *DB) computeTemporal(
 	}
 
 	perHour := map[string]*TemporalHourlyUTCEntry{}
-	if err := queryChunked(sessionIDs,
+	if err := QueryChunked(sessionIDs,
 		func(chunk []string) error {
 			return db.accumulateHourlyUTC(
 				ctx, chunk, from, to, perHour,
@@ -1232,7 +1232,7 @@ func (db *DB) computeTemporal(
 //
 // Sessions-per-hour is a distinct count: a session sending many
 // messages in one hour counts once, but the same session appearing in
-// two hours contributes to both. queryChunked slices sessionIDs into
+// two hours contributes to both. QueryChunked slices sessionIDs into
 // disjoint chunks, so a per-chunk seen-set is enough — no session ID
 // crosses chunk boundaries.
 func (db *DB) accumulateHourlyUTC(

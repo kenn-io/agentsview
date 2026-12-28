@@ -9,7 +9,7 @@ import (
 	"uuid"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -36,7 +36,7 @@ func newDiagnosticsCommand() *cobra.Command {
 				return fmt.Errorf("invalid --at: %w", err)
 			}
 		}
-		e := db.DiagnosticEvent{ID: id, Source: source, Message: message, OccurredAt: occurred, OccurredAtSupplied: at != ""}
+		e := frictiondb.DiagnosticEvent{ID: id, Source: source, Message: message, OccurredAt: occurred, OccurredAtSupplied: at != ""}
 		svc, cleanup, err := resolveWritableService(cmd)
 		if err != nil {
 			return err

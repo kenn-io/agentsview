@@ -1,9 +1,11 @@
-package db
+package frictiondb
 
 import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 const (
@@ -15,7 +17,7 @@ const (
 // 2,000 message, tool-call and result-event rows and 4 MiB of their text.
 // Every friction path checks it, so a session is reviewed or settled empty
 // the same way whether sync, backfill or hosted ingest sees it.
-func FrictionInputFits(msgs []Message) bool {
+func FrictionInputFits(msgs []db.Message) bool {
 	rows, bytes := 0, 0
 	for _, m := range msgs {
 		rows++
@@ -24,7 +26,7 @@ func FrictionInputFits(msgs []Message) bool {
 			rows++
 			// Count the summary as storage keeps it, so a restored copy of a
 			// sole result event is not counted twice.
-			bytes += len(tc.InputJSON) + len(DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents))
+			bytes += len(tc.InputJSON) + len(db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents))
 			for _, ev := range tc.ResultEvents {
 				rows++
 				bytes += len(ev.Content)
@@ -39,8 +41,8 @@ func FrictionInputFits(msgs []Message) bool {
 
 // GetFrictionMessages loads a complete transcript only when it fits the
 // friction budget. Oversized sessions return ok=false without loading text.
-func (db *DB) GetFrictionMessages(ctx context.Context, sessionID string) (msgs []Message, ok bool, err error) {
-	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+func (store *Friction) GetFrictionMessages(ctx context.Context, sessionID string) (msgs []db.Message, ok bool, err error) {
+	tx, err := store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, false, err
 	}
@@ -50,8 +52,8 @@ func (db *DB) GetFrictionMessages(ctx context.Context, sessionID string) (msgs [
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	db.MessagesLoads.Add(1)
-	msgs, err = allMessagesWithQuerier(ctx, tx, sessionID, selectTranscriptMessageCols)
+	store.MessagesLoads.Add(1)
+	msgs, err = db.AllMessagesWithQuerier(ctx, tx, sessionID, db.SelectTranscriptMessageCols)
 	if err != nil {
 		return nil, false, err
 	}

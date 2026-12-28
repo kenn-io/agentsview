@@ -61,7 +61,7 @@ func ArchiveOnlyAt(ctx context.Context, path string) (bool, error) {
 		}
 		return false, err
 	}
-	conn, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, true))
+	conn, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, true))
 	if err != nil {
 		return false, err
 	}

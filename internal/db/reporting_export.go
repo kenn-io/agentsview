@@ -641,7 +641,7 @@ func reportingHoursFromMachineSource(
 			if started != nil {
 				uncertainSessions := make(map[string]bool)
 				for _, row := range hourUsage {
-					at, parseErr := parseTimestamp(row.Timestamp)
+					at, parseErr := ParseTimestamp(row.Timestamp)
 					if parseErr == nil && !at.Before(hourStart) && at.Before(hourEnd) && uncertainSnapshots[reportingSnapshot{row.ClaudeMessageID, row.ClaudeRequestID}] {
 						uncertainSessions[row.SessionID] = true
 					}
@@ -676,7 +676,7 @@ func uncertainReportingSnapshots(
 	uncertain := make(map[reportingSnapshot]bool)
 	projects := make(map[reportingSnapshot]string)
 	for _, row := range copies {
-		at, err := parseTimestamp(row.Timestamp)
+		at, err := ParseTimestamp(row.Timestamp)
 		if row.ClaudeMessageID == "" || err != nil || at.Before(query.RangeStart) || !at.Before(query.EffectiveEnd) || !at.Before(query.RangeEnd) {
 			continue
 		}
@@ -1231,8 +1231,8 @@ func buildReportingFirstSeen(
 	}
 	for sessionID, sessionEvents := range eventsBySession {
 		for i := 1; i < len(sessionEvents); i++ {
-			previous, previousErr := parseTimestamp(sessionEvents[i-1].Timestamp)
-			current, currentErr := parseTimestamp(sessionEvents[i].Timestamp)
+			previous, previousErr := ParseTimestamp(sessionEvents[i-1].Timestamp)
+			current, currentErr := ParseTimestamp(sessionEvents[i].Timestamp)
 			if previousErr != nil || currentErr != nil {
 				continue
 			}
@@ -1248,7 +1248,7 @@ func buildReportingFirstSeen(
 
 	usageFirst := make(map[string]time.Time, len(sessions))
 	for _, row := range usage {
-		at, err := parseTimestamp(row.Timestamp)
+		at, err := ParseTimestamp(row.Timestamp)
 		if err == nil && !at.Before(start) && at.Before(end) {
 			setEarlierReportingTime(usageFirst, row.SessionID, at.UTC())
 		}
@@ -1261,7 +1261,7 @@ func buildReportingFirstSeen(
 
 	eventFirst := make(map[string]time.Time, len(sessions))
 	for _, event := range events {
-		at, err := parseTimestamp(event.Timestamp)
+		at, err := ParseTimestamp(event.Timestamp)
 		if err == nil && !at.Before(start) && at.Before(end) {
 			setEarlierReportingTime(eventFirst, event.SessionID, at.UTC())
 		}
@@ -1276,7 +1276,7 @@ func buildReportingFirstSeen(
 		if _, ok := sessionFirst[session.SessionID]; ok {
 			continue
 		}
-		if at, err := parseTimestamp(session.StartedAt); err == nil {
+		if at, err := ParseTimestamp(session.StartedAt); err == nil {
 			if at = at.UTC(); !at.Before(start) && at.Before(end) {
 				sessionFirst[session.SessionID] = at
 				continue
@@ -1307,7 +1307,7 @@ func buildReportingFirstSeen(
 		if event.Model == "" {
 			continue
 		}
-		if at, err := parseTimestamp(event.Timestamp); err == nil &&
+		if at, err := ParseTimestamp(event.Timestamp); err == nil &&
 			!at.Before(start) && at.Before(end) {
 			setEarlierReportingTime(modelFirst, event.Model, at.UTC())
 		}
@@ -1316,7 +1316,7 @@ func buildReportingFirstSeen(
 		if row.Model == "" {
 			continue
 		}
-		if at, err := parseTimestamp(row.Timestamp); err == nil &&
+		if at, err := ParseTimestamp(row.Timestamp); err == nil &&
 			!at.Before(start) && at.Before(end) {
 			setEarlierReportingTime(modelFirst, row.Model, at.UTC())
 		}
@@ -1586,7 +1586,7 @@ func reportingUsageForHour(
 	byProject := map[string]*reportingUsageAccum{}
 	hasRows := false
 	for _, row := range rows {
-		at, err := parseTimestamp(row.Timestamp)
+		at, err := ParseTimestamp(row.Timestamp)
 		if err != nil || at.Before(start) || !at.Before(end) {
 			continue
 		}

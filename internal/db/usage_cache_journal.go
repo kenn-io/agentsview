@@ -410,7 +410,7 @@ func usageSessionsWithoutRollup(ctx context.Context, q sessionExportQuerier, tim
 	if err != nil {
 		return nil, err
 	}
-	return scanStrings(rows)
+	return ScanStrings(rows)
 }
 
 func usageRollupWindowSessions(ctx context.Context, q sessionExportQuerier, timezoneID int64, filter UsageFilter) ([]string, error) {

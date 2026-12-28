@@ -109,7 +109,7 @@ func jointReportingHour(
 	}
 	end := start.Add(time.Hour)
 	for _, row := range usage {
-		at, err := parseTimestamp(row.Timestamp)
+		at, err := ParseTimestamp(row.Timestamp)
 		if err != nil || at.Before(start) || !at.Before(end) {
 			continue
 		}

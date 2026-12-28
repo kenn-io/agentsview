@@ -1,53 +1,34 @@
-package db
+package frictiondb
 
 import (
-	"context"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
-func replaceSessionFriction(
-	ctx context.Context, d *DB, sessionID string,
-	findings []FrictionFinding, rulesVersion, hash string,
-) error {
-	return d.UpdateSessionSignals(ctx, sessionID, SessionSignalUpdate{
-		Friction: &SessionFrictionUpdate{
-			Findings: findings, RulesVersion: rulesVersion, Hash: hash,
-		},
-	})
-}
-
-func assertFrictionRulesVersion(t *testing.T, d *DB, sessionID, want string) {
-	t.Helper()
-	session, err := d.GetSessionFull(t.Context(), sessionID)
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Equal(t, want, session.FrictionRulesVersion)
-}
-
 func TestFrictionSessionColumnsMigrateOnOldArchive(t *testing.T) {
 	t.Parallel()
-	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
-	execRawSQLite(t, path, "DROP INDEX idx_sessions_friction_rules_version")
+	path := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), nil)
+	coretest.ExecRawSQLite(t, path, "DROP INDEX idx_sessions_friction_rules_version")
 	for _, c := range []string{
 		"friction_count", "friction_rules_version", "friction_hash",
 	} {
-		execRawSQLite(t, path, "ALTER TABLE sessions DROP COLUMN "+c)
+		coretest.ExecRawSQLite(t, path, "ALTER TABLE sessions DROP COLUMN "+c)
 	}
-	execRawSQLite(t, path, "DROP TABLE friction_findings")
+	coretest.ExecRawSQLite(t, path, "DROP TABLE friction_findings")
 
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	insertSession(t, d, "s1", "proj")
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	s, err := d.GetSessionFull(t.Context(), "s1")
 	require.NoError(t, err)
@@ -55,7 +36,7 @@ func TestFrictionSessionColumnsMigrateOnOldArchive(t *testing.T) {
 	assert.Zero(t, s.FrictionCount)
 	assert.Empty(t, s.FrictionRulesVersion)
 	assert.Empty(t, s.FrictionHash)
-	plan := strings.Join(explainQueryPlan(t, d, countStaleFrictionSessionsSQL, friction.RulesVersion, friction.SkippedRulesVersion), "\n")
+	plan := strings.Join(coretest.ExplainQueryPlan(t, d, countStaleFrictionSessionsSQL, friction.RulesVersion, friction.SkippedRulesVersion), "\n")
 	assert.NotContains(t, plan, "SCAN sessions", "upgraded archives must also seek stale versions")
 	assert.Contains(t, plan, "SEARCH sessions")
 	for _, table := range []string{"friction_findings"} {
@@ -68,70 +49,15 @@ func TestFrictionSessionColumnsMigrateOnOldArchive(t *testing.T) {
 	}
 }
 
-func TestReplaceSessionMessagesRevokesFrictionVersion(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
-		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "first"},
-	}))
-	_, err := d.Writer().Exec(ctx,
-		`UPDATE sessions SET friction_rules_version = 'friction-v1',
-		 friction_hash = 'h' WHERE id = 's1'`)
-	require.NoError(t, err)
-
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
-		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "changed"},
-	}))
-
-	var version string
-	require.NoError(t, d.Reader().QueryRow(ctx,
-		"SELECT friction_rules_version FROM sessions WHERE id = 's1'",
-	).Scan(&version))
-	assert.Empty(t, version, "a transcript change must force a friction recompute")
-}
-
-func frictionFixture(sessionID string) []FrictionFinding {
-	ord, call := 3, 0
-	at := time.Date(2026, 9, 16, 1, 35, 0, 120000000, time.UTC)
-	findings := []FrictionFinding{
-		{
-			SessionID: sessionID, Kind: "correction",
-			Detector: "correction.coding", MessageOrdinal: &ord,
-			Text: "no, use the other config file", OccurredAt: &at,
-			Title:       "[friction/correction] " + sessionID + ": no, use the other config file",
-			Fingerprint: "fl1:aa", Seq: 0,
-		},
-		{
-			SessionID: sessionID, Kind: "error", Detector: "error",
-			MessageOrdinal: &ord, CallIndex: &call, ToolName: "Bash",
-			Text:  `{"error":"boom","success":false}`,
-			Title: "[friction/error] Bash: boom", Fingerprint: "fl1:bb",
-			Seq: 1,
-		},
-		{
-			SessionID: sessionID, Kind: "pattern",
-			Detector:    "pattern.iteration_runaway",
-			Label:       "iteration_runaway",
-			Text:        "iteration runaway: 150 tool calls with no intervening user message",
-			Evidence:    "150 tool calls without a user message 09:00-09:40",
-			Title:       "[friction/pattern] " + sessionID + ": iteration runaway",
-			Fingerprint: "fl1:cc", Seq: 2,
-		},
-	}
-	return findings
-}
-
 func TestReplaceSessionFrictionRoundTrip(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	findings := frictionFixture("s1")
-	hash := FrictionHash(findings, friction.RulesVersion)
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	findings := coretest.FrictionFixture("s1")
+	hash := db.FrictionHash(findings, friction.RulesVersion)
 
-	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "s1", findings,
 		friction.RulesVersion, hash))
 
 	got, err := d.SessionFrictionFindings(ctx, "s1")
@@ -148,8 +74,8 @@ func TestReplaceSessionFrictionRoundTrip(t *testing.T) {
 	assert.Equal(t, hash, s.FrictionHash)
 
 	// Replace with nothing: rows go away, version stays current.
-	emptyHash := FrictionHash(nil, friction.RulesVersion)
-	require.NoError(t, replaceSessionFriction(ctx, d, "s1", nil,
+	emptyHash := db.FrictionHash(nil, friction.RulesVersion)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "s1", nil,
 		friction.RulesVersion, emptyHash))
 	got, err = d.SessionFrictionFindings(ctx, "s1")
 	require.NoError(t, err)
@@ -160,13 +86,13 @@ func TestReplaceSessionFrictionAtRevisionUnchangedPreservesModification(t *testi
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	findings := frictionFixture("s1")
-	u := SessionFrictionUpdate{
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	findings := coretest.FrictionFixture("s1")
+	u := db.SessionFrictionUpdate{
 		Findings: findings, RulesVersion: friction.RulesVersion,
-		Hash: FrictionHash(findings, friction.RulesVersion),
+		Hash: db.FrictionHash(findings, friction.RulesVersion),
 	}
-	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "s1", findings,
 		u.RulesVersion, u.Hash))
 	expected, err := d.GetSessionFull(ctx, "s1")
 	require.NoError(t, err)
@@ -191,7 +117,7 @@ func TestReplaceSessionFrictionAtRevisionUnchangedPreservesModification(t *testi
 	assert.Equal(t, before, createdAt, "unchanged findings must keep their stored rows")
 
 	u.Findings[0].Text = "use the second config file"
-	u.Hash = FrictionHash(u.Findings, u.RulesVersion)
+	u.Hash = db.FrictionHash(u.Findings, u.RulesVersion)
 	applied, err = d.ReplaceSessionFrictionAtRevision(ctx, *expected, u)
 	require.NoError(t, err)
 	require.True(t, applied)
@@ -204,78 +130,20 @@ func TestReplaceSessionFrictionAtRevisionUnchangedPreservesModification(t *testi
 	assert.Equal(t, "use the second config file", stored[0].Text)
 }
 
-func TestFrictionHash(t *testing.T) {
-	findings := frictionFixture("s1")
-	base := FrictionHash(findings, friction.RulesVersion)
-	require.Len(t, base, 64)
-	tests := []struct {
-		name   string
-		mutate func(f []FrictionFinding) ([]FrictionFinding, string)
-	}{
-		{"text", func(f []FrictionFinding) ([]FrictionFinding, string) {
-			f[0].Text += "!"
-			return f, friction.RulesVersion
-		}},
-		{"ordinal nil vs zero", func(f []FrictionFinding) ([]FrictionFinding, string) {
-			zero := 0
-			f[2].MessageOrdinal = &zero
-			return f, friction.RulesVersion
-		}},
-		{"order", func(f []FrictionFinding) ([]FrictionFinding, string) {
-			f[0], f[1] = f[1], f[0]
-			return f, friction.RulesVersion
-		}},
-		{"rules version", func(f []FrictionFinding) ([]FrictionFinding, string) {
-			return f, friction.RulesVersion + "-next"
-		}},
-		{"field boundary", func(f []FrictionFinding) ([]FrictionFinding, string) {
-			f[1].ToolName, f[1].Label = "Bas", "h"
-			return f, friction.RulesVersion
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f, rv := tt.mutate(frictionFixture("s1"))
-			assert.NotEqual(t, base, FrictionHash(f, rv))
-		})
-	}
-	t.Run("session id and row rules version ignored", func(t *testing.T) {
-		f := frictionFixture("other")
-		for i := range f {
-			f[i].Title = findings[i].Title
-			f[i].RulesVersion = "anything"
-		}
-		assert.Equal(t, base, FrictionHash(f, friction.RulesVersion))
-	})
-}
-
-func TestFrictionHashEncoding(t *testing.T) {
-	t.Parallel()
-	findings := []FrictionFinding{{
-		Kind: "error", Detector: "error", MessageOrdinal: new(0),
-		ToolName: "Bash", Text: "é:bad", Title: "failure", Fingerprint: "fl1:x",
-		OccurredAt: new(time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)),
-	}}
-	// Fixed digests of the length-prefixed UTF-8 fields. Encoding changes would
-	// otherwise make unchanged findings trigger another mirror push.
-	assert.Equal(t, "ac8a122b3470eb85ca9ad372af8e804b76a25f2779b9ea9a8ea95d047e58604f",
-		FrictionHash(findings, "rules-a"))
-}
-
 func TestReplaceSessionFrictionLargeSet(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	seed := frictionFixture("s1")
-	findings := make([]FrictionFinding, 151)
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	seed := coretest.FrictionFixture("s1")
+	findings := make([]db.FrictionFinding, 151)
 	for i := range findings {
 		findings[i] = seed[i%len(seed)]
 		findings[i].Seq = i
 		findings[i].RulesVersion = "rules-a"
 	}
-	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
-		"rules-a", FrictionHash(findings, "rules-a")))
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "s1", findings,
+		"rules-a", db.FrictionHash(findings, "rules-a")))
 	got, err := d.SessionFrictionFindings(ctx, "s1")
 	require.NoError(t, err)
 	assert.Equal(t, findings, got)
@@ -285,23 +153,23 @@ func TestUpdateSessionSignalsPersistsFriction(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	findings := frictionFixture("s1")
-	hash := FrictionHash(findings, friction.RulesVersion)
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	findings := coretest.FrictionFixture("s1")
+	hash := db.FrictionHash(findings, friction.RulesVersion)
 
 	// Friction nil leaves stored friction alone.
-	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "s1", findings,
 		friction.RulesVersion, hash))
-	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", SessionSignalUpdate{}))
+	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", db.SessionSignalUpdate{}))
 	got, err := d.SessionFrictionFindings(ctx, "s1")
 	require.NoError(t, err)
 	assert.Len(t, got, 3)
 
 	// Friction set replaces it in the signal transaction.
-	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", SessionSignalUpdate{
-		Friction: &SessionFrictionUpdate{
+	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", db.SessionSignalUpdate{
+		Friction: &db.SessionFrictionUpdate{
 			Findings: findings[:1], RulesVersion: friction.RulesVersion,
-			Hash: FrictionHash(findings[:1], friction.RulesVersion),
+			Hash: db.FrictionHash(findings[:1], friction.RulesVersion),
 		},
 	}))
 	got, err = d.SessionFrictionFindings(ctx, "s1")
@@ -313,11 +181,11 @@ func TestReplaceSessionFrictionUsageOnlySettlesEmpty(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
+	coretest.InsertSession(t, d.DB, "s1", "proj")
 	d.SetArchiveContent(config.ArchiveContentUsage)
-	findings := frictionFixture("s1")
+	findings := coretest.FrictionFixture("s1")
 
-	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "s1", findings,
 		friction.RulesVersion, "ignored"))
 
 	got, err := d.SessionFrictionFindings(ctx, "s1")
@@ -327,24 +195,24 @@ func TestReplaceSessionFrictionUsageOnlySettlesEmpty(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, s.FrictionCount)
 	assert.Equal(t, friction.RulesVersion, s.FrictionRulesVersion)
-	assert.Equal(t, FrictionHash(nil, friction.RulesVersion), s.FrictionHash)
+	assert.Equal(t, db.FrictionHash(nil, friction.RulesVersion), s.FrictionHash)
 }
 
 func TestReplaceSessionFrictionAtRevision(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
+	coretest.InsertSession(t, d.DB, "s1", "proj")
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []db.Message{
 		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "hello"},
 	}))
 	s, err := d.GetSessionFull(ctx, "s1")
 	require.NoError(t, err)
 	require.NotNil(t, s.TranscriptRevision)
-	findings := frictionFixture("s1")
-	u := SessionFrictionUpdate{
+	findings := coretest.FrictionFixture("s1")
+	u := db.SessionFrictionUpdate{
 		Findings: findings, RulesVersion: friction.RulesVersion,
-		Hash: FrictionHash(findings, friction.RulesVersion),
+		Hash: db.FrictionHash(findings, friction.RulesVersion),
 	}
 
 	stale := *s
@@ -396,29 +264,29 @@ func TestReplaceSessionFrictionAtRevisionRejectsDerivedInputChanges(t *testing.T
 			d := testDB(t)
 			ctx := t.Context()
 			id := "friction-input-race"
-			insertSession(t, d, id, "proj")
-			require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{
+			coretest.InsertSession(t, d.DB, id, "proj")
+			require.NoError(t, d.ReplaceSessionMessages(ctx, id, []db.Message{
 				{SessionID: id, Ordinal: 0, Role: "user", Content: "hello"},
 			}))
 			expected, err := d.GetSessionFull(ctx, id)
 			require.NoError(t, err)
 			require.NotNil(t, expected)
 
-			baseline := frictionFixture(id)
-			require.NoError(t, replaceSessionFriction(ctx, d, id, baseline,
-				"friction-v1", FrictionHash(baseline, "friction-v1"),
+			baseline := coretest.FrictionFixture(id)
+			require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, id, baseline,
+				"friction-v1", db.FrictionHash(baseline, "friction-v1"),
 			))
 			_, err = d.Writer().ExecContext(ctx, tc.query, id)
 			require.NoError(t, err)
 
-			stale := []FrictionFinding{{
+			stale := []db.FrictionFinding{{
 				SessionID: id, Kind: "correction", Detector: "correction.coding",
 				Text: "stale finding", Title: "stale finding",
 				Fingerprint: "stale-finding",
 			}}
-			update := SessionFrictionUpdate{
+			update := db.SessionFrictionUpdate{
 				Findings: stale, RulesVersion: "friction-v1",
-				Hash: FrictionHash(stale, "friction-v1"),
+				Hash: db.FrictionHash(stale, "friction-v1"),
 			}
 			applied, err := d.ReplaceSessionFrictionAtRevision(ctx, *expected, update)
 			require.NoError(t, err)
@@ -437,53 +305,29 @@ func TestReplaceSessionFrictionAtRevisionRejectsDerivedInputChanges(t *testing.T
 	}
 }
 
-func TestUpsertSessionHierarchyChangeInvalidatesFriction(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	session := Session{
-		ID: "child", Project: "proj", Machine: "local", Agent: "claude",
-	}
-	require.NoError(t, d.UpsertSession(ctx, session))
-	require.NoError(t, replaceSessionFriction(ctx, d, session.ID, nil,
-		friction.RulesVersion,
-		FrictionHash(nil, friction.RulesVersion)))
-
-	parent := "parent"
-	session.ParentSessionID = &parent
-	session.RelationshipType = "subagent"
-	require.NoError(t, d.UpsertSession(ctx, session))
-	stored, err := d.GetSessionFull(ctx, session.ID)
-	require.NoError(t, err)
-	assert.Equal(t, parent, *stored.ParentSessionID)
-	assert.Equal(t, "subagent", stored.RelationshipType)
-	assert.Empty(t, stored.FrictionRulesVersion,
-		"a hierarchy change must queue friction recomputation")
-}
-
 func TestUpsertSessionFrictionFreshness(t *testing.T) {
 	tests := []struct {
 		name      string
-		update    func(*Session)
+		update    func(*db.Session)
 		wantStale bool
 	}{
-		{name: "agent", update: func(s *Session) { s.Agent = "codex" }, wantStale: true},
-		{name: "machine", update: func(s *Session) { s.Machine = "remote" }},
-		{name: "project", update: func(s *Session) { s.Project = "other-project" }},
-		{name: "cwd", update: func(s *Session) { s.Cwd = "/other/workspace" }},
+		{name: "agent", update: func(s *db.Session) { s.Agent = "codex" }, wantStale: true},
+		{name: "machine", update: func(s *db.Session) { s.Machine = "remote" }},
+		{name: "project", update: func(s *db.Session) { s.Project = "other-project" }},
+		{name: "cwd", update: func(s *db.Session) { s.Cwd = "/other/workspace" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			session := Session{
+			session := db.Session{
 				ID: "session", Project: "project", Machine: "local",
 				Agent: "claude", Cwd: "/workspace",
 			}
 			require.NoError(t, d.UpsertSession(ctx, session))
-			require.NoError(t, replaceSessionFriction(ctx, d, session.ID,
+			require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, session.ID,
 				nil, friction.RulesVersion,
-				FrictionHash(nil, friction.RulesVersion)))
+				db.FrictionHash(nil, friction.RulesVersion)))
 			stored, err := d.GetSessionFull(ctx, session.ID)
 			require.NoError(t, err)
 			require.Equal(t, friction.RulesVersion, stored.FrictionRulesVersion,
@@ -499,11 +343,11 @@ func TestUpsertSessionFrictionFreshness(t *testing.T) {
 					"changing the detector must queue recomputation")
 			} else {
 				assert.Empty(t, stale, "display metadata does not affect friction findings")
-				assertFrictionRulesVersion(t, d, session.ID, friction.RulesVersion)
+				coretest.AssertFrictionRulesVersion(t, d.DB, session.ID, friction.RulesVersion)
 			}
-			applied, err := d.ReplaceSessionFrictionAtRevision(ctx, *stored, SessionFrictionUpdate{
+			applied, err := d.ReplaceSessionFrictionAtRevision(ctx, *stored, db.SessionFrictionUpdate{
 				RulesVersion: friction.RulesVersion,
-				Hash:         FrictionHash(nil, friction.RulesVersion),
+				Hash:         db.FrictionHash(nil, friction.RulesVersion),
 			})
 			require.NoError(t, err)
 			assert.Equal(t, !tt.wantStale, applied,
@@ -517,19 +361,19 @@ func TestStaleFrictionSessions(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"a", "b", "c", "c-skipped", "empty"} {
-		insertSession(t, d, id, "proj")
+		coretest.InsertSession(t, d.DB, id, "proj")
 	}
 	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET message_count = 0 WHERE id = 'empty'`)
 	require.NoError(t, err)
-	require.NoError(t, replaceSessionFriction(ctx, d, "b", nil,
-		friction.RulesVersion, FrictionHash(nil, friction.RulesVersion)))
-	require.NoError(t, replaceSessionFriction(ctx, d, "c", nil,
-		"friction-v1", FrictionHash(nil, "friction-v1")))
-	require.NoError(t, replaceSessionFriction(ctx, d, "c-skipped", nil,
-		"friction-v1:skipped", FrictionHash(nil, "friction-v1:skipped")))
-	insertSession(t, d, "skipped", "proj")
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "b", nil,
+		friction.RulesVersion, db.FrictionHash(nil, friction.RulesVersion)))
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "c", nil,
+		"friction-v1", db.FrictionHash(nil, "friction-v1")))
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "c-skipped", nil,
+		"friction-v1:skipped", db.FrictionHash(nil, "friction-v1:skipped")))
+	coretest.InsertSession(t, d.DB, "skipped", "proj")
 	skipped := SkippedFriction()
-	require.NoError(t, replaceSessionFriction(ctx, d, "skipped", nil,
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "skipped", nil,
 		skipped.RulesVersion, skipped.Hash))
 
 	current, err := strconv.Atoi(strings.TrimPrefix(friction.RulesVersion, "friction-v"))
@@ -537,9 +381,9 @@ func TestStaleFrictionSessions(t *testing.T) {
 	next := "friction-v" + strconv.Itoa(current+1)
 	// Text order puts friction-v10 below friction-v7; newer rules still win.
 	for _, newer := range []string{"friction-v10", "friction-v10:skipped", next} {
-		insertSession(t, d, newer, "proj")
-		require.NoError(t, replaceSessionFriction(ctx, d, newer, nil,
-			newer, FrictionHash(nil, newer)))
+		coretest.InsertSession(t, d.DB, newer, "proj")
+		require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, newer, nil,
+			newer, db.FrictionHash(nil, newer)))
 	}
 
 	ids, err := d.StaleFrictionSessions(ctx, 10)
@@ -592,10 +436,10 @@ func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
 			count, err := d.CountStaleFrictionSessions(ctx)
 			require.NoError(t, err)
 			assert.Zero(t, count)
-			plan := strings.Join(explainQueryPlan(t, d, countStaleFrictionSessionsSQL, friction.RulesVersion, friction.SkippedRulesVersion), "\n")
+			plan := strings.Join(coretest.ExplainQueryPlan(t, d.DB, countStaleFrictionSessionsSQL, friction.RulesVersion, friction.SkippedRulesVersion), "\n")
 			assert.NotContains(t, plan, "SCAN sessions", "completed archives must not scan current sessions")
 			assert.Contains(t, plan, "SEARCH sessions")
-			plan = strings.Join(explainQueryPlan(t, d, staleFrictionSessionsSQL, friction.RulesVersion, friction.SkippedRulesVersion, 20), "\n")
+			plan = strings.Join(coretest.ExplainQueryPlan(t, d.DB, staleFrictionSessionsSQL, friction.RulesVersion, friction.SkippedRulesVersion, 20), "\n")
 			assert.NotContains(t, plan, "SCAN sessions", "backfill pages must not walk current sessions")
 			assert.Contains(t, plan, "idx_sessions_friction_rules_version",
 				"backfill pages seek the version index rather than walking ids")
@@ -615,20 +459,21 @@ func TestOrphanCopyPreservesFriction(t *testing.T) {
 	dir := t.TempDir()
 	ctx := t.Context()
 	srcPath := filepath.Join(dir, "old.db")
-	src, err := Open(ctx, srcPath)
+	src, err := db.Open(ctx, srcPath)
 	require.NoError(t, err)
-	insertSession(t, src, "s1", "proj")
-	insertMessages(t, src, userMsg("s1", 0, "hello"), asstMsg("s1", 1, "reply"))
-	findings := frictionFixture("s1")
-	hash := FrictionHash(findings, friction.RulesVersion)
-	require.NoError(t, replaceSessionFriction(ctx, src, "s1", findings,
+	coretest.InsertSession(t, src, "s1", "proj")
+	coretest.InsertMessages(t, src, coretest.UserMsg("s1", 0, "hello"), coretest.AsstMsg("s1", 1, "reply"))
+	findings := coretest.FrictionFixture("s1")
+	hash := db.FrictionHash(findings, friction.RulesVersion)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, src, "s1", findings,
 		friction.RulesVersion, hash))
 	_, err = src.Writer().Exec(ctx,
 		"UPDATE friction_findings SET created_at = '2020-01-01T00:00:00.000Z'")
 	require.NoError(t, err)
 	require.NoError(t, src.Close())
 
-	dst, err := Open(ctx, filepath.Join(dir, "new.db"))
+	dstCore, err := db.Open(ctx, filepath.Join(dir, "new.db"))
+	dst := New(dstCore)
 	require.NoError(t, err)
 	defer dst.Close()
 	count, err := dst.CopyOrphanedDataFrom(t.Context(), srcPath)
@@ -657,14 +502,14 @@ func TestOrphanCopyOfRemappedCodexPageLeavesFrictionStale(t *testing.T) {
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	ctx := t.Context()
 	src := testDB(t)
-	insertSession(t, src, thread, "project", func(s *Session) {
+	coretest.InsertSession(t, src.DB, thread, "project", func(s *db.Session) {
 		s.Agent = "codex"
 		s.FilePath = new(filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+page[len("codex:"):]+".jsonl"))
 	})
-	insertMessages(t, src, userMsg(thread, 0, "hello"), asstMsg(thread, 1, "reply"))
-	findings := frictionFixture(thread)
-	require.NoError(t, replaceSessionFriction(ctx, src, thread, findings,
-		friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
+	coretest.InsertMessages(t, src.DB, coretest.UserMsg(thread, 0, "hello"), coretest.AsstMsg(thread, 1, "reply"))
+	findings := coretest.FrictionFixture(thread)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, src.DB, thread, findings,
+		friction.RulesVersion, db.FrictionHash(findings, friction.RulesVersion)))
 	_, err := src.Writer().Exec(ctx, "PRAGMA user_version=130")
 	require.NoError(t, err)
 
@@ -686,40 +531,13 @@ func TestOrphanCopyOfRemappedCodexPageLeavesFrictionStale(t *testing.T) {
 	assert.Equal(t, []string{page}, stale)
 }
 
-func TestOrphanCopyFromArchiveWithoutFrictionTables(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	ctx := t.Context()
-	srcPath := filepath.Join(dir, "old.db")
-	src, err := Open(ctx, srcPath)
-	require.NoError(t, err)
-	insertSession(t, src, "s1", "proj")
-	insertMessages(t, src, userMsg("s1", 0, "hello"))
-	require.NoError(t, src.Close())
-	execRawSQLite(t, srcPath, "DROP TABLE friction_findings")
-	execRawSQLite(t, srcPath, "DROP INDEX idx_sessions_friction_rules_version")
-	for _, c := range []string{"friction_count", "friction_rules_version", "friction_hash"} {
-		execRawSQLite(t, srcPath, "ALTER TABLE sessions DROP COLUMN "+c)
-	}
-
-	dst, err := Open(ctx, filepath.Join(dir, "new.db"))
-	require.NoError(t, err)
-	defer dst.Close()
-	count, err := dst.CopyOrphanedDataFrom(t.Context(), srcPath)
-	require.NoError(t, err)
-	require.Equal(t, 1, count)
-	s, err := dst.GetSessionFull(ctx, "s1")
-	require.NoError(t, err)
-	assert.Empty(t, s.FrictionRulesVersion, "an old source leaves the session stale for backfill")
-}
-
 func TestTrashedCopyPreservesFriction(t *testing.T) {
 	t.Parallel()
 	src := testDB(t)
-	insertSession(t, src, "s1", "proj")
-	findings := frictionFixture("s1")
-	hash := FrictionHash(findings, friction.RulesVersion)
-	require.NoError(t, replaceSessionFriction(t.Context(), src, "s1", findings,
+	coretest.InsertSession(t, src.DB, "s1", "proj")
+	findings := coretest.FrictionFixture("s1")
+	hash := db.FrictionHash(findings, friction.RulesVersion)
+	require.NoError(t, coretest.ReplaceSessionFriction(t.Context(), src.DB, "s1", findings,
 		friction.RulesVersion, hash))
 	require.NoError(t, src.SoftDeleteSession(t.Context(), "s1"))
 
@@ -736,55 +554,6 @@ func TestTrashedCopyPreservesFriction(t *testing.T) {
 	assert.Equal(t, hash, s.FrictionHash)
 }
 
-// A background review can stamp a session current before a deferred signal
-// recompute changes its context pressure, which friction review reads.
-func TestSignalUpdateChangingPressureLeavesFrictionStale(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	low, high := 0.4, 0.97
-	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", SessionSignalUpdate{
-		ContextPressureMax: &low,
-		Friction:           &SessionFrictionUpdate{RulesVersion: friction.RulesVersion, Hash: "reviewed"},
-	}))
-	assertFrictionRulesVersion(t, d, "s1", friction.RulesVersion)
-
-	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", SessionSignalUpdate{ContextPressureMax: &low}))
-	assertFrictionRulesVersion(t, d, "s1", friction.RulesVersion)
-
-	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", SessionSignalUpdate{ContextPressureMax: &high}))
-	assertFrictionRulesVersion(t, d, "s1", "")
-}
-
-// A launcher-supplied parent makes a session a subagent, which friction
-// review reads, so setting or clearing it sends the session back for review.
-func TestSessionExternalParentInvalidatesFriction(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	insertSession(t, d, "manager", "proj")
-	insertSession(t, d, "worker", "proj")
-	reviewed := func() {
-		t.Helper()
-		require.NoError(t, replaceSessionFriction(ctx, d, "worker", nil,
-			friction.RulesVersion, FrictionHash(nil, friction.RulesVersion)))
-		assertFrictionRulesVersion(t, d, "worker", friction.RulesVersion)
-	}
-
-	reviewed()
-	link, err := d.SetSessionExternalParent(ctx, "worker", "manager")
-	require.NoError(t, err)
-	require.True(t, link.Changed)
-	assertFrictionRulesVersion(t, d, "worker", "")
-
-	reviewed()
-	link, err = d.ClearSessionExternalParent(ctx, "worker")
-	require.NoError(t, err)
-	require.True(t, link.Changed)
-	assertFrictionRulesVersion(t, d, "worker", "")
-}
-
 // A legacy revert page whose source ID was retired moves to its canonical page
 // ID through a separate link step. It must start stale like any other session
 // restored under a new ID.
@@ -793,26 +562,26 @@ func TestOrphanCopyOfRetiredCodexSourceLeavesFrictionStale(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old.db")
-	src := testDBAtPath(t, srcPath, "src")
-	sourceID := "codex:" + legacyRoll1
-	insertSession(t, src, sourceID, "project", func(s *Session) {
+	src := coretest.OpenUnmanaged(t, srcPath, "src")
+	sourceID := "codex:" + coretest.LegacyRoll1
+	coretest.InsertSession(t, src, sourceID, "project", func(s *db.Session) {
 		s.Agent = "codex"
-		s.FilePath = legacyPageFile(legacyRoll1)
+		s.FilePath = coretest.LegacyPageFile(coretest.LegacyRoll1)
 	})
-	findings := frictionFixture(sourceID)
-	require.NoError(t, replaceSessionFriction(ctx, src, sourceID, findings,
-		friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
+	findings := coretest.FrictionFixture(sourceID)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, src, sourceID, findings,
+		friction.RulesVersion, db.FrictionHash(findings, friction.RulesVersion)))
 	_, err := src.Writer().Exec(ctx, `PRAGMA user_version = 133`)
 	require.NoError(t, err)
 	require.NoError(t, src.Close())
 
-	dst := testDBAtPath(t, filepath.Join(dir, "new.db"), "dst")
+	dst := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "new.db"), "dst"))
 	t.Cleanup(func() { dst.Close() })
-	insertSession(t, dst, "codex:"+legacyThread, "project", func(s *Session) { s.Agent = "codex" })
+	coretest.InsertSession(t, dst.DB, "codex:"+coretest.LegacyThread, "project", func(s *db.Session) { s.Agent = "codex" })
 	_, err = dst.CopyOrphanedDataFromExcluding(t.Context(), srcPath, nil)
 	require.NoError(t, err)
 
-	page := "codex:" + legacyThread + "_" + legacyRoll1
+	page := "codex:" + coretest.LegacyThread + "_" + coretest.LegacyRoll1
 	s, err := dst.GetSessionFull(ctx, page)
 	require.NoError(t, err)
 	require.NotNil(t, s)

@@ -66,7 +66,7 @@ func (db *DB) PendingImageText(ctx context.Context, processor string, now time.T
 	if err != nil {
 		return nil, err
 	}
-	return scanStrings(rows)
+	return ScanStrings(rows)
 }
 
 // ImageTextSources lists the row of every retained copy of an image in the order to try them.
@@ -199,7 +199,7 @@ func (db *DB) CopyImageTextFrom(ctx context.Context, sourcePath string) (bool, e
 	if _, err = conn.ExecContext(ctx, `ATTACH DATABASE ? AS old_db`, sourcePath); err != nil {
 		return false, err
 	}
-	defer func() { _, _ = execWithoutCancel(ctx, conn, `DETACH DATABASE old_db`) }()
+	defer func() { _, _ = ExecWithoutCancel(ctx, conn, `DETACH DATABASE old_db`) }()
 	var enabled bool
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM old_db.stats WHERE key=? AND value!=0)`, imageTextBackfillKey).Scan(&enabled); err != nil {
 		return false, err

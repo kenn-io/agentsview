@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/update"
 
@@ -315,7 +316,7 @@ func (s *Server) humaGetVersion(
 	_, version.SessionStatsAvailable = s.db.(*archivedb.DB)
 	version.FrictionAvailable = s.frictionRunner != nil
 	version.FrictionCanEnable = !version.FrictionAvailable && s.frictionCanEnable() && s.frictionRunAllowed(ctx)
-	_, version.FrictionReadable = s.db.(db.FrictionReader)
+	_, version.FrictionReadable = s.db.(frictiondb.FrictionReader)
 	version.FrictionBuildAllowed = version.FrictionAvailable && s.frictionRunAllowed(ctx)
 	if restrictedIngress(ctx) {
 		// The restricted allowlist has no friction routes.

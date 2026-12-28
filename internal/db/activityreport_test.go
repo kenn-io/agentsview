@@ -46,7 +46,7 @@ func TestActivityReportSecondReadLane(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		for range bulkReadSlots {
-			release, err := d.acquireBulkRead(ctx)
+			release, err := d.AcquireBulkRead(ctx)
 			require.NoError(t, err)
 			defer release()
 		}
@@ -63,7 +63,7 @@ func TestActivityReportSecondReadLane(t *testing.T) {
 			defer cancel()
 			if busy {
 				for range bulkReadSlots - 1 {
-					release, err := d.acquireBulkRead(ctx)
+					release, err := d.AcquireBulkRead(ctx)
 					require.NoError(t, err)
 					defer release()
 				}
@@ -1001,7 +1001,7 @@ func TestSortActivityReportUsageCandidatesMatchesStableSort(t *testing.T) {
 	candidates := make([]activityReportUsageCandidate, 500)
 	for i := range candidates {
 		ts := stamps[rng.IntN(len(stamps))]
-		parsed, err := parseTimestamp(ts)
+		parsed, err := ParseTimestamp(ts)
 		candidates[i] = activityReportUsageCandidate{
 			scan: dailyUsageScanRow{
 				sessionID:   []string{"a", "b", "c"}[rng.IntN(3)],

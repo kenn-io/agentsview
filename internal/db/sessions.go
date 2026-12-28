@@ -1637,7 +1637,7 @@ func (db *DB) ExcludedSessionIDs(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("listing excluded session ids: %w", err)
 	}
 	defer rows.Close()
-	return scanStrings(rows)
+	return ScanStrings(rows)
 }
 
 const sessionTrashedQuery = `SELECT EXISTS (
@@ -2942,7 +2942,7 @@ func linkSubagentsTx(ctx context.Context, tx sessionWriter, query string, args .
 	if err != nil {
 		return nil, err
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -3298,7 +3298,7 @@ func (db *DB) SubagentChildSessionIDs(ctx context.Context, ids []string) ([]stri
 		return nil, nil
 	}
 	var children []string
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.Reader().Query(ctx, `
 			SELECT DISTINCT tc.subagent_session_id
@@ -8151,7 +8151,7 @@ func (db *DB) SessionProjectsByIDs(
 	if len(ids) == 0 {
 		return out, nil
 	}
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := db.Reader().QueryContext(ctx,
 			"SELECT id, project FROM sessions WHERE id IN "+placeholders, args...)
@@ -8231,7 +8231,7 @@ func (db *DB) loadSessionMirrorSnapshot(ctx context.Context, id string, afterSes
 	if err := tx.QueryRowContext(ctx, `SELECT `+activityLaunchedSQL()+` FROM sessions s WHERE s.id = ?`, id).Scan(&result.IsLaunched); err != nil {
 		return nil, err
 	}
-	if result.Messages, err = allMessagesWithQuerier(ctx, tx, id, selectMessageCols); err != nil {
+	if result.Messages, err = AllMessagesWithQuerier(ctx, tx, id, selectMessageCols); err != nil {
 		return nil, err
 	}
 	if result.Usage, err = usageEventsWithQuerier(ctx, tx, id, 0); err != nil {

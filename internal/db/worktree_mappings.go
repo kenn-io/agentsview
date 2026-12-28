@@ -426,7 +426,7 @@ func (db *DB) CopyWorktreeProjectMappingsFrom(ctx context.Context, sourcePath st
 		return fmt.Errorf("attaching source db: %w", err)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
+		_, _ = ExecWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
 	}()
 
 	tx, err := conn.BeginTx(ctx, nil)

@@ -320,7 +320,7 @@ func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) er
 		return fmt.Errorf("attaching archive identity source: %w", err)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE identity_source")
+		_, _ = ExecWithoutCancel(ctx, conn, "DETACH DATABASE identity_source")
 	}()
 
 	type metadataRow struct {
@@ -2042,7 +2042,7 @@ func (db *DB) listProjectIdentityObservationsFrom(
 	slices.Sort(sorted)
 	sorted = slices.Compact(sorted)
 	var out []export.ProjectIdentityObservation
-	err := queryChunked(sorted, func(chunk []string) error {
+	err := QueryChunked(sorted, func(chunk []string) error {
 		part, err := listProjectIdentityObservationsChunk(ctx, q, chunk)
 		if err != nil {
 			return err
@@ -2243,7 +2243,7 @@ func loadExportProjectReferencesWithDetails(
 	if memo == nil {
 		memo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
 	}
-	err := queryChunked(sessionIDs, func(chunk []string) error {
+	err := QueryChunked(sessionIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := q.QueryContext(ctx, `
 			SELECT session_id, project, machine, root_path, git_remote,

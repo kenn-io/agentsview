@@ -69,7 +69,7 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 	if err != nil {
 		return nil, err
 	}
-	err = queryChunked(ids, func(chunk []string) error {
+	err = QueryChunked(ids, func(chunk []string) error {
 		encoded, err := json.Marshal(chunk)
 		if err != nil {
 			return err
@@ -121,7 +121,7 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		ids = append(ids, session.SessionID)
 		result[session.SessionID] = []reportingReply{{start: 0, end: math.MaxInt}}
 	}
-	err := queryChunked(ids, func(chunk []string) error {
+	err := QueryChunked(ids, func(chunk []string) error {
 		encoded, err := json.Marshal(chunk)
 		if err != nil {
 			return err
@@ -159,7 +159,7 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 				rows.Close()
 				return err
 			}
-			references, err := decodeRepositoryTouches(raw)
+			references, err := DecodeRepositoryTouches(raw)
 			if err != nil {
 				rows.Close()
 				return fmt.Errorf("decode repository touch: %w", err)
@@ -524,7 +524,7 @@ func reportingCatalogInputs(gapSeconds float64, date time.Time, replies reportin
 	for id, items := range replies {
 		for _, reply := range items {
 			for _, touch := range reply.touches {
-				at, err := parseTimestamp(touch.timestamp)
+				at, err := ParseTimestamp(touch.timestamp)
 				if err == nil && !at.Before(date) && at.Before(end) {
 					index := int(at.Sub(date) / time.Hour)
 					hours[index] = append(hours[index], reportingTimedTouch{id, touch})
@@ -569,7 +569,7 @@ func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, 
 		mark(candidate.SessionID, candidate.StartOrdinal)
 	}
 	for _, row := range usage {
-		if at, err := parseTimestamp(row.Timestamp); err == nil && !at.Before(start) && at.Before(end) {
+		if at, err := ParseTimestamp(row.Timestamp); err == nil && !at.Before(start) && at.Before(end) {
 			mark(row.SourceSessionID, int(row.MessageOrdinal))
 		}
 	}
@@ -624,7 +624,7 @@ func (c *hourlyTouchCatalog) add(id string, touch reportingTouch) {
 	if c.bySession[id] == nil {
 		c.bySession[id] = map[string]hourlyTouchChoice{}
 	}
-	at, err := parseTimestamp(touch.timestamp)
+	at, err := ParseTimestamp(touch.timestamp)
 	inHour := err == nil && !at.Before(c.start) && at.Before(c.end)
 	old, exists := c.bySession[id][touch.project]
 	if exists && (old.inHour && !inHour || old.inHour == inHour && old.ordinal > touch.ordinal) {
@@ -743,7 +743,7 @@ func scopedReplyFirstSeen(start, end time.Time, sessions map[string]activity.Ses
 		record(c.SessionID, model, c.Start, true)
 	}
 	for _, row := range usage {
-		if at, err := parseTimestamp(row.Timestamp); err == nil {
+		if at, err := ParseTimestamp(row.Timestamp); err == nil {
 			record(row.SessionID, row.Model, at, false)
 		}
 	}

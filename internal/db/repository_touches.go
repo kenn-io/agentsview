@@ -68,7 +68,7 @@ func encodeRepositoryTouches(call ToolCall) (any, error) {
 	return string(data), nil
 }
 
-func decodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
+func DecodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	if raw == "" {
 		return nil, nil
 	}
@@ -82,7 +82,7 @@ func decodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 // decodeArtifactRepositoryTouches removes local root keys from remote references
 // and withholds the rest of their local evidence.
 func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, error) {
-	refs, err := decodeRepositoryTouches(raw)
+	refs, err := DecodeRepositoryTouches(raw)
 	for i := range refs {
 		refs[i].PathExact = false
 	}
@@ -138,7 +138,7 @@ func (db *DB) LoadCodexForkRepositoryTouches(ctx context.Context, sessionID stri
 			if call.CallIndex != index || call.ToolUseID != id {
 				continue
 			}
-			call.RepositoryTouches, err = decodeRepositoryTouches(raw)
+			call.RepositoryTouches, err = DecodeRepositoryTouches(raw)
 			if err != nil {
 				return err
 			}
@@ -190,7 +190,7 @@ func loadRepositoryTouchCalls(tx transactionQueries, sessionID string) ([]reposi
 		if err := rows.Scan(&item.key.id, &item.key.index, &item.ordinal, &raw, &item.call.ToolName, &item.call.Category, &item.call.SubagentSessionID); err != nil {
 			return nil, err
 		}
-		item.refs, err = decodeRepositoryTouches(raw)
+		item.refs, err = DecodeRepositoryTouches(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -544,14 +544,14 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 
 // mergeRepositoryTouchValues merges stored evidence with a fresh observation.
 func mergeRepositoryTouchValues(savedRaw, observedRaw string, savedReadOnly bool) (any, error) {
-	saved, err := decodeRepositoryTouches(savedRaw)
+	saved, err := DecodeRepositoryTouches(savedRaw)
 	if err != nil {
 		return nil, err
 	}
 	if savedReadOnly {
 		saved = markRepositoryTouchesReadOnly(saved)
 	}
-	observed, err := decodeRepositoryTouches(observedRaw)
+	observed, err := DecodeRepositoryTouches(observedRaw)
 	if err != nil {
 		return nil, err
 	}

@@ -534,7 +534,7 @@ func TestConversationExportToolSummaryOnArchiveFromOlderVersion(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		names, err := scanStrings(rows)
+		names, err := ScanStrings(rows)
 		if err != nil {
 			return err
 		}

@@ -3059,7 +3059,7 @@ func TestGetSessionStatsReleasesBulkLaneBeforeOutcomeLookups(t *testing.T) {
 			}, 10*time.Second, 10*time.Millisecond)
 			assert.Zero(t, d.rawReader().Stats().InUse)
 			for range bulkReadSlots {
-				release, err := d.acquireBulkRead(ctx)
+				release, err := d.AcquireBulkRead(ctx)
 				require.NoError(t, err)
 				defer release()
 			}

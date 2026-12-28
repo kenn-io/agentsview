@@ -1092,7 +1092,7 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT repository_touches FROM tool_calls WHERE session_id = 'nested-live'`,
 	).Scan(&rawTouches))
-	stored, err := decodeRepositoryTouches(rawTouches)
+	stored, err := DecodeRepositoryTouches(rawTouches)
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
 	assert.Equal(t, "example.com/org/child-old", stored[0].Identity.NormalizedRemote)

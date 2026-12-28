@@ -434,7 +434,7 @@ func TestActivityReportKeptValidationWaitsForBulkReadPermit(t *testing.T) {
 
 	releases := make([]func(), 0, bulkReadSlots)
 	for range bulkReadSlots {
-		release, err := d.acquireBulkRead(t.Context())
+		release, err := d.AcquireBulkRead(t.Context())
 		require.NoError(t, err)
 		releases = append(releases, release)
 	}

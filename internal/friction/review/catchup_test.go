@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -255,7 +256,7 @@ func (s *countingReviewStore) FrictionPendingDates(ctx context.Context, first, l
 	return s.Store.FrictionPendingDates(ctx, first, last, loc)
 }
 
-func (s *countingReviewStore) FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]db.FrictionSubject, error) {
+func (s *countingReviewStore) FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]frictiondb.FrictionSubject, error) {
 	s.subjectReads++
 	return s.Store.FrictionSubjectsForDate(ctx, date, loc, includeDigested)
 }

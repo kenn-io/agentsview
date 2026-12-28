@@ -37,7 +37,7 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 			name:  "bulk read",
 			slots: bulkReadSlots,
 			acquire: func(d *DB, ctx context.Context) (func(), error) {
-				return d.acquireBulkRead(ctx)
+				return d.AcquireBulkRead(ctx)
 			},
 			lane:  func(d *DB) *readerLane { return &d.bulkReads },
 			stats: func(diag *walDiagnostics) *sql.DBStats { return &diag.bulkStats },

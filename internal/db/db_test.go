@@ -891,7 +891,7 @@ func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
 	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{{OccurredAt: "2026-07-28T10:00:00Z", Model: "a", OutputTokens: 7}}))
 	requireNoError(t, d.Close(), "close schema-only upgrade db")
 
-	conn, err := sql.Open(sqliteArchiveDriverName, path)
+	conn, err := sql.Open(SQLiteArchiveDriverName, path)
 	requireNoError(t, err, "open schema-only upgrade fixture")
 	_, err = conn.ExecContext(t.Context(), `
 		UPDATE sessions

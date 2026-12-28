@@ -274,7 +274,7 @@ func auditAutomatedMatchingHash(ctx context.Context,
 		return nil, nil, err
 	}
 
-	err = queryChunked(unresolved, func(ids []string) error {
+	err = QueryChunked(unresolved, func(ids []string) error {
 		placeholders, args := InPlaceholders(ids)
 		fullRows, err := w.Query(ctx,
 			`SELECT

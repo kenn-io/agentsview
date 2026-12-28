@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -50,8 +51,8 @@ func TestPGFrictionGroupsIncrementalUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	_, err = store.FrictionErrorGroups(ctx, "", 100)
-	require.ErrorIs(t, err, db.ErrFrictionGroupsUnavailable)
-	legacy, _, err := store.ListFrictionFindings(ctx, db.FrictionFindingFilter{Kind: "error"})
+	require.ErrorIs(t, err, frictiondb.ErrFrictionGroupsUnavailable)
+	legacy, _, err := store.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{Kind: "error"})
 	require.NoError(t, err)
 	require.Len(t, legacy, 2)
 

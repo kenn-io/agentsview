@@ -11,7 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/kata"
@@ -38,9 +38,9 @@ func seedClosedFrictionIssue(t *testing.T, d *archivedb.DB, s *katatest.Server, 
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), *digest, nil, nil))
 	closed := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
 	is := s.AddIssue(katatest.Issue{Title: "issue", Status: "closed", ClosedReason: "done", ClosedAt: &closed})
-	require.NoError(t, d.SaveFrictionIssueLink(t.Context(), db.FrictionIssueLink{
+	require.NoError(t, d.SaveFrictionIssueLink(t.Context(), frictiondb.FrictionIssueLink{
 		Fingerprint: fp, KataInstanceUID: "instance", KataProjectUID: "project", IssueUID: is.UID,
-		QualifiedID: "agentsview#" + is.ShortID, Source: db.FrictionIssueSourceManual, LinkedAt: closed,
+		QualifiedID: "agentsview#" + is.ShortID, Source: frictiondb.FrictionIssueSourceManual, LinkedAt: closed,
 	}))
 	return is.UID
 }

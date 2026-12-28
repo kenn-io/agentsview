@@ -1,4 +1,4 @@
-package db
+package frictiondb
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // Friction list paging defaults. The API clamps to the same bounds.
@@ -22,7 +24,7 @@ type FrictionReader interface {
 	GetFrictionDigest(ctx context.Context, date string) (*FrictionDigest, error)
 	LatestFrictionDigestDate(ctx context.Context) (string, error)
 	ListFrictionDigests(ctx context.Context, from, to string) ([]FrictionDigest, error)
-	ListFrictionFindings(ctx context.Context, f FrictionFindingFilter) ([]FrictionFinding, string, error)
+	ListFrictionFindings(ctx context.Context, f FrictionFindingFilter) ([]db.FrictionFinding, string, error)
 	ListFrictionPatterns(ctx context.Context, f FrictionPatternFilter) ([]FrictionPattern, string, error)
 }
 
@@ -88,7 +90,7 @@ func DecodeFrictionCursor(c string) (int, error) {
 	}
 	n, err := strconv.Atoi(c)
 	if err != nil || n < 0 {
-		return 0, fmt.Errorf("%w: friction cursor %q", ErrInvalidCursor, c)
+		return 0, fmt.Errorf("%w: friction cursor %q", db.ErrInvalidCursor, c)
 	}
 	return n, nil
 }
@@ -117,9 +119,9 @@ func nullIntPtr(v sql.NullInt64) *int {
 }
 
 // ListFrictionFindings returns stored findings for live sessions.
-func (db *DB) ListFrictionFindings(
+func (store *Friction) ListFrictionFindings(
 	ctx context.Context, f FrictionFindingFilter,
-) ([]FrictionFinding, string, error) {
+) ([]db.FrictionFinding, string, error) {
 	limit := NormalizeFrictionLimit(f.Limit)
 	offset, err := DecodeFrictionCursor(f.Cursor)
 	if err != nil {
@@ -155,15 +157,15 @@ func (db *DB) ListFrictionFindings(
 		FROM page ff ` + retryJoin + `
 		ORDER BY ff.session_id, ff.seq, ff.id`
 	args = append(args, limit+1, offset)
-	rows, err := db.Reader().QueryContext(ctx, query, args...)
+	rows, err := store.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing friction findings: %w", err)
 	}
 	defer rows.Close()
-	out := make([]FrictionFinding, 0, limit+1)
+	out := make([]db.FrictionFinding, 0, limit+1)
 	for rows.Next() {
 		var (
-			r                        FrictionFinding
+			r                        db.FrictionFinding
 			ordinal, callIndex       sql.NullInt64
 			retryOrdinal, retryIndex sql.NullInt64
 			occurred                 sql.NullString
@@ -196,7 +198,7 @@ func (db *DB) ListFrictionFindings(
 
 // ListFrictionDigests returns digest metadata, newest first, without the
 // snapshot, summary and Markdown blobs.
-func (db *DB) ListFrictionDigests(
+func (store *Friction) ListFrictionDigests(
 	ctx context.Context, from, to string,
 ) ([]FrictionDigest, error) {
 	var preds []string
@@ -213,7 +215,7 @@ func (db *DB) ListFrictionDigests(
 	if len(preds) > 0 {
 		where = "WHERE " + strings.Join(preds, " AND ")
 	}
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT date, timezone, rules_version, built_at, revision,
 			sessions_scanned, markdown_sha256, run_id
 		FROM friction_digests `+where+`
@@ -244,7 +246,7 @@ func (db *DB) ListFrictionDigests(
 }
 
 // ListFrictionPatterns returns local recurrence rows ranked by occurrences.
-func (db *DB) ListFrictionPatterns(
+func (store *Friction) ListFrictionPatterns(
 	ctx context.Context, f FrictionPatternFilter,
 ) ([]FrictionPattern, string, error) {
 	limit := NormalizeFrictionLimit(f.Limit)
@@ -284,7 +286,7 @@ func (db *DB) ListFrictionPatterns(
 		where = "WHERE " + strings.Join(preds, " AND ")
 	}
 	args = append(args, limit+1, offset)
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT p.fingerprint, p.kind, p.title, p.first_seen_date,
 			p.last_seen_date, p.occurrence_count, p.session_count,
 			p.last_subject_id, p.last_ordinal, `+frictionIssueColumns+`
@@ -327,4 +329,4 @@ func (db *DB) ListFrictionPatterns(
 	return out, "", nil
 }
 
-var _ FrictionReader = (*DB)(nil)
+var _ FrictionReader = (*Friction)(nil)

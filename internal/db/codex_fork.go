@@ -275,7 +275,7 @@ func refreshCopiedCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, tempIDsTab
 		if err := json.Unmarshal([]byte(s.encoded), &state); err != nil {
 			return err
 		}
-		messages, err := allMessagesWithQuerier(ctx, tx, s.id, selectMessageCols)
+		messages, err := AllMessagesWithQuerier(ctx, tx, s.id, selectMessageCols)
 		if err != nil {
 			return err
 		}

@@ -85,7 +85,7 @@ func (db *DB) ImportAcceptedRecallEntriesJSONLWithOptions(
 	ctx context.Context, r io.Reader, opts RecallImportOptions,
 ) (RecallImportResult, error) {
 	var result RecallImportResult
-	if err := db.requireDerivedTextStorage("recall entries"); err != nil {
+	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
 		return result, err
 	}
 	scanner := bufio.NewScanner(r)

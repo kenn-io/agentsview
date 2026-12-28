@@ -19,7 +19,7 @@ import (
 
 const (
 	sqliteUsageDriverName   = "agentsview_sqlite3"
-	sqliteArchiveDriverName = "agentsview_archive_sqlite3"
+	SQLiteArchiveDriverName = "agentsview_archive_sqlite3"
 )
 
 // simpleFTSJiebaMu serializes the two upstream entry points that share
@@ -38,7 +38,7 @@ func init() {
 	if simpleFTSRuntimeConfig.available() {
 		drv.Extensions = []string{simpleFTSRuntimeConfig.libraryPath}
 	}
-	sql.Register(sqliteArchiveDriverName, drv)
+	sql.Register(SQLiteArchiveDriverName, drv)
 	archiveSQLiteDriver = drv
 }
 

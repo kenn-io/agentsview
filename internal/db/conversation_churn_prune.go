@@ -191,7 +191,7 @@ func (db *DB) readConversationChurnState(ctx context.Context) (state conversatio
 }
 
 func (db *DB) scanConversationChurnPage(ctx context.Context, after, head int64) (map[string]struct{}, int64, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -226,7 +226,7 @@ func (db *DB) scanConversationChurnPage(ctx context.Context, after, head int64) 
 }
 
 func (db *DB) conversationChurnEligible(ctx context.Context, session string, head int64) (bool, error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return false, err
 	}

@@ -100,7 +100,7 @@ func (db *DB) InsightGenerationAvailable() bool {
 
 // InsertInsight inserts an insight and returns its ID.
 func (db *DB) InsertInsight(ctx context.Context, s Insight) (int64, error) {
-	if err := db.requireDerivedTextStorage("insights"); err != nil {
+	if err := db.RequireDerivedTextStorage("insights"); err != nil {
 		return 0, err
 	}
 	db.Mu.Lock()
@@ -209,7 +209,7 @@ func (db *DB) GetInsight(
 // CopyInsightsFrom copies all insights from the database at
 // sourcePath into this database using ATTACH/DETACH.
 func (db *DB) CopyInsightsFrom(ctx context.Context, sourcePath string) error {
-	if err := db.requireDerivedTextStorage("insights"); err != nil {
+	if err := db.RequireDerivedTextStorage("insights"); err != nil {
 		return err
 	}
 	db.Mu.Lock()
@@ -231,7 +231,7 @@ func (db *DB) CopyInsightsFrom(ctx context.Context, sourcePath string) error {
 		return fmt.Errorf("attaching source db: %w", err)
 	}
 	defer func() {
-		_, _ = execWithoutCancel(
+		_, _ = ExecWithoutCancel(
 			ctx, conn, "DETACH DATABASE old_db",
 		)
 	}()

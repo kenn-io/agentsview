@@ -1,4 +1,4 @@
-package db
+package frictiondb
 
 import (
 	"context"
@@ -33,13 +33,13 @@ type FrictionErrorGroup struct {
 
 // FrictionErrorGroups reads the archive without starting a backfill. Old
 // read-only archives continue to serve existing findings and patterns.
-func (db *DB) FrictionErrorGroups(ctx context.Context, sessionID string, limit int) ([]FrictionErrorGroup, error) {
-	release, err := db.acquireBulkRead(ctx)
+func (store *Friction) FrictionErrorGroups(ctx context.Context, sessionID string, limit int) ([]FrictionErrorGroup, error) {
+	release, err := store.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	reader := db.Reader()
+	reader := store.Reader()
 	var hasKey bool
 	if err = reader.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM pragma_table_info('friction_findings') WHERE name = 'error_group_key'

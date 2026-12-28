@@ -37,7 +37,7 @@ func restoreClaudeFastPricingLocked(ctx context.Context, w *WriteHandle) error {
 	if err != nil {
 		return fmt.Errorf("restoring Claude fast pricing: %w", err)
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil {
 		return err
 	}

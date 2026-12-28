@@ -1448,7 +1448,7 @@ func populateWordScopeSessions(ctx context.Context, tx *sql.Tx, sessions []conte
 	for i, session := range sessions {
 		ids[i] = session.id
 	}
-	return queryChunked(ids, func(chunk []string) error {
+	return QueryChunked(ids, func(chunk []string) error {
 		_, args := InPlaceholders(chunk)
 		values := strings.TrimSuffix(strings.Repeat("(?),", len(chunk)), ",")
 		if _, err := tx.ExecContext(ctx, `INSERT INTO content_word_scope_sessions VALUES `+values, args...); err != nil {
