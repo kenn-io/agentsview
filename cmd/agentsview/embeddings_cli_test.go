@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/testutil"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
@@ -98,7 +100,7 @@ recall = %t
 					if len(requests) > 0 && store == tc.failedStore {
 						status.LastError = "build failed"
 					}
-					_ = json.MarshalWrite(w, status)
+					testutil.RespondJSON(t, w, status)
 				},
 				"POST /api/v1/embeddings/build": func(w http.ResponseWriter, r *http.Request) {
 					var req vector.BuildRequest

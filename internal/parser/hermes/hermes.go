@@ -26,6 +26,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const hermesIDPrefix = string(parser.AgentHermes) + ":"
@@ -366,10 +367,6 @@ func parseHermesJSONLSession(path, project, machine string) (*parser.ParsedSessi
 			content := gjson.Get(line, "content").Str
 			contentLen := len(content)
 
-			// Preserve tool output as JSON-quoted string so
-			// pairToolResults / DecodeContent can surface it in the UI.
-			quoted, _ := json.Marshal(content)
-
 			messages = append(messages, parser.ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          parser.RoleUser,
@@ -377,8 +374,10 @@ func parseHermesJSONLSession(path, project, machine string) (*parser.ParsedSessi
 				Timestamp:     ts,
 				ContentLength: contentLen,
 				ToolResults: []parser.ParsedToolResult{{
-					ToolUseID:     toolCallID,
-					ContentRaw:    string(quoted),
+					ToolUseID: toolCallID,
+					// Preserve tool output as JSON-quoted string so
+					// pairToolResults / DecodeContent can surface it in the UI.
+					ContentRaw:    stringutil.QuoteJSON(content),
 					ContentLength: contentLen,
 				}},
 			})
@@ -563,10 +562,6 @@ func parseHermesJSONSession(path, project, machine string) (*parser.ParsedSessio
 			content := msg.Get("content").Str
 			contentLen := len(content)
 
-			// Preserve tool output as JSON-quoted string so
-			// pairToolResults / DecodeContent can surface it in the UI.
-			quoted, _ := json.Marshal(content)
-
 			messages = append(messages, parser.ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          parser.RoleUser,
@@ -574,8 +569,10 @@ func parseHermesJSONSession(path, project, machine string) (*parser.ParsedSessio
 				Timestamp:     msgTS,
 				ContentLength: contentLen,
 				ToolResults: []parser.ParsedToolResult{{
-					ToolUseID:     toolCallID,
-					ContentRaw:    string(quoted),
+					ToolUseID: toolCallID,
+					// Preserve tool output as JSON-quoted string so
+					// pairToolResults / DecodeContent can surface it in the UI.
+					ContentRaw:    stringutil.QuoteJSON(content),
 					ContentLength: contentLen,
 				}},
 			})
@@ -2043,7 +2040,6 @@ func convertHermesStateMessages(
 			if hm.toolCallID == "" {
 				continue
 			}
-			quoted, _ := json.Marshal(hm.content)
 			msgs = append(msgs, parser.ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          parser.RoleUser,
@@ -2051,7 +2047,7 @@ func convertHermesStateMessages(
 				ContentLength: len(hm.content),
 				ToolResults: []parser.ParsedToolResult{{
 					ToolUseID:     hm.toolCallID,
-					ContentRaw:    string(quoted),
+					ContentRaw:    stringutil.QuoteJSON(hm.content),
 					ContentLength: len(hm.content),
 				}},
 			})

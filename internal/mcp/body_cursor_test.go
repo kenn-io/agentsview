@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // Each nonempty chunk must consume a prefix of the remaining text.
@@ -147,7 +148,8 @@ func TestGetMessages_BodyCursorRejectsSystemRow(t *testing.T) {
 	cursor, err := decodeMessageBodyCursor(first.Messages[0].BodyCursor)
 	require.NoError(t, err)
 	cursor.Ordinal = 0
-	systemCursor := encodeMessageBodyCursor(cursor)
+	systemCursor, err := encodeMessageBodyCursor(cursor)
+	require.NoError(t, err)
 
 	_, out, err := ts.getMessages(t.Context(), nil, getMessagesIn{
 		SessionID: "sysrow", BodyCursor: systemCursor, MaxCharsPerMessage: 4,
@@ -183,7 +185,7 @@ func TestGetMessages_TruncatedWithoutRevisionBindingsKeepsPagination(t *testing.
 				if r.URL.Query().Get("limit") == "1" {
 					messages = messages[:1]
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"messages": messages, "count": len(messages)})
+				testutil.RespondJSON(t, w, map[string]any{"messages": messages, "count": len(messages)})
 			}))
 			t.Cleanup(srv.Close)
 

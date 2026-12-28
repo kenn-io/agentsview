@@ -33,7 +33,6 @@ const (
 
 var errAttemptExists = errors.New("capture failure result already exists")
 
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Limits struct {
 	MaxOccurrenceBytes int           `json:"max_occurrence_bytes"`
 	MaxSources         int           `json:"max_sources"`

@@ -433,8 +433,10 @@ func TestStatsGolden(t *testing.T) {
 	delete(want, "generated_at")
 
 	if !assert.Equal(t, want, got) {
-		gotBuf, _ := json.Marshal(got, jsontext.WithIndent("  "))
-		wantBuf, _ := json.Marshal(want, jsontext.WithIndent("  "))
+		gotBuf, err := json.Marshal(got, jsontext.WithIndent("  "))
+		require.NoError(t, err)
+		wantBuf, err := json.Marshal(want, jsontext.WithIndent("  "))
+		require.NoError(t, err)
 		require.FailNowf(t, "stats JSON mismatch", "regenerate with `go test ./internal/cli/query -run TestStatsGolden -update` if intentional.\n--- got ---\n%s\n--- want ---\n%s", gotBuf, wantBuf)
 	}
 }

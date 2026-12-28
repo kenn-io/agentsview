@@ -93,7 +93,11 @@ func TrendsFromParts(ctx context.Context, disk *kept.Disk, identity string, f An
 	if err != nil {
 		return TrendsTermsResponse{}, true, err
 	}
-	slot := "trends-parts|" + TrendsTimezoneKey(f) + "|" + TrendsKeptVariant(terms, "") + "|" + string(key)
+	variant, err := TrendsKeptVariant(terms, "")
+	if err != nil {
+		return TrendsTermsResponse{}, true, err
+	}
+	slot := "trends-parts|" + TrendsTimezoneKey(f) + "|" + variant + "|" + string(key)
 	version := fmt.Sprintf("%s|%d|%d", identity, trendsMatchingVersion, trendsPartsVersion)
 	parts := kept.LoadParts[map[string]*trendDay](disk, slot, version)
 	changed := kept.StaleParts(parts, versions)

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 func TestDiscoverVisualStudioCopilotSessions(t *testing.T) {
@@ -1929,10 +1930,9 @@ func vsCopilotTraceLineJSONWithSpanID(
 			conversationID + `"}}`,
 	}
 	for key, value := range attrs {
-		encoded, _ := json.Marshal(value)
 		allAttrs = append(allAttrs,
 			`{"key":"`+key+`","value":{"stringValue":`+
-				string(encoded)+`}}`,
+				stringutil.QuoteJSON(value)+`}}`,
 		)
 	}
 	return `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"trace","spanId":"` + spanID + `","name":"` +
