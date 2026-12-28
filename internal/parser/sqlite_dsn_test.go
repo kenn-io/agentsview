@@ -137,24 +137,24 @@ func assertSharedMemoryUnchanged(t *testing.T, path string) {
 	assert.True(t, info.ModTime().Equal(old), "read rewrote shared memory")
 }
 
-func TestOpenSQLiteReadOnlySharedMemoryAfterClose(t *testing.T) {
+func TestOpenSQLiteReadOnlySharedMemory(t *testing.T) {
 	t.Parallel()
-	path, writer := newWALSource(t)
-	require.NoError(t, writer.Close())
-	readWALMessages(t, path)
-	assertSharedMemoryUnchanged(t, path)
-}
-
-func TestOpenSQLiteReadOnlySharedMemoryWithWAL(t *testing.T) {
-	t.Parallel()
-	live, _ := newWALSource(t)
-	path := filepath.Join(t.TempDir(), "copy.db")
+	live, writer := newWALSource(t)
+	copied := filepath.Join(t.TempDir(), "copy.db")
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		data, err := os.ReadFile(live + suffix)
 		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(path+suffix, data, 0o600))
+		require.NoError(t, os.WriteFile(copied+suffix, data, 0o600))
 	}
-	assertSharedMemoryUnchanged(t, path)
-	require.NoError(t, os.Remove(path+"-shm"))
-	readWALMessages(t, path)
+	require.NoError(t, writer.Close())
+
+	t.Run("clean close", func(t *testing.T) {
+		readWALMessages(t, live)
+		assertSharedMemoryUnchanged(t, live)
+	})
+	t.Run("uncheckpointed WAL", func(t *testing.T) {
+		assertSharedMemoryUnchanged(t, copied)
+		require.NoError(t, os.Remove(copied+"-shm"))
+		readWALMessages(t, copied)
+	})
 }
