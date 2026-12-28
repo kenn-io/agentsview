@@ -235,26 +235,6 @@ func TestStopWritableDaemonsForUpdateIgnoresStaleWritableRecordBeforeFallback(t 
 	assert.Equal(t, strconv.FormatInt(createTime, 10), stopped.Record.Metadata[runtimestate.RuntimeCreateTime])
 }
 
-func writeAuthenticatedProbeableLegacyRuntime(
-	t *testing.T,
-	dataDir string,
-	token string,
-	state runtimestate.LegacyStateFile,
-) (clitest.DaemonEndpoint, string) {
-	t.Helper()
-	endpoint := runtimetest.NewAuthenticatedPingDaemon(t, token)
-	if state.PID == 0 {
-		state.PID = os.Getpid()
-	}
-	if state.Host == "" {
-		state.Host = endpoint.Host
-	}
-	if state.Port == 0 {
-		state.Port = endpoint.Port
-	}
-	return endpoint, runtimetest.WriteLegacyRuntimeState(t, dataDir, state)
-}
-
 func TestDaemonDiscoveryRespectsDeadline(t *testing.T) {
 	for _, mode := range []string{"runtime", "incompatible", "legacy", "startup fallback", "startup wait", "external wait"} {
 		t.Run(mode, func(t *testing.T) {
@@ -285,7 +265,7 @@ func TestDaemonDiscoveryRespectsDeadline(t *testing.T) {
 					t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
 				}
 				if mode == "external wait" {
-					holdExternalStartupLockForTest(t, dir)
+					runtimetest.HoldStartupLock(t, dir)
 				}
 			}
 			// Pings and startup waits last an hour, so the call returns

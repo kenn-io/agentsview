@@ -743,19 +743,6 @@ func (s exportProgressSignal) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func exportWaitCommand(t *testing.T, ctx context.Context, progress io.Writer) (*bytes.Buffer, <-chan error) {
-	t.Helper()
-	cmd, _, err := newRootCommand().Find([]string{"export", "sessions"})
-	require.NoError(t, err)
-	cmd.SetContext(ctx)
-	out := new(bytes.Buffer)
-	cmd.SetOut(out)
-	cmd.SetErr(progress)
-	done := make(chan error, 1)
-	go func() { done <- runExportSessions(cmd, ExportSessionsConfig{Limit: 500, Wait: true}) }()
-	return out, done
-}
-
 func waitExportProgress(t *testing.T, progress <-chan struct{}, done <-chan error) {
 	t.Helper()
 	select {
@@ -814,7 +801,7 @@ func TestExportWaitDuringDaemonChanges(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 				defer cancel()
 				progress := make(chan struct{}, 1)
-				out, done := exportWaitCommand(t, ctx, exportProgressSignal(progress))
+				out, done := clitest.StartExportWait(ctx, newRootCommand(), exportProgressSignal(progress))
 				waitExportProgress(t, progress, done)
 				synctest.Wait()
 				assert.Empty(t, out.String())
@@ -892,7 +879,7 @@ func TestExportWaitDuringRestartBeforeWorkerStarts(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	progress := make(chan struct{}, 1)
-	out, done := exportWaitCommand(t, ctx, exportProgressSignal(progress))
+	out, done := clitest.StartExportWait(ctx, newRootCommand(), exportProgressSignal(progress))
 	waitExportProgress(t, progress, done)
 	assert.Empty(t, out.String())
 	cancel()

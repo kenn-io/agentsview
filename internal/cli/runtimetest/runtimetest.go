@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
@@ -640,4 +641,41 @@ func HoldWriteOwnerLock(
 	lock := AcquireWriteOwnerLock(t, dataDir)
 	t.Cleanup(func() { require.NoError(t, lock.Close()) })
 	return lock
+}
+
+// WriteAuthenticatedLegacyRuntime serves pings that need token and writes a
+// legacy state file for them.
+func WriteAuthenticatedLegacyRuntime(
+	t *testing.T,
+	dataDir string,
+	token string,
+	state runtimestate.LegacyStateFile,
+) (clitest.DaemonEndpoint, string) {
+	t.Helper()
+	endpoint := NewAuthenticatedPingDaemon(t, token)
+	if state.PID == 0 {
+		state.PID = os.Getpid()
+	}
+	if state.Host == "" {
+		state.Host = endpoint.Host
+	}
+	if state.Port == 0 {
+		state.Port = endpoint.Port
+	}
+	return endpoint, WriteLegacyRuntimeState(t, dataDir, state)
+}
+
+// HoldStartupLock holds the daemon startup lock without marking this process as
+// the starting daemon, as another process does.
+func HoldStartupLock(t *testing.T, dataDir string) *flock.Flock {
+	t.Helper()
+
+	lockPath, err := runtimestate.RuntimeStore(dataDir).LockPath()
+	require.NoError(t, err)
+	startLock := flock.New(lockPath)
+	locked, err := startLock.TryLock()
+	require.NoError(t, err)
+	require.True(t, locked)
+	t.Cleanup(func() { require.NoError(t, startLock.Unlock()) })
+	return startLock
 }

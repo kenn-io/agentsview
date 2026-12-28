@@ -1,4 +1,4 @@
-package daemonctl
+package daemonctl_test
 
 import (
 	"bytes"
@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -90,7 +92,7 @@ func TestForeignRecordWithoutOwnerLockOrMissingLockFileFailsClosed(t *testing.T)
 		writers, err := runtimestate.WritableDaemonRecords(t.Context(), dir, "")
 		require.NoError(t, err)
 		assert.Len(t, writers, 1)
-		assertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
+		daemontest.AssertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
 		assert.FileExists(t, path)
 	})
 
@@ -101,7 +103,7 @@ func TestForeignRecordWithoutOwnerLockOrMissingLockFileFailsClosed(t *testing.T)
 		require.NoFileExists(t, runtimestate.DaemonOwnerLockPath(dir))
 
 		assert.True(t, runtimestate.HasLiveWritableDaemonRuntime(t.Context(), dir))
-		assertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
+		daemontest.AssertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
 		assert.FileExists(t, path)
 		assert.NoFileExists(t, runtimestate.DaemonOwnerLockPath(dir),
 			"probing a missing owner lock must not create a fresh lock inode")
@@ -156,20 +158,20 @@ func TestStartupWithMissingOwnerLockRejectsUnresolvedRecordWithoutCreatingLock(t
 		assert.NoFileExists(t, lockPath)
 		assert.FileExists(t, recordPath)
 
-		_, err = AcquireServeDaemonOwnerLock(t.Context(), cfg)
+		_, err = daemonctl.AcquireServeDaemonOwnerLock(t.Context(), cfg)
 		require.ErrorContains(t, err, "local daemon owns the SQLite archive")
 		assert.NoFileExists(t, lockPath)
 		assert.FileExists(t, recordPath)
 
-		assertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
+		daemontest.AssertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
 		assert.NoFileExists(t, lockPath)
 		assert.FileExists(t, recordPath)
 
-		deps := DefaultDaemonCommandDeps()
+		deps := daemonctl.DefaultDaemonCommandDeps()
 		deps.ResolveDataDir = func() (string, error) { return dir, nil }
 		deps.LoadConfig = func() (config.Config, error) { return cfg, nil }
 		var stopOut bytes.Buffer
-		err = RunDaemonStop(t.Context(), &stopOut, deps)
+		err = daemonctl.RunDaemonStop(t.Context(), &stopOut, deps)
 		require.ErrorContains(t, err, "cannot confirm every writable agentsview daemon")
 		assert.NoFileExists(t, lockPath)
 		assert.FileExists(t, recordPath)
@@ -225,13 +227,13 @@ func TestStartupWithMissingOwnerLockRejectsUnresolvedRecordWithoutCreatingLock(t
 		lockPath := runtimestate.DaemonOwnerLockPath(dir)
 		require.NoFileExists(t, lockPath)
 
-		release, err := AcquireServeDaemonOwnerLock(t.Context(), cfg)
+		release, err := daemonctl.AcquireServeDaemonOwnerLock(t.Context(), cfg)
 		require.NoError(t, err)
 		defer release()
 		assert.FileExists(t, lockPath)
 
-		database, writeLock := requireOpenWriteDBForTest(t, cfg)
-		CloseWriteDB(database, writeLock)
+		database, writeLock := daemontest.RequireOpenWriteDB(t, cfg)
+		daemonctl.CloseWriteDB(database, writeLock)
 	})
 }
 
@@ -303,11 +305,11 @@ func TestFinishServeWriteOwnershipKeepsOwnerLockOnCloseFailureAndOrdersCleanup(t
 	defer restore()
 
 	dir, cfg := clitest.WriteDBConfig(t)
-	releaseOwner, err := AcquireServeDaemonOwnerLock(t.Context(), cfg)
+	releaseOwner, err := daemonctl.AcquireServeDaemonOwnerLock(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(releaseOwner)
 
-	database, writeLock := requireOpenWriteDBForTest(t, cfg)
+	database, writeLock := daemontest.RequireOpenWriteDB(t, cfg)
 	recordPath, err := runtimestate.WriteDaemonRuntime(dir, "127.0.0.1", 9, "test", false)
 	require.NoError(t, err)
 	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dir) })
@@ -318,7 +320,7 @@ func TestFinishServeWriteOwnershipKeepsOwnerLockOnCloseFailureAndOrdersCleanup(t
 	defer rows.Close()
 
 	releasedCalled := false
-	FinishServeWriteOwnership(database, writeLock, dir, func() {
+	daemonctl.FinishServeWriteOwnership(database, writeLock, dir, func() {
 		releasedCalled = true
 		releaseOwner()
 	})
@@ -331,7 +333,7 @@ func TestFinishServeWriteOwnershipKeepsOwnerLockOnCloseFailureAndOrdersCleanup(t
 	require.NoError(t, rows.Close())
 
 	recordRemovedBeforeOwnerRelease := false
-	FinishServeWriteOwnership(database, writeLock, dir, func() {
+	daemonctl.FinishServeWriteOwnership(database, writeLock, dir, func() {
 		_, statErr := os.Stat(recordPath)
 		recordRemovedBeforeOwnerRelease = os.IsNotExist(statErr)
 		releaseOwner()

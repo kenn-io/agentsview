@@ -119,7 +119,7 @@ func TestRunServeBackgroundReplaceOverridesDevRefusal(t *testing.T) {
 	clitest.SetTestVersion(t, "dev")
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -340,7 +340,7 @@ func TestRunServeBackgroundReplaceContinuesAfterExternalStartupAbort(
 	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -397,7 +397,7 @@ func TestRunServeBackgroundReplaceKeepsSameVersionTargetAfterStartupAbort(
 	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -457,7 +457,7 @@ func TestRunServeBackgroundReplaceKeepsUnresponsiveTargetAfterStartupAbort(
 	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -538,7 +538,7 @@ func TestStartServeBackgroundCountsAuthenticatedLegacyWriterForUniqueness(
 	dir := runtimetest.RuntimeTestDir(t)
 	clitest.SetTestVersion(t, "1.0.0")
 	const token = "uniqueness-secret"
-	_, legacyPath := writeAuthenticatedProbeableLegacyRuntime(
+	_, legacyPath := runtimetest.WriteAuthenticatedLegacyRuntime(
 		t, dir, token, runtimestate.LegacyStateFile{Version: "1.0.0"},
 	)
 	secondPID := clitest.StartSleepProcess(t)
@@ -571,7 +571,7 @@ func TestStartServeBackgroundValidatesConfigBeforeReplacementStop(t *testing.T) 
 	clitest.SetTestVersion(t, "1.1.0")
 
 	stopCalls := 0
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, _ *runtimestate.DaemonRuntime,
 	) error {
 		stopCalls++
@@ -801,7 +801,7 @@ func TestEnsureBackgroundServeChecksTooNewDatabaseBeforeReplacingCompatibleDaemo
 	clitest.SetTestVersion(t, "1.1.0")
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(context.Context,
 		config.Config, *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -843,7 +843,7 @@ func TestEnsureBackgroundServeChecksTooNewDatabaseBeforeReplacingIncompatibleDae
 	clitest.SetTestVersion(t, "1.1.0")
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(context.Context,
 		config.Config, *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -1316,7 +1316,7 @@ func TestEnsureBackgroundServeLaunchLoserReplacesStaleDaemonAfterStartup(
 	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -1377,7 +1377,7 @@ func TestEnsureBackgroundServeReplacesStaleDaemonAfterExternalStartupAbort(
 	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -1656,7 +1656,7 @@ func TestEnsureBackgroundServeChecksTooNewDatabaseAfterStartupWait(
 	clitest.SetTestVersion(t, "1.1.0")
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(context.Context,
 		config.Config, *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -1889,7 +1889,7 @@ func TestEnsureBackgroundServeValidatesConfigBeforeReplacementStop(t *testing.T)
 	clitest.SetTestVersion(t, "1.1.0")
 
 	stopCalls := 0
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, _ *runtimestate.DaemonRuntime,
 	) error {
 		stopCalls++
@@ -2093,7 +2093,7 @@ func TestEnsureBackgroundServeKeepsRequireAuthWhenReplacingOlderDaemon(t *testin
 				}
 			}))
 			clitest.SetTestVersion(t, "1.1.0")
-			stubStopDaemonRuntimeForUpgrade(t, func(context.Context, config.Config, *runtimestate.DaemonRuntime) error {
+			clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(context.Context, config.Config, *runtimestate.DaemonRuntime) error {
 				runtimestate.RemoveDaemonRuntime(dir)
 				return nil
 			})
@@ -2227,7 +2227,7 @@ func TestRunServeBackgroundConfigOnlyIgnoresNoSync(t *testing.T) {
 	))
 	require.NoError(t, err)
 	clitest.SetTestVersion(t, "1.1.0")
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		assert.True(t, rt.NoSync)
@@ -2482,7 +2482,7 @@ func TestRunServeBackgroundKeepsInvocationNoSyncWhenReplacingSyncingDaemon(
 	require.NoError(t, err)
 	clitest.SetTestVersion(t, "1.1.0")
 
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		assert.False(t, rt.NoSync)

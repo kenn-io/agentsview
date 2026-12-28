@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/storage"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestResolvePushProjects(t *testing.T) {
@@ -566,7 +567,7 @@ func TestPGPusherEnsuresPricingBeforeConnect(t *testing.T) {
 func TestPGPusherPricingFailureWarnsAndContinues(t *testing.T) {
 	wantErr := errors.New("catalog unavailable")
 	target := &fakeTarget{}
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	pusher := testReplicaPusher(archivepush.ReplicaSession{
 		EnsurePricing: func(context.Context) error { return wantErr },
 		Connect:       func(context.Context) (storage.Pusher, error) { return target, nil },
@@ -681,7 +682,7 @@ func TestPgPusher_LogsPartialPushErrors(t *testing.T) {
 			Errors:         2,
 		},
 	}
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 
 	p, _ := newTestReplicaPusher(target)
 	require.Error(t, p.push(t.Context(), reasonChange, false),
@@ -701,7 +702,7 @@ func TestPgPusher_LogsSkippedConflicts(t *testing.T) {
 			SkippedConflicts: 2,
 		},
 	}
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 
 	p, _ := newTestReplicaPusher(target)
 	require.NoError(t, p.push(t.Context(), reasonChange, false))

@@ -37,7 +37,7 @@ func TestDBMigrateJSONRequiresYes(t *testing.T) {
 
 func TestDBMigratePreviewClassifies(t *testing.T) {
 	dataDir := clitest.DataDir(t)
-	seedMigrateCommandArchive(t)
+	seedCommandArchive(t)
 
 	cmd := newDBMigrateCommand()
 	cmd.SetArgs([]string{"--images", "--dry-run", "--format", "json"})
@@ -54,7 +54,7 @@ func TestDBMigratePreviewClassifies(t *testing.T) {
 	assert.Positive(t, report.DecodedBytes)
 
 	// Archive must be unchanged after a dry-run.
-	assertMigrateCommandArchiveStillContainsImage(t)
+	assertCommandArchiveStillContainsImage(t)
 	// Assets directory must not be created by a dry-run.
 	assert.NoDirExists(t, filepath.Join(dataDir, "assets"))
 	t.Logf("0 files created during preview: assets dir exists=%v", false)
@@ -65,7 +65,7 @@ func TestDBMigratePreviewClassifies(t *testing.T) {
 // really carries an asset:// reference afterward.
 func TestDBMigrateJSONApply(t *testing.T) {
 	dataDir := clitest.DataDir(t)
-	seedMigrateCommandArchive(t)
+	seedCommandArchive(t)
 
 	cmd := newDBMigrateCommand()
 	cmd.SetArgs([]string{"--images", "--yes", "--format", "json"})
@@ -92,7 +92,7 @@ func TestDBMigrateJSONApply(t *testing.T) {
 // docs/commands.md promises, and both runs state the backup obligation.
 func TestDBMigrateInteractiveConfirmation(t *testing.T) {
 	dataDir := clitest.DataDir(t)
-	seedMigrateCommandArchive(t)
+	seedCommandArchive(t)
 	assetsDir := filepath.Join(dataDir, "assets")
 	const backupLine = "Migrated images require a backup of the assets directory beside the archive."
 
@@ -107,7 +107,7 @@ func TestDBMigrateInteractiveConfirmation(t *testing.T) {
 	assert.Contains(t, declined.String(), backupLine)
 	assert.Contains(t, declined.String(), "Aborted.")
 	assert.NotContains(t, declined.String(), "Image migration completed.")
-	assertMigrateCommandArchiveStillContainsImage(t)
+	assertCommandArchiveStillContainsImage(t)
 	assert.NoDirExists(t, assetsDir)
 
 	cmd = newDBMigrateCommand()
@@ -190,7 +190,7 @@ func TestDBStripAndMigratePartialFailureReportsCommittedWork(t *testing.T) {
 // The archive reference and digest must identify the bytes in the asset store.
 func TestDBMigrateReferenceMatchesAssetsPut(t *testing.T) {
 	dataDir := clitest.DataDir(t)
-	seedMigrateCommandArchive(t)
+	seedCommandArchive(t)
 
 	cmd := newDBMigrateCommand()
 	cmd.SetArgs([]string{"--images", "--yes"})
@@ -300,68 +300,25 @@ func TestDBMigrateReachesTrashedAndOrphanRows(t *testing.T) {
 	assert.Equal(t, 1, trashedMigrated)
 }
 
-func seedMigrateCommandArchive(t *testing.T) {
-	t.Helper()
-
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
-	require.NoError(t, err)
-	defer func() { require.NoError(t, database.Close()) }()
-	insertSessionForStripTest(t, database, "mig-cmd")
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{commandImageMessage("mig-cmd")}))
-}
-
-func assertMigrateCommandArchiveStillContainsImage(t *testing.T) {
-	t.Helper()
-
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
-	require.NoError(t, err)
-	defer func() { require.NoError(t, database.Close()) }()
-	messages, err := database.GetAllMessages(t.Context(), "mig-cmd")
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Contains(t, messages[0].ToolCalls[0].ResultContent, "input_image")
-}
-
 // assertMigrateCommandArchiveHasAssetRef verifies the archive content was
 // rewritten to use an asset:// reference.
 func assertMigrateCommandArchiveHasAssetRef(t *testing.T) {
 	t.Helper()
 
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
-	require.NoError(t, err)
-	defer func() { require.NoError(t, database.Close()) }()
-	messages, err := database.GetAllMessages(t.Context(), "mig-cmd")
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	content := messages[0].ToolCalls[0].ResultContent
+	content := commandArchiveResultContent(t)
 	assert.NotContains(t, content, "input_image")
 	assert.Contains(t, content, "image_ref")
 	assert.Contains(t, content, "asset://")
 }
 
 // migrateCommandImageBlock returns the migrated image block of the seeded
-// mig-cmd session.
+// command session.
 func migrateCommandImageBlock(t *testing.T) map[string]json.RawMessage {
 	t.Helper()
 
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
-	require.NoError(t, err)
-	defer func() { require.NoError(t, database.Close()) }()
-	messages, err := database.GetAllMessages(t.Context(), "mig-cmd")
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-
 	var blocks []json.RawMessage
 	require.NoError(t, json.Unmarshal(
-		[]byte(messages[0].ToolCalls[0].ResultContent), &blocks,
+		[]byte(commandArchiveResultContent(t)), &blocks,
 	))
 	for _, raw := range blocks {
 		var fields map[string]json.RawMessage
@@ -372,6 +329,6 @@ func migrateCommandImageBlock(t *testing.T) map[string]json.RawMessage {
 			return fields
 		}
 	}
-	require.FailNow(t, "session mig-cmd carries no migrated image block")
+	require.FailNow(t, "session command carries no migrated image block")
 	return nil
 }

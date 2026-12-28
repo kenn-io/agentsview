@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -232,6 +233,18 @@ func PublishedRecipeConfig(model string) config.VectorEmbeddingsConfig {
 	return config.VectorEmbeddingsConfig{
 		Model: model, Dimension: 4, MaxInputChars: 8192,
 		QueryPrefix: "query: ", DocumentPrefix: "passage: ", RequestDimensions: true,
+	}
+}
+
+// PublishedRecipe is a generation row as a configured workstation's push
+// publishes it. generation is vectors.VectorGeneration.
+func PublishedRecipe(
+	generation func(config.VectorEmbeddingsConfig) kitvec.Generation,
+) storage.VectorGenerationInfo {
+	gen := generation(PublishedRecipeConfig("published-model"))
+	return storage.VectorGenerationInfo{
+		Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions,
+		Params: maps.Clone(gen.Params),
 	}
 }
 

@@ -219,11 +219,18 @@ func TestExtractTeeEmitterNotifiesScheduler(t *testing.T) {
 		go s.Run(t.Context())
 		defer s.Stop()
 
+		// Every scheduler starts with a pass of its own. Let it finish, so that
+		// only the event can cause the next one.
+		synctest.Sleep(10 * time.Millisecond)
+		require.Equal(t, 1, mgr.callCount(), "startup pass")
+
 		tee.Emit("sessions")
 		assert.Equal(t, 1, primary.count(),
 			"primary emitter must still receive the event")
 		synctest.Sleep(10 * time.Millisecond)
-		require.Equal(t, 1, mgr.callCount(), "emit must schedule a pass")
+		calls := mgr.callsSnapshot()
+		require.Len(t, calls, 2, "emit must schedule a pass")
+		assert.False(t, calls[1].Full, "the pass after an event is incremental")
 	})
 }
 

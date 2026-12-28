@@ -2,7 +2,6 @@ package vectors
 
 import (
 	"errors"
-	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,20 +12,10 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-// publishedRecipe is a generation row as a configured workstation's push
-// publishes it.
-func publishedRecipe() storage.VectorGenerationInfo {
-	gen := VectorGeneration(clitest.PublishedRecipeConfig("published-model"))
-	return storage.VectorGenerationInfo{
-		Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions,
-		Params: maps.Clone(gen.Params),
-	}
-}
-
 func TestAdoptReplicaRecipe(t *testing.T) {
 	t.Parallel()
 	cfg := clitest.DeploymentRecipeConfig()
-	gen := publishedRecipe()
+	gen := clitest.PublishedRecipe(VectorGeneration)
 	legacy := storage.VectorGenerationInfo{Fingerprint: "legacy", Model: "old", Dimension: 4}
 	got, err := AdoptReplicaVectorConfig(t.Context(), cfg,
 		clitest.RecipeProvider{Gens: []storage.VectorGenerationInfo{legacy, gen}}, nil)
@@ -80,7 +69,7 @@ func TestAdoptReplicaRecipeFailsClosed(t *testing.T) {
 		{name: "list error", listErr: errors.New("connection refused"), want: "connection refused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gens := []storage.VectorGenerationInfo{publishedRecipe()}
+			gens := []storage.VectorGenerationInfo{clitest.PublishedRecipe(VectorGeneration)}
 			if tc.mutate != nil {
 				gens = tc.mutate(gens)
 			}
