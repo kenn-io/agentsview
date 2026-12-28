@@ -38,6 +38,8 @@ func TestEmptiedTranscript(t *testing.T) {
 		{"Claude short summary", parser.AgentClaude, claudePath, claude, summary("brief"), false},
 		{"Claude long summary", parser.AgentClaude, claudePath, claude, summary(strings.Repeat("x", len(claude))), false},
 		{"Codex empty", parser.AgentCodex, codexPath, codex, "", false},
+		{"Codex rebuild first", parser.AgentCodex, codexPath, codex, "", true},
+		{"Codex headerless refill", parser.AgentCodex, codexPath, codex, "", false},
 		{"Codex header", parser.AgentCodex, codexPath, codex, meta, false},
 		{"Gemini empty list", parser.AgentGemini, "tmp/abcdef1234567890/chats/session-001.json", gemini(testjsonl.GeminiUserMsg("m1", ts, "old")), gemini([]map[string]any{}...), false},
 		{"Qwen empty", parser.AgentQwen, "project/chats/" + id + ".jsonl", testjsonl.JoinJSONL(`{"uuid":"u1","sessionId":"` + id + `","timestamp":"` + ts + `","type":"user","message":{"role":"user","parts":[{"text":"old"}]}}`), "", false},
@@ -111,6 +113,9 @@ func TestEmptiedTranscript(t *testing.T) {
 			}
 			// End the first new line at the old offset so a stale append would succeed.
 			refill := strings.Replace(tc.initial, "old", "new", 1)
+			if tc.name == "Codex headerless refill" {
+				refill = strings.TrimPrefix(refill, meta)
+			}
 			if tc.agent == parser.AgentClaude {
 				refill += testjsonl.JoinJSONL(testjsonl.ClaudeEntryJSON("assistant", "reply", ts, "a1", "u1"))
 			} else {

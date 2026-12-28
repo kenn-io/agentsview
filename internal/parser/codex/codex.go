@@ -2452,8 +2452,8 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		titleKey = pageID
 		parentSessionID, relationshipType = pageParent, parser.RelContinuation
 	}
-	// An emptied rollout has lost the header that identifies its archived chat.
-	if sessionID == "" && len(msgs) == 0 {
+	// Keep the rollout ID even if new messages arrive without a header.
+	if sessionID == "" {
 		sessionID = parser.CodexSessionUUIDFromFilename(filepath.Base(path))
 	}
 	if sessionID == "" {

@@ -193,20 +193,6 @@ func ReconcileProviderHistory(
 			return reconcileGrokAgentHostSummaryArchive(ctx, candidate, *prior, options, result)
 		}
 		return reconcileGrokAgentHostTranscript(ctx, candidate, *prior, options, result)
-	case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
-		if len(candidate.Messages) != 0 {
-			return result, ctx.Err()
-		}
-		if err := prior.loadMessages(ctx); err != nil {
-			return HistoryResult{}, err
-		}
-		if len(prior.Messages) > 0 {
-			result.Candidate.Session = prior.Session
-			result.Candidate.Messages = prior.Messages
-			result.Action = HistoryPreserve
-			result.PriorContributed = true
-		}
-		return result, ctx.Err()
 	case parser.AgentVSCopilot:
 		if err := prior.loadMessages(ctx); err != nil {
 			return HistoryResult{}, err

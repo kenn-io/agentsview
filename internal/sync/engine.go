@@ -13603,22 +13603,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 					candidate.Session.ID, reason)
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
-			if len(candidate.Messages) > 0 {
-				break
-			}
-			store := e.historyStore()
-			messages, err := store.GetAllMessages(
-				ctx, candidate.Session.ID,
-			)
-			if err != nil {
-				return ingest.HistoryResult{}, err
-			}
-			if len(messages) > 0 {
-				prior = &ingest.PriorSession{
-					Session: candidate.Session, Messages: messages,
-				}
-			}
 		case parser.AgentVSCopilot:
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)

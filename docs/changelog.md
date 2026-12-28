@@ -143,8 +143,9 @@ The latest release is
 
 **Bug fixes**
 
-- Keep saved chats, pins, stars, and names when a Claude, Codex, Gemini,
-  or Pi transcript is emptied.
+- Keep saved chats, pins, stars, and names when a transcript is emptied.
+  Factory, CodeBuddy, Grok agent-host files, and the Hermes database still
+  follow their own rules.
 - Hosted raw upload no longer recopies unchanged Goose, Crush, or other
   SQLite-backed databases every two seconds while the agent is closed.
 - Claude fast mode requests now cost what fast mode charges, including in

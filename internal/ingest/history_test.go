@@ -16,7 +16,7 @@ import (
 
 func TestReconcileProviderHistoryPreservesEmptyRooArchive(t *testing.T) {
 	prior := &ingest.PriorSession{
-		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode)},
+		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode), MessageCount: 1},
 		Messages: []db.Message{{
 			SessionID: "roocode:task-1", Ordinal: 0, Role: "user",
 			Content: "keep this", ContentLength: len("keep this"),
@@ -1418,6 +1418,7 @@ func TestReconcileEmptiedTranscript(t *testing.T) {
 	}{
 		{"saved", parser.AgentClaude, nil, 1, ingest.HistoryPreserve},
 		{"no saved messages", parser.AgentClaude, nil, 0, ingest.HistoryReplace},
+		{"RooCode without saved messages", parser.AgentRooCode, nil, 0, ingest.HistoryReplace},
 		{"Qwen", parser.AgentQwen, nil, 1, ingest.HistoryPreserve},
 		{"CodeBuddy", parser.AgentCodeBuddy, nil, 1, ingest.HistoryReplace},
 		{"Factory", parser.AgentFactory, nil, 1, ingest.HistoryReplace},

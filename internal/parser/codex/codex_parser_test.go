@@ -5062,5 +5062,5 @@ func TestCodexHeaderlessRolloutID(t *testing.T) {
 	sess, msgs := runCodexParserTest(t, prefix+revertThread+".jsonl", line+"\n", false)
 	require.NotNil(t, sess)
 	require.Len(t, msgs, 1)
-	assert.Equal(t, "codex:"+prefix+revertThread, sess.ID)
+	assert.Equal(t, "codex:"+revertThread, sess.ID)
 }
