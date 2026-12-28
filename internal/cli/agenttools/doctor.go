@@ -1,4 +1,4 @@
-package main
+package agenttools
 
 import (
 	"context"
@@ -63,7 +63,7 @@ type doctorSyncReport struct {
 	HasResyncFailureLog bool
 }
 
-func newDoctorCommand() *cobra.Command {
+func NewDoctorCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Collect support diagnostics",

@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/gittrailer"
 )
 
@@ -83,6 +84,6 @@ func installGitHooks(dir string, executable func() (string, error)) error {
 	if err != nil {
 		return err
 	}
-	binary := hookCommand(func() (string, error) { return path, nil }, exec.LookPath)
+	binary := agenttools.HookCommand(func() (string, error) { return path, nil }, exec.LookPath)
 	return gittrailer.Install(dir, filepath.ToSlash(binary))
 }

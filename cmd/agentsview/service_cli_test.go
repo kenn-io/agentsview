@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
@@ -43,7 +44,7 @@ func TestServicesUseRunningDaemonBrowserURL(t *testing.T) {
 		{"CLI", query.NewService},
 		{"sync", query.SyncService},
 		{"MCP", func(ctx context.Context, cfg config.Config, _ daemonctl.Transport) (service.SessionService, func(), error) {
-			return newMCPDaemonService(cfg), func() {}, nil
+			return agenttools.NewMCPDaemonService(cfg), func() {}, nil
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

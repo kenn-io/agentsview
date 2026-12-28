@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/service"
@@ -142,9 +143,9 @@ func TestSavedRemoteReadRouting(t *testing.T) {
 			}
 		})
 		clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-		cmd := newMCPCommand()
+		cmd := agenttools.NewMCPCommand()
 		cmd.SetContext(t.Context())
-		svc, cleanup, err := resolveMCPService(cmd)
+		svc, cleanup, err := agenttools.ResolveMCPService(cmd)
 		require.NoError(t, err)
 		defer cleanup()
 		result, err := svc.List(t.Context(), service.ListFilter{Limit: 10})
@@ -161,16 +162,16 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 		args       []string
 		env        map[string]string
 		wantServer string
-		wantMode   memorySessionStartMode
+		wantMode   agenttools.MemorySessionStartMode
 		wantPG     bool
 		wantTarget string
 	}{
-		{name: "explicit mode prefers memory server env", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantServer: "https://memory.example", wantMode: memoryModeHostedReader},
-		{name: "explicit server wins over env and saved", args: []string{"--mode", "hosted-reader", "--server", "https://flag.example"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantServer: "https://flag.example", wantMode: memoryModeHostedReader},
-		{name: "explicit mode without env uses saved", args: []string{"--mode", "hosted-reader"}, wantServer: "https://hub.example", wantMode: memoryModeHostedReader},
-		{name: "local mode ignores saved target", args: []string{"--mode", "local"}, wantMode: memoryModeLocal},
-		{name: "explicit mode prefers named memory pg target", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_PG": "true", "AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedReader, wantPG: true, wantTarget: "team"},
-		{name: "explicit contributor ignores memory target env", args: []string{"--mode", "hosted-contributor"}, env: map[string]string{"AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedContributor},
+		{name: "explicit mode prefers memory server env", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantServer: "https://memory.example", wantMode: agenttools.MemoryModeHostedReader},
+		{name: "explicit server wins over env and saved", args: []string{"--mode", "hosted-reader", "--server", "https://flag.example"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantServer: "https://flag.example", wantMode: agenttools.MemoryModeHostedReader},
+		{name: "explicit mode without env uses saved", args: []string{"--mode", "hosted-reader"}, wantServer: "https://hub.example", wantMode: agenttools.MemoryModeHostedReader},
+		{name: "local mode ignores saved target", args: []string{"--mode", "local"}, wantMode: agenttools.MemoryModeLocal},
+		{name: "explicit mode prefers named memory pg target", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_PG": "true", "AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: agenttools.MemoryModeHostedReader, wantPG: true, wantTarget: "team"},
+		{name: "explicit contributor ignores memory target env", args: []string{"--mode", "hosted-contributor"}, env: map[string]string{"AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: agenttools.MemoryModeHostedContributor},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := clitest.NewAgentDataDir(t)
@@ -179,10 +180,10 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 				t.Setenv(name, value)
 			}
 			clitest.WriteTestConfig(t, dir, "[remote]\nurl = 'https://hub.example'\n")
-			original := runMemorySessionStart
-			t.Cleanup(func() { runMemorySessionStart = original })
-			var got memorySessionStartRequest
-			runMemorySessionStart = func(_ context.Context, req memorySessionStartRequest) error { got = req; return nil }
+			original := agenttools.RunMemorySessionStart
+			t.Cleanup(func() { agenttools.RunMemorySessionStart = original })
+			var got agenttools.MemorySessionStartRequest
+			agenttools.RunMemorySessionStart = func(_ context.Context, req agenttools.MemorySessionStartRequest) error { got = req; return nil }
 			_, err := clitest.ExecuteCommand(newRootCommand(), append([]string{"memory", "session-start"}, tc.args...)...)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantMode, got.Mode)

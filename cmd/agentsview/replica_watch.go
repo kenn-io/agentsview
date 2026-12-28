@@ -16,6 +16,7 @@ import (
 	"github.com/gofrs/flock"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -353,7 +354,7 @@ func prepareReplicaPushWatch(
 			log.Printf("%s watch: releasing lock: %v", name, rerr)
 		}
 	}
-	wake, stopLifecycle, err := installReplicaWatchLifecycle(
+	wake, stopLifecycle, err := runtimestate.InstallReplicaWatchLifecycle(
 		appCfg.DataDir, name, target.Name,
 	)
 	if err != nil {

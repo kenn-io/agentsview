@@ -1,4 +1,4 @@
-package main
+package agenttools
 
 import (
 	"context"
@@ -22,7 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/skills"
 )
 
-func newAgentCommand() *cobra.Command {
+func NewAgentCommand() *cobra.Command {
 	group := &cobra.Command{Use: "agent", Short: "Set up coding agents", Long: "Connect Claude Code and Codex to conversation memory by installing skills, a SessionStart hook, and the agentsview MCP server.", GroupID: cli.GroupMeta}
 	var force bool
 	mcp := true
@@ -137,7 +137,7 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 			return err
 		},
 	}
-	hooks := withReplaceAdvice(setupHooks(agent, sessionStartHookOptions()), agent, withMCP)
+	hooks := withReplaceAdvice(SetupHooks(agent, sessionStartHookOptions()), agent, withMCP)
 
 	if !withMCP {
 		return []agentsetup.Item{skill, hooks}, nil
@@ -208,7 +208,7 @@ func withReplaceAdvice(item agentsetup.Item, agent string, withMCP bool) agentse
 // records which session launched a new one.
 func sessionStartHookOptions() agenthook.InstallOptions {
 	return agenthook.InstallOptions{
-		Executable: hookCommand(os.Executable, exec.LookPath),
+		Executable: HookCommand(os.Executable, exec.LookPath),
 		Arguments:  []string{"memory", "session-start", "--hook"},
 		// The arguments alone, so the marker matches whatever path names
 		// agentsview, including hooks written with the bare name before.
@@ -244,12 +244,12 @@ func agentsviewCommand(running func() (string, error), lookPath func(string) (st
 	return self
 }
 
-// hookCommand names the agentsview that the session hook runs, always by
+// HookCommand names the agentsview that the session hook runs, always by
 // absolute path, since an agent can start with a shorter PATH than setup had,
 // where the bare name exits 127. When PATH finds this binary, the command is
 // that PATH entry, so a package manager that repoints the link on upgrade
 // keeps the hook working.
-func hookCommand(running func() (string, error), lookPath func(string) (string, error)) string {
+func HookCommand(running func() (string, error), lookPath func(string) (string, error)) string {
 	command := agentsviewCommand(running, lookPath)
 	if command != "agentsview" {
 		return command
@@ -272,7 +272,7 @@ func sameFile(a, b string) bool {
 	return err == nil && os.SameFile(first, second)
 }
 
-var setupHooks = agentsetup.Hooks
+var SetupHooks = agentsetup.Hooks
 
 func setupMCP(agent string) agentsetup.Item {
 	return agentsetup.MCP(agent, "agentsview", agentsviewMCPServer())

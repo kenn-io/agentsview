@@ -1,6 +1,6 @@
 //go:build !windows
 
-package main
+package runtimestate
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 
 const replicaWatchLifecycleTarget = "target"
 
-func installReplicaWatchLifecycle(
+func InstallReplicaWatchLifecycle(
 	dataDir, backend, target string,
 ) (<-chan struct{}, func(), error) {
 	store := daemon.RuntimeStore{
@@ -70,7 +70,7 @@ func installReplicaWatchLifecycle(
 	return wake, cleanup, nil
 }
 
-func notifyReplicaWatchLifecycle(
+func NotifyReplicaWatchLifecycle(
 	ctx context.Context, dataDir, backend, target string,
 ) error {
 	if err := ctx.Err(); err != nil {

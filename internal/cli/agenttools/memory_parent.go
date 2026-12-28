@@ -1,6 +1,6 @@
 // ABOUTME: Records which Claude Code or Codex session launched a new session
 // ABOUTME: when the new session's SessionStart hook runs.
-package main
+package agenttools
 
 import (
 	"bytes"
@@ -244,7 +244,7 @@ func (p launchParent) record(
 	if err != nil {
 		return err
 	}
-	return recordLaunchParent(ctx, cmd, childID, p.parentID, started)
+	return RecordLaunchParent(ctx, cmd, childID, p.parentID, started)
 }
 
 // readSessionStartInput reads and parses the hook input. It returns nil when
@@ -265,9 +265,9 @@ func readSessionStartInput(
 	return capture.input, nil
 }
 
-// recordLaunchParent queues a link when the archive cannot accept it, and
+// RecordLaunchParent queues a link when the archive cannot accept it, and
 // stops once a parent edit started after the hook did.
-func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string, started time.Time) error {
+func RecordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string, started time.Time) error {
 	cfg, cfgErr := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if cfgErr == nil && cfg.HostedRawMode() {
 		return nil

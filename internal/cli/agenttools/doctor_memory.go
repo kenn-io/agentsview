@@ -1,4 +1,4 @@
-package main
+package agenttools
 
 import (
 	"bytes"
@@ -71,8 +71,8 @@ func newDoctorMemoryCommand() *cobra.Command {
 			if err := applyMemoryTargetEnv(cmd); err != nil {
 				return err
 			}
-			selection := doctorMemorySelection(cmd)
-			svc, cleanup, err := resolveDoctorMemoryService(cmd, selection)
+			selection := DoctorMemorySelection(cmd)
+			svc, cleanup, err := ResolveDoctorMemoryService(cmd, selection)
 			if err != nil {
 				return fmt.Errorf("doctor memory: resolve target: %w", err)
 			}
@@ -113,7 +113,7 @@ func newDoctorMemoryCommand() *cobra.Command {
 	return cmd
 }
 
-func resolveDoctorMemoryService(
+func ResolveDoctorMemoryService(
 	cmd *cobra.Command, selection doctorMemoryTargetSelection,
 ) (service.SessionService, func(), error) {
 	if selection.Kind == "server" {
@@ -143,7 +143,7 @@ func resolveDoctorMemoryService(
 	return query.NewService(cmd.Context(), cfg, daemonctl.Transport{Mode: daemonctl.TransportDirect})
 }
 
-func doctorMemorySelection(cmd *cobra.Command) doctorMemoryTargetSelection {
+func DoctorMemorySelection(cmd *cobra.Command) doctorMemoryTargetSelection {
 	server, _ := cmd.Flags().GetString("server")
 	server = strings.TrimRight(strings.TrimSpace(server), "/")
 	if server != "" {

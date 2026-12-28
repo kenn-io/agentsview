@@ -1,4 +1,4 @@
-package main
+package agenttools
 
 import (
 	"context"
@@ -111,7 +111,7 @@ func TestMCPMemoryEnvironmentSelectsArchiveForEveryProfile(t *testing.T) {
 		t.Run(strings.Join(append([]string{"mcp"}, args...), " "), func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_MEMORY_SERVER", "https://memory.example")
 			t.Setenv("AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE", "/tmp/token")
-			cmd := newMCPCommand()
+			cmd := NewMCPCommand()
 			require.NoError(t, cmd.ParseFlags(args))
 			require.NoError(t, applyMemoryTargetEnv(cmd))
 
@@ -127,7 +127,7 @@ func TestMCPMemoryEnvironmentSelectsArchiveForEveryProfile(t *testing.T) {
 
 func TestMCPMemoryEnvironmentSelectsPostgreSQLForFullProfile(t *testing.T) {
 	t.Setenv("AGENTSVIEW_MEMORY_PG", "true")
-	cmd := newMCPCommand()
+	cmd := NewMCPCommand()
 	require.NoError(t, cmd.ParseFlags(nil))
 	require.NoError(t, applyMemoryTargetEnv(cmd))
 	assert.True(t, query.PgReadRequested(cmd))
@@ -135,7 +135,7 @@ func TestMCPMemoryEnvironmentSelectsPostgreSQLForFullProfile(t *testing.T) {
 
 func TestMCPExplicitTargetFlagWinsOverMemoryEnvironment(t *testing.T) {
 	t.Setenv("AGENTSVIEW_MEMORY_SERVER", "https://memory.example")
-	cmd := newMCPCommand()
+	cmd := NewMCPCommand()
 	require.NoError(t, cmd.ParseFlags([]string{"--server", "https://flag.example"}))
 	require.NoError(t, applyMemoryTargetEnv(cmd))
 	server, err := cmd.Flags().GetString("server")
@@ -145,7 +145,7 @@ func TestMCPExplicitTargetFlagWinsOverMemoryEnvironment(t *testing.T) {
 
 func TestMCPMemoryEnvironmentRejectsTokenFileWithoutServer(t *testing.T) {
 	t.Setenv("AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE", "/tmp/token")
-	cmd := newMCPCommand()
+	cmd := NewMCPCommand()
 	require.NoError(t, cmd.ParseFlags(nil))
 	err := applyMemoryTargetEnv(cmd)
 	require.Error(t, err)
@@ -153,7 +153,7 @@ func TestMCPMemoryEnvironmentRejectsTokenFileWithoutServer(t *testing.T) {
 }
 
 func TestMCPRejectsExplicitTokenFileWithoutServer(t *testing.T) {
-	cmd := newMCPCommand()
+	cmd := NewMCPCommand()
 	require.NoError(t, cmd.ParseFlags([]string{"--server-token-file", "/tmp/token"}))
 	err := applyMemoryTargetEnv(cmd)
 	require.Error(t, err)
@@ -194,12 +194,12 @@ func TestResolveMCPServicePGFlagUsesPGReadStore(t *testing.T) {
 	daemontest.ForbidStartBackgroundServeForTransport(t,
 		"agentsview mcp --pg must use the PG read store, not the daemon")
 
-	cmd := newMCPCommand()
+	cmd := NewMCPCommand()
 	cmd.SetArgs([]string{"--pg"})
 	cmd.SetContext(t.Context())
 	require.NoError(t, cmd.ParseFlags([]string{"--pg"}))
 
-	svc, cleanup, err := resolveMCPService(cmd)
+	svc, cleanup, err := ResolveMCPService(cmd)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 
@@ -246,14 +246,14 @@ func TestResolveMCPServiceExplicitServerUsesReportedCapabilities(
 			}))
 			t.Cleanup(srv.Close)
 
-			cmd := newMCPCommand()
+			cmd := NewMCPCommand()
 			cmd.SetContext(t.Context())
 			require.NoError(t, cmd.ParseFlags([]string{
 				"--server", srv.URL,
 				"--server-token-file", tokenFile,
 			}))
 
-			svc, cleanup, err := resolveMCPService(cmd)
+			svc, cleanup, err := ResolveMCPService(cmd)
 			require.NoError(t, err)
 			t.Cleanup(cleanup)
 
@@ -262,32 +262,6 @@ func TestResolveMCPServiceExplicitServerUsesReportedCapabilities(
 			assert.Equal(t, 1, probeCount)
 		})
 	}
-}
-
-// newMCPCacheDaemon serves routes and counts ping probes. Only daemon
-// discovery pings, so the count shows whether a call reused its selection.
-func newMCPCacheDaemon(
-	t *testing.T, routes map[string]http.HandlerFunc,
-) (host string, port int, pings *atomic.Int32) {
-	t.Helper()
-	pings = new(atomic.Int32)
-	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: runtimestate.DaemonService, Version: "test"})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ping" {
-			pings.Add(1)
-			ping.ServeHTTP(w, r)
-			return
-		}
-		handler, ok := routes[r.URL.Path]
-		if !assert.True(t, ok, "unexpected request path %s", r.URL.Path) {
-			http.NotFound(w, r)
-			return
-		}
-		handler(w, r)
-	}))
-	t.Cleanup(server.Close)
-	host, port = clitest.SplitTestServerURL(t, server.URL)
-	return host, port, pings
 }
 
 func sessionTotalHandler(t *testing.T, total int) http.HandlerFunc {
@@ -300,7 +274,7 @@ func sessionTotalHandler(t *testing.T, total int) http.HandlerFunc {
 func TestMCPDaemonServiceSkillAnalytics(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
 	daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must use the running daemon")
-	host, port, _ := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
+	host, port, _ := clitest.NewMCPCacheDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/analytics/skills": func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, http.MethodGet, r.Method)
 			assert.Equal(t, url.Values{
@@ -313,7 +287,7 @@ func TestMCPDaemonServiceSkillAnalytics(t *testing.T) {
 		},
 	})
 	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
-	svc := newMCPDaemonService(config.Config{DataDir: dir})
+	svc := NewMCPDaemonService(config.Config{DataDir: dir})
 	got, err := svc.SkillAnalytics(t.Context(), service.SkillAnalyticsRequest{
 		From: "2024-06-01", To: "2024-06-30", Timezone: "UTC", Project: "app",
 		Agent: "codex", Machine: "local", IncludeOneShot: true, IncludeAutomated: true,
@@ -332,7 +306,7 @@ func testMCPDaemonServiceReusesVerifiedDaemon(t *testing.T, legacy bool) {
 	t.Helper()
 	dir := runtimetest.RuntimeTestDir(t)
 	daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must reuse the running daemon")
-	host, port, pings := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
+	host, port, pings := clitest.NewMCPCacheDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/sessions": func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
 			sessionTotalHandler(t, 1)(w, r)
@@ -344,7 +318,7 @@ func testMCPDaemonServiceReusesVerifiedDaemon(t *testing.T, legacy bool) {
 		require.NoError(t, err)
 		require.NoError(t, os.Rename(path, filepath.Join(dir, filepath.Base(path))))
 	}
-	svc := newMCPDaemonService(config.Config{DataDir: dir, AuthToken: "test-token"})
+	svc := NewMCPDaemonService(config.Config{DataDir: dir, AuthToken: "test-token"})
 
 	for i := range 3 {
 		result, err := svc.List(t.Context(), service.ListFilter{})
@@ -398,11 +372,11 @@ func TestMCPDaemonServiceDiscoversEachCallWithoutVerifiedDaemon(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := runtimetest.RuntimeTestDir(t)
 			daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must use the discovered daemon")
-			host, port, pings := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
+			host, port, pings := clitest.NewMCPCacheDaemon(t, map[string]http.HandlerFunc{
 				"/api/v1/sessions": sessionTotalHandler(t, 1),
 			})
 			tt.setup(t, dir, host, port)
-			svc := newMCPDaemonService(config.Config{DataDir: dir})
+			svc := NewMCPDaemonService(config.Config{DataDir: dir})
 
 			_, err := svc.List(t.Context(), service.ListFilter{})
 			require.NoError(t, err)
@@ -431,16 +405,16 @@ func TestMCPDaemonServiceFollowsChangedDaemon(t *testing.T) {
 			clitest.SetTestVersion(t, "1.1.0")
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "0")
 			daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must not replace a running daemon")
-			host, port, _ := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
+			host, port, _ := clitest.NewMCPCacheDaemon(t, map[string]http.HandlerFunc{
 				"/api/v1/sessions": sessionTotalHandler(t, 1),
 			})
 			runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.1.0", false)
-			svc := newMCPDaemonService(config.Config{DataDir: dir})
+			svc := NewMCPDaemonService(config.Config{DataDir: dir})
 			result, err := svc.List(t.Context(), service.ListFilter{})
 			require.NoError(t, err)
 			require.Equal(t, 1, result.Total)
 
-			nextHost, nextPort, _ := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
+			nextHost, nextPort, _ := clitest.NewMCPCacheDaemon(t, map[string]http.HandlerFunc{
 				"/api/v1/sessions": sessionTotalHandler(t, 9),
 			})
 			path, err := runtimestate.RuntimeStore(dir).Path(os.Getpid())
@@ -489,7 +463,7 @@ func TestMCPDaemonServiceFailureRediscovery(t *testing.T) {
 			daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must use the running daemon")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			host, port, pings := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
+			host, port, pings := clitest.NewMCPCacheDaemon(t, map[string]http.HandlerFunc{
 				"/api/v1/sessions": sessionTotalHandler(t, 1),
 				"/api/v1/sessions/s1/messages": func(w http.ResponseWriter, _ *http.Request) {
 					if tt.cancelCaller {
@@ -502,7 +476,7 @@ func TestMCPDaemonServiceFailureRediscovery(t *testing.T) {
 				},
 			})
 			runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
-			svc := newMCPDaemonService(config.Config{DataDir: dir})
+			svc := NewMCPDaemonService(config.Config{DataDir: dir})
 			_, err := svc.List(t.Context(), service.ListFilter{})
 			require.NoError(t, err)
 			require.Equal(t, int32(1), pings.Load())
@@ -527,7 +501,7 @@ func TestMCPDaemonServiceFailureDoesNotWaitForDiscovery(t *testing.T) {
 	startEntered, releaseStart := make(chan struct{}), make(chan struct{})
 	unblockFailure := sync.OnceFunc(func() { close(releaseFailure) })
 	unblockStart := sync.OnceFunc(func() { close(releaseStart) })
-	host, port, _ := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
+	host, port, _ := clitest.NewMCPCacheDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/sessions": sessionTotalHandler(t, 1),
 		"/api/v1/sessions/s1/messages": func(w http.ResponseWriter, _ *http.Request) {
 			close(failStarted)
@@ -539,7 +513,7 @@ func TestMCPDaemonServiceFailureDoesNotWaitForDiscovery(t *testing.T) {
 	t.Cleanup(unblockStart)
 	t.Cleanup(unblockFailure)
 	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
-	svc := newMCPDaemonService(config.Config{DataDir: dir})
+	svc := NewMCPDaemonService(config.Config{DataDir: dir})
 	_, err := svc.List(t.Context(), service.ListFilter{})
 	require.NoError(t, err)
 
@@ -612,7 +586,7 @@ func TestMCPDaemonServiceRecoversAfterCachedListenerFailure(t *testing.T) {
 		return append(records, fallbacks...), err
 	}
 	t.Cleanup(func() { runtimestate.ListDaemonRuntimeRecords = oldList })
-	svc := newMCPDaemonService(config.Config{DataDir: dir})
+	svc := NewMCPDaemonService(config.Config{DataDir: dir})
 	result, err := svc.List(t.Context(), service.ListFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Total)
@@ -643,7 +617,7 @@ func TestMCPDaemonFileReferencesUsesServingCapability(t *testing.T) {
 			if !enabled {
 				cfg.Integrations.Docbank = config.DocbankIntegration{URL: "https://example.com", APIKeyEnv: "DOCBANK_TEST_KEY"}
 			}
-			assert.Equal(t, enabled, service.SupportsFileReferences(newMCPDaemonService(cfg)))
+			assert.Equal(t, enabled, service.SupportsFileReferences(NewMCPDaemonService(cfg)))
 		})
 	}
 }
@@ -667,7 +641,7 @@ func TestMCPDaemonServiceLateFailurePreservesReplacement(t *testing.T) {
 	t.Cleanup(unblock)
 	host, port := clitest.SplitTestServerURL(t, writable.URL)
 	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
-	svc := newMCPDaemonService(config.Config{DataDir: dir})
+	svc := NewMCPDaemonService(config.Config{DataDir: dir})
 	_, err := svc.Get(t.Context(), "session-a")
 	require.NoError(t, err)
 	failed := make(chan error, 1)
@@ -720,7 +694,7 @@ func TestMCPDaemonServiceRejectsIncompatibleDaemonWithoutReplacement(t *testing.
 				runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "v1.1.0-2-g123456", false)
 			}
 			daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must leave the incompatible daemon running")
-			svc := newMCPDaemonService(config.Config{DataDir: dir})
+			svc := NewMCPDaemonService(config.Config{DataDir: dir})
 			_, err := svc.List(t.Context(), service.ListFilter{})
 			require.Error(t, err)
 			assert.ErrorContains(t, err, "Restart this command with the current agentsview binary")
@@ -741,7 +715,7 @@ func TestMCPDaemonServiceRecallCapabilityFollowsResolvedRuntime(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dataDir := runtimetest.RuntimeTestDir(t)
 			runtimetest.WriteLiveRuntime(t, dataDir, tt.readOnly)
-			svc := newMCPDaemonService(config.Config{DataDir: dataDir})
+			svc := NewMCPDaemonService(config.Config{DataDir: dataDir})
 
 			assert.Equal(t, tt.want, service.SupportsRecallQueries(svc))
 		})
@@ -772,12 +746,12 @@ func TestMCPDaemonServiceFrictionCapabilityFollowsReadOnlyDaemon(t *testing.T) {
 			dir := clitest.DaemonRuntimeDir(t)
 			host, port := clitest.SplitTestServerURL(t, ts.URL)
 			runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", true)
-			svc := newMCPDaemonService(config.Config{DataDir: dir})
+			svc := NewMCPDaemonService(config.Config{DataDir: dir})
 			assert.Equal(t, tt.readable, service.SupportsFriction(svc))
 		})
 	}
 	t.Run("no daemon yet", func(t *testing.T) {
-		svc := newMCPDaemonService(config.Config{DataDir: clitest.DaemonRuntimeDir(t)})
+		svc := NewMCPDaemonService(config.Config{DataDir: clitest.DaemonRuntimeDir(t)})
 		assert.True(t, service.SupportsFriction(svc), "the daemon started on demand is an archive daemon")
 	})
 }

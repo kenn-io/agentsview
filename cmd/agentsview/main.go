@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/recallcmd"
@@ -408,7 +409,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	var attachedSources *archivesource.Manager
 	var reloadIngestion server.IngestionReloader
 	var completeWorkerStartup func()
-	var memoryRefresh *memoryRefreshQueue
+	var memoryRefresh *agenttools.MemoryRefreshQueue
 	if !hosted && !cfg.NoSync {
 		var onStartupReconciled func(sync.SyncStats, error)
 		var queueRebuildRetry func(sync.WatchBatch) bool
@@ -565,9 +566,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			ctx, cfg, ingestion, engine, database, writeLock, idleTracker,
 			validRemotes, emitter, attachedSources,
 		)
-		memoryRefresh = newMemoryRefreshQueue()
-		go runMemoryRefreshScheduler(
-			ctx, memoryRefresh.requests, memoryRefreshDebounce,
+		memoryRefresh = agenttools.NewMemoryRefreshQueue()
+		go agenttools.RunMemoryRefreshScheduler(
+			ctx, memoryRefresh.Requests, agenttools.MemoryRefreshDebounce,
 			func() {
 				idleTracker.Do(func() {
 					runScheduledSyncPass(

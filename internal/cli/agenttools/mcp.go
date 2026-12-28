@@ -1,6 +1,6 @@
 // ABOUTME: `agentsview mcp` subcommand — serves the MCP tools
 // ABOUTME: over the SessionService seam (stdio by default, or HTTP).
-package main
+package agenttools
 
 import (
 	"context"
@@ -36,7 +36,7 @@ import (
 	"go.kenn.io/kit/daemon"
 )
 
-func newMCPCommand() *cobra.Command {
+func NewMCPCommand() *cobra.Command {
 	var httpAddr string
 	var httpAllowInsecure bool
 	var profileName string
@@ -90,7 +90,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 			if err != nil {
 				return err
 			}
-			svc, cleanup, err := resolveMCPService(cmd)
+			svc, cleanup, err := ResolveMCPService(cmd)
 			if err != nil {
 				return err
 			}
@@ -233,11 +233,11 @@ func applyMemoryTargetEnv(cmd *cobra.Command) error {
 	return nil
 }
 
-// resolveMCPService constructs the SessionService used by the long-lived
+// ResolveMCPService constructs the SessionService used by the long-lived
 // MCP server. The implicit local path is intentionally daemon-only and
 // lazy: calls reuse the daemon transport while its record and identity match.
 // The next call can wake the daemon after it exits due to idleness.
-func resolveMCPService(
+func ResolveMCPService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
 	if err := query.ApplySavedRemote(cmd); err != nil {
@@ -280,7 +280,7 @@ func resolveMCPService(
 	if err := cfg.ApplyDeploymentAuth(); err != nil {
 		return nil, nil, fmt.Errorf("loading daemon auth: %w", err)
 	}
-	return newMCPDaemonService(cfg), func() {}, nil
+	return NewMCPDaemonService(cfg), func() {}, nil
 }
 
 type mcpDaemonService struct {
@@ -296,7 +296,7 @@ type mcpDaemonSelection struct {
 	runtime daemon.RuntimeRecord
 }
 
-func newMCPDaemonService(cfg config.Config) service.SessionService {
+func NewMCPDaemonService(cfg config.Config) service.SessionService {
 	return &mcpDaemonService{cfg: cfg}
 }
 

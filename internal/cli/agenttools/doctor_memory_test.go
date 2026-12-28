@@ -1,9 +1,8 @@
-package main
+package agenttools
 
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
 
 	"go.kenn.io/agentsview/internal/buildinfo"
@@ -258,38 +256,6 @@ func TestDoctorMemoryHumanOutputSeparatesTargetAndClient(t *testing.T) {
 			assert.Contains(t, out, "Native plugin root was not provided")
 			assert.NotContains(t, out, server.URL)
 		})
-	}
-}
-
-func setDoctorMemoryTestEnvironment(t *testing.T, home string) {
-	t.Helper()
-	clitest.SetTestHome(t, home)
-	t.Setenv("PATH", t.TempDir())
-	for _, name := range []string{
-		"AGENTSVIEW_MEMORY_SERVER",
-		"AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
-		"AGENTSVIEW_MEMORY_PG",
-		"AGENTSVIEW_SKILLS_SERVER",
-		"AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE",
-		"PLUGIN_ROOT",
-		"CLAUDE_PLUGIN_ROOT",
-		"CLAUDE_CONFIG_DIR",
-		"CODEX_HOME",
-	} {
-		t.Setenv(name, "")
-	}
-	// Codex reports a new hook untrusted until the user reviews it, so tests
-	// of other setup rows stand in a ready hook. Hook tests restore kit's.
-	original := setupHooks
-	t.Cleanup(func() { setupHooks = original })
-	setupHooks = func(string, agenthook.InstallOptions) agentsetup.Item {
-		return agentsetup.Item{
-			Name: "hooks",
-			Check: func(context.Context) (agentsetup.Status, error) {
-				return agentsetup.Status{State: agentsetup.StateOK}, nil
-			},
-			Install: func(context.Context) error { return nil },
-		}
 	}
 }
 

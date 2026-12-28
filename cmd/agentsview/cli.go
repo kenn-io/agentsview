@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/exportcmd"
 	"go.kenn.io/agentsview/internal/cli/query"
@@ -85,7 +86,7 @@ func newRootCommand() *cobra.Command {
 	root.AddCommand(vectors.NewEmbeddingsCommand())
 	root.AddCommand(query.NewSessionCommand())
 	root.AddCommand(newCaptureCommand())
-	root.AddCommand(newMCPCommand())
+	root.AddCommand(agenttools.NewMCPCommand())
 	root.AddCommand(recallcmd.NewRecallCommand())
 	root.AddCommand(newInsightCommand())
 	root.AddCommand(newKataCommand())
@@ -95,11 +96,11 @@ func newRootCommand() *cobra.Command {
 	root.AddCommand(newParseDiffCommand())
 	root.AddCommand(newClassifierCommand())
 	root.AddCommand(query.NewSecretsCommand())
-	root.AddCommand(newSkillsCommand())
-	root.AddCommand(newAgentCommand())
-	root.AddCommand(newMemoryCommand())
+	root.AddCommand(agenttools.NewSkillsCommand())
+	root.AddCommand(agenttools.NewAgentCommand())
+	root.AddCommand(agenttools.NewMemoryCommand())
 	root.AddCommand(newSigningCommand())
-	root.AddCommand(newDoctorCommand())
+	root.AddCommand(agenttools.NewDoctorCommand())
 	root.AddCommand(newVersionCommand())
 	root.AddCommand(newAgentsCommand())
 	root.AddCommand(newOpenAPICommand())

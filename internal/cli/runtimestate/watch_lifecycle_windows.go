@@ -1,19 +1,19 @@
 //go:build windows
 
-package main
+package runtimestate
 
 import (
 	"context"
 	"errors"
 )
 
-func installReplicaWatchLifecycle(
+func InstallReplicaWatchLifecycle(
 	_, _, _ string,
 ) (<-chan struct{}, func(), error) {
 	return nil, func() {}, nil
 }
 
-func notifyReplicaWatchLifecycle(
+func NotifyReplicaWatchLifecycle(
 	context.Context, string, string, string,
 ) error {
 	return errors.New(
