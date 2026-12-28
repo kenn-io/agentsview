@@ -15,6 +15,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -660,7 +661,7 @@ func (s *Server) humaRunFrictionReview(
 		return nil, apiError(http.StatusServiceUnavailable, "Friction Log is off; "+how)
 	}
 	req := review.RunRequest{Date: in.Body.Date, Rebuild: in.Body.Rebuild, DryRun: in.Body.DryRun}
-	if local, ok := s.db.(*db.DB); ok && !local.ReadOnly() && !req.DryRun {
+	if local, ok := s.db.(*archivedb.DB); ok && !local.ReadOnly() && !req.DryRun {
 		req.ReviewSession = s.syncEngineForLocal(ctx, local).ReviewFrictionSession
 	}
 	out := []frictionRunReport{}

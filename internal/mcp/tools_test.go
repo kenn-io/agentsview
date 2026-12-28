@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -51,7 +52,7 @@ func (f *fakeMCPRecallVectorSearcher) MaxRecallSearchCandidates() int {
 	return 0
 }
 
-func newTestToolset(t *testing.T) (*toolset, *db.DB) {
+func newTestToolset(t *testing.T) (*toolset, *archivedb.DB) {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	return &toolset{
@@ -60,7 +61,7 @@ func newTestToolset(t *testing.T) (*toolset, *db.DB) {
 	}, d
 }
 
-func seedFTSSession(t *testing.T, d *db.DB, id, project, content, endedAt string) {
+func seedFTSSession(t *testing.T, d *archivedb.DB, id, project, content, endedAt string) {
 	t.Helper()
 	dbtest.SeedSession(t, d, id, project, func(s *db.Session) {
 		s.MessageCount = 2

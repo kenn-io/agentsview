@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -447,7 +448,7 @@ func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
 func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-usage.db")
-	seedDatabase, err := db.Open(t.Context(), path)
+	seedDatabase, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	startedAt := "2026-08-31T10:00:00Z"
 	require.NoError(t, seedDatabase.UpsertSession(t.Context(), db.Session{
@@ -473,7 +474,7 @@ func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
 	))
 	require.NoError(t, seedDatabase.Close())
 
-	database, err := db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -516,7 +517,7 @@ func TestUsageOnlyStoragePreservesNestedToolLinkedSubagentUsage(
 	usageDB := dbtest.OpenTestDB(t)
 	usageDB.SetArchiveContent(config.ArchiveContentUsage)
 
-	for _, database := range []*db.DB{fullDB, usageDB} {
+	for _, database := range []*archivedb.DB{fullDB, usageDB} {
 		seedUsageOnlySubagentUsage(t, database)
 		require.NoError(t, database.LinkSubagentSessions())
 	}
@@ -557,7 +558,7 @@ func TestUsageOnlyStoragePreservesNestedToolLinkedSubagentUsage(
 	}
 }
 
-func seedUsageOnlySubagentUsage(t *testing.T, database *db.DB) {
+func seedUsageOnlySubagentUsage(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 
 	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
@@ -738,7 +739,7 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 			}
 
 			dbPath := filepath.Join(t.TempDir(), "sessions.db")
-			full, err := db.Open(t.Context(), dbPath)
+			full, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 			require.NoError(t, err)
 			fullEngine := sync.NewEngine(t.Context(), full, sync.EngineConfig{
 				AgentDirs: agentDirs, Machine: "local",
@@ -748,7 +749,7 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 			require.NoError(t, full.Close())
 			require.NoError(t, os.Remove(sourcePath))
 
-			database, err := db.OpenWithArchiveContent(t.Context(), dbPath, policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -821,7 +822,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			}
 
 			dbPath := filepath.Join(t.TempDir(), "sessions.db")
-			full, err := db.Open(t.Context(), dbPath)
+			full, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 			require.NoError(t, err)
 			fullEngine := sync.NewEngine(t.Context(), full, sync.EngineConfig{
 				AgentDirs: agentDirs, Machine: "local",
@@ -841,7 +842,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, full.Close())
 
-			database, err := db.OpenWithArchiveContent(t.Context(), dbPath, tc.policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, tc.policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{

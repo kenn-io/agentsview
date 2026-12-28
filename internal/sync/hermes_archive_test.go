@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -2519,7 +2520,7 @@ func TestHermesLedgerResyncReplacesUsageAndPreservesIdentity(t *testing.T) {
 			engine.Close()
 			path := database.Path()
 			require.NoError(t, database.Close())
-			database, err = db.OpenIsolated(t.Context(), path)
+			database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			assert.Equal(t, previousVersion, database.GetSessionDataVersion(t.Context(), id))

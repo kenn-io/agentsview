@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -107,7 +108,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 		sequence++
 		dbtest.WriteTestFile(t, path, []byte(transcript.String()))
 	}
-	read := func(ctx context.Context, database *db.DB) archiveNotificationSnapshot {
+	read := func(ctx context.Context, database *archivedb.DB) archiveNotificationSnapshot {
 		session, sessionErr := database.GetSessionFull(ctx, "daemon-owned")
 		messages, messageErr := database.GetAllMessages(ctx, "daemon-owned")
 		return archiveNotificationSnapshot{session: session, messages: messages, err: errors.Join(sessionErr, messageErr)}
@@ -119,7 +120,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	t.Cleanup(unblock)
 	probe := &archiveSourcePushProbe{
 		seen: make(chan []db.Message, 8),
-		inspect: func(ctx context.Context, archive *db.DB) {
+		inspect: func(ctx context.Context, archive *archivedb.DB) {
 			snapshot := read(ctx, archive)
 			copies <- snapshot
 			if len(snapshot.messages) == 2 {

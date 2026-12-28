@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -2738,7 +2739,7 @@ func assertBundleImportsUsage(
 ) {
 	t.Helper()
 
-	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "import.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "import.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	database.SetCustomPricing(testPricing())

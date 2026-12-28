@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
@@ -23,7 +24,7 @@ type reconciliationRetryRootError interface {
 	ReconciliationRetryRoots() []string
 }
 
-func newFilesystemDiscoveryEngine(t *testing.T, root string) (*Engine, *db.DB) {
+func newFilesystemDiscoveryEngine(t *testing.T, root string) (*Engine, *archivedb.DB) {
 	t.Helper()
 	const agent parser.AgentType = "filesystem-discovery"
 	factory := sourceset.NewSourceSetFactory(
@@ -89,7 +90,7 @@ func partialDiscoveryRetry(t *testing.T, err error) WatchBatch {
 	return retry
 }
 
-func partialDiscoverySessionContents(t *testing.T, database *db.DB, id string) []string {
+func partialDiscoverySessionContents(t *testing.T, database *archivedb.DB, id string) []string {
 	t.Helper()
 	messages, err := database.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
@@ -234,7 +235,7 @@ type changedPathContextKey struct{}
 
 func newChangedPathFailureEngine(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	root string,
 	provider *changedPathFailureProvider,
 ) *Engine {

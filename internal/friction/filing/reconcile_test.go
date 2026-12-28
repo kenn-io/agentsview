@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/filing"
@@ -248,7 +249,7 @@ func TestReconcileRetriesPatternsOlderThanTheWindow(t *testing.T) {
 // lets a person link the pattern and unlink it again, then answers fail.
 type unlinkDuringCreate struct {
 	filing.Kata
-	store       *db.DB
+	store       *archivedb.DB
 	fingerprint string
 	fail        error
 }
@@ -322,7 +323,7 @@ func TestReconcileRetriesEveryPageOfOldRetries(t *testing.T) {
 // lets a person link and unlink another pattern still waiting its turn.
 type pauseOtherDuringCreate struct {
 	filing.Kata
-	store  *db.DB
+	store  *archivedb.DB
 	others []string
 	done   *bool
 }

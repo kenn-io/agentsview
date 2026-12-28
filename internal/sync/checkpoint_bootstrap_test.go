@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -27,7 +28,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	root := writeCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "bootstrap.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "bootstrap.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -145,7 +146,7 @@ func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
 	root := writeCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "bootstrap-skip.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "bootstrap-skip.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -267,7 +268,7 @@ func TestCodexCheckpointInvalidIsDiscardedOnNextSourceChange(t *testing.T) {
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
 	)
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "invalid-cp.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "invalid-cp.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -315,7 +316,7 @@ func TestCodexCheckpointAuditDeepVerifiesDespiteWarmGates(t *testing.T) {
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c09"
 	root := writeCodexParityRoot(t, uuid)
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "audit-cp.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "audit-cp.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -361,7 +362,7 @@ func TestCodexCheckpointAuditRepairsPrefixRewriteBeforeAppend(t *testing.T) {
 	)
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "audit-rewrite.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "audit-rewrite.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -432,7 +433,7 @@ func TestCodexIncrementalResumeHashFailureRetainsCheckpoint(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
 	sessionID := "codex:" + uuid
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "resume-fail.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "resume-fail.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	engine := NewEngine(t.Context(), database, EngineConfig{

@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -93,7 +94,7 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.NoError(t, database.ReplaceRemoteSkippedFiles(t.Context(), "devbox", map[string]int64{
@@ -205,7 +206,7 @@ func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
 			if tc.cachePersist {
 				engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})
 				t.Cleanup(engine.Close)
-				replacement, openErr := db.Open(t.Context(), filepath.Join(t.TempDir(), "replacement.db"))
+				replacement, openErr := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "replacement.db")))
 				require.NoError(t, openErr)
 				require.NoError(t, replacement.Close())
 				outcomeErr = contributor.AfterSync(engine, replacement)
@@ -299,7 +300,7 @@ func TestPreparedHTTPSyncImportActiveImportsPreparedRoot(t *testing.T) {
 }
 
 func TestImporterImportsExtractedRemoteFiles(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -337,7 +338,7 @@ func TestImporterImportsExtractedRemoteFiles(t *testing.T) {
 }
 
 func TestImporterAppliesDBOwnedToolResultImagePolicy(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	database.SetToolResultImages(config.ToolResultImagesDrop)
@@ -403,7 +404,7 @@ func TestImporterAppliesDBOwnedToolResultImagePolicy(t *testing.T) {
 }
 
 func TestImporterHonorsUsageOnlyStorageBoundary(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	database.SetArchiveContent(config.ArchiveContentUsage)
@@ -467,7 +468,7 @@ func TestRequireCompleteRejectsDeferredWithoutHardFailure(t *testing.T) {
 }
 
 func TestImporterHydratesIcodematePersistedToolResult(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -513,7 +514,7 @@ func TestImporterHydratesIcodematePersistedToolResult(t *testing.T) {
 // A remote journal that lists only a changed Claude tool-result sidecar must
 // re-read the owning session, not every Claude session on the host.
 func TestPreparePendingClaudeToolResultChangeReadsOnlyOwningSession(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	extracted := t.TempDir()
@@ -556,7 +557,7 @@ func TestPreparePendingClaudeToolResultChangeReadsOnlyOwningSession(t *testing.T
 }
 
 func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -603,7 +604,7 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 }
 
 func TestImporterImportsEveryRemoteProviderTarget(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -669,7 +670,7 @@ func TestImporterImportsEveryRemoteProviderTarget(t *testing.T) {
 }
 
 func TestImporterImportsHermesDatabaseOnlySession(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -769,7 +770,7 @@ func writeHermesImportStateDB(t *testing.T, path string) {
 // WAL-only metadata update must invalidate the skip entry even though the main
 // state.db file remains unchanged.
 func TestImporterMapsHermesStateDBExtraFileAndRefreshesWALChanges(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -984,7 +985,7 @@ func TestRemoteSkipCacheRoundTripsQualifiedExtraFile(t *testing.T) {
 	require.Equal(t, map[string]int64{localFile: 123}, translated,
 		"remote translation must preserve the provider qualifier")
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := syncpkg.NewEngine(t.Context(), database, cfg)

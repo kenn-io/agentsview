@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -249,7 +250,7 @@ func (r *pushAliasRoutingRows) Next(dest []driver.Value) error {
 }
 
 func TestPushMarkerIDReturnsInsertWinner(t *testing.T) {
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err, "db.Open")
 	defer local.Close()
 	require.NoError(t, local.SetSyncState(t.Context(), pushMarkerIDStateKey, "winner-marker"))
@@ -264,7 +265,7 @@ func TestPushMarkerIDReturnsInsertWinner(t *testing.T) {
 }
 
 func TestPushMarkerIDUsesUnscopedStateAcrossNamedTargets(t *testing.T) {
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err, "db.Open")
 	defer local.Close()
 
@@ -1498,7 +1499,7 @@ func TestSessionPushFingerprintNoFieldCollisions(
 func TestLocalMessageRoleTimePGFingerprintNormalizesNanoseconds(
 	t *testing.T,
 ) {
-	localDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	localDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err, "db.Open")
 	defer localDB.Close()
 

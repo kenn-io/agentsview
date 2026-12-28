@@ -5,14 +5,14 @@ import (
 	"errors"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
 )
 
-func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTracker) *poller.Job {
+func branchPushLinksJob(cfg config.Config, database *archivedb.DB, idle *server.IdleTracker) *poller.Job {
 	if !cfg.ResolvePushLinks || cfg.NoSync || database.ReadOnly() {
 		return nil
 	}

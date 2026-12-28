@@ -20,6 +20,7 @@ import (
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -511,7 +512,7 @@ func storeSessionUsageData(
 	ctx context.Context,
 	storeName string,
 	cfg config.Config,
-	store db.Store,
+	store archivedb.Store,
 	query sessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
 	if len(cfg.CustomModelPricing) > 0 {
@@ -545,7 +546,7 @@ func storeSessionUsageData(
 }
 
 func resolveStoreSessionID(
-	ctx context.Context, store db.Store, sessionID string,
+	ctx context.Context, store archivedb.Store, sessionID string,
 ) (string, error) {
 	matches, err := store.FindSessionIDsByRawSuffix(
 		ctx, sessionID, tokenUseResolveMatchLimit,

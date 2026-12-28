@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -141,7 +142,7 @@ func TestDBStripCommandRefreshesSecretFindings(t *testing.T) {
 	testDataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	insertSessionForStripTest(t, database, "command")
 	message := commandImageMessage("command")
@@ -154,7 +155,7 @@ func TestDBStripCommandRefreshesSecretFindings(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	require.NoError(t, cmd.Execute())
 
-	database, err = db.Open(cmd.Context(), cfg.DBPath)
+	database, err = archivedb.Wrap(db.Open(cmd.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	findings, err := database.SessionSecretFindings(t.Context(), "command")
@@ -250,7 +251,7 @@ func seedCommandArchive(t *testing.T) {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	insertSessionForStripTest(t, database, "command")
@@ -262,7 +263,7 @@ func assertCommandArchiveStillContainsImage(t *testing.T) {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	messages, err := database.GetAllMessages(t.Context(), "command")
@@ -276,7 +277,7 @@ func assertCommandArchiveHasNoImage(t *testing.T) {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	messages, err := database.GetAllMessages(t.Context(), "command")
@@ -286,7 +287,7 @@ func assertCommandArchiveHasNoImage(t *testing.T) {
 }
 
 func insertSessionForStripTest(
-	t *testing.T, database *db.DB, id string, opts ...func(*db.Session),
+	t *testing.T, database *archivedb.DB, id string, opts ...func(*db.Session),
 ) {
 	t.Helper()
 	session := db.Session{

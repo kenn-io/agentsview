@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -26,7 +27,7 @@ var fileableCorrection = friction.Signal{
 }
 
 // seedFileableDigest stores a digest holding one correction and its pattern.
-func seedFileableDigest(t *testing.T, d *db.DB) string {
+func seedFileableDigest(t *testing.T, d *archivedb.DB) string {
 	t.Helper()
 	const date = "2026-09-14"
 	snap := review.Snapshot{

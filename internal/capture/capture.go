@@ -1052,9 +1052,8 @@ func applyUsageResult(
 		result.Assurance.State = AssuranceUnavailable
 		result.Assurance.Reasons = append(result.Assurance.Reasons, ReasonUsageUnavailable)
 	}
-	transcriptCostIncomplete :=
-		slices.Contains(result.Assurance.Reasons, ReasonUnfinishedSession) ||
-			slices.Contains(result.Assurance.Reasons, ReasonMalformedTranscript)
+	transcriptCostIncomplete := slices.Contains(result.Assurance.Reasons, ReasonUnfinishedSession) ||
+		slices.Contains(result.Assurance.Reasons, ReasonMalformedTranscript)
 	if usageData.HasCost && (!transcriptCostIncomplete ||
 		usageData.CostSource == export.CostSourceReported) {
 		result.Cost = &Cost{

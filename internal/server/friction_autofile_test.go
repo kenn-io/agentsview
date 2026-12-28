@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -18,7 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 )
 
-func seedClosedFrictionIssue(t *testing.T, d *db.DB, s *katatest.Server, fp string) string {
+func seedClosedFrictionIssue(t *testing.T, d *archivedb.DB, s *katatest.Server, fp string) string {
 	t.Helper()
 	occurred := time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 	digest, err := d.GetFrictionDigest(t.Context(), "2026-09-14")

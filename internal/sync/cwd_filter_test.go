@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -399,7 +400,7 @@ func TestCollectAndBatchFailureRevokesOnlyRejectedMissingMemberBaseline(
 }
 
 func seedPartialSourceMissingFailure(
-	t *testing.T, database *db.DB, parentID, path string,
+	t *testing.T, database *archivedb.DB, parentID, path string,
 ) (string, string) {
 	t.Helper()
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -22,7 +23,7 @@ import (
 func captureFixture(t *testing.T) CaptureOptions {
 	t.Helper()
 	data := t.TempDir()
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	root := t.TempDir()
@@ -300,7 +301,7 @@ func TestCapturePreflightBlocksUnknownAndDeletedProjection(t *testing.T) {
 			if condition == "absent" {
 				require.NoError(t, os.Remove(filepath.Join(opts.DataDir, "sessions.db")))
 			} else {
-				database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db"))
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db")))
 				require.NoError(t, err)
 				require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "trashed", Agent: "claude", Project: "project-a", Machine: "source"}))
 				require.NoError(t, database.SoftDeleteSession(t.Context(), "trashed"))
@@ -373,7 +374,7 @@ func TestCaptureDoesNotPublishFailure(t *testing.T) {
 			case "invalid-identity":
 				dbtest.WriteTestFile(t, filepath.Join(opts.DataDir, "telemetry-install-id"), nil)
 			case "missing-asset":
-				database, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 				require.NoError(t, err)
 				require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "image", Agent: "claude", Machine: "source", Project: "project-a"}))
 				require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "image", Ordinal: 0, Role: "user", Content: "![image](asset://" + strings.Repeat("a", 64) + ".png)"}}))

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -153,7 +154,7 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 	}
 }
 
-func reopenCopilotUpgrade(t *testing.T, engine *Engine, path, id string, version int) *db.DB {
+func reopenCopilotUpgrade(t *testing.T, engine *Engine, path, id string, version int) *archivedb.DB {
 	t.Helper()
 	ctx := t.Context()
 	hash, err := ComputeFileHash(path)
@@ -170,7 +171,7 @@ func reopenCopilotUpgrade(t *testing.T, engine *Engine, path, id string, version
 	engine.Close()
 	dbPath := engine.db.Path()
 	require.NoError(t, engine.db.Close())
-	database, err := db.OpenIsolated(ctx, dbPath)
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.Equal(t, version, database.GetSessionDataVersion(ctx, id))

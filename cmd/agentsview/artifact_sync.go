@@ -14,9 +14,9 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -95,7 +95,7 @@ func validateArtifactSyncConfig(cfg SyncConfig) error {
 func runArtifactFolderSync(
 	ctx context.Context,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	cfg SyncConfig,
 ) (artifact.SyncResult, error) {
 	result, err := runArtifactSyncCLI(ctx, database, artifact.SyncOptions{
@@ -115,7 +115,7 @@ func runArtifactFolderSync(
 
 func newDaemonArtifactExchangeRunner(
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *agentsync.Engine,
 	emitter agentsync.Emitter,
 ) server.ArtifactExchangeRunner {
@@ -229,7 +229,7 @@ func daemonRequestBasePath(rawURL string) string {
 func runLocalAndArtifactFolderSync(
 	ctx context.Context,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	cfg SyncConfig,
 ) (artifact.SyncResult, error) {
 	_, stats, err := runLocalSyncResult(

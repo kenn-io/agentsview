@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -201,7 +202,7 @@ ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
 ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 		require.NoError(t, err)
 		require.NoError(t, raw.Close())
-		daemon, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+		daemon, err := archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil))
 		require.NoError(t, err)
 		require.True(t, daemon.DeferredMaintenancePending())
 		require.NoError(t, daemon.Close())

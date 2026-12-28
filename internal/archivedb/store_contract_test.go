@@ -1,24 +1,22 @@
-package db
+package archivedb_test
 
 import (
-	"context"
-	"os"
-	"path/filepath"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
 
 type storeContractBackend struct {
 	name                string
-	open                func(t *testing.T) Store
-	seed                func(t *testing.T, store Store) storeContractFixture
+	open                func(t *testing.T) archivedb.Store
+	seed                func(t *testing.T, store archivedb.Store) storeContractFixture
 	supportsLocalWrites bool
 }
 
@@ -33,94 +31,25 @@ type storeContractFixture struct {
 }
 
 func storeContractBackends() []storeContractBackend {
-	// The db package can only register SQLite without importing remote
-	// providers back into their dependency root. Read-only backends run
-	// equivalent store-contract suites in their own packages.
+	// Read-only backends run equivalent store-contract suites in their own
+	// packages.
 	return []storeContractBackend{
 		{
 			name: "sqlite",
-			open: func(t *testing.T) Store {
+			open: func(t *testing.T) archivedb.Store {
 				t.Helper()
-				return openStoreContractSQLiteFixtureDB(t)
+				return dbtest.OpenTestDB(t)
 			},
-			seed: func(t *testing.T, store Store) storeContractFixture {
-				t.Helper()
-				return storeContractSQLiteFixtureForTest(t)
-			},
+			seed:                seedStoreContractSQLite,
 			supportsLocalWrites: true,
 		},
 	}
 }
 
-var (
-	storeContractSQLiteTemplateOnce    sync.Once
-	storeContractSQLiteTemplateDir     string
-	storeContractSQLiteTemplatePath    string
-	storeContractSQLiteTemplateFixture storeContractFixture
-	errStoreContractSQLiteTemplate     error
-)
-
-func openStoreContractSQLiteFixtureDB(t *testing.T) Store {
-	t.Helper()
-	src, _ := storeContractSQLiteTemplate(t)
-
-	dst := filepath.Join(t.TempDir(), "test.db")
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		require.NoError(t,
-			copyTemplateDBFile(src+suffix, dst+suffix, suffix == ""),
-			"copy store-contract fixture %q", suffix)
-	}
-	d, err := OpenPreparedTestDB(dst)
-	require.NoError(t, err, "open store-contract fixture")
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	return d
-}
-
-func storeContractSQLiteFixtureForTest(t *testing.T) storeContractFixture {
-	t.Helper()
-	_, fixture := storeContractSQLiteTemplate(t)
-	return fixture
-}
-
-func storeContractSQLiteTemplate(t *testing.T) (string, storeContractFixture) {
-	t.Helper()
-	storeContractSQLiteTemplateOnce.Do(func() {
-		storeContractSQLiteTemplateDir = filepath.Join(testDBFixtureTempDir, "store-contract")
-		errStoreContractSQLiteTemplate = os.MkdirAll(storeContractSQLiteTemplateDir, 0o700)
-		if errStoreContractSQLiteTemplate != nil {
-			return
-		}
-		storeContractSQLiteTemplatePath = filepath.Join(
-			storeContractSQLiteTemplateDir, "test.db")
-		errStoreContractSQLiteTemplate = copyTestDBTemplate(
-			t, storeContractSQLiteTemplatePath)
-		if errStoreContractSQLiteTemplate != nil {
-			return
-		}
-
-		var d *DB
-		d, errStoreContractSQLiteTemplate = OpenPreparedTestDB(
-			storeContractSQLiteTemplatePath)
-		if errStoreContractSQLiteTemplate != nil {
-			return
-		}
-		storeContractSQLiteTemplateFixture = seedStoreContractSQLite(t, d)
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		defer cancel()
-		errStoreContractSQLiteTemplate = d.CheckpointWALTruncate(ctx)
-		if closeErr := d.Close(); errStoreContractSQLiteTemplate == nil {
-			errStoreContractSQLiteTemplate = closeErr
-		}
-	})
-	require.NoError(t, errStoreContractSQLiteTemplate,
-		"build store-contract fixture")
-	return storeContractSQLiteTemplatePath, storeContractSQLiteTemplateFixture
-}
-
 func TestStoreContract(t *testing.T) {
 	tests := []struct {
 		name string
-		run  func(t *testing.T, store Store, fixture storeContractFixture, backend storeContractBackend)
+		run  func(t *testing.T, store archivedb.Store, fixture storeContractFixture, backend storeContractBackend)
 	}{
 		{"sessions_cursor_filters_and_dates", contractSessionsCursorFiltersAndDates},
 		{"messages_ordering_and_tool_results", contractMessagesOrderingAndToolResults},
@@ -146,7 +75,7 @@ func TestStoreContract(t *testing.T) {
 
 func contractSessionsCursorFiltersAndDates(
 	t *testing.T,
-	store Store,
+	store archivedb.Store,
 	fixture storeContractFixture,
 	_ storeContractBackend,
 ) {
@@ -154,17 +83,17 @@ func contractSessionsCursorFiltersAndDates(
 
 	ctx := t.Context()
 
-	selected, err := store.ListSessions(ctx, SessionFilter{
+	selected, err := store.ListSessions(ctx, db.SessionFilter{
 		IDs:             []string{fixture.alphaID, fixture.childID, fixture.automatedID, "missing"},
 		IncludeChildren: true, ExcludeAutomated: true, ExcludeOneShot: true,
 	})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{fixture.alphaID, fixture.childID, fixture.automatedID}, sessionIDs(selected.Sessions))
-	empty, err := store.ListSessions(ctx, SessionFilter{IDs: []string{}})
+	empty, err := store.ListSessions(ctx, db.SessionFilter{IDs: []string{}})
 	require.NoError(t, err)
 	assert.Empty(t, empty.Sessions)
 
-	page, err := store.ListSessions(ctx, SessionFilter{Limit: 2})
+	page, err := store.ListSessions(ctx, db.SessionFilter{Limit: 2})
 	require.NoError(t, err)
 	require.Equal(t, 5, page.Total)
 	require.Len(t, page.Sessions, 2)
@@ -176,7 +105,7 @@ func contractSessionsCursorFiltersAndDates(
 	require.Equal(t, fixture.automatedID, cur.ID)
 	require.Equal(t, 5, cur.Total)
 
-	next, err := store.ListSessions(ctx, SessionFilter{
+	next, err := store.ListSessions(ctx, db.SessionFilter{
 		Limit:  2,
 		Cursor: page.NextCursor,
 	})
@@ -184,7 +113,7 @@ func contractSessionsCursorFiltersAndDates(
 	require.Equal(t, 5, next.Total)
 	require.Equal(t, []string{fixture.betaID, fixture.alphaID}, sessionIDs(next.Sessions))
 
-	alphaOnly, err := store.ListSessions(ctx, SessionFilter{
+	alphaOnly, err := store.ListSessions(ctx, db.SessionFilter{
 		Project:     "alpha",
 		DateFrom:    "2026-01-10",
 		DateTo:      "2026-01-12",
@@ -193,14 +122,14 @@ func contractSessionsCursorFiltersAndDates(
 	require.NoError(t, err)
 	require.Equal(t, []string{fixture.gammaID, fixture.alphaID}, sessionIDs(alphaOnly.Sessions))
 
-	noAutomation, err := store.ListSessions(ctx, SessionFilter{
+	noAutomation, err := store.ListSessions(ctx, db.SessionFilter{
 		ExcludeAutomated: true,
 		Limit:            10,
 	})
 	require.NoError(t, err)
 	require.NotContains(t, sessionIDs(noAutomation.Sessions), fixture.automatedID)
 
-	withChildren, err := store.ListSessions(ctx, SessionFilter{
+	withChildren, err := store.ListSessions(ctx, db.SessionFilter{
 		Project:         "alpha",
 		IncludeChildren: true,
 		Limit:           10,
@@ -229,7 +158,7 @@ func contractSessionsCursorFiltersAndDates(
 	require.NotNil(t, named.DisplayName)
 	require.Equal(t, "Old Contract Name", *named.DisplayName)
 
-	index, err := store.GetSidebarSessionIndex(ctx, SessionFilter{
+	index, err := store.GetSidebarSessionIndex(ctx, db.SessionFilter{
 		Project: "alpha",
 	})
 	require.NoError(t, err)
@@ -256,7 +185,7 @@ func contractSessionsCursorFiltersAndDates(
 
 func contractMessagesOrderingAndToolResults(
 	t *testing.T,
-	store Store,
+	store archivedb.Store,
 	fixture storeContractFixture,
 	_ storeContractBackend,
 ) {
@@ -282,7 +211,7 @@ func contractMessagesOrderingAndToolResults(
 
 	modelCounts, err := store.GetResumeModelCounts(ctx, fixture.alphaID)
 	require.NoError(t, err)
-	require.Equal(t, []ModelCount{{
+	require.Equal(t, []db.ModelCount{{
 		Model: "claude-sonnet-contract",
 		Count: 2,
 	}}, modelCounts)
@@ -300,7 +229,7 @@ func contractMessagesOrderingAndToolResults(
 
 func contractSearchModesAndSecretFindings(
 	t *testing.T,
-	store Store,
+	store archivedb.Store,
 	fixture storeContractFixture,
 	_ storeContractBackend,
 ) {
@@ -309,7 +238,7 @@ func contractSearchModesAndSecretFindings(
 	ctx := t.Context()
 
 	if store.HasFTS(ctx) {
-		search, err := store.Search(ctx, SearchFilter{
+		search, err := store.Search(ctx, db.SearchFilter{
 			Query: "lattice",
 			Limit: 5,
 		})
@@ -318,7 +247,7 @@ func contractSearchModesAndSecretFindings(
 		require.Equal(t, fixture.alphaID, search.Results[0].SessionID)
 		assert.Equal(t, "mac", search.Results[0].Machine)
 
-		nameSearch, err := store.Search(ctx, SearchFilter{
+		nameSearch, err := store.Search(ctx, db.SearchFilter{
 			Query: "Old Contract Name",
 			Limit: 5,
 		})
@@ -327,7 +256,7 @@ func contractSearchModesAndSecretFindings(
 		assert.Equal(t, "linux", nameSearch.Results[0].Machine)
 	}
 
-	substring, err := store.SearchContent(ctx, ContentSearchFilter{
+	substring, err := store.SearchContent(ctx, db.ContentSearchFilter{
 		Pattern:        "contract-input",
 		Mode:           "substring",
 		Sources:        []string{"tool_input"},
@@ -340,7 +269,7 @@ func contractSearchModesAndSecretFindings(
 	require.NotNil(t, substring.Matches[0].DisplayName)
 	assert.Equal(t, "Alpha Lattice parity", *substring.Matches[0].DisplayName)
 
-	regex, err := store.SearchContent(ctx, ContentSearchFilter{
+	regex, err := store.SearchContent(ctx, db.ContentSearchFilter{
 		Pattern:        `trend\s+trend`,
 		Mode:           "regex",
 		Sources:        []string{"messages"},
@@ -353,7 +282,7 @@ func contractSearchModesAndSecretFindings(
 	assert.Nil(t, regex.Matches[0].DisplayName)
 
 	if store.HasFTS(ctx) {
-		fts, err := store.SearchContent(ctx, ContentSearchFilter{
+		fts, err := store.SearchContent(ctx, db.ContentSearchFilter{
 			Pattern:        "analytics",
 			Mode:           "fts",
 			Sources:        []string{"messages"},
@@ -371,7 +300,7 @@ func contractSearchModesAndSecretFindings(
 		}
 	}
 
-	findings, err := store.ListSecretFindings(ctx, SecretFindingFilter{
+	findings, err := store.ListSecretFindings(ctx, db.SecretFindingFilter{
 		Project:       "alpha",
 		RulesVersions: []string{"contract-rules-v1"},
 		Limit:         10,
@@ -391,7 +320,7 @@ func contractSearchModesAndSecretFindings(
 	}
 	require.Contains(t, messageSecretSource, "contract secret")
 
-	secretSessions, err := store.ListSessions(ctx, SessionFilter{
+	secretSessions, err := store.ListSessions(ctx, db.SessionFilter{
 		HasSecret:            true,
 		SecretsRulesVersions: []string{"contract-rules-v1"},
 		Limit:                10,
@@ -402,7 +331,7 @@ func contractSearchModesAndSecretFindings(
 
 func contractStarsAndPins(
 	t *testing.T,
-	store Store,
+	store archivedb.Store,
 	fixture storeContractFixture,
 	backend storeContractBackend,
 ) {
@@ -410,9 +339,9 @@ func contractStarsAndPins(
 
 	if !backend.supportsLocalWrites {
 		_, err := store.StarSession(t.Context(), fixture.alphaID)
-		require.ErrorIs(t, err, ErrReadOnly)
+		require.ErrorIs(t, err, db.ErrReadOnly)
 		_, err = store.PinMessage(t.Context(), fixture.alphaID, 1, nil)
-		require.ErrorIs(t, err, ErrReadOnly)
+		require.ErrorIs(t, err, db.ErrReadOnly)
 		return
 	}
 
@@ -459,7 +388,7 @@ func contractStarsAndPins(
 
 func contractAnalyticsTrendsAndUsage(
 	t *testing.T,
-	store Store,
+	store archivedb.Store,
 	fixture storeContractFixture,
 	_ storeContractBackend,
 ) {
@@ -467,7 +396,7 @@ func contractAnalyticsTrendsAndUsage(
 
 	ctx := t.Context()
 
-	summary, err := store.GetAnalyticsSummary(ctx, AnalyticsFilter{
+	summary, err := store.GetAnalyticsSummary(ctx, db.AnalyticsFilter{
 		From:     "2026-01-09",
 		To:       "2026-01-12",
 		Timezone: "UTC",
@@ -484,7 +413,7 @@ func contractAnalyticsTrendsAndUsage(
 	require.Equal(t, 4, summary.ActiveDays)
 	require.Equal(t, 3, summary.Agents["claude"].Sessions)
 
-	noAutomation, err := store.GetAnalyticsSummary(ctx, AnalyticsFilter{
+	noAutomation, err := store.GetAnalyticsSummary(ctx, db.AnalyticsFilter{
 		From:             "2026-01-09",
 		To:               "2026-01-12",
 		ExcludeAutomated: true,
@@ -504,7 +433,7 @@ func contractAnalyticsTrendsAndUsage(
 	// regression that re-excludes the subagent — which would give 3
 	// sessions / 380 tokens — fails loudly rather than passing a looser
 	// bound that the surviving root sessions already satisfy.
-	oneShotExcluded, err := store.GetAnalyticsSummary(ctx, AnalyticsFilter{
+	oneShotExcluded, err := store.GetAnalyticsSummary(ctx, db.AnalyticsFilter{
 		From:           "2026-01-09",
 		To:             "2026-01-12",
 		Timezone:       "UTC",
@@ -520,7 +449,7 @@ func contractAnalyticsTrendsAndUsage(
 	// Distribution surfaces stay root-only: the subagent child must NOT
 	// be counted in session-shape, so its short duration cannot skew the
 	// distributions. It is one fewer session than the summary aggregate.
-	shape, err := store.GetAnalyticsSessionShape(ctx, AnalyticsFilter{
+	shape, err := store.GetAnalyticsSessionShape(ctx, db.AnalyticsFilter{
 		From:     "2026-01-09",
 		To:       "2026-01-12",
 		Timezone: "UTC",
@@ -528,7 +457,7 @@ func contractAnalyticsTrendsAndUsage(
 	require.NoError(t, err)
 	require.Equal(t, 5, shape.Count)
 
-	activity, err := store.GetAnalyticsActivity(ctx, AnalyticsFilter{
+	activity, err := store.GetAnalyticsActivity(ctx, db.AnalyticsFilter{
 		From:     "2026-01-09",
 		To:       "2026-01-12",
 		Timezone: "UTC",
@@ -536,7 +465,7 @@ func contractAnalyticsTrendsAndUsage(
 	require.NoError(t, err)
 	require.Len(t, activity.Series, 4)
 
-	tools, err := store.GetAnalyticsTools(ctx, AnalyticsFilter{
+	tools, err := store.GetAnalyticsTools(ctx, db.AnalyticsFilter{
 		From: "2026-01-10",
 		To:   "2026-01-10",
 	})
@@ -545,7 +474,7 @@ func contractAnalyticsTrendsAndUsage(
 	require.NotEmpty(t, tools.ByCategory)
 	require.Equal(t, "search", tools.ByCategory[0].Category)
 
-	skills, err := store.GetAnalyticsSkills(ctx, AnalyticsFilter{
+	skills, err := store.GetAnalyticsSkills(ctx, db.AnalyticsFilter{
 		From: "2026-01-10",
 		To:   "2026-01-10",
 	}, "week")
@@ -555,11 +484,11 @@ func contractAnalyticsTrendsAndUsage(
 	require.NotEmpty(t, skills.BySkill)
 	require.Equal(t, "contract-search", skills.BySkill[0].SkillName)
 
-	trends, err := store.GetTrendsTerms(ctx, AnalyticsFilter{
+	trends, err := store.GetTrendsTerms(ctx, db.AnalyticsFilter{
 		From:     "2026-01-09",
 		To:       "2026-01-12",
 		Timezone: "UTC",
-	}, []TrendTermInput{
+	}, []db.TrendTermInput{
 		{Term: "trend", Variants: []string{"trend"}, Matchers: []string{"trend"}},
 	}, "day")
 	require.NoError(t, err)
@@ -569,7 +498,7 @@ func contractAnalyticsTrendsAndUsage(
 	// child's message is not counted here.
 	require.Equal(t, 13, trends.MessageCount)
 
-	daily, err := store.GetDailyUsage(ctx, UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
 		From:       "2026-01-10",
 		To:         "2026-01-12",
 		Timezone:   "UTC",
@@ -581,7 +510,7 @@ func contractAnalyticsTrendsAndUsage(
 	require.Equal(t, 130, daily.Totals.OutputTokens)
 	require.Equal(t, money.MustParseDollars("0.002435"), daily.Totals.TotalCost)
 
-	top, err := store.GetTopSessionsByCost(ctx, UsageFilter{
+	top, err := store.GetTopSessionsByCost(ctx, db.UsageFilter{
 		From: "2026-01-10",
 		To:   "2026-01-12",
 	}, 3)
@@ -589,7 +518,7 @@ func contractAnalyticsTrendsAndUsage(
 	require.NotEmpty(t, top)
 	require.Equal(t, fixture.alphaID, top[0].SessionID)
 
-	counts, err := store.GetUsageSessionCounts(ctx, UsageFilter{
+	counts, err := store.GetUsageSessionCounts(ctx, db.UsageFilter{
 		From: "2026-01-10",
 		To:   "2026-01-12",
 	})
@@ -614,7 +543,7 @@ func contractAnalyticsTrendsAndUsage(
 
 func contractLocalOnlyMethods(
 	t *testing.T,
-	store Store,
+	store archivedb.Store,
 	fixture storeContractFixture,
 	backend storeContractBackend,
 ) {
@@ -633,11 +562,11 @@ func contractLocalOnlyMethods(
 		requireReadOnly(t, err)
 		_, err = store.EmptyTrash(ctx)
 		requireReadOnly(t, err)
-		_, err = store.InsertInsight(ctx, Insight{})
+		_, err = store.InsertInsight(ctx, db.Insight{})
 		requireReadOnly(t, err)
 		requireReadOnly(t, store.DeleteInsight(ctx, 1))
-		_, err = store.RecordRecallQueryEvent(ctx, RecallQueryEvent{
-			Surface: RecallQuerySurfaceQuery,
+		_, err = store.RecordRecallQueryEvent(ctx, db.RecallQueryEvent{
+			Surface: db.RecallQuerySurfaceQuery,
 		})
 		requireReadOnly(t, err)
 		return
@@ -672,7 +601,7 @@ func contractLocalOnlyMethods(
 	require.NoError(t, err)
 	require.Zero(t, emptyCount)
 
-	insightID, err := store.InsertInsight(ctx, Insight{
+	insightID, err := store.InsertInsight(ctx, db.Insight{
 		Type:     "contract",
 		DateFrom: "2026-01-12",
 		DateTo:   "2026-01-12",
@@ -685,13 +614,13 @@ func contractLocalOnlyMethods(
 	require.NoError(t, err)
 	require.NotNil(t, insight)
 	require.Equal(t, "Backend contract test insight", insight.Content)
-	list, err := store.ListInsights(ctx, InsightFilter{})
+	list, err := store.ListInsights(ctx, db.InsightFilter{})
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.NoError(t, store.DeleteInsight(ctx, insightID))
-	queryID, err := store.RecordRecallQueryEvent(ctx, RecallQueryEvent{
+	queryID, err := store.RecordRecallQueryEvent(ctx, db.RecallQueryEvent{
 		Query:   "store contract recall query",
-		Surface: RecallQuerySurfaceQuery,
+		Surface: db.RecallQuerySurfaceQuery,
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, queryID)
@@ -699,13 +628,13 @@ func contractLocalOnlyMethods(
 
 // contractDataInventoryRulesCandidates exercises the three Data reads
 // (GetProjectInventory, ListProjectRules, ListArchiveWorktreeCandidates)
-// through the Store interface against the shared contract fixture, which has
+// through the archivedb.Store interface against the shared contract fixture, which has
 // no worktree mapping rules and no session cwds. That keeps rules and
 // candidates at their baseline: zero rules, and archive-wide candidates that
 // fall back to "unavailable" evidence, grouped only by machine.
 func contractDataInventoryRulesCandidates(
 	t *testing.T,
-	store Store,
+	store archivedb.Store,
 	_ storeContractFixture,
 	_ storeContractBackend,
 ) {
@@ -713,14 +642,14 @@ func contractDataInventoryRulesCandidates(
 
 	ctx := t.Context()
 
-	inventory, err := store.GetProjectInventory(ctx, ProjectDateFilter{})
+	inventory, err := store.GetProjectInventory(ctx, db.ProjectDateFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 3, inventory.TotalProjects)
 	assert.Equal(t, 6, inventory.TotalSessions,
 		"visible sessions include the alpha subagent child, excluding the trashed one")
 	assert.Equal(t, 0, inventory.GovernedSessions, "no worktree mapping rules seeded")
 
-	var alphaRow *ProjectInventoryRow
+	var alphaRow *db.ProjectInventoryRow
 	for i := range inventory.Projects {
 		if inventory.Projects[i].Label == "alpha" {
 			alphaRow = &inventory.Projects[i]
@@ -740,7 +669,7 @@ func contractDataInventoryRulesCandidates(
 
 	projects, err := store.BuildProjectIdentityMap(ctx, []string{"alpha"})
 	require.NoError(t, err)
-	candidates, err := store.ListArchiveWorktreeCandidates(ctx, ArchiveWorktreeCandidateRequest{
+	candidates, err := store.ListArchiveWorktreeCandidates(ctx, db.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: export.SafeProjectDisplayLabel("alpha"),
 		ProjectKey:   projects["alpha"].ProjectKey,
 	})
@@ -759,17 +688,17 @@ func contractDataInventoryRulesCandidates(
 func TestStoreContractGetUsageMatchingSessionCountCountsCopilotSessionsWithoutUsageRows(
 	t *testing.T,
 ) {
-	store, ok := openStoreContractSQLiteFixtureDB(t).(*DB)
-	require.True(t, ok, "sqlite fixture should expose *DB")
+	store := dbtest.OpenTestDB(t)
+	seedStoreContractSQLite(t, store)
 	ctx := t.Context()
 
-	insertSession(t, store, "contract-copilot-empty", "alpha", func(s *Session) {
+	dbtest.SeedSession(t, store, "contract-copilot-empty", "alpha", func(s *db.Session) {
 		ts := "2026-01-12T16:00:00Z"
 		s.Agent = "copilot"
 		s.StartedAt = &ts
 		s.EndedAt = &ts
 	})
-	insertMessages(t, store, Message{
+	dbtest.SeedMessages(t, store, db.Message{
 		SessionID:  "contract-copilot-empty",
 		Ordinal:    0,
 		Role:       "assistant",
@@ -778,7 +707,7 @@ func TestStoreContractGetUsageMatchingSessionCountCountsCopilotSessionsWithoutUs
 		TokenUsage: nil,
 	})
 
-	count, err := store.GetUsageMatchingSessionCount(ctx, UsageFilter{
+	count, err := store.GetUsageMatchingSessionCount(ctx, db.UsageFilter{
 		From:     "2026-01-12",
 		To:       "2026-01-12",
 		Timezone: "UTC",
@@ -791,17 +720,17 @@ func TestStoreContractGetUsageMatchingSessionCountCountsCopilotSessionsWithoutUs
 func TestStoreContractGetUsageMatchingSessionCountCountsCopilotSessionByMessageTimestampOutsideSessionWindow(
 	t *testing.T,
 ) {
-	store, ok := openStoreContractSQLiteFixtureDB(t).(*DB)
-	require.True(t, ok, "sqlite fixture should expose *DB")
+	store := dbtest.OpenTestDB(t)
+	seedStoreContractSQLite(t, store)
 	ctx := t.Context()
 
-	insertSession(t, store, "contract-copilot-late-message", "alpha", func(s *Session) {
+	dbtest.SeedSession(t, store, "contract-copilot-late-message", "alpha", func(s *db.Session) {
 		ts := "2026-02-08T10:00:00Z"
 		s.Agent = "copilot"
 		s.StartedAt = &ts
 		s.EndedAt = &ts
 	})
-	insertMessages(t, store, Message{
+	dbtest.SeedMessages(t, store, db.Message{
 		SessionID:  "contract-copilot-late-message",
 		Ordinal:    0,
 		Role:       "assistant",
@@ -810,13 +739,13 @@ func TestStoreContractGetUsageMatchingSessionCountCountsCopilotSessionByMessageT
 		TokenUsage: nil,
 	})
 
-	insertSession(t, store, "contract-copilot-out-of-range", "alpha", func(s *Session) {
+	dbtest.SeedSession(t, store, "contract-copilot-out-of-range", "alpha", func(s *db.Session) {
 		ts := "2026-02-08T10:00:00Z"
 		s.Agent = "copilot"
 		s.StartedAt = &ts
 		s.EndedAt = &ts
 	})
-	insertMessages(t, store, Message{
+	dbtest.SeedMessages(t, store, db.Message{
 		SessionID:  "contract-copilot-out-of-range",
 		Ordinal:    0,
 		Role:       "assistant",
@@ -825,7 +754,7 @@ func TestStoreContractGetUsageMatchingSessionCountCountsCopilotSessionByMessageT
 		TokenUsage: nil,
 	})
 
-	count, err := store.GetUsageMatchingSessionCount(ctx, UsageFilter{
+	count, err := store.GetUsageMatchingSessionCount(ctx, db.UsageFilter{
 		From:     "2026-02-10",
 		To:       "2026-02-10",
 		Timezone: "UTC",
@@ -837,15 +766,15 @@ func TestStoreContractGetUsageMatchingSessionCountCountsCopilotSessionByMessageT
 
 func seedStoreContractSQLite(
 	t *testing.T,
-	store Store,
+	store archivedb.Store,
 ) storeContractFixture {
 	t.Helper()
 
 	pricingStore, ok := store.(interface {
-		UpsertModelPricing([]ModelPricing) error
+		UpsertModelPricing([]db.ModelPricing) error
 	})
 	require.True(t, ok, "sqlite contract seed requires pricing writer")
-	require.NoError(t, pricingStore.UpsertModelPricing([]ModelPricing{
+	require.NoError(t, pricingStore.UpsertModelPricing([]db.ModelPricing{
 		{
 			ModelPattern:         "claude-sonnet-contract",
 			InputPerMTok:         money.MustParseDollars("3"),
@@ -882,7 +811,7 @@ func seedStoreContractSQLite(
 	gammaHealthScore := 55
 	gammaHealthGrade := "C"
 
-	writes := []SessionBatchWrite{
+	writes := []db.SessionBatchWrite{
 		contractSessionWrite(contractSessionSeed{
 			id:           fixture.alphaID,
 			project:      "alpha",
@@ -895,19 +824,19 @@ func seedStoreContractSQLite(
 			userMessages: 3,
 			outputTokens: 320,
 			peakTokens:   900,
-			messages: []Message{
+			messages: []db.Message{
 				contractMessage(fixture.alphaID, 0, "user", "Alpha parity investigation starts with lattice parity keyword.", "2026-01-10T12:00:00Z"),
 				contractMessage(fixture.alphaID, 1, "assistant", "Running contract search for backend parity.", "2026-01-10T12:01:00Z",
 					withModel("claude-sonnet-contract"),
 					withTokenUsage(`{"input_tokens":200,"output_tokens":60,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}`),
-					withToolCall(ToolCall{
+					withToolCall(db.ToolCall{
 						ToolName:      "search",
 						Category:      "search",
 						SkillName:     "contract-search",
 						ToolUseID:     "tool-alpha-1",
 						InputJSON:     toolInput,
 						ResultContent: "legacy result mentions parity",
-						ResultEvents: []ToolResultEvent{
+						ResultEvents: []db.ToolResultEvent{
 							{
 								Source:    "tool",
 								Status:    "complete",
@@ -922,7 +851,7 @@ func seedStoreContractSQLite(
 					withTokenUsage(`{"input_tokens":100,"output_tokens":30,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}`)),
 				contractMessage(fixture.alphaID, 4, "user", alphaSecret, "2026-01-10T12:05:00Z"),
 			},
-			usageEvents: []UsageEvent{
+			usageEvents: []db.UsageEvent{
 				{
 					Source:       "hermes",
 					Model:        "claude-sonnet-contract",
@@ -932,7 +861,7 @@ func seedStoreContractSQLite(
 					DedupKey:     "alpha-hermes",
 				},
 			},
-			signals: SessionSignalUpdate{
+			signals: db.SessionSignalUpdate{
 				ToolFailureSignalCount: 1,
 				ToolRetryCount:         1,
 				Outcome:                "success",
@@ -945,7 +874,7 @@ func seedStoreContractSQLite(
 				SecretLeakCount:        2,
 				SecretsRulesVersion:    "contract-rules-v1",
 			},
-			findings: []SecretFinding{
+			findings: []db.SecretFinding{
 				{
 					SessionID:      fixture.alphaID,
 					RuleName:       "contract_secret",
@@ -984,7 +913,7 @@ func seedStoreContractSQLite(
 			userMessages: 1,
 			outputTokens: 40,
 			peakTokens:   120,
-			messages: []Message{
+			messages: []db.Message{
 				contractMessage(fixture.betaID, 0, "user", "Beta recency search target.", "2026-01-11T09:00:00Z"),
 				contractMessage(fixture.betaID, 1, "assistant", "One-shot beta answer.", "2026-01-11T09:01:00Z",
 					withModel("codex-mini-contract"),
@@ -1002,27 +931,27 @@ func seedStoreContractSQLite(
 			userMessages: 2,
 			outputTokens: 60,
 			peakTokens:   300,
-			messages: []Message{
+			messages: []db.Message{
 				contractMessage(fixture.gammaID, 0, "user", "Gamma regex target mentions trend trend.", "2026-01-12T10:00:00Z"),
 				contractMessage(fixture.gammaID, 1, "assistant", "Gamma answer uses codex usage.", "2026-01-12T10:02:00Z",
 					withModel("codex-mini-contract"),
 					withTokenUsage(`{"input_tokens":0,"output_tokens":0}`)),
 				contractMessage(fixture.gammaID, 2, "user", "Another gamma request.", "2026-01-12T10:03:00Z"),
 			},
-			usageEvents: []UsageEvent{
+			usageEvents: []db.UsageEvent{
 				{
 					Source:       "hermes",
 					Model:        "codex-mini-contract",
 					InputTokens:  0,
 					OutputTokens: 30,
-					Cost:         Ptr(money.MustParseDollars("0.00005")),
+					Cost:         dbtest.Ptr(money.MustParseDollars("0.00005")),
 					CostStatus:   "reported",
 					CostSource:   "fixture",
 					OccurredAt:   "2026-01-12T10:04:00Z",
 					DedupKey:     "gamma-hermes",
 				},
 			},
-			signals: SessionSignalUpdate{
+			signals: db.SessionSignalUpdate{
 				Outcome:           "failed",
 				OutcomeConfidence: "medium",
 				EndedWithRole:     "user",
@@ -1039,7 +968,7 @@ func seedStoreContractSQLite(
 			startedAt:    "2026-01-11T13:00:00Z",
 			endedAt:      "2026-01-11T13:01:00Z",
 			userMessages: 1,
-			messages: []Message{
+			messages: []db.Message{
 				contractMessage(fixture.automatedID, 0, "user", "You are a code reviewer. Review the code changes introduced by commit abc123.", "2026-01-11T13:00:00Z"),
 			},
 		}),
@@ -1055,7 +984,7 @@ func seedStoreContractSQLite(
 			userMessages: 1,
 			outputTokens: 20,
 			peakTokens:   100,
-			messages: []Message{
+			messages: []db.Message{
 				contractMessage(fixture.oldID, 0, "user", "Old contract first message.", "2026-01-09T08:00:00Z"),
 				contractMessage(fixture.oldID, 1, "assistant", "Old contract answer.", "2026-01-09T08:01:00Z",
 					withModel("claude-sonnet-contract"),
@@ -1074,7 +1003,7 @@ func seedStoreContractSQLite(
 			outputTokens: 70,
 			parentID:     fixture.alphaID,
 			relationship: "subagent",
-			messages: []Message{
+			messages: []db.Message{
 				contractMessage(fixture.childID, 0, "assistant", "Child subagent result.", "2026-01-10T12:02:30Z"),
 			},
 		}),
@@ -1087,7 +1016,7 @@ func seedStoreContractSQLite(
 			startedAt:    "2026-01-12T15:00:00Z",
 			endedAt:      "2026-01-12T15:01:00Z",
 			userMessages: 1,
-			messages: []Message{
+			messages: []db.Message{
 				contractMessage(fixture.deletedID, 0, "user", "Deleted session should stay hidden.", "2026-01-12T15:00:00Z"),
 			},
 		}),
@@ -1114,18 +1043,18 @@ type contractSessionSeed struct {
 	peakTokens   int
 	parentID     string
 	relationship string
-	messages     []Message
-	usageEvents  []UsageEvent
-	signals      SessionSignalUpdate
-	findings     []SecretFinding
+	messages     []db.Message
+	usageEvents  []db.UsageEvent
+	signals      db.SessionSignalUpdate
+	findings     []db.SecretFinding
 }
 
-func contractSessionWrite(seed contractSessionSeed) SessionBatchWrite {
+func contractSessionWrite(seed contractSessionSeed) db.SessionBatchWrite {
 	relationship := seed.relationship
 	if relationship == "" {
 		relationship = "root"
 	}
-	session := Session{
+	session := db.Session{
 		ID:                   seed.id,
 		Project:              seed.project,
 		Machine:              seed.machine,
@@ -1147,7 +1076,7 @@ func contractSessionWrite(seed contractSessionSeed) SessionBatchWrite {
 	if seed.parentID != "" {
 		session.ParentSessionID = &seed.parentID
 	}
-	return SessionBatchWrite{
+	return db.SessionBatchWrite{
 		Session:         session,
 		Messages:        seed.messages,
 		UsageEvents:     seed.usageEvents,
@@ -1158,7 +1087,7 @@ func contractSessionWrite(seed contractSessionSeed) SessionBatchWrite {
 	}
 }
 
-type messageOption func(*Message)
+type messageOption func(*db.Message)
 
 func contractMessage(
 	sessionID string,
@@ -1167,8 +1096,8 @@ func contractMessage(
 	content string,
 	timestamp string,
 	opts ...messageOption,
-) Message {
-	msg := Message{
+) db.Message {
+	msg := db.Message{
 		SessionID:     sessionID,
 		Ordinal:       ordinal,
 		Role:          role,
@@ -1183,25 +1112,25 @@ func contractMessage(
 }
 
 func withModel(model string) messageOption {
-	return func(msg *Message) {
+	return func(msg *db.Message) {
 		msg.Model = model
 	}
 }
 
 func withTokenUsage(raw string) messageOption {
-	return func(msg *Message) {
+	return func(msg *db.Message) {
 		msg.TokenUsage = []byte(raw)
 	}
 }
 
-func withToolCall(call ToolCall) messageOption {
-	return func(msg *Message) {
+func withToolCall(call db.ToolCall) messageOption {
+	return func(msg *db.Message) {
 		msg.HasToolUse = true
 		msg.ToolCalls = append(msg.ToolCalls, call)
 	}
 }
 
-func sessionIDs(sessions []Session) []string {
+func sessionIDs(sessions []db.Session) []string {
 	ids := make([]string, len(sessions))
 	for i, session := range sessions {
 		ids[i] = session.ID
@@ -1209,7 +1138,7 @@ func sessionIDs(sessions []Session) []string {
 	return ids
 }
 
-func sidebarSessionIDs(sessions []SidebarSessionIndexRow) []string {
+func sidebarSessionIDs(sessions []db.SidebarSessionIndexRow) []string {
 	ids := make([]string, len(sessions))
 	for i, session := range sessions {
 		ids[i] = session.ID
@@ -1217,7 +1146,7 @@ func sidebarSessionIDs(sessions []SidebarSessionIndexRow) []string {
 	return ids
 }
 
-func messageOrdinals(messages []Message) []int {
+func messageOrdinals(messages []db.Message) []int {
 	ordinals := make([]int, len(messages))
 	for i, msg := range messages {
 		ordinals[i] = msg.Ordinal
@@ -1225,7 +1154,7 @@ func messageOrdinals(messages []Message) []int {
 	return ordinals
 }
 
-func searchResultIDs(results []SearchResult) []string {
+func searchResultIDs(results []db.SearchResult) []string {
 	ids := make([]string, len(results))
 	for i, result := range results {
 		ids[i] = result.SessionID
@@ -1233,7 +1162,7 @@ func searchResultIDs(results []SearchResult) []string {
 	return ids
 }
 
-func contentSessionIDs(matches []ContentMatch) []string {
+func contentSessionIDs(matches []db.ContentMatch) []string {
 	ids := make([]string, len(matches))
 	for i, match := range matches {
 		ids[i] = match.SessionID
@@ -1241,7 +1170,7 @@ func contentSessionIDs(matches []ContentMatch) []string {
 	return ids
 }
 
-func contentLocations(matches []ContentMatch) []string {
+func contentLocations(matches []db.ContentMatch) []string {
 	locations := make([]string, len(matches))
 	for i, match := range matches {
 		locations[i] = match.Location
@@ -1249,7 +1178,7 @@ func contentLocations(matches []ContentMatch) []string {
 	return locations
 }
 
-func projectNames(projects []ProjectInfo) []string {
+func projectNames(projects []db.ProjectInfo) []string {
 	names := make([]string, len(projects))
 	for i, project := range projects {
 		names[i] = project.Name
@@ -1257,7 +1186,7 @@ func projectNames(projects []ProjectInfo) []string {
 	return names
 }
 
-func agentNames(agents []AgentInfo) []string {
+func agentNames(agents []db.AgentInfo) []string {
 	names := make([]string, len(agents))
 	for i, agent := range agents {
 		names[i] = agent.Name
@@ -1268,5 +1197,5 @@ func agentNames(agents []AgentInfo) []string {
 func requireReadOnly(t *testing.T, err error) {
 	t.Helper()
 	require.Error(t, err)
-	require.ErrorIs(t, err, ErrReadOnly, "expected ErrReadOnly, got %v", err)
+	require.ErrorIs(t, err, db.ErrReadOnly, "expected db.ErrReadOnly, got %v", err)
 }

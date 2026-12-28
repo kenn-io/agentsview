@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -39,7 +40,7 @@ func TestUsageInputAPIErrorMapsToBadRequest(t *testing.T) {
 }
 
 type usageSummaryCountsSpy struct {
-	db.Store
+	archivedb.Store
 	mu                   sync.Mutex
 	dailyCalls           int
 	countsCalls          int
@@ -58,7 +59,7 @@ type usageComparisonProjectKeySpy struct {
 func TestUsageSummaryStreamUsesResolvedMachine(t *testing.T) {
 	t.Parallel()
 	s := testServer(t, 30*time.Second)
-	require.NoError(t, s.db.(*db.DB).SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-a", "Workstation"))
+	require.NoError(t, s.db.(*archivedb.DB).SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-a", "Workstation"))
 	spy := &usageSummaryCountsSpy{Store: s.db}
 	s.db = spy
 	s.sessions = service.NewReadOnlyBackend(spy)
@@ -71,14 +72,14 @@ func TestUsageSummaryStreamUsesResolvedMachine(t *testing.T) {
 	assert.NotNil(t, spy.filters[0].Progress)
 }
 
-type usageMachineCatalogFailureStore struct{ db.Store }
+type usageMachineCatalogFailureStore struct{ archivedb.Store }
 
 func (s usageMachineCatalogFailureStore) GetMachineLabels(context.Context) (map[string]string, error) {
 	return nil, errors.New("machine catalog database detail")
 }
 
 type usageProjectCatalogFailureStore struct {
-	db.Store
+	archivedb.Store
 	err error
 }
 

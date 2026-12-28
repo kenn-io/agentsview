@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/skills"
@@ -56,7 +57,7 @@ func TestDoctorMemoryReadsLocalArchiveWithoutCreatingConfig(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
 	dataDir := testDataDir(t)
-	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 

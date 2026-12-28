@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -13,7 +14,7 @@ import (
 // verify the handlers map the sentinel error to 501 Not
 // Implemented without spinning up a real PG instance.
 type readOnlyDataSpy struct {
-	db.Store
+	archivedb.Store
 }
 
 func (readOnlyDataSpy) GetMachineAliases(context.Context) (map[string]string, error) {

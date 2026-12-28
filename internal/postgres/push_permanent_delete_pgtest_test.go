@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
@@ -146,7 +147,7 @@ func writeVibeSession(t *testing.T, root, folder, sessionID string) string {
 	return messages
 }
 
-func vibeEngine(t *testing.T, local *db.DB, root string) *sync.Engine {
+func vibeEngine(t *testing.T, local *archivedb.DB, root string) *sync.Engine {
 	t.Helper()
 	return sync.NewEngine(t.Context(), local, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {root}},

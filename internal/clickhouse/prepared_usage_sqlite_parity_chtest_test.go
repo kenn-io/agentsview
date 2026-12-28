@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -77,7 +78,7 @@ func topSessionIDs(t *testing.T, store *Store) []string {
 
 // assertPreparedUsageMatchesSQLite compares every usage read prepared_usage
 // serves with the same read of the SQLite archive.
-func assertPreparedUsageMatchesSQLite(t *testing.T, local *db.DB, store *Store, step string) {
+func assertPreparedUsageMatchesSQLite(t *testing.T, local *archivedb.DB, store *Store, step string) {
 	t.Helper()
 	ctx := t.Context()
 	for name, filter := range usagePriceFilters() {

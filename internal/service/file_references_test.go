@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
@@ -253,7 +254,7 @@ func TestFileReferencesRequestBudget(t *testing.T) {
 }
 
 type replacingFileReferenceStore struct {
-	db.Store
+	archivedb.Store
 	replace func()
 }
 
@@ -281,7 +282,7 @@ func TestFileReferencesRejectsRepeatedReplacementBetweenReads(t *testing.T) {
 }
 
 type hydratingFileReferenceStore struct {
-	db.Store
+	archivedb.Store
 	replace func()
 }
 

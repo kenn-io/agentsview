@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -44,9 +45,9 @@ func clineCostFixture(t *testing.T) sync.EngineConfig {
 	return sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"}
 }
 
-func syncClineCost(t *testing.T, path string, cfg sync.EngineConfig) *db.DB {
+func syncClineCost(t *testing.T, path string, cfg sync.EngineConfig) *archivedb.DB {
 	t.Helper()
-	database, err := db.OpenIsolated(t.Context(), path)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 	require.NoError(t, err)
 	require.False(t, database.NeedsResync())
 	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{

@@ -376,9 +376,6 @@ func TestMain(m *testing.M) {
 	if dailyUsageFixtureDir != "" {
 		_ = os.RemoveAll(dailyUsageFixtureDir)
 	}
-	if storeContractSQLiteTemplateDir != "" {
-		_ = os.RemoveAll(storeContractSQLiteTemplateDir)
-	}
 	if statsOutcomeRepoDir != "" {
 		_ = os.RemoveAll(statsOutcomeRepoDir)
 	}

@@ -28,6 +28,7 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 	"go.kenn.io/kit/vector/sqlitevec"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -1295,7 +1296,7 @@ func startTestServer(t *testing.T, ln net.Listener, handler http.Handler) *httpt
 	return ts
 }
 
-func liveVectorServingFixture(t *testing.T, cfg config.Config, database *db.DB, serving vectorServing) *liveVectorServing {
+func liveVectorServingFixture(t *testing.T, cfg config.Config, database *archivedb.DB, serving vectorServing) *liveVectorServing {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -1717,7 +1718,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 // laggedRecallSearch is a Recall index built over two accepted entries and
 // served with a revision lag bound.
 type laggedRecallSearch struct {
-	database     *db.DB
+	database     *archivedb.DB
 	mgr          *vector.Manager
 	searcher     recallSearcherAdapter
 	queryEncoder kitvec.EncodeFunc

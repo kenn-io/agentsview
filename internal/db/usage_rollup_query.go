@@ -503,8 +503,7 @@ func scanUsageDailyRollupRows(
 		if !ok || !session.PassesFilter || !usageRollupModelPasses(filter, group.Model) {
 			continue
 		}
-		group.Project, group.Agent, group.Machine, group.GitBranch =
-			session.Project, session.Agent, session.Machine, session.GitBranch
+		group.Project, group.Agent, group.Machine, group.GitBranch = session.Project, session.Agent, session.Machine, session.GitBranch
 		group.RateOK = rateOK != 0
 		if authoritative.Valid {
 			value := authoritative.Int64
@@ -616,8 +615,7 @@ func readUsageRollupExceptions(
 		}
 		fact.AttributionSessionID = fact.SourceSessionID
 		if fact.Fact.UsesSessionStart {
-			fact.EffectiveMillis, fact.EffectiveNanos =
-				session.StartedAtMillis, session.StartedAtNanos
+			fact.EffectiveMillis, fact.EffectiveNanos = session.StartedAtMillis, session.StartedAtNanos
 			fact.DedupTimestamp = session.StartedAt
 		}
 		result = append(result, fact)

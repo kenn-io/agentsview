@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -96,7 +97,7 @@ func TestRemoteSyncLogsAdvertisedRoots(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(previous) })
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -134,7 +135,7 @@ func TestRemoteSyncImportsThroughNonHTTPSource(t *testing.T) {
 					AddClaudeUser("2024-01-01T00:00:00Z", "through a source").
 					String(),
 			), 0o644))
-			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+			database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -240,7 +241,7 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				), 0o644))
 			}
 			writeSession("project-a", "first session")
-			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+			database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			dataDir := t.TempDir()

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -63,7 +64,7 @@ func TestAutomaticFilingHoldsAWorkLease(t *testing.T) {
 			s.cfg.Friction.Kata.MinSessions = 1
 			s.cfg.Friction.BackfillDays = 7
 			s.mu.Unlock()
-			d, ok := s.db.(*db.DB)
+			d, ok := s.db.(*archivedb.DB)
 			require.True(t, ok)
 			runner.Store = d
 			seedAutoFileDigest(t, d)
@@ -91,7 +92,7 @@ func TestAutomaticFilingHoldsAWorkLease(t *testing.T) {
 	}
 }
 
-func seedAutoFileDigest(t *testing.T, d *db.DB) {
+func seedAutoFileDigest(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const date = "2026-09-14"
 	sig := friction.Signal{

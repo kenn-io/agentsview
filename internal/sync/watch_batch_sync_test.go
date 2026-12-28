@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -198,7 +199,7 @@ func TestValidateWatchBatchRejectsMalformedScope(t *testing.T) {
 }
 
 func seedWatchBatchUnrelatedSessions(
-	t *testing.T, database *db.DB, count int, prefix string,
+	t *testing.T, database *archivedb.DB, count int, prefix string,
 ) {
 	t.Helper()
 

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/friction"
@@ -21,7 +22,7 @@ import (
 )
 
 func newExistingSessionBatchSync(
-	t *testing.T, pgURL, schema string, local *db.DB, sequential bool,
+	t *testing.T, pgURL, schema string, local *archivedb.DB, sequential bool,
 ) (*Sync, *latencyProxy) {
 	t.Helper()
 	syncer, proxy := newLatencyProxySync(t, pgURL, schema, local)
@@ -113,7 +114,7 @@ func TestPGPushExistingSessionBatchMatchesSequentialWrites(t *testing.T) {
 	// metadata-only updates, no-op local_modified_at bump, child-table updates
 	// (secret findings, friction, plan usage, session totals, image text),
 	// one transcript append, and one brand-new session.
-	for _, local := range []*db.DB{batchedLocal, sequentialLocal} {
+	for _, local := range []*archivedb.DB{batchedLocal, sequentialLocal} {
 		// Metadata-only update on plain-0.
 		require.NoError(t, local.UpdateSessionSignals(ctx, "plain-0", db.SessionSignalUpdate{
 			Outcome:           "completed",
@@ -179,7 +180,7 @@ func TestPGPushExistingSessionBatchMatchesSequentialWrites(t *testing.T) {
 	// Second pass: exercise metadata-only commit-link diff (without transcript
 	// append) and child-row deletions across secret findings, friction, plan
 	// usage, and session totals.
-	for _, local := range []*db.DB{batchedLocal, sequentialLocal} {
+	for _, local := range []*archivedb.DB{batchedLocal, sequentialLocal} {
 		_, err := local.StoreTrailerCommitLinks(ctx, "trailer-repo", "https://github.com/example/trailer-repo.git", []gitlog.TrailerCommit{{
 			SHA:         strings.Repeat("9", 40),
 			Sessions:    []string{"claude:commit-trailer"},

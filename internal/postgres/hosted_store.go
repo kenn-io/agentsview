@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -33,7 +34,7 @@ type hostedCursorState struct {
 	key [32]byte
 }
 
-var _ db.Store = (*HostedStore)(nil)
+var _ archivedb.Store = (*HostedStore)(nil)
 
 type hostedRevision struct{ Identity, Selection, Corpus int64 }
 

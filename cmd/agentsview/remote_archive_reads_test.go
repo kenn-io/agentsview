@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -160,7 +161,7 @@ func TestRemoteStatsCapabilityAndHubCredentials(t *testing.T) {
 func TestRemoteLocalOnlyNoticePreservesOutput(t *testing.T) {
 	seedScopedConfigArchive(t)
 	isolateAgentHomes(t, t.TempDir())
-	database, err := db.Open(t.Context(), filepath.Join(os.Getenv("AGENTSVIEW_DATA_DIR"), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(os.Getenv("AGENTSVIEW_DATA_DIR"), "sessions.db")))
 	require.NoError(t, err)
 	seedUsageDailyExportMetadataFixture(t, database, fallbackPricedModel(t))
 	require.NoError(t, database.Close())

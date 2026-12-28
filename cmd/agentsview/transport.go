@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -102,7 +103,7 @@ var openPGReadStore = func(
 	ctx context.Context,
 	cfg config.Config,
 	pgCfg config.PGConfig,
-) (db.Store, func(), error) {
+) (archivedb.Store, func(), error) {
 	applyClassifierConfig(cfg)
 	if err := cfg.ValidatePGRawDerivation(pgCfg); err != nil {
 		return nil, nil, err

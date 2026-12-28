@@ -7,14 +7,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func newRemoteSkipTestDB(t *testing.T) *db.DB {
+func newRemoteSkipTestDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err, "opening test db")
 	t.Cleanup(func() { _ = database.Close() })
 	return database

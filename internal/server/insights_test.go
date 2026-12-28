@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -51,7 +52,7 @@ func (f roundTripFunc) RoundTrip(
 }
 
 type readOnlyInsightPersistStore struct {
-	db.Store
+	archivedb.Store
 	insertCalls int
 }
 

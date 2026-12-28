@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
@@ -117,9 +118,12 @@ func TestUsagePairwiseSidesMatchFilteredReads(t *testing.T) {
 								dimension string
 								values    []string
 							}{
-								{"model", []string{"round-test"}}, {"model", []string{"tier-test"}},
-								{"model", []string{"claude-test"}}, {"model", []string{"round-test", "tier-test"}},
-								{"project", []string{"gamma"}}, {"project", []string{"delta"}},
+								{"model", []string{"round-test"}},
+								{"model", []string{"tier-test"}},
+								{"model", []string{"claude-test"}},
+								{"model", []string{"round-test", "tier-test"}},
+								{"project", []string{"gamma"}},
+								{"project", []string{"delta"}},
 							} {
 								got, ok := ranking.Pairwise.Side(selection.dimension, selection.values)
 								require.True(t, ok)
@@ -191,7 +195,7 @@ func TestUsagePairwiseInexactSides(t *testing.T) {
 	}
 }
 
-func seedUsagePairwiseDuplicates(t *testing.T, local *db.DB) {
+func seedUsagePairwiseDuplicates(t *testing.T, local *archivedb.DB) {
 	t.Helper()
 	for i, project := range []string{"winner", "loser,raw", "absent"} {
 		stamp := "2026-01-12T05:00:00Z"

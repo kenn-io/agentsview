@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -18,7 +19,7 @@ import (
 // seedPGCandidateSession inserts a minimal session with one message.
 // PostgreSQL's push preserves each session's own Machine field, so worktree candidate fixtures can exercise real cross-machine grouping.
 func seedPGCandidateSession(
-	t *testing.T, localDB *db.DB, id, project, machine, cwd, started string,
+	t *testing.T, localDB *archivedb.DB, id, project, machine, cwd, started string,
 ) {
 	t.Helper()
 	ended := started
@@ -35,7 +36,7 @@ func seedPGCandidateSession(
 // via the public UpsertProjectIdentityObservation API (SessionID set),
 // overriding the placeholder row the sessions-insert trigger created.
 func setPGCandidateSnapshot(
-	t *testing.T, ctx context.Context, localDB *db.DB,
+	t *testing.T, ctx context.Context, localDB *archivedb.DB,
 	id, project, machine, root, worktreeRoot string,
 ) {
 	t.Helper()
@@ -52,7 +53,7 @@ func setPGCandidateSnapshot(
 // uninspected placeholder in place. Publication must omit that row so the
 // mirror sees the same non-authoritative evidence as SQLite.
 func seedPGCandidateSessionNoSnapshot(
-	t *testing.T, _ context.Context, localDB *db.DB,
+	t *testing.T, _ context.Context, localDB *archivedb.DB,
 	id, project, machine, cwd, started string,
 ) {
 	t.Helper()
@@ -206,7 +207,7 @@ func TestPGWorktreeCandidatesUseSessionDatabaseGeneration(t *testing.T) {
 		newGeneration = "aaaa-new-generation"
 	)
 	_, localDB, pg, ctx := newSessionProvenancePushSync(t, schema)
-	newFilteredSync := func(source *db.DB, project string) *Sync {
+	newFilteredSync := func(source *archivedb.DB, project string) *Sync {
 		scope := pushSyncStateScope("", []string{project}, nil)
 		return &Sync{
 			pg: pg, local: source, machine: "workstation",
@@ -229,7 +230,7 @@ func TestPGWorktreeCandidatesUseSessionDatabaseGeneration(t *testing.T) {
 	require.NoError(t, err)
 	archiveSalt, err := localDB.GetArchiveSalt(ctx)
 	require.NoError(t, err)
-	newLocalDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "new-local.db"))
+	newLocalDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "new-local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, newLocalDB.Close()) })
 	require.NoError(t, newLocalDB.SetArchiveIdentityForTest(

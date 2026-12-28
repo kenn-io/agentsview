@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/atomicfile"
 )
@@ -127,7 +128,7 @@ func copySeedFile(ctx context.Context, source *os.Root, target string, file Capt
 }
 
 func importSeed(ctx context.Context, path string, spec ImportSpec, settings RecoverySettings, progress func(string)) (report Report, retErr error) {
-	database, err := db.OpenIsolatedWithArchiveContent(ctx, filepath.Join(path, "sessions.db"), settings.ArchiveContent)
+	database, err := archivedb.Wrap(db.OpenIsolatedWithArchiveContent(ctx, filepath.Join(path, "sessions.db"), settings.ArchiveContent))
 	if err != nil {
 		return report, err
 	}

@@ -20,6 +20,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -107,7 +108,7 @@ func TestIssue1492AuthenticatedHTTPMirrorImportUsesCuratedTargets(t *testing.T) 
 	}
 
 	dataDir := t.TempDir()
-	clientDB, err := db.Open(t.Context(), filepath.Join(dataDir, "client.db"))
+	clientDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "client.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, clientDB.Close()) })
 	stats, err := (remotesync.RemoteSync{
@@ -229,7 +230,7 @@ func TestIssue1492AuthenticatedVSCodeWorkspacePresentChatMissingEvictsMirror(t *
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 	dataDir := t.TempDir()
-	clientDB, err := db.Open(get.Context(), filepath.Join(dataDir, "client.db"))
+	clientDB, err := archivedb.Wrap(db.Open(get.Context(), filepath.Join(dataDir, "client.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, clientDB.Close()) })
 	sync := func() {
@@ -332,7 +333,7 @@ func TestIssue1492AuthenticatedEmptyCuratedCredentialDecoys(t *testing.T) {
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 	dataDir := t.TempDir()
-	clientDB, err := db.Open(get.Context(), filepath.Join(dataDir, "client.db"))
+	clientDB, err := archivedb.Wrap(db.Open(get.Context(), filepath.Join(dataDir, "client.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, clientDB.Close()) })
 	stats, err := (remotesync.RemoteSync{

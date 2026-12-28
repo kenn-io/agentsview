@@ -22,6 +22,7 @@ import (
 	chnative "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
@@ -31,9 +32,9 @@ import (
 )
 
 var (
-	_ db.ActivityReportArtifactStore = (*Store)(nil)
-	_ db.ActivityReportProbeStore    = (*Store)(nil)
-	_ db.ActivityReportTokenStore    = (*Store)(nil)
+	_ archivedb.ActivityReportArtifactStore = (*Store)(nil)
+	_ archivedb.ActivityReportProbeStore    = (*Store)(nil)
+	_ archivedb.ActivityReportTokenStore    = (*Store)(nil)
 )
 
 // activityReportRangeBoundsUTC returns the exact [start, end) UTC bounds

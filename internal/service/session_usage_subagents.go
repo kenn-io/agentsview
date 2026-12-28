@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -37,7 +38,7 @@ import (
 // renumbered from 1; entries from a child carry its id in
 // SubagentSessionID while keeping their real Source.
 func SessionUsageWithSubagents(
-	ctx context.Context, store db.Store, rootID string, includeBreakdown bool,
+	ctx context.Context, store archivedb.Store, rootID string, includeBreakdown bool,
 ) (*db.SessionUsage, error) {
 	descendants, err := delegatedUsageDescendants(ctx, store, rootID)
 	if err != nil {
@@ -55,7 +56,7 @@ func SessionUsageWithSubagents(
 // dropping billed child usage without weakening ordinary archive traversal.
 func SessionUsageWithRequiredSubagents(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	rootID string,
 	requiredIDs []string,
 	includeBreakdown bool,
@@ -114,7 +115,7 @@ func SessionUsageWithRequiredSubagents(
 
 func sessionUsageWithDescendants(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	rootID string,
 	descendants []db.UsageDescendant,
 	includeBreakdown bool,
@@ -125,9 +126,8 @@ func sessionUsageWithDescendants(
 		return nil, err
 	}
 	if len(descendants) == 0 && !requireComplete {
-		root.TokenBreakdownComplete =
-			!sessionHasPositiveTokens(root.TotalOutputTokens, root.PeakContextTokens) ||
-				root.BreakdownCount > 0
+		root.TokenBreakdownComplete = !sessionHasPositiveTokens(root.TotalOutputTokens, root.PeakContextTokens) ||
+			root.BreakdownCount > 0
 		return root, nil
 	}
 
@@ -195,7 +195,7 @@ func sessionUsageWithDescendants(
 // no token records and no coverage row; once the result has coverage, each
 // such chat counts its user messages as uncaptured turns, one per turn.
 func withDescendantCoverage(
-	ctx context.Context, store db.Store, out *db.SessionUsage, descendants []db.UsageDescendant,
+	ctx context.Context, store archivedb.Store, out *db.SessionUsage, descendants []db.UsageDescendant,
 ) (*db.SessionUsage, error) {
 	var merged db.SessionPlanUsage
 	if out.PlanUsage != nil {
@@ -598,7 +598,7 @@ func usageRowSourceSessionID(row activity.UsageRow) string {
 // production takes.
 func combineSubagentUsageFromSessions(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	root *db.SessionUsage,
 	descendants []db.UsageDescendant,
 	includeBreakdown bool,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -43,7 +44,7 @@ func TestEnsureTestDBAtFallsBackWhenTemplateUnavailable(t *testing.T) {
 	})
 	require.False(t, copied)
 
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err, "opening fallback test db")
 	require.NoError(t, d.Close(), "closing fallback test db")
 }

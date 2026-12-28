@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -22,7 +23,7 @@ import (
 
 type pollScanFixture struct {
 	engine     *Engine
-	database   *db.DB
+	database   *archivedb.DB
 	reconciled atomic.Int32 // Reconciled provider groups.
 }
 

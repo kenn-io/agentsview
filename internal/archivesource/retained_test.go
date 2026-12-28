@@ -16,6 +16,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -39,7 +40,7 @@ func TestRetainedClaudeOriginalAndDirectory(t *testing.T) {
 	// Seed imports accepted custody before local reparse creates session bindings.
 	saved, err := os.ReadFile(filepath.Join(seed, "sessions.db"))
 	require.NoError(t, err)
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	archive, err := rawarchive.Open(ctx, database, seed, nil)
 	require.NoError(t, err)
@@ -194,7 +195,7 @@ func TestRetainedCodexCompressedAndAncestor(t *testing.T) {
 	dbtest.WriteTestFile(t, filepath.Join(home, "archived_sessions", parentName), []byte(ancestor))
 	backupSourceRoots(t, inputs, []rawarchive.RootSpec{{Provider: "codex", Path: home}})
 	seed := filepath.Join(inputs, "seed")
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	defer database.Close()
 	archive, err := rawarchive.Open(ctx, database, seed, nil)
@@ -241,7 +242,7 @@ func TestRetainedDirectorySkipsOlderRestoreOfSameArchive(t *testing.T) {
 	dbtest.WriteTestFile(t, filepath.Join(projects, "project", id+".jsonl"), []byte(original))
 	backupSourceRoots(t, inputs, []rawarchive.RootSpec{{Provider: "claude", Path: projects}})
 	seed := filepath.Join(inputs, "seed")
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	archive, err := rawarchive.Open(ctx, database, seed, nil)
 	require.NoError(t, err)
@@ -295,7 +296,7 @@ func TestRetainedMissingVaultNeedsOwner(t *testing.T) {
 	data := t.TempDir()
 	_, _, _, err := Retained(t.Context(), config.Config{DataDir: data}, nil, "session", "device", "native", "claude", "", nil, 1024, nil)
 	require.ErrorContains(t, err, "requires the local archive database")
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	defer database.Close()
 	_, _, _, err = Retained(t.Context(), config.Config{DataDir: data}, database, "session", "device", "native", "claude", "", nil, 1024, nil)
@@ -338,7 +339,7 @@ func TestRetainedDirectoryReadCreatesNoSidecars(t *testing.T) {
 	dbtest.WriteTestFile(t, filepath.Join(home, "sessions", name), []byte(page))
 	backupSourceRoots(t, inputs, []rawarchive.RootSpec{{Provider: "codex", Path: home}})
 	seed := filepath.Join(inputs, "seed")
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	archive, err := rawarchive.Open(ctx, database, seed, nil)
@@ -363,7 +364,7 @@ func TestRetainedDirectoryReadCreatesNoSidecars(t *testing.T) {
 	require.NoError(t, index.Close())
 	dbPath := filepath.Join(seed, "sessions.db")
 	// A final writable owner checkpoints and closes after attachment.
-	checkpointed, err := db.OpenIsolatedContext(ctx, dbPath)
+	checkpointed, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = checkpointed.Close() })
 	require.NoError(t, checkpointed.Close())

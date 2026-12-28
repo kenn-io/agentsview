@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/kit/tui/termtext"
@@ -56,7 +57,7 @@ func TestSessionSearchSinceRejectsInvalidFormat(t *testing.T) {
 // so `session search <pattern>` has something to match.
 func seedSearchMessage(t *testing.T, dataDir, sessionID, content string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
@@ -126,7 +127,7 @@ func TestSessionSearchDocumentedIdentifierRecipeFindsToolInput(t *testing.T) {
 	dataDir := newAgentDataDir(t)
 	seedSessionWithOpts(t, dataDir, "tool-only", "p", nil)
 
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "tool-only", []db.Message{{
 		SessionID: "tool-only",

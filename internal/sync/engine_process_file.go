@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -199,7 +200,7 @@ func (r *processResult) releaseStaged() {
 // savedHistory returns the stored row for id only when it holds messages or
 // usage events. Placeholder rows, such as a Recall import or a session header
 // written before its content, have nothing for a fallback parse to overwrite.
-func savedHistory(ctx context.Context, store db.Store, id string) (*db.Session, error) {
+func savedHistory(ctx context.Context, store archivedb.Store, id string) (*db.Session, error) {
 	stored, err := store.GetSessionFull(ctx, id)
 	if err != nil || stored == nil {
 		return nil, err
@@ -1566,9 +1567,8 @@ func (e *Engine) processProviderFile(
 					retentionLease: lease,
 				}, true
 			}
-			omnigentContainerExists :=
-				omnigent.IsOmnigentContainerSource(source) &&
-					parser.IsRegularFile(providerDiscoveredPath(source))
+			omnigentContainerExists := omnigent.IsOmnigentContainerSource(source) &&
+				parser.IsRegularFile(providerDiscoveredPath(source))
 			sharedContainerExists := (file.Agent == parser.AgentTrae ||
 				file.Agent == parser.AgentCursorIDE ||
 				file.Agent == parser.AgentShelley ||

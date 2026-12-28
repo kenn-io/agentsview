@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -19,12 +20,12 @@ import (
 	"go.kenn.io/agentsview/internal/kata/katatest"
 )
 
-func seedRecurrence(t *testing.T, d *db.DB, date, id string, at *time.Time) {
+func seedRecurrence(t *testing.T, d *archivedb.DB, date, id string, at *time.Time) {
 	t.Helper()
 	seedRecurrenceSignal(t, d, date, id, at, correction)
 }
 
-func seedRecurrenceSignal(t *testing.T, d *db.DB, date, id string, at *time.Time, signal friction.Signal) {
+func seedRecurrenceSignal(t *testing.T, d *archivedb.DB, date, id string, at *time.Time, signal friction.Signal) {
 	t.Helper()
 	dbtest.SeedSession(t, d, id, "proj")
 	digest, err := d.GetFrictionDigest(t.Context(), date)
@@ -121,7 +122,7 @@ func TestReopenRecurringPattern(t *testing.T) {
 }
 
 type unlinkOnPatternListStore struct {
-	*db.DB
+	*archivedb.DB
 	fingerprint string
 }
 

@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -281,7 +282,7 @@ func (s *extractScheduler) tryPassWithLease(
 // an ephemeral one, which the returned function closes.
 func enableExtractScan(
 	ctx context.Context, sched *extractScheduler, cfg config.Config,
-	database *db.DB, engine *sync.Engine,
+	database *archivedb.DB, engine *sync.Engine,
 ) (closeEngine func()) {
 	if sched == nil || !cfg.Recall.Extract.Enabled || cfg.ArchiveContent.UsageOnly() || database.ArchiveContent().UsageOnly() {
 		return nil

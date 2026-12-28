@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -306,7 +307,7 @@ func parseChatGPTSyncConversation(platform BrowserPlatform, detail []byte, id st
 	return result, err
 }
 
-func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.ParseResult) (importStatus, error) {
+func syncChatGPTConversation(ctx context.Context, store archivedb.Store, result parser.ParseResult) (importStatus, error) {
 	if err := fillChatGPTSyncStart(ctx, store, &result); err != nil {
 		return importSkipped, err
 	}
@@ -372,7 +373,7 @@ func archivedChatGPTTurns(archived []db.Message) func(ordinal int, role, timesta
 	}
 }
 
-func fillChatGPTSyncStart(ctx context.Context, store db.Store, result *parser.ParseResult) error {
+func fillChatGPTSyncStart(ctx context.Context, store archivedb.Store, result *parser.ParseResult) error {
 	if !result.Session.StartedAt.IsZero() {
 		return nil
 	}
@@ -484,7 +485,7 @@ func keepChatGPTPromptImages(incoming []parser.ParsedMessage, archived []db.Mess
 
 // keepChatGPTArchivedRequests leaves an archived tool request as text under the
 // transcripts policy, which would drop the input of the call replacing it.
-func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage, archived []db.Message) []parser.ParsedMessage {
+func keepChatGPTArchivedRequests(store archivedb.Store, incoming []parser.ParsedMessage, archived []db.Message) []parser.ParsedMessage {
 	if storeArchiveContent(store) != config.ArchiveContentTranscripts {
 		return incoming
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -89,7 +90,7 @@ func spawnKiroLaterSubagent(t *testing.T, sessDir string) string {
 
 // kiroSpawnLinks maps each Task tool call in a session to the subagent
 // session it links to.
-func kiroSpawnLinks(t *testing.T, database *db.DB, sessionID string) map[string]string {
+func kiroSpawnLinks(t *testing.T, database *archivedb.DB, sessionID string) map[string]string {
 	t.Helper()
 	messages, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -282,7 +283,7 @@ func TestKiroSubagentTranscriptsSyncAsChildSessions(t *testing.T) {
 }
 
 // kiroSessionText joins the content of a session's stored messages.
-func kiroSessionText(t *testing.T, database *db.DB, sessionID string) string {
+func kiroSessionText(t *testing.T, database *archivedb.DB, sessionID string) string {
 	t.Helper()
 	messages, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -445,7 +446,7 @@ func TestKiroSubagentUpgradeRecordsSpawnsInPlace(t *testing.T) {
 	root := t.TempDir()
 	writeKiroSessionWithSubagent(t, root)
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(ctx, archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: {root}}, Machine: "local"}
 	engine := sync.NewEngine(ctx, database, cfg)
@@ -466,7 +467,7 @@ func TestKiroSubagentUpgradeRecordsSpawnsInPlace(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	reopened, err := db.OpenIsolated(ctx, archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	assert.False(t, reopened.NeedsResync(), "the archive upgrades in place")

@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -143,7 +144,7 @@ func (s *sessionPushCapture) Create(_ context.Context, ref Ref, identity Identit
 
 // EncodeSessionPush reads exactly id from one SQLite snapshot. It never syncs
 // sources, resolves partial IDs, or traverses parent/subagent references.
-func EncodeSessionPush(ctx context.Context, database *db.DB, id, expectedAgent string) ([]byte, string, error) {
+func EncodeSessionPush(ctx context.Context, database *archivedb.DB, id, expectedAgent string) ([]byte, string, error) {
 	if id == "" {
 		return nil, "", errors.New("push requires an exact archive session ID")
 	}

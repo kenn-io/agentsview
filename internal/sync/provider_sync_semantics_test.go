@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -183,7 +184,7 @@ func newContainerSemanticProvider(
 
 func newSemanticTestEngine(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	root string,
 	provider *semanticTestProvider,
 ) *Engine {

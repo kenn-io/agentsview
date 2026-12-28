@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -499,7 +500,7 @@ type archiveRebuildIndex struct {
 }
 
 func loadArchiveRebuildIndex(ctx context.Context,
-	archive *db.DB, collisionAgents []string,
+	archive *archivedb.DB, collisionAgents []string,
 ) (*archiveRebuildIndex, error) {
 	ownerships, err := archive.ListStaleForkSessionOwnerships(ctx,
 		string(parser.AgentClaude),

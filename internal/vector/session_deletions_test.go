@@ -7,12 +7,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 type restoredSessionSource struct {
-	*db.DB
+	*archivedb.DB
 	restore func()
 }
 
@@ -28,7 +29,7 @@ func (s *restoredSessionSource) LoadSessionDeletionChanges(ctx context.Context, 
 // rewoundJournalSource reports a journal revision below the one the mirror
 // stored, as after a journal reset or a restored backup.
 type rewoundJournalSource struct {
-	*db.DB
+	*archivedb.DB
 	revision int64
 }
 
@@ -36,7 +37,7 @@ func (s *rewoundJournalSource) SessionDeletionPublicationRevision(context.Contex
 	return s.revision, nil
 }
 
-func seedEndedSession(t *testing.T, archive *db.DB, id, content, ended string) {
+func seedEndedSession(t *testing.T, archive *archivedb.DB, id, content, ended string) {
 	t.Helper()
 	dbtest.SeedSessionWithMessages(t, archive, id, "project",
 		[]db.Message{dbtest.UserMsg(id, 0, content)},
@@ -59,7 +60,7 @@ func mirrorSessionIDs(t *testing.T, ix *Index) []string {
 }
 
 type recordingJournalSource struct {
-	*db.DB
+	*archivedb.DB
 	rescanned []string
 }
 
@@ -322,7 +323,7 @@ func TestRefreshReconcilesRestoredSessionBeforeDeletionIsConsumed(t *testing.T) 
 }
 
 type countingFullScanSource struct {
-	*db.DB
+	*archivedb.DB
 	scans int
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -277,7 +278,7 @@ func initializeConversationExport(command *cobra.Command) error {
 	return err
 }
 
-func openConversationExportDB(command *cobra.Command) (*db.DB, error) {
+func openConversationExportDB(command *cobra.Command) (*archivedb.DB, error) {
 	appConfig, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)

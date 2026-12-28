@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -37,7 +38,7 @@ func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
 	}}))
-	reader, err := db.OpenReadOnly(t.Context(), te.db.Path())
+	reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), te.db.Path()))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
 	_, err = reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})

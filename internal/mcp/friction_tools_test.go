@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -141,7 +142,7 @@ func TestFrictionTools(t *testing.T) {
 }
 
 type recordingGroupStore struct {
-	*db.DB
+	*archivedb.DB
 	limit int
 }
 

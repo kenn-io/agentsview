@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -17,7 +18,7 @@ import (
 
 // seedEditHistory stores a parent session that edits two files and two
 // child sessions, one of them trashed.
-func seedEditHistory(t *testing.T, d *db.DB) {
+func seedEditHistory(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	dbtest.SeedSession(t, d, "parent", "proj")
 	dbtest.SeedSession(t, d, "other", "proj-b")
@@ -130,7 +131,7 @@ func TestRecentFileActivityBothBackends(t *testing.T) {
 // seedAnalyticsHistory stores sessions on 2024-06-01 with tool calls; one
 // session carries tool failure signals. extra adds plain sessions so the
 // activity report spans more than one daemon page.
-func seedAnalyticsHistory(t *testing.T, d *db.DB, extra int) {
+func seedAnalyticsHistory(t *testing.T, d *archivedb.DB, extra int) {
 	t.Helper()
 	seed := func(id string, opts ...func(*db.Session)) {
 		opts = append([]func(*db.Session){func(s *db.Session) {

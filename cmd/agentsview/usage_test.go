@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/thlib/go-timezone-local/tzlocal"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
@@ -237,7 +238,7 @@ func writeGoldenCursorSecretConfig(t *testing.T, dataDir string) {
 	), "write golden config")
 }
 
-func seedExportGoldenArchive(t *testing.T, database *db.DB) {
+func seedExportGoldenArchive(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 
 	ctx := t.Context()
@@ -304,7 +305,7 @@ func seedExportGoldenArchive(t *testing.T, database *db.DB) {
 	seedGoldenProjectIdentities(t, database)
 }
 
-func seedGoldenProjectIdentities(t *testing.T, database *db.DB) {
+func seedGoldenProjectIdentities(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 
 	ctx := t.Context()
@@ -363,7 +364,7 @@ type goldenExportSessionSpec struct {
 }
 
 func seedGoldenExportSession(
-	t *testing.T, database *db.DB, spec goldenExportSessionSpec,
+	t *testing.T, database *archivedb.DB, spec goldenExportSessionSpec,
 ) {
 	t.Helper()
 
@@ -1207,7 +1208,7 @@ func TestApplyFallbackPricingPreservesReadOnlyLongContextBands(t *testing.T) {
 	}}))
 	require.NoError(t, writable.Close())
 
-	readonly, err := db.OpenReadOnly(t.Context(), dbPath)
+	readonly, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
 	applyFallbackPricing(readonly, nil)
@@ -1402,7 +1403,7 @@ func TestUsageDailyJSONPricesCodexAutoReviewAsLuna(t *testing.T) {
 }
 
 func seedUsageDailyExportMetadataFixture(
-	t *testing.T, database *db.DB, fallbackModel string,
+	t *testing.T, database *archivedb.DB, fallbackModel string,
 ) {
 	t.Helper()
 

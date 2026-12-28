@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -116,11 +117,11 @@ func TestPreSplitPGTrashKeepsPagesHidden(t *testing.T) {
 
 // Exercise the real archive upgrade and push boundary, including pages whose
 // messages were materialized before the legacy deletion scope was restored.
-func newCodexTrashMirror(t *testing.T) (*db.DB, *Sync, *Store) {
+func newCodexTrashMirror(t *testing.T) (*archivedb.DB, *Sync, *Store) {
 	t.Helper()
 	ctx := t.Context()
 	sourcePath := filepath.Join(t.TempDir(), "source.db")
-	source, err := db.OpenIsolated(ctx, sourcePath)
+	source, err := archivedb.Wrap(db.OpenIsolated(ctx, sourcePath))
 	require.NoError(t, err)
 	require.NoError(t, source.UpsertSession(ctx, db.Session{ID: codexTrashThread, Agent: "codex", Project: "sample", Machine: "machine"}))
 	require.NoError(t, source.SoftDeleteSession(ctx, codexTrashThread))
@@ -130,7 +131,7 @@ func newCodexTrashMirror(t *testing.T) (*db.DB, *Sync, *Store) {
 	_, err = raw.ExecContext(ctx, "PRAGMA user_version=130")
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	local, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 	require.NoError(t, local.CopyArchiveIdentityFrom(t.Context(), sourcePath))
@@ -462,7 +463,7 @@ func TestCodexTrashScopeUpgradePreservesLaterPerFileDeletion(t *testing.T) {
 			_, err = raw.ExecContext(ctx, `PRAGMA user_version=130`)
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
-			local, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "rebuilt.db"))
+			local, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "rebuilt.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, local.Close()) })
 			require.NoError(t, local.CopyArchiveIdentityFrom(t.Context(), sourcePath))

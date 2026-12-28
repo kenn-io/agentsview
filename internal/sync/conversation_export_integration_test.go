@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -81,7 +82,7 @@ func TestConversationExportUsesStoredTextThroughNormalSync(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrConversationReconciliationRequired)
 }
 
-func conversationProjectionState(t *testing.T, database *db.DB) (rows int, active bool) {
+func conversationProjectionState(t *testing.T, database *archivedb.DB) (rows int, active bool) {
 	t.Helper()
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM conversation_messages`).Scan(&rows); err != nil {

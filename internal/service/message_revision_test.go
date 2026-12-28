@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -82,7 +83,7 @@ func TestSearchContentIncludesTranscriptRevision(t *testing.T) {
 // before its context windows were read. The first context read applies
 // the replacement, then every read answers from the replaced transcript.
 type syncBetweenSearchAndContext struct {
-	*db.DB
+	*archivedb.DB
 	replaced bool
 }
 

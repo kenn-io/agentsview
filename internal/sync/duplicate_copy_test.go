@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -246,8 +247,8 @@ func TestRestoreLongerCopiesKeepsExcludedSession(t *testing.T) {
 	t.Parallel()
 	rebuilt, archive := openTestDB(t), openTestDB(t)
 	for _, id := range []string{"pi:carried", "pi:excluded"} {
-		for path, database := range map[string]*db.DB{"/backup/a.jsonl": rebuilt, "/live/a.jsonl": archive} {
-			messages := map[*db.DB]int{rebuilt: 2, archive: 8}[database]
+		for path, database := range map[string]*archivedb.DB{"/backup/a.jsonl": rebuilt, "/live/a.jsonl": archive} {
+			messages := map[*archivedb.DB]int{rebuilt: 2, archive: 8}[database]
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: id, Agent: "pi", Machine: "local", Project: "app", FilePath: &path, MessageCount: messages,
 			}))

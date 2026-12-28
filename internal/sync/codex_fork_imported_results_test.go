@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -268,7 +269,7 @@ func TestCodexForkImportedMultiAgentSummaryLength(t *testing.T) {
 				archivePath := d.Path()
 				e.Close()
 				require.NoError(t, d.Close())
-				d, err = db.Open(t.Context(), archivePath)
+				d, err = archivedb.Wrap(db.Open(t.Context(), archivePath))
 				require.NoError(t, err)
 				t.Cleanup(func() { assert.NoError(t, d.Close()) })
 				e = NewEngine(t.Context(), d, cfg)

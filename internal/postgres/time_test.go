@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -163,7 +164,7 @@ func TestNormalizeLocalSyncTimestamp(t *testing.T) {
 }
 
 func TestNormalizeLocalSyncStateTimestamps(t *testing.T) {
-	local, err := db.Open(t.Context(), t.TempDir()+"/test.db")
+	local, err := archivedb.Wrap(db.Open(t.Context(), t.TempDir()+"/test.db"))
 	require.NoError(t, err)
 	defer local.Close()
 

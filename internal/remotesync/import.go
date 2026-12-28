@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -252,7 +252,7 @@ func importEngineConfig(
 func HostIDPrefix(host string) string { return host + "~" }
 
 func loadImportSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	host string,
 	engine *syncpkg.Engine,
 	layout importLayout,
@@ -266,7 +266,7 @@ func loadImportSkipCache(ctx context.Context,
 }
 
 func translatedImportSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	host string,
 	layout importLayout,
 ) (map[string]int64, error) {
@@ -325,7 +325,7 @@ func translateRemoteCacheToTemp(
 }
 
 func saveEngineSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *syncpkg.Engine,
 	paths remotePathMap,
 ) error {
@@ -367,7 +367,7 @@ func remoteTempSkipCache(
 	return remoteCache
 }
 
-func ensureVisualStudioCopilotRemoteSkipMigration(ctx context.Context, database *db.DB, host string) {
+func ensureVisualStudioCopilotRemoteSkipMigration(ctx context.Context, database *archivedb.DB, host string) {
 	done, err := database.GetSyncState(ctx, visualStudioCopilotRemoteSkipMigrationKey(host))
 	if err != nil || done != "" {
 		return
@@ -406,7 +406,7 @@ func visualStudioCopilotRemoteSkipMigrationKey(host string) string {
 // sync rather than being falsely marked complete. On any error
 // it logs and returns the input unchanged so the sync proceeds.
 func migrateVisualStudioCopilotRemoteSkips(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	host string,
 	remoteCache map[string]int64,
 ) map[string]int64 {

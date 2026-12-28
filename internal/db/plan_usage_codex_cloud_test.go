@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -42,7 +43,7 @@ func writeUnpricedChat(t *testing.T) (string, string) {
 	return root, path
 }
 
-func syncCodexCloud(t *testing.T, database *db.DB, root string) sync.SyncStats {
+func syncCodexCloud(t *testing.T, database *archivedb.DB, root string) sync.SyncStats {
 	t.Helper()
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		Machine:   "local",
@@ -95,7 +96,7 @@ func TestUnpricedChatUpgradeReparsesCodexCloudInPlace(t *testing.T) {
 	}))
 	path := database.Path()
 	require.NoError(t, database.Close())
-	database, err := db.OpenIsolated(ctx, path)
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)

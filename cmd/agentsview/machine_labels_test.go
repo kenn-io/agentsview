@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -137,7 +138,7 @@ func TestSessionListJSONIncludesMachineLabelCatalog(t *testing.T) {
 			s.Machine = machineKey
 		},
 	})
-	database, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	database, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	require.NoError(t, database.SetSyncState(t.Context(),
 		db.MachineLabelKeyPrefix+machineKey, "Build Host",

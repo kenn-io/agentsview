@@ -12,13 +12,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-func forkActivity(t *testing.T, database *db.DB, day string, turns, output int) {
+func forkActivity(t *testing.T, database *archivedb.DB, day string, turns, output int) {
 	t.Helper()
 	q, err := activity.ResolveQuery(activity.QueryInput{Preset: "day", Date: day, Timezone: "UTC"}, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)

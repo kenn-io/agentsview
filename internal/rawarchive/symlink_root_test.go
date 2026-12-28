@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -48,7 +49,7 @@ func TestSeededReparseAcceptsEquivalentSymlinkSpelling(t *testing.T) {
 			}
 
 			opts := newImportCapture(t, owner, "source", RootSpec{Provider: "claude", Path: captured})
-			source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+			source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 			require.NoError(t, err)
 			require.NoError(t, source.UpsertSession(ctx, db.Session{
 				ID: id, Agent: "claude", Project: "project-a", Machine: owner, FilePath: &stored,
@@ -62,7 +63,7 @@ func TestSeededReparseAcceptsEquivalentSymlinkSpelling(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, os.RemoveAll(target))
 
-			seeded, err := db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db"))
+			seeded, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, seeded.Close()) })
 			archive, err := Open(ctx, seeded, seedPath, nil)
@@ -98,7 +99,7 @@ func TestSeededReparseRejectsUnrelatedSpelling(t *testing.T) {
 	dbtest.WriteTestFile(t, filepath.Join(other, rel), content)
 	stored := filepath.Join(other, rel)
 	opts := newImportCapture(t, owner, "source", RootSpec{Provider: "claude", Path: home})
-	source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+	source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, source.UpsertSession(ctx, db.Session{
 		ID: id, Agent: "claude", Project: "project-a", Machine: owner, FilePath: &stored,
@@ -110,7 +111,7 @@ func TestSeededReparseRejectsUnrelatedSpelling(t *testing.T) {
 	seedPath := filepath.Join(t.TempDir(), "seed")
 	_, err = Seed(ctx, filepath.Join(opts.Destination, "capture.json"), seedPath, nil)
 	require.NoError(t, err)
-	seeded, err := db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db"))
+	seeded, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, seeded.Close()) })
 	archive, err := Open(ctx, seeded, seedPath, nil)
@@ -144,7 +145,7 @@ func TestCaptureRejectsAliasInferredFromDescendantLink(t *testing.T) {
 	unrelatedPath := write(other, unrelated, "different history")
 
 	opts := newImportCapture(t, owner, "source", RootSpec{Provider: "claude", Path: home})
-	source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+	source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 	require.NoError(t, err)
 	for id, path := range map[string]string{linked: linkedPath, unrelated: unrelatedPath} {
 		require.NoError(t, source.UpsertSession(ctx, db.Session{

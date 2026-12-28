@@ -66,7 +66,7 @@ const (
 )
 
 // SessionService is the canonical per-session operation interface.
-// Two implementations: directBackend (wraps *db.DB) and httpBackend
+// Two implementations: directBackend (wraps *archivedb.DB) and httpBackend
 // (proxies to a running daemon).
 type SessionService interface {
 	Get(ctx context.Context, id string) (*SessionDetail, error)

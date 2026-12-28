@@ -30,6 +30,7 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 	"go.kenn.io/kit/vector/sqlitevec"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -272,7 +273,7 @@ func TestNewVectorEncoderWiresOllamaCPUFallback(t *testing.T) {
 }
 
 type countingEmbeddingSource struct {
-	*db.DB
+	*archivedb.DB
 	scans int
 }
 
@@ -765,7 +766,7 @@ func TestImportedOnlyRecallEmbeddingsBuildAndVectorQueryEndToEnd(t *testing.T) {
 	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 
 	archivePath := filepath.Join(dataDir, "sessions.db")
-	database, err := db.Open(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	dbtest.SeedSession(t, database, "s1", "agentsview")
 	_, err = database.InsertRecallEntry(t.Context(), db.RecallEntry{
@@ -784,7 +785,7 @@ func TestImportedOnlyRecallEmbeddingsBuildAndVectorQueryEndToEnd(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	assert.Contains(t, out.String(), "Embedded 1 documents (1 chunks)")
 
-	database, err = db.Open(cmd.Context(), archivePath)
+	database, err = archivedb.Wrap(db.Open(cmd.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	cfg, err := config.LoadMinimal()

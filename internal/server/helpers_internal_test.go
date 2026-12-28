@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -133,7 +133,7 @@ func newTestRequest(
 // internal handler tests that drive requests through s.mux
 // without a real database or sync engine.
 func newRoutedTestServerWithStore(
-	t *testing.T, store db.Store,
+	t *testing.T, store archivedb.Store,
 ) *Server {
 	t.Helper()
 	s := &Server{

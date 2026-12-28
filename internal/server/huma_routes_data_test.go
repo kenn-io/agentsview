@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -701,7 +702,7 @@ func TestDataStripImagesReadOnlyArchive(t *testing.T) {
 	dbPath := filepath.Join(te.dataDir, "test.db")
 
 	// Open the same file as a read-only DB and create a dedicated server.
-	roDb, err := db.OpenReadOnly(t.Context(), dbPath)
+	roDb, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), dbPath))
 	require.NoError(t, err, "OpenReadOnly")
 	t.Cleanup(func() { _ = roDb.Close() })
 	cfg := config.Config{Host: "127.0.0.1", Port: 0}
@@ -895,7 +896,7 @@ func TestDataMigrateImages(t *testing.T) {
 	assert.Equal(t, testImgPayload, readToolCallContent(t, te, "old-beta"))
 }
 
-type remoteDataStore struct{ db.Store }
+type remoteDataStore struct{ archivedb.Store }
 
 func TestDataMigrateImagesRemoteBackend(t *testing.T) {
 	t.Parallel()

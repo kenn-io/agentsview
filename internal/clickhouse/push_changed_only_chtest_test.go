@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -45,7 +46,7 @@ func readPushVersions(t *testing.T, conn *sql.DB, id string) pushVersions {
 
 // changedOnlyFixture pushes the fixture once and returns a Sync for the
 // next push with its mirror connection.
-func changedOnlyFixture(t *testing.T) (*db.DB, *Sync, *sql.DB) {
+func changedOnlyFixture(t *testing.T) (*archivedb.DB, *Sync, *sql.DB) {
 	t.Helper()
 	local, target := seedFixture(t)
 	s := newTestSync(t, local, target, storage.PusherOptions{})

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -40,12 +41,12 @@ var (
 )
 
 // seedDigest stores one digest holding sigs, with a recurrence row for each.
-func seedDigest(t *testing.T, d *db.DB, sigs ...friction.Signal) {
+func seedDigest(t *testing.T, d *archivedb.DB, sigs ...friction.Signal) {
 	t.Helper()
 	seedDigestRevision(t, d, digestDate, 1, sigs...)
 }
 
-func seedDigestRevision(t *testing.T, d *db.DB, date string, revision int, sigs ...friction.Signal) {
+func seedDigestRevision(t *testing.T, d *archivedb.DB, date string, revision int, sigs ...friction.Signal) {
 	t.Helper()
 	snap := review.Snapshot{
 		Date: date, Signals: sigs, SessionsScanned: 1,
@@ -68,7 +69,7 @@ func seedDigestRevision(t *testing.T, d *db.DB, date string, revision int, sigs 
 	}, nil, patterns))
 }
 
-func newFiler(t *testing.T, s *katatest.Server, project string, sigs ...friction.Signal) (*filing.Filer, *db.DB) {
+func newFiler(t *testing.T, s *katatest.Server, project string, sigs ...friction.Signal) (*filing.Filer, *archivedb.DB) {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	seedDigest(t, d, sigs...)
@@ -79,7 +80,7 @@ func newFiler(t *testing.T, s *katatest.Server, project string, sigs ...friction
 	}, d
 }
 
-func patternRow(t *testing.T, d *db.DB, fingerprint string) db.FrictionPattern {
+func patternRow(t *testing.T, d *archivedb.DB, fingerprint string) db.FrictionPattern {
 	t.Helper()
 	rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{Fingerprints: []string{fingerprint}, Limit: 1})
 	require.NoError(t, err)
@@ -87,7 +88,7 @@ func patternRow(t *testing.T, d *db.DB, fingerprint string) db.FrictionPattern {
 	return rows[0]
 }
 
-func patternIssue(t *testing.T, d *db.DB, fingerprint string) *db.FrictionIssueLink {
+func patternIssue(t *testing.T, d *archivedb.DB, fingerprint string) *db.FrictionIssueLink {
 	t.Helper()
 	return patternRow(t, d, fingerprint).Issue
 }
@@ -375,7 +376,7 @@ func TestPreviewMasksAKeyInsideAJSONString(t *testing.T) {
 // lets a person link the pattern to another issue.
 type linkDuringCreate struct {
 	filing.Kata
-	store  *db.DB
+	store  *archivedb.DB
 	manual db.FrictionIssueLink
 }
 
@@ -499,7 +500,7 @@ func mustIssue(t *testing.T, s *katatest.Server, uid string) katatest.Issue {
 // barrierStore fails link writes made outside the filer's exclusive
 // section, as SQLite does while archive maintenance holds the writer.
 type barrierStore struct {
-	*db.DB
+	*archivedb.DB
 	inside *bool
 }
 

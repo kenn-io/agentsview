@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -1357,7 +1358,7 @@ func TestAntigravityCLIRecentEdits(t *testing.T) {
 			}))
 			path := archive.Path()
 			require.NoError(t, archive.Close())
-			upgraded, err := db.OpenIsolatedWithArchiveContent(ctx, path, policy)
+			upgraded, err := archivedb.Wrap(db.OpenIsolatedWithArchiveContent(ctx, path, policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { upgraded.Close() })
 			reparse := sync.NewEngine(ctx, upgraded, sync.EngineConfig{

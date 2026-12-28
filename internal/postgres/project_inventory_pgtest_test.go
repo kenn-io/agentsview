@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -18,7 +19,7 @@ import (
 // bounds, optional file path), plus one message so the row looks like a
 // normal pushed session.
 func seedInventorySession(
-	t *testing.T, localDB *db.DB, id, project string, configure func(*db.Session),
+	t *testing.T, localDB *archivedb.DB, id, project string, configure func(*db.Session),
 ) {
 	t.Helper()
 	sess := db.Session{
@@ -58,7 +59,7 @@ func seedInventorySession(
 //     gamma-dynamic's cwd (raw project "misc") to project "gamma", which
 //     matches the real "gamma-1" session's label and sets
 //     EnabledRulesTargeting on the "gamma" row via DynamicLabelRules.
-func buildInventoryFixture(t *testing.T, localDB *db.DB, ctx context.Context) {
+func buildInventoryFixture(t *testing.T, localDB *archivedb.DB, ctx context.Context) {
 	t.Helper()
 	seedInventorySession(t, localDB, "alpha-1", "alpha", func(s *db.Session) {
 		s.Machine = "m1"

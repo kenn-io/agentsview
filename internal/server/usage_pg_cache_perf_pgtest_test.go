@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -81,7 +82,7 @@ func perfEnvInt(tb testing.TB, name string, fallback int) int {
 
 type usagePerfFixture struct {
 	pgURL, schema string
-	local         *db.DB
+	local         *archivedb.DB
 	syncer        *postgres.Sync
 	sessions      int
 	nextAccount   int
@@ -96,7 +97,7 @@ func newUsagePerfFixture(tb testing.TB, pgURL string, sessions, messages, accoun
 	_, err := rand.Read(suffix)
 	require.NoError(tb, err)
 	schema := "agentsview_usage_perf_" + hex.EncodeToString(suffix)
-	local, err := db.Open(ctx, filepath.Join(tb.TempDir(), "perf.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(tb.TempDir(), "perf.db")))
 	require.NoError(tb, err)
 	syncer, err := postgres.New(ctx, pgURL, schema, local, "perf-machine", true, storage.PusherOptions{})
 	require.NoError(tb, err)

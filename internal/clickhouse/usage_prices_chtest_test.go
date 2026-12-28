@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -49,7 +50,7 @@ func usagePriceMessage(
 // per-request rounding, tiered rates, Claude snapshot survivors, a Copilot
 // authoritative cost, reported costs, a provider discount, an unpriced model,
 // and Cursor admin usage.
-func seedUsagePriceFixture(t *testing.T) (*db.DB, Target) {
+func seedUsagePriceFixture(t *testing.T) (*archivedb.DB, Target) {
 	t.Helper()
 	local, target := seedFixture(t)
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{
@@ -230,7 +231,7 @@ func dailyUsageWire(t *testing.T, result db.DailyUsageResult, sqlite bool) strin
 }
 
 func assertDailyUsageParity(
-	t *testing.T, local *db.DB, store *Store,
+	t *testing.T, local *archivedb.DB, store *Store,
 ) {
 	t.Helper()
 	for name, filter := range usagePriceFilters() {
@@ -269,7 +270,7 @@ func dailyUsageGroupRowStats(
 	return stats
 }
 
-func newUsagePriceStore(t *testing.T) (*Store, *Sync, *db.DB) {
+func newUsagePriceStore(t *testing.T) (*Store, *Sync, *archivedb.DB) {
 	t.Helper()
 	local, target := seedUsagePriceFixture(t)
 	syncer := newTestSync(t, local, target, storage.PusherOptions{})

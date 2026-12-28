@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -34,7 +35,7 @@ type OriginMetadataResponse struct {
 func ServeOriginMetadata(
 	ctx context.Context,
 	cfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	req OriginMetadataRequest,
 ) (OriginMetadataResponse, error) {
 	after := db.RemoteOriginMetadataCursor{

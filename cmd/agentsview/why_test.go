@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -88,7 +89,7 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			dataDir := newAgentDataDir(t)
 			seedSession(t, dataDir, "s-commit", "project-a")
-			d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+			d, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = d.Close() })
 			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
@@ -129,7 +130,7 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 func TestWhyHumanCommitMessageEvidence(t *testing.T) {
 	dataDir := newAgentDataDir(t)
 	seedSession(t, dataDir, "s-commit", "project-a")
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
@@ -214,7 +215,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 
 	dataDir := newAgentDataDir(t)
 	seedSession(t, dataDir, "recorded", "project-a")
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	recordFixtureInstallation(t, d)
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
@@ -335,7 +336,7 @@ func TestWhyOriginScoping(t *testing.T) {
 	dataDir := newAgentDataDir(t)
 	seedSession(t, dataDir, "sess-a", "repo-a")
 	seedSession(t, dataDir, "sess-b", "repo-b")
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/repo-a", "https://github.com/example/repo-a.git", []gitlog.TrailerCommit{{

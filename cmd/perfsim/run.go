@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	syncengine "go.kenn.io/agentsview/internal/sync"
 )
@@ -46,7 +47,7 @@ func (r *report) measure(phase, name string, fn func() error) error {
 	return nil
 }
 
-func (r *report) ingest(ctx context.Context, o options, dir string) (_ []source, _ *db.DB, _ *syncengine.Engine, err error) {
+func (r *report) ingest(ctx context.Context, o options, dir string) (_ []source, _ *archivedb.DB, _ *syncengine.Engine, err error) {
 	sources, roots, err := corpus(ctx, dir, o)
 	if err != nil {
 		return nil, nil, nil, err
@@ -58,7 +59,7 @@ func (r *report) ingest(ctx context.Context, o options, dir string) (_ []source,
 			}
 		}()
 	}
-	database, err := db.OpenIsolated(ctx, filepath.Join(dir, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(dir, "sessions.db")))
 	if err != nil {
 		return nil, nil, nil, err
 	}

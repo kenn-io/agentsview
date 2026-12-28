@@ -41,7 +41,7 @@ func LauncherStart(ctx context.Context) (time.Time, bool) {
 
 var _ SessionAnnotator = (*directBackend)(nil)
 
-// annotationWriter is the write surface shared by *db.DB and *sync.Engine.
+// annotationWriter is the write surface shared by *archivedb.DB and *sync.Engine.
 type annotationWriter interface {
 	SetSessionLabels(ctx context.Context, id string, labels []string) (db.SessionLabels, error)
 	UpdateSessionLabels(ctx context.Context, id string, add, remove []string) (db.SessionLabels, error)

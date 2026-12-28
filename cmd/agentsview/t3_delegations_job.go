@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
@@ -15,7 +15,7 @@ import (
 // session that started it, as a launcher-supplied parent. A run whose parent
 // the user edited with `agentsview session parent` is left alone. active, when set, skips ticks while local collection is
 // paused for idleness.
-func t3DelegationsJob(path, dataDir string, database *db.DB, emitter sync.Emitter, idle *server.IdleTracker, active func() bool) poller.Job {
+func t3DelegationsJob(path, dataDir string, database *archivedb.DB, emitter sync.Emitter, idle *server.IdleTracker, active func() bool) poller.Job {
 	return poller.Job{Name: "t3-delegated-runs", Interval: time.Minute, RunAtStart: true, Run: func(ctx context.Context) error {
 		if path == "" || (active != nil && !active()) {
 			return nil

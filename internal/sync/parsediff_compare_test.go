@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -1345,7 +1346,7 @@ func TestCompareStoredSessionDetectsDrift(t *testing.T) {
 // real pipeline and returns the engine plus DB for re-parse comparison.
 func pdWriteSingleMessageSession(
 	t *testing.T, id string, msg parser.ParsedMessage,
-) (*Engine, *db.DB, pendingWrite) {
+) (*Engine, *archivedb.DB, pendingWrite) {
 	t.Helper()
 	d := openTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
@@ -1480,7 +1481,7 @@ func pdToolSession(id string) pendingWrite {
 // pdWriteToolSession writes pdToolSession through the real pipeline.
 func pdWriteToolSession(
 	t *testing.T, id string,
-) (*Engine, *db.DB, pendingWrite) {
+) (*Engine, *archivedb.DB, pendingWrite) {
 	t.Helper()
 	d := openTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
@@ -1588,7 +1589,7 @@ func TestCompareStoredSessionDetectsFlagDrift(t *testing.T) {
 	assert.Contains(t, diffs[0].Detail, "has_thinking true -> false")
 }
 
-func pdFetchStored(t *testing.T, d *db.DB, id string) *db.Session {
+func pdFetchStored(t *testing.T, d *archivedb.DB, id string) *db.Session {
 	t.Helper()
 	sessions, err := d.ListSessionsModifiedBetween(
 		t.Context(), "", "", nil, nil,

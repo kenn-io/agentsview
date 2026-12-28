@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/remotesync"
@@ -47,7 +48,7 @@ func RebuildContributors(ctx context.Context, cfg config.Config) (syncer.Rebuild
 		options.Contributors = append(options.Contributors, syncer.RebuildContributor{
 			Name: source.Name, IDPrefixes: prefixes, Config: syncer.EngineConfig{Ephemeral: true},
 			ArchiveSources: sources,
-			Run: func(ctx context.Context, engine *syncer.Engine, database *db.DB, progress syncer.ProgressFunc) (syncer.SyncStats, error) {
+			Run: func(ctx context.Context, engine *syncer.Engine, database *archivedb.DB, progress syncer.ProgressFunc) (syncer.SyncStats, error) {
 				return rebuildAttachment(ctx, cfg, source, index.Info, engine, database, progress)
 			},
 		})
@@ -101,7 +102,7 @@ func (i *Index) idPrefixes(ctx context.Context) ([]string, error) {
 	return prefixes, rows.Err()
 }
 
-func rebuildAttachment(ctx context.Context, cfg config.Config, source config.ArchiveSource, expected docbank.BackupReaderInfo, engine *syncer.Engine, database *db.DB, progress syncer.ProgressFunc) (total syncer.SyncStats, retErr error) {
+func rebuildAttachment(ctx context.Context, cfg config.Config, source config.ArchiveSource, expected docbank.BackupReaderInfo, engine *syncer.Engine, database *archivedb.DB, progress syncer.ProgressFunc) (total syncer.SyncStats, retErr error) {
 	index, err := waitForRepository(ctx, source.Name, 0, progress, func() (*Index, error) {
 		return OpenIndex(ctx, source, filepath.Join(cfg.DataDir, "archive-sources"), indexProgress(progress))
 	})

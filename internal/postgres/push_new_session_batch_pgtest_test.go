@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -70,7 +71,7 @@ func TestPGPushNewSessionsTakeFewRoundTrips(t *testing.T) {
 
 // seedNewSessionBatchFixture writes one session for each kind of row a push
 // publishes, plus sessions the batch must hand to the sequential path.
-func seedNewSessionBatchFixture(t *testing.T, local *db.DB) {
+func seedNewSessionBatchFixture(t *testing.T, local *archivedb.DB) {
 	t.Helper()
 	ctx := t.Context()
 	seedLatencyFixture(t, local, "plain", 6, 6)
@@ -100,8 +101,10 @@ func seedNewSessionBatchFixture(t *testing.T, local *db.DB) {
 	}))
 	require.NoError(t, local.InsertMessages(ctx, []db.Message{
 		{SessionID: "image", Ordinal: 0, Role: "user", Content: "look at this", ContentLength: 12},
-		{SessionID: "image", Ordinal: 1, Role: "assistant", Content: "reading it", ContentLength: 10,
-			ToolCalls: []db.ToolCall{{ToolName: "Read", ToolUseID: "tu-image", ResultContent: image}}},
+		{
+			SessionID: "image", Ordinal: 1, Role: "assistant", Content: "reading it", ContentLength: 10,
+			ToolCalls: []db.ToolCall{{ToolName: "Read", ToolUseID: "tu-image", ResultContent: image}},
+		},
 	}))
 	require.NoError(t, local.BackfillImageTextOccurrences(ctx))
 	require.NoError(t, local.SaveImageText(ctx, db.RetainedToolResultImages(image)[0].SHA256,
@@ -135,11 +138,11 @@ func seedNewSessionBatchPGState(t *testing.T, syncer *Sync) {
 
 // twinNewSessionBatchArchives seeds one archive and copies its file, so both
 // pushes start from identical rows, including seed-time timestamps.
-func twinNewSessionBatchArchives(t *testing.T) (*db.DB, *db.DB) {
+func twinNewSessionBatchArchives(t *testing.T) (*archivedb.DB, *archivedb.DB) {
 	t.Helper()
 	dir := t.TempDir()
 	first := filepath.Join(dir, "first.db")
-	seeded, err := db.Open(t.Context(), first)
+	seeded, err := archivedb.Wrap(db.Open(t.Context(), first))
 	require.NoError(t, err)
 	seedNewSessionBatchFixture(t, seeded)
 	require.NoError(t, seeded.Close())
@@ -147,8 +150,8 @@ func twinNewSessionBatchArchives(t *testing.T) (*db.DB, *db.DB) {
 	require.NoError(t, err)
 	second := filepath.Join(dir, "second.db")
 	require.NoError(t, os.WriteFile(second, data, 0o600))
-	open := func(path string) *db.DB {
-		archive, err := db.Open(t.Context(), path)
+	open := func(path string) *archivedb.DB {
+		archive, err := archivedb.Wrap(db.Open(t.Context(), path))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, archive.Close()) })
 		return archive
@@ -158,7 +161,7 @@ func twinNewSessionBatchArchives(t *testing.T) (*db.DB, *db.DB) {
 
 // newLatencyProxySync opens a sync whose every round trip waits. It prepares the
 // schema over a direct connection first, because that takes many trips.
-func newLatencyProxySync(t *testing.T, pgURL, schema string, local *db.DB) (*Sync, *latencyProxy) {
+func newLatencyProxySync(t *testing.T, pgURL, schema string, local *archivedb.DB) (*Sync, *latencyProxy) {
 	t.Helper()
 	direct, err := New(t.Context(), pgURL, schema, local, "latency", true, storage.PusherOptions{})
 	require.NoError(t, err)
@@ -175,7 +178,7 @@ func newLatencyProxySync(t *testing.T, pgURL, schema string, local *db.DB) (*Syn
 	return syncer, proxy
 }
 
-func newNewSessionBatchSync(t *testing.T, pgURL, schema string, local *db.DB, sequential bool) (*Sync, *latencyProxy) {
+func newNewSessionBatchSync(t *testing.T, pgURL, schema string, local *archivedb.DB, sequential bool) (*Sync, *latencyProxy) {
 	t.Helper()
 	syncer, proxy := newLatencyProxySync(t, pgURL, schema, local)
 	syncer.sequentialNewSessions = sequential
@@ -277,7 +280,7 @@ func TestPGPushNewSessionBatchMatchesSequentialWrites(t *testing.T) {
 
 	// A later push mixes a changed session PostgreSQL already has with a new
 	// one in the same chunk.
-	for _, local := range []*db.DB{batchedLocal, sequentialLocal} {
+	for _, local := range []*archivedb.DB{batchedLocal, sequentialLocal} {
 		require.NoError(t, local.InsertMessages(ctx, []db.Message{{SessionID: "plain-0", Ordinal: 6, Role: "user", Content: "one more thing"}}))
 		session, err := local.GetSession(ctx, "plain-0")
 		require.NoError(t, err)

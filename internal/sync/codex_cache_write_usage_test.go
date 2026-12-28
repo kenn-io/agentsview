@@ -7,13 +7,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func seedCodexCacheWritePricing(t *testing.T, database *db.DB) {
+func seedCodexCacheWritePricing(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:         "gpt-5.6-luna",

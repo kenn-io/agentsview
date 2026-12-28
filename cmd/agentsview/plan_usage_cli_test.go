@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -346,7 +347,7 @@ func TestSessionUsageJSONIncludesPlanUsage(t *testing.T) {
 // startPlanUsageTestDaemon serves database over HTTP the way a daemon does
 // and returns its URL. The server only accepts requests whose Host names
 // its own port, so the listener is bound before the server is built.
-func startPlanUsageTestDaemon(t *testing.T, dataDir string, database *db.DB) string {
+func startPlanUsageTestDaemon(t *testing.T, dataDir string, database *archivedb.DB) string {
 	t.Helper()
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)

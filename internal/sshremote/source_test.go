@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/shellquote"
@@ -34,7 +35,7 @@ type sourceEnv struct {
 	ssh         fakeSSH
 	build       LocalBuild
 	sessionPath string
-	database    *db.DB
+	database    *archivedb.DB
 	dataDir     string
 }
 
@@ -46,7 +47,7 @@ func newSourceEnv(t *testing.T) sourceEnv {
 	t.Setenv("FAKE_SSH_PATH", remoteToolDir(t))
 	sessionPath := filepath.Join(ssh.Home, ".claude", "projects", "project-a", "session.jsonl")
 	writeSession(t, sessionPath, "over ssh")
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	executable := writeExecutable(t, t.TempDir(), "agentsview",

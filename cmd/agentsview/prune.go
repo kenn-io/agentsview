@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -28,7 +29,7 @@ type PruneConfig struct {
 
 // Pruner executes the prune workflow against a database.
 type Pruner struct {
-	DB  *db.DB
+	DB  *archivedb.DB
 	Out io.Writer
 	In  io.Reader
 }

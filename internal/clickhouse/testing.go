@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -28,14 +29,14 @@ const (
 // project "alpha" with a tool call, result event, usage event, secret
 // finding, star and pin; beta in project "beta") plus a subagent child of
 // alpha, and returns a Target pointing at a fresh ClickHouse database.
-func seedFixture(t *testing.T) (*db.DB, Target) {
+func seedFixture(t *testing.T) (*archivedb.DB, Target) {
 	t.Helper()
 	local := seedFixtureArchive(t)
 	dsn, database := chtest.FreshDatabase(t)
 	return local, Target{URL: dsn, Database: database}
 }
 
-func seedFixtureArchive(t *testing.T) *db.DB {
+func seedFixtureArchive(t *testing.T) *archivedb.DB {
 	t.Helper()
 	local := dbtest.OpenTestDB(t)
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{
@@ -198,7 +199,7 @@ func fixtureMessage(
 // newTestSync runs EnsureSchema so tests can push immediately. Its pushes
 // refresh prepared usage whenever too many rows are behind, however recent
 // the last refresh; tests of the spacing set preparedUsageSpacing.
-func newTestSync(t *testing.T, local *db.DB, target Target, opts storage.PusherOptions) *Sync {
+func newTestSync(t *testing.T, local *archivedb.DB, target Target, opts storage.PusherOptions) *Sync {
 	t.Helper()
 	ctx := t.Context()
 	s, err := New(ctx, target, local, fixtureMachine, opts)
@@ -223,14 +224,14 @@ func newTestStore(tb testing.TB, conn *sql.DB, target Target) *Store {
 // appendMessage adds one assistant message to a session locally and bumps
 // its message count so the session becomes an incremental candidate. It saves
 // the whole transcript, as a reread does; the earlier rows keep their IDs.
-func appendMessage(t *testing.T, local *db.DB, sessionID, content, ts string) {
+func appendMessage(t *testing.T, local *archivedb.DB, sessionID, content, ts string) {
 	t.Helper()
 	saveTranscript(t, local, sessionID, content, ts, func([]db.Message) {})
 }
 
 // editAndAppendMessage is appendMessage for a transcript whose first message also
 // changed, so a push cannot keep the rows the mirror holds.
-func editAndAppendMessage(t *testing.T, local *db.DB, sessionID, content, ts string) {
+func editAndAppendMessage(t *testing.T, local *archivedb.DB, sessionID, content, ts string) {
 	t.Helper()
 	saveTranscript(t, local, sessionID, content, ts, func(msgs []db.Message) {
 		msgs[0].Content = "edited before " + content
@@ -239,7 +240,7 @@ func editAndAppendMessage(t *testing.T, local *db.DB, sessionID, content, ts str
 }
 
 func saveTranscript(
-	t *testing.T, local *db.DB, sessionID, content, ts string, edit func([]db.Message),
+	t *testing.T, local *archivedb.DB, sessionID, content, ts string, edit func([]db.Message),
 ) {
 	t.Helper()
 	ctx := t.Context()
@@ -264,7 +265,7 @@ func saveTranscript(
 
 // growSession adds one assistant message after a session's stored messages
 // the way an incremental sync does, so the earlier rows keep their IDs.
-func growSession(t *testing.T, local *db.DB, sessionID, content, ts string) {
+func growSession(t *testing.T, local *archivedb.DB, sessionID, content, ts string) {
 	t.Helper()
 	ctx := t.Context()
 	sess, err := local.GetSessionFull(ctx, sessionID)
@@ -281,7 +282,7 @@ func growSession(t *testing.T, local *db.DB, sessionID, content, ts string) {
 	require.NoError(t, err)
 }
 
-func newPushedStore(t *testing.T) (*Store, *Sync, *db.DB) {
+func newPushedStore(t *testing.T) (*Store, *Sync, *archivedb.DB) {
 	t.Helper()
 	ctx := t.Context()
 	local, target := seedFixture(t)
@@ -296,7 +297,7 @@ func newPushedStore(t *testing.T) (*Store, *Sync, *db.DB) {
 
 // TestingNewPushedStore is the chtest fixture for external test packages
 // that cannot import package clickhouse's _test.go helpers.
-func TestingNewPushedStore(t *testing.T) (*Store, *Sync, *db.DB) {
+func TestingNewPushedStore(t *testing.T) (*Store, *Sync, *archivedb.DB) {
 	return newPushedStore(t)
 }
 

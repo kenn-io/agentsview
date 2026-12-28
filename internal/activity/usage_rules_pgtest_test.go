@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -113,9 +114,9 @@ func usageRuleSessions() []usageRuleSession {
 	}
 }
 
-func seedUsageRulesSQLite(t *testing.T) *db.DB {
+func seedUsageRulesSQLite(t *testing.T) *archivedb.DB {
 	t.Helper()
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "usage-rules.sqlite"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "usage-rules.sqlite")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{

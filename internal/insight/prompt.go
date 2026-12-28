@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -34,7 +35,7 @@ type GenerateRequest struct {
 // exceeds req.MaxPromptBytes, since it has no evidence to trim.
 func BuildPrompt(
 	ctx context.Context,
-	database db.Store,
+	database archivedb.Store,
 	req GenerateRequest,
 ) (string, error) {
 	prompt, err := buildPrompt(ctx, database, req)
@@ -46,7 +47,7 @@ func BuildPrompt(
 
 func buildPrompt(
 	ctx context.Context,
-	database db.Store,
+	database archivedb.Store,
 	req GenerateRequest,
 ) (string, error) {
 	if req.SessionID != "" {
@@ -164,7 +165,7 @@ func buildPrompt(
 
 func buildSessionPrompt(
 	ctx context.Context,
-	database db.Store,
+	database archivedb.Store,
 	req GenerateRequest,
 ) (string, error) {
 	in, err := loadSessionPromptInput(ctx, database, req.SessionID)
@@ -187,7 +188,7 @@ type sessionPromptInput struct {
 
 func loadSessionPromptInput(
 	ctx context.Context,
-	database db.Store,
+	database archivedb.Store,
 	sessionID string,
 ) (sessionPromptInput, error) {
 	sess, err := database.GetSession(ctx, sessionID)
@@ -203,7 +204,7 @@ func loadSessionPromptInput(
 // loadSessionEvidence reads the transcript, timing and usage of a session already looked up.
 func loadSessionEvidence(
 	ctx context.Context,
-	database db.Store,
+	database archivedb.Store,
 	sess *db.Session,
 ) (sessionPromptInput, error) {
 	sessionID := sess.ID

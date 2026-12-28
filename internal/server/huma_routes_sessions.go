@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -638,7 +639,7 @@ func (s *Server) humaToolSequences(
 	return &jsonOutput[sessionToolSequencesResponse]{Body: *response}, nil
 }
 
-func collectSessionToolSequences(ctx context.Context, store db.Store, id string) (*sessionToolSequencesResponse, error) {
+func collectSessionToolSequences(ctx context.Context, store archivedb.Store, id string) (*sessionToolSequencesResponse, error) {
 	var messages []db.Message
 	session, err := db.ReadSessionChecked(ctx, store, id, func(*db.Session) error {
 		var err error
@@ -1152,7 +1153,7 @@ func (s *Server) requireAttachedHostPaths(ctx context.Context) error {
 }
 
 func (s *Server) hostPathsDetached(ctx context.Context) (bool, error) {
-	database, ok := s.db.(*db.DB)
+	database, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return false, nil
 	}
@@ -1367,7 +1368,7 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 	var n int64
 	var err error
 	ids := []string{in.ID}
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*archivedb.DB); ok {
 		ids, err = local.RestoreSessionIDs(ctx, in.ID)
 		n = int64(len(ids))
 	} else {
@@ -2242,7 +2243,7 @@ func (s *Server) humaResumeSession(
 func (s *Server) transcriptGone(
 	ctx context.Context, session *db.Session, host string,
 ) bool {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() || host != "" ||
 		session.Agent != "claude" ||
 		session.FilePath == nil || *session.FilePath == "" {

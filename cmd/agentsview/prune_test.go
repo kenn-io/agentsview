@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -226,7 +227,7 @@ func TestPrunerEmptyFilterReturnsError(t *testing.T) {
 
 func TestPrunerRejectsInvalidBeforeWithoutDeleting(t *testing.T) {
 	t.Parallel()
-	seed := func(t *testing.T) (*db.DB, string, string) {
+	seed := func(t *testing.T) (*archivedb.DB, string, string) {
 		t.Helper()
 		d := dbtest.OpenTestDB(t)
 		root := t.TempDir()
@@ -793,7 +794,7 @@ func TestDeleteFilesNilPath(t *testing.T) {
 	assert.Equal(t, int64(0), reclaimed)
 }
 
-func newTestPruner(t *testing.T, d *db.DB, input string) (*Pruner, *bytes.Buffer) {
+func newTestPruner(t *testing.T, d *archivedb.DB, input string) (*Pruner, *bytes.Buffer) {
 	t.Helper()
 	var buf bytes.Buffer
 	p := &Pruner{

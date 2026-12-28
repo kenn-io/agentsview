@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
@@ -321,7 +322,7 @@ func newCompositeContainerTestDB(t *testing.T) (string, *sql.DB) {
 // fully covers watermarkMS, stamped with the current data version as a
 // completed parse would be (UpsertSession seeds data_version 0 by design).
 func seedCoveredVirtualMember(
-	t *testing.T, database *db.DB, sessionID, virtualPath string,
+	t *testing.T, database *archivedb.DB, sessionID, virtualPath string,
 	watermarkMS int64,
 ) {
 	t.Helper()
@@ -1722,7 +1723,7 @@ func TestOpenCodePersistedVerificationAdmission(t *testing.T) {
 		{name: "missing identity", setup: func(_ *Engine, s *parser.SQLiteContainerState) { s.DBInode = 0 }},
 		{name: "rewritten path", setup: func(e *Engine, _ *parser.SQLiteContainerState) { e.pathRewriter = func(s string) string { return s } }},
 		{name: "read only", setup: func(e *Engine, _ *parser.SQLiteContainerState) {
-			reader, err := db.OpenReadOnly(t.Context(), archive.Path())
+			reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), archive.Path()))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 			e.db = reader
@@ -2055,14 +2056,14 @@ func TestOpenCodeFailedContainerRetriesOnlyUnresolvedMembers(t *testing.T) {
 	assert.Len(t, matches, 1)
 }
 
-func writeContainerVerification(t *testing.T, archive *db.DB, path string, state parser.SQLiteContainerState, at time.Time) {
+func writeContainerVerification(t *testing.T, archive *archivedb.DB, path string, state parser.SQLiteContainerState, at time.Time) {
 	t.Helper()
 	raw, err := json.Marshal(sqliteContainerVerification{Version: 1, State: state, VerifiedAt: at})
 	require.NoError(t, err)
 	require.NoError(t, archive.SetSyncState(t.Context(), sqliteContainerSyncStatePrefix+path, string(raw)))
 }
 
-func readContainerVerification(t *testing.T, archive *db.DB, path string) (sqliteContainerVerification, bool) {
+func readContainerVerification(t *testing.T, archive *archivedb.DB, path string) (sqliteContainerVerification, bool) {
 	t.Helper()
 	raw, err := archive.GetSyncState(t.Context(), sqliteContainerSyncStatePrefix+path)
 	require.NoError(t, err)

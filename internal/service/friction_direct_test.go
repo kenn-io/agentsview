@@ -7,13 +7,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/service"
 )
 
-func seedServiceDigest(t *testing.T, d *db.DB, date string) {
+func seedServiceDigest(t *testing.T, d *archivedb.DB, date string) {
 	t.Helper()
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: "friction-v1",

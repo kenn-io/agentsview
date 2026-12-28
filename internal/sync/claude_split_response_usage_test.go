@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -114,7 +115,7 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 			require.NoError(t, os.MkdirAll(projectDir, 0o700))
 			require.NoError(t, os.WriteFile(filepath.Join(projectDir, sessionID+".jsonl"),
 				[]byte(strings.Join(lines, "\n")+"\n"), 0o600))
-			database, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "archive.db"))
+			database, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "archive.db")))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, database.Close()) }()
 			engine := sync.NewEngine(ctx, database, sync.EngineConfig{

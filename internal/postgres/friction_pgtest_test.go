@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -46,7 +47,7 @@ func TestPushSchemaCurrentRequiresFrictionTables(t *testing.T) {
 	}
 }
 
-func seedFrictionSession(t *testing.T, local *db.DB, id string) {
+func seedFrictionSession(t *testing.T, local *archivedb.DB, id string) {
 	t.Helper()
 	started := time.Now().UTC().Format(time.RFC3339)
 	first := "friction push test"

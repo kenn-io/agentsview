@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/storage"
@@ -96,7 +97,7 @@ func frictionGroupMessage(session, file string, ordinal, line, calls int, at tim
 	return m
 }
 
-func computePushFriction(t *testing.T, archive *db.DB, id string) db.SessionFrictionUpdate {
+func computePushFriction(t *testing.T, archive *archivedb.DB, id string) db.SessionFrictionUpdate {
 	t.Helper()
 	s, err := archive.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)

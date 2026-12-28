@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -20,7 +21,7 @@ import (
 
 // seedSystemSession seeds one session with a typed question, an assistant
 // reply, and an archived system row (hook output) that repeats the marker.
-func seedSystemSession(t *testing.T, d *db.DB) {
+func seedSystemSession(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	dbtest.SeedSession(t, d, "s1", "proj", func(s *db.Session) {
 		s.MessageCount = 3

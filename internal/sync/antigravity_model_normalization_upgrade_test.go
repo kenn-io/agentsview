@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -45,7 +46,7 @@ func TestAntigravityModelNormalizationUpgradeReparsesInPlace(t *testing.T) {
 
 			sessionID := string(agent) + ":" + id
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{agent: {root}},
@@ -84,7 +85,7 @@ func TestAntigravityModelNormalizationUpgradeReparsesInPlace(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, fullRebuild, "version 186 must reparse Antigravity in place")
 
-			reopened, err := db.OpenIsolated(t.Context(), archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 			upgraded := sync.NewEngine(t.Context(), reopened, cfg)
@@ -144,7 +145,7 @@ func TestAntigravityVersionlessDisplayModelUpgradeReparsesInPlace(t *testing.T) 
 
 			sessionID := string(agent) + ":" + id
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{agent: {root}},
@@ -184,7 +185,7 @@ func TestAntigravityVersionlessDisplayModelUpgradeReparsesInPlace(t *testing.T) 
 			require.NoError(t, err)
 			assert.False(t, fullRebuild, "version 235 must reparse Antigravity in place")
 
-			reopened, err := db.OpenIsolated(t.Context(), archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 			upgraded := sync.NewEngine(t.Context(), reopened, cfg)

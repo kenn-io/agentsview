@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -68,7 +68,7 @@ type ReplicaStatusConfig struct {
 // replicaServeExtras is implemented by a replica registered in
 // replicaBackends that contributes extra HTTP capabilities when it serves,
 // such as PostgreSQL's raw-upload ingestion and vector search. A replica
-// without extras serves the plain db.Store surface.
+// without extras serves the plain archivedb.Store surface.
 type replicaServeExtras interface {
 	serveOptions(
 		ctx context.Context, appCfg config.Config,
@@ -512,7 +512,7 @@ var replicaStatusQueryTimeout = time.Minute
 func runReplicaStatusTarget(
 	ctx context.Context,
 	backend storage.Replica,
-	database *db.DB,
+	database *archivedb.DB,
 	appCfg config.Config,
 	ref storage.ReplicaTargetRef,
 	cfg ReplicaStatusConfig,

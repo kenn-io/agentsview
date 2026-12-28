@@ -9,11 +9,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
-func newSessionParityStore(t *testing.T, seed func(*testing.T, *db.DB)) (*db.DB, *Store) {
+func newSessionParityStore(t *testing.T, seed func(*testing.T, *archivedb.DB)) (*archivedb.DB, *Store) {
 	t.Helper()
 	syncer, local, _, ctx := newSessionProvenancePushSync(
 		t, "agentsview",

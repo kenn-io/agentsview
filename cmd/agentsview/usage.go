@@ -19,6 +19,7 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -395,7 +396,7 @@ func unpricedNote(models []string) string {
 	return "unpriced: " + sanitizeTerminal(strings.Join(models, ", "))
 }
 
-func applyCustomPricing(database *db.DB, cfg config.Config) {
+func applyCustomPricing(database *archivedb.DB, cfg config.Config) {
 	if len(cfg.CustomModelPricing) == 0 {
 		return
 	}
@@ -417,7 +418,7 @@ func applyCustomPricing(database *db.DB, cfg config.Config) {
 // Callers that need stale data (e.g. offline benchmarks) can
 // bypass via skip=true.
 func ensureFreshData(
-	ctx context.Context, appCfg config.Config, database *db.DB, skip bool,
+	ctx context.Context, appCfg config.Config, database *archivedb.DB, skip bool,
 ) {
 	if skip {
 		return
@@ -530,7 +531,7 @@ func printSyncSummaryStderr(stats sync.SyncStats, t time.Time) {
 // databases without a resync.
 func seedPricing(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *sync.Engine,
 ) {
 	err := runPricingExclusive(ctx, engine, func() error {
@@ -541,7 +542,7 @@ func seedPricing(
 	}
 }
 
-func ensurePricing(ctx context.Context, database *db.DB, offline bool) {
+func ensurePricing(ctx context.Context, database *archivedb.DB, offline bool) {
 	if _, err := pricingrefresh.Ensure(
 		ctx, database, offline, pricing.FetchCatalogContext, time.Now(),
 	); err != nil {
@@ -551,7 +552,7 @@ func ensurePricing(ctx context.Context, database *db.DB, offline bool) {
 }
 
 func ensureUsagePricing(
-	ctx context.Context, database *db.DB, offline bool,
+	ctx context.Context, database *archivedb.DB, offline bool,
 	custom map[string]config.CustomModelRate,
 ) {
 	if offline && database.ReadOnly() {
@@ -562,13 +563,13 @@ func ensureUsagePricing(
 }
 
 func applyFallbackPricing(
-	database *db.DB, custom map[string]config.CustomModelRate,
+	database *archivedb.DB, custom map[string]config.CustomModelRate,
 ) {
 	database.SetEffectivePricing(fallbackPricingRates(custom))
 }
 
 func applyEmptyCatalogPricing(
-	database *db.DB, custom map[string]config.CustomModelRate,
+	database *archivedb.DB, custom map[string]config.CustomModelRate,
 ) {
 	database.SetEmptyCatalogPricing(fallbackPricingRates(custom))
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -194,7 +195,7 @@ func TestResolveServiceSessionIDOldServerEmpty(t *testing.T) {
 	assert.Equal(t, []string{"/api/v1/session-ids/resolve", "/api/v1/sessions/abc", "/api/v1/sessions/openclaude:abc", "/api/v1/sessions/cowork:abc", "/api/v1/sessions/codex:abc"}, paths)
 }
 
-type trashedSuffixStore struct{ db.Store }
+type trashedSuffixStore struct{ archivedb.Store }
 
 func (trashedSuffixStore) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
 	return nil, db.ErrSessionTrashed

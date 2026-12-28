@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -50,7 +51,7 @@ func NewSessionUsageReport(u *db.SessionUsage) *SessionUsageReport {
 // breakdown. It returns nil when the session does not exist. Pricing is
 // whatever store already holds; callers refresh it first when they can.
 func LoadSessionUsage(
-	ctx context.Context, store db.Store, req SessionUsageRequest,
+	ctx context.Context, store archivedb.Store, req SessionUsageRequest,
 ) (*SessionUsageReport, error) {
 	var (
 		u   *db.SessionUsage

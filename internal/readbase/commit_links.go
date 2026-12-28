@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -102,7 +103,7 @@ func CommitSessionLinks(ctx context.Context, q CommitLinkQuerier, dialect db.Que
 }
 
 // ScopedRetainedCommitLinks returns the archive's policy-scoped retained snapshot.
-func ScopedRetainedCommitLinks(ctx context.Context, local *db.DB, projects, exclude []string) ([]db.CommitLinkRow, error) {
+func ScopedRetainedCommitLinks(ctx context.Context, local *archivedb.DB, projects, exclude []string) ([]db.CommitLinkRow, error) {
 	rows, err := local.RetainedCommitLinkRows(ctx)
 	if err != nil {
 		return nil, err

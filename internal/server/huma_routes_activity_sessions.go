@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"go.kenn.io/agentsview/internal/activity"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -33,8 +33,8 @@ func (s *Server) humaActivityReportSessions(
 	ctx context.Context,
 	in *activityReportSessionsInput,
 ) (*jsonOutput[activityReportSessionsResponse], error) {
-	artifactStore, artifactsOK := s.db.(db.ActivityReportArtifactStore)
-	tokenStore, tokenOK := s.db.(db.ActivityReportTokenStore)
+	artifactStore, artifactsOK := s.db.(archivedb.ActivityReportArtifactStore)
+	tokenStore, tokenOK := s.db.(archivedb.ActivityReportTokenStore)
 	if !artifactsOK || !tokenOK {
 		return nil, apiError(http.StatusNotImplemented,
 			"activity report session paging is not available for this store")

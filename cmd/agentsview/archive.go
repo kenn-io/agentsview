@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawarchive"
@@ -138,12 +139,12 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 			return err
 		}
 		// Source acceptance does not depend on the normalized parser version.
-		var database *db.DB
+		var database *archivedb.DB
 		if cfg.HostedRawMode() {
 			database, err = openReadOnlyDB(cmd.Context(), cfg)
 		} else {
 			applyClassifierConfig(cfg)
-			database, err = db.OpenReadOnly(cmd.Context(), cfg.DBPath)
+			database, err = archivedb.Wrap(db.OpenReadOnly(cmd.Context(), cfg.DBPath))
 		}
 		if err != nil {
 			return err
@@ -253,7 +254,7 @@ func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (re
 	if !archiveOnly {
 		return rawarchive.ErrArchiveOnlyRequired
 	}
-	database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 		archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)
 		if err != nil {
 			return nil, err

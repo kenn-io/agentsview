@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -43,7 +44,7 @@ func readFrictionGolden(t *testing.T, name string) []byte {
 
 // seedGoldenDigest stores the renderer's golden summary and Markdown as the
 // digest for their date.
-func seedGoldenDigest(t *testing.T, dataDir string) *db.DB {
+func seedGoldenDigest(t *testing.T, dataDir string) *archivedb.DB {
 	t.Helper()
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	snapJSON, err := review.EncodeSnapshot(review.Snapshot{Date: "2026-09-16", Timezone: "UTC", RulesVersion: friction.RulesVersion})
@@ -61,7 +62,7 @@ func seedGoldenDigest(t *testing.T, dataDir string) *db.DB {
 
 // localServerProxy serves the real API over httptest while presenting the
 // Host/Origin the server was configured for.
-func localServerProxy(t *testing.T, d *db.DB, dataDir string, opts ...server.Option) *httptest.Server {
+func localServerProxy(t *testing.T, d *archivedb.DB, dataDir string, opts ...server.Option) *httptest.Server {
 	t.Helper()
 	h := server.New(config.Config{Host: "127.0.0.1", DataDir: dataDir}, d, nil, opts...).Handler()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -181,7 +182,7 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 	assert.Empty(t, stdout)
 }
 
-func seedPendingFrictionSession(t *testing.T, d *db.DB) {
+func seedPendingFrictionSession(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	ended := "2026-09-14T10:00:00Z"
 	dbtest.SeedSession(t, d, "claude:pending", "proj", func(s *db.Session) { s.EndedAt = &ended })

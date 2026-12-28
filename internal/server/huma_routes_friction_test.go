@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -78,7 +79,7 @@ func frictionTestSnapshot(date string) review.Snapshot {
 	}
 }
 
-func seedFrictionDigest(t *testing.T, d *db.DB, date string) {
+func seedFrictionDigest(t *testing.T, d *archivedb.DB, date string) {
 	t.Helper()
 	snap := frictionTestSnapshot(date)
 	snapJSON, err := review.EncodeSnapshot(snap)
@@ -529,7 +530,7 @@ func TestFrictionRunRouteDisabled(t *testing.T) {
 	}
 }
 
-type oldFrictionStore struct{ db.Store }
+type oldFrictionStore struct{ archivedb.Store }
 
 func (oldFrictionStore) FrictionErrorGroups(context.Context, string, int) ([]db.FrictionErrorGroup, error) {
 	return nil, db.ErrFrictionGroupsUnavailable
@@ -539,7 +540,7 @@ func TestFrictionErrorGroupsRoute(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	for _, tt := range []struct {
 		name, query string
-		store       db.Store
+		store       archivedb.Store
 		wantStatus  int
 		wantBody    string
 	}{

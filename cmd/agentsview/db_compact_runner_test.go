@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestForegroundCompactRunnerResultAndBusy(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	defer database.Close()
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})

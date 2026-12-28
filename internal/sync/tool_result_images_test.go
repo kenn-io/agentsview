@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -345,7 +346,7 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 					String(),
 			), 0o644))
 
-			writable, err := db.Open(t.Context(), archivePath)
+			writable, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 			require.NoError(t, err)
 			engine := NewEngine(t.Context(), writable, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
@@ -383,7 +384,7 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 			engine.Close()
 			require.NoError(t, writable.Close())
 
-			readOnly, err := db.OpenReadOnly(t.Context(), archivePath)
+			readOnly, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), archivePath))
 			require.NoError(t, err)
 			resyncEngine := NewEngine(t.Context(), readOnly, EngineConfig{
 				AgentDirs:        map[parser.AgentType][]string{parser.AgentClaude: {root}},
@@ -396,7 +397,7 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 			content := `[ {"type":"input_image","image_url":"data:image/png;base64,AAEC"} ]`
 			tempPath := archivePath + resyncTempSuffix
 			operations := productionRebuildOperations
-			operations.rebuildFTS = func(ctx context.Context, database *db.DB) error {
+			operations.rebuildFTS = func(ctx context.Context, database *archivedb.DB) error {
 				messages, err := database.GetAllMessages(t.Context(), "keep0")
 				if err != nil {
 					return err
@@ -420,7 +421,7 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, stats.Aborted)
 
-			replacement, err := db.Open(t.Context(), tempPath)
+			replacement, err := archivedb.Wrap(db.Open(t.Context(), tempPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, replacement.Close()) })
 			messages, err := replacement.GetAllMessages(t.Context(), "keep0")

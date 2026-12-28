@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -68,7 +69,7 @@ func hostedCoverageWarning(cfg config.Config) string {
 	return strings.Join(warnings, "\n")
 }
 
-func openServeDBWith(ctx context.Context, cfg config.Config, openArchive func(context.Context, config.Config) (*db.DB, error)) (*db.DB, *writeOwnerLock, error) {
+func openServeDBWith(ctx context.Context, cfg config.Config, openArchive func(context.Context, config.Config) (*archivedb.DB, error)) (*archivedb.DB, *writeOwnerLock, error) {
 	if cfg.HostedRawMode() {
 		database, err := openReadOnlyDB(ctx, cfg)
 		return database, nil, err

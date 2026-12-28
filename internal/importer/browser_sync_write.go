@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -11,7 +12,7 @@ import (
 // syncReplacing writes a synced chat by replacing its stored messages when
 // they differ. It keeps a Trash copy only when the replacement would lose a
 // pin or note. Rows keep no models.
-func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResult) (importStatus, error) {
+func syncReplacing(ctx context.Context, store archivedb.Store, result parser.ParseResult) (importStatus, error) {
 	id := result.Session.ID
 	existing, err := store.GetSessionFull(ctx, id)
 	if err != nil {
@@ -62,7 +63,7 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 // replaceSyncedConversation replaces a chat's messages. keepCopy keeps the
 // previous version in the Trash; otherwise a copy is kept only when the
 // replacement would lose a pin or note.
-func replaceSyncedConversation(ctx context.Context, store db.Store, result parser.ParseResult, msgs []db.Message, keepCopy bool) (importStatus, error) {
+func replaceSyncedConversation(ctx context.Context, store archivedb.Store, result parser.ParseResult, msgs []db.Message, keepCopy bool) (importStatus, error) {
 	replacer, ok := store.(sessionReplacer)
 	if !ok {
 		return importUpdated, errors.New("store cannot preserve replaced chats")
@@ -78,7 +79,7 @@ func replaceSyncedConversation(ctx context.Context, store db.Store, result parse
 // pins whenever the chat only grew, and keeps the previous version in the
 // Trash whenever it did not. adjust, when set, runs on the converted rows
 // after the archived rows load.
-func syncKeepingHistory(ctx context.Context, store db.Store, result parser.ParseResult, adjust func(msgs, archived []db.Message)) (importStatus, error) {
+func syncKeepingHistory(ctx context.Context, store archivedb.Store, result parser.ParseResult, adjust func(msgs, archived []db.Message)) (importStatus, error) {
 	id := result.Session.ID
 	existing, err := store.GetSessionFull(ctx, id)
 	if err != nil {
@@ -140,7 +141,7 @@ func syncKeepingHistory(ctx context.Context, store db.Store, result parser.Parse
 
 // refreshSyncedTimestamp writes a synced chat's session row when its messages
 // match the archive, so the source timestamp stays current.
-func refreshSyncedTimestamp(ctx context.Context, store db.Store, session db.Session) (importStatus, error) {
+func refreshSyncedTimestamp(ctx context.Context, store archivedb.Store, session db.Session) (importStatus, error) {
 	stored, err := store.GetSessionFull(ctx, session.ID)
 	if err != nil {
 		return importSkipped, err

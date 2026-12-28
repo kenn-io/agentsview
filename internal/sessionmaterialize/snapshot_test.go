@@ -10,6 +10,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -22,12 +23,12 @@ import (
 
 const snapshotDevice = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-func backupAndDrainFixture(t *testing.T, root string, roots []rawarchive.RootSpec, attachDirectory bool) (config.Config, *db.DB, string) {
+func backupAndDrainFixture(t *testing.T, root string, roots []rawarchive.RootSpec, attachDirectory bool) (config.Config, *archivedb.DB, string) {
 	t.Helper()
 	ctx := t.Context()
 	data := filepath.Join(root, "data")
 	require.NoError(t, os.MkdirAll(data, 0o700))
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	dbtest.WriteTestFile(t, filepath.Join(data, "telemetry-install-id"), []byte(snapshotDevice))
@@ -38,7 +39,7 @@ func backupAndDrainFixture(t *testing.T, root string, roots []rawarchive.RootSpe
 	seed := filepath.Join(root, "seed")
 	_, err = rawarchive.Seed(ctx, filepath.Join(capture, "capture.json"), seed, nil)
 	require.NoError(t, err)
-	saved, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	saved, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	archive, err := rawarchive.Open(ctx, saved, seed, nil)
 	require.NoError(t, err)
@@ -172,7 +173,7 @@ func TestMaterializeCodexSnapshotLineage(t *testing.T) {
 	})
 }
 
-func checkDirectoryRouting(t *testing.T, cfg config.Config, receiver *db.DB, session *db.Session, cwd string, expected map[string]string) {
+func checkDirectoryRouting(t *testing.T, cfg config.Config, receiver *archivedb.DB, session *db.Session, cwd string, expected map[string]string) {
 	t.Helper()
 	owners, err := receiver.ArchiveSessionOwners(t.Context(), session.ID)
 	require.NoError(t, err)

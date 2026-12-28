@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -17,7 +18,7 @@ import (
 
 // seedSearchSession creates a non-one-shot session with a user message
 // whose content is FTS-indexed, so Search can find it by a term.
-func seedSearchSession(t *testing.T, d *db.DB, id, project, content string) {
+func seedSearchSession(t *testing.T, d *archivedb.DB, id, project, content string) {
 	t.Helper()
 	dbtest.SeedSession(t, d, id, project, func(s *db.Session) {
 		s.MessageCount = 3

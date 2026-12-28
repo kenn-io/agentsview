@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -46,7 +47,7 @@ func TestExtractConflictingCapturesBeforeReadingContent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Positive(t, reads.copies)
 
-	source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+	source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, source.UpsertSession(ctx, db.Session{
 		ID: "second-session", Agent: "claude", Machine: first.Source.DeviceID, Project: "project-a",

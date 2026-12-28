@@ -28,6 +28,7 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/vector"
@@ -942,7 +943,7 @@ func runEmbeddingsBuildDirect(
 }
 
 type recallEmbeddingSource struct {
-	db *db.DB
+	db *archivedb.DB
 }
 
 func (s recallEmbeddingSource) ScanEmbeddableUnits(
@@ -956,7 +957,7 @@ func (s recallEmbeddingSource) ScanEmbeddableUnits(
 
 const importedOnlyRecallCorpusFingerprint = "no-active-extraction-v1"
 
-func recallCorpusFingerprint(ctx context.Context, database *db.DB) (string, error) {
+func recallCorpusFingerprint(ctx context.Context, database *archivedb.DB) (string, error) {
 	generations, err := database.ExtractGenerations(ctx)
 	if err != nil {
 		return "", err
@@ -970,7 +971,7 @@ func recallCorpusFingerprint(ctx context.Context, database *db.DB) (string, erro
 }
 
 func embeddingBuildTarget(
-	ctx context.Context, database *db.DB, cfg config.Config, store string,
+	ctx context.Context, database *archivedb.DB, cfg config.Config, store string,
 ) (vector.UnitSource, kitvec.Generation, string, error) {
 	if store != vector.RecallIndexSpec().Name {
 		return database, vectorGeneration(cfg.Vector.Embeddings), "", nil
@@ -988,7 +989,7 @@ func embeddingBuildTarget(
 }
 
 func embeddingManager(
-	ix *vector.Index, database *db.DB, encoders vector.EncoderSet,
+	ix *vector.Index, database *archivedb.DB, encoders vector.EncoderSet,
 	cfg config.Config, store string, endpoint func(context.Context) (string, error),
 ) *vector.Manager {
 	if store != vector.RecallIndexSpec().Name {
@@ -1301,7 +1302,7 @@ func directListGenerations(
 	if omitEndpoint {
 		return ix.Generations(ctx)
 	}
-	var database *db.DB
+	var database *archivedb.DB
 	if spec.Name == vector.RecallIndexSpec().Name {
 		database, err = openReadOnlyDB(ctx, cfg)
 		if err != nil {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -25,7 +26,7 @@ const (
 	forkReviewTime   = "2026-09-01T10:00:00Z"
 )
 
-func forkReviewEngine(t *testing.T, stage int64, agent parser.AgentType) (*Engine, *db.DB, string, string, string) {
+func forkReviewEngine(t *testing.T, stage int64, agent parser.AgentType) (*Engine, *archivedb.DB, string, string, string) {
 	t.Helper()
 	root := t.TempDir()
 	cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+forkReviewChild+".jsonl")

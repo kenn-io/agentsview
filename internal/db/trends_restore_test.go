@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -13,8 +14,8 @@ import (
 func TestTrendsSQLiteRestoreAndResync(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	path := filepath.Join(t.TempDir(), "archive.db")
-	open := func() *db.DB {
-		d, err := db.Open(t.Context(), path)
+	open := func() *archivedb.DB {
+		d, err := archivedb.Wrap(db.Open(t.Context(), path))
 		require.NoError(t, err)
 		return d
 	}

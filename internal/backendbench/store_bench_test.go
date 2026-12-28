@@ -17,6 +17,7 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -34,7 +35,7 @@ const (
 
 type benchmarkStore struct {
 	name  string
-	store db.Store
+	store archivedb.Store
 }
 
 type benchmarkFixture struct {
@@ -57,11 +58,11 @@ func BenchmarkStoreBackends(b *testing.B) {
 
 	benchmarks := []struct {
 		name string
-		run  func(*testing.B, context.Context, db.Store)
+		run  func(*testing.B, context.Context, archivedb.Store)
 	}{
 		{
 			name: "ListSessions",
-			run: func(b *testing.B, ctx context.Context, store db.Store) {
+			run: func(b *testing.B, ctx context.Context, store archivedb.Store) {
 				for range b.N {
 					page, err := store.ListSessions(ctx, db.SessionFilter{
 						Limit: 50,
@@ -77,7 +78,7 @@ func BenchmarkStoreBackends(b *testing.B) {
 		},
 		{
 			name: "SidebarSessionIndex",
-			run: func(b *testing.B, ctx context.Context, store db.Store) {
+			run: func(b *testing.B, ctx context.Context, store archivedb.Store) {
 				for range b.N {
 					index, err := store.GetSidebarSessionIndex(ctx, db.SessionFilter{
 						IncludeChildren: true,
@@ -93,7 +94,7 @@ func BenchmarkStoreBackends(b *testing.B) {
 		},
 		{
 			name: "Search",
-			run: func(b *testing.B, ctx context.Context, store db.Store) {
+			run: func(b *testing.B, ctx context.Context, store archivedb.Store) {
 				for range b.N {
 					page, err := store.Search(ctx, db.SearchFilter{
 						Query: benchmarkQuery,
@@ -110,7 +111,7 @@ func BenchmarkStoreBackends(b *testing.B) {
 		},
 		{
 			name: "GetAllMessages",
-			run: func(b *testing.B, ctx context.Context, store db.Store) {
+			run: func(b *testing.B, ctx context.Context, store archivedb.Store) {
 				for range b.N {
 					messages, err := store.GetAllMessages(ctx, targetSessionID)
 					if err != nil {
@@ -125,7 +126,7 @@ func BenchmarkStoreBackends(b *testing.B) {
 		},
 		{
 			name: "AnalyticsSummary",
-			run: func(b *testing.B, ctx context.Context, store db.Store) {
+			run: func(b *testing.B, ctx context.Context, store archivedb.Store) {
 				for range b.N {
 					summary, err := store.GetAnalyticsSummary(ctx, db.AnalyticsFilter{
 						From:     "2026-01-01",
@@ -143,7 +144,7 @@ func BenchmarkStoreBackends(b *testing.B) {
 		},
 		{
 			name: "DailyUsage",
-			run: func(b *testing.B, ctx context.Context, store db.Store) {
+			run: func(b *testing.B, ctx context.Context, store archivedb.Store) {
 				for range b.N {
 					usage, err := store.GetDailyUsage(ctx, db.UsageFilter{
 						From:     "2026-01-01",
@@ -219,11 +220,11 @@ func setupBenchmarkStores(ctx context.Context, b *testing.B, fixture benchmarkFi
 	}
 }
 
-func openSQLiteStore(b *testing.B) *db.DB {
+func openSQLiteStore(b *testing.B) *archivedb.DB {
 	b.Helper()
 
 	path := filepath.Join(b.TempDir(), "sessions.db")
-	store, err := db.Open(b.Context(), path)
+	store, err := archivedb.Wrap(db.Open(b.Context(), path))
 	if err != nil {
 		b.Fatalf("open sqlite store: %v", err)
 	}
@@ -235,7 +236,7 @@ func openSQLiteStore(b *testing.B) *db.DB {
 	return store
 }
 
-func openPostgresStore(ctx context.Context, b *testing.B, local *db.DB) db.Store {
+func openPostgresStore(ctx context.Context, b *testing.B, local *archivedb.DB) archivedb.Store {
 	b.Helper()
 
 	container, err := tcpostgres.Run(
@@ -307,7 +308,7 @@ func openPostgresStore(ctx context.Context, b *testing.B, local *db.DB) db.Store
 	return store
 }
 
-func seedBenchmarkFixture(b *testing.B, store *db.DB, fixture benchmarkFixture) {
+func seedBenchmarkFixture(b *testing.B, store *archivedb.DB, fixture benchmarkFixture) {
 	b.Helper()
 
 	if err := store.UpsertModelPricing([]db.ModelPricing{

@@ -10,12 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
 
-// Compile-time check: *Store satisfies db.Store.
-var _ db.Store = (*Store)(nil)
+// Compile-time check: *Store satisfies archivedb.Store.
+var _ archivedb.Store = (*Store)(nil)
 
 // NewStore opens a PostgreSQL connection using the shared Open()
 // helper and returns a Store.

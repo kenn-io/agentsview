@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -79,7 +80,7 @@ func stubLaunchProcesses(t *testing.T, chain ...fakeProcess) {
 	}
 }
 
-func stubLaunchArchive(t *testing.T) *db.DB {
+func stubLaunchArchive(t *testing.T) *archivedb.DB {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	original := resolveLaunchAnnotator

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -20,7 +21,7 @@ import (
 
 // seedReportSessions stores n sessions on 2024-06-01, session i lasting
 // i+1 minutes, each with one Bash call. Session s0 has tool failures.
-func seedReportSessions(t *testing.T, d *db.DB, n int) {
+func seedReportSessions(t *testing.T, d *archivedb.DB, n int) {
 	t.Helper()
 	for i := range n {
 		id := fmt.Sprintf("s%d", i)
@@ -49,7 +50,7 @@ func newReportClient(t *testing.T, n int) *mcp.ClientSession {
 	return newReportClientForDB(t, d)
 }
 
-func newReportClientForDB(t *testing.T, d *db.DB) *mcp.ClientSession {
+func newReportClientForDB(t *testing.T, d *archivedb.DB) *mcp.ClientSession {
 	t.Helper()
 	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Now: func() time.Time { return fixedNow }})
 	st, ct := newInMemoryPair(t, srv)
@@ -318,7 +319,7 @@ func TestExactLookupIgnoresTimezone(t *testing.T) {
 	require.Equal(t, "s0", decodeStructured[searchSessionsOut](t, res).Results[0].SessionID)
 }
 
-func localDateDB(t *testing.T) *db.DB {
+func localDateDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	reply := toolCallMsg("s0", 1, db.ToolCall{ToolName: "Skill", Category: "Skill", SkillName: "review"})

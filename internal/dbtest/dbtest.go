@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -66,7 +67,7 @@ func MkdirTempWithCleanup(tb testing.TB) string {
 
 // OpenTestDB creates a temporary SQLite database for testing.
 // The database is automatically closed when the test completes.
-func OpenTestDB(tb testing.TB) *db.DB {
+func OpenTestDB(tb testing.TB) *archivedb.DB {
 	tb.Helper()
 	dir := MkdirTempWithCleanup(tb)
 	return OpenTestDBAt(tb, filepath.Join(dir, "test.db"))
@@ -75,14 +76,14 @@ func OpenTestDB(tb testing.TB) *db.DB {
 // OpenTestDBAt opens a temporary SQLite database at path for testing, creating
 // it from the shared current-schema template when it does not exist. The
 // database is automatically closed when the test completes.
-func OpenTestDBAt(tb testing.TB, path string) *db.DB {
+func OpenTestDBAt(tb testing.TB, path string) *archivedb.DB {
 	tb.Helper()
-	var d *db.DB
+	var d *archivedb.DB
 	var err error
 	if ensureTestDBAt(tb, path) {
-		d, err = db.OpenPreparedTestDB(path)
+		d, err = archivedb.Wrap(db.OpenPreparedTestDB(path))
 	} else {
-		d, err = db.Open(tb.Context(), path)
+		d, err = archivedb.Wrap(db.Open(tb.Context(), path))
 	}
 	require.NoError(tb, err, "opening test db")
 	tb.Cleanup(func() { d.Close() })
@@ -125,7 +126,7 @@ func ensureTestDBAtWith(
 		for _, suffix := range []string{"", "-wal", "-shm"} {
 			_ = os.Remove(path + suffix)
 		}
-		d, openErr := db.Open(tb.Context(), path)
+		d, openErr := archivedb.Wrap(db.Open(tb.Context(), path))
 		require.NoError(tb, openErr, "creating test db from scratch")
 		if closeErr := d.Close(); closeErr != nil {
 			require.NoError(tb, closeErr, "closing scratch test db")
@@ -171,7 +172,7 @@ func buildTestDBTemplate(ctx context.Context) (map[string][]byte, error) {
 	defer os.RemoveAll(dir)
 
 	path := filepath.Join(dir, "test.db")
-	template, err := db.Open(ctx, path)
+	template, err := archivedb.Wrap(db.Open(ctx, path))
 	if err != nil {
 		return nil, fmt.Errorf("opening db template: %w", err)
 	}
@@ -206,7 +207,7 @@ func buildTestDBTemplate(ctx context.Context) (map[string][]byte, error) {
 
 // SeedMessages inserts messages into the database, failing the
 // test on error.
-func SeedMessages(t *testing.T, d *db.DB, msgs ...db.Message) {
+func SeedMessages(t *testing.T, d *archivedb.DB, msgs ...db.Message) {
 	t.Helper()
 	if err := d.InsertMessages(t.Context(), msgs); err != nil {
 		require.NoError(t, err, "SeedMessages")
@@ -252,7 +253,7 @@ func AsstMsg(
 // SeedSession creates and upserts a session with sensible
 // defaults. Override any field via the opts functions.
 func SeedSession(
-	t *testing.T, d *db.DB, id, project string,
+	t *testing.T, d *archivedb.DB, id, project string,
 	opts ...func(*db.Session),
 ) {
 	t.Helper()
@@ -287,7 +288,7 @@ func WithMessageCounts(total, user int) func(*db.Session) {
 // SeedSessionWithMessages seeds a session and its messages in one call,
 // applying any session option functions before insert.
 func SeedSessionWithMessages(
-	t *testing.T, d *db.DB, id, project string,
+	t *testing.T, d *archivedb.DB, id, project string,
 	msgs []db.Message, opts ...func(*db.Session),
 ) {
 	t.Helper()
@@ -315,7 +316,7 @@ func SeedUsageGroups(t *testing.T, conn *sql.DB) {
 }
 
 // AssertUsageGroups protects the same filtered grouping contract on each backend.
-func AssertUsageGroups(t *testing.T, store db.Store) {
+func AssertUsageGroups(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	filter := db.UsageFilter{From: "2026-10-07", To: "2026-10-10", Agent: "hermes", ProjectLabels: []string{"hermes-cron"}, TopSessionsByGroup: true, TopSessionsSort: "cost"}
 	rows, err := store.GetTopSessionsByCost(t.Context(), filter, 100)

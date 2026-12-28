@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -62,7 +63,7 @@ const (
 type testEnv struct {
 	srv         *server.Server
 	handler     http.Handler
-	db          *db.DB
+	db          *archivedb.DB
 	engine      *sync.Engine
 	broadcaster *server.Broadcaster
 	claudeDir   string
@@ -81,7 +82,7 @@ func withT3StateDB(path string) setupOption {
 }
 
 type readOnlyTestStore struct {
-	db.Store
+	archivedb.Store
 }
 
 func (readOnlyTestStore) ReadOnly() bool { return true }
@@ -2755,7 +2756,7 @@ func TestSearch_Rebuilding(t *testing.T) {
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{dbtest.UserMsg("s1", 0, "deploy window")}))
 	require.NoError(t, d.DropFTS(t.Context()))
 	require.NoError(t, d.Close())
-	d, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	d, err := archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	require.True(t, d.BlockingSearchRepairPending())
@@ -6156,12 +6157,12 @@ func TestGetVersion(t *testing.T) {
 
 func TestGetVersionSessionStatsAvailability(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
-	reader, err := db.OpenReadOnly(t.Context(), database.Path())
+	reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), database.Path()))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 	for _, tc := range []struct {
 		name      string
-		store     db.Store
+		store     archivedb.Store
 		available bool
 		status    int
 	}{

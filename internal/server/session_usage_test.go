@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -316,7 +317,7 @@ func TestHandleSessionUsage_RollupDBError(t *testing.T) {
 	assertSessionUsageError(t, w, "usage_query_failed", "failed to query session usage")
 }
 
-func seedSessionUsagePricing(t *testing.T, d *db.DB) {
+func seedSessionUsagePricing(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:         controlledSessionUsageModel,

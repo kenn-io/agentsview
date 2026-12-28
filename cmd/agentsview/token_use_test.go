@@ -9,20 +9,21 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 // newTestDB opens a fresh SQLite DB for a single test.
-func newTestDB(t *testing.T) *db.DB {
+func newTestDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	return dbtest.OpenTestDB(t)
 }
 
 // upsertSession inserts a session with minimal required fields.
 func upsertSession(
-	t *testing.T, d *db.DB, id, agent, startedAt string,
+	t *testing.T, d *archivedb.DB, id, agent, startedAt string,
 ) {
 	t.Helper()
 	s := db.Session{

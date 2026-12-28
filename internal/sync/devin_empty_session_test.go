@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -134,7 +135,7 @@ func writeDevinSyncTranscript(t *testing.T, dbPath, id string) string {
 	return path
 }
 
-func assertDevinSyncMessages(t *testing.T, archive *db.DB, id string, want []string) {
+func assertDevinSyncMessages(t *testing.T, archive *archivedb.DB, id string, want []string) {
 	t.Helper()
 	messages, err := archive.GetMessages(t.Context(), "devin:"+id, 0, 10, true)
 	require.NoError(t, err)

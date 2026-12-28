@@ -8,11 +8,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
-func seedCJKSearchSession(t *testing.T, d *db.DB, id, project string, role, content string) {
+func seedCJKSearchSession(t *testing.T, d *archivedb.DB, id, project string, role, content string) {
 	t.Helper()
 	dbtest.SeedSession(t, d, id, project, func(s *db.Session) {
 		s.Agent = "claude"

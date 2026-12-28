@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -199,7 +200,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("nil without a generation", func(t *testing.T) {
-		d, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+		d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
 		sched, err := setupRecallExtraction(t.Context(), config.Config{}, d, nil)
@@ -209,7 +210,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 	})
 
 	t.Run("reconciles an ineligible session's entries", func(t *testing.T) {
-		d, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+		d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
 		_, err = d.EnsureExtractGeneration(ctx, db.ExtractGeneration{
@@ -245,7 +246,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 	})
 
 	t.Run("retracts project-excluded entries when configured", func(t *testing.T) {
-		d, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+		d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
 		_, err = d.EnsureExtractGeneration(ctx, db.ExtractGeneration{
@@ -278,7 +279,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 	})
 
 	t.Run("keeps candidate-only entries when configured", func(t *testing.T) {
-		d, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+		d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
 		_, err = d.EnsureExtractGeneration(ctx, db.ExtractGeneration{

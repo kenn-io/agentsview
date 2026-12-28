@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -412,12 +413,12 @@ func TestEnsureCurrentCancellationAllowsImmediateRetry(t *testing.T) {
 func TestCanceledRefreshAllowsImmediateRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		refresh func(context.Context, *db.DB, func(context.Context) (pricing.Catalog, error), time.Time) (bool, error)
+		refresh func(context.Context, *archivedb.DB, func(context.Context) (pricing.Catalog, error), time.Time) (bool, error)
 	}{
-		{"Ensure", func(ctx context.Context, database *db.DB, fetch func(context.Context) (pricing.Catalog, error), now time.Time) (bool, error) {
+		{"Ensure", func(ctx context.Context, database *archivedb.DB, fetch func(context.Context) (pricing.Catalog, error), now time.Time) (bool, error) {
 			return Ensure(ctx, database, false, fetch, now)
 		}},
-		{"RefreshIfStale", func(ctx context.Context, database *db.DB, fetch func(context.Context) (pricing.Catalog, error), now time.Time) (bool, error) {
+		{"RefreshIfStale", func(ctx context.Context, database *archivedb.DB, fetch func(context.Context) (pricing.Catalog, error), now time.Time) (bool, error) {
 			return RefreshIfStale(ctx, database, fetch, time.Hour, now)
 		}},
 	} {
@@ -734,7 +735,7 @@ func TestRefreshCurrentSkipsWhileEnsureCurrentInFlight(t *testing.T) {
 	})
 }
 
-func testDB(t *testing.T) *db.DB {
+func testDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	return dbtest.OpenTestDBAt(
 		t, filepath.Join(t.TempDir(), "sessions.db"),
@@ -747,7 +748,7 @@ func pricingTestNow() time.Time {
 
 func seedPricingAttempt(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	now time.Time,
 	age time.Duration,
 ) string {
@@ -761,7 +762,7 @@ func seedPricingAttempt(
 
 func assertPricingAttemptMeta(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	want string,
 ) {
 	t.Helper()

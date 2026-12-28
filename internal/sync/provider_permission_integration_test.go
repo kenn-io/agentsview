@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -28,7 +29,7 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
 	}
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	ctx := t.Context()
@@ -267,7 +268,7 @@ func TestPermissionDeniedFileProviderRootsDegradeGracefully(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			database, err := db.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+			database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "test.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = database.Close() })
 			cfg := sync.EngineConfig{
@@ -322,7 +323,7 @@ func TestPermissionDeniedKiroRootDoesNotHideCorruptSibling(t *testing.T) {
 	corruptRoot := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(corruptRoot, "data.sqlite3"), []byte("not a sqlite database"), 0o600))
 
-	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {

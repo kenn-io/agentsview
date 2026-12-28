@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -18,7 +19,7 @@ import (
 )
 
 type rollupStore struct {
-	db.Store
+	archivedb.Store
 	usages   map[string]*db.SessionUsage
 	children map[string][]db.Session
 	usageErr map[string]error

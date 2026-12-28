@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -28,7 +29,7 @@ func TestDiagnosticPushFilteredAndReset(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pg.Close() })
 	require.NoError(t, EnsureSchema(t.Context(), pg, schema))
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	syncer := &Sync{pg: pg, local: local, machine: "machine-a", schema: schema, schemaDone: true, projects: []string{"project-a"}, targetFingerprint: "target-a"}
@@ -122,7 +123,7 @@ func TestDiagnosticPushConflictingArchives(t *testing.T) {
 		{name: "different nanosecond", event: db.DiagnosticEvent{ID: event.ID, Source: event.Source, Message: event.Message, OccurredAt: event.OccurredAt.Add(time.Nanosecond)}, conflict: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+			local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = local.Close() })
 			_, err = local.AppendDiagnostic(t.Context(), tc.event)
@@ -139,7 +140,7 @@ func TestDiagnosticPushConflictingArchives(t *testing.T) {
 	}
 	assert.Equal(t, 1, pgTableCount(t, t.Context(), pg, "diagnostic_events"))
 
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "other.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "other.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	other := event

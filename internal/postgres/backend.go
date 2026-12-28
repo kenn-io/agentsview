@@ -8,6 +8,7 @@ import (
 	"log"
 	"strconv"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -94,7 +95,7 @@ func rejectClickHouseTuning(t config.ClickHouseTuning) error {
 }
 
 func (Backend) NewPusher(
-	ctx context.Context, target storage.ReplicaTarget, local *db.DB,
+	ctx context.Context, target storage.ReplicaTarget, local *archivedb.DB,
 	opts storage.PusherOptions,
 ) (storage.Pusher, error) {
 	// The PostgreSQL push has a fixed batch size, so a requested one would
@@ -263,7 +264,7 @@ func prepareServeStore(ctx context.Context, store *Store, schema string) error {
 // A watermark read failure is a warning, not a status failure: the
 // watermark is informational while the PostgreSQL query proves connectivity.
 func (b Backend) Status(
-	ctx context.Context, local *db.DB, target storage.ConfiguredReplica,
+	ctx context.Context, local *archivedb.DB, target storage.ConfiguredReplica,
 	projects, excludeProjects []string,
 ) (storage.ReplicaStatus, error) {
 	lastPush := ""
@@ -293,7 +294,7 @@ func (b Backend) Status(
 // LastPushAt reads the per-target watermark PostgreSQL pushes keep in the
 // archive's sync state.
 func (Backend) LastPushAt(
-	ctx context.Context, local *db.DB, target storage.ConfiguredReplica,
+	ctx context.Context, local *archivedb.DB, target storage.ConfiguredReplica,
 	projects, excludeProjects []string,
 ) (string, error) {
 	if local == nil {

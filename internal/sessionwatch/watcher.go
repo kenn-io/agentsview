@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -80,13 +81,13 @@ func SetSourceMissingObserverForTest(observer func(string)) func() {
 // changes, with an optional file-mtime-triggered direct sync when the
 // engine is non-nil.
 type Watcher struct {
-	db     db.Store
+	db     archivedb.Store
 	engine *sync.Engine // may be nil (PG-read mode)
 }
 
 // New returns a Watcher backed by the given store. engine may be
 // nil to disable file-mtime fallback sync (PG-read mode).
-func New(d db.Store, engine *sync.Engine) *Watcher {
+func New(d archivedb.Store, engine *sync.Engine) *Watcher {
 	return &Watcher{db: d, engine: engine}
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -41,7 +42,7 @@ func BenchmarkCodexCheckpointAppendResume(b *testing.B) {
 	ctx := b.Context()
 	root, path, prefix, tail, startOrdinal := writeCodexSyncBenchmarkTranscript(b)
 
-	database, err := db.Open(ctx, filepath.Join(b.TempDir(), "bench.db"))
+	database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(b.TempDir(), "bench.db")))
 	require.NoError(b, err)
 	engine := NewEngine(ctx, database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -287,7 +288,7 @@ func BenchmarkCodexLateToolOutputDebouncedBurst(b *testing.B) {
 	ctx := b.Context()
 	root, path, _ := writeCodexLateToolBenchmarkTranscript(b)
 
-	database, err := db.Open(ctx, filepath.Join(b.TempDir(), "bench.db"))
+	database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(b.TempDir(), "bench.db")))
 	require.NoError(b, err)
 	engine := NewEngine(ctx, database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{

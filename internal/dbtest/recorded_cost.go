@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/usagefacts"
@@ -78,7 +79,7 @@ const RecordedCostDailyTotal = 2_000 + 7_000 + 0 + 5_000 + 4_000 + 1_500
 
 // SeedRecordedCostSessions writes the RecordedCostCases sessions and the
 // rc-priced catalog row through the normal batch write path.
-func SeedRecordedCostSessions(tb testing.TB, local *db.DB) {
+func SeedRecordedCostSessions(tb testing.TB, local *archivedb.DB) {
 	tb.Helper()
 	require.NoError(tb, local.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  "rc-priced",
@@ -150,7 +151,7 @@ func SeedRecordedCostSessions(tb testing.TB, local *db.DB) {
 // AssertRecordedCostUsage checks a store holding SeedRecordedCostSessions
 // against RecordedCostCases through session usage, daily usage, and top
 // sessions.
-func AssertRecordedCostUsage(t *testing.T, store db.Store) {
+func AssertRecordedCostUsage(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	ctx := t.Context()
 	for _, want := range RecordedCostCases {
@@ -271,7 +272,7 @@ func SessionUsageTotalFixture() *db.SessionUsageTotal {
 
 // SeedSessionUsageTotal writes a session with one priced message and a
 // recorded session total through the full-parse batch write.
-func SeedSessionUsageTotal(tb testing.TB, local *db.DB) {
+func SeedSessionUsageTotal(tb testing.TB, local *archivedb.DB) {
 	tb.Helper()
 	require.NoError(tb, local.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  "rc-priced",
@@ -296,7 +297,7 @@ func SeedSessionUsageTotal(tb testing.TB, local *db.DB) {
 
 // AssertSessionUsageTotal checks that a store holding SeedSessionUsageTotal
 // reports the total beside, and never inside, the session's usage.
-func AssertSessionUsageTotal(t *testing.T, store db.Store) {
+func AssertSessionUsageTotal(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	ctx := t.Context()
 	got, err := store.GetSessionUsage(ctx, SessionTotalSessionID, true)

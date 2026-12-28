@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -398,7 +399,7 @@ INSERT INTO assistant_usage_events VALUES(1,'session-0000','gpt-5.4',100,7,0,0,0
 	}
 }
 
-func syncCopilotTranscript(t *testing.T, body []byte) (*db.DB, *agentsync.Engine, string) {
+func syncCopilotTranscript(t *testing.T, body []byte) (*archivedb.DB, *agentsync.Engine, string) {
 	t.Helper()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-state", "usage.jsonl")

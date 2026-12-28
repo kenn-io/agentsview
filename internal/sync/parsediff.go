@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
@@ -44,7 +45,7 @@ type ParseDiffOptions struct {
 // state) and arms the engine's force-parse mode so every discovered
 // file is fully re-parsed regardless of stored size/mtime/data_version
 // state.
-func NewDiffEngine(ctx context.Context, database *db.DB, cfg EngineConfig) *Engine {
+func NewDiffEngine(ctx context.Context, database *archivedb.DB, cfg EngineConfig) *Engine {
 	cfg.Ephemeral = true
 	e := NewEngine(ctx, database, cfg)
 	e.forceParse = true

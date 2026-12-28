@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
@@ -221,7 +222,7 @@ func openArchiveQueryDB(
 	ctx context.Context,
 	cfg config.Config,
 	readOnly bool,
-) (*db.DB, *writeOwnerLock, error) {
+) (*archivedb.DB, *writeOwnerLock, error) {
 	if readOnly || cfg.HostedRawMode() {
 		database, err := openReadOnlyDBAllowScoped(ctx, cfg)
 		if err != nil {
@@ -285,7 +286,7 @@ func (b daemonArchiveQueryBackend) MachineLabels(
 
 type localArchiveQueryBackend struct {
 	cfg           config.Config
-	database      *db.DB
+	database      *archivedb.DB
 	offline       bool
 	skipFreshData bool
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -22,7 +23,7 @@ func TestPushLeavesOutIdentitiesItCannotStore(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pg.Close() })
 	require.NoError(t, EnsureSchema(ctx, pg, schema))
-	local, err := db.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "s1", Project: "app", Machine: "laptop", Agent: "codex"}))
@@ -61,8 +62,10 @@ func TestPushLeavesOutIdentitiesItCannotStore(t *testing.T) {
 		metadata[key] = value
 	}
 	require.NoError(t, rows.Err())
-	assert.Equal(t, map[string]string{db.MachineLabelKeyPrefix + "m": "laptop", db.MachineAliasKeyPrefix + "older": "m",
-		db.MachineAliasKeyPrefix + "oldest": "m\x01"}, metadata)
+	assert.Equal(t, map[string]string{
+		db.MachineLabelKeyPrefix + "m": "laptop", db.MachineAliasKeyPrefix + "older": "m",
+		db.MachineAliasKeyPrefix + "oldest": "m\x01",
+	}, metadata)
 
 	var roots []string
 	for _, row := range readIdentityRows(t, ctx, pg) {
@@ -79,7 +82,7 @@ func TestPushRemovesIdentityThatCannotBeStoredAnyMore(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pg.Close() })
 	require.NoError(t, EnsureSchema(ctx, pg, schema))
-	local, err := db.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "s1", Project: "app", Machine: "laptop", Agent: "codex"}))

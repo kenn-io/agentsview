@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -43,7 +44,7 @@ func TestGrokSymlinkCheckoutUpgrade(t *testing.T) {
 	}))
 	path := database.Path()
 	require.NoError(t, database.Close())
-	database, err = db.OpenIsolated(ctx, path)
+	database, err = archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.False(t, database.NeedsResync())

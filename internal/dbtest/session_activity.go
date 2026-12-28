@@ -7,11 +7,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 // SeedSessionActivity creates flagged launchers with workers in different activity windows.
-func SeedSessionActivity(t *testing.T, d *db.DB) {
+func SeedSessionActivity(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	now := time.Now().UTC()
 	seed := func(id, parent string, age time.Duration) {
@@ -40,7 +41,7 @@ func SeedSessionActivity(t *testing.T, d *db.DB) {
 }
 
 // AssertSessionActivity checks the root membership of each list independently.
-func AssertSessionActivity(t *testing.T, store db.Store) {
+func AssertSessionActivity(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, tc := range []struct {
 		status string

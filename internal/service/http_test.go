@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -32,12 +33,12 @@ import (
 // server's Host allowlist so HTTP backends can round-trip against it.
 type httpBackendEnv struct {
 	BaseURL string
-	DB      *db.DB
+	DB      *archivedb.DB
 }
 
 type httpBackendOptions struct {
 	cfg   config.Config
-	store func(*db.DB) db.Store
+	store func(*archivedb.DB) archivedb.Store
 }
 
 type httpBackendEnvOpt func(*httpBackendOptions)
@@ -48,14 +49,14 @@ func withHTTPConfig(cfg config.Config) httpBackendEnvOpt {
 	return func(o *httpBackendOptions) { o.cfg = cfg }
 }
 
-// withHTTPStore wraps the underlying *db.DB in a custom db.Store, for
+// withHTTPStore wraps the underlying *archivedb.DB in a custom archivedb.Store, for
 // example to present a read-only remote store to the server.
-func withHTTPStore(fn func(*db.DB) db.Store) httpBackendEnvOpt {
+func withHTTPStore(fn func(*archivedb.DB) archivedb.Store) httpBackendEnvOpt {
 	return func(o *httpBackendOptions) { o.store = fn }
 }
 
 // newHTTPBackendEnv builds an in-memory test server and returns its
-// base URL and underlying *db.DB so callers can seed fixtures directly.
+// base URL and underlying *archivedb.DB so callers can seed fixtures directly.
 func newHTTPBackendEnv(
 	t *testing.T, opts ...httpBackendEnvOpt,
 ) *httpBackendEnv {
@@ -80,7 +81,7 @@ func newHTTPBackendEnv(
 		AuthToken:    o.cfg.AuthToken,
 	}
 
-	var store db.Store = d
+	var store archivedb.Store = d
 	if o.store != nil {
 		store = o.store(d)
 	}
@@ -109,7 +110,7 @@ func (e *httpBackendEnv) SeedSession(
 }
 
 type readOnlyHTTPStore struct {
-	*db.DB
+	*archivedb.DB
 }
 
 func (readOnlyHTTPStore) ReadOnly() bool { return true }
@@ -125,7 +126,7 @@ func (recallUnavailableHTTPStore) ListRecallEntries(
 }
 
 type recallTransientHTTPStore struct {
-	*db.DB
+	*archivedb.DB
 }
 
 func (recallTransientHTTPStore) QueryRecallEntries(
@@ -778,11 +779,11 @@ func TestHTTPBackend_Sync_ReadOnly(t *testing.T) {
 
 func TestHTTPBackend_Sync_RemoteReadOnly(t *testing.T) {
 	t.Parallel()
-	// The test server uses a Store that is not a local *db.DB, so
+	// The test server uses a Store that is not a local *archivedb.DB, so
 	// the remote's Sync returns a 501. The httpBackend is not marked
 	// read-only locally, so the round-trip surfaces the remote's
 	// read-only state as db.ErrReadOnly.
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return readOnlyHTTPStore{DB: d}
 	}))
 
@@ -836,7 +837,7 @@ func TestHTTPBackend_ImportRecallEntries_RemoteReadOnly(t *testing.T) {
 
 func TestHTTPBackend_RecallReads_RemoteReadOnly(t *testing.T) {
 	t.Parallel()
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return recallUnavailableHTTPStore{
 			DB: d,
 		}
@@ -904,7 +905,7 @@ func TestHTTPBackend_QueryRecallVector501PreservesSemanticCause(t *testing.T) {
 }
 
 func TestHTTPBackend_QueryRecallVector503PreservesTransientCause(t *testing.T) {
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return recallTransientHTTPStore{DB: d}
 	}))
 

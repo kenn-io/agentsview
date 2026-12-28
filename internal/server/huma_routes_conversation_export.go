@@ -6,7 +6,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 )
 
 func (s *Server) registerConversationExportRoutes() {
@@ -34,7 +34,7 @@ func (s *Server) conversationBuildContext() context.Context {
 func (s *Server) humaInitializeConversationExport(
 	ctx context.Context, _ *emptyInput,
 ) (*jsonOutput[conversationExportInitializeResponse], error) {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}

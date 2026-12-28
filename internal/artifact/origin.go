@@ -8,11 +8,11 @@ import (
 	"os"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 )
 
 // EnsureOrigin returns the persisted origin ID, creating one when absent.
-func EnsureOrigin(ctx context.Context, database *db.DB) (string, error) {
+func EnsureOrigin(ctx context.Context, database *archivedb.DB) (string, error) {
 	origin, err := StoredOrigin(ctx, database)
 	if err != nil {
 		return "", err
@@ -42,7 +42,7 @@ func EnsureOrigin(ctx context.Context, database *db.DB) (string, error) {
 // authoritative config origin. It validates the input and is idempotent: it only
 // writes when the stored value differs. The config origin always wins, so a
 // previously stored value is overwritten to converge on a single origin.
-func AdoptOrigin(ctx context.Context, database *db.DB, origin string) error {
+func AdoptOrigin(ctx context.Context, database *archivedb.DB, origin string) error {
 	if err := validateOriginID(origin); err != nil {
 		return fmt.Errorf("adopting artifact origin: %w", err)
 	}
@@ -53,7 +53,7 @@ func AdoptOrigin(ctx context.Context, database *db.DB, origin string) error {
 }
 
 // StoredOrigin returns the persisted origin ID without creating one.
-func StoredOrigin(ctx context.Context, database *db.DB) (string, error) {
+func StoredOrigin(ctx context.Context, database *archivedb.DB) (string, error) {
 	origin, err := database.GetSyncState(ctx, originStateKey)
 	if err != nil {
 		return "", fmt.Errorf("reading artifact origin: %w", err)

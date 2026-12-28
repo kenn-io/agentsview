@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
@@ -143,7 +144,7 @@ func (c *usageReadCounter) QueryRowContext(ctx context.Context, query string, ar
 	return row
 }
 
-func keptUsageFixture(t *testing.T) (*db.DB, *Sync, *Store, *usageReadCounter) {
+func keptUsageFixture(t *testing.T) (*archivedb.DB, *Sync, *Store, *usageReadCounter) {
 	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
 	ctx := t.Context()
@@ -690,8 +691,11 @@ func TestUsagePairwiseSidesMatchFilteredReads(t *testing.T) {
 	local, syncer, store, _ := keptUsageFixture(t)
 	ctx := t.Context()
 	for _, session := range []struct{ id, project, agent string }{
-		{"mixed", "project-a", "codex"}, {"copilot", "billing", "copilot"},
-		{"duplicate-a", "source-a", "codex"}, {"duplicate-b", "source,b", "codex"}, {"claude", "project-a", "claude"},
+		{"mixed", "project-a", "codex"},
+		{"copilot", "billing", "copilot"},
+		{"duplicate-a", "source-a", "codex"},
+		{"duplicate-b", "source,b", "codex"},
+		{"claude", "project-a", "claude"},
 	} {
 		require.NoError(t, local.UpsertSession(ctx, db.Session{ID: session.id, Project: session.project, Agent: session.agent, Machine: "test-machine", StartedAt: new("2026-01-01T09:00:00Z")}))
 	}

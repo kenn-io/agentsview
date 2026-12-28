@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	recall "go.kenn.io/agentsview/internal/recall"
@@ -40,7 +41,7 @@ var ErrPassRunning = errors.New("recall extraction pass is running")
 // parts (Identity, Segmenter, Prompts, Client.Request) are fingerprinted at
 // construction, so a Manager is bound to exactly one generation.
 type ManagerConfig struct {
-	DB        *db.DB
+	DB        *archivedb.DB
 	Client    *Client
 	Segmenter TurnsV1
 	Prompts   map[PromptRole]string

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -22,7 +23,7 @@ func (s *Server) humaAppendDiagnostic(ctx context.Context, in *diagnosticAppendI
 	if !s.frictionRunAllowed(ctx) {
 		return nil, apiError(http.StatusForbidden, "diagnostic writes require auth or a localhost request")
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok || local.ReadOnly() || local.ArchiveContent().UsageOnly() {
 		return nil, apiError(http.StatusServiceUnavailable, "diagnostic writes are unavailable")
 	}

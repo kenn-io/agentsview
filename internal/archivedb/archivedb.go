@@ -1,0 +1,23 @@
+// Package archivedb combines the SQLite archive with the queries that read it.
+//
+// Package db owns the file: connections, schema, and session writes. Code that
+// needs only those takes a *db.DB, so that an edit to a report does not rebuild
+// it. Code that serves the whole archive takes a *DB or a Store.
+package archivedb
+
+import "go.kenn.io/agentsview/internal/db"
+
+// DB is an open archive. It has every method of its core.
+type DB struct {
+	*db.DB
+}
+
+// Wrap adds the queries to an archive that one of the db.Open functions
+// returned. It passes err through, so it can take their result directly. Wrap an
+// open archive once, and share the result.
+func Wrap(core *db.DB, err error) (*DB, error) {
+	if core == nil {
+		return nil, err
+	}
+	return &DB{DB: core}, err
+}

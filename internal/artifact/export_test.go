@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -41,7 +42,7 @@ func assertNoPublishedArtifacts(t *testing.T, store ArtifactStore, origin string
 // fire once an origin row exists) so sessions seeded afterward populate the
 // export queue as export tests expect. Origin-gating itself is exercised
 // directly by origin_test.go's own tests against a bare testDB.
-func testExportDB(t *testing.T) *db.DB {
+func testExportDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	database := testDB(t)
 	require.NoError(t, database.SetSyncState(t.Context(), originStateKey, contractOrigin))
@@ -54,7 +55,7 @@ func testExportDB(t *testing.T) *db.DB {
 // part of the behavior under test here.
 func seedBareExportSessions(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	count int,
 	idFormat string,
 	machine string,
@@ -115,7 +116,7 @@ func latestStoreCheckpointForTest(t *testing.T, store ArtifactStore, origin stri
 }
 
 type countingQueuedExportStore struct {
-	database     *db.DB
+	database     *archivedb.DB
 	queueQueries int
 	sessionLoads int
 	messageLoads int
@@ -151,7 +152,7 @@ func (s *countingQueuedExportStore) GetUsageEvents(
 }
 
 type countingCanonicalExportDB struct {
-	*db.DB
+	*archivedb.DB
 	sessionLoads int
 	boundedLoads int
 	messageLoads int
@@ -306,7 +307,7 @@ func (s *checkpointStatOverrideStore) Stat(ctx context.Context, ref Ref) (Entry,
 }
 
 type hiddenCheckpointHeadDB struct {
-	*db.DB
+	*archivedb.DB
 }
 
 func (s *hiddenCheckpointHeadDB) GetArtifactCheckpointHead(
@@ -377,7 +378,7 @@ func (s *failingArtifactStore) Create(
 }
 
 type staleClaimExportDB struct {
-	*db.DB
+	*archivedb.DB
 	once sync.Once
 }
 
@@ -396,7 +397,7 @@ func (s *staleClaimExportDB) ApplyArtifactPublicationChanges(
 
 type mutateAfterCheckpointStore struct {
 	ArtifactStore
-	database *db.DB
+	database *archivedb.DB
 	session  string
 	once     sync.Once
 }
@@ -425,7 +426,7 @@ func (s *mutateAfterCheckpointStore) Create(
 
 func deterministicRejectionBatch(
 	t *testing.T,
-) (*db.DB, ArtifactStore, artifactLimits) {
+) (*archivedb.DB, ArtifactStore, artifactLimits) {
 	t.Helper()
 
 	database := testExportDB(t)
@@ -587,7 +588,7 @@ func TestFullExportRemovesPublishedNativeSessionIDRejectedByCurrentWire(t *testi
 
 	ctx := t.Context()
 	databasePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.Open(ctx, databasePath)
+	database, err := archivedb.Wrap(db.Open(ctx, databasePath))
 	require.NoError(t, err)
 	require.NoError(t, database.SetSyncState(ctx, originStateKey, contractOrigin))
 	store := newTestArtifactStore(t)
@@ -639,7 +640,7 @@ func TestFullExportRemovesPublishedNativeSessionIDRejectedByCurrentWire(t *testi
 	))
 	require.NoError(t, database.Close())
 
-	database, err = db.Open(ctx, databasePath)
+	database, err = archivedb.Wrap(db.Open(ctx, databasePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	result, err := ExportToStore(ctx, database, store, ExportOptions{
@@ -1511,11 +1512,11 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "archive.db")
-	first, err := db.Open(t.Context(), path)
+	first, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, first.Close()) })
 	require.NoError(t, first.SetSyncState(t.Context(), originStateKey, contractOrigin))
-	second, err := db.Open(t.Context(), path)
+	second, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, second.Close()) })
 	filesystem, err := newProtocolTestStore(t, t.TempDir())
@@ -2040,7 +2041,7 @@ func TestExportSkipsDeletedAndForeignSessions(t *testing.T) {
 // keeps drain()'s own unbounded internal loop non-empty forever and the test
 // hangs instead of exercising the outer cap.
 type reEnqueueOnBoundaryStore struct {
-	*db.DB
+	*archivedb.DB
 	round int
 }
 
@@ -2086,7 +2087,7 @@ func TestExportFullDrainCapReturnsAccumulatedResultAfterUnsettledQueue(t *testin
 }
 
 type reEnqueueAfterAcknowledgeStore struct {
-	*db.DB
+	*archivedb.DB
 	requeues int
 }
 
@@ -2146,7 +2147,7 @@ func TestExportFullDrainCapAppliesToWritesArrivingDuringDrain(t *testing.T) {
 }
 
 type finiteReEnqueueBoundaryStore struct {
-	*db.DB
+	*archivedb.DB
 	remaining int
 }
 

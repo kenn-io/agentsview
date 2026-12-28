@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -38,7 +39,7 @@ func TestClaudeSplitResponseWebSearchUpgradeRestoresTotal(t *testing.T) {
 	var id string
 	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE file_path = ?", path).Scan(&id))
 
-	searches := func(d *db.DB) map[string]int64 {
+	searches := func(d *archivedb.DB) map[string]int64 {
 		t.Helper()
 		messages, err := d.GetAllMessages(ctx, id)
 		require.NoError(t, err)
@@ -86,7 +87,7 @@ func TestClaudeSplitResponseWebSearchUpgradeRestoresTotal(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, needsResync)
 	assert.False(t, fullRebuild)
-	reopened, err := db.OpenIsolated(ctx, archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	assert.False(t, reopened.NeedsResync())

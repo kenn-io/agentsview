@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
@@ -20,9 +21,9 @@ import (
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
-func Oracle(t *testing.T, agent parser.AgentType, root string, policy config.ArchiveContent, images config.ToolResultImages) (*db.DB, *agentsync.Engine) {
+func Oracle(t *testing.T, agent parser.AgentType, root string, policy config.ArchiveContent, images config.ToolResultImages) (*archivedb.DB, *agentsync.Engine) {
 	t.Helper()
-	archive, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "oracle.db"))
+	archive, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "oracle.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 	archive.SetArchiveContent(policy)
@@ -44,7 +45,7 @@ func SyncOracle(t *testing.T, engine *agentsync.Engine) int {
 // EqualStored catches lost content, tool pairing, usage presence, signals,
 // findings and public relationship mappings. Expected rows come from the local
 // engine, never the hosted preparation/projection API.
-func EqualStored(t *testing.T, ctx context.Context, want *db.DB, got db.Store, ids ...string) {
+func EqualStored(t *testing.T, ctx context.Context, want *archivedb.DB, got archivedb.Store, ids ...string) {
 	t.Helper()
 	for _, id := range ids {
 		a, err := want.GetSessionFull(ctx, id)
@@ -161,7 +162,7 @@ func normalizeTime(s string) string {
 // nullable money/message links, provider/source keys and deduplication identity.
 // EqualFriction compares the friction summary, whose hash covers every
 // finding, between the local oracle and the hosted session row.
-func EqualFriction(t *testing.T, ctx context.Context, oracle *db.DB, pg *sql.DB, publicID, physicalID string) {
+func EqualFriction(t *testing.T, ctx context.Context, oracle *archivedb.DB, pg *sql.DB, publicID, physicalID string) {
 	t.Helper()
 	want, err := oracle.GetSessionFull(ctx, publicID)
 	require.NoError(t, err)
@@ -172,7 +173,7 @@ func EqualFriction(t *testing.T, ctx context.Context, oracle *db.DB, pg *sql.DB,
 	assert.Equal(t, []any{want.FrictionCount, want.FrictionRulesVersion, want.FrictionHash}, []any{count, version, hash}, "friction %s", publicID)
 }
 
-func EqualUsageEvents(t *testing.T, ctx context.Context, oracle *db.DB, pg *sql.DB, publicID, physicalID string) {
+func EqualUsageEvents(t *testing.T, ctx context.Context, oracle *archivedb.DB, pg *sql.DB, publicID, physicalID string) {
 	t.Helper()
 	want, err := oracle.GetUsageEvents(ctx, publicID)
 	require.NoError(t, err)

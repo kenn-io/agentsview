@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -98,7 +99,7 @@ func TestCodexForkUpgradeDoesNotRestoreReparsedParentIdentity(t *testing.T) {
 			_, err = raw.ExecContext(t.Context(), "PRAGMA user_version=39")
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
-			reopened, err := db.OpenIsolated(t.Context(), dbPath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), dbPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 			require.True(t, reopened.NeedsResync())

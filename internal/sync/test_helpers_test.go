@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -32,7 +33,7 @@ const (
 
 // --- Assertion Helpers ---
 
-func assertSessionState(t *testing.T, database *db.DB, sessionID string, check func(*db.Session)) {
+func assertSessionState(t *testing.T, database *archivedb.DB, sessionID string, check func(*db.Session)) {
 	t.Helper()
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err, "GetSession(%q)", sessionID)
@@ -42,14 +43,14 @@ func assertSessionState(t *testing.T, database *db.DB, sessionID string, check f
 	}
 }
 
-func assertSessionMessageCount(t *testing.T, database *db.DB, sessionID string, want int) {
+func assertSessionMessageCount(t *testing.T, database *archivedb.DB, sessionID string, want int) {
 	t.Helper()
 	assertSessionState(t, database, sessionID, func(sess *db.Session) {
 		assert.Equal(t, want, sess.MessageCount, "session %q message_count", sessionID)
 	})
 }
 
-func assertSessionProject(t *testing.T, database *db.DB, sessionID string, want string) {
+func assertSessionProject(t *testing.T, database *archivedb.DB, sessionID string, want string) {
 	t.Helper()
 	assertSessionState(t, database, sessionID, func(sess *db.Session) {
 		assert.Equal(t, want, sess.Project, "session %q project", sessionID)
@@ -57,7 +58,7 @@ func assertSessionProject(t *testing.T, database *db.DB, sessionID string, want 
 }
 
 func assertSessionProjectAndCwd(
-	t *testing.T, database *db.DB, sessionID, wantProject, wantCwd string,
+	t *testing.T, database *archivedb.DB, sessionID, wantProject, wantCwd string,
 ) {
 	t.Helper()
 	assertSessionState(t, database, sessionID, func(sess *db.Session) {
@@ -105,7 +106,7 @@ func (e *testEnv) assertResyncRoundTrip(
 	runSyncAndAssert(t, e.engine, sync.SyncStats{TotalSessions: 0 + 1, Synced: 0, Skipped: 1})
 }
 
-func fetchMessages(t *testing.T, database *db.DB, sessionID string) []db.Message {
+func fetchMessages(t *testing.T, database *archivedb.DB, sessionID string) []db.Message {
 	t.Helper()
 	msgs, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err, "GetAllMessages(%q)", sessionID)
@@ -115,7 +116,7 @@ func fetchMessages(t *testing.T, database *db.DB, sessionID string) []db.Message
 // assertMessageRoles verifies that a session's messages have
 // the expected roles in order.
 func assertMessageRoles(
-	t *testing.T, database *db.DB,
+	t *testing.T, database *archivedb.DB,
 	sessionID string, wantRoles ...string,
 ) {
 	t.Helper()
@@ -129,7 +130,7 @@ func assertMessageRoles(
 // assertMessageContent verifies that a session's messages
 // have the expected content strings in ordinal order.
 func assertMessageContent(
-	t *testing.T, database *db.DB,
+	t *testing.T, database *archivedb.DB,
 	sessionID string, wantContent ...string,
 ) {
 	t.Helper()
@@ -143,7 +144,7 @@ func assertMessageContent(
 // assertToolCallCount verifies that the total number of
 // tool_calls rows for a session matches the expected count.
 func assertToolCallCount(
-	t *testing.T, database *db.DB,
+	t *testing.T, database *archivedb.DB,
 	sessionID string, want int,
 ) {
 	t.Helper()

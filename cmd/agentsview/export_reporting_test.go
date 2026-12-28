@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -197,7 +198,7 @@ func TestExportDigestRejects32DateRangeBeforeOpen(t *testing.T) {
 		now: func() time.Time {
 			return time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
 		},
-		openDatabase: func(*cobra.Command) (*db.DB, func(), error) {
+		openDatabase: func(*cobra.Command) (*archivedb.DB, func(), error) {
 			opened = true
 			return nil, func() {}, errors.New("unexpected database open")
 		},
@@ -279,7 +280,7 @@ func TestExportReportingSchemaVersionRejectsBeforeOpen(t *testing.T) {
 				opened := false
 				deps := exportReportingDeps{
 					now: func() time.Time { return now },
-					openDatabase: func(*cobra.Command) (*db.DB, func(), error) {
+					openDatabase: func(*cobra.Command) (*archivedb.DB, func(), error) {
 						opened = true
 						return nil, func() {}, errors.New("unexpected database open")
 					},
@@ -437,7 +438,7 @@ func TestExportReportingSnapshotStoredPricingOverridesInstalledFallback(
 	openDatabase := deps.openDatabase
 	deps.openDatabase = func(
 		cmd *cobra.Command,
-	) (*db.DB, func(), error) {
+	) (*archivedb.DB, func(), error) {
 		reader, cleanup, err := openDatabase(cmd)
 		if err != nil {
 			return nil, func() {}, err

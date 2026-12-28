@@ -17,7 +17,7 @@ func TestPostgresHourlyUsageMatchesSQLiteAndDaily(t *testing.T) {
 	pgURL := testPGSchemaURL(t, schema)
 
 	local := testDB(t)
-	usagefixture.SeedHourlyParity(t, local, "pg")
+	usagefixture.SeedHourlyParity(t, local.DB, "pg")
 
 	syncer, err := New(t.Context(), pgURL, schema, local, "parity-machine", true, storage.PusherOptions{})
 	require.NoError(t, err)

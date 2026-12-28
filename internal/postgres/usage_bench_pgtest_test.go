@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
@@ -70,7 +71,7 @@ func pgUsageBenchmarkValidationFilter() db.UsageFilter {
 type pgUsageBenchmarkFixture struct {
 	pgURL            string
 	schema           string
-	local            *db.DB
+	local            *archivedb.DB
 	remote           *Store
 	sync             *Sync
 	expectedSessions int
@@ -110,7 +111,7 @@ func openPGUsageBenchmarkFixture(t testing.TB) *pgUsageBenchmarkFixture {
 		require.NoError(admin.Close())
 	}
 
-	local, err := db.Open(t.Context(), t.TempDir()+"/usage-bench.db")
+	local, err := archivedb.Wrap(db.Open(t.Context(), t.TempDir()+"/usage-bench.db"))
 	require.NoError(err)
 	seedUsageParityFixture(t, local)
 	syncer, err := New(t.Context(), pgURL, schema, local, "bench-machine", true, storage.PusherOptions{})
@@ -146,7 +147,7 @@ func (f *pgUsageBenchmarkFixture) addBulk(t testing.TB, count int) {
 	f.expectedMessages += count * pgUsageBenchmarkBulkMessagesPerSession
 }
 
-func seedPGUsageBenchmarkBulkFixture(t testing.TB, local *db.DB, count int) {
+func seedPGUsageBenchmarkBulkFixture(t testing.TB, local *archivedb.DB, count int) {
 	t.Helper()
 	require.Greater(t, count, 0)
 	require.Zero(t, count%pgUsageBenchmarkBulkDateBuckets, "bulk sessions must divide evenly across date buckets")
@@ -305,7 +306,7 @@ func TestPGUsageBenchmarkActivityOnlySessionCoverage(t *testing.T) {
 	filter := db.UsageFilter{Timezone: "UTC"}
 	for _, backend := range []struct {
 		name  string
-		store db.Store
+		store archivedb.Store
 	}{
 		{name: "sqlite", store: fixture.local},
 		{name: "postgres", store: fixture.remote},
@@ -324,7 +325,7 @@ func TestPGUsageBenchmarkActivityOnlySessionCoverage(t *testing.T) {
 }
 
 type pgUsageCountsOverride struct {
-	db.Store
+	archivedb.Store
 	counts db.UsageSessionCounts
 }
 
@@ -355,7 +356,7 @@ func TestPGUsageBenchmarkReadPreflightRejectsMismatchedCompleteResult(t *testing
 }
 
 type pgUsageMethodRecorder struct {
-	db.Store
+	archivedb.Store
 	calls []string
 }
 

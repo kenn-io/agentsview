@@ -24,6 +24,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -37,7 +38,7 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func openTestDB(tb testing.TB) *db.DB {
+func openTestDB(tb testing.TB) *archivedb.DB {
 	tb.Helper()
 	return dbtest.OpenTestDB(tb)
 }
@@ -897,7 +898,7 @@ func (f failingDBBackedFactory) Definition() parser.AgentDef {
 	return f.provider.Definition()
 }
 
-func observeSourceBaselineAttempts(t *testing.T, database *db.DB) func() int {
+func observeSourceBaselineAttempts(t *testing.T, database *archivedb.DB) func() int {
 	t.Helper()
 	raw, err := sql.Open("sqlite3", database.Path())
 	require.NoError(t, err)
@@ -1325,7 +1326,7 @@ func newChangedPathOutcomeEngine(
 	t *testing.T,
 	agent parser.AgentType,
 	outcome func(string) parser.ParseOutcome,
-) (*db.DB, *Engine, *directStreamingProvider, string, string) {
+) (*archivedb.DB, *Engine, *directStreamingProvider, string, string) {
 	t.Helper()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -1360,7 +1361,7 @@ func newChangedPathOutcomeEngine(
 
 func seedActiveBaselineSource(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	agent parser.AgentType,
 	id string,
 	path string,
@@ -1753,7 +1754,7 @@ func (provider *manyStreamingProvider) Parse(
 const deferredFixtureIndex = 8
 
 type missingParentFixture struct {
-	database     *db.DB
+	database     *archivedb.DB
 	root         string
 	sources      []parser.SourceRef
 	deferredPath string
@@ -6468,7 +6469,7 @@ func TestProjectIdentityBackfillPreservesEvidenceAcrossSchemaUpgrade(
 		[]byte("ref: refs/heads/current-checkout\n"), 0o644,
 	))
 
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "legacy-evidence", Project: "agentsview", Machine: "laptop",
@@ -6490,7 +6491,7 @@ func TestProjectIdentityBackfillPreservesEvidenceAcrossSchemaUpgrade(
 			Table: "session_project_identity_snapshots", Column: "session_id",
 		}))
 
-	database, err = db.Open(t.Context(), dbPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "laptop"})
@@ -7247,7 +7248,7 @@ func TestProjectIdentityIncrementalAppendUsesPersistedMappedProject(t *testing.T
 			t.Parallel()
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "incremental-identity.db")
-			database, err := db.Open(ctx, path)
+			database, err := archivedb.Wrap(db.Open(ctx, path))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			recordedAt := time.Date(2026, 7, 16, 10, 0, 0, 0, time.UTC)
@@ -9168,7 +9169,7 @@ func writeAiderHistory(t *testing.T) string {
 }
 
 func newAiderProviderTestEngine(
-	database *db.DB,
+	database *archivedb.DB,
 	path string,
 	forceParse bool,
 ) *Engine {
@@ -9191,7 +9192,7 @@ func newAiderProviderTestEngine(
 
 func persistAiderProviderResults(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	results []parser.ParseResult,
 	mutate func(index int, session *db.Session, dataVersion *int),
 ) {
@@ -10148,11 +10149,11 @@ func (f *fakeEmitter) got() []string {
 	return out
 }
 
-// engineFixture bundles a *db.DB, a Claude directory, and an
+// engineFixture bundles a *archivedb.DB, a Claude directory, and an
 // *Engine for emitter tests. The engine is rebuilt by
 // engineWithEmitter so tests can swap emitters in.
 type engineFixture struct {
-	db        *db.DB
+	db        *archivedb.DB
 	claudeDir string
 	engine    *Engine
 }
@@ -12286,7 +12287,7 @@ func writeCodexIndexForTest(
 // folded index mtime (the index is newer than the transcript). That is the
 // exact shape where a later title-only rename whose index mtime lands at or
 // below the watermark is invisible to an mtime comparison.
-func seedCodexRenameCase(t *testing.T, database *db.DB) codexRenameFixture {
+func seedCodexRenameCase(t *testing.T, database *archivedb.DB) codexRenameFixture {
 	t.Helper()
 
 	root := t.TempDir()
@@ -12722,7 +12723,7 @@ func TestProviderStoredFreshnessDecision(t *testing.T) {
 // sessions.file_hash. Serving readers cache prepared statements, so repeated
 // executions of the same SQL count once: use it to tell whether a path reads
 // the hash at all, not how many times it runs a query.
-func countSessionFileHashReads(t *testing.T, archive *db.DB) *atomic.Int32 {
+func countSessionFileHashReads(t *testing.T, archive *archivedb.DB) *atomic.Int32 {
 	t.Helper()
 	reads := &atomic.Int32{}
 	reader := archive.Reader().(interface {
@@ -13091,7 +13092,7 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 	}
 }
 
-func qwenPawHistoryFixture(t *testing.T, blocked ...string) (*db.DB, func(string) []db.Message) {
+func qwenPawHistoryFixture(t *testing.T, blocked ...string) (*archivedb.DB, func(string) []db.Message) {
 	t.Helper()
 	ctx := t.Context()
 	database := openTestDB(t)
@@ -13338,7 +13339,7 @@ func TestQwenPawResyncRestoresHiddenToolContent(t *testing.T) {
 				cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentQwenPaw: {root}}
 				cfg.Machine = "local"
 				// A new handle per run, as after a restart with changed settings.
-				database, err := db.Open(ctx, path)
+				database, err := archivedb.Wrap(db.Open(ctx, path))
 				require.NoError(t, err)
 				defer database.Close()
 				e := NewEngine(ctx, database, cfg)
@@ -13381,7 +13382,7 @@ func TestQwenPawResyncPreparesSavedHistoriesAlone(t *testing.T) {
 				[]byte(`{"agent":{"state":{"context":[`+context+`]}}}`))
 		}
 	}
-	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { database.Close() })
 	e := NewEngine(ctx, database, EngineConfig{

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -61,7 +62,7 @@ type testEnv struct {
 	traeDir           string
 	windsurfDir       string
 	antigravityCLIDir string
-	db                *db.DB
+	db                *archivedb.DB
 	engine            *sync.Engine
 }
 
@@ -584,7 +585,7 @@ func newOpenCodeFamilySQLiteTestEngine(
 	t *testing.T,
 	agent parser.AgentType,
 	root string,
-	database *db.DB,
+	database *archivedb.DB,
 ) *sync.Engine {
 	t.Helper()
 	return sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -622,7 +623,7 @@ func seedOpenCodeSQLiteTextSession(
 
 func openCodeLocalModifiedSnapshot(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	sessionIDs ...string,
 ) map[string]string {
 	t.Helper()
@@ -641,7 +642,7 @@ func openCodeLocalModifiedSnapshot(
 
 func openCodeStoredSession(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	sessionID string,
 ) *db.Session {
 	t.Helper()
@@ -4170,7 +4171,7 @@ func TestSyncPathsSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 
 func TestRunExclusiveSerializesWorktreeReclassification(t *testing.T) {
 	t.Parallel()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	ctx := t.Context()
@@ -4408,7 +4409,7 @@ func TestResyncAllWithOptionsIngestsContributors(t *testing.T) {
 				PathRewriter: func(path string) string { return "remote:" + path },
 				Ephemeral:    true,
 			},
-			AfterSync: func(_ *sync.Engine, tempDB *db.DB) error {
+			AfterSync: func(_ *sync.Engine, tempDB *archivedb.DB) error {
 				observedBeforeSwap = true
 				assert.NotEqual(t, env.db.Path(), tempDB.Path())
 				assert.Equal(t, env.db.Path()+"-resync", tempDB.Path())
@@ -4487,7 +4488,7 @@ func TestResyncContributorFailureLeavesArchiveUnchanged(t *testing.T) {
 
 	afterSyncErr := errors.New("after sync failed")
 	afterFailureErr := errors.New("after failure failed")
-	var failureDB *db.DB
+	var failureDB *archivedb.DB
 	var failureWriterClosed bool
 	stats, err := env.engine.ResyncAllWithOptions(t.Context(), nil,
 		sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
@@ -4498,8 +4499,8 @@ func TestResyncContributorFailureLeavesArchiveUnchanged(t *testing.T) {
 				IDPrefix:  "broken~",
 				Ephemeral: true,
 			},
-			AfterSync: func(*sync.Engine, *db.DB) error { return afterSyncErr },
-			AfterFailure: func(_ *sync.Engine, activeDB *db.DB) error {
+			AfterSync: func(*sync.Engine, *archivedb.DB) error { return afterSyncErr },
+			AfterFailure: func(_ *sync.Engine, activeDB *archivedb.DB) error {
 				failureDB = activeDB
 				failureWriterClosed = activeDB.WriterClosed()
 				if persistErr := activeDB.ReplaceRemoteSkippedFiles(t.Context(),
@@ -11670,7 +11671,7 @@ func TestResyncAllAbortsWhenCopiedHierarchyRepairFails(t *testing.T) {
 				IDPrefix:  "repair-fixture~",
 				Ephemeral: true,
 			},
-			AfterSync: func(_ *sync.Engine, tempDB *db.DB) error {
+			AfterSync: func(_ *sync.Engine, tempDB *archivedb.DB) error {
 				return tempDB.Update(t.Context(), func(tx *sql.Tx) error {
 					_, triggerErr := tx.ExecContext(t.Context(), `
 						CREATE TRIGGER fail_copied_hierarchy_repair

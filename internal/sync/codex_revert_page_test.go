@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -143,7 +144,7 @@ func writeCodexUsagePageAs(t *testing.T, root string, page int, crossDay, previo
 		))
 }
 
-func dailyOutputTokens(t *testing.T, database *db.DB) (map[string]int, int) {
+func dailyOutputTokens(t *testing.T, database *archivedb.DB) (map[string]int, int) {
 	t.Helper()
 	usage, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
 		From: "2026-09-24", To: "2026-09-28", Timezone: "Asia/Shanghai",
@@ -158,7 +159,7 @@ func dailyOutputTokens(t *testing.T, database *db.DB) (map[string]int, int) {
 
 // assertCodexPaginationUsage checks that each file's session holds its own two
 // messages and parent, and that daily usage counts each file's tokens once.
-func assertCodexPaginationUsage(t *testing.T, database *db.DB, pages int, previousRollout bool) {
+func assertCodexPaginationUsage(t *testing.T, database *archivedb.DB, pages int, previousRollout bool) {
 	t.Helper()
 	want := make(map[string]int)
 	for page := range pages {
@@ -185,7 +186,7 @@ func assertCodexPaginationUsage(t *testing.T, database *db.DB, pages int, previo
 	assert.Equal(t, pages*(pages+1)*5, total)
 }
 
-func newCodexRevertEngine(t *testing.T, database *db.DB, roots ...string) *Engine {
+func newCodexRevertEngine(t *testing.T, database *archivedb.DB, roots ...string) *Engine {
 	t.Helper()
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: roots},
@@ -195,7 +196,7 @@ func newCodexRevertEngine(t *testing.T, database *db.DB, roots ...string) *Engin
 	return engine
 }
 
-func messageContents(t *testing.T, database *db.DB, id string) []string {
+func messageContents(t *testing.T, database *archivedb.DB, id string) []string {
 	t.Helper()
 	messages, err := database.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
@@ -586,7 +587,7 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 				require.NoError(t, os.Remove(lastPath))
 			}
 
-			reopened, err := db.OpenIsolated(t.Context(), path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			require.True(t, reopened.NeedsResync())
@@ -710,7 +711,7 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
 
-			reopened, err := db.OpenIsolated(t.Context(), path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			engine := NewEngine(t.Context(), reopened, EngineConfig{
@@ -919,7 +920,7 @@ func TestCodexOlderHeaderRevertPageUpgradeMovesCuration(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
 
-			reopened, err := db.OpenIsolated(t.Context(), path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			if tc.archiveOnly {

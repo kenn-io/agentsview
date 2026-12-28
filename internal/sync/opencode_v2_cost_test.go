@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -55,7 +56,7 @@ func writeOpenCodeV2CostSource(t *testing.T, root string) {
 	require.NoError(t, err)
 }
 
-func priceOpenCodeV2CostModel(t *testing.T, database *db.DB) {
+func priceOpenCodeV2CostModel(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  openCodeV2PricedModel,
@@ -67,7 +68,7 @@ func priceOpenCodeV2CostModel(t *testing.T, database *db.DB) {
 // assertOpenCodeV2RecordedCosts checks that the catalog prices the step it has
 // a rate for while keeping OpenCode's $0 as evidence, and that recorded costs
 // price the step and the compaction it cannot.
-func assertOpenCodeV2RecordedCosts(t *testing.T, database *db.DB) {
+func assertOpenCodeV2RecordedCosts(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 	usage, err := database.GetSessionUsage(t.Context(), openCodeV2CostSession, true)
 	require.NoError(t, err)
@@ -103,7 +104,7 @@ func TestOpenCodeV2RecordedCostsReachUsage(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	writeOpenCodeV2CostSource(t, root)
-	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 	priceOpenCodeV2CostModel(t, database)
@@ -136,7 +137,7 @@ func TestOpenCodeV2CostUpgradeReparsesUnchangedSource(t *testing.T) {
 	root := t.TempDir()
 	writeOpenCodeV2CostSource(t, root)
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	priceOpenCodeV2CostModel(t, database)
 	config := sync.EngineConfig{
@@ -174,7 +175,7 @@ func TestOpenCodeV2CostUpgradeReparsesUnchangedSource(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, fullRebuild, "version 215 must reparse OpenCode in place")
 
-	reopened, err := db.OpenIsolated(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 	upgraded := sync.NewEngine(t.Context(), reopened, config)

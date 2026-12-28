@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -719,7 +720,7 @@ func (e *Engine) reconcileSourceMissingMembers(
 // preserving the normal two-pass upgrade safety rule.
 func (e *Engine) reconcileCopiedSourceMissingMembers(
 	ctx context.Context,
-	target *db.DB,
+	target *archivedb.DB,
 	archivePath string,
 	members []sourceMissingMember,
 ) (int, error) {

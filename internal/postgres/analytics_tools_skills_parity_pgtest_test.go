@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/storage"
@@ -325,7 +326,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 	})
 }
 
-func seedToolsSkillsParityFixture(t *testing.T, local *db.DB) {
+func seedToolsSkillsParityFixture(t *testing.T, local *archivedb.DB) {
 	t.Helper()
 	type call struct{ tool, category, skill string }
 	type msg struct {

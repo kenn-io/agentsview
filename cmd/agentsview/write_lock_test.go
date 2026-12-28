@@ -8,8 +8,8 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 )
 
 func writeDBConfigForTest(t *testing.T) (string, config.Config) {
@@ -59,7 +59,7 @@ func assertOpenWriteDBRefused(
 func requireOpenWriteDBForTest(
 	t *testing.T,
 	cfg config.Config,
-) (*db.DB, *writeOwnerLock) {
+) (*archivedb.DB, *writeOwnerLock) {
 	t.Helper()
 
 	database, lock, err := openWriteDB(t.Context(), cfg)

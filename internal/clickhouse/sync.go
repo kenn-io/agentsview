@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -18,7 +19,7 @@ import (
 // one-way: it never reads content back into SQLite.
 type Sync struct {
 	target          Target
-	local           *db.DB
+	local           *archivedb.DB
 	machine         string
 	projects        []string
 	excludeProjects []string
@@ -117,7 +118,7 @@ type SyncStatus struct {
 // mirror database does not exist yet, New still verifies server reachability
 // and leaves database creation to EnsureSchema.
 func New(
-	ctx context.Context, target Target, local *db.DB, machine string,
+	ctx context.Context, target Target, local *archivedb.DB, machine string,
 	opts storage.PusherOptions,
 ) (*Sync, error) {
 	if local == nil {

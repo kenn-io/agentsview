@@ -1,0 +1,200 @@
+package archivedb
+
+import (
+	"context"
+	"io"
+
+	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
+)
+
+// Store is the interface the HTTP server uses for all data access.
+// Any new server-visible query or mutation belongs here, not only on
+// the SQLite *DB, so PostgreSQL and ClickHouse fail compilation until
+// they implement the same capability surface. The backendcontract package
+// centralizes compile-time assertions for every concrete provider.
+type Store interface {
+	// Cursor pagination.
+	SetCursorSecret(secret []byte)
+	EncodeCursor(c db.SessionCursor) string
+	DecodeCursor(s string) (db.SessionCursor, error)
+
+	// Sessions.
+	ListSessions(ctx context.Context, f db.SessionFilter) (db.SessionPage, error)
+	GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error)
+	GetSession(ctx context.Context, id string) (*db.Session, error)
+	GetSessionFull(ctx context.Context, id string) (*db.Session, error)
+	// FindSessionIDsByPartial uses literal, case-sensitive substring matching.
+	FindSessionIDsByPartial(ctx context.Context, partial string, limit int) ([]string, error)
+	// FindSessionIDsByRawSuffix matches an exact stored ID or a literal
+	// colon/tilde-delimited suffix before applying limit.
+	FindSessionIDsByRawSuffix(ctx context.Context, raw string, limit int) ([]string, error)
+	GetChildSessions(ctx context.Context, parentID string) ([]db.Session, error)
+
+	// Messages.
+	GetMessages(ctx context.Context, sessionID string, from, limit int, asc bool) ([]db.Message, error)
+	GetMessagesWindow(ctx context.Context, sessionID string, w db.MessageWindow) ([]db.Message, error)
+	GetAllMessages(ctx context.Context, sessionID string) ([]db.Message, error)
+	GetResumeModelCounts(ctx context.Context, sessionID string) ([]db.ModelCount, error)
+	GetSessionActivity(ctx context.Context, sessionID string) (*db.SessionActivityResponse, error)
+
+	// Timing.
+	GetSessionTiming(ctx context.Context, sessionID string) (*db.SessionTiming, error)
+
+	// Search.
+	HasFTS(ctx context.Context) bool
+	HasSemantic() bool
+	// Search pages may be shared; callers must not modify them.
+	Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error)
+	SearchSession(ctx context.Context, sessionID, query string) ([]int, error)
+	SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error)
+	ListSecretFindings(ctx context.Context, f db.SecretFindingFilter) (db.SecretFindingPage, error)
+	SecretFindingSource(ctx context.Context, f db.SecretFinding) (string, bool, error)
+
+	// SSE change detection.
+	GetSessionVersion(ctx context.Context, id string) (count int, version int64, ok bool)
+	GetSessionTreeMarker(ctx context.Context, id string) (db.SessionTreeSnapshot, error)
+
+	// Metadata.
+	GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (db.Stats, error)
+	GetProjects(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.ProjectInfo, error)
+	GetActiveProjectLabels(ctx context.Context) ([]string, error)
+	GetAgents(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.AgentInfo, error)
+	GetMachines(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]string, error)
+	GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error)
+	GetMachineLabels(ctx context.Context) (map[string]string, error)
+	GetMachineAliases(ctx context.Context) (map[string]string, error)
+	GetBranches(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.BranchInfo, error)
+	SearchBranchNames(ctx context.Context, q db.BranchQuery) (db.BranchResult, error)
+	ListProjectIdentityObservations(ctx context.Context, labels []string) ([]export.ProjectIdentityObservation, error)
+	BuildProjectIdentityMap(ctx context.Context, labels []string) (map[string]export.ProjectMapEntry, error)
+
+	// Data (archive inventory).
+	GetProjectInventory(ctx context.Context, filter db.ProjectDateFilter) (db.ProjectInventory, error)
+	ListProjectRules(ctx context.Context, machine string) (db.ProjectRules, error)
+	ListArchiveWorktreeCandidates(
+		ctx context.Context, request db.ArchiveWorktreeCandidateRequest,
+	) ([]db.WorktreeReclassificationCandidate, error)
+
+	// Analytics.
+	GetAnalyticsSummary(ctx context.Context, f db.AnalyticsFilter) (db.AnalyticsSummary, error)
+	GetAnalyticsActivity(ctx context.Context, f db.AnalyticsFilter, granularity string) (db.ActivityResponse, error)
+	GetAnalyticsHeatmap(ctx context.Context, f db.AnalyticsFilter, metric string) (db.HeatmapResponse, error)
+	GetAnalyticsProjects(ctx context.Context, f db.AnalyticsFilter) (db.ProjectsAnalyticsResponse, error)
+	GetAnalyticsHourOfWeek(ctx context.Context, f db.AnalyticsFilter) (db.HourOfWeekResponse, error)
+	GetAnalyticsSessionShape(ctx context.Context, f db.AnalyticsFilter) (db.SessionShapeResponse, error)
+	// Tools, Velocity, Signals, and Trends reports may be shared; callers must not modify them.
+	GetAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error)
+	GetAnalyticsSkills(ctx context.Context, f db.AnalyticsFilter, granularity string) (db.SkillsAnalyticsResponse, error)
+	GetAnalyticsVelocity(ctx context.Context, f db.AnalyticsFilter) (db.VelocityResponse, error)
+	GetAnalyticsTopSessions(ctx context.Context, f db.AnalyticsFilter, metric string) (db.TopSessionsResponse, error)
+	GetAnalyticsSignals(ctx context.Context, f db.AnalyticsFilter) (db.SignalsAnalyticsResponse, error)
+	GetAnalyticsSignalSessions(ctx context.Context, f db.AnalyticsFilter, signal string, limit int) (db.SignalSessionsResponse, error)
+	GetTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms []db.TrendTermInput, granularity string) (db.TrendsTermsResponse, error)
+	GetActivityReport(ctx context.Context, f db.AnalyticsFilter, q activity.Query) (activity.Report, error)
+	RecentFileActivity(ctx context.Context, p db.RecentFileActivityParams) (db.RecentFileActivityResult, error)
+
+	// Usage (token cost).
+	GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error)
+	GetHourlyUsage(ctx context.Context, f db.UsageFilter) (db.HourlyUsageResult, error)
+	GetTopSessionsByCost(ctx context.Context, f db.UsageFilter, limit int) ([]db.TopSessionEntry, error)
+	GetUsageSessionCounts(ctx context.Context, f db.UsageFilter) (db.UsageSessionCounts, error)
+	GetUsageMatchingSessionCount(ctx context.Context, f db.UsageFilter) (int, error)
+	GetPlanUsageSessionCounts(ctx context.Context, f db.UsageFilter) (db.PlanUsageSessionCounts, error)
+	GetSessionUsage(ctx context.Context, sessionID string, includeBreakdown bool) (*db.SessionUsage, error)
+	GetSessionPlanUsage(ctx context.Context, sessionID string) (*db.SessionPlanUsage, error)
+
+	// Stars.
+	StarSession(ctx context.Context, sessionID string) (bool, error)
+	UnstarSession(ctx context.Context, sessionID string) error
+	ListStarredSessionIDs(ctx context.Context) ([]string, error)
+	BulkStarSessions(ctx context.Context, sessionIDs []string) error
+
+	// Pins.
+	PinMessage(ctx context.Context, sessionID string, messageID int64, note *string) (int64, error)
+	UnpinMessage(ctx context.Context, sessionID string, messageID int64) error
+	ListPinnedMessages(ctx context.Context, sessionID string, project string) ([]db.PinnedMessage, error)
+
+	// Insights.
+	ListInsights(ctx context.Context, f db.InsightFilter) ([]db.Insight, error)
+	GetInsight(ctx context.Context, id int64) (*db.Insight, error)
+	GetCachedInsight(ctx context.Context, cacheKey string) (*db.Insight, error)
+	InsertInsight(ctx context.Context, s db.Insight) (int64, error)
+	DeleteInsight(ctx context.Context, id int64) error
+
+	// RecallEntries.
+	ListRecallEntries(ctx context.Context, q db.RecallQuery) ([]db.RecallEntry, error)
+	GetRecallEntry(ctx context.Context, id string) (*db.RecallEntry, error)
+	ReviewRecallEntry(
+		ctx context.Context, id string, action db.RecallReviewAction,
+	) (db.RecallEntry, error)
+	QueryRecallEntries(ctx context.Context, q db.RecallQuery) (db.RecallPage, error)
+	RecordRecallQueryEvent(
+		ctx context.Context, event db.RecallQueryEvent,
+	) (string, error)
+	InsertRecallEntry(ctx context.Context, m db.RecallEntry) (string, error)
+	ImportAcceptedRecallEntriesJSONL(ctx context.Context, r io.Reader) (db.RecallImportResult, error)
+	ImportAcceptedRecallEntriesJSONLWithOptions(
+		ctx context.Context, r io.Reader, opts db.RecallImportOptions,
+	) (db.RecallImportResult, error)
+	IngestEvalTrajectory(
+		ctx context.Context, in db.EvalTrajectoryIngest,
+	) (db.EvalTrajectoryIngestResult, error)
+
+	// Session management.
+	RenameSession(ctx context.Context, id string, displayName *string) error
+	SoftDeleteSession(ctx context.Context, id string) error
+	SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
+	RestoreSession(ctx context.Context, id string) (int64, error)
+	DeleteSessionIfTrashed(ctx context.Context, id string) (int64, error)
+	ListTrashedSessions(ctx context.Context) ([]db.Session, error)
+	EmptyTrash(ctx context.Context) (int, error)
+
+	// Upload (local-only; PG returns ErrReadOnly).
+	UpsertSession(ctx context.Context, s db.Session) error
+	UpsertSessionWithMessages(ctx context.Context, s db.Session, msgs []db.Message) error
+	ReplaceSessionMessages(ctx context.Context, sessionID string, msgs []db.Message) error
+	WriteSessionBatchAtomic(ctx context.Context,
+		writes []db.SessionBatchWrite,
+		beforeCommit ...func() error,
+	) (db.SessionBatchResult, error)
+
+	// ReadOnly returns true for remote/PG-backed stores.
+	ReadOnly() bool
+}
+
+// BatchChildUsageStore loads direct children for multiple parent session IDs
+// in one batched read using only the columns needed for usage rollups.
+type BatchChildUsageStore interface {
+	GetChildSessionsForUsage(
+		ctx context.Context, parentIDs []string,
+	) (map[string][]db.UsageDescendant, error)
+}
+
+// ActivityReportArtifactStore is the scalable Activity report extension used
+// by the server and direct CLI. Keeping it separate lets narrow test stores
+// continue implementing Store while all production stores provide artifacts.
+type ActivityReportArtifactStore interface {
+	BuildActivityReportArtifacts(
+		ctx context.Context,
+		f db.AnalyticsFilter,
+		q activity.Query,
+		onProgress activity.ProgressFunc,
+	) (activity.CandidateArtifacts, error)
+}
+
+type ActivityReportProbeStore interface {
+	ActivityReportSourceProbe(ctx context.Context) (activity.SourceProbe, error)
+}
+
+type ActivityReportTokenStore interface {
+	EncodeActivityReportToken(payload []byte) (string, error)
+	DecodeActivityReportToken(token string) ([]byte, error)
+}
+
+// Compile-time checks: *DB satisfies Store and BatchChildUsageStore.
+var (
+	_ Store                = (*DB)(nil)
+	_ BatchChildUsageStore = (*DB)(nil)
+)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -33,7 +34,7 @@ type importCoordinatorHooks struct {
 }
 
 type StoreImportCoordinator struct {
-	database    *db.DB
+	database    *archivedb.DB
 	store       ArtifactStore
 	localOrigin string
 	hooks       *importCoordinatorHooks
@@ -60,7 +61,7 @@ type retainedImportCheckpoint struct {
 }
 
 func NewStoreImportCoordinator(
-	database *db.DB, store ArtifactStore, localOrigin string,
+	database *archivedb.DB, store ArtifactStore, localOrigin string,
 ) *StoreImportCoordinator {
 	return &StoreImportCoordinator{
 		database: database, store: store, localOrigin: localOrigin,

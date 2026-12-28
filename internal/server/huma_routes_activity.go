@@ -13,6 +13,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
@@ -63,8 +64,8 @@ type resolvedActivitySelection struct {
 }
 
 type activityReportBuildInputs struct {
-	artifactStore db.ActivityReportArtifactStore
-	tokenStore    db.ActivityReportTokenStore
+	artifactStore archivedb.ActivityReportArtifactStore
+	tokenStore    archivedb.ActivityReportTokenStore
 	probe         activity.SourceProbe
 }
 
@@ -181,8 +182,8 @@ func (s *Server) buildActivityReport(
 func (s *Server) resolveActivityReportBuildInputs(
 	ctx context.Context, selection resolvedActivitySelection, allSessions bool,
 ) (*activityReportBuildInputs, error) {
-	artifactStore, artifactsOK := s.db.(db.ActivityReportArtifactStore)
-	tokenStore, tokenOK := s.db.(db.ActivityReportTokenStore)
+	artifactStore, artifactsOK := s.db.(archivedb.ActivityReportArtifactStore)
+	tokenStore, tokenOK := s.db.(archivedb.ActivityReportTokenStore)
 	if !artifactsOK || !tokenOK {
 		return nil, nil
 	}
@@ -203,7 +204,7 @@ func (s *Server) resolveActivityReportBuildInputs(
 }
 
 func preflightActivityReportToken(
-	tokenStore db.ActivityReportTokenStore,
+	tokenStore archivedb.ActivityReportTokenStore,
 	selection resolvedActivitySelection,
 	probe activity.SourceProbe,
 	allSessions bool,
@@ -218,7 +219,7 @@ func preflightActivityReportToken(
 }
 
 func (s *Server) activitySourceProbe(ctx context.Context) (activity.SourceProbe, error) {
-	probeStore, ok := s.db.(db.ActivityReportProbeStore)
+	probeStore, ok := s.db.(archivedb.ActivityReportProbeStore)
 	if !ok {
 		return activity.SourceProbe{}, nil
 	}
@@ -227,7 +228,7 @@ func (s *Server) activitySourceProbe(ctx context.Context) (activity.SourceProbe,
 
 func (s *Server) buildActivityArtifacts(
 	ctx context.Context,
-	artifactStore db.ActivityReportArtifactStore,
+	artifactStore archivedb.ActivityReportArtifactStore,
 	selection resolvedActivitySelection,
 	probe activity.SourceProbe,
 	onProgress activity.ProgressFunc,
@@ -268,7 +269,7 @@ func (s *Server) buildActivityArtifacts(
 // session page in the order sessionPage asks for.
 func (s *Server) prepareActivityReport(
 	selection resolvedActivitySelection,
-	tokenStore db.ActivityReportTokenStore,
+	tokenStore archivedb.ActivityReportTokenStore,
 	artifacts activity.CandidateArtifacts,
 	probe activity.SourceProbe,
 	sessionPage activity.SessionPageOptions,

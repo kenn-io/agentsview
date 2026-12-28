@@ -13,6 +13,7 @@ import (
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -74,7 +75,7 @@ func BenchmarkVectorPush(b *testing.B) {
 	ctx := b.Context()
 	dsn, database := chtest.FreshDatabase(b)
 	target := Target{URL: dsn, Database: database}
-	local, err := db.Open(ctx, filepath.Join(b.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(b.TempDir(), "local.db")))
 	require.NoError(b, err)
 	b.Cleanup(func() { require.NoError(b, local.Close()) })
 	source := &fakeVectorSource{

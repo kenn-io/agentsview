@@ -6,13 +6,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 // SeedToolSequencesExample writes the recovered Grep-to-Read sequence used by
 // the HTTP and backend parity tests.
 func SeedToolSequencesExample(
-	t *testing.T, d *db.DB, sessionID string, options ...func(*db.Session),
+	t *testing.T, d *archivedb.DB, sessionID string, options ...func(*db.Session),
 ) {
 	t.Helper()
 	seedOptions := []func(*db.Session){func(s *db.Session) {
@@ -29,7 +30,7 @@ func SeedToolSequencesExample(
 
 // SeedToolSequencesParity adds retained-evidence, incomplete and long streamed
 // cases to the basic recovery example used by the backend parity tests.
-func SeedToolSequencesParity(t *testing.T, d *db.DB) []string {
+func SeedToolSequencesParity(t *testing.T, d *archivedb.DB) []string {
 	t.Helper()
 	const exampleID = "tool-sequences-parity"
 	const evidenceID = "tool-sequences-parity-evidence"
@@ -87,7 +88,7 @@ func SeedToolSequencesParity(t *testing.T, d *db.DB) []string {
 }
 
 func seedToolSequenceParitySession(
-	t *testing.T, d *db.DB, sessionID, termination string, messages []db.Message,
+	t *testing.T, d *archivedb.DB, sessionID, termination string, messages []db.Message,
 ) {
 	t.Helper()
 	startedAt := "2026-04-26T10:00:00Z"

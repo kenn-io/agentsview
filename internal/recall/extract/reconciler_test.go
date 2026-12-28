@@ -6,10 +6,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
-func seedServedGeneratedEntry(t *testing.T, d *db.DB, fp, sessionID, entryID string) {
+func seedServedGeneratedEntry(t *testing.T, d *archivedb.DB, fp, sessionID, entryID string) {
 	t.Helper()
 	_, err := d.InsertExtractedRecallEntries(t.Context(), []db.RecallEntry{{
 		ID: entryID, Type: "fact", ReviewState: "unreviewed_auto",

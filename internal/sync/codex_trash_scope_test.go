@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -40,7 +41,7 @@ func TestLegacyCodexTrashScopeSurvivesReturningPage(t *testing.T) {
 			_, err = raw.ExecContext(ctx, "PRAGMA user_version=130")
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
-			reopened, err := db.OpenIsolated(ctx, path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			engine := newCodexRevertEngine(t, reopened, root, archived)
@@ -114,7 +115,7 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			_, err = raw.ExecContext(ctx, "PRAGMA user_version=124")
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
-			reopened, err := db.OpenIsolated(ctx, path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			engine := newCodexRevertEngine(t, reopened, root)

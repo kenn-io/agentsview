@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -477,7 +478,7 @@ func TestSessionListModelFilterAndModelsColumn(t *testing.T) {
 		sessionSeed{id: "sol-session", project: "proj"},
 		sessionSeed{id: "other-session", project: "proj"},
 	)
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	for id, model := range map[string]string{"sol-session": "gpt-6.1-sol", "other-session": "claude-opus-5-5"} {
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{

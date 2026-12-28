@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -13,7 +14,7 @@ import (
 // verify the handlers map the sentinel error to 501 Not
 // Implemented without spinning up a real PG instance.
 type readOnlyUsageSpy struct {
-	db.Store
+	archivedb.Store
 }
 
 func (readOnlyUsageSpy) GetDailyUsage(

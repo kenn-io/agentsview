@@ -5,7 +5,7 @@ import (
 	"log"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -17,7 +17,7 @@ const (
 	pricingRefreshJitter   = 5 * time.Minute
 )
 
-func pricingRefreshJob(database *db.DB, engine *agentsync.Engine) poller.Job {
+func pricingRefreshJob(database *archivedb.DB, engine *agentsync.Engine) poller.Job {
 	return poller.Job{
 		Name:       pricingRefreshJobName,
 		Interval:   pricingRefreshInterval,

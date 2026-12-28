@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 
@@ -140,7 +141,7 @@ func (s *Server) humaSearchContent(
 	logMode := string(in.Mode)
 	defer func() {
 		wait := "n/a"
-		if _, ok := s.db.(*db.DB); ok {
+		if _, ok := s.db.(*archivedb.DB); ok {
 			wait = db.ContentScanWait(ctx).String()
 		}
 		status := "ok"

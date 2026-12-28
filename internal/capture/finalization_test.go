@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -219,7 +220,7 @@ func TestCompletedRetryKeepsPriorFailureWhenSealingExpires(t *testing.T) {
 }
 
 func TestFinishIngestedResultClassifiesArchiveCloseFailure(t *testing.T) {
-	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db")))
 	require.NoError(t, err)
 	rows, err := database.Reader().Query(t.Context(), "SELECT 1")
 	require.NoError(t, err)
@@ -288,7 +289,7 @@ func TestOpenCaptureEngineRebuildsInterruptedScratchArchive(t *testing.T) {
 func TestFinishIngestedResultBoundsArchiveCloseByFinalizationDeadline(
 	t *testing.T,
 ) {
-	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db")))
 	require.NoError(t, err)
 	rows, err := database.Reader().Query(t.Context(), "SELECT 1")
 	require.NoError(t, err)

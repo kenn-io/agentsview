@@ -10,13 +10,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-func testDB(t *testing.T) *db.DB {
+func testDB(t *testing.T) *archivedb.DB {
 	t.Helper()
-	d, err := db.Open(t.Context(), t.TempDir()+"/test.db")
+	d, err := archivedb.Wrap(db.Open(t.Context(), t.TempDir()+"/test.db"))
 	require.NoError(t, err, "opening test db")
 	t.Cleanup(func() { d.Close() })
 	return d

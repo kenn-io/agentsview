@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -31,7 +32,7 @@ func TestAssetsCapJob(t *testing.T) {
 		when := time.Unix(int64(i+1), 0)
 		require.NoError(t, os.Chtimes(path, when, when))
 	}
-	database, err := db.Open(t.Context(), filepath.Join(dir, "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dir, "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "cap", Project: "demo", Agent: "test"}))
@@ -77,7 +78,7 @@ func TestAssetsCapDirectSyncAndPrePush(t *testing.T) {
 
 func TestAssetsCapJobSerializesWithoutSync(t *testing.T) {
 	dir := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(dir, "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dir, "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	srv := server.New(config.Config{DataDir: dir}, database, nil)

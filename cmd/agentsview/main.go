@@ -24,6 +24,7 @@ import (
 	"github.com/cenkalti/backoff/v7"
 	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
@@ -284,7 +285,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	startupProgress.SetPhase("opening database")
 	databaseProgress := newResyncProgressPrinter(os.Stdout, time.Now)
-	database, writeLock, err := openServeDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	database, writeLock, err := openServeDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 		return openDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, func(p db.OpenProgress) {
 			if p.ResyncRequired {
 				fmt.Println(p.Detail)
@@ -1535,7 +1536,7 @@ func pathWithinRoot(path, root string) bool {
 // reported failure is surfaced without re-running.
 func newForegroundSyncRunner(
 	daemonCtx context.Context,
-	cfg config.Config, engine *sync.Engine, database *db.DB, lock *writeOwnerLock,
+	cfg config.Config, engine *sync.Engine, database *archivedb.DB, lock *writeOwnerLock,
 ) server.LocalSyncRunner {
 	return func(
 		ctx context.Context, progress func(sync.Progress),
@@ -1575,7 +1576,7 @@ func newForegroundSyncRunner(
 // reported failure is surfaced without re-running.
 func newForegroundResyncRunner(
 	daemonCtx context.Context,
-	cfg config.Config, engine *sync.Engine, database *db.DB,
+	cfg config.Config, engine *sync.Engine, database *archivedb.DB,
 ) server.LocalResyncRunner {
 	return func(
 		ctx context.Context, progress func(sync.Progress),
@@ -1625,7 +1626,7 @@ func newForegroundResyncRunner(
 // newForegroundCompactRunner keeps archive compaction behind the same
 // non-blocking maintenance barrier as user-triggered sync and resync.
 func newForegroundCompactRunner(
-	engine *sync.Engine, database *db.DB,
+	engine *sync.Engine, database *archivedb.DB,
 ) server.LocalCompactRunner {
 	return func(
 		ctx context.Context, options db.CompactOptions,
@@ -1670,7 +1671,7 @@ func runWorkerResyncBuild(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	progress func(sync.Progress),
 	full bool,
 	startupReady chan struct{},
@@ -2069,11 +2070,11 @@ func rotateLogFile(path string, limit int64) {
 	_ = os.Truncate(path, 0)
 }
 
-func openDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
+func openDB(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 	return openDBWithProgress(ctx, cfg, nil)
 }
 
-func openDBWithProgress(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*db.DB, error) {
+func openDBWithProgress(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*archivedb.DB, error) {
 	return openDBWithOpener(ctx, cfg, db.OpenWithProgress, progress)
 }
 
@@ -2081,13 +2082,13 @@ func openDBWithOpener(
 	ctx context.Context, cfg config.Config,
 	open func(context.Context, string, config.ArchiveContent, db.OpenProgressFunc, ...db.OpenOption) (*db.DB, error),
 	progress db.OpenProgressFunc, opts ...db.OpenOption,
-) (*db.DB, error) {
+) (*archivedb.DB, error) {
 	if err := clearUsageOnlyVectors(ctx, cfg); err != nil {
 		return nil, err
 	}
 	applyClassifierConfig(cfg)
 	options := append(localArchiveOpenOptions(cfg), opts...)
-	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, options...)
+	database, err := archivedb.Wrap(open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, options...))
 	if err != nil {
 		return nil, err
 	}
@@ -2132,15 +2133,15 @@ func adoptLocalInstallation(cfg config.Config) func(context.Context, *db.DB) err
 	}
 }
 
-func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
+func openReadOnlyDB(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, false)
 }
 
-func openReadOnlyDBAllowScoped(ctx context.Context, cfg config.Config) (*db.DB, error) {
+func openReadOnlyDBAllowScoped(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, true)
 }
 
-func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, allowScoped bool) (*db.DB, error) {
+func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, allowScoped bool) (*archivedb.DB, error) {
 	applyClassifierConfig(cfg)
 	hosted := cfg.HostedRawMode()
 	if hosted {
@@ -2148,9 +2149,9 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 			return nil, err
 		}
 	}
-	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	database, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 	if hosted && errors.Is(err, os.ErrNotExist) {
-		database, err = db.OpenEmptyReadOnly(ctx)
+		database, err = archivedb.Wrap(db.OpenEmptyReadOnly(ctx))
 	}
 	if err != nil {
 		if db.IsSchemaUpgradeRequired(err) {
@@ -2237,7 +2238,7 @@ func staleClientUpgradeHint() string {
 func openWriteDB(
 	ctx context.Context,
 	cfg config.Config,
-) (*db.DB, *writeOwnerLock, error) {
+) (*archivedb.DB, *writeOwnerLock, error) {
 	return openWriteDBWith(ctx, cfg, openDB)
 }
 
@@ -2246,8 +2247,8 @@ func openWriteDB(
 // startup can require an ownership choice.
 func openWriteDBWith(
 	ctx context.Context, cfg config.Config,
-	openArchive func(context.Context, config.Config) (*db.DB, error),
-) (*db.DB, *writeOwnerLock, error) {
+	openArchive func(context.Context, config.Config) (*archivedb.DB, error),
+) (*archivedb.DB, *writeOwnerLock, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
 	}
@@ -2393,7 +2394,7 @@ func acquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func()
 // If database.Close fails, both locks and the runtime record remain held until
 // process exit while the surviving SQLite connection stays open.
 func finishServeWriteOwnership(
-	database *db.DB,
+	database *archivedb.DB,
 	writeLock *writeOwnerLock,
 	runtimeRecordDataDir string,
 	releaseOwnerLock func(),
@@ -2409,11 +2410,11 @@ func finishServeWriteOwnership(
 	}
 }
 
-func closeWriteDB(database *db.DB, lock *writeOwnerLock) {
+func closeWriteDB(database *archivedb.DB, lock *writeOwnerLock) {
 	_ = closeWriteDBResult(database, lock)
 }
 
-func closeWriteDBResult(database *db.DB, lock *writeOwnerLock) bool {
+func closeWriteDBResult(database *archivedb.DB, lock *writeOwnerLock) bool {
 	if database != nil {
 		if err := database.Close(); err != nil {
 			// A failed close means a connection may still hold the SQLite
@@ -2437,7 +2438,7 @@ func closeWriteDBResult(database *db.DB, lock *writeOwnerLock) bool {
 func mustOpenWriteDB(
 	ctx context.Context,
 	cfg config.Config,
-) (*db.DB, *writeOwnerLock) {
+) (*archivedb.DB, *writeOwnerLock) {
 	database, lock, err := openWriteDB(ctx, cfg)
 	if err != nil {
 		fatal("opening writable database: %v", err)
@@ -3779,7 +3780,7 @@ func startPeriodicSync(
 	cfg config.Config,
 	ingestion *daemonIngestion,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *writeOwnerLock,
 	idleTracker *server.IdleTracker,
 	validRemotes bool,
@@ -3834,7 +3835,7 @@ func startArchiveAudit(
 	ctx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *writeOwnerLock,
 	idleTracker *server.IdleTracker,
 	emitter sync.Emitter,
@@ -3970,7 +3971,7 @@ func runArchiveAudit(
 	ctx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *writeOwnerLock,
 	emitter sync.Emitter,
 	startupReady chan struct{},
@@ -4148,7 +4149,7 @@ func runScheduledSyncPass(
 func startRemoteHostSync(
 	ctx context.Context,
 	cfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *sync.Engine,
 	rh config.RemoteHost,
 	emitter sync.Emitter,
@@ -4159,7 +4160,7 @@ func startRemoteHostSync(
 		func(
 			ctx context.Context,
 			cfg config.Config,
-			database *db.DB,
+			database *archivedb.DB,
 			rh config.RemoteHost,
 			full bool,
 		) (remotesync.SyncStats, error) {
@@ -4178,7 +4179,7 @@ type remoteSyncExclusiveRunner interface {
 type remoteSyncRunner func(
 	context.Context,
 	config.Config,
-	*db.DB,
+	*archivedb.DB,
 	config.RemoteHost,
 	bool,
 ) (remotesync.SyncStats, error)
@@ -4192,7 +4193,7 @@ const scheduledRemoteSyncTimeout = time.Hour
 func remoteHostSyncFunc(
 	ctx context.Context,
 	cfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	runner remoteSyncExclusiveRunner,
 	rh config.RemoteHost,
 	runRemote remoteSyncRunner,
@@ -4255,7 +4256,7 @@ func runRemoteHostSyncLoop(
 }
 
 func recomputePendingSessions(
-	ctx context.Context, engine *sync.Engine, database *db.DB,
+	ctx context.Context, engine *sync.Engine, database *archivedb.DB,
 ) {
 	cutoff := time.Now().Add(-signals.RecencyWindow).
 		UTC().Format(time.RFC3339)

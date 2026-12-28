@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -48,7 +49,7 @@ func launchedRunResult(output string) string {
 	return `{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-10-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":` + strconv.Quote(output) + `}]}}` + "\n"
 }
 
-func childIDs(t *testing.T, database *db.DB, parent string) []string {
+func childIDs(t *testing.T, database *archivedb.DB, parent string) []string {
 	t.Helper()
 	children, err := database.GetChildSessions(t.Context(), parent)
 	require.NoError(t, err)
@@ -142,7 +143,7 @@ func TestLaunchedRunLinksArchivedRunAfterReparse(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(launcher), launchedClaudeID+".jsonl"), []byte(`{"type":"user","uuid":"c1","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"Review"}}`+"\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.AgentDirs[parser.AgentCodex][0], "rollout-2026-10-01T09-00-00-"+codexLauncher+".jsonl"), []byte(testjsonl.CodexSessionMetaJSON(codexLauncher, "/workspace/project", "cli", "2026-10-01T09:00:00Z")+"\n"+testjsonl.CodexMsgJSON("user", "Review", "2026-10-01T09:00:00Z")+"\n"+testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", map[string]any{"cmd": "claude -p --session-id " + launchedClaudeID}, "2026-10-01T09:00:01Z")+"\n"), 0o600))
 	archive := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(ctx, archive)
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, archive))
 	require.NoError(t, err)
 	engine := sync.NewEngine(ctx, database, cfg)
 	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
@@ -156,7 +157,7 @@ func TestLaunchedRunLinksArchivedRunAfterReparse(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	database, err = db.OpenIsolated(ctx, archive)
+	database, err = archivedb.Wrap(db.OpenIsolated(ctx, archive))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	assert.Empty(t, childIDs(t, database, "launcher"))

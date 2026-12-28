@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gofrs/flock"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -23,7 +24,7 @@ import (
 type codexReadCallback func(map[string]bool, []string, []string, func(context.Context, string, int64) ([]byte, error), CodexAncestry) error
 
 // HasRetainedSession is a routing hint; Retained rechecks the binding inside its transaction.
-func HasRetainedSession(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, provider, native string) (bool, error) {
+func HasRetainedSession(ctx context.Context, cfg config.Config, database *archivedb.DB, session *db.Session, provider, native string) (bool, error) {
 	if database == nil {
 		return false, nil
 	}
@@ -42,7 +43,7 @@ func HasRetainedSession(ctx context.Context, cfg config.Config, database *db.DB,
 
 // Retained reconstructs a local retained source or a configured directory attachment.
 // The reader and transaction are closed before the independent scratch tree is returned.
-func Retained(ctx context.Context, cfg config.Config, database *db.DB, sessionID, device, native, provider, stored string, owners []db.ArchiveSessionProvenance, limit int64, use codexReadCallback) (tree *rawderive.Materialization, primary, source string, retErr error) {
+func Retained(ctx context.Context, cfg config.Config, database *archivedb.DB, sessionID, device, native, provider, stored string, owners []db.ArchiveSessionProvenance, limit int64, use codexReadCallback) (tree *rawderive.Materialization, primary, source string, retErr error) {
 	defer func() {
 		if retErr != nil && tree != nil {
 			retErr = errors.Join(retErr, tree.Cleanup())

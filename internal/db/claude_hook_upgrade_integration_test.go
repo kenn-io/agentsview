@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -71,7 +72,7 @@ func TestClaudeHookOutputUpgradePreservesArchive(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, needsResync)
 	assert.False(t, fullRebuild)
-	reopened, err := db.OpenIsolated(ctx, archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	// The writable reopen promotes the scoped upgrade instead of marking the

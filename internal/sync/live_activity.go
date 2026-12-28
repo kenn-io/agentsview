@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -152,7 +153,7 @@ func NewLiveActivityPoller(
 }
 
 // DBLiveActivityLookup finds one stored session's source in the archive.
-func DBLiveActivityLookup(database *db.DB) LiveActivityLookup {
+func DBLiveActivityLookup(database *archivedb.DB) LiveActivityLookup {
 	return func(
 		ctx context.Context,
 		fullSessionID string,
@@ -175,7 +176,7 @@ func DBLiveActivityLookup(database *db.DB) LiveActivityLookup {
 // roots produced: those attributed to localMachine or to the machine label of
 // one of the agent's configured roots in sourceMachines.
 func DBRecentSessionLookup(
-	database *db.DB,
+	database *archivedb.DB,
 	localMachine string,
 	sourceMachines map[parser.AgentType]map[string]string,
 ) LiveActivityRecentLookup {
@@ -919,7 +920,7 @@ func sortedLiveActivityKeys[V any](values map[string]V) []string {
 // this: Codex rows fold in session_index.jsonl's mtime, which a rename sets on
 // every file of the thread at once.
 func liveActivitySession(
-	ctx context.Context, database *db.DB, id string,
+	ctx context.Context, database *archivedb.DB, id string,
 ) (*db.Session, error) {
 	session, err := database.GetSessionFull(ctx, id)
 	if err != nil {

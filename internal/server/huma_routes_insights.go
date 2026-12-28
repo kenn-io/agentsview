@@ -13,6 +13,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/publish"
@@ -59,7 +60,7 @@ type insightGenerationCapableStore interface {
 	InsightGenerationAvailable() bool
 }
 
-func supportsInsightGeneration(store db.Store) bool {
+func supportsInsightGeneration(store archivedb.Store) bool {
 	if store == nil {
 		return false
 	}

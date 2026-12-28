@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -18,7 +19,7 @@ func TestProjectScopeMoveCandidatesStayBoundedByChangedBatch(t *testing.T) {
 	candidateIDs := func(t *testing.T, oldSessionCount int) []string {
 		t.Helper()
 
-		local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+		local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, local.Close()) })
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -345,7 +346,7 @@ func (h *HostedStore) GetSessionUsageRows(ctx context.Context, aliases []string)
 }
 
 var (
-	_ db.ActivityReportArtifactStore = (*HostedStore)(nil)
-	_ db.ActivityReportProbeStore    = (*HostedStore)(nil)
-	_ db.ActivityReportTokenStore    = (*HostedStore)(nil)
+	_ archivedb.ActivityReportArtifactStore = (*HostedStore)(nil)
+	_ archivedb.ActivityReportProbeStore    = (*HostedStore)(nil)
+	_ archivedb.ActivityReportTokenStore    = (*HostedStore)(nil)
 )

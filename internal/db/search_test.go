@@ -2138,3 +2138,11 @@ func TestSearchMessageSnippetLookupByPrimaryKey(t *testing.T) {
 	}
 	assert.NotContains(t, joined, "message_search_content", joined)
 }
+
+func searchResultIDs(results []SearchResult) []string {
+	ids := make([]string, len(results))
+	for i, result := range results {
+		ids[i] = result.SessionID
+	}
+	return ids
+}

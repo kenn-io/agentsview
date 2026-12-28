@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -75,7 +76,7 @@ func TestRemoteCodexAliasTitleSurvivesArchiveImport(t *testing.T) {
 	extracted := t.TempDir()
 	_, err = ExtractTarStream(t.Context(), &archive, extracted)
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	localProvider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{

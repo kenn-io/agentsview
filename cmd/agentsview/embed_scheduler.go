@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
@@ -445,7 +446,7 @@ type searcherAdapter struct {
 type recallSearcherAdapter struct {
 	ix       *vector.Index
 	enc      kitvec.EncodeFunc
-	database *db.DB
+	database *archivedb.DB
 	cfg      config.Config
 }
 
@@ -819,7 +820,7 @@ func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterva
 // setupVectorServing acquires vectors.write.lock, opens vectors.db
 // read-write, builds the embeddings encoder and Manager, wires database's
 // semantic searcher, and constructs the after-sync scheduler. database is
-// passed directly as the Manager's UnitSource since *db.DB already
+// passed directly as the Manager's UnitSource since *archivedb.DB already
 // implements vector.UnitSource.
 //
 // The write lock is held for the daemon's lifetime (released by the
@@ -831,7 +832,7 @@ func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterva
 // briefly and, failing that, disables vector serving for this run — logging
 // a warning — rather than blocking or failing daemon startup.
 func setupVectorServing(
-	ctx context.Context, cfg config.Config, database *db.DB,
+	ctx context.Context, cfg config.Config, database *archivedb.DB,
 	idle *server.IdleTracker,
 ) (vectorServing, error) {
 	if cfg.HostedRawMode() {
@@ -1052,7 +1053,7 @@ func recallBackstop(cfg config.Config, configured time.Duration) time.Duration {
 // no-op cases above, and the degraded-on-error case); otherwise the
 // caller must call it when done with d to release the read-only index
 // handle.
-func installDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.DB) func() error {
+func installDirectVectorSearcher(ctx context.Context, cfg config.Config, d *archivedb.DB) func() error {
 	if cfg.HostedRawMode() || cfg.ArchiveContent.UsageOnly() || d.ArchiveContent().UsageOnly() || !cfg.Vector.Enabled {
 		return nil
 	}

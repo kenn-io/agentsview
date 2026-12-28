@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -21,7 +22,7 @@ func BenchmarkResyncWithoutSourceRoots(b *testing.B) {
 				b.StopTimer()
 				ctx := b.Context()
 				root := b.TempDir()
-				archive, err := db.OpenIsolated(ctx, filepath.Join(root, "archive.db"))
+				archive, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(root, "archive.db")))
 				require.NoError(b, err)
 				// Metadata-only orphans allow an empty discovery to rebuild.
 				require.NoError(b, archive.Update(ctx, func(tx *sql.Tx) error {

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -38,9 +39,9 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 			orig := wireReplicaReadVectorSearchFn
 			var adopted config.Config
 			var warmer *queryWarmer
-			wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, got db.Store, gotWarmer *queryWarmer) {
+			wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, got archivedb.Store, gotWarmer *queryWarmer) {
 				warmer = gotWarmer
-				assert.Same(t, db.Store(store), got)
+				assert.Same(t, archivedb.Store(store), got)
 				assert.Equal(t, "pg", backend.Name())
 				require.NotNil(t, cfg.DeploymentEmbeddings, "PG vector reads need the deployment embeddings transport")
 				var err error
@@ -177,11 +178,11 @@ func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 	stubPGReadStore(t, fakeStore)
 
 	var gotCfg config.Config
-	var gotStore db.Store
+	var gotStore archivedb.Store
 	var gotBackend storage.Replica
 	calls := 0
 	orig := wireReplicaReadVectorSearchFn
-	wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, store db.Store, _ *queryWarmer) {
+	wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, store archivedb.Store, _ *queryWarmer) {
 		calls++
 		gotCfg = cfg
 		gotBackend = backend
@@ -200,7 +201,7 @@ func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	require.Equal(t, 1, calls, "vector wiring must run exactly once per service")
-	assert.Same(t, db.Store(fakeStore), gotStore,
+	assert.Same(t, archivedb.Store(fakeStore), gotStore,
 		"wiring must target the store the service serves reads from")
 	assert.Equal(t, "pg", gotBackend.Name())
 	assert.True(t, gotCfg.Vector.Enabled,

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -18,7 +19,7 @@ func TestOpenHandsToolFailureUpgrade(t *testing.T) {
 	require.NoError(t, os.CopyFS(root, os.DirFS("../parser/testdata/data-version-corpus/openhands")))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenHands: {root}}, Machine: "local", DisableSignalRecomputation: true}
-	database, err := db.OpenIsolated(ctx, path)
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	engine := NewEngine(ctx, database, cfg)
 	stats := engine.SyncAll(ctx, nil)
@@ -38,7 +39,7 @@ func TestOpenHandsToolFailureUpgrade(t *testing.T) {
 	}))
 	require.NoError(t, database.Close())
 
-	reopened, err := db.OpenIsolated(ctx, path)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	upgraded := NewEngine(ctx, reopened, cfg)

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -13,7 +14,7 @@ import (
 // farthest-east (UTC+14) and farthest-west (UTC-12) timezones, messages
 // without a timestamp, a second project, and a prompt whose answering model
 // replies three days after the range. Use AssertTrendsWindow after pushing it.
-func SeedTrendsWindow(t *testing.T, d *db.DB) {
+func SeedTrendsWindow(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	seed := func(id, project, started string, msgs ...db.Message) {
 		SeedSession(t, d, id, project, func(s *db.Session) {
@@ -65,7 +66,7 @@ func SeedTrendsWindow(t *testing.T, d *db.DB) {
 
 // AssertTrendsWindow checks store's term counts for the SeedTrendsWindow
 // fixture against the counts the archive defines.
-func AssertTrendsWindow(t *testing.T, store db.Store) {
+func AssertTrendsWindow(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	terms, err := db.ParseTrendTerms([]string{"kiri", "baker", "fallback", "prompt", "reply"})
 	require.NoError(t, err)
@@ -121,7 +122,7 @@ func AssertTrendsWindow(t *testing.T, store db.Store) {
 }
 
 // AssertTrendsPartsReuse checks the persisted result across reopen and rewrite.
-func AssertTrendsPartsReuse(t *testing.T, open func(bool) db.Store, change func(string)) {
+func AssertTrendsPartsReuse(t *testing.T, open func(bool) archivedb.Store, change func(string)) {
 	t.Helper()
 	terms, err := db.ParseTrendTerms([]string{"fallback", "offset"})
 	require.NoError(t, err)
@@ -185,7 +186,7 @@ func AssertTrendsPartsReuse(t *testing.T, open func(bool) db.Store, change func(
 }
 
 // ChangeTrendsWindow changes one session for retention tests; a rewrite keeps its timestamp.
-func ChangeTrendsWindow(t *testing.T, d *db.DB, action string) {
+func ChangeTrendsWindow(t *testing.T, d *archivedb.DB, action string) {
 	t.Helper()
 	switch action {
 	case "rewrite":

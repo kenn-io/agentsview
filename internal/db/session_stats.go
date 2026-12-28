@@ -231,12 +231,12 @@ func statsWindowSQL(col string, from, to time.Time) (string, []any) {
 	from, to = from.UTC(), to.UTC()
 	instant, bound := sqliteInstant(col), sqliteInstant("?")
 	return col + " >= ? AND " + col + " <= ? AND " +
-		instant + " >= " + bound + " AND " + instant + " < " + bound, []any{
-		from.Format("2006-01-02T15:04:05"),
-		to.Format(time.RFC3339),
-		from.Format(time.RFC3339Nano),
-		to.Format(time.RFC3339Nano),
-	}
+			instant + " >= " + bound + " AND " + instant + " < " + bound, []any{
+			from.Format("2006-01-02T15:04:05"),
+			to.Format(time.RFC3339),
+			from.Format(time.RFC3339Nano),
+			to.Format(time.RFC3339Nano),
+		}
 }
 
 func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents bool) (string, []any) {
@@ -388,8 +388,7 @@ func computeVelocity(s *SessionStats, accum *velocityAccumulator) {
 		Mean: accum.firstResponseMean(),
 	}
 	if accum.activeMinutes > 0 {
-		s.Velocity.MessagesPerActiveHour =
-			float64(accum.totalMsgs) / (accum.activeMinutes / 60.0)
+		s.Velocity.MessagesPerActiveHour = float64(accum.totalMsgs) / (accum.activeMinutes / 60.0)
 	}
 }
 
@@ -721,8 +720,7 @@ func applySubagentInclusiveTotals(
 	// rows and exclude subagents. The remainder is the subagent count,
 	// which keeps the partition sessions_all == human + automation +
 	// subagent intact.
-	s.Totals.SessionsSubagent =
-		sessions - s.Totals.SessionsHuman - s.Totals.SessionsAutomation
+	s.Totals.SessionsSubagent = sessions - s.Totals.SessionsHuman - s.Totals.SessionsAutomation
 }
 
 // pickMaxLabel returns the key with the strictly highest count.
@@ -1081,8 +1079,7 @@ func computeCacheEconomics(stats *SessionStats, ids, rootIDs []string, facts ses
 		return nil
 	}
 	if denominatorSum > 0 {
-		ce.CacheHitRatio.Overall =
-			float64(cacheReadSum) / float64(denominatorSum)
+		ce.CacheHitRatio.Overall = float64(cacheReadSum) / float64(denominatorSum)
 	}
 	ce.DollarsSpent = dollarsSpent
 	// Negative savings are a legitimate outcome for write-heavy

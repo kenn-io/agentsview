@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 )
@@ -52,10 +53,14 @@ func TestFrictionSessionVersionPreventsStaleSave(t *testing.T) {
 	require.Len(t, subjects, 1)
 	_, err = pg.ExecContext(ctx, `UPDATE sessions SET ended_at = '2026-09-16T12:00:00Z' WHERE id = 'session'`)
 	require.NoError(t, err)
-	digest := db.FrictionDigest{Date: "2026-09-15", Timezone: "UTC", BuiltAt: time.Now(), Revision: 1,
-		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"), Markdown: []byte("digest"), SessionsScanned: 1}
-	members := []db.FrictionDigestSubject{{SubjectID: "session", Date: digest.Date,
-		SubjectKind: friction.SubjectSession, SessionVersion: subjects[0].SessionVersion}}
+	digest := db.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", BuiltAt: time.Now(), Revision: 1,
+		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"), Markdown: []byte("digest"), SessionsScanned: 1,
+	}
+	members := []db.FrictionDigestSubject{{
+		SubjectID: "session", Date: digest.Date,
+		SubjectKind: friction.SubjectSession, SessionVersion: subjects[0].SessionVersion,
+	}}
 	err = store.SaveFrictionDigest(ctx, digest, members, nil)
 	require.ErrorIs(t, err, db.ErrFrictionSubjectsChanged)
 	stored, err := store.GetFrictionDigest(ctx, digest.Date)
@@ -85,7 +90,7 @@ type frictionReviewStore interface {
 	UpdateFrictionDigestRender(ctx context.Context, date string, md, summary []byte, revision int) error
 }
 
-func openFrictionParityStores(t *testing.T) (*db.DB, *Store) {
+func openFrictionParityStores(t *testing.T) (*archivedb.DB, *Store) {
 	t.Helper()
 	const schema = "agentsview_friction_digest_test"
 	pgURL := testPGSchemaURL(t, schema)
@@ -101,7 +106,7 @@ func openFrictionParityStores(t *testing.T) (*db.DB, *Store) {
 		require.NoError(t, EnsureSchema(ctx, pg, schema))
 	}
 
-	local, err := db.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	seed := func(id, ended string, parent *string) {

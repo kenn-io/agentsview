@@ -7,6 +7,7 @@ import (
 	"strings"
 	gosync "sync"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -106,7 +107,7 @@ func (e *Engine) missingMemberTombstoneAllowed(
 	if e.cwdFilter.empty() {
 		return true, nil
 	}
-	store := db.Store(e.db)
+	store := archivedb.Store(e.db)
 	if e.archiveStore != nil {
 		store = e.archiveStore
 	}
@@ -336,7 +337,7 @@ func (e *Engine) reconcileSkippedSourceCwd(ctx context.Context, r syncJob) (bool
 }
 
 func (e *Engine) applyDeferredSourceCwd(ctx context.Context,
-	target *db.DB, batch *sourceCwdReconciliationBatch,
+	target *archivedb.DB, batch *sourceCwdReconciliationBatch,
 ) (int, error) {
 	if batch == nil {
 		return 0, nil

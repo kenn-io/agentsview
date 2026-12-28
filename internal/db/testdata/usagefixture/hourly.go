@@ -3,6 +3,7 @@
 package usagefixture
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -88,9 +89,14 @@ func SeedHourlyParity(t *testing.T, local *db.DB, prefix string) {
 	}))
 }
 
+type usageReader interface {
+	GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error)
+	GetHourlyUsage(ctx context.Context, f db.UsageFilter) (db.HourlyUsageResult, error)
+}
+
 // CheckHourlyParity asserts that remote matches SQLite on hourly buckets and
 // totals and agrees with its own GetDailyUsage across all seeded scenarios.
-func CheckHourlyParity(t *testing.T, local, remote db.Store) {
+func CheckHourlyParity(t *testing.T, local, remote usageReader) {
 	t.Helper()
 	cases := []struct {
 		name       string

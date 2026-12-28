@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/readbase"
@@ -37,7 +38,7 @@ const (
 // and executes the pre-change single-ID 65-column direct FINAL queries for
 // GetChildSessions and GetSessionTreeMarker.
 type legacyChildWalkOnly struct {
-	db.Store
+	archivedb.Store
 	usageRows func(context.Context, []string) (*activity.SessionUsageRows, error)
 	raw       *Store
 }

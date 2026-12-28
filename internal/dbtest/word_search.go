@@ -7,11 +7,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 // SeedWordSearch creates exact, partial, and nonmatching search results.
-func SeedWordSearch(t *testing.T, d *db.DB) {
+func SeedWordSearch(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	for i, entry := range []struct{ id, text, result string }{
 		{"exact", "invoice rounding decision", ""},
@@ -68,7 +69,7 @@ func SeedWordSearch(t *testing.T, d *db.DB) {
 }
 
 // AssertMirrorWordAccents checks the mirrors' literal accent matching.
-func AssertMirrorWordAccents(t *testing.T, store db.Store) {
+func AssertMirrorWordAccents(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, mode := range []string{"substring", "fts", "hybrid"} {
 		for _, tc := range []struct {
@@ -91,7 +92,7 @@ func AssertMirrorWordAccents(t *testing.T, store db.Store) {
 }
 
 // AssertExplicitMirrorFTS checks the mirrors' existing literal expression handling.
-func AssertExplicitMirrorFTS(t *testing.T, store db.Store, modes ...string) {
+func AssertExplicitMirrorFTS(t *testing.T, store archivedb.Store, modes ...string) {
 	t.Helper()
 	if len(modes) == 0 {
 		modes = []string{"fts", "hybrid"}
@@ -115,7 +116,7 @@ func AssertExplicitMirrorFTS(t *testing.T, store db.Store, modes ...string) {
 }
 
 // AssertWordSearch checks the user-visible ranking and paging contract.
-func AssertWordSearch(t *testing.T, store db.Store) {
+func AssertWordSearch(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	t.Run("compound query term", func(t *testing.T) {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "invoice_rounding absentword", Mode: "fts", Project: "word-compound"})

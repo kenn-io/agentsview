@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -402,16 +403,16 @@ type Engine struct {
 	sourceSyncErr  error
 	rebuildSources func(context.Context) (RebuildOptions, error)
 
-	db *db.DB
+	db *archivedb.DB
 	// Rebuilds swap db temporarily; annotation writes must stay on the live archive.
-	archive *db.DB
+	archive *archivedb.DB
 	stat    func(string) (os.FileInfo, error)
 	lstat   func(string) (os.FileInfo, error)
 	// archiveStore is the database holding previously archived
 	// sessions for the preserve guards in prepareSessionWrite.
 	// During a resync/rebuild it points at the original DB while
 	// e.db points at the fresh one; nil means e.db is the archive.
-	archiveStore db.Store
+	archiveStore archivedb.Store
 	// longerArchived collects the IDs of sessions that a rebuild wrote from a
 	// shorter copy than the archived one; see restoreLongerCopies.
 	longerArchived *gosync.Map
@@ -819,7 +820,7 @@ func (e *Engine) ResetStagedProviderStatHashes() {
 // migrates legacy codex_exec skip entries on first run under
 // the new bulk-sync behavior.
 func NewEngine(ctx context.Context,
-	database *db.DB, cfg EngineConfig,
+	database *archivedb.DB, cfg EngineConfig,
 ) *Engine {
 	database.SetArchiveContent(cfg.ArchiveContent)
 	skipCache := make(map[string]int64)
@@ -963,7 +964,7 @@ func NewEngine(ctx context.Context,
 		SourceIdentities: cfg.SourceIdentities,
 	}))
 	if !cfg.Ephemeral {
-		if err := e.failures.Load(ctx, database); err != nil {
+		if err := e.failures.Load(ctx, database.DB); err != nil {
 			log.Printf("%v", err)
 		}
 	}
@@ -1422,7 +1423,7 @@ func (e *Engine) partitionIntentionalSourceSkips(ctx context.Context,
 // retried on the next startup rather than being falsely
 // marked complete.
 func migrateLegacyCodexExecSkips(ctx context.Context,
-	database *db.DB, skipCache map[string]int64,
+	database *archivedb.DB, skipCache map[string]int64,
 ) {
 	done, err := database.GetSyncState(ctx, codexExecMigrationKey)
 	if err != nil {
@@ -1488,7 +1489,7 @@ func migrateLegacyCodexExecSkips(ctx context.Context,
 // and done flag are updated, so a partial failure is retried on
 // the next startup rather than being falsely marked complete.
 func migrateVisualStudioCopilotSkips(ctx context.Context,
-	database *db.DB, skipCache map[string]int64,
+	database *archivedb.DB, skipCache map[string]int64,
 ) {
 	done, err := database.GetSyncState(ctx, visualStudioCopilotSkipMigrationKey)
 	if err != nil {
@@ -2809,7 +2810,7 @@ const resyncTempSuffix = "-resync"
 
 // closeWriterForResyncBarrier indirects db.CloseWriter so tests can inject a
 // barrier-establishment failure.
-var closeWriterForResyncBarrier = func(d *db.DB) error { return d.CloseWriter() }
+var closeWriterForResyncBarrier = func(d *archivedb.DB) error { return d.CloseWriter() }
 
 // ResyncAll builds a fresh database from scratch, syncs all
 // sessions into it, copies insights from the old DB, then
@@ -3404,7 +3405,7 @@ func (e *Engine) ReloadSkipCache(ctx context.Context) error {
 			return fmt.Errorf("reloading skip cache after swap: %w", err)
 		}
 		skipCache = loaded
-		if err := e.failures.Load(ctx, e.db); err != nil {
+		if err := e.failures.Load(ctx, e.db.DB); err != nil {
 			return fmt.Errorf("reloading failure cache: %w", err)
 		}
 	}
@@ -3440,7 +3441,7 @@ func removeWAL(path string) {
 }
 
 func countRootSessionsForAgent(ctx context.Context,
-	database *db.DB, agent parser.AgentType, machine, idPrefix string, scoped bool,
+	database *archivedb.DB, agent parser.AgentType, machine, idPrefix string, scoped bool,
 ) int {
 	machinePredicate := ""
 	args := []any{string(agent)}
@@ -3468,7 +3469,7 @@ func countRootSessionsForAgent(ctx context.Context,
 }
 
 func countIcodemateContainerRootSessions(ctx context.Context,
-	database *db.DB, machine, idPrefix string, scoped bool,
+	database *archivedb.DB, machine, idPrefix string, scoped bool,
 ) int {
 	machinePredicate := ""
 	args := []any{string(parser.AgentIcodemate)}
@@ -3509,7 +3510,7 @@ func storageAgentsForDisabledProviders(
 }
 
 func (e *Engine) protectedFileSessionCount(ctx context.Context,
-	database *db.DB, machine, idPrefix string, scoped bool,
+	database *archivedb.DB, machine, idPrefix string, scoped bool,
 ) (int, error) {
 	return protectedFileSessionCount(ctx,
 		database, machine, idPrefix, scoped, e.sources().preserveAgents,
@@ -3517,7 +3518,7 @@ func (e *Engine) protectedFileSessionCount(ctx context.Context,
 }
 
 func protectedFileSessionCount(ctx context.Context,
-	database *db.DB, machine, idPrefix string, scoped bool,
+	database *archivedb.DB, machine, idPrefix string, scoped bool,
 	preserveAgents []parser.AgentType,
 ) (int, error) {
 	var count int
@@ -4072,7 +4073,7 @@ func (e *Engine) awaitStartupMaintenance(ctx context.Context) error {
 }
 
 // RunStartupSignalBackfill lets live syncs run between signal recomputations.
-func (e *Engine) RunStartupSignalBackfill(ctx context.Context, database *db.DB) error {
+func (e *Engine) RunStartupSignalBackfill(ctx context.Context, database *archivedb.DB) error {
 	if err := e.awaitStartupMaintenance(ctx); err != nil {
 		return err
 	}
@@ -4377,7 +4378,7 @@ func runSessionAnnotationWrite[T any](
 	if e.refuseWriteInForceParse("runSessionAnnotationWrite") {
 		return result, errors.New("runSessionAnnotationWrite refused on report-only parse-diff engine")
 	}
-	result, err := db.RetryAcrossHandoff(ctx, e.archive, write)
+	result, err := db.RetryAcrossHandoff(ctx, e.archive.DB, write)
 	if err == nil && changed(result) {
 		e.emit("sessions")
 	}
@@ -5304,10 +5305,9 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			stats.RecordLinksUpdated(repaired)
 		}
 	}
-	canTombstoneCompletedScopes :=
-		retErr == nil &&
-			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
-			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
+	canTombstoneCompletedScopes := retErr == nil &&
+		(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
+		(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
 		retryPaths := append(append([]string(nil), stats.deferredRetryPaths...), stats.fileRetryPaths...)
 		overflow := stats.deferredRetryOverflow || stats.fileRetryOverflow ||
@@ -10013,7 +10013,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			if (isCodexFormatAgent(r.agent) && r.deferredCount > 0) ||
 				(r.agent == parser.AgentAntigravityCLI && len(r.retrySessionIDs) > 0) {
 				preservedBefore := len(stats.deferredPreservedIDs)
-				var store db.Store = e.db
+				var store archivedb.Store = e.db
 				if e.archiveStore != nil {
 					store = e.archiveStore
 				}
@@ -13419,14 +13419,14 @@ func (e *Engine) keepCodexCloudUsage(
 	return nil
 }
 
-func (e *Engine) historyDB() *db.DB {
-	if archive, ok := e.archiveStore.(*db.DB); ok {
+func (e *Engine) historyDB() *archivedb.DB {
+	if archive, ok := e.archiveStore.(*archivedb.DB); ok {
 		return archive
 	}
 	return e.db
 }
 
-func (e *Engine) historyStore() db.Store {
+func (e *Engine) historyStore() archivedb.Store {
 	if e.archiveStore != nil {
 		return e.archiveStore
 	}

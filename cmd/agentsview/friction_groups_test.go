@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -209,7 +210,7 @@ func runFrictionGroupsJSON(t *testing.T, args ...string) string {
 	return stdout
 }
 
-func seedGroupedCalls(t *testing.T, archive *db.DB, calls []groupedCallFixture) {
+func seedGroupedCalls(t *testing.T, archive *archivedb.DB, calls []groupedCallFixture) {
 	t.Helper()
 	ctx := t.Context()
 	bySession := make(map[string][]db.Message)

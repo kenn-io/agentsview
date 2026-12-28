@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -163,7 +164,7 @@ var ErrNoCitableMessages = errors.New("this session has no messages to analyze")
 // check as the tool sequences panel, so the report never mixes two versions.
 func loadCheckedSessionPromptInput(
 	ctx context.Context,
-	database db.Store,
+	database archivedb.Store,
 	sessionID string,
 ) (sessionPromptInput, error) {
 	var in sessionPromptInput
@@ -205,7 +206,7 @@ var ErrPromptTooLarge = errors.New("this prompt is too large for the selected ag
 // left for one correction.
 func BuildToolEffectivenessPrompt(
 	ctx context.Context,
-	database db.Store,
+	database archivedb.Store,
 	req GenerateRequest,
 ) (string, ToolEffectivenessEvidence, error) {
 	in, err := loadCheckedSessionPromptInput(ctx, database, req.SessionID)

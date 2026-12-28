@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawcapture"
@@ -59,7 +60,7 @@ func Copy(ctx context.Context, options CopyOptions) (retErr error) {
 	if err := validateCopyArchive(ctx, filepath.Join(stage, "sessions.db")); err != nil {
 		return err
 	}
-	database, err := db.OpenIsolatedWithArchiveContent(ctx, filepath.Join(stage, "sessions.db"), options.Settings.ArchiveContent)
+	database, err := archivedb.Wrap(db.OpenIsolatedWithArchiveContent(ctx, filepath.Join(stage, "sessions.db"), options.Settings.ArchiveContent))
 	if err != nil {
 		return err
 	}

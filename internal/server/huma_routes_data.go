@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/db"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -243,7 +244,7 @@ func (s *Server) humaDataCompact(
 			"archive compaction is only permitted from localhost",
 		)
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
@@ -348,14 +349,14 @@ func (s *Server) humaDataCompact(
 // remote caller cannot probe which backend is serving.
 func (s *Server) stripImagesTarget(
 	ctx context.Context, project, before string,
-) (*db.DB, db.StripImagesFilter, error) {
+) (*archivedb.DB, db.StripImagesFilter, error) {
 	if !isLocalhostContext(ctx) {
 		return nil, db.StripImagesFilter{}, apiError(
 			http.StatusForbidden,
 			"tool-result image maintenance is only permitted from localhost",
 		)
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, db.StripImagesFilter{}, apiError(
 			http.StatusNotImplemented, "not available in remote mode",
@@ -374,12 +375,12 @@ func (s *Server) stripImagesTarget(
 func (s *Server) humaDataStripImagesPreview(
 	ctx context.Context, in *dataStripImagesPreviewInput,
 ) (*jsonOutput[db.StripImagesReport], error) {
-	return s.previewImageMaintenance(ctx, in, "preview tool result image removal error", (*db.DB).PreviewStripToolImages)
+	return s.previewImageMaintenance(ctx, in, "preview tool result image removal error", (*archivedb.DB).PreviewStripToolImages)
 }
 
 func (s *Server) previewImageMaintenance(
 	ctx context.Context, in *dataStripImagesPreviewInput, message string,
-	preview func(*db.DB, context.Context, db.StripImagesFilter) (db.StripImagesReport, error),
+	preview func(*archivedb.DB, context.Context, db.StripImagesFilter) (db.StripImagesReport, error),
 ) (*jsonOutput[db.StripImagesReport], error) {
 	var project, before string
 	if in != nil {
@@ -421,7 +422,7 @@ func (s *Server) humaDataStripImages(
 func (s *Server) humaDataMigrateImagesPreview(
 	ctx context.Context, in *dataStripImagesPreviewInput,
 ) (*jsonOutput[db.StripImagesReport], error) {
-	return s.previewImageMaintenance(ctx, in, "preview tool result image migration error", (*db.DB).PreviewMigrateToolImages)
+	return s.previewImageMaintenance(ctx, in, "preview tool result image migration error", (*archivedb.DB).PreviewMigrateToolImages)
 }
 
 func (s *Server) humaDataMigrateImages(

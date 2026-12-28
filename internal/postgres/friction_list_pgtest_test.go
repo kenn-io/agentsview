@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -62,7 +63,7 @@ func frictionFixtureDigests() []struct {
 	}
 }
 
-func seedFrictionSQLite(t *testing.T) *db.DB {
+func seedFrictionSQLite(t *testing.T) *archivedb.DB {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	ctx := t.Context()

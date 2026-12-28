@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -193,7 +194,7 @@ func TestVectorRecipeWriterWithoutOwnershipKeepsPushingVectors(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = restricted.Close() })
 
-			localDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+			localDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = localDB.Close() })
 			seedVectorSession(t, localDB, "A")

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/docbank/document/ocr"
@@ -12,7 +13,7 @@ import (
 
 const outputSession = "standalone-output"
 
-func SeedToolOutput(t *testing.T, d *db.DB) {
+func SeedToolOutput(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const id = outputSession
 	const image = "![image](data:image/png;base64,iVBORw0KGgpzaGFyZWQ=)"
@@ -34,7 +35,7 @@ func SeedToolOutput(t *testing.T, d *db.DB) {
 	require.NoError(t, d.SaveImageText(t.Context(), images[0].SHA256, identity, "screenshottext", false))
 }
 
-func AssertToolOutput(t *testing.T, store db.Store) {
+func AssertToolOutput(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	messages, results := []string{"messages"}, []string{"tool_result"}
 	for _, mode := range []string{"substring", "regex", "fts", "hybrid"} {
@@ -109,7 +110,7 @@ func AssertToolOutput(t *testing.T, store db.Store) {
 	}
 }
 
-func AssertToolOutputTerms(t *testing.T, store db.Store) {
+func AssertToolOutputTerms(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	f := db.ContentSearchFilter{Mode: "terms", Pattern: "amber approved", Scope: "all", Project: outputSession}
 	page, err := store.SearchContent(t.Context(), f)

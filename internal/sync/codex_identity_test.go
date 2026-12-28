@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -179,7 +180,7 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					_, err = raw.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version))
 					require.NoError(t, err)
 					require.NoError(t, raw.Close())
-					reopened, err := db.OpenIsolated(ctx, path)
+					reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 					require.True(t, reopened.NeedsResync())

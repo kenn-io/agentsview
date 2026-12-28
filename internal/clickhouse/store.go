@@ -16,6 +16,7 @@ import (
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -24,12 +25,12 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// Compile-time check: *Store satisfies db.Store.
-var _ db.Store = (*Store)(nil)
+// Compile-time check: *Store satisfies archivedb.Store.
+var _ archivedb.Store = (*Store)(nil)
 
 func (s *Store) MemoryBackendName() string { return "clickhouse" }
 
-// errNotImplemented marks db.Store methods the ClickHouse reader does not
+// errNotImplemented marks archivedb.Store methods the ClickHouse reader does not
 // serve yet. The HTTP layer surfaces it as a server error; later tasks
 // replace each stub with a real query.
 var errNotImplemented = errors.New("not implemented for the ClickHouse backend")

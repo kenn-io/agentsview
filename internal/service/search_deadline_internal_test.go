@@ -9,12 +9,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 type deadlineSearchStore struct {
-	db.Store
+	archivedb.Store
 	phase            string
 	semanticBounded  bool
 	searched         chan struct{}

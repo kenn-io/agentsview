@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -36,7 +37,7 @@ func toolEffectivenessMessage(sessionID string, ordinal int, calls ...db.ToolCal
 	}
 }
 
-func seedToolEffectivenessSession(t *testing.T, d *db.DB, sessionID, termination string, msgs ...db.Message) {
+func seedToolEffectivenessSession(t *testing.T, d *archivedb.DB, sessionID, termination string, msgs ...db.Message) {
 	t.Helper()
 	dbtest.SeedSession(t, d, sessionID, "tool-effectiveness", func(s *db.Session) {
 		s.Agent = "claude"
@@ -49,7 +50,7 @@ func seedToolEffectivenessSession(t *testing.T, d *db.DB, sessionID, termination
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), sessionID, msgs))
 }
 
-func buildToolEffectiveness(t *testing.T, d *db.DB, sessionID string) (string, ToolEffectivenessEvidence) {
+func buildToolEffectiveness(t *testing.T, d *archivedb.DB, sessionID string) (string, ToolEffectivenessEvidence) {
 	t.Helper()
 	prompt, ev, err := BuildToolEffectivenessPrompt(t.Context(), d, GenerateRequest{
 		Type: ToolEffectivenessType, SessionID: sessionID,
@@ -58,7 +59,7 @@ func buildToolEffectiveness(t *testing.T, d *db.DB, sessionID string) (string, T
 	return prompt, ev
 }
 
-func seedIssueExample(t *testing.T, d *db.DB) {
+func seedIssueExample(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	seedToolEffectivenessSession(t, d, "issue", "awaiting_user",
 		db.Message{SessionID: "issue", Ordinal: 0, Role: "user", Content: "Find where the retry limit is set"},
@@ -108,7 +109,7 @@ func TestBuildToolEffectivenessPrompt_IgnoresPatchPresentation(t *testing.T) {
 
 // churningStore reports a new transcript revision on every session read.
 type churningStore struct {
-	db.Store
+	archivedb.Store
 	reads int
 }
 

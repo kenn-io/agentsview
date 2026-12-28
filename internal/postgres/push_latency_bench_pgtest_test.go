@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -161,7 +162,7 @@ func (p *latencyProxy) url(tb testing.TB, pgURL string) string {
 // seedLatencyFixture writes sessions shaped like an ordinary coding transcript:
 // alternating user and assistant messages, a tool call with a result on every
 // assistant message, and one usage event per session.
-func seedLatencyFixture(tb testing.TB, local *db.DB, prefix string, sessions, messages int) {
+func seedLatencyFixture(tb testing.TB, local *archivedb.DB, prefix string, sessions, messages int) {
 	tb.Helper()
 	started := "2026-10-01T09:00:00Z"
 	for session := range sessions {
@@ -202,7 +203,7 @@ type latencyPushRun struct {
 func pushNewSessionsThroughProxy(tb testing.TB, pgURL, schema string, proxy *latencyProxy, sessions, messages int, warm bool) latencyPushRun {
 	tb.Helper()
 	// Close per call, so repeated iterations do not hold archives and pools.
-	local, err := db.Open(tb.Context(), filepath.Join(tb.TempDir(), "archive.db"))
+	local, err := archivedb.Wrap(db.Open(tb.Context(), filepath.Join(tb.TempDir(), "archive.db")))
 	require.NoError(tb, err)
 	defer func() { require.NoError(tb, local.Close()) }()
 
@@ -294,7 +295,7 @@ func BenchmarkPGPushExistingMetadataLatency(b *testing.B) {
 				for iteration := range b.N {
 					schema := fmt.Sprintf("push_existing_latency_%s_%d", mode, iteration)
 					dropLatencySchema(b, pgURL, schema)
-					local, err := db.Open(b.Context(), filepath.Join(b.TempDir(), "archive.db"))
+					local, err := archivedb.Wrap(db.Open(b.Context(), filepath.Join(b.TempDir(), "archive.db")))
 					require.NoError(b, err)
 					syncer, err := New(b.Context(), proxy.url(b, pgURL), schema, local, "latency", true, storage.PusherOptions{})
 					require.NoError(b, err)

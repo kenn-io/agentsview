@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -54,7 +55,7 @@ func readBackfillSnapshot(t *testing.T, pg *sql.DB, ids []string) map[string]bac
 	return out
 }
 
-func seedBackfillParityFixture(t *testing.T, schema string, projects []string) (*db.DB, *Sync, *sql.DB) {
+func seedBackfillParityFixture(t *testing.T, schema string, projects []string) (*archivedb.DB, *Sync, *sql.DB) {
 	t.Helper()
 	pgURL := testPGSchemaURL(t, schema)
 	fresh := takeFreshSchemaCopy(t, pgURL, schema)
@@ -68,7 +69,7 @@ func seedBackfillParityFixture(t *testing.T, schema string, projects []string) (
 		require.NoError(t, EnsureSchema(t.Context(), pg, schema))
 	}
 
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	ctx := t.Context()

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -15,7 +16,7 @@ import (
 // seedRecentEdit inserts a session and a message with one Edit tool call into
 // the database, matching the shape seedEdit uses in the db package tests.
 func seedRecentEdit(
-	t *testing.T, d *db.DB,
+	t *testing.T, d *archivedb.DB,
 	project, sessionID string,
 	ordinal, callIndex int,
 	filePath, ts string,

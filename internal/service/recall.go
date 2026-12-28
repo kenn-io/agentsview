@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
@@ -39,7 +40,7 @@ func NormalizeRecallQuerySurface(surface string) (string, error) {
 // transports cannot drift or double-record.
 func QueryRecallStore(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	req RecallQuery,
 ) (*RecallQueryResult, error) {
 	if err := ValidateRecallEntryLimit(req.Limit); err != nil {
@@ -142,7 +143,7 @@ type recallQueryEventFilters struct {
 
 func recordRecallQueryOutcome(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	req RecallQuery,
 	surface string,
 	resp *RecallQueryResult,

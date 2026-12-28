@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -94,7 +95,7 @@ func writeTestConfig(t *testing.T, dataDir, body string) {
 // seedUsageSession upserts a session carrying total-output-token data so
 // the offline `session usage` path has something to report.
 func seedUsageSession(
-	t *testing.T, d *db.DB, id, project, agent string, outputTokens int,
+	t *testing.T, d *archivedb.DB, id, project, agent string, outputTokens int,
 ) {
 	t.Helper()
 	recordFixtureInstallation(t, d)
@@ -122,13 +123,13 @@ type pgReadStoreStub struct {
 // records the PGConfig it was called with, and restores the original on
 // cleanup. The caller owns the lifecycle of store; the stub's cleanup only
 // flags CleanupCalled so tests can assert the service released the store.
-func stubPGReadStore(t *testing.T, store db.Store) *pgReadStoreStub {
+func stubPGReadStore(t *testing.T, store archivedb.Store) *pgReadStoreStub {
 	t.Helper()
 	stub := &pgReadStoreStub{}
 	orig := openPGReadStore
 	openPGReadStore = func(
 		_ context.Context, _ config.Config, pgCfg config.PGConfig,
-	) (db.Store, func(), error) {
+	) (archivedb.Store, func(), error) {
 		stub.Opened = true
 		stub.OpenCount++
 		stub.PG = pgCfg
@@ -145,7 +146,7 @@ func forbidPGReadStore(t *testing.T) {
 	orig := openPGReadStore
 	openPGReadStore = func(
 		context.Context, config.Config, config.PGConfig,
-	) (db.Store, func(), error) {
+	) (archivedb.Store, func(), error) {
 		return nil, nil, errors.New("openPGReadStore should not be called without --pg")
 	}
 	t.Cleanup(func() { openPGReadStore = orig })
@@ -334,7 +335,7 @@ func seedSessionArchiveRows(t *testing.T, dataDir string, seeds ...sessionSeed) 
 
 	dbPath := sessionsDBPath(dataDir)
 	dbtest.EnsureTestDBAt(t, dbPath)
-	d, err := db.Open(t.Context(), dbPath)
+	d, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	closed := false
 	t.Cleanup(func() {
@@ -385,7 +386,7 @@ func registerSQLiteDaemonRuntimeWithEngine(
 		cfg.DataDir = dataDir
 		cfg.DBPath = sessionsDBPath(dataDir)
 	}
-	fixture, err := db.Open(t.Context(), cfg.DBPath)
+	fixture, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	recordFixtureInstallation(t, fixture)
 	require.NoError(t, fixture.Close())
@@ -416,7 +417,7 @@ func registerSQLiteDaemonRuntimeWithEngine(
 	return ts.URL
 }
 
-func recordFixtureInstallation(t *testing.T, database *db.DB) {
+func recordFixtureInstallation(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
@@ -433,7 +434,7 @@ func TestSessionGetCodebuffMachineSelectors(t *testing.T) {
 		s.Agent = "codebuff"
 		s.Machine = "id-a"
 	}})
-	database, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	database, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	require.NoError(t, database.SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-a", "Work, Linux"))
 	require.NoError(t, database.SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-b", "Secondary"))
@@ -877,7 +878,7 @@ func TestPGReadServiceClosesStoreWhenOpenFailsAfterCleanupProvided(t *testing.T)
 	orig := openPGReadStore
 	openPGReadStore = func(
 		context.Context, config.Config, config.PGConfig,
-	) (db.Store, func(), error) {
+	) (archivedb.Store, func(), error) {
 		return nil, func() { closed = true },
 			errors.New("schema check failed")
 	}
@@ -920,7 +921,7 @@ func TestSessionList_MinToolFailuresZero(t *testing.T) {
 func seedMessages(t *testing.T, dataDir, sessionID string, n int) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -998,7 +999,7 @@ func seedMessagesWithToolCalls(
 ) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -1068,7 +1069,7 @@ func promoteScopedUpgradeForTest(t *testing.T, path string) {
 	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", scopedUpgradeFixtureVersion))
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	database, err := db.OpenIsolated(t.Context(), path)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 	require.NoError(t, err)
 	pending, err := database.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
@@ -1256,7 +1257,7 @@ func TestSessionExportArchiveContent(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "session.jsonl")
 			const body = "{\"type\":\"user\",\"content\":\"source transcript\"}\n"
 			require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
-			database, err := db.OpenWithArchiveContent(t.Context(), sessionsDBPath(dataDir), policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), sessionsDBPath(dataDir), policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = database.Close() })
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -1918,7 +1919,7 @@ func TestSessionUsage_ServerFlagOwnOnlySkipsSubagents(t *testing.T) {
 // one subagent transcript that holds all the token data, which is the shape
 // that used to make `session usage <parent>` exit 3 with an empty report.
 func seedSubagentOnlyUsage(
-	t *testing.T, d *db.DB, parentID, childID string, outputTokens int,
+	t *testing.T, d *archivedb.DB, parentID, childID string, outputTokens int,
 ) {
 	t.Helper()
 	recordFixtureInstallation(t, d)

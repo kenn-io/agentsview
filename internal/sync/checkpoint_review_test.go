@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -43,7 +44,7 @@ func appendCodexTestLines(path, lines string) error {
 	return errors.Join(err, f.Close())
 }
 
-func requireCodexFreshImportParity(t *testing.T, database *db.DB, cfg EngineConfig, id string) {
+func requireCodexFreshImportParity(t *testing.T, database *archivedb.DB, cfg EngineConfig, id string) {
 	t.Helper()
 	freshDB := openTestDB(t)
 	fresh := NewEngine(t.Context(), freshDB, cfg)

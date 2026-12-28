@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	syncer "go.kenn.io/agentsview/internal/sync"
@@ -64,7 +65,7 @@ type Manager struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	cfg          config.Config
-	database     *db.DB
+	database     *archivedb.DB
 	engine       *syncer.Engine
 	beforeSource func(context.Context) error
 	now          func() time.Time
@@ -74,7 +75,7 @@ type Manager struct {
 	retries map[retryKey]retryState
 }
 
-func NewManager(ownerCtx context.Context, cfg config.Config, database *db.DB, engine *syncer.Engine, beforeSource func(context.Context) error) (*Manager, error) {
+func NewManager(ownerCtx context.Context, cfg config.Config, database *archivedb.DB, engine *syncer.Engine, beforeSource func(context.Context) error) (*Manager, error) {
 	if err := cfg.ValidateArchiveSources(); err != nil {
 		return nil, err
 	}

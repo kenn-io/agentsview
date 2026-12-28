@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -28,7 +29,7 @@ func TestSeedReparsePreservesProducerPaths(t *testing.T) {
 				stored = original + `\project\` + id + ".jsonl"
 			}
 			opts := newImportCapture(t, owner, "source", RootSpec{Provider: "claude", Path: root})
-			source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+			source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 			require.NoError(t, err)
 			require.NoError(t, source.UpsertSession(ctx, db.Session{ID: id, Agent: "claude", Project: "project-a", Machine: owner, FilePath: &stored}))
 			require.NoError(t, source.Close())
@@ -65,7 +66,7 @@ func TestSeedReparsePreservesProducerPaths(t *testing.T) {
 			seedPath := filepath.Join(t.TempDir(), "seed")
 			_, err = Seed(ctx, filepath.Join(opts.Destination, "capture.json"), seedPath, nil)
 			require.NoError(t, err)
-			seeded, err := db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db"))
+			seeded, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, seeded.Close()) })
 			archive, err := Open(ctx, seeded, seedPath, nil)

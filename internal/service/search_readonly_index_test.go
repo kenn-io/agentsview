@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -32,7 +33,7 @@ func TestSearchReadOnlyUnfoldedWordIndexes(t *testing.T) {
 		return err
 	}))
 	require.NoError(t, d.Close())
-	ro, err := db.OpenReadOnly(ctx, path)
+	ro, err := archivedb.Wrap(db.OpenReadOnly(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ro.Close()) })
 

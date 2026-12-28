@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -93,7 +94,7 @@ func TestRemoteSyncAppendsGrowingTranscripts(t *testing.T) {
 				filepath.Join(remoteDir, "project-a", "other.jsonl"),
 				[]byte(claudeTranscript(1, "other")), 0o644,
 			))
-			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+			database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			var wire []int

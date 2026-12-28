@@ -17,7 +17,7 @@ func TestClickHouseHourlyUsageMatchesSQLiteAndDaily(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	local := dbtest.OpenTestDB(t)
-	usagefixture.SeedHourlyParity(t, local, "ch")
+	usagefixture.SeedHourlyParity(t, local.DB, "ch")
 
 	dsn, database := chtest.FreshDatabase(t)
 	target := Target{URL: dsn, Database: database}

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -13,7 +14,7 @@ import (
 // bare, agent-prefixed, host-prefixed, a raw ID that itself contains a
 // colon, a trailing delimiter, and SQL wildcard characters. Call
 // TrashRawSuffix before AssertRawSuffix.
-func SeedRawSuffix(t *testing.T, d *db.DB) {
+func SeedRawSuffix(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	for _, s := range []struct{ id, ended string }{
 		{"plain-id", "2026-01-01T00:00:00Z"},
@@ -36,14 +37,14 @@ func SeedRawSuffix(t *testing.T, d *db.DB) {
 // TrashRawSuffix moves one SeedRawSuffix session to the trash. A mirror
 // pushed between SeedRawSuffix and this call keeps a live older version of
 // that session.
-func TrashRawSuffix(t *testing.T, d *db.DB) {
+func TrashRawSuffix(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "host~trashed"))
 }
 
 // AssertRawSuffix checks raw session ID resolution for SeedRawSuffix. An
 // exact match comes first, then matches by most recent activity.
-func AssertRawSuffix(t *testing.T, store db.Store) {
+func AssertRawSuffix(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, tc := range []struct {
 		raw   string

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -301,7 +302,7 @@ func migrateOmnigentSyncDBToLegacyShape(t *testing.T, path string) {
 }
 
 func syncOmnigentArchive(
-	t *testing.T, engine *sync.Engine, archive *db.DB, want int,
+	t *testing.T, engine *sync.Engine, archive *archivedb.DB, want int,
 ) {
 	t.Helper()
 
@@ -1659,16 +1660,16 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 	}
 	tests := []struct {
 		name      string
-		deleteOld func(*testing.T, *db.DB, string)
-		assertOld func(*testing.T, *db.DB, string)
+		deleteOld func(*testing.T, *archivedb.DB, string)
+		assertOld func(*testing.T, *archivedb.DB, string)
 	}{
 		{
 			name: "trashed",
-			deleteOld: func(t *testing.T, archive *db.DB, id string) {
+			deleteOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				require.NoError(t, archive.SoftDeleteSession(t.Context(), id))
 			},
-			assertOld: func(t *testing.T, archive *db.DB, id string) {
+			assertOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				assert.True(t, archive.IsSessionTrashed(t.Context(), id),
 					"legacy user-trash state must remain recoverable")
@@ -1676,11 +1677,11 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 		},
 		{
 			name: "permanently_excluded",
-			deleteOld: func(t *testing.T, archive *db.DB, id string) {
+			deleteOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				require.NoError(t, archive.DeleteSession(t.Context(), id))
 			},
-			assertOld: func(t *testing.T, archive *db.DB, id string) {
+			assertOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				assert.True(t, archive.IsSessionExcluded(t.Context(), id),
 					"legacy permanent exclusion must remain recorded")

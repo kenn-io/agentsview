@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -705,7 +706,7 @@ func TestPGPricingDeleteStatement(t *testing.T) {
 
 func TestSyncModelPricingSkipsWriteWhenRemoteRowsUnchanged(t *testing.T) {
 	ctx := t.Context()
-	local, err := db.Open(ctx, t.TempDir()+"/local.db")
+	local, err := archivedb.Wrap(db.Open(ctx, t.TempDir()+"/local.db"))
 	require.NoError(t, err, "open local db")
 	t.Cleanup(func() { local.Close() })
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{

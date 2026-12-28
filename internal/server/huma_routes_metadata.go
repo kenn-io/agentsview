@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/update"
@@ -100,7 +101,7 @@ func (s *Server) machineAliases(ctx context.Context) (map[string]string, error) 
 		return nil, err
 	}
 	// The old local sentinel belongs only to this archive, never a shared mirror.
-	if _, local := s.db.(*db.DB); local && s.cfg.InstallationID != "" {
+	if _, local := s.db.(*archivedb.DB); local && s.cfg.InstallationID != "" {
 		aliases["local"] = s.cfg.InstallationID
 	}
 	return aliases, nil
@@ -288,7 +289,7 @@ func (s *Server) humaListAgents(
 	return &jsonOutput[agentsResponse]{Body: agentsResponse{Agents: agents}}, nil
 }
 
-func setArchiveState(ctx context.Context, database *db.DB, version *VersionInfo) (err error) {
+func setArchiveState(ctx context.Context, database *archivedb.DB, version *VersionInfo) (err error) {
 	if version.ArchiveOnly, err = database.IsArchiveOnly(ctx); err != nil {
 		return err
 	}
@@ -305,13 +306,13 @@ func (s *Server) humaGetVersion(
 		version.ReadOnly = true
 	}
 	version.DocbankEnabled = s.cfg.Integrations.Docbank.Enabled()
-	if database, ok := s.db.(*db.DB); ok {
+	if database, ok := s.db.(*archivedb.DB); ok {
 		if err := setArchiveState(ctx, database, &version); err != nil {
 			return nil, serverError(err)
 		}
 	}
 	version.InsightGenerationAvailable = supportsInsightGeneration(s.db)
-	_, version.SessionStatsAvailable = s.db.(*db.DB)
+	_, version.SessionStatsAvailable = s.db.(*archivedb.DB)
 	version.FrictionAvailable = s.frictionRunner != nil
 	version.FrictionCanEnable = !version.FrictionAvailable && s.frictionCanEnable() && s.frictionRunAllowed(ctx)
 	_, version.FrictionReadable = s.db.(db.FrictionReader)
@@ -341,7 +342,7 @@ func (s *Server) humaGetMemoryStatus(
 		return nil, internalError("memory status error", err)
 	}
 	status.ServerVersion = s.version.Version
-	if _, local := s.db.(*db.DB); local && status.Archive.Identity == "" {
+	if _, local := s.db.(*archivedb.DB); local && status.Archive.Identity == "" {
 		status.Archive.Identity = s.cfg.InstallationID
 	}
 	return &jsonOutput[service.MemoryStatus]{Body: status}, nil

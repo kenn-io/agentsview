@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -18,7 +19,7 @@ import (
 func TestSessionSearchFailedToolFilter(t *testing.T) {
 	dataDir := newAgentDataDir(t)
 	seedSessionWithOpts(t, dataDir, "build", "p", nil)
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	call := func(useID, tool, status, content string) db.ToolCall {
 		return db.ToolCall{
@@ -84,7 +85,7 @@ func TestSessionSearchToolFilterOldServer(t *testing.T) {
 func TestSessionSearchOperation(t *testing.T) {
 	dataDir := newAgentDataDir(t)
 	seedSessionWithOpts(t, dataDir, "operation-session", "example", nil)
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operation-session", []db.Message{
 		{SessionID: "operation-session", Ordinal: 0, Role: "user", Content: "change settings"},

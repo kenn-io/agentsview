@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
@@ -198,7 +199,7 @@ func syncGeminiApps(ctx context.Context, store BrowserSyncStore, fetch BrowserFe
 					}
 					return result, err
 				},
-				write: func(ctx context.Context, store db.Store, result parser.ParseResult) (importStatus, error) {
+				write: func(ctx context.Context, store archivedb.Store, result parser.ParseResult) (importStatus, error) {
 					return syncKeepingHistory(ctx, store, result, nil)
 				},
 				// A reply that never completes stops being refetched once the

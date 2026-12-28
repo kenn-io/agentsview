@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/clickhouse"
@@ -61,9 +62,9 @@ func TestArchiveSourcesDrainAfterWatcherStartupFailure(t *testing.T) {
 
 // Observe the archive at the destination boundary, before a push can finish.
 type archiveSourcePushProbe struct {
-	database *db.DB
+	database *archivedb.DB
 	seen     chan []db.Message
-	inspect  func(context.Context, *db.DB)
+	inspect  func(context.Context, *archivedb.DB)
 	full     bool
 }
 
@@ -86,7 +87,7 @@ type archiveSourcePushReplica struct {
 	probe *archiveSourcePushProbe
 }
 
-func (r archiveSourcePushReplica) NewPusher(_ context.Context, _ storage.ReplicaTarget, database *db.DB, _ storage.PusherOptions) (storage.Pusher, error) {
+func (r archiveSourcePushReplica) NewPusher(_ context.Context, _ storage.ReplicaTarget, database *archivedb.DB, _ storage.PusherOptions) (storage.Pusher, error) {
 	r.probe.database = database
 	return r.probe, nil
 }
@@ -112,7 +113,7 @@ func TestArchiveSourceDaemonPushDrainsBeforeCopy(t *testing.T) {
 					dbtest.WriteTestFile(t, filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "project", "push-local.jsonl"),
 						[]byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-01-02T00:00:00Z", "new local message", "push-local").String()))
 
-					probe := &archiveSourcePushProbe{seen: make(chan []db.Message, 2), inspect: func(ctx context.Context, database *db.DB) {
+					probe := &archiveSourcePushProbe{seen: make(chan []db.Message, 2), inspect: func(ctx context.Context, database *archivedb.DB) {
 						messages, err := database.GetAllMessages(ctx, "push-local")
 						require.NoError(t, err)
 						if assert.Len(t, messages, 1) {
@@ -199,7 +200,7 @@ func TestArchiveSourceDirectPushWithOfflineAttachment(t *testing.T) {
 						return err
 					}))
 					require.NoError(t, database.Close())
-					database, err = db.OpenIsolated(t.Context(), cfg.DBPath)
+					database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), cfg.DBPath))
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, database.Close()) })
 					require.True(t, database.NeedsResync())
@@ -211,7 +212,7 @@ func TestArchiveSourceDirectPushWithOfflineAttachment(t *testing.T) {
 						return err
 					}))
 				}
-				probe := &archiveSourcePushProbe{seen: make(chan []db.Message, 1), inspect: func(ctx context.Context, database *db.DB) {
+				probe := &archiveSourcePushProbe{seen: make(chan []db.Message, 1), inspect: func(ctx context.Context, database *archivedb.DB) {
 					messages, err := database.GetAllMessages(ctx, "push-local")
 					require.NoError(t, err)
 					require.Len(t, messages, 1)
@@ -219,7 +220,7 @@ func TestArchiveSourceDirectPushWithOfflineAttachment(t *testing.T) {
 				}}
 				backend := &localArchiveWriteBackend{
 					appCfg: cfg, database: database,
-					ensurePricing: func(context.Context, *db.DB) error { return nil },
+					ensurePricing: func(context.Context, *archivedb.DB) error { return nil },
 				}
 				var replica storage.Replica = postgres.Backend{}
 				if name == "clickhouse" {

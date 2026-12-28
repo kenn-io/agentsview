@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser/webchat"
@@ -150,7 +151,7 @@ func geminiAppsImportDocument(cells ...string) string {
 		strings.Join(cells, "") + `</body></html>`
 }
 
-func geminiAppsSessionIDs(t *testing.T, d *db.DB) map[string]bool {
+func geminiAppsSessionIDs(t *testing.T, d *archivedb.DB) map[string]bool {
 	t.Helper()
 	page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
 	require.NoError(t, err)
@@ -264,8 +265,8 @@ func TestImportGeminiAppsReimportAfterStorageSettingChange(t *testing.T) {
 			// A handle only tightens its setting, so each import opens the
 			// archive again, as a restart would.
 			path := filepath.Join(t.TempDir(), "sessions.db")
-			open := func(policy config.ArchiveContent) *db.DB {
-				d, err := db.Open(t.Context(), path)
+			open := func(policy config.ArchiveContent) *archivedb.DB {
+				d, err := archivedb.Wrap(db.Open(t.Context(), path))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, d.Close()) })
 				d.SetArchiveContent(policy)

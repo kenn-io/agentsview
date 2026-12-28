@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	corerecall "go.kenn.io/agentsview/internal/recall"
@@ -21,7 +22,7 @@ import (
 )
 
 type failingRecallRecorder struct {
-	db.Store
+	archivedb.Store
 	err   error
 	calls int
 }
@@ -36,7 +37,7 @@ func (s *failingRecallRecorder) RecordRecallQueryEvent(
 func (s *failingRecallRecorder) ReadOnly() bool { return false }
 
 type observingRecallQueryStore struct {
-	db.Store
+	archivedb.Store
 	queryCalls  int
 	recordCalls int
 }
@@ -58,7 +59,7 @@ func (s *observingRecallQueryStore) RecordRecallQueryEvent(
 func (s *observingRecallQueryStore) ReadOnly() bool { return false }
 
 type readOnlyRecallListStore struct {
-	db.Store
+	archivedb.Store
 	listCalls  int
 	queryCalls int
 }
@@ -315,7 +316,7 @@ func TestDirectBackend_RecallRecordingFailureIsBestEffortUnlessStrict(
 
 func TestDirectBackend_ReadOnlySQLiteSkipsRecallRecording(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "readonly-recall.db")
-	writable, err := db.Open(t.Context(), path)
+	writable, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	seedServiceRecallEntrySession(t, writable)
 	seedServiceRecallEntry(t, writable, db.RecallEntry{
@@ -323,7 +324,7 @@ func TestDirectBackend_ReadOnlySQLiteSkipsRecallRecording(t *testing.T) {
 		SourceSessionID: "recall-session",
 	})
 	require.NoError(t, writable.Close())
-	readonly, err := db.OpenReadOnly(t.Context(), path)
+	readonly, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), path))
 	require.NoError(t, err)
 	defer readonly.Close()
 	svc := service.NewReadOnlyBackend(readonly)
@@ -794,7 +795,7 @@ func TestDirectBackend_ListRecallEntriesWithoutQueryUsesUpdatedOrder(t *testing.
 		dbtest.MkdirTempWithCleanup(t),
 		"test.db",
 	)
-	d, err := db.Open(t.Context(), dbPath)
+	d, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	seedServiceRecallEntrySession(t, d)
@@ -1142,7 +1143,7 @@ func TestHTTPBackend_GetRecallEntryNotFound(t *testing.T) {
 	assert.Nil(t, recall)
 }
 
-func seedServiceRecallEntrySession(t *testing.T, d *db.DB) {
+func seedServiceRecallEntrySession(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	dbtest.SeedSession(t, d, "recall-session", "agentsview", func(s *db.Session) {
 		s.Agent = "codex"
@@ -1151,7 +1152,7 @@ func seedServiceRecallEntrySession(t *testing.T, d *db.DB) {
 	})
 }
 
-func seedServiceRecallEntry(t *testing.T, d *db.DB, m db.RecallEntry) {
+func seedServiceRecallEntry(t *testing.T, d *archivedb.DB, m db.RecallEntry) {
 	t.Helper()
 	if m.Type == "" {
 		m.Type = "procedure"
@@ -1168,7 +1169,7 @@ func seedServiceRecallEntry(t *testing.T, d *db.DB, m db.RecallEntry) {
 
 func TestDirectRecallDeltaRejectsCorpusMutationDuringPage(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	d, err := db.Open(t.Context(), dbPath)
+	d, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	raw, err := sql.Open("sqlite3", dbPath)
@@ -1195,7 +1196,7 @@ func TestDirectRecallDeltaRejectsCorpusMutationDuringPage(t *testing.T) {
 
 func TestDirectRecallDeltaArchiveWithoutQueryState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "revisionless-recall.db")
-	writable, err := db.Open(t.Context(), path)
+	writable, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	seedServiceRecallEntrySession(t, writable)
 	for _, id := range []string{"page-a", "page-b"} {
@@ -1207,7 +1208,7 @@ func TestDirectRecallDeltaArchiveWithoutQueryState(t *testing.T) {
 	_, err = raw.ExecContext(t.Context(), "DROP TABLE recall_query_state")
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	readonly, err := db.OpenReadOnly(t.Context(), path)
+	readonly, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
 	svc := service.NewReadOnlyBackend(readonly)

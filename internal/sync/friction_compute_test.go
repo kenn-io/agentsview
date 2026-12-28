@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -245,7 +246,7 @@ func syncAndReview(t *testing.T, fx *engineFixture) SyncStats {
 	return stats
 }
 
-func frictionKinds(t *testing.T, d *db.DB, id string) []string {
+func frictionKinds(t *testing.T, d *archivedb.DB, id string) []string {
 	t.Helper()
 	got, err := d.SessionFrictionFindings(t.Context(), id)
 	require.NoError(t, err)
@@ -651,7 +652,7 @@ func TestFrictionBackfillDrainsPagesInOneTick(t *testing.T) {
 }
 
 // Seed the old detector version through the same signal write transaction as sync.
-func seedStaleFriction(ctx context.Context, store *db.DB, ids ...string) error {
+func seedStaleFriction(ctx context.Context, store *archivedb.DB, ids ...string) error {
 	for _, id := range ids {
 		if err := store.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v1"}}); err != nil {
 			return err

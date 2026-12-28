@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -24,7 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func storedRepositoryTouches(t *testing.T, database *db.DB, sessionID string) map[int]string {
+func storedRepositoryTouches(t *testing.T, database *archivedb.DB, sessionID string) map[int]string {
 	t.Helper()
 	rows, err := database.Reader().QueryContext(t.Context(), `SELECT m.ordinal,t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id=? AND t.repository_touches IS NOT NULL`, sessionID)
 	require.NoError(t, err)
@@ -597,7 +598,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
 	}
-	resolvedSession := func(t *testing.T, database *db.DB, id string) {
+	resolvedSession := func(t *testing.T, database *archivedb.DB, id string) {
 		t.Helper()
 		require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
 			SessionID: id, Project: "app", Machine: "local", RootPath: filepath.Join(root, "app"),

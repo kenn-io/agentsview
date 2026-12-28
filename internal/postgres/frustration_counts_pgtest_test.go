@@ -19,12 +19,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 type frustrationFixture struct {
 	syncer                     *Sync
-	local                      *db.DB
+	local                      *archivedb.DB
 	pg                         *sql.DB
 	ctx                        context.Context
 	url, schema, versionColumn string
@@ -731,7 +732,7 @@ func TestFrustrationFillWaitsForUsageWarm(t *testing.T) {
 		f := newFrustrationFixture(t, "agentsview")
 		store := f.open(t)
 		path := filepath.Join(t.TempDir(), "unavailable")
-		require.NoError(t, os.WriteFile(path, []byte("unavailable"), 0600))
+		require.NoError(t, os.WriteFile(path, []byte("unavailable"), 0o600))
 		attachUsageCacheProbe(t, store, path)
 		store.usageCache.SetWarmRetryDelayForTest(time.Second)
 		store.usageCache.DeferWork()

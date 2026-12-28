@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -82,7 +82,7 @@ func TestExportJointRejectsScopeOnOldVersionBeforeOpening(t *testing.T) {
 			opened := false
 			deps := exportReportingDeps{
 				now: time.Now,
-				openDatabase: func(*cobra.Command) (*db.DB, func(), error) {
+				openDatabase: func(*cobra.Command) (*archivedb.DB, func(), error) {
 					opened = true
 					return nil, nil, errors.New("archive must not be opened")
 				},
@@ -180,7 +180,7 @@ func TestExportJointRejectsInvalidBucketBeforeOpening(t *testing.T) {
 				opened := false
 				deps := exportReportingDeps{
 					now: time.Now,
-					openDatabase: func(*cobra.Command) (*db.DB, func(), error) {
+					openDatabase: func(*cobra.Command) (*archivedb.DB, func(), error) {
 						opened = true
 						return nil, nil, errors.New("archive must not be opened")
 					},

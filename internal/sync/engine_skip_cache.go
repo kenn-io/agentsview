@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
@@ -398,7 +399,7 @@ func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error
 // one over. It compares the result, because a rebuild can miss the longer file
 // for many reasons: it is gone, damaged, filtered, or no longer configured. The
 // orphan copy leaves out the excluded IDs, so those keep the rebuilt session.
-func (e *Engine) restoreLongerCopies(ctx context.Context, rebuilt, archive *db.DB, excluded []string) error {
+func (e *Engine) restoreLongerCopies(ctx context.Context, rebuilt, archive *archivedb.DB, excluded []string) error {
 	var shorter []string
 	var err error
 	e.longerArchived.Range(func(id, _ any) bool {
@@ -748,13 +749,13 @@ func (e *Engine) flushFailureCache(ctx context.Context) {
 	e.flushFailureCacheInto(ctx, e.db)
 }
 
-func (e *Engine) flushFailureCacheInto(ctx context.Context, target *db.DB) {
+func (e *Engine) flushFailureCacheInto(ctx context.Context, target *archivedb.DB) {
 	// An unwritable target is not an error: the cache stays in memory and the
 	// next flush to a writable archive carries it.
 	if e.ephemeral || target.ReadOnly() || target.WriterClosed() {
 		return
 	}
-	if err := e.failures.Flush(ctx, target); err != nil {
+	if err := e.failures.Flush(ctx, target.DB); err != nil {
 		log.Printf("%v", err)
 	}
 }
@@ -762,7 +763,7 @@ func (e *Engine) flushFailureCacheInto(ctx context.Context, target *db.DB) {
 // persistSkipCacheInto writes the current skip cache into target. A resync build
 // persists into the replacement database (not the active one) so the post-swap
 // engine reloads warm skip state.
-func (e *Engine) persistSkipCacheInto(ctx context.Context, target *db.DB) int {
+func (e *Engine) persistSkipCacheInto(ctx context.Context, target *archivedb.DB) int {
 	if e.ephemeral {
 		return 0
 	}

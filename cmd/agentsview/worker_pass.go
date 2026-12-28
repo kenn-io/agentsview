@@ -15,8 +15,8 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -70,7 +70,7 @@ func workerRetryableResult(result workerResult, err error) bool {
 		(err == nil || result.Failed > 0 || result.Deferred > 0)
 }
 
-func queueWorkerRetries(ctx context.Context, engine *sync.Engine, database *db.DB, result workerResult, stats *sync.SyncStats, err error, completeUpgrade bool) bool {
+func queueWorkerRetries(ctx context.Context, engine *sync.Engine, database *archivedb.DB, result workerResult, stats *sync.SyncStats, err error, completeUpgrade bool) bool {
 	if !workerRetryableResult(result, err) || !engine.QueueWorkerRetries(stats, result.OnlyFileFailures) {
 		return false
 	}
@@ -90,7 +90,7 @@ var launchSyncWorker = launchSyncWorkerProcess
 // closeWriterForHandoff indirects db.CloseWriter so tests can reproduce the
 // close-failure posture (writer closed, error returned) without pinning
 // internal pool state.
-var closeWriterForHandoff = (*db.DB).CloseWriter
+var closeWriterForHandoff = (*archivedb.DB).CloseWriter
 
 // closeWriterForPass closes the writer ahead of a worker handoff. A failed
 // close abandons the pass: the error is returned, the caller keeps the
@@ -101,7 +101,7 @@ var closeWriterForHandoff = (*db.DB).CloseWriter
 // reopening cannot admit a second writer because ownership was never handed
 // off and the surviving connection belongs to this process.
 func closeWriterForPass(
-	recoveryCtx context.Context, database *db.DB, what string,
+	recoveryCtx context.Context, database *archivedb.DB, what string,
 ) error {
 	err := closeWriterForHandoff(database)
 	if err == nil {
@@ -132,7 +132,7 @@ func runWorkerWritePass(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *writeOwnerLock,
 	mode string,
 	onLine func(workerLine),
@@ -145,7 +145,7 @@ func runWorkerWritePassExclusive(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *writeOwnerLock,
 	mode string,
 	onLine func(workerLine),
@@ -191,7 +191,7 @@ func runWorkerSyncPass(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *writeOwnerLock,
 	skipIfReconciled bool,
 	onLine func(workerLine),
@@ -210,7 +210,7 @@ func runForegroundWorkerSyncPass(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *writeOwnerLock,
 	onLine func(workerLine),
 ) (stats sync.SyncStats, ran bool, err error) {
@@ -225,7 +225,7 @@ func runWorkerSyncPassExclusive(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *writeOwnerLock,
 	skipIfReconciled bool,
 	onLine func(workerLine),
@@ -296,7 +296,7 @@ func workerWritePassLocked(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
+	database *archivedb.DB,
 	lock *writeOwnerLock,
 	mode string,
 	onLine func(workerLine),

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -377,7 +378,7 @@ func activityReportFallbackModel(t *testing.T) string {
 	return ""
 }
 
-func seedFallbackModelPricing(t *testing.T, database *db.DB, model string) {
+func seedFallbackModelPricing(t *testing.T, database *archivedb.DB, model string) {
 	t.Helper()
 	for _, p := range pricing.FallbackPricing() {
 		if p.ModelPattern != model {

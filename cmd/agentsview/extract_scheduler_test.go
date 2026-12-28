@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -542,7 +543,7 @@ func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 	})
 }
 
-func scanEligibleIDs(t *testing.T, database *db.DB) []string {
+func scanEligibleIDs(t *testing.T, database *archivedb.DB) []string {
 	t.Helper()
 	ids, err := database.ExtractCandidates(t.Context(), db.ExtractCandidateQuery{
 		Fingerprint:  "test",
@@ -581,7 +582,7 @@ func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
 // seedScanVersionSession adds a settled session and stamps it with a scan
 // version, with one finding when withFinding is set.
 func seedScanVersionSession(
-	t *testing.T, database *db.DB, id, version string, withFinding bool, endedAt time.Time,
+	t *testing.T, database *archivedb.DB, id, version string, withFinding bool, endedAt time.Time,
 ) {
 	t.Helper()
 	ctx := t.Context()

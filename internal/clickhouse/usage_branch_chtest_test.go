@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -28,7 +29,7 @@ import (
 //     request is attributed to snap-first, while snap-second holds the
 //     largest snapshot (5 input, 10 output), whose counters survive.
 //   - cursor: sessionless Cursor usage charged $0.05 on 2026-03-01
-func seedBranchUsageFixture(t *testing.T) (*db.DB, Target) {
+func seedBranchUsageFixture(t *testing.T) (*archivedb.DB, Target) {
 	t.Helper()
 	local := dbtest.OpenTestDB(t)
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{

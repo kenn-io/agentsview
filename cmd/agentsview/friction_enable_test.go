@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -177,7 +178,7 @@ func TestFrictionRunTurnsOnRunningServer(t *testing.T) {
 				restartErr = append(restartErr, tc.restartErr)
 			}
 			fd := startFrictionDaemon(t, true, restartErr...)
-			d, err := db.Open(t.Context(), filepath.Join(fd.dataDir, "sessions.db"))
+			d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(fd.dataDir, "sessions.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = d.Close() })
 			seedUnreviewedSession(t, d, "s1")
@@ -288,7 +289,7 @@ func TestFrictionRunLeavesServerSettingAlone(t *testing.T) {
 	}
 }
 
-func seedUnreviewedSession(t *testing.T, d *db.DB, id string) {
+func seedUnreviewedSession(t *testing.T, d *archivedb.DB, id string) {
 	t.Helper()
 	ended := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
 	dbtest.SeedSessionWithMessages(t, d, id, "proj",

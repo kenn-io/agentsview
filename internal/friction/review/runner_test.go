@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -25,7 +26,7 @@ type subject struct {
 	rules                           string
 }
 
-func seed(t *testing.T, d *db.DB, subjects ...subject) {
+func seed(t *testing.T, d *archivedb.DB, subjects ...subject) {
 	t.Helper()
 	for _, s := range subjects {
 		ended := s.ended
@@ -72,11 +73,11 @@ func correction(sid, text string) db.FrictionFinding {
 	return finding(sid, friction.KindCorrection, "correction.coding", text, "", "", 1, 0)
 }
 
-func newRunner(d *db.DB) *review.Runner {
+func newRunner(d *archivedb.DB) *review.Runner {
 	return &review.Runner{Store: d, Loc: time.UTC, Now: func() time.Time { return reviewNow }, BackfillDays: 7}
 }
 
-func rowCount(t *testing.T, d *db.DB, table string) int {
+func rowCount(t *testing.T, d *archivedb.DB, table string) int {
 	t.Helper()
 	raw, err := sql.Open("sqlite3", d.Path())
 	require.NoError(t, err)
@@ -86,7 +87,7 @@ func rowCount(t *testing.T, d *db.DB, table string) int {
 	return n
 }
 
-func stored(t *testing.T, d *db.DB, date string) *db.FrictionDigest {
+func stored(t *testing.T, d *archivedb.DB, date string) *db.FrictionDigest {
 	t.Helper()
 	got, err := d.GetFrictionDigest(t.Context(), date)
 	require.NoError(t, err)
@@ -97,9 +98,9 @@ func TestBuildDate(t *testing.T) {
 	const day = "2026-09-15"
 	tests := []struct {
 		name string
-		run  func(t *testing.T, d *db.DB, r *review.Runner)
+		run  func(t *testing.T, d *archivedb.DB, r *review.Runner)
 	}{
-		{name: "run_review_writes_digest_when_file_absent_even_with_no_sessions", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "run_review_writes_digest_when_file_absent_even_with_no_sessions", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
 			require.NoError(t, err)
@@ -113,7 +114,7 @@ func TestBuildDate(t *testing.T) {
 			assert.Equal(t, 1, got.Revision)
 			assert.NotEmpty(t, got.RunID)
 		}},
-		{name: "run_review_preserves_existing_digest_when_nothing_scanned", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "run_review_preserves_existing_digest_when_nothing_scanned", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seeded := db.FrictionDigest{
 				Date: day, Timezone: "UTC", RulesVersion: friction.RulesVersion,
@@ -128,7 +129,7 @@ func TestBuildDate(t *testing.T) {
 			assert.False(t, rep.Written, "a plain build of an existing date is a no-op")
 			assert.Equal(t, "SEEDED-FROM-EARLIER-RUN\n", string(stored(t, d, day).Markdown))
 		}},
-		{name: "processed_sessions_persist_across_load", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "processed_sessions_persist_across_load", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{id: "s1", ended: "2026-09-15T12:00:00Z", findings: []db.FrictionFinding{correction("s1", "no, use the other file please")}})
 			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
@@ -140,7 +141,7 @@ func TestBuildDate(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 0, next.Snapshot.SessionsScanned, "a subject enters one digest only")
 		}},
-		{name: "rebuild_keeps_membership", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "rebuild_keeps_membership", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{id: "a", ended: "2026-09-15T10:00:00Z", findings: []db.FrictionFinding{correction("a", "no, use the other file please")}})
 			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
@@ -166,7 +167,7 @@ func TestBuildDate(t *testing.T) {
 				`SELECT occurrence_count FROM friction_patterns WHERE fingerprint = ?`, fp).Scan(&occ))
 			assert.Equal(t, 1, occ)
 		}},
-		{name: "dry_run_writes_nothing", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "dry_run_writes_nothing", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{id: "s1", ended: "2026-09-15T12:00:00Z", findings: []db.FrictionFinding{correction("s1", "no, use the other file please")}})
 			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{DryRun: true})
@@ -180,7 +181,7 @@ func TestBuildDate(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, built.Snapshot.SessionsScanned, "dry run did not consume the session")
 		}},
-		{name: "agent_and_machine_tags_are_stamped_and_rendered", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "agent_and_machine_tags_are_stamped_and_rendered", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			const id = "a37ffc87-2799-4a09-830b-a92fde71d768"
 			seed(t, d, subject{
@@ -195,7 +196,7 @@ func TestBuildDate(t *testing.T) {
 			assert.Contains(t, string(stored(t, d, day).Markdown),
 				"- `agent:claude` `machine:laptop-01` `"+id+"` — `no, use the other path`")
 		}},
-		{name: "configured_seat_labels_digest_findings", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "configured_seat_labels_digest_findings", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{
 				id: "seat-session", ended: "2026-09-15T01:00:00Z",
@@ -211,7 +212,7 @@ func TestBuildDate(t *testing.T) {
 			assert.Equal(t, "seat-a", rep.Snapshot.Signals[0].Dims.Seat)
 			assert.Contains(t, string(stored(t, d, day).Markdown), "`seat:seat-a`")
 		}},
-		{name: "p0_alert_needs_three_top_level_subjects", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "p0_alert_needs_three_top_level_subjects", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			errFinding := func(sid string) db.FrictionFinding {
 				return finding(sid, friction.KindError, "error", "exit 2: boom", "", "Bash", 2, 0)
@@ -224,7 +225,7 @@ func TestBuildDate(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, rep.Snapshot.P0Alerts, "sub-agent subjects never count toward P0")
 		}},
-		{name: "budget_skipped_sessions_are_not_recorded", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "budget_skipped_sessions_are_not_recorded", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{
 				id: "x", ended: "2026-09-15T01:00:00Z",
@@ -239,7 +240,7 @@ func TestBuildDate(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{"x"}, again.Snapshot.SessionsSkipped)
 		}},
-		{name: "stale_rules_wait_regardless_of_age", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "stale_rules_wait_regardless_of_age", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{id: "stale", ended: "2026-09-15T01:00:00Z", rules: "friction-old"})
 			r.Now = func() time.Time { return time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC) }
@@ -252,7 +253,7 @@ func TestBuildDate(t *testing.T) {
 			assert.Nil(t, stored(t, d, day))
 			assert.Equal(t, 0, rowCount(t, d, "friction_digest_sessions"))
 		}},
-		{name: "today_is_refused_unless_dry_run", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "today_is_refused_unless_dry_run", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			_, err := r.BuildDate(t.Context(), "2026-09-22", review.BuildOptions{})
 			require.ErrorIs(t, err, review.ErrIncompleteDate)
@@ -261,7 +262,7 @@ func TestBuildDate(t *testing.T) {
 			_, err = r.BuildDate(t.Context(), "2026-9-1", review.BuildOptions{})
 			require.Error(t, err)
 		}},
-		{name: "frustration_and_interruption_kinds_flow_through", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "frustration_and_interruption_kinds_flow_through", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{id: "s1", ended: "2026-09-15T12:00:00Z", findings: []db.FrictionFinding{
 				correction("s1", "no, use the other file please"),
@@ -288,7 +289,7 @@ func TestBuildDate(t *testing.T) {
 			assert.Contains(t, summary, `"schema_version": 1`)
 			assert.Equal(t, 3, rowCount(t, d, "friction_patterns"), "every kind feeds local recurrence")
 		}},
-		{name: "diagnostics_come_last_and_are_recorded", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "diagnostics_come_last_and_are_recorded", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{id: "s1", ended: "2026-09-15T12:00:00Z", findings: []db.FrictionFinding{correction("s1", "no, use the other file please")}})
 			diag := func(id string, hour int) friction.Signal {
@@ -322,14 +323,14 @@ func TestBuildDate(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, rebuilt.Snapshot.Signals, 4, "rebuild keeps diagnostic members")
 		}},
-		{name: "diagnostic_source_error_fails_the_build", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "diagnostic_source_error_fails_the_build", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			r.Diagnostics = fakeDiagnostics{err: assert.AnError}
 			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
 			require.ErrorIs(t, err, assert.AnError)
 			assert.Nil(t, stored(t, d, day), "no partial digest")
 		}},
-		{name: "concurrent_builder_loses_cleanly", run: func(t *testing.T, d *db.DB, r *review.Runner) {
+		{name: "concurrent_builder_loses_cleanly", run: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 			t.Helper()
 			seed(t, d, subject{id: "s1", ended: "2026-09-15T12:00:00Z", findings: []db.FrictionFinding{correction("s1", "no, use the other file please")}})
 			racing := &raceStore{Store: d, beforeSave: func() {

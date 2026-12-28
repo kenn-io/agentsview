@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
@@ -71,7 +72,7 @@ func usageRollupPlan(t *testing.T, syncer *Sync, f db.UsageFilter) *chUsageRollu
 // newUsageRollupSync pushes the price fixture plus a Claude message in its
 // own 15-minute bucket, refreshes prepared usage, and builds the rollup. The
 // refresh view stays stopped.
-func newUsageRollupSync(t *testing.T) (*db.DB, *Sync) {
+func newUsageRollupSync(t *testing.T) (*archivedb.DB, *Sync) {
 	t.Helper()
 	ctx := t.Context()
 	local, target := seedUsagePriceFixture(t)

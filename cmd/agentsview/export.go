@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -176,7 +177,7 @@ func newExportStatusCommand() *cobra.Command {
 	}
 }
 
-func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, error) {
+func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*archivedb.DB, error) {
 	database, err := openReadOnlyDBAllowScoped(ctx, appCfg)
 	if err == nil {
 		return database, nil
@@ -725,7 +726,7 @@ func exportStatusWithDaemon(status db.BackgroundMigrationStatus, rt *DaemonRunti
 	return status
 }
 
-func exportPendingError(ctx context.Context, database *db.DB, cfg *config.Config, status db.BackgroundMigrationStatus) error {
+func exportPendingError(ctx context.Context, database *archivedb.DB, cfg *config.Config, status db.BackgroundMigrationStatus) error {
 	if err := database.Close(); err != nil {
 		return err
 	}
@@ -837,7 +838,7 @@ func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 }
 
 func collectExportSessionPages(
-	ctx context.Context, database *db.DB, cfg exportSessionsConfig,
+	ctx context.Context, database *archivedb.DB, cfg exportSessionsConfig,
 ) ([]db.SessionExportResult, error) {
 	opts := db.SessionExportOptions{
 		SchemaVersion:   cfg.SchemaVersion,

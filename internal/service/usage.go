@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -65,7 +66,7 @@ type UsageRequest struct {
 // the local data boundary; callers never need the raw label carried by an
 // unsafe path-like project name.
 func ResolveUsageProjectKeys(
-	ctx context.Context, store db.Store, req UsageRequest,
+	ctx context.Context, store archivedb.Store, req UsageRequest,
 ) (UsageRequest, error) {
 	if req.ExcludeProjectKey == "" && req.ProjectKey == "" &&
 		!strings.Contains(req.GitBranch, "pl1:sha256:") &&
@@ -117,7 +118,7 @@ func ResolveUsageProjectKeys(
 }
 
 func resolveUsageProjectKeyLabels(
-	ctx context.Context, store db.Store, keys string,
+	ctx context.Context, store archivedb.Store, keys string,
 ) ([]string, error) {
 	byKey, err := projectKeyCatalog(ctx, store)
 	if err != nil {
@@ -126,7 +127,7 @@ func resolveUsageProjectKeyLabels(
 	return usageProjectKeyLabels(byKey, keys)
 }
 
-func projectKeyCatalog(ctx context.Context, store db.Store) (map[string]string, error) {
+func projectKeyCatalog(ctx context.Context, store archivedb.Store) (map[string]string, error) {
 	labels, err := store.GetActiveProjectLabels(ctx)
 	if err != nil {
 		return nil, err
@@ -181,7 +182,7 @@ func resolveUsageBranchProjectKeys(
 }
 
 func resolvePairwiseProjectLabels(
-	ctx context.Context, store db.Store, dimension, value string,
+	ctx context.Context, store archivedb.Store, dimension, value string,
 ) ([]string, error) {
 	if dimension != "project" || !strings.HasPrefix(value, "pl1:sha256:") {
 		return nil, nil

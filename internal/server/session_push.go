@@ -10,6 +10,7 @@ import (
 	"reflect"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/db"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -70,7 +71,7 @@ func (s *Server) handleSessionPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session ingest requires bearer authentication", http.StatusForbidden)
 		return
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok || local.ReadOnly() {
 		http.Error(w, "session ingest requires writable SQLite", http.StatusNotImplemented)
 		return

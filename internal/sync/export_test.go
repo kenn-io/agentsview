@@ -3,7 +3,7 @@ package sync
 import (
 	"context"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 )
 
 // CodexExecMigrationKey exposes the pg_sync_state key used to
@@ -48,4 +48,4 @@ func HoldParseRetention(ctx context.Context, e *Engine, n int64) (func(), error)
 func ParseRetentionPressure(e *Engine) <-chan struct{} { return e.retentionBudget().pressureSignal() }
 
 // SetTestActiveDatabase simulates the temporary replacement used during a rebuild.
-func SetTestActiveDatabase(e *Engine, replacement *db.DB) { e.db = replacement }
+func SetTestActiveDatabase(e *Engine, replacement *archivedb.DB) { e.db = replacement }

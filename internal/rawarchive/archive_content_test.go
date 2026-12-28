@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -17,9 +18,9 @@ const usageAutomatedSession = "usage-automated"
 
 // A usage-only archive keeps no transcript text, so the stored automation flag
 // is the only record of the classification made when the session was written.
-func writeUsageAutomatedSession(t *testing.T, path string) *db.DB {
+func writeUsageAutomatedSession(t *testing.T, path string) *archivedb.DB {
 	t.Helper()
-	database, err := db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	prompt := "You are a code reviewer. Review the code changes shown below."
 	startedAt := "2026-08-31T10:00:00Z"
@@ -30,7 +31,7 @@ func writeUsageAutomatedSession(t *testing.T, path string) *db.DB {
 	return database
 }
 
-func requireUsageAutomation(t *testing.T, database *db.DB) {
+func requireUsageAutomation(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 	session, err := database.GetSessionFull(t.Context(), usageAutomatedSession)
 	require.NoError(t, err)
@@ -53,7 +54,7 @@ func TestSeedKeepsUsageOnlyAutomation(t *testing.T) {
 	_, err = Seed(t.Context(), filepath.Join(opts.Destination, "capture.json"), target, nil)
 	require.NoError(t, err)
 
-	seeded, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(target, "sessions.db"), config.ArchiveContentUsage)
+	seeded, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(target, "sessions.db"), config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, seeded.Close()) })
 	requireUsageAutomation(t, seeded)
@@ -114,7 +115,7 @@ func TestRestoreKeepsUsageOnlyAutomation(t *testing.T) {
 	restored := filepath.Join(t.TempDir(), "restored")
 	_, err = Restore(ctx, repository, backup.SnapshotID, restored, nil)
 	require.NoError(t, err)
-	reopened, err := db.OpenWithArchiveContent(ctx, filepath.Join(restored, "sessions.db"), config.ArchiveContentUsage)
+	reopened, err := archivedb.Wrap(db.OpenWithArchiveContent(ctx, filepath.Join(restored, "sessions.db"), config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	requireUsageAutomation(t, reopened)

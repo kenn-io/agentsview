@@ -11,12 +11,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
 type delayedUsageStore struct {
-	db.Store
+	archivedb.Store
 	delay time.Duration
 }
 
@@ -110,7 +111,7 @@ func TestUsageSummaryStreamReportsBeforeQueryFinishesAndCancels(t *testing.T) {
 }
 
 type waitingUsageStore struct {
-	db.Store
+	archivedb.Store
 	entered, canceled chan struct{}
 }
 

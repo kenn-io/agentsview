@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -20,7 +21,7 @@ func claudeForkTestLine(kind, uuid, parent, session, minute, extra string) strin
 	return `{"type":"` + kind + `","uuid":"` + uuid + `","parentUuid":` + parent + `,"timestamp":"2026-01-01T10:` + minute + `:00Z","sessionId":"` + session + `",` + extra + `"message":{"role":"` + kind + `","content":"` + uuid + `"}}` + "\n"
 }
 
-func newClaudeForkTestEngine(t *testing.T, root string) (*db.DB, *sync.Engine) {
+func newClaudeForkTestEngine(t *testing.T, root string) (*archivedb.DB, *sync.Engine) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{

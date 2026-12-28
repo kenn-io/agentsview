@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -327,7 +328,7 @@ func writeCodexTranscriptRoot(t *testing.T, uuid, transcript string) string {
 // syncCodexParityEngine builds an engine over the fixture root with the
 // given staged threshold and runs one cold sync.
 func syncCodexParityEngine(
-	t *testing.T, database *db.DB, root string, stagedMin int64,
+	t *testing.T, database *archivedb.DB, root string, stagedMin int64,
 ) *Engine {
 	t.Helper()
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -578,7 +579,7 @@ func TestCodexEngineStagedSanitizesToolResultContent(t *testing.T) {
 		t, stagedDB, writeCodexTranscriptRoot(t, uuid, transcript), 1,
 	)
 
-	assertStored := func(t *testing.T, database *db.DB) []db.Message {
+	assertStored := func(t *testing.T, database *archivedb.DB) []db.Message {
 		t.Helper()
 
 		msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
@@ -637,7 +638,7 @@ func TestCodexEngineStagedSubagentEventIDPrefix(t *testing.T) {
 		),
 	)
 
-	syncPrefixed := func(t *testing.T, stagedMin int64) *db.DB {
+	syncPrefixed := func(t *testing.T, stagedMin int64) *archivedb.DB {
 		t.Helper()
 		database := openTestDB(t)
 		engine := NewEngine(t.Context(), database, EngineConfig{
@@ -659,7 +660,7 @@ func TestCodexEngineStagedSubagentEventIDPrefix(t *testing.T) {
 	stagedDB := syncPrefixed(t, 1)
 	sessionID := "remote-host~codex:" + uuid
 
-	assertPrefixed := func(t *testing.T, database *db.DB) db.ToolResultEvent {
+	assertPrefixed := func(t *testing.T, database *archivedb.DB) db.ToolResultEvent {
 		t.Helper()
 		msgs, err := database.GetAllMessages(t.Context(), sessionID)
 		require.NoError(t, err)
@@ -806,7 +807,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 	// Database projections.
 	dbLegacy := openTestDB(t)
 	dbStaged := openTestDB(t)
-	writeSessionRow := func(database *db.DB, sess *parser.ParsedSession) db.Session {
+	writeSessionRow := func(database *archivedb.DB, sess *parser.ParsedSession) db.Session {
 		var started *string
 		if !sess.StartedAt.IsZero() {
 			s := sess.StartedAt.Format(time.RFC3339Nano)

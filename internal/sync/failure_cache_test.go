@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -1246,7 +1247,7 @@ func (f *rebuildVanishingFactory) NewProvider(cfg parser.ProviderConfig) parser.
 
 type startupRebuildFixture struct {
 	root     string
-	database *db.DB
+	database *archivedb.DB
 	config   EngineConfig
 }
 

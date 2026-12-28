@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -150,7 +151,7 @@ func TestSyncRewind(t *testing.T) {
 	}
 }
 
-func checkRewoundCalls(t *testing.T, d *db.DB, id string, rows []db.Message) {
+func checkRewoundCalls(t *testing.T, d *archivedb.DB, id string, rows []db.Message) {
 	t.Helper()
 	ctx := t.Context()
 	timing, err := d.GetSessionTiming(ctx, id)

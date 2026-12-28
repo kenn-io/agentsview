@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
 	avsync "go.kenn.io/agentsview/internal/sync"
@@ -21,7 +21,7 @@ func TestServiceParentEditsDuringSync(t *testing.T) {
 			archive := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "sessions.db"))
 			engine := avsync.NewEngine(t.Context(), archive, avsync.EngineConfig{})
 			backend := service.NewDirectBackend(archive, engine).(service.SessionAnnotator)
-			var replacement *db.DB
+			var replacement *archivedb.DB
 			if condition == "swapped handle" {
 				replacement = dbtest.OpenTestDB(t)
 				avsync.SetTestActiveDatabase(engine, replacement)

@@ -14,17 +14,18 @@ import (
 	"go.kenn.io/kit/stacktest"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 type cancelAwareActivityStore struct {
-	db.Store
+	archivedb.Store
 	started  chan struct{}
 	canceled chan struct{}
 }
 
 type failingActivityReportStore struct {
-	db.Store
+	archivedb.Store
 	probeErr error
 	buildErr error
 }

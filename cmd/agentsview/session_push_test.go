@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
@@ -32,7 +33,7 @@ func TestPushSessionCommandToAuthenticatedReceiver(t *testing.T) {
 	t.Setenv("HOME", sourceDir)
 	t.Setenv("AGENTSVIEW_DATA_DIR", sourceDir)
 	t.Setenv("AGENTSVIEW_PUSH_TOKEN", "fixture-token")
-	source, err := db.Open(t.Context(), filepath.Join(sourceDir, "sessions.db"))
+	source, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(sourceDir, "sessions.db")))
 	require.NoError(t, err)
 	source.SetAssetsDir(filepath.Join(sourceDir, "assets"))
 	source.SetToolResultImages(config.ToolResultImagesOffload)
@@ -44,7 +45,7 @@ func TestPushSessionCommandToAuthenticatedReceiver(t *testing.T) {
 	require.NoError(t, source.Close())
 	receiverDir := t.TempDir()
 	receiverPath := filepath.Join(receiverDir, "sessions.db")
-	target, err := db.Open(t.Context(), receiverPath)
+	target, err := archivedb.Wrap(db.Open(t.Context(), receiverPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, target.Close()) })
 	receiver := server.New(config.Config{

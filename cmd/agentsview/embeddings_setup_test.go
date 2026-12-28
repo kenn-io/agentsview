@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -610,12 +611,12 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 		name string
 		// start blocks the first start, returns the owner, and returns a
 		// function that clears the block.
-		start func(t *testing.T, dir string, cfg config.Config, database *db.DB) (*liveVectorServing, func())
+		start func(t *testing.T, dir string, cfg config.Config, database *archivedb.DB) (*liveVectorServing, func())
 		check func(t *testing.T, status server.EmbeddingsSetupStatus)
 	}{
 		{
 			name: "write lock held",
-			start: func(t *testing.T, dir string, cfg config.Config, database *db.DB) (*liveVectorServing, func()) {
+			start: func(t *testing.T, dir string, cfg config.Config, database *archivedb.DB) (*liveVectorServing, func()) {
 				t.Helper()
 				held, err := tryAcquireNamedLock(dir, vectorsWriteLockFile)
 				require.NoError(t, err)
@@ -632,7 +633,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 		},
 		{
 			name: "index can't open",
-			start: func(t *testing.T, dir string, cfg config.Config, database *db.DB) (*liveVectorServing, func()) {
+			start: func(t *testing.T, dir string, cfg config.Config, database *archivedb.DB) (*liveVectorServing, func()) {
 				t.Helper()
 				// A directory where the index file belongs makes opening it fail.
 				blocker := filepath.Join(dir, "vectors.db")

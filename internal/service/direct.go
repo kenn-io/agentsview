@@ -19,6 +19,7 @@ import (
 	stdsync "sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
@@ -36,14 +37,14 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// directBackend implements SessionService by wrapping a db.Store
-// and, optionally, a *sync.Engine + local *db.DB for on-demand
+// directBackend implements SessionService by wrapping a archivedb.Store
+// and, optionally, a *sync.Engine + local *archivedb.DB for on-demand
 // syncs. When local or engine is nil (e.g. the `pg serve` read
 // daemon), Sync returns db.ErrReadOnly.
 //
 // The db field services all read methods through the Store
 // interface, so the same type works for both SQLite and the PG
-// read store. The local field holds the same *db.DB when present
+// read store. The local field holds the same *archivedb.DB when present
 // and exposes file_path-keyed helpers that aren't on the Store
 // interface (GetSessionFilePath, Reader). Structural nil checks
 // on local+engine replace runtime type assertions.
@@ -53,8 +54,8 @@ type directBackend struct {
 	fileLookupBudget time.Duration
 	t3State          string
 	modelGroups      ModelGroups
-	db               db.Store
-	local            *db.DB
+	db               archivedb.Store
+	local            *archivedb.DB
 	engine           *sync.Engine
 	evidenceSource   string
 	skipUnindexed    bool
@@ -69,9 +70,9 @@ type directBackend struct {
 // NewDirectBackend returns a full read/write SessionService
 // backed by a local SQLite store and optional sync engine. When
 // engine is nil, Sync returns db.ErrReadOnly but reads still
-// work. Use NewReadOnlyBackend for stores that are not *db.DB
+// work. Use NewReadOnlyBackend for stores that are not *archivedb.DB
 // (e.g. a PostgreSQL reader).
-func NewDirectBackend(d *db.DB, engine *sync.Engine, opts ...DirectBackendOption) SessionService {
+func NewDirectBackend(d *archivedb.DB, engine *sync.Engine, opts ...DirectBackendOption) SessionService {
 	b := &directBackend{db: d, local: d, engine: engine, evidenceSource: newEvidenceSource()}
 	for _, opt := range opts {
 		opt(b)
@@ -80,9 +81,9 @@ func NewDirectBackend(d *db.DB, engine *sync.Engine, opts ...DirectBackendOption
 }
 
 // NewReadOnlyBackend returns a read-only SessionService over any
-// db.Store (e.g. a PostgreSQL reader used by `pg serve`). Sync
+// archivedb.Store (e.g. a PostgreSQL reader used by `pg serve`). Sync
 // returns db.ErrReadOnly unconditionally.
-func NewReadOnlyBackend(d db.Store, opts ...DirectBackendOption) SessionService {
+func NewReadOnlyBackend(d archivedb.Store, opts ...DirectBackendOption) SessionService {
 	b := &directBackend{db: d, evidenceSource: newEvidenceSource()}
 	for _, opt := range opts {
 		opt(b)
@@ -681,7 +682,7 @@ func (b *directBackend) RecentFileActivity(
 // given session (or an explicit path in SyncInput.Path) and
 // returns the resulting session detail. Returns db.ErrReadOnly
 // when this backend was constructed without a sync engine or
-// local *db.DB (i.e. NewReadOnlyBackend).
+// local *archivedb.DB (i.e. NewReadOnlyBackend).
 func (b *directBackend) Sync(
 	ctx context.Context, in SyncInput,
 ) (*SessionDetail, error) {
@@ -1183,7 +1184,7 @@ func maskSnippet(snippet string) string {
 // UsageSummary validates the request, runs the daily-usage query
 // through the store, and folds the per-day breakdowns into range-wide
 // totals. It works over SQLite and the PG read store because
-// db.GetDailyUsage is on db.Store; a read store that cannot serve usage
+// db.GetDailyUsage is on archivedb.Store; a read store that cannot serve usage
 // returns db.ErrReadOnly, which callers surface as 501.
 func (b *directBackend) UsageSummary(
 	ctx context.Context, req UsageRequest,
@@ -1615,8 +1616,8 @@ const contentContextConcurrency = 8
 // archive answers in-process, and its small concurrent reads are slower
 // than the same reads in order: on a 12,600-session archive, 50 context
 // windows took 11 ms in order and 19 ms four at a time.
-func readsOverlap(store db.Store) bool {
-	_, local := store.(*db.DB)
+func readsOverlap(store archivedb.Store) bool {
+	_, local := store.(*archivedb.DB)
 	return !local
 }
 
@@ -1911,8 +1912,8 @@ func (b *directBackend) revealFinding(
 	return value
 }
 
-// Stats delegates to db.GetSessionStats on the underlying *db.DB.
-// Requires a local *db.DB (not a generic db.Store) because the v1
+// Stats delegates to db.GetSessionStats on the underlying *archivedb.DB.
+// Requires a local *archivedb.DB (not a generic archivedb.Store) because the v1
 // stats computation reaches into SQLite-specific helpers; read-only
 // backends constructed via NewReadOnlyBackend return db.ErrReadOnly.
 func (b *directBackend) Stats(

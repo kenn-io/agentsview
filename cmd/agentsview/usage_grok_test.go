@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -33,7 +34,7 @@ item-a,2026-11-05T00:30:00Z,grok-build,usage,included,user,user-a,"{""Prompt tex
 	require.NoError(t, os.WriteFile(path, []byte(invalid), 0o600))
 	_, err := executeCommand(newUsageCommand(), "grok", path)
 	require.Error(t, err)
-	database, err := db.OpenReadOnly(t.Context(), filepath.Join(dir, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), filepath.Join(dir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	events, err := database.GetCursorUsageEvents(t.Context(), 0)

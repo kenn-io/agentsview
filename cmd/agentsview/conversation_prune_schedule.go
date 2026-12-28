@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
@@ -19,7 +20,7 @@ const (
 
 // conversationPruneJob prunes expired tombstones and tombstones from churned
 // sessions while the daemon serves requests.
-func conversationPruneJob(database *db.DB, idle *server.IdleTracker) poller.Job {
+func conversationPruneJob(database *archivedb.DB, idle *server.IdleTracker) poller.Job {
 	return poller.Job{
 		Name:       conversationPruneJobName,
 		Interval:   conversationPruneInterval,

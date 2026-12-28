@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
@@ -135,7 +136,7 @@ func timingExecutionEvents() []db.ToolResultEvent {
 	}
 }
 
-func seedTimingFixture(t *testing.T, d *db.DB, sessionID string, measured bool) {
+func seedTimingFixture(t *testing.T, d *archivedb.DB, sessionID string, measured bool) {
 	t.Helper()
 	const (
 		startedAt = "2026-04-26T10:00:00Z"

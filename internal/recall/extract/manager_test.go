@@ -22,15 +22,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
-func newTestArchive(t *testing.T) *db.DB {
+func newTestArchive(t *testing.T) *archivedb.DB {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -43,7 +44,7 @@ func newTestArchive(t *testing.T) *db.DB {
 }
 
 // seedSession stores an ended, extractable session with the given messages.
-func seedSession(t *testing.T, d *db.DB, id string, msgs []db.Message, mutate func(*db.Session)) {
+func seedSession(t *testing.T, d *archivedb.DB, id string, msgs []db.Message, mutate func(*db.Session)) {
 	t.Helper()
 	ended := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
 	s := db.Session{
@@ -80,7 +81,7 @@ func endedAgo(ago time.Duration) func(*db.Session) {
 // seedSessionRows stores the session and its message rows keeping the
 // ordinals the caller assigned, so tests can model transcripts whose ingest
 // filtering left ordinal gaps.
-func seedSessionRows(t *testing.T, d *db.DB, s db.Session, msgs []db.Message) {
+func seedSessionRows(t *testing.T, d *archivedb.DB, s db.Session, msgs []db.Message) {
 	t.Helper()
 
 	id := s.ID
@@ -105,7 +106,7 @@ func seedSessionRows(t *testing.T, d *db.DB, s db.Session, msgs []db.Message) {
 	backdateSessionWrite(t, d)
 }
 
-func updateSessionWrite(t *testing.T, d *db.DB, offset string) {
+func updateSessionWrite(t *testing.T, d *archivedb.DB, offset string) {
 	t.Helper()
 	err := d.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
@@ -115,17 +116,17 @@ func updateSessionWrite(t *testing.T, d *db.DB, offset string) {
 	require.NoError(t, err, "updating session fixture timestamp")
 }
 
-func backdateSessionWrite(t *testing.T, d *db.DB) {
+func backdateSessionWrite(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	updateSessionWrite(t, d, "-1 second")
 }
 
-func settleSessionWrite(t *testing.T, d *db.DB) {
+func settleSessionWrite(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	updateSessionWrite(t, d, "+1 second")
 }
 
-func markSessionWrite(t *testing.T, d *db.DB) {
+func markSessionWrite(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	updateSessionWrite(t, d, "0 seconds")
 }
@@ -134,7 +135,7 @@ func markSessionWrite(t *testing.T, d *db.DB) {
 // followed by a full secret rescan would: the row's message count matches
 // the transcript again and the full-scan stamp is restored (the append
 // itself revokes it), which also bumps local_modified_at.
-func growSession(t *testing.T, d *db.DB, id string, msgs []db.Message, startOrdinal int) {
+func growSession(t *testing.T, d *archivedb.DB, id string, msgs []db.Message, startOrdinal int) {
 	t.Helper()
 
 	for i := range msgs {
@@ -362,7 +363,7 @@ func alwaysEntries(t *testing.T, titles ...string) func(string, int) (int, strin
 }
 
 func newManager(
-	t *testing.T, d *db.DB, serverURL string, mutate func(*ManagerConfig),
+	t *testing.T, d *archivedb.DB, serverURL string, mutate func(*ManagerConfig),
 ) *Manager {
 	t.Helper()
 	cfg := ManagerConfig{
@@ -482,7 +483,7 @@ func TestManagerActivatesOverTransientlyIneligibleUnfinishedSession(
 ) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2099,7 +2100,7 @@ func TestManagerIncrementalPassReconcilesIneligibleSessions(t *testing.T) {
 func TestManagerRetriesContextSyncWhenItFails(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2238,7 +2239,7 @@ func TestManagerChangedDoneSessionBlocksActivation(t *testing.T) {
 // row at ordinal 2 after ordinals were assigned: the stored message rows
 // skip an ordinal without any content mismatch (the row count still matches
 // the session's message count).
-func gappedSessionRows(t *testing.T, d *db.DB, id string) {
+func gappedSessionRows(t *testing.T, d *archivedb.DB, id string) {
 	t.Helper()
 	ended := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
 	seedSessionRows(t, d, db.Session{
@@ -2297,7 +2298,7 @@ func TestManagerExtractsAcrossTranscriptOrdinalGap(t *testing.T) {
 func TestManagerBacksOffStableEvidenceFailures(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2569,7 +2570,7 @@ func TestManagerReconcilesBeforeAbortingOnEndpointRejection(t *testing.T) {
 func TestManagerCountMismatchDoesNotAdvanceCoverageStamp(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2683,7 +2684,7 @@ func TestManagerAbortsPassOnExhaustedTransientFailures(t *testing.T) {
 func TestManagerScheduledPassSkipsSessionReendedWithinQuietPeriod(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2791,7 +2792,7 @@ func TestManagerBadRequestStaysSessionScoped(t *testing.T) {
 func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2878,7 +2879,7 @@ func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 func TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -3045,7 +3046,7 @@ func TestManagerExplicitActivateRefusesUncoveredReplacement(t *testing.T) {
 func TestManagerRevisitRestoresRevokedProvenance(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -3322,7 +3323,7 @@ func TestManagerArchiveContentBeforeModelCall(t *testing.T) {
 // manager's generation, in the order given, so a pass's reach can be read
 // without depending on how far each session got.
 func coveredSessions(
-	t *testing.T, d *db.DB, fingerprint string, ids ...string,
+	t *testing.T, d *archivedb.DB, fingerprint string, ids ...string,
 ) []string {
 	t.Helper()
 	var covered []string

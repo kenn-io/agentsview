@@ -818,10 +818,10 @@ PostgreSQL command, config, push, and serve code. `internal/storage` names the
 two roles and holds the contract; `internal/backendcontract` asserts every
 backend at compile time, so a missing method fails `go build`.
 
-| Role    | Today                  | Contract                                   |
-| ------- | ---------------------- | ------------------------------------------ |
-| Archive | SQLite `*db.DB`        | `db.Store`; the only writable ingest store |
-| Replica | PostgreSQL, ClickHouse | `db.Store` plus `storage.Replica`          |
+| Role    | Today                  | Contract                                          |
+| ------- | ---------------------- | ------------------------------------------------- |
+| Archive | SQLite `*archivedb.DB` | `archivedb.Store`; the only writable ingest store |
+| Replica | PostgreSQL, ClickHouse | `archivedb.Store` plus `storage.Replica`          |
 
 `internal/db` owns shared result processing: `NormalizeSessionLimit` and
 `BuildSessionPage` for pagination, `BuildHeatmapResponse` for daily levels,
@@ -843,8 +843,8 @@ their backend.
 
 ### How to add a replica backend
 
-1. Create `internal/<name>` with a `Store` that implements `db.Store` with
-   `ReadOnly() bool` returning true, a `Sync` (or similar) that implements
+1. Create `internal/<name>` with a `Store` that implements `archivedb.Store`
+   with `ReadOnly() bool` returning true, a `Sync` (or similar) that implements
    `storage.Pusher`, and a `Backend` struct that implements `storage.Replica`.
    `ValidateTarget` runs before any local work; put connection rules the
    backend enforces up front there (ClickHouse rejects plaintext remote URLs

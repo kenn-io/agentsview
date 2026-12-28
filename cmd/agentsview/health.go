@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/kit/textcut"
@@ -164,7 +165,7 @@ const resolveLookupLimit = 1000
 // collisions where two sessions are indistinguishable in the
 // list output.
 func resolveSessionID(
-	ctx context.Context, database *db.DB, partial string,
+	ctx context.Context, database *archivedb.DB, partial string,
 ) (string, error) {
 	matches, err := database.FindSessionIDsByPartial(
 		ctx, partial, resolveLookupLimit,

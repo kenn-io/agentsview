@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/environ"
@@ -558,8 +559,8 @@ func (s *Server) intervalRollbackLocked(patch, rollback map[string]any) {
 	}
 }
 
-func (s *Server) localWorktreeMappingHumaDB() (*db.DB, string, error) {
-	localDB, ok := s.db.(*db.DB)
+func (s *Server) localWorktreeMappingHumaDB() (*archivedb.DB, string, error) {
+	localDB, ok := s.db.(*archivedb.DB)
 	if !ok || localDB == nil || localDB.ReadOnly() {
 		return nil, "", apiError(http.StatusNotImplemented, "not available in remote mode")
 	}

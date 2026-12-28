@@ -68,7 +68,7 @@ func TestResolveMachineFilter(t *testing.T) {
 	require.NoError(t, d.SetSyncState(ctx, MachineAliasKeyPrefix+"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", "id-a"))
 	for _, tt := range []struct {
 		input, want string
-		store       Store
+		store       MachineStore
 	}{
 		{id, id, d},
 		{"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", d},

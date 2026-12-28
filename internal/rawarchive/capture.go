@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -334,7 +335,7 @@ func Capture(ctx context.Context, opts CaptureOptions) (d CaptureDescriptor, ret
 			return d, fmt.Errorf("recording equivalent root spellings: %w", err)
 		}
 		inventory.Source = d.Source
-		database, err := db.OpenReadOnly(ctx, filepath.Join(app, "sessions.db"))
+		database, err := archivedb.Wrap(db.OpenReadOnly(ctx, filepath.Join(app, "sessions.db")))
 		if err != nil {
 			return d, fmt.Errorf("cannot verify captured asset closure without a compatible schema: %w", err)
 		}

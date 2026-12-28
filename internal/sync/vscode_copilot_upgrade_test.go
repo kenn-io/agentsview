@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -54,7 +55,7 @@ func TestVSCodeCopilotSharedToolCallIDResyncPreservesIdentity(t *testing.T) {
 	dbPath := database.Path()
 	require.NoError(t, database.Close())
 
-	database, err = db.OpenIsolated(t.Context(), dbPath)
+	database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.Equal(t, previousVersion, database.GetSessionDataVersion(t.Context(), before.ID))
@@ -112,7 +113,7 @@ func TestVSCodeCopilotEscapedWorkspaceNameResyncDecodes(t *testing.T) {
 	dbPath := database.Path()
 	require.NoError(t, database.Close())
 
-	database, err = db.OpenIsolated(t.Context(), dbPath)
+	database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
@@ -155,7 +156,7 @@ func TestCopilotTerminalAndTitleUpgrade(t *testing.T) {
 	}))
 	path := database.Path()
 	require.NoError(t, database.Close())
-	reopened, err := db.OpenIsolated(ctx, path)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	upgraded := NewEngine(ctx, reopened, cfg)

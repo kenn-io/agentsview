@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -17,7 +18,7 @@ const maxReportingDigestDays = 31
 
 type exportReportingDeps struct {
 	now          func() time.Time
-	openDatabase func(*cobra.Command) (*db.DB, func(), error)
+	openDatabase func(*cobra.Command) (*archivedb.DB, func(), error)
 }
 
 func defaultExportReportingDeps() exportReportingDeps {
@@ -237,7 +238,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 
 func openReportingExportDB(
 	cmd *cobra.Command,
-) (*db.DB, func(), error) {
+) (*archivedb.DB, func(), error) {
 	appConfig, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("loading config: %w", err)
@@ -254,7 +255,7 @@ func openReportingExportDB(
 }
 
 func writeCanonicalReportingDocument(
-	cmd *cobra.Command, document any, database *db.DB,
+	cmd *cobra.Command, document any, database *archivedb.DB,
 ) error {
 	canonical, err := export.MarshalCanonical(document)
 	if err != nil {

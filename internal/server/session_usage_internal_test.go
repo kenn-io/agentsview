@@ -10,12 +10,13 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
 type rawUsageStore struct {
-	db.Store
+	archivedb.Store
 	t                       *testing.T
 	exactErr, suffixErr     error
 	lookupErr               error
@@ -137,7 +138,7 @@ func TestSessionUsageRawAmbiguousHostedAliasUsesLiveServiceMatches(t *testing.T)
 }
 
 type canonicalUsageStore struct {
-	db.Store
+	archivedb.Store
 	t        *testing.T
 	id       string
 	exactErr error

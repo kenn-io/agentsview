@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -317,7 +318,7 @@ func TestManagerOutageLoserStaysResumable(t *testing.T) {
 // claiming an outage abort cannot record its session's failure, the pass
 // reports that storage error rather than the outage it was acting on.
 func TestManagerOutageMarkFailureBecomesPassCause(t *testing.T) {
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	ctx := t.Context()
 	var closeOnce sync.Once

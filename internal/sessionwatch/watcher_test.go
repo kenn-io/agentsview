@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -25,7 +26,7 @@ import (
 )
 
 type baselineStore struct {
-	db.Store
+	archivedb.Store
 	count atomic.Int64
 }
 
@@ -231,7 +232,7 @@ func TestEventsRecoversFromInitialWatchStateError(t *testing.T) {
 }
 
 type splitReadStore struct {
-	db.Store
+	archivedb.Store
 	mu             gosync.Mutex
 	state          db.SessionWatchState
 	count          int
@@ -396,7 +397,7 @@ func testWatcher(t *testing.T) *Watcher {
 	t.Helper()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { database.Close() })
 
@@ -452,7 +453,7 @@ func TestCheckDBForChanges_FileDisappears(t *testing.T) {
 func TestCheckDBForChanges_FileHashChange(t *testing.T) {
 	t.Parallel()
 	w := testWatcher(t)
-	database, ok := w.db.(*db.DB)
+	database, ok := w.db.(*archivedb.DB)
 	require.True(t, ok, "test watcher should use SQLite DB")
 
 	const sessionID = "hash-change"
@@ -717,7 +718,7 @@ func TestWatchSourceMoved(t *testing.T) {
 	w := testWatcher(t)
 	path := filepath.Join(t.TempDir(), "moved.jsonl")
 	dbtest.WriteTestFile(t, path, []byte("{}\n"))
-	dbtest.SeedSession(t, w.db.(*db.DB), "moved", "proj", func(s *db.Session) {
+	dbtest.SeedSession(t, w.db.(*archivedb.DB), "moved", "proj", func(s *db.Session) {
 		s.FilePath = &path
 	})
 	count, version, ok := w.db.GetSessionVersion(t.Context(), "moved")

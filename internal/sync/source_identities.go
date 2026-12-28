@@ -14,6 +14,7 @@ import (
 	gosync "sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -35,7 +36,7 @@ type sourceIdentityFile struct {
 	modTime   time.Time
 	digest    [sha256.Size]byte
 	byID      map[string]db.RemoteOriginSessionIdentity
-	appliedTo *db.DB
+	appliedTo *archivedb.DB
 }
 
 func (c *sourceIdentityCache) get(path string) *sourceIdentityFile {
@@ -120,7 +121,7 @@ func (e *Engine) RefreshSourceIdentities(ctx context.Context) {
 // applySourceIdentitiesTo applies every loaded identities file to database,
 // whatever the archive already took. A rebuild uses it after copying the old
 // archive's snapshots, which predate the current files.
-func (e *Engine) applySourceIdentitiesTo(ctx context.Context, database *db.DB) error {
+func (e *Engine) applySourceIdentitiesTo(ctx context.Context, database *archivedb.DB) error {
 	files := e.sources().sourceIdentityFiles
 	for _, machine := range slices.Sorted(maps.Keys(files)) {
 		file := e.sourceIdentities.get(files[machine])

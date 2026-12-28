@@ -594,8 +594,7 @@ func TestRecallEvidenceReconciliationLogsStableReason(t *testing.T) {
 			sourcePrefix: "stable",
 			wantReason:   "invalid_resolved_range",
 			mutate: func(_ *testing.T, _ *DB, messages []Message) []Message {
-				messages[0].SourceUUID, messages[1].SourceUUID =
-					messages[1].SourceUUID, messages[0].SourceUUID
+				messages[0].SourceUUID, messages[1].SourceUUID = messages[1].SourceUUID, messages[0].SourceUUID
 				return messages
 			},
 		},

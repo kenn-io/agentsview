@@ -5,11 +5,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 // SeedSessionExclusions covers each default category and continuation membership.
-func SeedSessionExclusions(t *testing.T, d *db.DB) {
+func SeedSessionExclusions(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	for _, id := range []string{"visible", "one-shot", "automated", "child", "continuation"} {
 		SeedSession(t, d, id, "exclusions", func(s *db.Session) {
@@ -41,7 +42,7 @@ func SeedSessionExclusions(t *testing.T, d *db.DB) {
 }
 
 // AssertSessionExclusionCounts checks literal counts through each store's list path.
-func AssertSessionExclusionCounts(t *testing.T, store db.Store) {
+func AssertSessionExclusionCounts(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, tc := range []struct {
 		name                                string

@@ -13,6 +13,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -187,7 +188,7 @@ func TestReadCodexSnapshotUsesAcceptedOriginal(t *testing.T) {
 	require.NoError(t, err)
 	spec, err := rawarchive.LoadImportSpec(ctx, filepath.Join(capture, "capture.json"))
 	require.NoError(t, err)
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(inputs, "seed", "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(inputs, "seed", "sessions.db")))
 	require.NoError(t, err)
 	databaseOpen := true
 	t.Cleanup(func() {
@@ -494,7 +495,7 @@ func TestMaterializeSnapshotUsesAcceptedPrimaryAfterSiblingCapture(t *testing.T)
 	spec, err := rawarchive.LoadImportSpec(ctx, filepath.Join(capture, "capture.json"))
 	require.NoError(t, err)
 	seed := filepath.Join(inputs, "seed")
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	archive, err := rawarchive.Open(ctx, database, seed, nil)
@@ -568,7 +569,7 @@ func TestMaterializeSnapshotSavedSessionBinding(t *testing.T) {
 			dbtest.WriteTestFile(t, filepath.Join(projects, "other-project", id+".jsonl"), []byte(primary))
 			source := backupSourceRoots(t, inputs, []rawarchive.RootSpec{{Provider: "claude", Path: projects}})
 			seed := filepath.Join(inputs, "seed")
-			database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+			database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			roots, err := database.ListRawArchiveRoots(ctx)

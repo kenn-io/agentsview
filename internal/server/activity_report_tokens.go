@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -141,7 +142,7 @@ func (payload activityReportTokenPayload) selection() (resolvedActivitySelection
 	return selection, nil
 }
 
-func encodeActivityToken(tokenStore db.ActivityReportTokenStore, payload any) (string, error) {
+func encodeActivityToken(tokenStore archivedb.ActivityReportTokenStore, payload any) (string, error) {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("encoding activity report token payload: %w", err)
@@ -150,7 +151,7 @@ func encodeActivityToken(tokenStore db.ActivityReportTokenStore, payload any) (s
 }
 
 func decodeActivityToken[T any](
-	tokenStore db.ActivityReportTokenStore, token string,
+	tokenStore archivedb.ActivityReportTokenStore, token string,
 ) (T, error) {
 	var payload T
 	encoded, err := tokenStore.DecodeActivityReportToken(token)

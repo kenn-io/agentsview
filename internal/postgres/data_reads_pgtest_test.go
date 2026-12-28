@@ -8,18 +8,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
 
 // TestPGDataReadsThroughStoreInterface exercises the three Data reads --
 // GetProjectInventory, ListProjectRules, and ListArchiveWorktreeCandidates --
-// through the db.Store interface rather than the concrete *Store type,
+// through the archivedb.Store interface rather than the concrete *Store type,
 // proving the PG backend satisfies the same server-facing capability surface
 // as SQLite (internal/db/store_contract_test.go runs the equivalent case for
 // that backend). Task 6 and Task 8's tests already cover per-method parity in
 // depth; this test's job is narrower: prove all three methods are reachable
-// through db.Store on a store built the way the HTTP server builds it.
+// through archivedb.Store on a store built the way the HTTP server builds it.
 func TestPGDataReadsThroughStoreInterface(t *testing.T) {
 	t.Parallel()
 	const schema = pgPushTestSchema
@@ -42,7 +43,7 @@ func TestPGDataReadsThroughStoreInterface(t *testing.T) {
 	_, err = sync.Push(ctx, false, nil)
 	require.NoError(t, err, "Push")
 
-	var store db.Store = &Store{pg: pg}
+	var store archivedb.Store = &Store{pg: pg}
 
 	inventory, err := store.GetProjectInventory(ctx, db.ProjectDateFilter{})
 	require.NoError(t, err)

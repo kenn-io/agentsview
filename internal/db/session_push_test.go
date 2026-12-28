@@ -14,13 +14,13 @@ import (
 
 func sessionPushFixture(id string) (SessionPushReceipt, SessionBatchWrite) {
 	return SessionPushReceipt{
-		SessionID: id, SourceOrigin: "push-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", PayloadHash: strings.Repeat("a", 64),
-	}, SessionBatchWrite{
-		Session:     Session{ID: id, Project: "project", Machine: "source-machine", Agent: "claude", MessageCount: 1, UserMessageCount: 1},
-		Messages:    []Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "first snapshot", ContentLength: 14}},
-		UsageEvents: []UsageEvent{{SessionID: id, Source: "session", Model: "model", InputTokens: 10, OutputTokens: 3}},
-		DataVersion: CurrentDataVersion(), ReplaceMessages: true,
-	}
+			SessionID: id, SourceOrigin: "push-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", PayloadHash: strings.Repeat("a", 64),
+		}, SessionBatchWrite{
+			Session:     Session{ID: id, Project: "project", Machine: "source-machine", Agent: "claude", MessageCount: 1, UserMessageCount: 1},
+			Messages:    []Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "first snapshot", ContentLength: 14}},
+			UsageEvents: []UsageEvent{{SessionID: id, Source: "session", Model: "model", InputTokens: 10, OutputTokens: 3}},
+			DataVersion: CurrentDataVersion(), ReplaceMessages: true,
+		}
 }
 
 func TestSessionPushRejectsArchiveOnly(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -33,7 +34,7 @@ import (
 func seedHostedArchive(t *testing.T, dbPath string) {
 	t.Helper()
 	ctx := t.Context()
-	w, err := db.Open(ctx, dbPath)
+	w, err := archivedb.Wrap(db.Open(ctx, dbPath))
 	require.NoError(t, err)
 	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
 	require.NoError(t, w.UpsertSession(ctx, db.Session{
@@ -244,12 +245,12 @@ func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *
 		_, err = conn.ExecContext(t.Context(), `PRAGMA user_version = 1`)
 		require.NoError(t, err)
 		require.NoError(t, conn.Close())
-		w, err := db.Open(t.Context(), dbPath)
+		w, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 		require.NoError(t, err)
 		require.NoError(t, w.EnableArchiveOnly(t.Context()))
 		require.NoError(t, w.Close())
 
-		ro, err := db.OpenReadOnly(t.Context(), dbPath)
+		ro, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), dbPath))
 		require.NoError(t, err)
 		require.True(t, ro.NeedsResync(), "fixture must require reprocessing")
 		archiveOnly, err := ro.IsArchiveOnly(t.Context())

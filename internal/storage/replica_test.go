@@ -4,10 +4,11 @@ import (
 	"context"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 )
 
 // stubReplica is the smallest Replica: it proves the contract needs no SQL
@@ -33,7 +34,7 @@ func (stubReplica) ResolveTarget(
 
 func (stubReplica) ValidateTarget(ReplicaTarget) error { return nil }
 
-func (stubReplica) NewPusher(context.Context, ReplicaTarget, *db.DB, PusherOptions) (Pusher, error) {
+func (stubReplica) NewPusher(context.Context, ReplicaTarget, *archivedb.DB, PusherOptions) (Pusher, error) {
 	return nil, nil
 }
 
@@ -43,11 +44,11 @@ func (stubReplica) OpenServeStore(context.Context, ReplicaTarget) (ReplicaStore,
 	return nil, nil
 }
 
-func (stubReplica) Status(context.Context, *db.DB, ConfiguredReplica, []string, []string) (ReplicaStatus, error) {
+func (stubReplica) Status(context.Context, *archivedb.DB, ConfiguredReplica, []string, []string) (ReplicaStatus, error) {
 	return ReplicaStatus{}, nil
 }
 
-func (stubReplica) LastPushAt(context.Context, *db.DB, ConfiguredReplica, []string, []string) (string, error) {
+func (stubReplica) LastPushAt(context.Context, *archivedb.DB, ConfiguredReplica, []string, []string) (string, error) {
 	return "", nil
 }
 

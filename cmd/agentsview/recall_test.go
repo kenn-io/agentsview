@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/service"
@@ -1852,7 +1853,7 @@ func TestRecallStatsHumanSummarizesAcceptedRecallEntryCorpus(t *testing.T) {
 func TestRecallStatsJSONClampsOversizedLimitConsistently(t *testing.T) {
 	dataDir := t.TempDir()
 	setRecallTestEnv(t, dataDir)
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:      "limit-session",
@@ -2227,7 +2228,7 @@ func setRecallTestEnv(t *testing.T, dataDir string) {
 func seedRecallEntryFixture(t *testing.T, dataDir string) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2301,7 +2302,7 @@ func seedRecallEntryFixture(t *testing.T, dataDir string) {
 
 func seedSupersededRecallEntryFixture(t *testing.T, dataDir string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2324,7 +2325,7 @@ func seedSupersededRecallEntryFixture(t *testing.T, dataDir string) {
 
 func seedPromptInjectionRecallEntryFixture(t *testing.T, dataDir string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2345,7 +2346,7 @@ func seedPromptInjectionRecallEntryFixture(t *testing.T, dataDir string) {
 
 func seedExtractedRecallEntryFixture(t *testing.T, dataDir string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2377,7 +2378,7 @@ func seedExtractedRecallEntryFixture(t *testing.T, dataDir string) {
 
 func seedRecallReviewStateEntries(t *testing.T, dataDir string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2415,7 +2416,7 @@ func seedRecallReviewStateEntries(t *testing.T, dataDir string) {
 func seedRecallEntryEpisodeFixture(t *testing.T, dataDir string) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2446,7 +2447,7 @@ func seedRecallEntryEpisodeFixture(t *testing.T, dataDir string) {
 func seedRecallEntryCWDFixture(t *testing.T, dataDir, recallID, cwd string) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2479,7 +2480,7 @@ func seedRecallEntryCWDFixture(t *testing.T, dataDir, recallID, cwd string) {
 func seedRecallEntryBranchFixture(t *testing.T, dataDir, recallID, branch string) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2514,7 +2515,7 @@ func seedRecallEntryWorktreeFixture(
 ) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2564,7 +2565,7 @@ func runGit(t *testing.T, dir string, args ...string) {
 
 func seedRecallEntryRunFixture(t *testing.T, dataDir, id, runID string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2593,7 +2594,7 @@ func seedRecallEntrySourceSessionFixture(
 ) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2624,7 +2625,7 @@ func TestRecallListHumanShowsCursor(t *testing.T) {
 	dataDir := t.TempDir()
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
 		ID: "m-cli-second", Type: "fact", Scope: "project", Status: "accepted",

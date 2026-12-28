@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/kit/fsname"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -141,7 +142,7 @@ func (b *directBackend) ResolveProject(ctx context.Context, cwd string) (Project
 // projectKeyFilter returns the project label a filter should use. A
 // project_key names exactly one label, so it replaces project rather than
 // combining with it.
-func projectKeyFilter(ctx context.Context, store db.Store, project, key string) (string, error) {
+func projectKeyFilter(ctx context.Context, store archivedb.Store, project, key string) (string, error) {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return project, nil

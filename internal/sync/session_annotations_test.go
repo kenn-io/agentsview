@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -42,8 +42,8 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					fx := newEngineFixture(t)
-					databases := []*db.DB{fx.db}
-					var replacement *db.DB
+					databases := []*archivedb.DB{fx.db}
+					var replacement *archivedb.DB
 					release := make(chan struct{})
 					releaseLock := sync.OnceFunc(func() { close(release) })
 					if condition == "swapped handle" {

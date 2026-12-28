@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 )
 
 const maxArtifactSyncDrainRounds = 32
@@ -44,7 +44,7 @@ type SyncResult struct {
 // folder exchange. The repository is not created unless Sync is called.
 func Sync(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	opts SyncOptions,
 ) (_ SyncResult, retErr error) {
 	if ctx == nil {
@@ -77,7 +77,7 @@ func Sync(
 // repository. The repository remains open when the call returns.
 func SyncWithRepository(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	repository *Repository,
 	opts SyncOptions,
 ) (_ SyncResult, retErr error) {
@@ -178,7 +178,7 @@ func SyncWithRepository(
 }
 
 type databaseFolderTransportState struct {
-	database *db.DB
+	database *archivedb.DB
 }
 
 func (s databaseFolderTransportState) LoadFolderTransportState(ctx context.Context,
@@ -209,7 +209,7 @@ func validateArtifactSyncOptions(opts SyncOptions) error {
 	return nil
 }
 
-func resolveSyncOrigin(ctx context.Context, database *db.DB, configured string) (string, error) {
+func resolveSyncOrigin(ctx context.Context, database *archivedb.DB, configured string) (string, error) {
 	if configured == "" {
 		return EnsureOrigin(ctx, database)
 	}
@@ -224,7 +224,7 @@ func resolveSyncOrigin(ctx context.Context, database *db.DB, configured string) 
 
 func drainArtifactSyncExports(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	store ArtifactStore,
 	origin string,
 	full bool,

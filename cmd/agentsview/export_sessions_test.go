@@ -27,6 +27,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -632,7 +633,7 @@ func TestExportSessionsRequiresExistingDatabaseID(t *testing.T) {
 	assert.Empty(t, stderr)
 	assert.Contains(t, err.Error(), "database id")
 
-	readonly, openErr := db.OpenReadOnly(t.Context(), dbPath)
+	readonly, openErr := archivedb.Wrap(db.OpenReadOnly(t.Context(), dbPath))
 	require.NoError(t, openErr)
 	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
 	_, idErr := readonly.GetDatabaseID(t.Context())
@@ -705,7 +706,7 @@ func TestExportSessionsUpgradesRecordedRepositoryColumn(t *testing.T) {
 			next := acquireWriteOwnerLockForTest(t, dataDir)
 			require.NoError(t, next.Close())
 			// The schema is readable, but export must not bypass parser upgrades.
-			readonly, err := db.OpenReadOnly(t.Context(), dbPath)
+			readonly, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), dbPath))
 			require.NoError(t, err)
 			assert.Equal(t, stale, readonly.NeedsResync())
 			require.NoError(t, readonly.Close())
@@ -956,7 +957,7 @@ func TestExportWaitDuringDaemonChanges(t *testing.T) {
 }
 
 func backfillExportArchive(ctx context.Context, path string) error {
-	database, err := db.Open(ctx, path)
+	database, err := archivedb.Wrap(db.Open(ctx, path))
 	if err != nil {
 		return err
 	}
@@ -1032,7 +1033,7 @@ func TestExportSessionsStartsRealWorker(t *testing.T) {
 	require.Len(t, doc.Sessions, 2)
 	assert.Equal(t, "alpha", doc.Sessions[0].ProjectReference.DisplayLabel)
 	assert.NotEmpty(t, doc.Sessions[0].ProjectReference.ProjectKey)
-	database, err := db.OpenReadOnly(t.Context(), path)
+	database, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), path))
 	require.NoError(t, err)
 	defer database.Close()
 	snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
@@ -1103,7 +1104,7 @@ func testExportFailureRecovery(t *testing.T, mode string, verify func(*testing.T
 	path := pendingExportArchive(t, false)
 	dir := filepath.Dir(path)
 	if mode == "completed evidence" {
-		database, err := db.Open(t.Context(), path)
+		database, err := archivedb.Wrap(db.Open(t.Context(), path))
 		require.NoError(t, err)
 		engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{Machine: "local"})
 		require.NoError(t, engine.BackfillProjectIdentitySnapshots(t.Context()))
@@ -1630,13 +1631,13 @@ func executeExportSessionsCommand(
 	return stdout.String(), stderr.String(), err
 }
 
-func seedExportSessionsArchive(t *testing.T) *db.DB {
+func seedExportSessionsArchive(t *testing.T) *archivedb.DB {
 	t.Helper()
 	dataDir := testDataDir(t)
 	return seedExportSessionsArchiveAt(t, filepath.Join(dataDir, "sessions.db"))
 }
 
-func seedExportSessionsArchiveAt(t *testing.T, path string) *db.DB {
+func seedExportSessionsArchiveAt(t *testing.T, path string) *archivedb.DB {
 	t.Helper()
 	database := dbtest.OpenTestDBAt(t, path)
 	require.NoError(t, database.SetDatabaseIDForTest(
@@ -1665,7 +1666,7 @@ func seedExportSessionsArchiveAt(t *testing.T, path string) *db.DB {
 }
 
 func insertExportSessionsTestSession(
-	t *testing.T, database *db.DB, session db.Session,
+	t *testing.T, database *archivedb.DB, session db.Session,
 ) {
 	t.Helper()
 	require.NoError(t, database.UpsertSession(t.Context(), session),

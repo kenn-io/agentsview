@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -23,7 +24,7 @@ import (
 )
 
 type usageCatalogStore struct {
-	db.Store
+	archivedb.Store
 	labelReads, catalogReads int
 }
 
@@ -86,7 +87,7 @@ func TestResolveUsageProjectKeysSharesCatalog(t *testing.T) {
 	}
 }
 
-func seedPairwiseUsageFixture(t *testing.T, d *db.DB) {
+func seedPairwiseUsageFixture(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 
 	type usageSeed struct {
@@ -154,7 +155,7 @@ func seedPairwiseUsageFixture(t *testing.T, d *db.DB) {
 	}
 }
 
-func seedCollidingBranchProjectFixture(t *testing.T, d *db.DB) {
+func seedCollidingBranchProjectFixture(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 
 	seeds := []struct {
@@ -191,7 +192,7 @@ func seedCollidingBranchProjectFixture(t *testing.T, d *db.DB) {
 	}
 }
 
-func seedCommaProjectUsageFixture(t *testing.T, d *db.DB) {
+func seedCommaProjectUsageFixture(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	started := "2024-06-01T09:00:00Z"
 	for _, seed := range []struct {
@@ -534,7 +535,7 @@ func TestHTTPBackend_UsageSummary_ReadOnly(t *testing.T) {
 }
 
 type pairwiseErrorStore struct {
-	db.Store
+	archivedb.Store
 	leftStarted  chan struct{}
 	rightStarted chan struct{}
 	canceled     chan error
@@ -542,7 +543,7 @@ type pairwiseErrorStore struct {
 }
 
 type pairwiseCountingStore struct {
-	db.Store
+	archivedb.Store
 	reads    atomic.Int32
 	filtered atomic.Int32
 }
@@ -556,7 +557,7 @@ func (s *pairwiseCountingStore) GetDailyUsage(ctx context.Context, f db.UsageFil
 }
 
 type unsupportedUsageCountStore struct {
-	db.Store
+	archivedb.Store
 	matchingSessionCounts atomic.Int32
 }
 
@@ -1275,7 +1276,7 @@ func TestHTTPBackend_UsagePairwiseComparison_SerializesRequest(t *testing.T) {
 }
 
 type pairwiseRankingStore struct {
-	db.Store
+	archivedb.Store
 	filters chan db.UsageFilter
 	ranking db.DailyUsageResult
 }

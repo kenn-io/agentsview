@@ -26,7 +26,7 @@ Configure `[clickhouse]` or `[clickhouse.NAME]`, push once or with `--watch` /
 `clickhouse service`, then `clickhouse serve`. Several machines may push into
 one database; each archive keeps its own cursor in the mirror's `sync_metadata`.
 
-Serve implements `db.Store` reads: session list and detail, messages, search,
+Serve implements `archivedb.Store` reads: session list and detail, messages, search,
 analytics, usage, activity, recent edits, project inventory, identity, stars,
 and pins. Writes on that store return `db.ErrReadOnly`. Insights reads are
 empty. `HasFTS()` is true (ILIKE). `HasSemantic()` is true once
@@ -482,7 +482,7 @@ old.
   it.
 - `CollapsingMergeTree`. Needs the old rows in order to write cancel rows.
 - A generic remote-mirror package. DSN, TLS, `Sync`, and SQL are not
-  PostgreSQL's. Shared pieces are `db.Store`, dialect hooks, named-target
+  PostgreSQL's. Shared pieces are `archivedb.Store`, dialect hooks, named-target
   parsing, and `serviceKind`.
 
 ## Compaction after a large rewrite

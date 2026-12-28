@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -25,7 +26,7 @@ func (o ImportOptions) replaces(id string) bool {
 // ImportClaudeAI imports a Claude.ai export with default options; see ImportClaudeAIWithOptions.
 func ImportClaudeAI(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	r io.Reader,
 	cb *ImportCallbacks,
 	machine ...string,
@@ -36,7 +37,7 @@ func ImportClaudeAI(
 // ImportChatGPT imports a ChatGPT export directory with default options; see ImportChatGPTWithOptions.
 func ImportChatGPT(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	dir string,
 	assetsDir string,
 	cb *ImportCallbacks,
@@ -59,15 +60,15 @@ func replaceable(err error) bool {
 // conversationImport is one agent's default upsert and the message rows it writes.
 type conversationImport struct {
 	agent    parser.AgentType
-	upsert   func(context.Context, db.Store, parser.ParseResult, *lazyFTS) (importStatus, error)
+	upsert   func(context.Context, archivedb.Store, parser.ParseResult, *lazyFTS) (importStatus, error)
 	messages func(string, []parser.ParsedMessage) []db.Message
 }
 
 var (
-	claudeAIImport = conversationImport{parser.AgentClaudeAI, func(ctx context.Context, store db.Store, result parser.ParseResult, fts *lazyFTS) (importStatus, error) {
+	claudeAIImport = conversationImport{parser.AgentClaudeAI, func(ctx context.Context, store archivedb.Store, result parser.ParseResult, fts *lazyFTS) (importStatus, error) {
 		return upsertConversation(ctx, store, result, fts, claudeAIMessages, sameClaudeAIMessages(store))
 	}, claudeAIMessages}
-	chatGPTImport = conversationImport{parser.AgentChatGPT, func(ctx context.Context, store db.Store, result parser.ParseResult, fts *lazyFTS) (importStatus, error) {
+	chatGPTImport = conversationImport{parser.AgentChatGPT, func(ctx context.Context, store archivedb.Store, result parser.ParseResult, fts *lazyFTS) (importStatus, error) {
 		return upsertChatGPTConversation(ctx, store, result, fts, false)
 	}, identityMessages}
 )
@@ -75,7 +76,7 @@ var (
 // importConversation runs the default upsert and, when it refuses a session opts lists, replaces the session's messages with the export's and keeps the previous version as a trashed copy.
 func (ci conversationImport) importConversation(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	result parser.ParseResult,
 	fts *lazyFTS,
 	opts ImportOptions,

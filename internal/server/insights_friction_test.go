@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -53,7 +54,7 @@ const (
 `
 )
 
-func replaceTestSessionFriction(ctx context.Context, d *db.DB, id string, findings []db.FrictionFinding, hash string) error {
+func replaceTestSessionFriction(ctx context.Context, d *archivedb.DB, id string, findings []db.FrictionFinding, hash string) error {
 	return d.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
 		Findings: findings, RulesVersion: friction.RulesVersion, Hash: hash,
 	}})

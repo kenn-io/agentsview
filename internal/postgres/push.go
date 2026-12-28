@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -3011,7 +3012,7 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 // row. An empty watermark is the intentional one-time full-scan path.
 func listPGProjectScopeMoveCandidates(
 	ctx context.Context,
-	local *db.DB,
+	local *archivedb.DB,
 	lastPush string,
 ) ([]db.Session, error) {
 	return local.ListSessionsForMirrorWindow(ctx, lastPush, nil, nil)
@@ -4472,7 +4473,7 @@ func preferResolvedPostgresPin(
 }
 
 func localMessageRoleTimePGFingerprint(ctx context.Context,
-	local *db.DB, sessionID string,
+	local *archivedb.DB, sessionID string,
 ) (string, error) {
 	return local.MessageRoleTimeFingerprintWithTimestampNormalizer(ctx,
 		sessionID,
