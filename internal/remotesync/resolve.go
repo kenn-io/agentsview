@@ -1673,7 +1673,7 @@ func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 		if parts[0] == "storage" {
 			return inside
 		}
-		return len(parts) == 1 && !dir && parser.OpenCodeFormatDatabaseEntry(agent, parts[0])
+		return len(parts) == 1 && !dir && parser.OpenCodeFormatDatabaseEntry(agent, sqliteMainName(parts[0]))
 	case parser.AgentOpenClaw, parser.AgentQClaw:
 		return clawSessionEntry(agent, parts, dir)
 	case parser.AgentPositron:
@@ -1682,7 +1682,7 @@ func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 		if slices.Contains(entries.dirs, parts[0]) {
 			return inside
 		}
-		return len(parts) == 1 && !dir && entries.database != "" && parser.SQLiteMainName(parts[0]) == entries.database
+		return len(parts) == 1 && !dir && entries.database != "" && sqliteMainName(parts[0]) == entries.database
 	}
 }
 
@@ -1740,6 +1740,13 @@ func clawSessionEntry(agent parser.AgentType, parts []string, dir bool) bool {
 	case parts[1] == "sessions":
 		return parser.IsOpenClawSessionFile(name) && parser.IsValidSessionID(parser.OpenClawSessionID(name))
 	default:
-		return parts[1] == "agent" && agent == parser.AgentOpenClaw && parser.SQLiteMainName(name) == parser.OpenClawSQLiteDBName
+		return parts[1] == "agent" && agent == parser.AgentOpenClaw && sqliteMainName(name) == parser.OpenClawSQLiteDBName
 	}
+}
+
+// sqliteMainName returns the database name for the name of its write-ahead log or
+// rollback journal, and any other name unchanged. A copy of a live database needs
+// both companions; SQLite rebuilds the third one, -shm.
+func sqliteMainName(name string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(name, "-wal"), "-journal")
 }

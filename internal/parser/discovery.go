@@ -1506,15 +1506,8 @@ func extractIflowBaseSessionID(sessionID string) string {
 }
 
 // OpenCodeFormatDatabaseEntry reports whether name is the session database of an
-// OpenCode-family agent or a companion that holds part of its content.
+// OpenCode-family agent.
 func OpenCodeFormatDatabaseEntry(agent AgentType, name string) bool {
 	format := openCodeProviderSpecForAgent(agent).format
-	return format.dbName != "" && format.matchesDBName(SQLiteMainName(name))
-}
-
-// SQLiteMainName returns the database name for the name of its write-ahead log or
-// rollback journal, and any other name unchanged. A copy of a live database needs
-// both companions; SQLite rebuilds the third one, -shm.
-func SQLiteMainName(name string) string {
-	return strings.TrimSuffix(strings.TrimSuffix(name, "-wal"), "-journal")
+	return format.dbName != "" && format.matchesDBName(name)
 }
