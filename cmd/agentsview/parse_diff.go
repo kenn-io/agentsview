@@ -12,13 +12,14 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/parsediff"
 	"go.kenn.io/kit/tui/termtext"
-	"golang.org/x/term"
 )
 
 // parseDiffChangedCap caps the non-verbose changed-sessions
@@ -72,7 +73,7 @@ func newParseDiffCommand() *cobra.Command {
 			"incremental-append path are detected and classified as\n" +
 			"incremental_skew (both excluded from --fail-on-change); a\n" +
 			"freshly resynced archive still gives the cleanest baseline.",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -83,7 +84,7 @@ func newParseDiffCommand() *cobra.Command {
 			return err
 		},
 		Run: func(cmd *cobra.Command, args []string) {
-			cfg.JSON = outputFormat(cmd) == "json"
+			cfg.JSON = cli.OutputFormat(cmd) == "json"
 			cfg.Stdout = cmd.OutOrStdout()
 			cfg.Stderr = cmd.ErrOrStderr()
 			runParseDiff(cmd.Context(), cfg)
@@ -95,7 +96,7 @@ func newParseDiffCommand() *cobra.Command {
 		"Re-parse only the N most recently modified source files (0 = all)")
 	cmd.Flags().BoolVar(&cfg.FailOnChange, "fail-on-change", false,
 		"Exit 1 when sessions changed or files failed to parse")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	cmd.Flags().BoolVarP(&cfg.Verbose, "verbose", "v", false,
 		"Show every field diff for every changed session")
 	return cmd
@@ -116,19 +117,19 @@ func runParseDiff(ctx context.Context, cfg ParseDiffConfig) {
 func doParseDiff(ctx context.Context, cfg ParseDiffConfig) (failed bool) {
 	agents, err := parseDiffAgentTypes(cfg.Agents)
 	if err != nil {
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
-		fatal("loading config: %v", err)
+		cli.Fatal("loading config: %v", err)
 	}
 	if err := os.MkdirAll(appCfg.DataDir, 0o755); err != nil {
-		fatal("creating data dir: %v", err)
+		cli.Fatal("creating data dir: %v", err)
 	}
 
-	database, writeLock := mustOpenWriteDB(ctx, appCfg)
-	defer closeWriteDB(database, writeLock)
+	database, writeLock := daemonctl.MustOpenWriteDB(ctx, appCfg)
+	defer daemonctl.CloseWriteDB(database, writeLock)
 
 	engine := sync.NewDiffEngine(ctx, database, sync.EngineConfig{
 		AgentDirs:               appCfg.AgentDirs,
@@ -144,20 +145,20 @@ func doParseDiff(ctx context.Context, cfg ParseDiffConfig) (failed bool) {
 	})
 
 	opts := parsediff.Options{Agents: agents, Limit: cfg.Limit}
-	if !cfg.JSON && isTerminalWriter(cfg.stderr()) {
+	if !cfg.JSON && cli.IsTerminalWriter(cfg.stderr()) {
 		opts.Progress = parseDiffProgress(cfg.stderr())
 	}
 
 	report, err := parsediff.Run(ctx, engine, opts)
 	if err != nil {
-		fatal("parse-diff: %v", err)
+		cli.Fatal("parse-diff: %v", err)
 	}
 	// Stamp the archive identity so an attached JSON report is
 	// self-describing.
 	report.DBPath = appCfg.DBPath
 
 	if cfg.JSON {
-		writeJSON(cfg.stdout(), report)
+		cli.WriteJSON(cfg.stdout(), report)
 	} else {
 		// The header says "all agents" only when the user did not
 		// restrict the run; report.Agents always carries the full
@@ -215,17 +216,6 @@ func parseDiffProgress(w io.Writer) func(done, total int) {
 			fmt.Fprintln(w)
 		}
 	}
-}
-
-// isTerminalWriter reports whether w is an interactive terminal, so
-// the carriage-return progress ticker never spams piped output or CI
-// logs.
-func isTerminalWriter(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	return term.IsTerminal(int(f.Fd()))
 }
 
 // parseDiffAgentTypes validates --agent values against the parser
@@ -293,7 +283,7 @@ func parseDiffAgentSupported(def parser.AgentDef) bool {
 // archive renders a zero-count summary with no tables. Every value
 // that originates in session files or archive rows (IDs, paths,
 // agents, field values, error reasons) passes through
-// sanitizeTerminal: session content can carry ESC/OSC sequences that
+// SanitizeTerminal: session content can carry ESC/OSC sequences that
 // would otherwise reach the terminal. JSON output is left raw.
 func renderParseDiffReport(
 	w io.Writer, r *parsediff.Report, dbPath, agentsLabel string,
@@ -301,8 +291,8 @@ func renderParseDiffReport(
 ) {
 	fmt.Fprintf(w,
 		"Parse diff: %d files re-parsed (%s) against %s (data version %d)\n",
-		r.FilesExamined, sanitizeTerminal(agentsLabel),
-		sanitizeTerminal(dbPath), r.DataVersion)
+		r.FilesExamined, cli.SanitizeTerminal(agentsLabel),
+		cli.SanitizeTerminal(dbPath), r.DataVersion)
 	if r.FilesLimited {
 		fmt.Fprintln(w,
 			"Note: --limit truncated discovery; totals cover a sample.")
@@ -394,8 +384,8 @@ func renderParseDiffParseErrors(w io.Writer, sessions []parsediff.SessionDiff) {
 			path = "(unknown file)"
 		}
 		fmt.Fprintf(w, "  %s  %s\n    %s\n",
-			sanitizeTerminal(s.Agent), sanitizeTerminal(path),
-			sanitizeTerminal(s.Reason))
+			cli.SanitizeTerminal(s.Agent), cli.SanitizeTerminal(path),
+			cli.SanitizeTerminal(s.Reason))
 	}
 	fmt.Fprintln(w)
 }
@@ -446,8 +436,8 @@ func renderParseDiffFieldCounts(w io.Writer, counts map[string]int) {
 	}
 	fmt.Fprintln(w, "Changed fields (sessions affected)")
 	var rows [][]string
-	for _, e := range sortedIntMap(counts) {
-		rows = append(rows, []string{"  " + e.key, strconv.Itoa(e.val)})
+	for _, e := range cli.SortedIntMap(counts) {
+		rows = append(rows, []string{"  " + e.Key, strconv.Itoa(e.Val)})
 	}
 	_ = termtext.WriteTable(w, rows)
 	fmt.Fprintln(w)
@@ -575,7 +565,7 @@ func writeParseDiffCompact(w io.Writer, sessions []parsediff.SessionDiff) {
 	var rows [][]string
 	for _, s := range sessions {
 		rows = append(rows, []string{
-			"  " + s.Agent, shortID(s.SessionID), parseDiffFieldSummary(s.Fields),
+			"  " + s.Agent, cli.ShortID(s.SessionID), parseDiffFieldSummary(s.Fields),
 		})
 	}
 	_ = termtext.WriteTable(w, rows)
@@ -586,17 +576,17 @@ func writeParseDiffCompact(w io.Writer, sessions []parsediff.SessionDiff) {
 // [informational] tag where applicable.
 func renderParseDiffSessionVerbose(w io.Writer, s parsediff.SessionDiff) {
 	fmt.Fprintf(w, "  %s  %s",
-		sanitizeTerminal(s.Agent), sanitizeTerminal(s.SessionID))
+		cli.SanitizeTerminal(s.Agent), cli.SanitizeTerminal(s.SessionID))
 	if s.FilePath != "" {
-		fmt.Fprintf(w, "  %s", sanitizeTerminal(s.FilePath))
+		fmt.Fprintf(w, "  %s", cli.SanitizeTerminal(s.FilePath))
 	}
 	fmt.Fprintln(w)
 	for _, f := range s.Fields {
 		fmt.Fprintf(w, "    %s: %s -> %s",
-			sanitizeTerminal(f.Field),
-			sanitizeTerminal(f.Stored), sanitizeTerminal(f.Parsed))
+			cli.SanitizeTerminal(f.Field),
+			cli.SanitizeTerminal(f.Stored), cli.SanitizeTerminal(f.Parsed))
 		if f.Detail != "" {
-			fmt.Fprintf(w, " (%s)", sanitizeTerminal(f.Detail))
+			fmt.Fprintf(w, " (%s)", cli.SanitizeTerminal(f.Detail))
 		}
 		if f.Informational {
 			fmt.Fprint(w, " [informational]")

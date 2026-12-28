@@ -10,9 +10,13 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -32,13 +36,13 @@ type fileHistoryOutput struct {
 }
 
 func newFileCommand() *cobra.Command {
-	root := newCommandDomain("file", "Inspect recorded file activity", "Read file activity from the local archive.", groupData, "agentsview file history config.toml --writes-only --since 7d --json")
-	registerFormatFlags(root.PersistentFlags())
+	root := cli.NewCommandDomain("file", "Inspect recorded file activity", "Read file activity from the local archive.", cli.GroupData, "agentsview file history config.toml --writes-only --since 7d --json")
+	cli.RegisterFormatFlags(root.PersistentFlags())
 	var p db.FileHistoryParams
 	var since string
 	cmd := &cobra.Command{Use: "history <path>", Short: "List recorded calls on one file", Long: "List recorded calls on one file. Relative paths are resolved against the current working directory; recorded paths are resolved against their session working directory.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if p.Limit < 1 || p.Offset < 0 {
-			return cliUsageError(errors.New("--limit must be positive and --offset must be nonnegative"), "")
+			return cli.UsageError(errors.New("--limit must be positive and --offset must be nonnegative"), "")
 		}
 		raw, err := pathutil.ExpandHome(args[0])
 		if err != nil {
@@ -55,7 +59,7 @@ func newFileCommand() *cobra.Command {
 		if since != "" {
 			p.Since, err = db.ParseWindowPoint(since, time.Now())
 			if err != nil {
-				return cliUsageError(fmt.Errorf("--since: %w", err), "")
+				return cli.UsageError(fmt.Errorf("--since: %w", err), "")
 			}
 		}
 		cfg, err := config.LoadMinimalFor(config.ScopeLocal)
@@ -66,18 +70,18 @@ func newFileCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		base := browserURL(cfg)
-		rt := FindWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+		base := managedcaddy.BrowserURL(cfg)
+		rt := runtimestate.FindWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
 		if rt == nil {
-			rt, _ = findIncompatibleWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+			rt, _ = runtimestate.FindIncompatibleWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
 		}
 		if rt != nil {
 			base = rt.BrowserURL
 			if base == "" {
-				base = urlFromDaemonRuntime(rt)
+				base = daemonctl.URLFromDaemonRuntime(rt)
 			}
 		}
-		archive, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
+		archive, err := daemonctl.OpenReadOnlyDBAllowScoped(cmd.Context(), cfg)
 		if err != nil {
 			return fmt.Errorf("opening local archive: %w", err)
 		}
@@ -97,7 +101,7 @@ func newFileCommand() *cobra.Command {
 			out.Calls = append(out.Calls, item)
 		}
 		w := cmd.OutOrStdout()
-		if outputFormat(cmd) == "json" {
+		if cli.OutputFormat(cmd) == "json" {
 			return json.MarshalEncode(jsontext.NewEncoder(w), out)
 		}
 		if len(out.Calls) > 0 {
@@ -108,9 +112,9 @@ func newFileCommand() *cobra.Command {
 			fmt.Fprintln(w)
 		}
 		for _, c := range out.Calls {
-			fmt.Fprintf(w, "%s\t%s\t%s\t#%d\t%s\t%s\t%s", sanitizeTerminal(c.Timestamp), sanitizeTerminal(c.Machine), sanitizeTerminal(c.SessionID), c.Ordinal, sanitizeTerminal(c.ToolName), sanitizeTerminal(c.Category), sanitizeTerminal(c.Outcome))
+			fmt.Fprintf(w, "%s\t%s\t%s\t#%d\t%s\t%s\t%s", cli.SanitizeTerminal(c.Timestamp), cli.SanitizeTerminal(c.Machine), cli.SanitizeTerminal(c.SessionID), c.Ordinal, cli.SanitizeTerminal(c.ToolName), cli.SanitizeTerminal(c.Category), cli.SanitizeTerminal(c.Outcome))
 			if base != "" {
-				fmt.Fprintf(w, "\t%s", sanitizeTerminal(c.WebURL))
+				fmt.Fprintf(w, "\t%s", cli.SanitizeTerminal(c.WebURL))
 			}
 			fmt.Fprintln(w)
 			text := c.Diff
@@ -118,15 +122,15 @@ func newFileCommand() *cobra.Command {
 				text = "(no diff archived)"
 			}
 			for line := range strings.SplitSeq(text, "\n") {
-				fmt.Fprintf(w, "  %s\n", sanitizeTerminal(line))
+				fmt.Fprintf(w, "  %s\n", cli.SanitizeTerminal(line))
 			}
 		}
 		if result.EditCount == 0 {
 			suffix := ""
 			if since != "" {
-				suffix = " since " + sanitizeTerminal(since)
+				suffix = " since " + cli.SanitizeTerminal(since)
 			}
-			fmt.Fprintf(w, "No successful edit or write call for %s%s. The archive has %d other calls (reads or failed edits).\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
+			fmt.Fprintf(w, "No successful edit or write call for %s%s. The archive has %d other calls (reads or failed edits).\n", cli.SanitizeTerminal(resolvedPath), suffix, result.Total)
 		}
 		fmt.Fprintf(w, "Showing %d of %d", len(out.Calls), total)
 		if result.HasMore {

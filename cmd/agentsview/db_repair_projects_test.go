@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -30,7 +32,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		{"pending_all", true, "", 2, "sample"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testDataDir(t)
+			clitest.DataDir(t)
 			ctx := t.Context()
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
@@ -97,7 +99,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		ctx := t.Context()
 		cfg := loadRepositoryProjectRepairConfig(t)
 		// A normal open adopts the archive, as AgentsView's first start does.
-		database, err := openDB(ctx, cfg)
+		database, err := daemonctl.OpenDB(ctx, cfg)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = database.Close() })
 		seedLegacyRepositoryProject(t, database, db.Session{
@@ -109,7 +111,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		for _, args := range [][]string{{"--format", "json"}, {"--format", "json", "--apply"}} {
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(ctx)
-			output, err := executeCommand(cmd, args...)
+			output, err := clitest.ExecuteCommand(cmd, args...)
 			require.NoError(t, err)
 			var report db.RepositoryProjectRepair
 			require.NoError(t, json.Unmarshal([]byte(output), &report))
@@ -159,7 +161,7 @@ func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing
 			var err error
 			machine := "local"
 			if tc.adopted {
-				database, err = openDB(ctx, cfg)
+				database, err = daemonctl.OpenDB(ctx, cfg)
 				machine = cfg.InstallationID
 			} else {
 				database, err = db.Open(ctx, cfg.DBPath)
@@ -179,7 +181,7 @@ func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing
 
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(ctx)
-			output, err := executeCommand(cmd, append([]string{"--format", "json"}, tc.args...)...)
+			output, err := clitest.ExecuteCommand(cmd, append([]string{"--format", "json"}, tc.args...)...)
 			if tc.problem != "" {
 				require.ErrorContains(t, err, tc.problem)
 			} else {
@@ -221,7 +223,7 @@ func TestWritableOpenWithoutIdentityKeepsConfiguredWorktreeMappings(t *testing.T
 			var err error
 			machine := "local"
 			if tc.adopted {
-				database, err = openDB(ctx, cfg)
+				database, err = daemonctl.OpenDB(ctx, cfg)
 				machine = cfg.InstallationID
 			} else {
 				database, err = db.Open(ctx, cfg.DBPath)
@@ -238,7 +240,7 @@ func TestWritableOpenWithoutIdentityKeepsConfiguredWorktreeMappings(t *testing.T
 			require.NoError(t, err)
 			require.Empty(t, readOnlyCfg.InstallationID)
 			require.Len(t, readOnlyCfg.WorktreeMappings, 1)
-			database, err = openDB(ctx, readOnlyCfg)
+			database, err = daemonctl.OpenDB(ctx, readOnlyCfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 
@@ -261,7 +263,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 	}{
 		{"ordinary_open", true, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()
-			database, err := openDB(t.Context(), cfg)
+			database, err := daemonctl.OpenDB(t.Context(), cfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 		}},
@@ -269,14 +271,14 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 			t.Helper()
 			database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 			require.NoError(t, err)
-			closeWriteDB(database, lock)
+			daemonctl.CloseWriteDB(database, lock)
 		}},
 		{"adopt_machine", false, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()
 			ctx := t.Context()
 			cmd := newDBAdoptMachineCommand()
 			cmd.SetContext(ctx)
-			_, err := executeCommand(cmd, "former-machine", "unknown-machine")
+			_, err := clitest.ExecuteCommand(cmd, "former-machine", "unknown-machine")
 			require.ErrorContains(t, err, "not recorded")
 			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
 			require.NoError(t, err)
@@ -287,14 +289,14 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 
 			cmd = newDBAdoptMachineCommand()
 			cmd.SetContext(ctx)
-			_, err = executeCommand(cmd, "former-machine")
+			_, err = clitest.ExecuteCommand(cmd, "former-machine")
 			require.NoError(t, err)
 		}},
 		{"repair_projects_apply", true, true, func(t *testing.T, cfg config.Config) {
 			t.Helper()
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(t.Context())
-			_, err := executeCommand(cmd, "--apply")
+			_, err := clitest.ExecuteCommand(cmd, "--apply")
 			require.NoError(t, err)
 		}},
 	} {
@@ -354,7 +356,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 
 func loadRepositoryProjectRepairConfig(t *testing.T) config.Config {
 	t.Helper()
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(`
 [[worktree_mappings]]
 path_prefix = "/workspace"
