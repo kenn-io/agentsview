@@ -693,7 +693,7 @@ func substringUnion(
 			SystemPrefixSQL("m.content", "m.role")
 	}
 	if rows := f.MessageRowPredicate(); rows != "" && !candidates.message.empty {
-		b.args = append(b.args, scopeArgs...)
+		b.AddArgs(scopeArgs...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -707,10 +707,10 @@ func substringUnion(
 			WHERE m.%s AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
 			contains("COALESCE(m.dialogue_text, m.content)"), candidates.message.sql, rows+" AND "+sysPred))
-		b.args = append(b.args, candidates.message.args...)
+		b.AddArgs(candidates.message.args...)
 	}
 	if hasSource(f, "thinking") && !candidates.thinking.empty {
-		b.args = append(b.args, scopeArgs...)
+		b.AddArgs(scopeArgs...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -723,11 +723,11 @@ func substringUnion(
 			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR NOT (%s)) AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
 			!hasSource(f, "messages"), contains("m.content"), contains("m.thinking_text"), candidates.thinking.sql, sysPred))
-		b.args = append(b.args, candidates.thinking.args...)
+		b.AddArgs(candidates.thinking.args...)
 	}
 	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
-		b.args = append(b.args, scopeArgs...)
-		b.args = append(b.args, candidates.toolInput.args...)
+		b.AddArgs(scopeArgs...)
+		b.AddArgs(candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -741,12 +741,12 @@ func substringUnion(
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND %s%s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql, contains("tc.input_json"), callSQL))
-		b.args = append(b.args, callArgs...)
+		b.AddArgs(callArgs...)
 	}
 	if hasSource(f, "tool_result") {
 		if !candidates.toolResult.empty && f.toolResultLegacyBranches() {
-			b.args = append(b.args, scopeArgs...)
-			b.args = append(b.args, candidates.toolResult.args...)
+			b.AddArgs(scopeArgs...)
+			b.AddArgs(candidates.toolResult.args...)
 			branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -761,11 +761,11 @@ func substringUnion(
 			WHERE tc.%s%s AND %s
 			  AND `+noToolResultEventsSQL+`%s`,
 				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql, contains("tc.result_content"), callSQL))
-			b.args = append(b.args, callArgs...)
+			b.AddArgs(callArgs...)
 		}
 		if !candidates.toolEvent.empty {
-			b.args = append(b.args, scopeArgs...)
-			b.args = append(b.args, candidates.toolEvent.args...)
+			b.AddArgs(scopeArgs...)
+			b.AddArgs(candidates.toolEvent.args...)
 			branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -780,26 +780,26 @@ func substringUnion(
 			`+eventAnchorJoin+`
 			WHERE tre.%s%s AND %s%s`,
 				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql, contains("tre.content"), eventSQL))
-			b.args = append(b.args, eventArgs...)
+			b.AddArgs(eventArgs...)
 		}
 	}
 	if f.MessageRowPredicate() != "" && (f.Mode == "" || f.Mode == "substring") {
 		branches = append(branches, promptImageSearchBranch(f, scope, contains("c.text"), false))
-		b.args = append(b.args, scopeArgs...)
+		b.AddArgs(scopeArgs...)
 	}
 	if hasSource(f, "tool_result") && f.imageTextBranches() {
 		// Both branches use the same predicate, once per call and once per event.
 		image := NewQueryBuilder(SQLiteQueryDialect(), 0)
 		imagePredicate := substringContainsPredicate(image, "c.text", f.Pattern)
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, imagePredicate, false, callSQL, eventSQL)...)
-		b.args = append(b.args, image.args...)
-		b.args = append(b.args, scopeArgs...)
-		b.args = append(b.args, callArgs...)
-		b.args = append(b.args, image.args...)
-		b.args = append(b.args, scopeArgs...)
-		b.args = append(b.args, eventArgs...)
+		b.AddArgs(image.args...)
+		b.AddArgs(scopeArgs...)
+		b.AddArgs(callArgs...)
+		b.AddArgs(image.args...)
+		b.AddArgs(scopeArgs...)
+		b.AddArgs(eventArgs...)
 	}
-	return strings.Join(branches, " UNION ALL "), b.args
+	return strings.Join(branches, " UNION ALL "), b.Args()
 }
 
 // scanContentMatches runs query and assembles a ContentSearchPage, treating

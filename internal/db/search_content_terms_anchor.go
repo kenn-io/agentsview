@@ -78,13 +78,13 @@ func buildTermsAnchorSQL(
 			termsContainsPredicate(b, text("x"), term)+")")
 	}
 	if batch && f.Scope != "top" && f.Scope != "subordinate" {
-		predicates = append(predicates, "c.subordinate = "+dialect.falseLiteral)
+		predicates = append(predicates, "c.subordinate = "+dialect.FalseLiteral())
 	}
 	switch f.Scope {
 	case "top":
-		predicates = append(predicates, "c.subordinate = "+dialect.falseLiteral)
+		predicates = append(predicates, "c.subordinate = "+dialect.FalseLiteral())
 	case "subordinate":
-		predicates = append(predicates, "c.subordinate = "+dialect.trueLiteral)
+		predicates = append(predicates, "c.subordinate = "+dialect.TrueLiteral())
 	}
 	if len(predicates) == 0 {
 		predicates = append(predicates, "1=1")
@@ -115,8 +115,8 @@ func buildTermsAnchorSQL(
 				s.relationship_type AS relationship_type,
 				COALESCE(s.parent_session_id,'') AS parent_session_id,
 				` + frag.sessionSort + ` AS sort_ts,
-				CASE WHEN st.is_sidechain = ` + dialect.trueLiteral + ` OR ` + SubordinateSessionSQL("s") + `
-					THEN ` + dialect.trueLiteral + ` ELSE ` + dialect.falseLiteral + ` END AS subordinate
+				CASE WHEN st.is_sidechain = ` + dialect.TrueLiteral() + ` OR ` + SubordinateSessionSQL("s") + `
+					THEN ` + dialect.TrueLiteral() + ` ELSE ` + dialect.FalseLiteral() + ` END AS subordinate
 			FROM started st
 			JOIN sessions s ON s.id = st.session_id
 			WHERE st.start_ordinal IS NOT NULL

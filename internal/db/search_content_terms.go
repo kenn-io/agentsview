@@ -244,9 +244,9 @@ func buildTermsSearchSQL(
 	}
 	switch f.Scope {
 	case "top":
-		predicates = append(predicates, "subordinate = "+dialect.falseLiteral)
+		predicates = append(predicates, "subordinate = "+dialect.FalseLiteral())
 	case "subordinate":
-		predicates = append(predicates, "subordinate = "+dialect.trueLiteral)
+		predicates = append(predicates, "subordinate = "+dialect.TrueLiteral())
 	}
 
 	query := fmt.Sprintf(`
@@ -306,11 +306,11 @@ func buildTermsSearchSQL(
 		ORDER BY subordinate ASC, %s, session_id ASC, start_ordinal ASC
 		LIMIT %s OFFSET %s`,
 		where, strings.Join(hitFlags, ""),
-		dialect.falseLiteral, DialoguePredicate("m")+" AND "+frag.systemPrefix("m.content", "m.role"),
+		dialect.FalseLiteral(), DialoguePredicate("m")+" AND "+frag.systemPrefix("m.content", "m.role"),
 		prefilter.String(), strings.Join(exchangeHits, ""),
 		frag.timestamp, frag.messageText, frag.sessionSort,
-		dialect.trueLiteral, SubordinateSessionSQL("s"),
-		dialect.trueLiteral, dialect.falseLiteral,
+		dialect.TrueLiteral(), SubordinateSessionSQL("s"),
+		dialect.TrueLiteral(), dialect.FalseLiteral(),
 		strings.Join(hitTests, " AND "), frag.bodyAgg,
 		strings.Join(predicates, " AND "), frag.orderBySort,
 		b.Add(f.Limit+1), b.Add(f.Cursor))

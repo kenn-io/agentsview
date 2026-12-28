@@ -507,6 +507,9 @@ func (b *QueryBuilder) Add(v any) string {
 	return b.Dialect.placeholder(b.n)
 }
 
+// AddArgs appends the values of placeholders that the caller wrote itself.
+func (b *QueryBuilder) AddArgs(args ...any) { b.args = append(b.args, args...) }
+
 func (b *QueryBuilder) Args() []any {
 	return append([]any{}, b.args...)
 }
