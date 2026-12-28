@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -10,37 +10,39 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestWALStallReportedWhileReaderHoldsSnapshot(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	reader := holdDiagnosticTransaction(t, d)
 
-	var tracker walStallTracker
+	var tracker db.WALStallTrackerForTest
 	var reported []bool
-	var stall walStall
-	for attempt := range walStallLogAttempts {
-		insertSession(t, d, fmt.Sprintf("pinned-%d", attempt), "proj")
-		progress, err := d.checkpointWALPassive(ctx)
+	var stall db.WALStallForTest
+	for attempt := range db.WALStallLogAttemptsForTest {
+		coretest.InsertSession(t, d, fmt.Sprintf("pinned-%d", attempt), "proj")
+		progress, err := d.CheckpointWALPassiveForTest(ctx)
 		require.NoError(t, err)
 		var ok bool
-		stall, ok = tracker.observe(progress)
+		stall, ok = tracker.Observe(progress)
 		reported = append(reported, ok)
 	}
 	assert.Equal(t, []bool{false, false, true}, reported)
-	assert.Equal(t, 3, stall.attempts)
-	assert.Positive(t, stall.unmovedPages)
-	assert.GreaterOrEqual(t, stall.logPages, stall.unmovedPages)
+	assert.Equal(t, 3, stall.Attempts)
+	assert.Positive(t, stall.UnmovedPages)
+	assert.GreaterOrEqual(t, stall.LogPages, stall.UnmovedPages)
 
 	require.NoError(t, reader.Rollback())
 
-	progress, err := d.checkpointWALPassive(ctx)
+	progress, err := d.CheckpointWALPassiveForTest(ctx)
 	require.NoError(t, err)
-	assert.Zero(t, progress.unmovedPages())
-	_, ok := tracker.observe(progress)
+	assert.Zero(t, progress.UnmovedPages)
+	_, ok := tracker.Observe(progress)
 	assert.False(t, ok)
 }
 
@@ -49,27 +51,27 @@ func TestWALStallReportedWhileReaderHoldsSnapshot(t *testing.T) {
 // next checkpoint, the checkpoint keeps moving forward and no reader is
 // holding the WAL.
 func TestWALStallNotReportedWhileOverlappingReadsFinish(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	output := captureLog(t)
+	output := coretest.CaptureLog(t)
 
-	var tracker walStallTracker
-	var diag WalDiagnostics
+	var tracker db.WALStallTrackerForTest
+	var diag db.WalDiagnostics
 	previous := holdDiagnosticTransaction(t, d)
 	var checkpointed []int
-	for attempt := range walStallLogAttempts + 2 {
-		insertSession(t, d, fmt.Sprintf("overlap-before-%d", attempt), "proj")
+	for attempt := range db.WALStallLogAttemptsForTest + 2 {
+		coretest.InsertSession(t, d, fmt.Sprintf("overlap-before-%d", attempt), "proj")
 		next := holdDiagnosticTransaction(t, d)
-		insertSession(t, d, fmt.Sprintf("overlap-after-%d", attempt), "proj")
+		coretest.InsertSession(t, d, fmt.Sprintf("overlap-after-%d", attempt), "proj")
 		require.NoError(t, previous.Rollback())
 		previous = next
 
-		progress, err := d.checkpointWALPassive(ctx)
+		progress, err := d.CheckpointWALPassiveForTest(ctx)
 		require.NoError(t, err)
-		require.Positive(t, progress.unmovedPages(),
+		require.Positive(t, progress.UnmovedPages,
 			"the read that is still open must leave the newest frames behind")
-		checkpointed = append(checkpointed, progress.checkpointedPages)
-		_, ok := tracker.observe(progress)
+		checkpointed = append(checkpointed, progress.CheckpointedPages)
+		_, ok := tracker.Observe(progress)
 		assert.False(t, ok, "attempt %d", attempt)
 
 		d.WalMaintenanceTick(ctx, &diag)
@@ -83,7 +85,7 @@ func TestWALStallNotReportedWhileOverlappingReadsFinish(t *testing.T) {
 // at the same counts as the last one, but no read was open across both.
 func TestWALStallNotReportedWhenWALStartsOverBetweenChecks(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	w := d.Writer()
 	_, err := w.ExecContext(ctx, `CREATE TABLE wal_probe(id INTEGER PRIMARY KEY, v TEXT);
@@ -95,130 +97,40 @@ func TestWALStallNotReportedWhenWALStartsOverBetweenChecks(t *testing.T) {
 			`UPDATE wal_probe SET v = hex(randomblob(64)) WHERE id = 1`)
 		require.NoError(t, err)
 	}
-	drained, err := d.checkpointWALPassive(ctx)
+	drained, err := d.CheckpointWALPassiveForTest(ctx)
 	require.NoError(t, err)
-	require.Zero(t, drained.unmovedPages())
+	require.Zero(t, drained.UnmovedPages)
 
-	var tracker walStallTracker
-	var observed []walCheckpointProgress
-	for attempt := range walStallLogAttempts + 1 {
+	var tracker db.WALStallTrackerForTest
+	var observed []db.WALProgressForTest
+	for attempt := range db.WALStallLogAttemptsForTest + 1 {
 		update() // The first write after a full drain starts the WAL over.
 		reader := holdDiagnosticTransaction(t, d)
 		update()
-		progress, err := d.checkpointWALPassive(ctx)
+		progress, err := d.CheckpointWALPassiveForTest(ctx)
 		require.NoError(t, err)
 		observed = append(observed, progress)
-		_, ok := tracker.observe(progress)
+		_, ok := tracker.Observe(progress)
 		assert.False(t, ok, "attempt %d", attempt)
 
 		require.NoError(t, reader.Rollback())
-		drained, err := d.checkpointWALPassive(ctx)
+		drained, err := d.CheckpointWALPassiveForTest(ctx)
 		require.NoError(t, err)
-		require.Zero(t, drained.unmovedPages())
+		require.Zero(t, drained.UnmovedPages)
 	}
 	generations := map[uint64]bool{}
 	for _, progress := range observed {
-		assert.Positive(t, progress.unmovedPages())
-		assert.Equal(t, observed[0].logPages, progress.logPages)
-		assert.Equal(t, observed[0].checkpointedPages, progress.checkpointedPages)
-		assert.NotZero(t, progress.generation)
-		generations[progress.generation] = true
+		assert.Positive(t, progress.UnmovedPages)
+		assert.Equal(t, observed[0].LogPages, progress.LogPages)
+		assert.Equal(t, observed[0].CheckpointedPages, progress.CheckpointedPages)
+		assert.NotZero(t, progress.Generation)
+		generations[progress.Generation] = true
 	}
 	assert.Len(t, generations, len(observed))
 }
 
-func TestWALStallTrackerRestartsCountWhenCheckpointMoves(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		next walCheckpointProgress
-	}{
-		{"checkpoint moved further", walCheckpointProgress{logPages: 60, checkpointedPages: 30}},
-		{"WAL started over", walCheckpointProgress{logPages: 25, checkpointedPages: 10}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			pinned := walCheckpointProgress{logPages: 40, checkpointedPages: 10}
-			var tracker walStallTracker
-			var reported []bool
-			for _, progress := range []walCheckpointProgress{
-				pinned, pinned, tc.next, tc.next, tc.next,
-			} {
-				_, ok := tracker.observe(progress)
-				reported = append(reported, ok)
-			}
-			assert.Equal(t, []bool{false, false, false, false, true}, reported)
-		})
-	}
-}
-
-func TestWALStallTrackerRestartsCountAfterDrain(t *testing.T) {
-	t.Parallel()
-	pinned := walCheckpointProgress{logPages: 40, checkpointedPages: 10}
-	drained := walCheckpointProgress{logPages: 40, checkpointedPages: 40}
-
-	var tracker walStallTracker
-	var reported []bool
-	for _, progress := range []walCheckpointProgress{
-		pinned, pinned, drained, pinned, pinned, pinned, pinned,
-	} {
-		_, ok := tracker.observe(progress)
-		reported = append(reported, ok)
-	}
-	assert.Equal(t,
-		[]bool{false, false, false, false, false, true, true}, reported)
-
-	stall, ok := tracker.observe(pinned)
-	require.True(t, ok)
-	assert.Equal(t, walStall{attempts: 5, logPages: 40, unmovedPages: 30}, stall)
-}
-
-func TestWALCheckpointProgressOutsideWALModeHasNoUnmovedPages(t *testing.T) {
-	t.Parallel()
-	// SQLite reports -1 for both counts when the database is not in WAL mode.
-	progress := walCheckpointProgress{logPages: -1, checkpointedPages: -1}
-	assert.Zero(t, progress.unmovedPages())
-}
-
-func TestReaderPoolWaitDelta(t *testing.T) {
-	tests := []struct {
-		name       string
-		previous   sql.DBStats
-		current    sql.DBStats
-		wantWaits  int64
-		wantWaited time.Duration
-	}{
-		{
-			name:       "no new waits",
-			previous:   sql.DBStats{WaitCount: 7, WaitDuration: 3 * time.Second},
-			current:    sql.DBStats{WaitCount: 7, WaitDuration: 3 * time.Second},
-			wantWaits:  0,
-			wantWaited: 0,
-		},
-		{
-			name:       "waits since the previous snapshot",
-			previous:   sql.DBStats{WaitCount: 7, WaitDuration: 3 * time.Second},
-			current:    sql.DBStats{WaitCount: 12, WaitDuration: 45 * time.Second},
-			wantWaits:  5,
-			wantWaited: 42 * time.Second,
-		},
-		{
-			name:       "reopened pool restarts its counters",
-			previous:   sql.DBStats{WaitCount: 7, WaitDuration: 3 * time.Second},
-			current:    sql.DBStats{WaitCount: 2, WaitDuration: time.Second},
-			wantWaits:  2,
-			wantWaited: time.Second,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			waits, waited := readerPoolWaitDelta(tt.previous, tt.current)
-			assert.Equal(t, tt.wantWaits, waits)
-			assert.Equal(t, tt.wantWaited, waited)
-		})
-	}
-}
-
 // Named callers make the owner in the warning useful even after Query returns.
-func holdDiagnosticTransaction(t *testing.T, d *DB) *sql.Tx {
+func holdDiagnosticTransaction(t *testing.T, d *db.DB) *sql.Tx {
 	t.Helper()
 	tx, err := d.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err)
@@ -228,7 +140,7 @@ func holdDiagnosticTransaction(t *testing.T, d *DB) *sql.Tx {
 	return tx
 }
 
-func holdDiagnosticRows(t *testing.T, d *DB) *sql.Rows {
+func holdDiagnosticRows(t *testing.T, d *db.DB) *sql.Rows {
 	t.Helper()
 	rows, err := d.RawReader().QueryContext(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err)
@@ -238,12 +150,12 @@ func holdDiagnosticRows(t *testing.T, d *DB) *sql.Rows {
 }
 
 func TestWALStallLogsOpenReadOwnersAndStacks(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	reader := holdDiagnosticTransaction(t, d)
-	output := captureLog(t)
-	var diag WalDiagnostics
-	for attempt := range walStallLogAttempts {
-		insertSession(t, d, fmt.Sprintf("diagnostic-%d", attempt), "proj")
+	output := coretest.CaptureLog(t)
+	var diag db.WalDiagnostics
+	for attempt := range db.WALStallLogAttemptsForTest {
+		coretest.InsertSession(t, d, fmt.Sprintf("diagnostic-%d", attempt), "proj")
 		d.WalMaintenanceTick(t.Context(), &diag)
 	}
 	text := output.String()
@@ -265,8 +177,8 @@ func TestWALStallLogsOpenReadOwnersAndStacks(t *testing.T) {
 	d.WalMaintenanceTick(t.Context(), &diag)
 
 	holdDiagnosticTransaction(t, d)
-	for attempt := range walStallLogAttempts {
-		insertSession(t, d, fmt.Sprintf("diagnostic-again-%d", attempt), "proj")
+	for attempt := range db.WALStallLogAttemptsForTest {
+		coretest.InsertSession(t, d, fmt.Sprintf("diagnostic-again-%d", attempt), "proj")
 		d.WalMaintenanceTick(t.Context(), &diag)
 	}
 	text = output.String()
@@ -277,9 +189,9 @@ func TestReadDiagnostics(t *testing.T) {
 	for _, state := range []string{"rows", "commit", "rollback", "query error", "reopen", "exec"} {
 		t.Run(state, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				d := testDB(t)
-				insertSession(t, d, "before-read", "proj")
-				output := captureLog(t)
+				d := coretest.Open(t)
+				coretest.InsertSession(t, d, "before-read", "proj")
+				output := coretest.CaptureLog(t)
 				switch state {
 				case "commit", "rollback", "rows":
 					var finish func() error
@@ -299,9 +211,9 @@ func TestReadDiagnostics(t *testing.T) {
 					}
 					defer func() { _ = finish() }()
 					time.Sleep(3 * time.Minute)
-					d.reads.logOpenReads()
+					d.LogOpenReadsForTest()
 					assert.Contains(t, output.String(), "sqlite open reads: 1")
-					assert.Contains(t, output.String(), "age=3m0s owner=go.kenn.io/agentsview/internal/db."+owner+" (")
+					assert.Contains(t, output.String(), "age=3m0s owner=go.kenn.io/agentsview/internal/db_test."+owner+" (")
 					require.NoError(t, finish())
 				case "query error":
 					var n int
@@ -312,7 +224,7 @@ func TestReadDiagnostics(t *testing.T) {
 					require.NoError(t, d.Reopen())
 					newRows := holdDiagnosticRows(t, d)
 					defer newRows.Close()
-					d.reads.logOpenReads()
+					d.LogOpenReadsForTest()
 					assert.Contains(t, output.String(), "sqlite open reads: 2")
 					require.NoError(t, oldRows.Err())
 					require.NoError(t, newRows.Err())
@@ -335,15 +247,15 @@ func TestReadDiagnostics(t *testing.T) {
 						done <- err
 					}()
 					<-entered
-					d.reads.logOpenReads()
+					d.LogOpenReadsForTest()
 					text := output.String()
 					close(release)
 					require.NoError(t, <-done)
 					assert.Contains(t, text, "sqlite open reads: 1")
-					assert.Contains(t, text, "owner=go.kenn.io/agentsview/internal/db.TestReadDiagnostics.")
+					assert.Contains(t, text, "owner=go.kenn.io/agentsview/internal/db_test.TestReadDiagnostics.")
 				}
 				output.Reset()
-				d.reads.logOpenReads()
+				d.LogOpenReadsForTest()
 				assert.Contains(t, output.String(), "sqlite open reads: 0")
 			})
 		})
