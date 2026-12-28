@@ -537,7 +537,7 @@ Keep archived messages when a transcript parses to no messages, even if the
 file grew. Count withdrawn messages as present. Factory and CodeBuddy allow
 empty replacements. Honor Grok summaries, Junie history edits, and Tau's
 selection of an empty branch.
-Honor explicit rollbacks in the Hermes database.
+Honor explicit rollbacks in the Hermes and Augure Desktop databases.
 
 On refill, Claude and Codex can replace the saved transcript. Gemini, Pi, and
 OMP append only messages beyond the saved message count; new messages up to

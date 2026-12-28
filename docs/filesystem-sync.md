@@ -216,8 +216,8 @@ the routine audit waits for AC power, while required archive rebuilds still run.
   session. AgentsView also keeps saved messages, pins, stars, and names while
   the transcript holds no messages. New messages Claude or Codex later write to
   that file can replace the saved ones. Factory and CodeBuddy allow empty
-  replacements. Grok, Junie, Tau, and the Hermes database follow their own
-  history rules.
+  replacements. Grok, Junie, Tau, and the Hermes and Augure Desktop databases
+  follow their own history rules.
   Use pruning tools to remove archived sessions.
 
 Filesystem sync is intentionally simple: one primary AgentsView stays in charge
