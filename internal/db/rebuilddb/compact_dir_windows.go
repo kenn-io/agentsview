@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 
-	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -25,7 +24,7 @@ func replaceInstalledFile(source, target string) error {
 	if source == failed {
 		return fmt.Errorf("replace installed file: source %s is the sideline scratch path", source)
 	}
-	if err := rebuilddb.RemoveIfExists(failed); err != nil {
+	if err := RemoveIfExists(failed); err != nil {
 		return err
 	}
 	oldMoved := false
@@ -44,7 +43,7 @@ func replaceInstalledFile(source, target string) error {
 		return err
 	}
 	if oldMoved {
-		if err := rebuilddb.RemoveIfExists(failed); err != nil {
+		if err := RemoveIfExists(failed); err != nil {
 			return err
 		}
 	}
