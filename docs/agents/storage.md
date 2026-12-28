@@ -531,6 +531,32 @@ stored session has `is_truncated` set, because a truncated full parse records
 the raw file size including its unfinished final line. While a Claude parse
 reports truncation, omitted fork branches are not tombstoned as source-missing.
 
+### Compacted sources
+
+A re-read source replaces the archived messages it no longer has, unless the
+source itself holds the compaction that removed them. A shorter source alone
+proves nothing: an edit, a rewind, or an older copy looks the same.
+
+Grok CLI 2.x, Forge, and CodeWhale (DeepSeek TUI) follow this rule in
+`ingest.ReconcileProviderHistory`. Grok gives its prompts stable IDs. Forge and
+CodeWhale save no IDs, so `reconcileCompactedArchive` freezes the archive at
+each new summary instead of guessing which messages were removed:
+
+- Everything archived so far stays. The summary and what follows it go behind
+  it, and later syncs replace only that part.
+- A message that the agent kept can appear twice. Leave it out only when a whole
+  run of messages is identical, and never leave out a text that is not
+  archived.
+- Forge moves the usage of removed messages to its summary, so the source always
+  reports the usage of the whole conversation. The usage that the archive
+  counted is taken off the source's messages in order. This needs no matching.
+
+`TestCompactedArchiveKeepsEveryTextAndToken` checks these rules on random
+conversations. Before adding an agent, confirm from its source code or a real
+session how it marks a compaction and whether it moves usage, and add its layout
+to that test. If the agent still stores the removed messages, read them in the
+parser instead.
+
 ### Codex deletion scope
 
 Before data version 131, deleting a Codex-format thread excluded all its rollout
