@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedlocal"
 )
@@ -524,7 +525,7 @@ func TestDeferredLiveVectorServingReplaysEarlyNotifyToScheduler(t *testing.T) {
 			data[i] = map[string]any{"index": i, "embedding": []float32{0.1, 0.2, 0.3}}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.MarshalWrite(w, map[string]any{"data": data})
+		testutil.RespondJSON(t, w, map[string]any{"data": data})
 	}))
 	t.Cleanup(stub.Close)
 

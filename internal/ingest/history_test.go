@@ -1,6 +1,7 @@
 package ingest_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -12,31 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
-
-func TestReconcileProviderHistoryPreservesEmptyRooArchive(t *testing.T) {
-	prior := &ingest.PriorSession{
-		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode)},
-		Messages: []db.Message{{
-			SessionID: "roocode:task-1", Ordinal: 0, Role: "user",
-			Content: "keep this", ContentLength: len("keep this"),
-		}},
-	}
-	candidate := ingest.Candidate{
-		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode)},
-		Parsed: parser.ParseResult{Session: parser.ParsedSession{
-			ID: "task-1", Agent: parser.AgentRooCode,
-		}},
-	}
-
-	result, err := ingest.ReconcileProviderHistory(
-		t.Context(), candidate, prior, ingest.ContentOptions{},
-	)
-	require.NoError(t, err)
-	assert.Equal(t, ingest.HistoryPreserve, result.Action)
-	assert.True(t, result.PriorContributed)
-	require.Len(t, result.Candidate.Messages, 1)
-	assert.Equal(t, "keep this", result.Candidate.Messages[0].Content)
-}
 
 func TestReconcileProviderHistoryPreservesGrokAgentHostOverLegacy(t *testing.T) {
 	t.Parallel()
@@ -1402,6 +1378,51 @@ func TestQwenPawMatchesSavedLinesWithoutID(t *testing.T) {
 				got = append(got, m.Content)
 			}
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestAugureDesktopRollbackReplacesHistory(t *testing.T) {
+	t.Parallel()
+	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
+		Agent: parser.AgentAugureDesktop, File: parser.FileInfo{Path: "/fixture/state.db#chat"},
+	}}}
+	prior := &ingest.PriorSession{Messages: []db.Message{{Content: "withdrawn"}}}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryReplace, result.Action)
+}
+
+func TestReconcileEmptiedTranscript(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		agent parser.AgentType
+		fork  *parser.CodexForkInfo
+		count int
+		want  ingest.HistoryAction
+	}{
+		{"saved", parser.AgentClaude, nil, 1, ingest.HistoryPreserve},
+		{"no saved messages", parser.AgentClaude, nil, 0, ingest.HistoryReplace},
+		{"fork", parser.AgentCodex, &parser.CodexForkInfo{}, 1, ingest.HistoryReplace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
+				Agent: tc.agent, File: parser.FileInfo{Path: "session.jsonl"}, CodexFork: tc.fork,
+			}}}
+			prior := &ingest.PriorSession{Session: db.Session{MessageCount: tc.count}}
+			prior.LoadMessages = func(context.Context) ([]db.Message, error) {
+				require.Nil(t, tc.fork)
+				require.Zero(t, tc.count, "the saved count already proves the transcript was emptied")
+				return nil, nil
+			}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Action)
+			if tc.want == ingest.HistoryPreserve {
+				assert.True(t, result.PriorContributed)
+			}
 		})
 	}
 }
