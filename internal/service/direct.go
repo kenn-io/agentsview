@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	stdsync "sync"
@@ -1156,14 +1157,24 @@ func (b *directBackend) Search(
 	if err != nil {
 		return nil, err
 	}
-	results := page.Results
-	if results == nil {
-		results = []db.SearchResult{}
+	// The store may keep this page for other callers.
+	results := append([]db.SearchResult{}, page.Results...)
+	for i := range results {
+		results[i].Name = secrets.Redact(results[i].Name)
+		results[i].Snippet = maskSnippet(results[i].Snippet)
 	}
 	return &SessionSearchResult{
 		Results:    results,
 		NextCursor: page.NextCursor,
 	}, nil
+}
+
+var snippetTag = regexp.MustCompile(`</?mark>`)
+
+// maskSnippet masks detected secrets in a search snippet and keeps its
+// highlights, unless one stands inside a secret.
+func maskSnippet(snippet string) string {
+	return secrets.RedactTagged(snippet, snippetTag.FindAllStringIndex(snippet, -1))
 }
 
 // UsageSummary validates the request, runs the daily-usage query
@@ -1543,6 +1554,11 @@ func (b *directBackend) SearchContent(
 	}
 	if err != nil {
 		return nil, err
+	}
+	for i := range page.Matches {
+		if name := page.Matches[i].DisplayName; name != nil && !req.Reveal {
+			page.Matches[i].DisplayName = new(secrets.Redact(*name))
+		}
 	}
 	ctx, cancelFollowup := ContentSearchFollowupContext(ctx, b, req)
 	defer cancelFollowup()
