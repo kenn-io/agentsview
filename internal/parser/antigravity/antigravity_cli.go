@@ -23,6 +23,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // maxTrajectorySidecarBytes caps how much of a <uuid>.trajectory.json
@@ -2158,10 +2159,9 @@ func parseAntigravityCLITrajectory(
 				}
 			}
 
-			resJSON, _ := json.Marshal(resultText)
 			pendingResults = append(pendingResults, parser.ParsedToolResult{
 				ToolUseID:     tuid,
-				ContentRaw:    string(resJSON),
+				ContentRaw:    stringutil.QuoteJSON(resultText),
 				ContentLength: len(resultText),
 			})
 			if pendingResultsTime.IsZero() || stepTime.After(pendingResultsTime) {

@@ -133,7 +133,7 @@ func hasRealUserContent(msg cortexMessage) bool {
 func parseCortexMessages(
 	history []cortexMessage,
 	timestamps map[string]time.Time,
-) ([]parser.ParsedMessage, string) {
+) ([]parser.ParsedMessage, string, error) {
 	var msgs []parser.ParsedMessage
 	var firstMessage string
 	ordinal := 0
@@ -192,7 +192,10 @@ func parseCortexMessages(
 		for _, b := range msg.Content {
 			if b.Type == "tool_result" && b.ToolResult != nil {
 				tr := b.ToolResult
-				raw, _ := json.Marshal(tr.Content)
+				raw, err := json.Marshal(tr.Content)
+				if err != nil {
+					return nil, "", fmt.Errorf("encode cortex tool result: %w", err)
+				}
 				toolResults = append(toolResults, parser.ParsedToolResult{
 					ToolUseID:     tr.ToolUseID,
 					ContentRaw:    string(raw),
@@ -256,7 +259,7 @@ func parseCortexMessages(
 		ordinal++
 	}
 
-	return msgs, firstMessage
+	return msgs, firstMessage, nil
 }
 
 // parseCortexTimestamps builds a map from message ID to timestamp
@@ -317,10 +320,13 @@ func (p *cortexProvider) parseSession(
 		return nil, nil, nil
 	}
 
-	msgs, firstMessage := parseCortexMessages(
+	msgs, firstMessage, err := parseCortexMessages(
 		history,
 		parseCortexTimestamps(histFile),
 	)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	startedAt, _ := time.Parse(time.RFC3339Nano, meta.CreatedAt)
 	if startedAt.IsZero() {

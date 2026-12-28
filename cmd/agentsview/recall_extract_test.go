@@ -44,7 +44,7 @@ func extractModelStub(t *testing.T) *httptest.Server {
 					"prompt_tokens": 5, "completion_tokens": 2,
 				},
 			}
-			_ = json.MarshalWrite(w, body)
+			testutil.RespondJSON(t, w, body)
 		}))
 	t.Cleanup(server.Close)
 	return server
