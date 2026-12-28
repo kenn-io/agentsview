@@ -603,6 +603,15 @@ func writeStartupFallbackFixture(
 	t.Helper()
 	MarkDaemonStarting(t.Context(), dir)
 	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+	writeStartupFallbackState(t, dir, host, port, pid, createTime)
+}
+
+// writeStartupFallbackState publishes discovery metadata without taking the
+// start lock, so fixtures with an external lock owner can publish its state.
+func writeStartupFallbackState(
+	t *testing.T, dir, host string, port, pid int, createTime string,
+) {
+	t.Helper()
 	state := startupState{
 		PID:          pid,
 		StartedAt:    time.Now().Add(-time.Minute),
