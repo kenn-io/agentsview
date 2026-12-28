@@ -1,6 +1,7 @@
 package analyticsdb
 
 import (
+	"slices"
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db/usagedb"
@@ -47,7 +48,8 @@ func TestMessageVelocityIndexWidensOnPopulatedArchive(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
 	assert.Contains(t, output.String(), "rebuilding stale SQLite index idx_messages_velocity")
-	coretest.RequireIndexColumns(t, d.DB, "idx_messages_velocity", db.MessageVelocityIndexColumns)
+	coretest.RequireIndexColumns(t, d.DB, "idx_messages_velocity",
+		append(slices.Clone(db.MessageVelocityIndexColumns), coretest.IndexExpression))
 	assert.Contains(t, coretest.QueryPlanOf(t, d.DB, activityReportMessagesSQL, `["pairs"]`),
 		"USING COVERING INDEX idx_messages_velocity")
 

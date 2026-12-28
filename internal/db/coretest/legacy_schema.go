@@ -7,16 +7,19 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-// RequireIndexColumns checks every column of an index in order. An expression
-// has no column name and counts as "(expression)", so it cannot go unnoticed.
+// IndexExpression stands for an indexed expression, which has no column name.
+const IndexExpression = "(expression)"
+
+// RequireIndexColumns checks every column of an index in order. The caller must
+// list an expression as IndexExpression, so an unwanted one cannot go unnoticed.
 func RequireIndexColumns(
 	t *testing.T, d *db.DB, index string, want []string,
 ) {
 	t.Helper()
 
 	rows, err := d.Reader().Query(t.Context(), `
-		SELECT COALESCE(name, '(expression)') FROM pragma_index_info(?) ORDER BY seqno
-	`, index)
+		SELECT COALESCE(name, ?) FROM pragma_index_info(?) ORDER BY seqno
+	`, IndexExpression, index)
 	require.NoError(t, err, "read columns of index %s", index)
 	defer rows.Close()
 
