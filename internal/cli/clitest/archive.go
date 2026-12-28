@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/testutil"
+
 	apiruntime "github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -121,8 +123,7 @@ func NewStubRawSyncHub(t *testing.T, expectedDevice, expectedCred string) (*http
 			}
 			hub.Mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			resp, _ := json.Marshal(map[string]any{"missing": missing})
-			_, _ = w.Write(resp)
+			testutil.RespondJSON(t, w, map[string]any{"missing": missing})
 
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/raw-sync/uploads":
 			var req struct {

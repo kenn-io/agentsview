@@ -15,7 +15,11 @@ func (s *Store) GetTrendsTerms(
 	terms []db.TrendTermInput,
 	granularity string,
 ) (db.TrendsTermsResponse, error) {
-	return keptAnalytics(ctx, s, "trends|"+db.TrendsKeptVariant(terms, granularity), f, func(ctx context.Context, f db.AnalyticsFilter) (db.TrendsTermsResponse, error) {
+	variant, err := db.TrendsKeptVariant(terms, granularity)
+	if err != nil {
+		return db.TrendsTermsResponse{}, err
+	}
+	return keptAnalytics(ctx, s, "trends|"+variant, f, func(ctx context.Context, f db.AnalyticsFilter) (db.TrendsTermsResponse, error) {
 		return s.loadTrendsTerms(ctx, f, terms, granularity)
 	})
 }

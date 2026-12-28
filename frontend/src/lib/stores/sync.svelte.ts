@@ -122,7 +122,7 @@ class SyncStore {
   }
 
   private watchEventSource: LiveSource | null = null;
-  private watchVisibilityHandler: (() => void) | null = null;
+  private watchVisibilityHandler: ((event?: Event) => void) | null = null;
   private pollVisibilityHandler: (() => void) | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private lastStatsParams: {
@@ -250,8 +250,8 @@ class SyncStore {
     };
     document.addEventListener("visibilitychange", this.pollVisibilityHandler);
     this.pollTimer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void this.loadStatus();
+      this.watchVisibilityHandler?.();
+      this.pollVisibilityHandler?.();
     }, POLL_INTERVAL_MS);
   }
 
@@ -459,14 +459,11 @@ class SyncStore {
       open();
       return ready;
     }
-    this.watchVisibilityHandler = () => {
-      if (document.hidden) {
-        this.closeSessionStream();
-      } else if (!this.watchEventSource || this.watchEventSource.readyState === 2) {
-        open();
-        // A rejected reconnect, such as a deleted session's 404, never sends session_ready.
-        void onUpdate();
-      }
+    this.watchVisibilityHandler = (event) => {
+      if (document.hidden) return this.closeSessionStream();
+      if (this.watchEventSource && this.watchEventSource.readyState !== 2) return;
+      open();
+      if (event) void onUpdate();
     };
     document.addEventListener("visibilitychange", this.watchVisibilityHandler);
     if (!document.hidden) open();
