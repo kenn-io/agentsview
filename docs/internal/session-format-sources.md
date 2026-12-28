@@ -3546,9 +3546,7 @@ described below; current beta databases combine them with the session
 timestamp and project folder. Per-session queries use the producer's
 `session_id` indexes. Watermark-only discovery reads only session rows.
 Child edits and folder changes that leave the session timestamp unchanged
-can wait until the daily audit. A restart or manual sync also checks digests
-once five minutes have passed since the last complete check. Active session
-polls can detect child edits sooner.
+wait for the complete check described below.
 `cmd/perfsim` accepts `--source-format opencode-v2` to exercise projection
 inserts, finalization, child-only updates, archive parsing, and usage queries.
 This simulator models the persisted projector output; it does not implement
@@ -3745,8 +3743,8 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
     durable sync metadata. Native identity and counter rollback checks reject
     replacements and restores; Windows reads identity and the database header
     from the same handle. Verification permits timestamp-first discovery for
-    five minutes, including after ordinary writes and restarts. Expiration
-    makes a complete check due but doesn't schedule one. Each pass atomically
+    five minutes, including after ordinary writes and restarts. Child-only edits
+    wait for a complete pass after that original deadline. Each pass atomically
     consumes durable authority before processing, opening a write transaction
     only when a record still holds authority. Preparation errors abort the pass,
     cheap successes restore the original deadline, and failures leave authority

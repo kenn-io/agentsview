@@ -161,9 +161,8 @@ Additional observations distinguish the SQLite read paths:
 
 Warm scans and unchanged container events follow `--reconcile-every`; active
 polls and child edits run every iteration. Full digest scans are diagnostic
-provider calls. The engine can reuse a complete check for five minutes;
-expiration doesn't trigger a scan.
-The diagnostic scans warm SQLite and filesystem caches, so compare equivalent workloads. Source
+provider calls, separate from the engine's five-minute verification schedule.
+They warm SQLite/filesystem caches, so compare equivalent workloads. Source
 writes and parsed-content validation are outside operation timings but inside
 the steady CPU profile. The normal analytical query suite runs for this format
 too. Session/message count and literal usage/content assertions cover both
