@@ -263,14 +263,15 @@ describe("session watch visibility", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     expect(first.close).toHaveBeenCalledOnce();
     expect(api.watchSession).toHaveBeenCalledTimes(2);
+    expect(onUpdate).toHaveBeenCalledTimes(2);
     first.dispatchEvent(new Event("session_ready"));
     const second = api.watchSession.mock.results[1]!.value;
     second.dispatchEvent(new Event("session_ready"));
-    expect(onUpdate).toHaveBeenCalledTimes(2);
+    expect(onUpdate).toHaveBeenCalledTimes(3);
     second.dispatchEvent(new Event("error"));
     second.dispatchEvent(new Event("open"));
     second.dispatchEvent(new Event("session_ready"));
-    expect(onUpdate).toHaveBeenCalledTimes(3);
+    expect(onUpdate).toHaveBeenCalledTimes(4);
   });
 
   it("reopens a closed read-only session watch while the tab stays visible", async () => {
