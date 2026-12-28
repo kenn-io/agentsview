@@ -428,8 +428,11 @@ func TestUnresolvedCodexForkScalingAndDeletionCleanup(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it changes the page size of the package.
 	requirePollChangeTimes(t)
+	pageSize := pollScanPageSize
+	pollScanPageSize = 2
+	t.Cleanup(func() { pollScanPageSize = pageSize })
 	const parent = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	const child = "019f43cc-4444-4444-8444-444444444444"
 	const ts = "2026-07-08T10:00:00Z"
@@ -457,8 +460,8 @@ func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing
 	// Seed an initial empty snapshot so the next poll takes the syncPollScanPaths path.
 	require.NoError(t, f.engine.PollProviderRootsGrouped(t.Context(), []ProviderRootsGroup{group}, false))
 
-	// Create 1 orphan fork plus pollScanPageSize healthy files and 1 unreadable
-	// file sorting onto page 2.
+	// The orphan fork and one healthy file fill page 1. The unreadable file
+	// sorts onto page 2.
 	orphanPath := filepath.Join(codexRoot, "2026", "07", "08", "rollout-2026-07-08T00-00-00-"+child+".jsonl")
 	writeCodexRolloutFile(t, orphanPath, testjsonl.JoinJSONL(
 		testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", ts),
@@ -469,14 +472,12 @@ func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing
 		testjsonl.CodexMsgJSON("assistant", "child answer", ts),
 		testjsonl.CodexTokenCountJSON(ts, 20, 5, 0),
 	), false)
-	for i := range pollScanPageSize {
-		id := fmt.Sprintf("11111111-1111-4111-8111-%012d", i)
-		p := filepath.Join(codexRoot, "2026", "07", "08", fmt.Sprintf("rollout-2026-07-08T01-%02d-%02d-%s.jsonl", i/60, i%60, id))
-		writeCodexRolloutFile(t, p, testjsonl.JoinJSONL(
-			testjsonl.CodexSessionMetaJSON(id, "/work/project", "user", ts),
-			testjsonl.CodexMsgJSON("assistant", "ok", ts),
-		), false)
-	}
+	const healthyID = "11111111-1111-4111-8111-111111111111"
+	healthyPath := filepath.Join(codexRoot, "2026", "07", "08", "rollout-2026-07-08T01-00-00-"+healthyID+".jsonl")
+	writeCodexRolloutFile(t, healthyPath, testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(healthyID, "/work/project", "user", ts),
+		testjsonl.CodexMsgJSON("assistant", "ok", ts),
+	), false)
 	const failingID = "99999999-9999-4999-8999-999999999999"
 	failingPath := filepath.Join(codexRoot, "2026", "07", "09", "rollout-2026-07-09T23-59-59-"+failingID+".jsonl")
 	writeCodexRolloutFile(t, failingPath, testjsonl.JoinJSONL(
