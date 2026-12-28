@@ -97,7 +97,7 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source pars
 			continue
 		}
 		if errors.Is(err, os.ErrPermission) {
-			return parser.RawCapturePlan{}, parser.RawCaptureOmittedSourceError{local + " cannot be read"}
+			return parser.RawCapturePlan{}, parser.RawCaptureOmittedSourceError{Reason: local + " cannot be read"}
 		}
 		if err != nil {
 			return parser.RawCapturePlan{}, err

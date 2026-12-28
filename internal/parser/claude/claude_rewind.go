@@ -2,10 +2,10 @@ package claude
 
 import (
 	"context"
-	"go.kenn.io/agentsview/internal/parser"
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func isClaudeRewind(line []byte) bool {

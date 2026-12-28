@@ -138,7 +138,7 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 				return parser.IncompleteDiscoveryError(parser.AgentHermes, "plan Hermes home "+home, err)
 			}
 			if errors.Is(err, os.ErrPermission) {
-				skip := parser.RawCaptureOmittedSourceError{"a file or folder in it cannot be read"}
+				skip := parser.RawCaptureOmittedSourceError{Reason: "a file or folder in it cannot be read"}
 				warnHermesRawSkip(home, skip.Reason)
 				return parser.IncompleteDiscoveryError(parser.AgentHermes, "plan Hermes home "+home, skip)
 			}
