@@ -250,8 +250,8 @@ class SyncStore {
     };
     document.addEventListener("visibilitychange", this.pollVisibilityHandler);
     this.pollTimer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void this.loadStatus();
+      this.watchVisibilityHandler?.();
+      this.pollVisibilityHandler?.();
     }, POLL_INTERVAL_MS);
   }
 

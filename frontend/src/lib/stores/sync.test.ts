@@ -273,6 +273,26 @@ describe("session watch visibility", () => {
     expect(onUpdate).toHaveBeenCalledTimes(4);
   });
 
+  it("reopens a closed read-only session watch while the tab stays visible", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(sync, "readOnly", "get").mockReturnValue(true);
+    vi.spyOn(sync, "loadStatus").mockResolvedValue();
+    const onUpdate = vi.fn().mockResolvedValue(true);
+    sync.startPolling();
+    try {
+      void sync.watchSession("session-a", onUpdate);
+      const first = api.watchSession.mock.results[0]!.value;
+      first.dispatchEvent(new Event("session_ready"));
+      first.readyState = 2;
+      first.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(api.watchSession).toHaveBeenCalledTimes(2);
+      expect(onUpdate).toHaveBeenCalledTimes(2);
+    } finally {
+      sync.stopPolling();
+    }
+  });
+
   it("opens only the latest selected session when a hidden tab returns", () => {
     vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     void sync.watchSession("session-a", vi.fn().mockResolvedValue(true));
