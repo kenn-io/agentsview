@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1426,7 +1428,7 @@ func TestReportingExportReportedCostByMachine(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 	coretest.InsertSession(t, d.DB, "reported", "project-a", func(s *db.Session) {
 		s.Agent = "copilot"
 		s.Machine = "remote"

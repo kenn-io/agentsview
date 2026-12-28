@@ -74,7 +74,7 @@ func (db *DB) adoptMachineIdentity(
 		return errors.New("installation identity is required")
 	}
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		if err := lockArtifactPublicationTx(ctx, tx); err != nil {
+		if err := LockArtifactPublicationTx(ctx, tx); err != nil {
 			return err
 		}
 		var installed, former string
@@ -84,7 +84,7 @@ func (db *DB) adoptMachineIdentity(
 			return fmt.Errorf("reading installation adoption state: %w", err)
 		}
 		if !explicit && installed != "" {
-			return configureArtifactLocalMachineTx(ctx, tx, identity)
+			return ConfigureArtifactLocalMachineTx(ctx, tx, identity)
 		}
 		if !explicit && former == "" {
 			keys, err := unownedMachineKeysTx(ctx, tx, identity)
@@ -137,7 +137,7 @@ func (db *DB) adoptMachineIdentity(
 		if _, err := tx.ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_machine_name'`); err != nil {
 			return err
 		}
-		return configureArtifactLocalMachineTx(ctx, tx, identity)
+		return ConfigureArtifactLocalMachineTx(ctx, tx, identity)
 	})
 }
 

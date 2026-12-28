@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 
 	"github.com/stretchr/testify/assert"
@@ -33,7 +35,7 @@ func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			_, err := d.RawWriter().ExecContext(ctx, `
 				INSERT INTO sessions(id,project,machine,agent,message_count,started_at,ended_at) VALUES
 				('devbox~a','project','devbox','claude',2,'2026-07-28T10:00:00Z','2026-07-28T10:02:00Z');
@@ -78,7 +80,7 @@ func TestRemoteMachineOriginSurvivesDatabaseReplacement(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			source := testDB(t)
-			require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(source.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			require.NoError(t, source.RecordRemoteMachineOrigin(ctx, "devbox", coretest.TestRemoteInstallation))
 
 			replacement := testDB(t)
@@ -129,7 +131,7 @@ func TestCodexCloudSessionsReportUnderAccount(t *testing.T) {
 			for _, host := range []string{coretest.TestLocalInstallation, coretest.TestRemoteInstallation} {
 				d := testDB(t)
 				ctx := t.Context()
-				require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, host))
+				require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, host))
 				_, err := d.RawWriter().ExecContext(ctx, `
 					INSERT INTO sessions(id,project,machine,agent,message_count,started_at,ended_at,file_path) VALUES
 					('own','project','local','claude',2,'2026-07-28T10:00:00Z','2026-07-28T10:02:00Z',NULL),
@@ -190,7 +192,7 @@ func TestCodexCloudRootPathSessionAccountReportingAndProjectScope(t *testing.T) 
 		t.Run(fmt.Sprintf("schema %d", schema), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			_, err := d.RawWriter().ExecContext(ctx, `
 				INSERT INTO sessions(id,project,machine,agent,cwd,message_count,started_at,ended_at,file_path) VALUES
 				('local-repo','repo-a','local','claude','/work/repo-a',2,'2026-07-28T10:00:00Z','2026-07-28T10:02:00Z',NULL),
@@ -300,7 +302,7 @@ func TestCodexCloudAccountPrefixReservedForAccounts(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	_, err := d.RawWriter().ExecContext(ctx, `
 		INSERT INTO sessions(id,project,machine,agent,message_count,started_at,ended_at) VALUES
 		('spoof','project','codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0','claude',2,'2026-07-28T10:00:00Z','2026-07-28T10:02:00Z');
@@ -329,7 +331,7 @@ func TestCodexCloudSessionCellsUseAccountSurvivor(t *testing.T) {
 	const account = "codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	_, err := d.RawWriter().ExecContext(ctx, `
 		INSERT INTO sessions(id,project,machine,agent,message_count,started_at,ended_at,file_path) VALUES
 		(?,'project','local','codex-cloud',3,'2026-07-28T05:00:00Z','2026-07-28T05:06:00Z',
@@ -395,7 +397,7 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 	const imported = coretest.TestRemoteInstallation + "~codex-cloud:thread-1"
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	// The other computer watched the chat's first morning and captured its
 	// usage. This computer's copy also holds the next day's turn, with a
 	// smaller captured total. A one-day export of the second day loads only
@@ -467,7 +469,7 @@ func TestReportingMachineNamesHostOfRestoredArchive(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			_, err := d.RawWriter().ExecContext(ctx, `
 				INSERT INTO sessions(id,project,machine,agent,message_count,started_at,ended_at) VALUES
 				('restored','project','local','claude',2,'2026-07-28T10:00:00Z','2026-07-28T10:02:00Z'),

@@ -1,10 +1,9 @@
-package db
+package artifactdb
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -13,35 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-// seedArtifactOrigin marks database as owning an artifact origin. The
-// session triggers and enqueueArtifactExportTx that populate
-// artifact_export_queue are gated on this pg_sync_state row (see
-// artifactSessionQueueTriggerCreatesSQL and enqueueArtifactExportTx); tests
-// that exercise queue/trigger behavior must call this before any session
-// mutation they expect to enqueue.
-func seedArtifactOrigin(t *testing.T, database *DB) {
-	t.Helper()
-	require.NoError(t, database.SetSyncState(t.Context(), "artifact_origin_id", "desktop-a1b2c3"))
-}
-
-func TestClearMissingExternalParentQueuesExport(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	ctx := t.Context()
-	require.NoError(t, database.UpsertSession(ctx, Session{
-		ID: "worker", Project: "project", Machine: "local", Agent: "claude",
-	}))
-	_, err := database.SetSessionExternalParent(ctx, "worker", "missing-manager")
-	require.NoError(t, err)
-	clearArtifactExportQueue(t, database)
-
-	_, err = database.ClearSessionExternalParent(ctx, "worker")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"worker"}, artifactExportQueueIDs(t, database))
-}
 
 func TestArtifactPublicationChangesRejectMismatchedPersistedOrigin(t *testing.T) {
 	for _, tc := range []struct {
@@ -63,7 +36,7 @@ func TestArtifactPublicationChangesRejectMismatchedPersistedOrigin(t *testing.T)
 			database := testDB(t)
 			ctx := t.Context()
 			require.NoError(t, database.AdoptArtifactOrigin(ctx, "origin-a1b2c3"))
-			require.NoError(t, database.UpsertSession(ctx, Session{
+			require.NoError(t, database.UpsertSession(ctx, db.Session{
 				ID: "session", Project: "project", Machine: "local", Agent: "claude",
 			}))
 			claims, err := database.PendingArtifactExports(ctx, 10)
@@ -106,24 +79,25 @@ func TestArtifactPublicationChangesRejectMismatchedPersistedOrigin(t *testing.T)
 
 func TestArtifactPublicationOriginValidationFollowsWriterReservation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "archive.db")
-	exporter, err := Open(t.Context(), path)
+	exporterCore, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
+	exporter := New(exporterCore)
 	t.Cleanup(func() { require.NoError(t, exporter.Close()) })
-	adopter, err := Open(t.Context(), path)
+	adopter, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, adopter.Close()) })
 	require.NoError(t, exporter.AdoptArtifactOrigin(t.Context(), "origin-a1b2c3"))
-	require.NoError(t, exporter.UpsertSession(t.Context(), Session{
+	require.NoError(t, exporter.UpsertSession(t.Context(), db.Session{
 		ID: "session", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	claims, err := exporter.PendingArtifactExports(t.Context(), 10)
 	require.NoError(t, err)
 	require.Len(t, claims, 1)
 
-	originalPopulate := populateArtifactOriginQueueTx
+	originalPopulate := db.PopulateArtifactOriginQueueTx
 	adoptionStarted := make(chan struct{})
 	releaseAdoption := make(chan struct{})
-	populateArtifactOriginQueueTx = func(ctx context.Context, tx *sql.Tx, origin string, requeue bool) error {
+	db.PopulateArtifactOriginQueueTx = func(ctx context.Context, tx *sql.Tx, origin string, requeue bool) error {
 		close(adoptionStarted)
 		<-releaseAdoption
 		return originalPopulate(ctx, tx, origin, requeue)
@@ -136,7 +110,7 @@ func TestArtifactPublicationOriginValidationFollowsWriterReservation(t *testing.
 		<-releaseApply
 	}
 	t.Cleanup(func() {
-		populateArtifactOriginQueueTx = originalPopulate
+		db.PopulateArtifactOriginQueueTx = originalPopulate
 		beforeApplyArtifactPublicationLock = originalBeforeLock
 	})
 
@@ -189,7 +163,7 @@ func TestArtifactExportRejectionFinalizesExactGeneration(t *testing.T) {
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.AdoptArtifactOrigin(ctx, "origin-a1b2c3"))
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "rejected", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	claims, err := database.PendingArtifactExports(ctx, 10)
@@ -209,7 +183,7 @@ func TestArtifactExportRejectionFinalizesExactGeneration(t *testing.T) {
 	assert.Equal(t, "session message limit exceeded", rejection.Error)
 	assert.NotEmpty(t, rejection.RejectedAt)
 
-	require.NoError(t, database.ReplaceSessionMessages(ctx, "rejected", []Message{{
+	require.NoError(t, database.ReplaceSessionMessages(ctx, "rejected", []db.Message{{
 		SessionID: "rejected", Ordinal: 0, Role: "user", Content: "changed",
 	}}))
 	pending, err = database.PendingArtifactExports(ctx, 10)
@@ -226,13 +200,13 @@ func TestArtifactExportRejectionCannotConsumeNewerGeneration(t *testing.T) {
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.AdoptArtifactOrigin(ctx, "origin-a1b2c3"))
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "rejected", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	claims, err := database.PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, claims, 1)
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "rejected", Project: "changed", Machine: "local", Agent: "claude",
 	}))
 
@@ -255,7 +229,7 @@ func TestArtifactCheckpointHeadAndRejectionsCommitAtomically(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, database.AdoptArtifactOrigin(ctx, "origin-a1b2c3"))
 	for _, id := range []string{"accepted", "rejected"} {
-		require.NoError(t, database.UpsertSession(ctx, Session{
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: id, Project: "project", Machine: "local", Agent: "claude",
 		}))
 	}
@@ -291,7 +265,7 @@ func TestArtifactCheckpointHeadAndRejectionsCommitAtomically(t *testing.T) {
 	assert.Equal(t, claimByID["rejected"].Generation, rejection.Generation)
 
 	for _, id := range []string{"accepted", "rejected"} {
-		require.NoError(t, database.UpsertSession(ctx, Session{
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: id, Project: "retry", Machine: "local", Agent: "claude",
 		}))
 	}
@@ -302,7 +276,7 @@ func TestArtifactCheckpointHeadAndRejectionsCommitAtomically(t *testing.T) {
 		retryClaims[0].SessionID: retryClaims[0],
 		retryClaims[1].SessionID: retryClaims[1],
 	}
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "rejected", Project: "newer", Machine: "local", Agent: "claude",
 	}))
 
@@ -338,10 +312,11 @@ func TestArtifactCheckpointHeadAndRejectionsCommitAtomically(t *testing.T) {
 func TestArtifactExportQueueRejectionColumnMigration(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-artifact-queue.db")
-	database, err := Open(t.Context(), path)
+	databaseCore, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
+	database := New(databaseCore)
 	require.NoError(t, database.AdoptArtifactOrigin(t.Context(), "origin-a1b2c3"))
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "preserved", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	claims, err := database.PendingArtifactExports(t.Context(), 10)
@@ -349,9 +324,9 @@ func TestArtifactExportQueueRejectionColumnMigration(t *testing.T) {
 	require.Len(t, claims, 1)
 	require.NoError(t, database.Close())
 
-	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
+	conn, err := sql.Open("sqlite3", db.MakeDSN(path, false))
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), ArtifactSessionQueueTriggerDropsSQL)
+	_, err = conn.ExecContext(t.Context(), db.ArtifactSessionQueueTriggerDropsSQL)
 	require.NoError(t, err)
 	for _, column := range []string{"rejected_generation", "last_error", "rejected_at"} {
 		_, err = conn.ExecContext(t.Context(), `ALTER TABLE artifact_export_queue DROP COLUMN `+column)
@@ -359,8 +334,9 @@ func TestArtifactExportQueueRejectionColumnMigration(t *testing.T) {
 	}
 	require.NoError(t, conn.Close())
 
-	migrated, err := Open(t.Context(), path)
+	migratedCore, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
+	migrated := New(migratedCore)
 	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
 	rows, err := migrated.Reader().Query(t.Context(),
 		`SELECT name FROM pragma_table_info('artifact_export_queue')
@@ -386,8 +362,8 @@ func TestArtifactPublicationAtomicLifecycle(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	coretest.SeedArtifactOrigin(t, database.DB)
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "session-a", Project: "project", Machine: "local", Agent: "claude",
 	}))
 
@@ -433,7 +409,7 @@ func TestArtifactPublicationAtomicLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, pending)
 
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "session-a", Project: "project-2", Machine: "local", Agent: "claude",
 	}))
 	pending, err = database.PendingArtifactExports(ctx, 10)
@@ -464,16 +440,18 @@ func TestArtifactPublicationAtomicLifecycle(t *testing.T) {
 func TestArtifactCheckpointHeadRejectsStalePublicationRevision(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	first, err := Open(t.Context(), path)
+	firstCore, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
+	first := New(firstCore)
 	t.Cleanup(func() { require.NoError(t, first.Close()) })
-	second, err := Open(t.Context(), path)
+	secondCore, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
+	second := New(secondCore)
 	t.Cleanup(func() { require.NoError(t, second.Close()) })
-	seedArtifactOrigin(t, first)
+	coretest.SeedArtifactOrigin(t, first.DB)
 
 	ctx := t.Context()
-	require.NoError(t, first.UpsertSession(ctx, Session{
+	require.NoError(t, first.UpsertSession(ctx, db.Session{
 		ID: "session-a", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	claimA, err := first.ArtifactExportClaims(ctx, []string{"session-a"})
@@ -493,7 +471,7 @@ func TestArtifactCheckpointHeadRejectsStalePublicationRevision(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, revisionA, streamedRevisionA)
 
-	require.NoError(t, second.UpsertSession(ctx, Session{
+	require.NoError(t, second.UpsertSession(ctx, db.Session{
 		ID: "session-b", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	claimB, err := second.ArtifactExportClaims(ctx, []string{"session-b"})
@@ -550,13 +528,13 @@ func TestArtifactCheckpointHeadRejectsStalePublicationRevision(t *testing.T) {
 func TestBootstrapArtifactExportQueueEnqueuesExistingLocalSessions(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "existing-local", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "existing-peer", Project: "project", Machine: "peer-a1b2c3", Agent: "claude",
 	}))
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "existing-trash", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	require.NoError(t, database.SoftDeleteSession(t.Context(), "existing-trash"))
@@ -586,12 +564,12 @@ func TestArtifactPublicationOwnsConfiguredHostnameSessions(t *testing.T) {
 	require.NoError(t, database.SetSyncState(t.Context(),
 		"artifact_local_machine_name", "workstation.example",
 	))
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	coretest.SeedArtifactOrigin(t, database.DB)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "hostname-local", Project: "project",
 		Machine: "workstation.example", Agent: "claude",
 	}))
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "foreign", Project: "project",
 		Machine: "peer.example", Agent: "claude",
 	}))
@@ -604,14 +582,14 @@ func TestArtifactPublicationOwnsConfiguredHostnameSessions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"hostname-local"}, owned)
 
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database.DB)
 	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(),
-		"hostname-local", []UsageEvent{{
+		"hostname-local", []db.UsageEvent{{
 			SessionID: "hostname-local", Source: "event",
 			Model: "model", DedupKey: "hostname",
 		}},
 	))
-	assert.Equal(t, []string{"hostname-local"}, artifactExportQueueIDs(t, database),
+	assert.Equal(t, []string{"hostname-local"}, coretest.ArtifactExportQueueIDs(t, database.DB),
 		"child-row fallback uses the configured local machine")
 }
 
@@ -621,7 +599,7 @@ func TestBootstrapArtifactExportQueueOwnsConfiguredHostname(t *testing.T) {
 	require.NoError(t, database.SetSyncState(t.Context(),
 		"artifact_local_machine_name", "workstation.example",
 	))
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "existing-hostname", Project: "project",
 		Machine: "workstation.example", Agent: "claude",
 	}))
@@ -636,12 +614,12 @@ func TestBootstrapArtifactExportQueueOwnsConfiguredHostname(t *testing.T) {
 func TestConfigureArtifactLocalMachineRequeuesExistingInstallationSession(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "existing-installation", Project: "project",
 		Machine: "00000000-0000-4000-8000-000000000001", Agent: "claude",
 	}))
-	seedArtifactOrigin(t, database)
-	assert.Empty(t, artifactExportQueueIDs(t, database))
+	coretest.SeedArtifactOrigin(t, database.DB)
+	assert.Empty(t, coretest.ArtifactExportQueueIDs(t, database.DB))
 
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "00000000-0000-4000-8000-000000000001"))
 	pending, err := database.PendingArtifactExports(t.Context(), 10)
@@ -650,89 +628,21 @@ func TestConfigureArtifactLocalMachineRequeuesExistingInstallationSession(t *tes
 	assert.Equal(t, "existing-installation", pending[0].SessionID)
 }
 
-func TestArtifactQueueUsesAdoptedInstallationOwnership(t *testing.T) {
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_machine_name", "workstation.example"))
-	for _, session := range []struct{ id, machine string }{
-		{"hostname", "workstation.example"},
-		{"installation", "00000000-0000-4000-8000-000000000001"},
-		{"legacy", "local"},
-		{"foreign", "peer.example"},
-	} {
-		require.NoError(t, database.UpsertSession(t.Context(), Session{
-			ID: session.id, Project: "project", Machine: session.machine, Agent: "claude",
-		}))
-	}
-	_, err := database.EnsureInstallationIdentity(t.Context(), "00000000-0000-4000-8000-000000000001")
-	require.NoError(t, err)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{ID: "retired-key-peer", Project: "project", Machine: "workstation.example", Agent: "claude"}))
-	want := []string{"hostname", "installation", "legacy"}
-	assert.Equal(t, want, artifactExportQueueIDs(t, database), "inserts")
-	owned, err := database.ListOwnedSessionIDsForExport(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, want, owned)
-
-	for _, operation := range []struct {
-		name string
-		run  func() error
-	}{
-		{"bootstrap", func() error { return database.BootstrapArtifactExportQueue(t.Context()) }},
-		{"requeue", func() error { return database.RequeueAllArtifactExports(t.Context()) }},
-		{"origin", func() error { return database.AdoptArtifactOrigin(t.Context(), "replacement-a1b2c3") }},
-		{"update", func() error {
-			for _, id := range []string{"hostname", "installation", "legacy", "foreign"} {
-				if err := database.RenameSession(t.Context(), id, new("renamed")); err != nil {
-					return err
-				}
-			}
-			return nil
-		}},
-		{"child rows", func() error {
-			for _, id := range []string{"hostname", "installation", "legacy", "foreign"} {
-				if err := database.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{{
-					SessionID: id, Source: "event", Model: "model", DedupKey: id,
-				}}); err != nil {
-					return err
-				}
-			}
-			return nil
-		}},
-		{"delete", func() error {
-			for _, id := range []string{"hostname", "installation", "legacy", "foreign"} {
-				if err := database.DeleteSession(t.Context(), id); err != nil {
-					return err
-				}
-			}
-			return nil
-		}},
-	} {
-		t.Run(operation.name, func(t *testing.T) {
-			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), `DELETE FROM artifact_export_queue`)
-				return err
-			}))
-			require.NoError(t, operation.run())
-			assert.Equal(t, want, artifactExportQueueIDs(t, database))
-		})
-	}
-}
-
 func TestEnsureArtifactOriginPublishesOriginWithBootstrapQueue(t *testing.T) {
 	database := testDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "session-a", Project: "project", Machine: "local", Agent: "claude",
 	}))
 
-	originalPopulate := populateArtifactOriginQueueTx
+	originalPopulate := db.PopulateArtifactOriginQueueTx
 	started := make(chan struct{})
 	release := make(chan struct{})
-	populateArtifactOriginQueueTx = func(ctx context.Context, tx *sql.Tx, origin string, requeue bool) error {
+	db.PopulateArtifactOriginQueueTx = func(ctx context.Context, tx *sql.Tx, origin string, requeue bool) error {
 		close(started)
 		<-release
 		return originalPopulate(ctx, tx, origin, requeue)
 	}
-	t.Cleanup(func() { populateArtifactOriginQueueTx = originalPopulate })
+	t.Cleanup(func() { db.PopulateArtifactOriginQueueTx = originalPopulate })
 
 	type ensureResult struct {
 		origin string
@@ -766,11 +676,11 @@ func TestEnsureArtifactOriginPublishesOriginWithBootstrapQueue(t *testing.T) {
 func TestEnsureArtifactOriginRequeuesExistingLedgerWhenOriginStateIsEmpty(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
-		clearOrigin func(*testing.T, *DB)
+		clearOrigin func(*testing.T, *Artifact)
 	}{
 		{
 			name: "missing row",
-			clearOrigin: func(t *testing.T, database *DB) {
+			clearOrigin: func(t *testing.T, database *Artifact) {
 				t.Helper()
 				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 					_, err := tx.ExecContext(t.Context(),
@@ -782,7 +692,7 @@ func TestEnsureArtifactOriginRequeuesExistingLedgerWhenOriginStateIsEmpty(t *tes
 		},
 		{
 			name: "empty value",
-			clearOrigin: func(t *testing.T, database *DB) {
+			clearOrigin: func(t *testing.T, database *Artifact) {
 				t.Helper()
 				require.NoError(t, database.SetSyncState(t.Context(), "artifact_origin_id", ""))
 			},
@@ -791,7 +701,7 @@ func TestEnsureArtifactOriginRequeuesExistingLedgerWhenOriginStateIsEmpty(t *tes
 		t.Run(tt.name, func(t *testing.T) {
 			database := testDB(t)
 			ctx := t.Context()
-			for _, session := range []Session{
+			for _, session := range []db.Session{
 				{ID: "accepted", Project: "project", Machine: "local", Agent: "claude"},
 				{ID: "rejected", Project: "project", Machine: "local", Agent: "claude"},
 				{ID: "foreign", Project: "project", Machine: "peer-a1b2c3", Agent: "claude"},
@@ -851,7 +761,7 @@ func TestEnsureArtifactOriginRequeuesExistingLedgerWhenOriginStateIsEmpty(t *tes
 func TestArtifactOriginTransactionRollsBackQueuePopulationFailure(t *testing.T) {
 	database := testDB(t)
 	require.NoError(t, database.AdoptArtifactOrigin(t.Context(), "before-a1b2c3"))
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "session-a", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	pending, err := database.PendingArtifactExports(t.Context(), 10)
@@ -860,9 +770,9 @@ func TestArtifactOriginTransactionRollsBackQueuePopulationFailure(t *testing.T) 
 	require.NoError(t, database.AcknowledgeArtifactExports(t.Context(), pending))
 
 	injected := errors.New("queue population failed")
-	originalPopulate := populateArtifactOriginQueueTx
-	populateArtifactOriginQueueTx = func(context.Context, *sql.Tx, string, bool) error { return injected }
-	t.Cleanup(func() { populateArtifactOriginQueueTx = originalPopulate })
+	originalPopulate := db.PopulateArtifactOriginQueueTx
+	db.PopulateArtifactOriginQueueTx = func(context.Context, *sql.Tx, string, bool) error { return injected }
+	t.Cleanup(func() { db.PopulateArtifactOriginQueueTx = originalPopulate })
 
 	err = database.AdoptArtifactOrigin(t.Context(), "after-d4e5f6")
 	require.ErrorIs(t, err, injected)
@@ -877,14 +787,14 @@ func TestArtifactOriginTransactionRollsBackQueuePopulationFailure(t *testing.T) 
 
 func TestEnsureArtifactOriginRollsBackQueuePopulationFailure(t *testing.T) {
 	database := testDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "session-a", Project: "project", Machine: "local", Agent: "claude",
 	}))
 
 	injected := errors.New("queue population failed")
-	originalPopulate := populateArtifactOriginQueueTx
-	populateArtifactOriginQueueTx = func(context.Context, *sql.Tx, string, bool) error { return injected }
-	t.Cleanup(func() { populateArtifactOriginQueueTx = originalPopulate })
+	originalPopulate := db.PopulateArtifactOriginQueueTx
+	db.PopulateArtifactOriginQueueTx = func(context.Context, *sql.Tx, string, bool) error { return injected }
+	t.Cleanup(func() { db.PopulateArtifactOriginQueueTx = originalPopulate })
 
 	origin, err := database.EnsureArtifactOrigin(t.Context(), "desk-a1b2c3")
 	require.ErrorIs(t, err, injected)
@@ -898,64 +808,12 @@ func TestEnsureArtifactOriginRollsBackQueuePopulationFailure(t *testing.T) {
 		"failed initialization must leave the export gate and queue unchanged")
 }
 
-func TestEnsureArtifactOriginSerializesAcrossDatabaseHandles(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "shared.db")
-	const handleCount = 8
-	handles := make([]*DB, handleCount)
-	for i := range handles {
-		database, err := Open(t.Context(), path)
-		require.NoError(t, err)
-		handles[i] = database
-	}
-	t.Cleanup(func() {
-		for _, database := range handles {
-			require.NoError(t, database.Close())
-		}
-	})
-
-	start := make(chan struct{})
-	type result struct {
-		origin string
-		err    error
-	}
-	results := make(chan result, handleCount)
-	var ready sync.WaitGroup
-	ready.Add(handleCount)
-	for i, database := range handles {
-		go func() {
-			ready.Done()
-			<-start
-			origin, err := database.EnsureArtifactOrigin(t.Context(),
-				fmt.Sprintf("desk-%d-a1b2c3", i),
-			)
-			results <- result{origin: origin, err: err}
-		}()
-	}
-	ready.Wait()
-	close(start)
-
-	var winner string
-	for range handleCount {
-		got := <-results
-		require.NoError(t, got.err)
-		require.NotEmpty(t, got.origin)
-		if winner == "" {
-			winner = got.origin
-		}
-		assert.Equal(t, winner, got.origin)
-	}
-	stored, err := handles[0].GetSyncState(t.Context(), "artifact_origin_id")
-	require.NoError(t, err)
-	assert.Equal(t, winner, stored)
-}
-
 func TestArtifactExportClaimsSelectsExactPendingSessionSet(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	seedArtifactOrigin(t, database)
+	coretest.SeedArtifactOrigin(t, database.DB)
 	for _, id := range []string{"alpha", "bravo", "charlie"} {
-		require.NoError(t, database.UpsertSession(t.Context(), Session{
+		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 			ID: id, Project: "project", Machine: "local", Agent: "claude",
 		}))
 	}
@@ -974,9 +832,9 @@ func TestArtifactPublicationStaleClaimRollsBackEntireBatch(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	seedArtifactOrigin(t, database)
+	coretest.SeedArtifactOrigin(t, database.DB)
 	for _, id := range []string{"alpha", "bravo"} {
-		require.NoError(t, database.UpsertSession(ctx, Session{
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: id, Project: "project", Machine: "local", Agent: "claude",
 		}))
 	}
@@ -1023,8 +881,8 @@ func TestArtifactCheckpointHeadStaleClaimRollsBackHead(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	coretest.SeedArtifactOrigin(t, database.DB)
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "racing", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	claimed, err := database.PendingArtifactExports(ctx, 1)
@@ -1053,9 +911,9 @@ func TestArtifactPublicationRowsStreamInCanonicalOrder(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	seedArtifactOrigin(t, database)
+	coretest.SeedArtifactOrigin(t, database.DB)
 	for _, id := range []string{"zulu", "alpha"} {
-		require.NoError(t, database.UpsertSession(ctx, Session{
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: id, Project: "project", Machine: "local", Agent: "claude",
 		}))
 	}
@@ -1085,9 +943,9 @@ func TestArtifactPublicationPageUsesCanonicalKeysetCursor(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	seedArtifactOrigin(t, database)
+	coretest.SeedArtifactOrigin(t, database.DB)
 	for _, id := range []string{"zulu", "bravo", "alpha"} {
-		require.NoError(t, database.UpsertSession(ctx, Session{
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: id, Project: "project", Machine: "local", Agent: "claude",
 		}))
 	}
@@ -1135,12 +993,12 @@ func TestArtifactCheckpointHeadRejectsRegressionWithoutAcknowledgingWork(t *test
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	seedArtifactOrigin(t, database)
+	coretest.SeedArtifactOrigin(t, database.DB)
 	require.NoError(t, database.RecordArtifactCheckpointHead(ctx, ArtifactCheckpointHead{
 		Origin: "desktop-a1b2c3", Sequence: 7,
 		SessionMapSHA256: "map-7", CheckpointSHA256: "checkpoint-7",
 	}, nil))
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "still-pending", Project: "project", Machine: "local", Agent: "claude",
 	}))
 
@@ -1166,8 +1024,8 @@ func TestArtifactPublicationAcknowledgementCannotConsumeNewerMutation(t *testing
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	coretest.SeedArtifactOrigin(t, database.DB)
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "racing", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	claimed, err := database.PendingArtifactExports(ctx, 1)
@@ -1200,8 +1058,8 @@ func TestArtifactPublicationQueueGenerationSurvivesAcknowledgementABA(t *testing
 	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	coretest.SeedArtifactOrigin(t, database.DB)
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "aba", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	oldClaim, err := database.PendingArtifactExports(ctx, 1)
@@ -1279,8 +1137,8 @@ func TestArtifactPublicationUsageOnlyAtomicBatchEnqueuesExactlyOnce(t *testing.T
 	for _, machine := range []string{"local", "peer-a1b2c3"} {
 		t.Run(machine, func(t *testing.T) {
 			database := testDB(t)
-			seedArtifactOrigin(t, database)
-			session := Session{
+			coretest.SeedArtifactOrigin(t, database.DB)
+			session := db.Session{
 				ID: "usage-batch", Project: "project", Machine: machine, Agent: "claude",
 			}
 			require.NoError(t, database.UpsertSession(t.Context(), session))
@@ -1293,9 +1151,9 @@ func TestArtifactPublicationUsageOnlyAtomicBatchEnqueuesExactlyOnce(t *testing.T
 			require.NoError(t, err)
 			require.NotNil(t, stored)
 
-			_, err = database.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+			_, err = database.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
 				Session: *stored,
-				UsageEvents: []UsageEvent{{
+				UsageEvents: []db.UsageEvent{{
 					SessionID: session.ID, Source: "event", Model: "model",
 					InputTokens: 10, OutputTokens: 2, DedupKey: "changed",
 				}},
@@ -1318,10 +1176,11 @@ func TestArtifactPublicationUsageOnlyAtomicBatchEnqueuesExactlyOnce(t *testing.T
 func TestArtifactCheckpointFloorReservationIsConcurrentAndNeverLowers(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "floor.db")
-	first, err := Open(t.Context(), path)
+	firstCore, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
+	first := New(firstCore)
 	t.Cleanup(func() { require.NoError(t, first.Close()) })
-	second, err := Open(t.Context(), path)
+	second, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, second.Close()) })
 
@@ -1333,9 +1192,9 @@ func TestArtifactCheckpointFloorReservationIsConcurrentAndNeverLowers(t *testing
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			database := first
+			database := New(first.DB)
 			if i%2 == 1 {
-				database = second
+				database = New(second)
 			}
 			sequence, reserveErr := database.ReserveArtifactCheckpointSequence(
 				t.Context(), "desktop-a1b2c3", 10,
@@ -1399,8 +1258,9 @@ func TestArtifactCheckpointHeadAdvancesSequenceFloor(t *testing.T) {
 func TestOpenBackfillsCheckpointFloorFromLegacyHeadWhenStoreIsEmpty(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-head.db")
-	database, err := Open(t.Context(), path)
+	databaseCore, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
+	database := New(databaseCore)
 	require.NoError(t, database.RecordArtifactCheckpointHead(
 		t.Context(), ArtifactCheckpointHead{
 			Origin: "desktop-a1b2c3", Sequence: 7,
@@ -1413,8 +1273,9 @@ func TestOpenBackfillsCheckpointFloorFromLegacyHeadWhenStoreIsEmpty(t *testing.T
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
-	reopened, err := Open(t.Context(), path)
+	reopenedCore, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
+	reopened := New(reopenedCore)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	floor, ok, err := reopened.GetArtifactCheckpointFloor(
 		t.Context(), "desktop-a1b2c3",
@@ -1435,7 +1296,7 @@ func TestArtifactPublicationExportCardinalityIsQueueBounded(t *testing.T) {
 	for _, unrelated := range []int{20, 2000} {
 		t.Run(strconv.Itoa(unrelated), func(t *testing.T) {
 			database := testDB(t)
-			seedArtifactOrigin(t, database)
+			coretest.SeedArtifactOrigin(t, database.DB)
 			for i := range unrelated {
 				_, err := database.Writer().Exec(t.Context(),
 					`INSERT INTO sessions (id, project, machine, agent)
@@ -1444,7 +1305,7 @@ func TestArtifactPublicationExportCardinalityIsQueueBounded(t *testing.T) {
 				)
 				require.NoError(t, err)
 			}
-			require.NoError(t, database.UpsertSession(t.Context(), Session{
+			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: "dirty", Project: "project", Machine: "local", Agent: "claude",
 			}))
 			pending, err := database.PendingArtifactExports(t.Context(), 1)
@@ -1455,57 +1316,11 @@ func TestArtifactPublicationExportCardinalityIsQueueBounded(t *testing.T) {
 	}
 }
 
-func TestArtifactPublicationQueueTracksOnlyLocallyOwnedContent(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
-
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
-		ID: "local-session", Project: "project", Machine: "local", Agent: "claude",
-	}))
-	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database))
-	clearArtifactExportQueue(t, database)
-
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
-		ID: "peer-session", Project: "project", Machine: "peer-a1b2c3", Agent: "claude",
-	}))
-	assert.Empty(t, artifactExportQueueIDs(t, database), "foreign inserts stay out of the local publication queue")
-
-	_, err := database.Writer().Exec(t.Context(),
-		`UPDATE sessions SET display_name = 'renamed' WHERE id = 'local-session'`,
-	)
-	require.NoError(t, err)
-	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database))
-	clearArtifactExportQueue(t, database)
-
-	_, err = database.Writer().Exec(t.Context(),
-		`UPDATE sessions SET machine = 'peer-a1b2c3' WHERE id = 'local-session'`,
-	)
-	require.NoError(t, err)
-	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database),
-		"local-to-foreign transition must publish removal")
-	clearArtifactExportQueue(t, database)
-
-	_, err = database.Writer().Exec(t.Context(),
-		`UPDATE sessions SET machine = 'local' WHERE id = 'peer-session'`,
-	)
-	require.NoError(t, err)
-	require.Equal(t, []string{"peer-session"}, artifactExportQueueIDs(t, database),
-		"foreign-to-local transition must publish content")
-	clearArtifactExportQueue(t, database)
-
-	_, err = database.Writer().Exec(t.Context(),
-		`UPDATE sessions SET display_name = 'peer rename' WHERE id = 'local-session'`,
-	)
-	require.NoError(t, err)
-	assert.Empty(t, artifactExportQueueIDs(t, database), "unchanged foreign updates stay out of the queue")
-}
-
 func TestArtifactPublicationQueueKeepsFirstDirtyTimeForFIFO(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	coretest.SeedArtifactOrigin(t, database.DB)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "dirty", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	const firstDirty = "2026-01-02T03:04:05.000Z"
@@ -1531,8 +1346,8 @@ func TestArtifactPublicationQueueKeepsFirstDirtyTimeForFIFO(t *testing.T) {
 func TestArtifactPublicationQueueRefreshesDirtyTimeOnlyAfterAcknowledgement(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	coretest.SeedArtifactOrigin(t, database.DB)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "dirty", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	const oldDirty = "2020-01-02T03:04:05.000Z"
@@ -1570,44 +1385,44 @@ func TestArtifactPublicationQueueRefreshesDirtyTimeOnlyAfterAcknowledgement(t *t
 func TestArtifactPublicationQueueTracksMessagesUsageAndCascadeDeletion(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	for _, session := range []Session{
+	coretest.SeedArtifactOrigin(t, database.DB)
+	for _, session := range []db.Session{
 		{ID: "local-session", Project: "project", Machine: "local", Agent: "claude"},
 		{ID: "peer-session", Project: "project", Machine: "peer-a1b2c3", Agent: "claude"},
 	} {
 		require.NoError(t, database.UpsertSession(t.Context(), session))
 	}
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database.DB)
 
-	require.NoError(t, database.InsertMessages(t.Context(), []Message{
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "local-session", Ordinal: 0, Role: "user", Content: "local"},
 		{SessionID: "peer-session", Ordinal: 0, Role: "user", Content: "peer"},
 	}))
-	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database))
+	require.Equal(t, []string{"local-session"}, coretest.ArtifactExportQueueIDs(t, database.DB))
 	pending, err := database.PendingArtifactExports(t.Context(), 1)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	assert.Equal(t, int64(2), pending[0].Generation,
 		"InsertMessages enqueues once for the owning session")
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database.DB)
 
-	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "local-session", []UsageEvent{{
+	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "local-session", []db.UsageEvent{{
 		SessionID: "local-session", Source: "event", Model: "model", DedupKey: "local",
 	}}))
-	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "peer-session", []UsageEvent{{
+	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "peer-session", []db.UsageEvent{{
 		SessionID: "peer-session", Source: "event", Model: "model", DedupKey: "peer",
 	}}))
-	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database))
+	require.Equal(t, []string{"local-session"}, coretest.ArtifactExportQueueIDs(t, database.DB))
 	pending, err = database.PendingArtifactExports(t.Context(), 1)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	assert.Equal(t, int64(3), pending[0].Generation,
 		"usage replacement enqueues once independently of event rows")
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database.DB)
 
 	_, err = database.Writer().Exec(t.Context(), `DELETE FROM sessions WHERE id = 'local-session'`)
 	require.NoError(t, err)
-	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database),
+	require.Equal(t, []string{"local-session"}, coretest.ArtifactExportQueueIDs(t, database.DB),
 		"the owner signal must survive child-row cascade ordering")
 }
 
@@ -1615,14 +1430,14 @@ func TestArtifactPublicationQueueMessageReplacementIsBatchBounded(t *testing.T) 
 	for _, count := range []int{2, 2000} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			database := testDB(t)
-			seedArtifactOrigin(t, database)
-			require.NoError(t, database.UpsertSession(t.Context(), Session{
+			coretest.SeedArtifactOrigin(t, database.DB)
+			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: "session", Project: "project", Machine: "local", Agent: "claude",
 			}))
-			clearArtifactExportQueue(t, database)
-			messages := make([]Message, count)
+			coretest.ClearArtifactExportQueue(t, database.DB)
+			messages := make([]db.Message, count)
 			for i := range messages {
-				messages[i] = Message{
+				messages[i] = db.Message{
 					SessionID: "session", Ordinal: i, Role: "user",
 					Content: "message " + strconv.Itoa(i),
 				}
@@ -1640,35 +1455,35 @@ func TestArtifactPublicationQueueMessageReplacementIsBatchBounded(t *testing.T) 
 func TestArtifactPublicationQueueTracksMetadataOnlyStandaloneReplacements(t *testing.T) {
 	for _, test := range []struct {
 		name    string
-		replace func(*DB, string, []Message) error
+		replace func(*Artifact, string, []db.Message) error
 	}{
 		{
 			name: "messages",
-			replace: func(database *DB, sessionID string, messages []Message) error {
+			replace: func(database *Artifact, sessionID string, messages []db.Message) error {
 				return database.ReplaceSessionMessages(t.Context(), sessionID, messages)
 			},
 		},
 		{
 			name: "content",
-			replace: func(database *DB, sessionID string, messages []Message) error {
+			replace: func(database *Artifact, sessionID string, messages []db.Message) error {
 				return database.ReplaceSessionContent(t.Context(),
-					sessionID, messages, SessionSignalUpdate{}, nil,
+					sessionID, messages, db.SessionSignalUpdate{}, nil,
 				)
 			},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			database := testDB(t)
-			seedArtifactOrigin(t, database)
-			require.NoError(t, database.UpsertSession(t.Context(), Session{
+			coretest.SeedArtifactOrigin(t, database.DB)
+			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: "session", Project: "project", Machine: "local", Agent: "claude",
 			}))
-			original := Message{
+			original := db.Message{
 				SessionID: "session", Ordinal: 0, Role: "assistant",
 				Content: "unchanged", ContentLength: len("unchanged"),
 			}
-			require.NoError(t, test.replace(database, "session", []Message{original}))
-			clearArtifactExportQueue(t, database)
+			require.NoError(t, test.replace(database, "session", []db.Message{original}))
+			coretest.ClearArtifactExportQueue(t, database.DB)
 
 			var generationBefore int64
 			require.NoError(t, database.Reader().QueryRow(t.Context(), `
@@ -1680,7 +1495,7 @@ func TestArtifactPublicationQueueTracksMetadataOnlyStandaloneReplacements(t *tes
 			metadataOnly.TokenUsage = []byte(`{"input_tokens":17}`)
 			metadataOnly.ClaudeRequestID = "request-2"
 			metadataOnly.SourceUUID = "source-2"
-			require.NoError(t, test.replace(database, "session", []Message{metadataOnly}))
+			require.NoError(t, test.replace(database, "session", []db.Message{metadataOnly}))
 
 			pending, err := database.PendingArtifactExports(t.Context(), 10)
 			require.NoError(t, err)
@@ -1697,103 +1512,6 @@ func TestArtifactPublicationQueueTracksMetadataOnlyStandaloneReplacements(t *tes
 	}
 }
 
-func TestArtifactPublicationQueueIgnoresSessionBookkeepingUpdates(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
-		ID: "session", Project: "project", Machine: "local", Agent: "claude",
-	}))
-	clearArtifactExportQueue(t, database)
-	_, err := database.Writer().Exec(t.Context(), `
-		UPDATE sessions SET
-			file_path = '/tmp/local', file_size = 42, file_mtime = 43,
-			next_ordinal = 9, last_entry_uuid = 'uuid', file_inode = 44,
-			file_device = 45, file_hash = 'hash', local_modified_at = 'now',
-			last_write_incremental = 1, secrets_rules_version = 'rules',
-			secret_leak_count = 2, sync_marker = 'marker'
-		WHERE id = 'session'`)
-	require.NoError(t, err)
-	assert.Empty(t, artifactExportQueueIDs(t, database))
-}
-
-// TestArtifactPublicationQueueEnqueuesSessionKindOnlyUpdate pins
-// session_kind into the artifact_sessions_update_queue trigger's
-// change-detection list: the field is export-visible via the manifest, so a
-// session-kind-only update on an already-published session must re-enqueue
-// its export.
-func TestArtifactPublicationQueueEnqueuesSessionKindOnlyUpdate(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
-		ID: "session", Project: "project", Machine: "local", Agent: "claude",
-	}))
-	clearArtifactExportQueue(t, database)
-
-	_, err := database.Writer().Exec(t.Context(),
-		`UPDATE sessions SET session_kind = 'bg' WHERE id = 'session'`)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"session"}, artifactExportQueueIDs(t, database),
-		"a session-kind-only update must re-enqueue the session for export")
-}
-
-// TestArtifactExportQueueStaysEmptyWithoutOrigin covers the deviation-1
-// origin gate: an archive that has never created or adopted an artifact
-// origin must never populate artifact_export_queue, regardless of how many
-// locally-owned sessions are inserted, updated, or deleted.
-func TestArtifactExportQueueStaysEmptyWithoutOrigin(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
-		ID: "no-origin", Project: "project", Machine: "local", Agent: "claude",
-	}))
-	assertArtifactExportQueueEmpty(t, database, "insert")
-
-	_, err := database.Writer().Exec(t.Context(),
-		`UPDATE sessions SET display_name = 'changed' WHERE id = 'no-origin'`,
-	)
-	require.NoError(t, err)
-	assertArtifactExportQueueEmpty(t, database, "update")
-
-	_, err = database.Writer().Exec(t.Context(), `DELETE FROM sessions WHERE id = 'no-origin'`)
-	require.NoError(t, err)
-	assertArtifactExportQueueEmpty(t, database, "delete")
-}
-
-// TestArtifactExportQueueHooksRespectOriginGate covers the session_batch.go
-// and usage_events.go enqueue hooks (ArtifactExportGenerationTx /
-// enqueueArtifactExportTx), as distinct from the sessions-table triggers
-// covered by TestArtifactExportQueueStaysEmptyWithoutOrigin: a batch write
-// must not populate the queue before an artifact origin exists, and the
-// identical write must enqueue once an origin is seeded.
-func TestArtifactExportQueueHooksRespectOriginGate(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	write := SessionBatchWrite{
-		Session: Session{
-			ID: "gated-session", Project: "project", Machine: "local", Agent: "claude",
-		},
-		Messages: []Message{
-			{SessionID: "gated-session", Ordinal: 0, Role: "user", Content: "hi"},
-		},
-	}
-	result, err := database.WriteSessionBatch([]SessionBatchWrite{write})
-	require.NoError(t, err)
-	require.Equal(t, 1, result.WrittenSessions)
-	assert.Empty(t, artifactExportQueueIDs(t, database),
-		"a batch write must not populate the export queue before an artifact origin exists")
-
-	seedArtifactOrigin(t, database)
-	write.Session.ID = "gated-session-2"
-	write.Messages[0].SessionID = "gated-session-2"
-	result, err = database.WriteSessionBatch([]SessionBatchWrite{write})
-	require.NoError(t, err)
-	require.Equal(t, 1, result.WrittenSessions)
-	assert.Equal(t, []string{"gated-session-2"}, artifactExportQueueIDs(t, database),
-		"after an artifact origin exists, the identical batch write enqueues the session")
-}
-
 // TestReplaceSessionUsageEventsEnqueuesArtifactExport covers the standalone
 // ReplaceSessionUsageEvents path (usage_events.go, enqueueArtifact=true),
 // as distinct from the batch path (WriteSessionBatch passes false and relies
@@ -1802,13 +1520,13 @@ func TestArtifactExportQueueHooksRespectOriginGate(t *testing.T) {
 func TestReplaceSessionUsageEventsEnqueuesArtifactExport(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	coretest.SeedArtifactOrigin(t, database.DB)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "usage-standalone", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database.DB)
 
-	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "usage-standalone", []UsageEvent{{
+	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "usage-standalone", []db.UsageEvent{{
 		SessionID: "usage-standalone", Source: "event", Model: "model", DedupKey: "standalone",
 	}}))
 	pending, err := database.PendingArtifactExports(t.Context(), 1)
@@ -1817,100 +1535,4 @@ func TestReplaceSessionUsageEventsEnqueuesArtifactExport(t *testing.T) {
 	assert.Equal(t, "usage-standalone", pending[0].SessionID)
 	assert.Equal(t, int64(2), pending[0].Generation,
 		"standalone ReplaceSessionUsageEvents enqueues directly")
-}
-
-// TestArtifactSessionTriggersSurviveLegacySchemaMigration is the deviation-3
-// regression test: the sessions triggers must be installed after
-// ApplySchemaColumnMigrations runs, not at schema-init time, or the update
-// trigger's change-detection list fires "no such column" against an archive
-// created before those columns existed.
-func TestArtifactSessionTriggersSurviveLegacySchemaMigration(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "legacy-artifact.db")
-	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
-	require.NoError(t, err)
-	conn.SetMaxOpenConns(1)
-	_, err = conn.ExecContext(t.Context(), preParentLegacySchema)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), legacyArchiveRows)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", DataVersion))
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-
-	database, err := Open(t.Context(), path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	assert.True(t, database.NeedsResync())
-	seedArtifactOrigin(t, database)
-
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
-		ID: "legacy-fresh", Project: "project", Machine: "local", Agent: "claude",
-	}))
-	assert.Contains(t, artifactExportQueueIDs(t, database), "legacy-fresh",
-		"insert trigger must fire cleanly on the migrated schema")
-
-	_, err = database.Writer().Exec(t.Context(),
-		`UPDATE sessions SET display_name = 'renamed' WHERE id = 'legacy-session'`,
-	)
-	require.NoError(t, err,
-		"update trigger must not fail with 'no such column' on a column added by migration")
-	assert.Contains(t, artifactExportQueueIDs(t, database), "legacy-session",
-		"update trigger must enqueue the migrated legacy session")
-}
-
-func assertArtifactExportQueueEmpty(t *testing.T, database *DB, op string) {
-	t.Helper()
-	var count int
-	require.NoError(t, database.Reader().QueryRow(t.Context(),
-		`SELECT count(*) FROM artifact_export_queue`,
-	).Scan(&count))
-	assert.Zero(t, count,
-		"session %s without an artifact origin must not populate the export queue", op)
-}
-
-func artifactExportQueueIDs(t *testing.T, database *DB) []string {
-	t.Helper()
-
-	rows, err := database.Reader().Query(t.Context(),
-		`SELECT session_id FROM artifact_export_queue
-		 WHERE pending = 1 ORDER BY session_id`,
-	)
-	require.NoError(t, err)
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		require.NoError(t, rows.Scan(&id))
-		ids = append(ids, id)
-	}
-	require.NoError(t, rows.Err())
-	return ids
-}
-
-func clearArtifactExportQueue(t *testing.T, database *DB) {
-	t.Helper()
-	_, err := database.Writer().Exec(t.Context(), `UPDATE artifact_export_queue SET pending = 0`)
-	require.NoError(t, err)
-}
-
-func TestSaveLaunchedRunsQueuesMissingParent(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	ctx := t.Context()
-	require.NoError(t, database.UpsertSession(ctx, Session{
-		ID: "worker", Project: "project", Machine: "local", Agent: "codex",
-	}))
-	clearArtifactExportQueue(t, database)
-
-	moved, err := database.SaveLaunchedRuns(ctx, "missing-manager", []string{"worker"}, nil)
-	require.NoError(t, err)
-	assert.False(t, moved)
-	assert.Equal(t, []string{"worker"}, artifactExportQueueIDs(t, database))
-
-	clearArtifactExportQueue(t, database)
-	_, err = database.SaveLaunchedRuns(ctx, "other-manager", []string{"worker"}, nil)
-	require.NoError(t, err)
-	assert.Empty(t, artifactExportQueueIDs(t, database))
 }

@@ -586,7 +586,7 @@ func TestMessageReadsTolerateNullTimestamp(t *testing.T) {
 	assert.Equal(t, fpEmpty, fpNull,
 		"NULL timestamp must fingerprint identically to empty string")
 
-	// Tier-2 batch read path (scanMessages via selectMessageCols).
+	// Tier-2 batch read path (ScanMessages via selectMessageCols).
 	nullOrdinal1()
 	msgs, err := d.GetAllMessages(t.Context(), "null-ts")
 	require.NoError(t, err, "GetAllMessages over NULL timestamp")

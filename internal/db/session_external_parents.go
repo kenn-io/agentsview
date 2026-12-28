@@ -602,9 +602,9 @@ func storeExternalParent(
 	return n > 0, err
 }
 
-// saveLaunchedRuns links each run the session launched to it, keeping any
+// SaveLaunchedRuns links each run the session launched to it, keeping any
 // link the run already has, such as one its SessionStart hook recorded.
-func saveLaunchedRuns(
+func SaveLaunchedRuns(
 	ctx context.Context,
 	tx sessionWriter,
 	parentID string, runs []string,
@@ -645,7 +645,7 @@ func (db *DB) SaveLaunchedRuns(ctx context.Context, parentID string, runs []stri
 				keep = append(keep, run)
 			}
 		}
-		if moved, err = saveLaunchedRuns(ctx, tx, parentID, keep); err != nil {
+		if moved, err = SaveLaunchedRuns(ctx, tx, parentID, keep); err != nil {
 			return err
 		}
 		return tx.Commit()

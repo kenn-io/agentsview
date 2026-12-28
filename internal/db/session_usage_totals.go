@@ -169,10 +169,10 @@ func replaceSessionUsageTotalTx(
 func (db *DB) GetSessionUsageTotal(
 	ctx context.Context, sessionID string,
 ) (*SessionUsageTotal, error) {
-	return sessionUsageTotalWithQuerier(ctx, db.Reader(), sessionID)
+	return SessionUsageTotalWithQuerier(ctx, db.Reader(), sessionID)
 }
 
-func sessionUsageTotalWithQuerier(
+func SessionUsageTotalWithQuerier(
 	ctx context.Context, q MessageRowsQuerier, sessionID string,
 ) (*SessionUsageTotal, error) {
 	rows, err := q.QueryContext(ctx,

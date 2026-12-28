@@ -57,7 +57,7 @@ func RepositoryTouchOrderSQL(callAlias string) string {
 	return callAlias + ".session_id,m.ordinal,COALESCE(" + callAlias + ".call_index,0)," + callAlias + ".id"
 }
 
-func encodeRepositoryTouches(call ToolCall) (any, error) {
+func EncodeRepositoryTouches(call ToolCall) (any, error) {
 	if len(call.RepositoryTouches) == 0 {
 		return nil, nil
 	}
@@ -299,7 +299,7 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 			if len(call.RepositoryTouches) == 0 {
 				continue
 			}
-			value, err := encodeRepositoryTouches(call)
+			value, err := EncodeRepositoryTouches(call)
 			if err != nil {
 				return err
 			}
@@ -555,7 +555,7 @@ func mergeRepositoryTouchValues(savedRaw, observedRaw string, savedReadOnly bool
 	if err != nil {
 		return nil, err
 	}
-	return encodeRepositoryTouches(ToolCall{RepositoryTouches: MergeRepositoryTouchEvidence(saved, observed)})
+	return EncodeRepositoryTouches(ToolCall{RepositoryTouches: MergeRepositoryTouchEvidence(saved, observed)})
 }
 
 func copyRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {

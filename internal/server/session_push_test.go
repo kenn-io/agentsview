@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/ingest"
 )
 
@@ -183,7 +184,7 @@ func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
 			ToolName: "Grep", Category: "Grep", ResultContent: "No matches found",
 		}, {ToolName: "Bash", Category: "Bash", ResultContent: "command not found"}},
 	}}, Signals: db.SessionSignalUpdate{ToolFailureSignalCount: 1, ConsecutiveFailureMax: 1, ToolObservations: []db.ToolObservation{{Outcome: "empty", Repeat: "none"}}}}
-	result, err := database.ApplyArtifactImportedSession(t.Context(), db.ArtifactImportedSession{
+	result, err := database.ApplyArtifactImportedSession(t.Context(), artifactdb.ArtifactImportedSession{
 		Origin: "source", GID: session.ID, ImportedSessionID: session.ID, ManifestHash: strings.Repeat("a", 64),
 	}, write)
 	require.NoError(t, err)
@@ -203,7 +204,7 @@ func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
 	write.Messages[0] = db.Message{SessionID: session.ID, Role: "assistant", ToolCalls: []db.ToolCall{{
 		ToolName: "Edit", Category: "Edit", ResultContent: "FAILED",
 	}}}
-	result, err = database.ApplyArtifactImportedSession(t.Context(), db.ArtifactImportedSession{
+	result, err = database.ApplyArtifactImportedSession(t.Context(), artifactdb.ArtifactImportedSession{
 		Origin: "source", GID: session.ID, ImportedSessionID: session.ID, ManifestHash: strings.Repeat("b", 64),
 	}, write)
 	require.NoError(t, err)

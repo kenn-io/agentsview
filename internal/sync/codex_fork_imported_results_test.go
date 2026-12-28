@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -72,7 +73,7 @@ func TestCodexForkImportedResultOccurrences(t *testing.T) {
 					}
 				}
 				d := openTestDB(t)
-				imported := db.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("a", 64), ImportedSessionID: id}
+				imported := artifactdb.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("a", 64), ImportedSessionID: id}
 				result, err := d.ApplyArtifactImportedSession(t.Context(), imported, db.SessionBatchWrite{Session: rows.Session, Messages: rows.Messages, ReplaceMessages: true, DataVersion: 17, SkipSignalUpdates: true})
 				require.NoError(t, err)
 				require.True(t, result.Written)
@@ -230,7 +231,7 @@ func TestCodexForkImportedMultiAgentSummaryLength(t *testing.T) {
 					call.ResultEvents[i].SummaryParticipates = nil
 				}
 				d := openTestDB(t)
-				result, err := d.ApplyArtifactImportedSession(t.Context(), db.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("a", 64), ImportedSessionID: id}, db.SessionBatchWrite{Session: rows.Session, Messages: rows.Messages, ReplaceMessages: true, DataVersion: 17, SkipSignalUpdates: true})
+				result, err := d.ApplyArtifactImportedSession(t.Context(), artifactdb.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("a", 64), ImportedSessionID: id}, db.SessionBatchWrite{Session: rows.Session, Messages: rows.Messages, ReplaceMessages: true, DataVersion: 17, SkipSignalUpdates: true})
 				require.NoError(t, err)
 				require.True(t, result.Written)
 				initial, err := d.GetAllMessages(t.Context(), id)
@@ -299,7 +300,7 @@ func TestCodexForkImportedMultiAgentSummaryLength(t *testing.T) {
 						output = `{"status":{"agent-b":{"completed":"new beta result"}}}`
 						wantLength = 15
 					}
-					result, err = d.ApplyArtifactImportedSession(t.Context(), db.ArtifactImportedSession{
+					result, err = d.ApplyArtifactImportedSession(t.Context(), artifactdb.ArtifactImportedSession{
 						Origin: "fixture", GID: id, ManifestHash: strings.Repeat("b", 64), ImportedSessionID: id,
 					}, db.SessionBatchWrite{Session: rows.Session, Messages: rows.Messages, ReplaceMessages: true, DataVersion: 17, SkipSignalUpdates: true})
 					require.NoError(t, err)

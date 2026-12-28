@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -69,7 +70,7 @@ func TestCopySyncStateQueuesBothRecordedLocalArtifactIdentities(t *testing.T) {
 		}))
 	}
 	require.NoError(t, replacement.CopySyncStateFrom(t.Context(), source.Path()))
-	queued, err := replacement.PendingArtifactExports(ctx, 10)
+	queued, err := artifactdb.New(replacement.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	ids := make([]string, 0, len(queued))
 	for _, item := range queued {
@@ -85,69 +86,69 @@ func TestCopySyncStatePreservesArtifactImportAuthority(t *testing.T) {
 	sourcePath := filepath.Join(dir, "source.db")
 	source := coretest.OpenUnmanaged(t, sourcePath, "source")
 	work := coretest.ArtifactImportTestWork("peer-a1b2c3", 2)
-	require.NoError(t, source.EnqueueArtifactImport(ctx, work))
-	attempt, err := source.ReserveArtifactImportAttemptGeneration(ctx)
+	require.NoError(t, artifactdb.New(source).EnqueueArtifactImport(ctx, work))
+	attempt, err := artifactdb.New(source).ReserveArtifactImportAttemptGeneration(ctx)
 	require.NoError(t, err)
-	pending, err := source.PendingArtifactImports(
+	pending, err := artifactdb.New(source).PendingArtifactImports(
 		ctx,
 		attempt,
 		10,
 	)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
-	marked, err := source.MarkArtifactImportAttempted(
+	marked, err := artifactdb.New(source).MarkArtifactImportAttempted(
 		ctx, pending[0], attempt,
 	)
 	require.NoError(t, err)
 	require.True(t, marked)
-	marked, err = source.MarkArtifactImportQuarantinePending(ctx, pending[0])
+	marked, err = artifactdb.New(source).MarkArtifactImportQuarantinePending(ctx, pending[0])
 	require.NoError(t, err)
 	require.True(t, marked)
 
-	head := db.ArtifactPeerCheckpointHead{
+	head := artifactdb.ArtifactPeerCheckpointHead{
 		Origin:           work.Origin,
 		Sequence:         2,
 		CheckpointSHA256: strings.Repeat("d", 64),
 		CheckpointSize:   99,
 	}
-	_, err = source.RecordArtifactPeerCheckpointHead(ctx, head)
+	_, err = artifactdb.New(source).RecordArtifactPeerCheckpointHead(ctx, head)
 	require.NoError(t, err)
-	landing := db.ArtifactCheckpointLanding(head)
+	landing := artifactdb.ArtifactCheckpointLanding(head)
 	sessionMap := map[string]string{
 		head.Origin + "~one": strings.Repeat("e", 64),
 	}
-	imported := db.ArtifactImportedSession{
+	imported := artifactdb.ArtifactImportedSession{
 		Origin:            head.Origin,
 		GID:               head.Origin + "~one",
 		ManifestHash:      sessionMap[head.Origin+"~one"],
 		ImportedSessionID: head.Origin + "~one",
 	}
-	require.NoError(t, source.RecordArtifactImportedSession(ctx, imported))
-	require.NoError(t, source.BeginArtifactCheckpointStage(ctx, landing, 1))
-	require.NoError(t, source.StageArtifactCheckpointSessions(
-		ctx, landing, []db.ArtifactCheckpointSession{{
+	require.NoError(t, artifactdb.New(source).RecordArtifactImportedSession(ctx, imported))
+	require.NoError(t, artifactdb.New(source).BeginArtifactCheckpointStage(ctx, landing, 1))
+	require.NoError(t, artifactdb.New(source).StageArtifactCheckpointSessions(
+		ctx, landing, []artifactdb.ArtifactCheckpointSession{{
 			GID: imported.GID, ManifestHash: imported.ManifestHash,
 		}},
 	))
-	require.NoError(t, source.CompleteArtifactCheckpointStage(
+	require.NoError(t, artifactdb.New(source).CompleteArtifactCheckpointStage(
 		ctx, landing, 1,
 	))
-	require.NoError(t, source.RecordArtifactCheckpointLandingFromStage(
+	require.NoError(t, artifactdb.New(source).RecordArtifactCheckpointLandingFromStage(
 		ctx, landing,
 	))
-	partial := db.ArtifactCheckpointLanding{
+	partial := artifactdb.ArtifactCheckpointLanding{
 		Origin: "peer-b2c3d4", Sequence: 1,
 		CheckpointSHA256: strings.Repeat("f", 64),
 		CheckpointSize:   88,
 	}
-	_, err = source.RecordArtifactPeerCheckpointHead(
-		ctx, db.ArtifactPeerCheckpointHead(partial),
+	_, err = artifactdb.New(source).RecordArtifactPeerCheckpointHead(
+		ctx, artifactdb.ArtifactPeerCheckpointHead(partial),
 	)
 	require.NoError(t, err)
-	require.NoError(t, source.BeginArtifactCheckpointStage(ctx, partial, 2))
-	require.NoError(t, source.StageArtifactCheckpointSessionPage(
+	require.NoError(t, artifactdb.New(source).BeginArtifactCheckpointStage(ctx, partial, 2))
+	require.NoError(t, artifactdb.New(source).StageArtifactCheckpointSessionPage(
 		ctx, partial,
-		[]db.ArtifactCheckpointSession{{
+		[]artifactdb.ArtifactCheckpointSession{{
 			GID:          partial.Origin + "~partial",
 			ManifestHash: strings.Repeat("1", 64),
 		}},
@@ -161,10 +162,10 @@ func TestCopySyncStatePreservesArtifactImportAuthority(t *testing.T) {
 	defer destination.Close()
 	require.NoError(t, destination.CopySyncStateFrom(t.Context(), sourcePath))
 
-	nextAttempt, err := destination.ReserveArtifactImportAttemptGeneration(ctx)
+	nextAttempt, err := artifactdb.New(destination.DB).ReserveArtifactImportAttemptGeneration(ctx)
 	require.NoError(t, err)
 	assert.Greater(t, nextAttempt, attempt)
-	pending, err = destination.PendingArtifactImports(
+	pending, err = artifactdb.New(destination.DB).PendingArtifactImports(
 		ctx,
 		nextAttempt,
 		10,
@@ -174,26 +175,26 @@ func TestCopySyncStatePreservesArtifactImportAuthority(t *testing.T) {
 	assert.Equal(t, work.Name, pending[0].Name)
 	assert.True(t, pending[0].QuarantinePending)
 
-	gotHead, found, err := destination.GetArtifactPeerCheckpointHead(
+	gotHead, found, err := artifactdb.New(destination.DB).GetArtifactPeerCheckpointHead(
 		ctx, head.Origin,
 	)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, head, gotHead)
-	gotLanding, gotMap, found, err := destination.GetArtifactCheckpointLanding(ctx, head.Origin)
+	gotLanding, gotMap, found, err := artifactdb.New(destination.DB).GetArtifactCheckpointLanding(ctx, head.Origin)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, landing, gotLanding)
 	assert.Equal(t, sessionMap, gotMap)
-	gotProvenance, err := destination.ArtifactImportedManifestHashes(
+	gotProvenance, err := artifactdb.New(destination.DB).ArtifactImportedManifestHashes(
 		ctx, head.Origin, []string{imported.GID},
 	)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{
 		imported.GID: imported.ManifestHash,
 	}, gotProvenance)
-	require.NoError(t, destination.BeginArtifactCheckpointStage(ctx, partial, 2))
-	progress, err := destination.ArtifactCheckpointStageProgress(ctx, partial)
+	require.NoError(t, artifactdb.New(destination.DB).BeginArtifactCheckpointStage(ctx, partial, 2))
+	progress, err := artifactdb.New(destination.DB).ArtifactCheckpointStageProgress(ctx, partial)
 	require.NoError(t, err)
 	assert.False(t, progress.Complete)
 	assert.Equal(t, 1, progress.DecodedCount)
@@ -283,19 +284,19 @@ func TestCopySyncStateAcceptsDatabaseWithoutArtifactImportTables(t *testing.T) {
 func TestCopySyncStateRejectsIncompatibleCheckpointStages(t *testing.T) {
 	tests := []struct {
 		name               string
-		sourceEntries      []db.ArtifactCheckpointSession
-		destinationEntries []db.ArtifactCheckpointSession
+		sourceEntries      []artifactdb.ArtifactCheckpointSession
+		destinationEntries []artifactdb.ArtifactCheckpointSession
 		sourceOffset       int64
 		destinationOffset  int64
 		complete           bool
 	}{
 		{
 			name: "complete stages have different session sets",
-			sourceEntries: []db.ArtifactCheckpointSession{
+			sourceEntries: []artifactdb.ArtifactCheckpointSession{
 				{GID: "peer-a1b2c3~one", ManifestHash: strings.Repeat("1", 64)},
 				{GID: "peer-a1b2c3~two", ManifestHash: strings.Repeat("2", 64)},
 			},
-			destinationEntries: []db.ArtifactCheckpointSession{
+			destinationEntries: []artifactdb.ArtifactCheckpointSession{
 				{GID: "peer-a1b2c3~one", ManifestHash: strings.Repeat("1", 64)},
 				{GID: "peer-a1b2c3~three", ManifestHash: strings.Repeat("3", 64)},
 			},
@@ -303,10 +304,10 @@ func TestCopySyncStateRejectsIncompatibleCheckpointStages(t *testing.T) {
 		},
 		{
 			name: "partial stages have different decoded prefixes",
-			sourceEntries: []db.ArtifactCheckpointSession{
+			sourceEntries: []artifactdb.ArtifactCheckpointSession{
 				{GID: "peer-a1b2c3~one", ManifestHash: strings.Repeat("1", 64)},
 			},
-			destinationEntries: []db.ArtifactCheckpointSession{
+			destinationEntries: []artifactdb.ArtifactCheckpointSession{
 				{GID: "peer-a1b2c3~two", ManifestHash: strings.Repeat("2", 64)},
 			},
 			sourceOffset:      10,
@@ -314,11 +315,11 @@ func TestCopySyncStateRejectsIncompatibleCheckpointStages(t *testing.T) {
 		},
 		{
 			name: "partial stage count and cursor progress cross",
-			sourceEntries: []db.ArtifactCheckpointSession{
+			sourceEntries: []artifactdb.ArtifactCheckpointSession{
 				{GID: "peer-a1b2c3~one", ManifestHash: strings.Repeat("1", 64)},
 				{GID: "peer-a1b2c3~two", ManifestHash: strings.Repeat("2", 64)},
 			},
-			destinationEntries: []db.ArtifactCheckpointSession{
+			destinationEntries: []artifactdb.ArtifactCheckpointSession{
 				{GID: "peer-a1b2c3~one", ManifestHash: strings.Repeat("1", 64)},
 			},
 			sourceOffset:      10,
@@ -330,13 +331,13 @@ func TestCopySyncStateRejectsIncompatibleCheckpointStages(t *testing.T) {
 			dir := t.TempDir()
 			sourcePath := filepath.Join(dir, "source.db")
 			source := coretest.OpenUnmanaged(t, sourcePath, "source")
-			landing := db.ArtifactCheckpointLanding{
+			landing := artifactdb.ArtifactCheckpointLanding{
 				Origin:           "peer-a1b2c3",
 				Sequence:         4,
 				CheckpointSHA256: strings.Repeat("a", 64),
 				CheckpointSize:   91,
 			}
-			coretest.StageCheckpointForCopyTest(
+			stageCheckpointForCopyTest(
 				t, source, landing, tc.sourceEntries,
 				tc.sourceOffset, tc.complete,
 			)
@@ -346,13 +347,13 @@ func TestCopySyncStateRejectsIncompatibleCheckpointStages(t *testing.T) {
 				t, filepath.Join(dir, "destination.db"), "destination",
 			))
 			defer destination.Close()
-			coretest.StageCheckpointForCopyTest(
+			stageCheckpointForCopyTest(
 				t, destination.DB, landing, tc.destinationEntries,
 				tc.destinationOffset, tc.complete,
 			)
 
 			err := destination.CopySyncStateFrom(t.Context(), sourcePath)
-			require.ErrorIs(t, err, db.ErrArtifactImportConflict)
+			require.ErrorIs(t, err, artifactdb.ErrArtifactImportConflict)
 		})
 	}
 }
@@ -363,20 +364,20 @@ func TestCopySyncStateMergesCompatibleCheckpointStagePrefix(t *testing.T) {
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	source := coretest.OpenUnmanaged(t, sourcePath, "source")
-	landing := db.ArtifactCheckpointLanding{
+	landing := artifactdb.ArtifactCheckpointLanding{
 		Origin:           "peer-a1b2c3",
 		Sequence:         4,
 		CheckpointSHA256: strings.Repeat("a", 64),
 		CheckpointSize:   91,
 	}
-	one := db.ArtifactCheckpointSession{
+	one := artifactdb.ArtifactCheckpointSession{
 		GID: landing.Origin + "~one", ManifestHash: strings.Repeat("1", 64),
 	}
-	two := db.ArtifactCheckpointSession{
+	two := artifactdb.ArtifactCheckpointSession{
 		GID: landing.Origin + "~two", ManifestHash: strings.Repeat("2", 64),
 	}
-	coretest.StageCheckpointForCopyTest(
-		t, source, landing, []db.ArtifactCheckpointSession{one, two}, 20, false,
+	stageCheckpointForCopyTest(
+		t, source, landing, []artifactdb.ArtifactCheckpointSession{one, two}, 20, false,
 	)
 	require.NoError(t, source.Close())
 
@@ -384,12 +385,12 @@ func TestCopySyncStateMergesCompatibleCheckpointStagePrefix(t *testing.T) {
 		t, filepath.Join(dir, "destination.db"), "destination",
 	))
 	defer destination.Close()
-	coretest.StageCheckpointForCopyTest(
-		t, destination.DB, landing, []db.ArtifactCheckpointSession{one}, 10, false,
+	stageCheckpointForCopyTest(
+		t, destination.DB, landing, []artifactdb.ArtifactCheckpointSession{one}, 10, false,
 	)
 
 	require.NoError(t, destination.CopySyncStateFrom(t.Context(), sourcePath))
-	progress, err := destination.ArtifactCheckpointStageProgress(ctx, landing)
+	progress, err := artifactdb.New(destination.DB).ArtifactCheckpointStageProgress(ctx, landing)
 	require.NoError(t, err)
 	assert.False(t, progress.Complete)
 	assert.Equal(t, 2, progress.DecodedCount)

@@ -1,4 +1,4 @@
-package db
+package artifactdb
 
 import (
 	"context"
@@ -26,7 +26,7 @@ type ArtifactCheckpointStageState struct {
 
 // BeginArtifactCheckpointStage reserves durable staging authority for one
 // exact checkpoint identity.
-func (db *DB) BeginArtifactCheckpointStage(
+func (store *Artifact) BeginArtifactCheckpointStage(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 	decoderVersion int,
@@ -37,9 +37,9 @@ func (db *DB) BeginArtifactCheckpointStage(
 	if decoderVersion < 1 {
 		return errors.New("artifact checkpoint decoder version must be positive")
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact checkpoint stage: %w", err)
 	}
@@ -84,7 +84,7 @@ func (db *DB) BeginArtifactCheckpointStage(
 
 // ArtifactCheckpointStageComplete reports whether an exact stage has already
 // been fully decoded and counted.
-func (db *DB) ArtifactCheckpointStageComplete(
+func (store *Artifact) ArtifactCheckpointStageComplete(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 ) (bool, error) {
@@ -92,7 +92,7 @@ func (db *DB) ArtifactCheckpointStageComplete(
 		return false, err
 	}
 	var complete int
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT complete
 		FROM artifact_checkpoint_stages
 		WHERE origin = ? AND sequence = ?
@@ -110,7 +110,7 @@ func (db *DB) ArtifactCheckpointStageComplete(
 }
 
 // ArtifactCheckpointStageState returns durable progress for an exact stage.
-func (db *DB) ArtifactCheckpointStageProgress(
+func (store *Artifact) ArtifactCheckpointStageProgress(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 ) (ArtifactCheckpointStageState, error) {
@@ -118,7 +118,7 @@ func (db *DB) ArtifactCheckpointStageProgress(
 		return ArtifactCheckpointStageState{}, err
 	}
 	var state ArtifactCheckpointStageState
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT complete, decoded_count, decode_offset
 		FROM artifact_checkpoint_stages
 		WHERE origin = ? AND sequence = ?
@@ -141,19 +141,19 @@ func (db *DB) ArtifactCheckpointStageProgress(
 
 // StageArtifactCheckpointSessions appends one bounded, idempotent page to an
 // exact checkpoint stage.
-func (db *DB) StageArtifactCheckpointSessions(
+func (store *Artifact) StageArtifactCheckpointSessions(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 	entries []ArtifactCheckpointSession,
 ) error {
-	return db.stageArtifactCheckpointSessions(
+	return store.stageArtifactCheckpointSessions(
 		ctx, landing, entries, nil, 0,
 	)
 }
 
 // StageArtifactCheckpointSessionPage atomically advances the durable decode
 // cursor with one bounded page.
-func (db *DB) StageArtifactCheckpointSessionPage(
+func (store *Artifact) StageArtifactCheckpointSessionPage(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 	entries []ArtifactCheckpointSession,
@@ -163,12 +163,12 @@ func (db *DB) StageArtifactCheckpointSessionPage(
 	if expectedOffset < 0 || nextOffset <= expectedOffset {
 		return errors.New("artifact checkpoint decode offsets must advance")
 	}
-	return db.stageArtifactCheckpointSessions(
+	return store.stageArtifactCheckpointSessions(
 		ctx, landing, entries, &expectedOffset, nextOffset,
 	)
 }
 
-func (db *DB) stageArtifactCheckpointSessions(
+func (store *Artifact) stageArtifactCheckpointSessions(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 	entries []ArtifactCheckpointSession,
@@ -193,9 +193,9 @@ func (db *DB) stageArtifactCheckpointSessions(
 		return nil
 	}
 
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact checkpoint session stage: %w", err)
 	}
@@ -312,7 +312,7 @@ func (db *DB) stageArtifactCheckpointSessions(
 
 // CompleteArtifactCheckpointStage makes a fully decoded stage eligible for
 // bounded session processing.
-func (db *DB) CompleteArtifactCheckpointStage(
+func (store *Artifact) CompleteArtifactCheckpointStage(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 	sessionCount int,
@@ -323,9 +323,9 @@ func (db *DB) CompleteArtifactCheckpointStage(
 	if sessionCount < 0 {
 		return errors.New("artifact checkpoint session count must not be negative")
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact checkpoint stage completion: %w", err)
 	}
@@ -365,7 +365,7 @@ func (db *DB) CompleteArtifactCheckpointStage(
 // PendingArtifactCheckpointSessions returns one bounded page whose manifest
 // provenance is not yet satisfied and which has not been attempted in the
 // active generation.
-func (db *DB) PendingArtifactCheckpointSessions(
+func (store *Artifact) PendingArtifactCheckpointSessions(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 	attemptGeneration int64,
@@ -383,7 +383,7 @@ func (db *DB) PendingArtifactCheckpointSessions(
 			MaxArtifactImportSessionPageSize,
 		)
 	}
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT sessions.gid, sessions.manifest_hash
 		FROM artifact_checkpoint_stage_sessions sessions
 		JOIN artifact_checkpoint_stages stage
@@ -422,7 +422,7 @@ func (db *DB) PendingArtifactCheckpointSessions(
 
 // ArtifactCheckpointStageHasPending reports whether any exact staged manifest
 // still lacks matching durable import provenance.
-func (db *DB) ArtifactCheckpointStageHasPending(
+func (store *Artifact) ArtifactCheckpointStageHasPending(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 ) (bool, error) {
@@ -430,7 +430,7 @@ func (db *DB) ArtifactCheckpointStageHasPending(
 		return false, err
 	}
 	var pendingCount int
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT pending_count
 		FROM artifact_checkpoint_stages
 		WHERE origin = ? AND sequence = ?
@@ -453,7 +453,7 @@ func (db *DB) ArtifactCheckpointStageHasPending(
 
 // MarkArtifactCheckpointSessionAttempted defers one exact staged entry for the
 // remainder of the active attempt generation.
-func (db *DB) MarkArtifactCheckpointSessionAttempted(
+func (store *Artifact) MarkArtifactCheckpointSessionAttempted(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 	entry ArtifactCheckpointSession,
@@ -468,9 +468,9 @@ func (db *DB) MarkArtifactCheckpointSessionAttempted(
 	if attemptGeneration < 1 {
 		return false, errors.New("artifact checkpoint attempt generation must be positive")
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	result, err := db.Writer().ExecContext(ctx, `
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	result, err := store.Writer().ExecContext(ctx, `
 		UPDATE artifact_checkpoint_stage_sessions
 		SET attempt_generation = max(attempt_generation, ?)
 		WHERE origin = ? AND sequence = ? AND gid = ? AND manifest_hash = ?
@@ -496,16 +496,16 @@ func (db *DB) MarkArtifactCheckpointSessionAttempted(
 
 // RecordArtifactCheckpointLandingFromStage atomically advances landing
 // authority only after every staged manifest has matching durable provenance.
-func (db *DB) RecordArtifactCheckpointLandingFromStage(
+func (store *Artifact) RecordArtifactCheckpointLandingFromStage(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 ) error {
 	if err := validateArtifactCheckpointLanding(landing); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning staged artifact checkpoint landing: %w", err)
 	}
@@ -674,7 +674,7 @@ func validateArtifactCheckpointSession(
 // PruneArtifactCheckpointStages removes at most limit rows from stages
 // superseded by each origin's peer head. The exact stage backing the current
 // landing and stages at the peer head are never eligible.
-func (db *DB) PruneArtifactCheckpointStages(
+func (store *Artifact) PruneArtifactCheckpointStages(
 	ctx context.Context,
 	limit int,
 ) (int, bool, error) {
@@ -684,9 +684,9 @@ func (db *DB) PruneArtifactCheckpointStages(
 			MaxArtifactImportSessionPageSize,
 		)
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, false, fmt.Errorf("beginning artifact checkpoint prune: %w", err)
 	}

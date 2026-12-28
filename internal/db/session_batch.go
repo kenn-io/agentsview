@@ -21,7 +21,7 @@ import (
 // complete message set to store, the computed signal values,
 // and the data version to stamp after messages are written.
 type SessionBatchWrite struct {
-	artifactImport          bool
+	ArtifactImport          bool
 	ExternalParentSessionID *string
 	CodexForkState          *CodexForkState
 	// StagedToolKeys maps final occurrence keys back to the parsed scratch keys.
@@ -121,7 +121,7 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrit
 	return write
 }
 
-func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
+func (db *DB) StorageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
 	write = db.storageSessionBatchWrite(write)
 	if !db.UsageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
 		// The sender's signals were computed from content this archive discards.
@@ -306,7 +306,7 @@ func (db *DB) WriteSessionBatchContext(
 	var writtenUsageIDs []string
 
 	for i, write := range writes {
-		write, err = sanitizeSessionBatchWriteContext(ctx, write)
+		write, err = SanitizeSessionBatchWriteContext(ctx, write)
 		if err != nil {
 			return result, err
 		}
@@ -319,7 +319,7 @@ func (db *DB) WriteSessionBatchContext(
 		}
 
 		var sessionRecallRevocations RecallEvidenceRevocationEvents
-		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations)
+		messagesWritten, copyID, err := db.WriteSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations)
 		switch {
 		case err == nil:
 			if _, err := ctxTx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
@@ -372,7 +372,7 @@ func (db *DB) WriteSessionBatchContext(
 	return result, nil
 }
 
-func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, write SessionBatchWrite, pending *RecallEvidenceRevocationEvents) (int, string, error) {
+func (db *DB) WriteSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, write SessionBatchWrite, pending *RecallEvidenceRevocationEvents) (int, string, error) {
 	var count int
 	if write.KeepTrashedCopyOnlyOnPinLoss {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?`, write.Session.ID).Scan(&count); err != nil {
@@ -405,7 +405,7 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 	}
 	copyID, err := db.writeTrashedSessionCopyTx(ctx, tx, queries, *src, prior, pending)
 	if err == nil {
-		_, err = linkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID, copyID})
+		_, err = LinkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID, copyID})
 	}
 	return n, copyID, err
 }
@@ -446,12 +446,12 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		}
 	}
 	for i, write := range writes {
-		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
+		sanitized, err := SanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
 		var copyID string
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized)
-			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
+			messagesWritten, copyID, err = db.WriteSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -482,7 +482,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		}
 	}
 
-	if _, err := linkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
+	if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
 		return result, err
 	}
 
@@ -503,7 +503,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	return result, nil
 }
 
-func sanitizeSessionBatchWriteContext(
+func SanitizeSessionBatchWriteContext(
 	ctx context.Context, write SessionBatchWrite,
 ) (SessionBatchWrite, error) {
 	messages := write.Messages
@@ -700,7 +700,7 @@ func (db *DB) writeOneSessionBatchTx(
 			ApplyToolObservations(msgs, write.Signals.ToolObservations)
 		}
 		carry := carryRepositoryTouches
-		if write.artifactImport {
+		if write.ArtifactImport {
 			carry = saveObservedRepositoryTouches
 		}
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
@@ -970,7 +970,7 @@ func sessionMessageRowsTx(
 		)
 	}
 	defer rows.Close()
-	msgs, scanErr := scanMessages(rows)
+	msgs, scanErr := ScanMessages(rows)
 	closeErr := rows.Close()
 	if scanErr != nil {
 		return nil, scanErr

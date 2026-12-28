@@ -575,7 +575,7 @@ func TestStaleWriteWithRepositoryTouchesSkipsToolCallRewrite(t *testing.T) {
 	w1 := seedToolSignalSession(t, d, "s1")
 	_ = seedToolSignalSession(t, d, "s2")
 
-	rawTouches, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: testTouch("app")})
+	rawTouches, err := EncodeRepositoryTouches(ToolCall{RepositoryTouches: testTouch("app")})
 	require.NoError(t, err)
 	_, err = d.Writer().Exec(ctx,
 		`UPDATE tool_calls SET repository_touches = ? WHERE session_id = ?`,

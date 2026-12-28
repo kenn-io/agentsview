@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -177,11 +178,11 @@ func EncodeSessionPush(ctx context.Context, database *archivedb.DB, id, expected
 	return payload, session.Agent, err
 }
 
-func encodeSessionPushData(ctx context.Context, origin string, session db.Session, data db.ArtifactExportData) ([]byte, error) {
+func encodeSessionPushData(ctx context.Context, origin string, session db.Session, data artifactdb.ArtifactExportData) ([]byte, error) {
 	// Revisions are local bookkeeping, not part of this immutable content key.
 	session.TranscriptRevision = nil
 	sink := &sessionPushCapture{}
-	_, _, err := exportLoadedSessionToStore(ctx, sink, origin, &session, db.ArtifactExportData{
+	_, _, err := exportLoadedSessionToStore(ctx, sink, origin, &session, artifactdb.ArtifactExportData{
 		Messages: canonicalMessages(data.Messages), UsageEvents: data.UsageEvents, PlanUsage: data.PlanUsage, CodexCloudAccount: data.CodexCloudAccount,
 	}, productionArtifactLimits(), true)
 	if err != nil {

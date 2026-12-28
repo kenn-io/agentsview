@@ -337,7 +337,7 @@ func RefreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, i
 		return err
 	}
 	defer rows.Close()
-	messages, err := scanMessages(rows)
+	messages, err := ScanMessages(rows)
 	if closeErr := rows.Close(); err == nil {
 		err = closeErr
 	}

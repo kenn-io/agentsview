@@ -1,4 +1,4 @@
-package db
+package artifactdb
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // ErrArtifactImportConflict reports two identities claiming the same durable
@@ -56,7 +58,7 @@ type ArtifactImportedSession struct {
 
 // EnqueueArtifactImport records exact checkpoint work without moving its FIFO
 // position on replay. A higher checkpoint supersedes lower queued sequences.
-func (db *DB) EnqueueArtifactImport(
+func (store *Artifact) EnqueueArtifactImport(
 	ctx context.Context, work ArtifactImportWork,
 ) error {
 	if err := validateArtifactImportWork(work, false); err != nil {
@@ -67,9 +69,9 @@ func (db *DB) EnqueueArtifactImport(
 		return err
 	}
 
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact import enqueue: %w", err)
 	}
@@ -150,7 +152,7 @@ func (db *DB) EnqueueArtifactImport(
 }
 
 // PendingArtifactImports returns one bounded FIFO page of work not yet attempted in the active generation.
-func (db *DB) PendingArtifactImports(
+func (store *Artifact) PendingArtifactImports(
 	ctx context.Context,
 	attemptGeneration int64,
 	limit int,
@@ -161,7 +163,7 @@ func (db *DB) PendingArtifactImports(
 	if err := validateArtifactQueueLimit(limit); err != nil {
 		return nil, err
 	}
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT
 			origin, kind, name, sha256, size,
 			attempt_generation, quarantine_pending, enqueued_at
@@ -194,16 +196,16 @@ func (db *DB) PendingArtifactImports(
 
 // MarkArtifactImportQuarantinePending durably records intent to remove one
 // exact invalid checkpoint before the artifact-store mutation occurs.
-func (db *DB) MarkArtifactImportQuarantinePending(
+func (store *Artifact) MarkArtifactImportQuarantinePending(
 	ctx context.Context,
 	work ArtifactImportWork,
 ) (bool, error) {
 	if err := validateArtifactImportWork(work, true); err != nil {
 		return false, err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	result, err := db.Writer().ExecContext(ctx, `
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	result, err := store.Writer().ExecContext(ctx, `
 		UPDATE artifact_import_queue
 		SET quarantine_pending = 1
 		WHERE origin = ? AND kind = ? AND name = ?
@@ -224,12 +226,12 @@ func (db *DB) MarkArtifactImportQuarantinePending(
 
 // ReserveArtifactImportAttemptGeneration returns a durable generation greater
 // than every previously reserved retry pass.
-func (db *DB) ReserveArtifactImportAttemptGeneration(
+func (store *Artifact) ReserveArtifactImportAttemptGeneration(
 	ctx context.Context,
 ) (int64, error) {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("beginning artifact import generation: %w", err)
 	}
@@ -252,7 +254,7 @@ func (db *DB) ReserveArtifactImportAttemptGeneration(
 
 // MarkArtifactImportAttempted moves only the exact claim into the supplied
 // generation. A stale claim leaves newer work untouched.
-func (db *DB) MarkArtifactImportAttempted(
+func (store *Artifact) MarkArtifactImportAttempted(
 	ctx context.Context,
 	work ArtifactImportWork,
 	attemptGeneration int64,
@@ -263,7 +265,7 @@ func (db *DB) MarkArtifactImportAttempted(
 	if attemptGeneration <= work.AttemptGeneration {
 		return false, errors.New("artifact import attempt generation must advance")
 	}
-	result, err := db.Writer().ExecContext(ctx, `
+	result, err := store.Writer().ExecContext(ctx, `
 		UPDATE artifact_import_queue
 		SET attempt_generation = ?
 		WHERE origin = ? AND kind = ? AND name = ?
@@ -284,13 +286,13 @@ func (db *DB) MarkArtifactImportAttempted(
 }
 
 // AcknowledgeArtifactImport removes only the exact durable claim.
-func (db *DB) AcknowledgeArtifactImport(
+func (store *Artifact) AcknowledgeArtifactImport(
 	ctx context.Context, work ArtifactImportWork,
 ) (bool, error) {
 	if err := validateArtifactImportWork(work, true); err != nil {
 		return false, err
 	}
-	result, err := db.Writer().ExecContext(ctx, `
+	result, err := store.Writer().ExecContext(ctx, `
 		DELETE FROM artifact_import_queue
 		WHERE origin = ? AND kind = ? AND name = ?
 		  AND sha256 = ? AND size = ?
@@ -310,7 +312,7 @@ func (db *DB) AcknowledgeArtifactImport(
 
 // AcknowledgeArtifactImportAndDiscardStage atomically removes one exact
 // terminally quarantined claim and any partial decode state bound to it.
-func (db *DB) AcknowledgeArtifactImportAndDiscardStage(
+func (store *Artifact) AcknowledgeArtifactImportAndDiscardStage(
 	ctx context.Context, work ArtifactImportWork,
 ) (bool, error) {
 	if err := validateArtifactImportWork(work, true); err != nil {
@@ -323,9 +325,9 @@ func (db *DB) AcknowledgeArtifactImportAndDiscardStage(
 	if err != nil {
 		return false, err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf(
 			"beginning artifact import quarantine cleanup: %w", err,
@@ -419,12 +421,12 @@ func (db *DB) AcknowledgeArtifactImportAndDiscardStage(
 }
 
 // ArtifactImportQueueStats reports all retained work.
-func (db *DB) ArtifactImportQueueStats(
+func (store *Artifact) ArtifactImportQueueStats(
 	ctx context.Context,
 ) (int, string, error) {
 	var count int
 	var oldest sql.NullString
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT count(*), min(enqueued_at) FROM artifact_import_queue`,
 	).Scan(&count, &oldest)
 	if err != nil {
@@ -435,15 +437,15 @@ func (db *DB) ArtifactImportQueueStats(
 
 // RecordArtifactPeerCheckpointHead advances one origin monotonically and fails
 // closed when the same sequence is claimed by another identity.
-func (db *DB) RecordArtifactPeerCheckpointHead(
+func (store *Artifact) RecordArtifactPeerCheckpointHead(
 	ctx context.Context, head ArtifactPeerCheckpointHead,
 ) (bool, error) {
 	if err := validateArtifactPeerCheckpointHead(head); err != nil {
 		return false, err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("beginning artifact peer head update: %w", err)
 	}
@@ -504,7 +506,7 @@ func (db *DB) RecordArtifactPeerCheckpointHead(
 }
 
 // GetArtifactPeerCheckpointHead returns the retained highest identity.
-func (db *DB) GetArtifactPeerCheckpointHead(
+func (store *Artifact) GetArtifactPeerCheckpointHead(
 	ctx context.Context, origin string,
 ) (ArtifactPeerCheckpointHead, bool, error) {
 	if strings.TrimSpace(origin) == "" || origin != strings.TrimSpace(origin) {
@@ -512,7 +514,7 @@ func (db *DB) GetArtifactPeerCheckpointHead(
 			errors.New("artifact peer origin is required")
 	}
 	var head ArtifactPeerCheckpointHead
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT origin, sequence, checkpoint_sha256, checkpoint_size
 		FROM artifact_peer_checkpoint_heads WHERE origin = ?`, origin,
 	).Scan(
@@ -531,15 +533,15 @@ func (db *DB) GetArtifactPeerCheckpointHead(
 
 // GetArtifactCheckpointLanding returns an identity and a fresh copy of its
 // complete landed session map.
-func (db *DB) GetArtifactCheckpointLanding(
+func (store *Artifact) GetArtifactCheckpointLanding(
 	ctx context.Context, origin string,
 ) (ArtifactCheckpointLanding, map[string]string, bool, error) {
-	return db.getArtifactCheckpointLanding(ctx, origin, nil)
+	return store.getArtifactCheckpointLanding(ctx, origin, nil)
 }
 
 // GetArtifactCheckpointLandingIdentity returns only the landed checkpoint
 // identity without reading its potentially large session map.
-func (db *DB) GetArtifactCheckpointLandingIdentity(
+func (store *Artifact) GetArtifactCheckpointLandingIdentity(
 	ctx context.Context, origin string,
 ) (ArtifactCheckpointLanding, bool, error) {
 	if strings.TrimSpace(origin) == "" || origin != strings.TrimSpace(origin) {
@@ -547,7 +549,7 @@ func (db *DB) GetArtifactCheckpointLandingIdentity(
 			errors.New("artifact checkpoint landing origin is required")
 	}
 	var landing ArtifactCheckpointLanding
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT origin, sequence, checkpoint_sha256, checkpoint_size
 		FROM artifact_checkpoint_landings WHERE origin = ?`, origin,
 	).Scan(
@@ -564,7 +566,7 @@ func (db *DB) GetArtifactCheckpointLandingIdentity(
 	return landing, true, nil
 }
 
-func (db *DB) getArtifactCheckpointLanding(
+func (store *Artifact) getArtifactCheckpointLanding(
 	ctx context.Context,
 	origin string,
 	afterIdentity func(),
@@ -573,7 +575,7 @@ func (db *DB) getArtifactCheckpointLanding(
 		return ArtifactCheckpointLanding{}, nil, false,
 			errors.New("artifact checkpoint landing origin is required")
 	}
-	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ArtifactCheckpointLanding{}, nil, false,
 			fmt.Errorf("beginning artifact checkpoint landing read: %w", err)
@@ -636,7 +638,7 @@ func (db *DB) getArtifactCheckpointLanding(
 
 // ArtifactImportedManifestHashes returns provenance for a bounded exact GID
 // set without scanning an origin's complete imported history.
-func (db *DB) ArtifactImportedManifestHashes(
+func (store *Artifact) ArtifactImportedManifestHashes(
 	ctx context.Context, origin string, gids []string,
 ) (map[string]string, error) {
 	if strings.TrimSpace(origin) == "" || origin != strings.TrimSpace(origin) {
@@ -664,7 +666,7 @@ func (db *DB) ArtifactImportedManifestHashes(
 	if len(unique) == 0 {
 		return result, nil
 	}
-	const gidChunkSize = MaxSQLVars - 1 // origin occupies one bind variable.
+	const gidChunkSize = db.MaxSQLVars - 1 // origin occupies one bind variable.
 	for start := 0; start < len(unique); start += gidChunkSize {
 		if err := func() error {
 			chunk := unique[start:min(start+gidChunkSize, len(unique))]
@@ -674,7 +676,7 @@ func (db *DB) ArtifactImportedManifestHashes(
 			for _, gid := range chunk {
 				args = append(args, gid)
 			}
-			rows, err := db.Reader().QueryContext(ctx, `
+			rows, err := store.Reader().QueryContext(ctx, `
 			SELECT gid, manifest_hash
 			FROM artifact_imported_sessions
 			WHERE origin = ? AND gid IN (`+placeholders+`)`, args...)
@@ -715,15 +717,15 @@ func (db *DB) ArtifactImportedManifestHashes(
 }
 
 // RecordArtifactImportedSession advances durable per-session provenance.
-func (db *DB) RecordArtifactImportedSession(
+func (store *Artifact) RecordArtifactImportedSession(
 	ctx context.Context, imported ArtifactImportedSession,
 ) error {
 	if err := validateArtifactImportedSession(imported); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact imported-session provenance: %w", err)
 	}

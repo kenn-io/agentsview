@@ -1483,8 +1483,8 @@ func (db *DB) GetSessionFull(
 func (db *DB) GetArtifactExportSession(
 	ctx context.Context, id string,
 ) (*Session, error) {
-	cols := artifactExportSessionCols()
-	s, err := scanSessionFullRow(db.Reader().QueryRowContext(ctx,
+	cols := ArtifactExportSessionCols()
+	s, err := ScanSessionFullRow(db.Reader().QueryRowContext(ctx,
 		"SELECT "+cols+" FROM sessions WHERE id = ?", id), id)
 	if err != nil || s == nil {
 		return s, err
@@ -1501,7 +1501,7 @@ func (db *DB) GetArtifactExportSession(
 	return s, nil
 }
 
-func artifactExportSessionCols() string {
+func ArtifactExportSessionCols() string {
 	launcherApplied := `COALESCE(parser_parent_session_id, '') = ''
 		AND NOT ` + spawnEdgeExistsSQL("sessions") + `
 		AND EXISTS (SELECT 1 FROM session_external_parents ep
@@ -1529,10 +1529,10 @@ func (db *DB) getSessionFullUncoalesced(
 		"SELECT "+sessionFullCols+" FROM sessions WHERE id = ?",
 		id,
 	)
-	return scanSessionFullRow(row, id)
+	return ScanSessionFullRow(row, id)
 }
 
-func scanSessionFullRow(row interface{ Scan(...any) error }, id string) (*Session, error) {
+func ScanSessionFullRow(row interface{ Scan(...any) error }, id string) (*Session, error) {
 	var s Session
 	err := row.Scan(
 		&s.ID, &s.Project, &s.Machine, &s.Agent,
@@ -2377,7 +2377,7 @@ func upsertSessionExec(
 			return result, err
 		}
 	}
-	if _, err := saveLaunchedRuns(ctx, tx, s.ID, s.LaunchedRuns); err != nil {
+	if _, err := SaveLaunchedRuns(ctx, tx, s.ID, s.LaunchedRuns); err != nil {
 		return sessionUpsertResult{}, err
 	}
 	if linked > 0 || s.RelationshipType == "subagent" || s.spawnLinked {
@@ -2926,7 +2926,7 @@ func (db *DB) LinkSubagentSessionsForSessions(ctx context.Context, ids []string)
 		return 0, fmt.Errorf("beginning scoped subagent linking: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	updated, err := linkSubagentSessionsForSessionsTx(ctx, tx, ids)
+	updated, err := LinkSubagentSessionsForSessionsTx(ctx, tx, ids)
 	if err != nil {
 		return 0, err
 	}
@@ -2954,7 +2954,7 @@ func linkSubagentsTx(ctx context.Context, tx sessionWriter, query string, args .
 	return ids, nil
 }
 
-func linkSubagentSessionsForSessionsTx(ctx context.Context, tx *sql.Tx, ids []string) (int, error) {
+func LinkSubagentSessionsForSessionsTx(ctx context.Context, tx *sql.Tx, ids []string) (int, error) {
 	updated := 0
 	seeds := append([]string{}, ids...)
 
@@ -8219,7 +8219,7 @@ func (db *DB) loadSessionMirrorSnapshot(ctx context.Context, id string, afterSes
 		return nil, fmt.Errorf("beginning mirror source snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	session, err := scanSessionFullRow(tx.QueryRowContext(ctx,
+	session, err := ScanSessionFullRow(tx.QueryRowContext(ctx,
 		"SELECT "+sessionMirrorCols+" FROM sessions WHERE id = ?", id), id)
 	if err != nil || session == nil {
 		return nil, err
@@ -8234,7 +8234,7 @@ func (db *DB) loadSessionMirrorSnapshot(ctx context.Context, id string, afterSes
 	if result.Messages, err = AllMessagesWithQuerier(ctx, tx, id, selectMessageCols); err != nil {
 		return nil, err
 	}
-	if result.Usage, err = usageEventsWithQuerier(ctx, tx, id, 0); err != nil {
+	if result.Usage, err = UsageEventsWithQuerier(ctx, tx, id, 0); err != nil {
 		return nil, err
 	}
 	if result.Findings, err = SessionSecretFindingsWithQuerier(ctx, tx, id); err != nil {
@@ -8254,7 +8254,7 @@ func (db *DB) loadSessionMirrorSnapshot(ctx context.Context, id string, afterSes
 	if result.Pins, err = PinnedMessagesWithQuerier(ctx, tx, id, ""); err != nil {
 		return nil, err
 	}
-	if result.PlanUsage, err = sessionPlanUsageWithQuerier(ctx, tx, id); err != nil {
+	if result.PlanUsage, err = SessionPlanUsageWithQuerier(ctx, tx, id); err != nil {
 		return nil, err
 	}
 	if result.ImageText, err = sessionImageTextRows(ctx, tx, []string{id}); err != nil {

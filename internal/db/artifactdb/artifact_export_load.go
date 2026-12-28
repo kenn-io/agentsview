@@ -1,4 +1,4 @@
-package db
+package artifactdb
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // ErrArtifactExportLimit identifies a deterministic session-shape violation
@@ -30,11 +32,11 @@ type ArtifactExportLoadLimits struct {
 // ArtifactExportData is one session's export-visible transcript and usage data
 // loaded from a single SQLite read snapshot.
 type ArtifactExportData struct {
-	Messages                []Message
-	UsageEvents             []UsageEvent
-	PlanUsage               *SessionPlanUsage // nil when the session has none
+	Messages                []db.Message
+	UsageEvents             []db.UsageEvent
+	PlanUsage               *db.SessionPlanUsage // nil when the session has none
 	ExternalParentSessionID *string
-	SessionTotal            *SessionUsageTotal
+	SessionTotal            *db.SessionUsageTotal
 	// CodexCloudAccount is the stored account of a Codex cloud chat, loaded
 	// only for a push. Received and imported chats keep no source path to
 	// derive it from.
@@ -92,39 +94,39 @@ const artifactUsageRawBytesSQL = `
 
 // LoadArtifactExportData preflights and materializes one session from the same
 // read transaction so concurrent writes cannot invalidate the bounds.
-func (db *DB) LoadArtifactExportData(
+func (store *Artifact) LoadArtifactExportData(
 	ctx context.Context, sessionID string, limits ArtifactExportLoadLimits,
 ) (ArtifactExportData, error) {
-	_, data, err := db.loadArtifactExportData(ctx, sessionID, limits, false)
+	_, data, err := store.loadArtifactExportData(ctx, sessionID, limits, false)
 	return data, err
 }
 
 // LoadSessionPushData loads exact live session metadata and its bounded graph
 // from one read snapshot. A missing or trashed ID returns a nil session.
-func (db *DB) LoadSessionPushData(
+func (store *Artifact) LoadSessionPushData(
 	ctx context.Context, sessionID string, limits ArtifactExportLoadLimits,
-) (*Session, ArtifactExportData, error) {
-	return db.loadArtifactExportData(ctx, sessionID, limits, true)
+) (*db.Session, ArtifactExportData, error) {
+	return store.loadArtifactExportData(ctx, sessionID, limits, true)
 }
 
-func (db *DB) loadArtifactExportData(
+func (store *Artifact) loadArtifactExportData(
 	ctx context.Context, sessionID string, limits ArtifactExportLoadLimits,
 	includeSession bool,
-) (_ *Session, _ ArtifactExportData, retErr error) {
+) (_ *db.Session, _ ArtifactExportData, retErr error) {
 	if sessionID == "" {
 		return nil, ArtifactExportData{}, errors.New("artifact export session id is required")
 	}
 	if err := validateArtifactExportLoadLimits(limits); err != nil {
 		return nil, ArtifactExportData{}, err
 	}
-	db.connMu.RLock()
-	reader := db.RawReader()
+	store.ConnMu.RLock()
+	reader := store.RawReader()
 	if reader == nil {
-		db.connMu.RUnlock()
+		store.ConnMu.RUnlock()
 		return nil, ArtifactExportData{}, errors.New("database is closed")
 	}
 	tx, err := reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	db.connMu.RUnlock()
+	store.ConnMu.RUnlock()
 	if err != nil {
 		return nil, ArtifactExportData{}, fmt.Errorf("beginning artifact export snapshot: %w", err)
 	}
@@ -135,12 +137,12 @@ func (db *DB) loadArtifactExportData(
 		}
 	}()
 
-	var session *Session
+	var session *db.Session
 	var externalParent *string
 	var codexCloudAccount string
 	if includeSession {
-		cols := artifactExportSessionCols()
-		session, err = scanSessionFullRow(tx.QueryRowContext(ctx,
+		cols := db.ArtifactExportSessionCols()
+		session, err = db.ScanSessionFullRow(tx.QueryRowContext(ctx,
 			"SELECT "+cols+" FROM sessions WHERE id = ? AND deleted_at IS NULL", sessionID), sessionID)
 		if err != nil || session == nil {
 			return nil, ArtifactExportData{}, err
@@ -151,7 +153,7 @@ func (db *DB) loadArtifactExportData(
 		if err := tx.QueryRowContext(ctx, `SELECT structured_pr_links FROM sessions WHERE id = ?`, sessionID).Scan(&structured); err != nil {
 			return nil, ArtifactExportData{}, err
 		}
-		session.PRLinks = DecodePRLinks(structured)
+		session.PRLinks = db.DecodePRLinks(structured)
 		err = tx.QueryRowContext(ctx, `SELECT account_key FROM codex_cloud_accounts WHERE session_id = ?`, sessionID).Scan(&codexCloudAccount)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, ArtifactExportData{}, err
@@ -173,12 +175,12 @@ func (db *DB) loadArtifactExportData(
 		WHERE session_id = ?
 		ORDER BY ordinal ASC
 		LIMIT ?`, `id, session_id, ordinal, role, content, thinking_text,
-		`+dialogueCols+selectMessageMetadataCols), sessionID, limits.Messages+1)
+		`+dialogueCols+db.SelectMessageMetadataCols), sessionID, limits.Messages+1)
 	if err != nil {
 		return nil, ArtifactExportData{}, fmt.Errorf("loading artifact export messages: %w", err)
 	}
 	defer rows.Close()
-	messages, scanErr := scanMessages(rows)
+	messages, scanErr := db.ScanMessages(rows)
 	closeErr := rows.Close()
 	if scanErr != nil || closeErr != nil {
 		return nil, ArtifactExportData{}, errors.Join(scanErr, closeErr)
@@ -193,7 +195,7 @@ func (db *DB) loadArtifactExportData(
 	); err != nil {
 		return nil, ArtifactExportData{}, err
 	}
-	usage, err := usageEventsWithQuerier(
+	usage, err := db.UsageEventsWithQuerier(
 		ctx, tx, sessionID, limits.UsageEvents+1,
 	)
 	if err != nil {
@@ -204,7 +206,7 @@ func (db *DB) loadArtifactExportData(
 			"session %s usage count exceeds %d", sessionID, limits.UsageEvents,
 		)
 	}
-	planUsage, err := sessionPlanUsageWithQuerier(ctx, tx, sessionID)
+	planUsage, err := db.SessionPlanUsageWithQuerier(ctx, tx, sessionID)
 	if err != nil {
 		return nil, ArtifactExportData{}, err
 	}
@@ -212,7 +214,7 @@ func (db *DB) loadArtifactExportData(
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, ArtifactExportData{}, err
 	}
-	sessionTotal, err := sessionUsageTotalWithQuerier(ctx, tx, sessionID)
+	sessionTotal, err := db.SessionUsageTotalWithQuerier(ctx, tx, sessionID)
 	if err != nil {
 		return nil, ArtifactExportData{}, err
 	}
@@ -230,7 +232,7 @@ func attachArtifactNestedCollectionsTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	sessionID string,
-	messages []Message,
+	messages []db.Message,
 	limits ArtifactExportLoadLimits,
 ) error {
 	if len(messages) == 0 {
@@ -245,7 +247,7 @@ func attachArtifactNestedCollectionsTx(
 
 	type toolCallRow struct {
 		rowID int64
-		call  ToolCall
+		call  db.ToolCall
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, message_id, session_id, tool_name, category,
@@ -302,7 +304,7 @@ func attachArtifactNestedCollectionsTx(
 		if callIndex.Valid {
 			row.call.CallIndex = int(callIndex.Int64)
 		}
-		if row.call.RepositoryTouches, err = DecodeArtifactRepositoryTouches(touches.String); err != nil {
+		if row.call.RepositoryTouches, err = db.DecodeArtifactRepositoryTouches(touches.String); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("loading artifact repository touches: %w", err)
 		}
@@ -342,7 +344,7 @@ func attachArtifactNestedCollectionsTx(
 		rowID          int64
 		messageOrdinal int
 		callIndex      int
-		event          ToolResultEvent
+		event          db.ToolResultEvent
 	}
 	rows, err = tx.QueryContext(ctx, `
 		SELECT id, tool_call_message_ordinal, call_index,
@@ -413,7 +415,7 @@ func attachArtifactNestedCollectionsTx(
 		if !ok {
 			continue
 		}
-		tc := FindToolCallByIndex(messages[messageIndex].ToolCalls, row.callIndex)
+		tc := db.FindToolCallByIndex(messages[messageIndex].ToolCalls, row.callIndex)
 		if tc == nil {
 			continue
 		}

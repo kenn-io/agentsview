@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
@@ -26,7 +28,7 @@ func ambiguousTouchReportingFixture(t *testing.T) (*db.DB, ReportingExportOption
 	t.Helper()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	coretest.InsertSession(t, d.DB, "s", "notes", func(s *db.Session) {
 		s.Agent, s.Machine = "codex", "local"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
@@ -136,7 +138,7 @@ func TestUsageReplyTimeIsAttributedToEachTouchedRepository(t *testing.T) {
 	d := testDB(t)
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	coretest.InsertSession(t, d.DB, "s", "notes", func(s *db.Session) {
 		s.Agent, s.Machine = "codex", "local"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:01:00Z"), new("2026-07-28T12:03:00Z")
@@ -165,7 +167,7 @@ func TestReportingEarlierSchemasIgnoreTouchEvidence(t *testing.T) {
 	d := testDB(t)
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	coretest.InsertSession(t, d.DB, "s", "notes", func(s *db.Session) {
 		s.Agent, s.Machine = "codex", "local"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:01:00Z"), new("2026-07-28T12:03:00Z")
@@ -205,7 +207,7 @@ func TestReportingLeadingReplyKeepsRepositoryTouch(t *testing.T) {
 		t.Run(fmt.Sprintf("later_user=%t", laterUser), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			coretest.InsertSession(t, d.DB, "s", "notes", func(s *db.Session) {
 				s.Agent, s.Machine = "codex", "local"
 				s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:02:00Z")
@@ -231,7 +233,7 @@ func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing
 		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			main := export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}
 			linked := export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked}
 			refs := coretest.RepositoryTouchRefs(t, d.DB, main, linked)
@@ -278,7 +280,7 @@ func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing
 func TestReportingReplyRepositoryAttribution(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1")}}))
 	coretest.InsertSession(t, d.DB, "s", "notes", func(s *db.Session) {
 		s.Agent = "codex"
@@ -417,7 +419,7 @@ func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {
 		t.Run(fmt.Sprintf("resolved=%t", resolved), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			coretest.InsertSession(t, d.DB, "fallback", "app", func(s *db.Session) {
 				s.Agent, s.Machine = "codex", "local"
 				if resolved {
@@ -455,7 +457,7 @@ func TestReportingReplyCatalogIncludesTouchesAcrossHours(t *testing.T) {
 		t.Run(fmt.Sprintf("usage_only_hour=%t", usageOnlyHour), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			start, firstTouch, lastTouch := "2026-07-28T12:59:00Z", "2026-07-28T12:59:30Z", "2026-07-28T13:00:30Z"
 			if usageOnlyHour {
 				start, firstTouch, lastTouch = "2026-07-28T12:49:00Z", "2026-07-28T12:50:00Z", "2026-07-28T13:30:00Z"
@@ -516,7 +518,7 @@ func TestReportingCrossMachineDedupKeepsSourceRepository(t *testing.T) {
 		t.Run(fmt.Sprintf("scoped=%t", scoped), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			for _, item := range []struct{ id, project, machine string }{{"parent", "notes", "machine-a"}, {"child", "other", "machine-b"}} {
 				coretest.InsertSession(t, d.DB, item.id, item.project, func(s *db.Session) {
 					s.Agent, s.Machine, s.Cwd = "claude", item.machine, "/workspace/"+item.project
@@ -588,7 +590,7 @@ func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 
 	addSession := func(id, project, cwd string, tokens int) {
 		coretest.InsertSession(t, d.DB, id, project, func(s *db.Session) {
@@ -662,7 +664,7 @@ func TestReportingReadOnlyTouchesDoNotOverrideResolvedSession(t *testing.T) {
 				d := testDB(t)
 				d.SetArchiveContent(policy)
 				ctx := t.Context()
-				require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+				require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 				coretest.InsertSession(t, d.DB, "s", "app", func(s *db.Session) {
 					s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/app"
 					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:06:00Z")
@@ -755,7 +757,7 @@ func TestReportingReadOnlyTouchesDoNotOverrideUnverifiedSessionFolder(t *testing
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	coretest.InsertSession(t, d.DB, "s", "app", func(s *db.Session) {
 		s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/app"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
@@ -793,7 +795,7 @@ func TestReportingScratchSessionUsesReadOnlyTouchesAndPrefersEdits(t *testing.T)
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	coretest.InsertSession(t, d.DB, "scratch", "notes", func(s *db.Session) {
 		s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/notes"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:04:00Z")
@@ -831,7 +833,7 @@ func TestReportingReadOnlyTouchPreservedAcrossUsageCompaction(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
-	require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(source.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	coretest.InsertSession(t, source.DB, "s", "app", func(s *db.Session) {
 		s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/app"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:04:00Z")
@@ -850,7 +852,7 @@ func TestReportingReadOnlyTouchPreservedAcrossUsageCompaction(t *testing.T) {
 	dest := testDB(t)
 	dest.SetArchiveContent(config.ArchiveContentUsage)
 	require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, source.Path()))
-	require.NoError(t, dest.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(dest.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	copied, err := rebuilddb.New(dest.DB).CopyOrphanedDataFromExcluding(ctx, source.Path(), nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"s"}, copied)
@@ -920,7 +922,7 @@ func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			turns := make([][]export.ProjectReference, len(tc.touchObs))
 			for i, o := range tc.touchObs {
 				if o.Project != "" {
@@ -975,7 +977,7 @@ func TestReportingResolvedAndAmbiguousTouchesOfOneRootStaySeparate(t *testing.T)
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	resolvedObs := export.ProjectIdentityObservation{
 		Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app",
 		GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved,
@@ -1006,7 +1008,7 @@ func TestReportingReadOnlyUnchangedRemotePreservesExplicitProjectLabel(t *testin
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 
 	coretest.InsertSession(t, d.DB, "codex-read", "custom-label", func(s *db.Session) {
 		s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/repo"
@@ -1081,7 +1083,7 @@ func TestReportingLocalRepositoryEditedFromElsewhere(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	repo := func(name string) export.ProjectIdentityObservation {
 		return export.ProjectIdentityObservation{Project: name, Machine: "local", RootPath: "/work/" + name, RepositoryPath: "/work/" + name, PathExact: true}
 	}
@@ -1134,7 +1136,7 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	coretest.InsertSession(t, d.DB, "s", "notes", func(s *db.Session) {
 		s.Agent, s.Machine = "grok", "local"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")

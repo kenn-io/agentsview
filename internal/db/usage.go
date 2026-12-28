@@ -3737,11 +3737,11 @@ func (db *DB) getSessionUsageLegacy(
 		out.AICredits = AICreditsFromCost(sess.Agent, out.Cost)
 	}
 	out.CostUSD = CostUSDFromCost(out.HasCost, out.Cost)
-	out.PlanUsage, err = sessionPlanUsageWithQuerier(ctx, db.Reader(), sess.ID)
+	out.PlanUsage, err = SessionPlanUsageWithQuerier(ctx, db.Reader(), sess.ID)
 	if err != nil {
 		return nil, err
 	}
-	out.SessionTotal, err = sessionUsageTotalWithQuerier(ctx, db.Reader(), sess.ID)
+	out.SessionTotal, err = SessionUsageTotalWithQuerier(ctx, db.Reader(), sess.ID)
 	if err != nil {
 		return nil, err
 	}

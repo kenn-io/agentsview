@@ -1,4 +1,4 @@
-package db
+package artifactdb
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func artifactImportTestWork(origin string, sequence int) ArtifactImportWork {
@@ -301,7 +303,7 @@ func TestArtifactImportQueueRejectsInvalidClaims(t *testing.T) {
 	}
 }
 
-func seedArtifactCheckpointLandingDB(tb testing.TB, sessionCount int) (*DB, ArtifactPeerCheckpointHead) {
+func seedArtifactCheckpointLandingDB(tb testing.TB, sessionCount int) (*Artifact, ArtifactPeerCheckpointHead) {
 	tb.Helper()
 	database := testDB(tb)
 	ctx := tb.Context()
@@ -452,18 +454,18 @@ func TestApplyArtifactImportedSessionPreservesLocalCollision(t *testing.T) {
 	ctx := t.Context()
 	origin := "peer-a1b2c3"
 	gid := origin + "~native"
-	localWrite := SessionBatchWrite{
-		Session: Session{
+	localWrite := db.SessionBatchWrite{
+		Session: db.Session{
 			ID: gid, Project: "local-project", Machine: "developer-host",
 			Agent: "claude",
 		},
-		Messages: []Message{{
+		Messages: []db.Message{{
 			SessionID: gid, Ordinal: 0, Role: "user", Content: "local",
 		}},
 		ReplaceMessages: true,
 	}
 	result, err := database.WriteSessionBatchAtomic(ctx,
-		[]SessionBatchWrite{localWrite},
+		[]db.SessionBatchWrite{localWrite},
 	)
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
@@ -506,7 +508,7 @@ func TestApplyArtifactImportedSessionPreservesDeletedPush(t *testing.T) {
 	database := testDB(t)
 	ctx := t.Context()
 	origin, gid := "peer-a1b2c3", "peer-a1b2c3~native"
-	receipt, write := sessionPushFixture(gid)
+	receipt, write := coretest.SessionPushFixture(gid)
 	_, err := database.ApplySessionPush(ctx, receipt, write)
 	require.NoError(t, err)
 	write.Session.Machine = origin
@@ -538,11 +540,11 @@ func TestApplyArtifactImportedSessionProjectsToolResultImages(t *testing.T) {
 		ManifestHash:      strings.Repeat("a", 64),
 		ImportedSessionID: gid,
 	}
-	write := SessionBatchWrite{
-		Session: Session{
+	write := db.SessionBatchWrite{
+		Session: db.Session{
 			ID: gid, Project: "project", Machine: origin, Agent: "codex",
 		},
-		Messages:        []Message{testImageMessage(gid)},
+		Messages:        []db.Message{coretest.TestImageMessage(gid)},
 		ReplaceMessages: true,
 	}
 
@@ -554,9 +556,9 @@ func TestApplyArtifactImportedSessionProjectsToolResultImages(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	call := messages[0].ToolCalls[0]
-	assertOffloadedImage(t, call.ResultContent, database.AssetsDir())
+	coretest.AssertOffloadedImage(t, call.ResultContent, database.AssetsDir())
 	require.Len(t, call.ResultEvents, 1)
-	assertOffloadedImage(t, call.ResultEvents[0].Content, database.AssetsDir())
+	coretest.AssertOffloadedImage(t, call.ResultEvents[0].Content, database.AssetsDir())
 }
 
 func TestArtifactImportedManifestHashesChunksWithinSQLiteVariableLimit(
@@ -583,7 +585,7 @@ func TestArtifactImportedManifestHashesChunksWithinSQLiteVariableLimit(
 	}
 	require.NoError(t, database.RecordArtifactImportedSession(ctx, first))
 	require.NoError(t, database.RecordArtifactImportedSession(ctx, last))
-	forceReaderVarLimit(t, database, 999)
+	coretest.ForceReaderVarLimit(t, database.DB, 999)
 
 	got, err := database.ArtifactImportedManifestHashes(ctx, origin, gids)
 	require.NoError(t, err)
@@ -962,7 +964,7 @@ func TestPruneArtifactCheckpointStagesIsBoundedAndKeepsCurrentLanding(
 
 func landCheckpointForTest(
 	tb testing.TB,
-	database *DB,
+	database *Artifact,
 	landing ArtifactCheckpointLanding,
 	sessionMap map[string]string,
 ) {

@@ -1,9 +1,11 @@
 package coretest
 
-import "go.kenn.io/agentsview/internal/db"
+import (
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+)
 
-func SmallArtifactExportLoadLimits() db.ArtifactExportLoadLimits {
-	return db.ArtifactExportLoadLimits{
+func SmallArtifactExportLoadLimits() artifactdb.ArtifactExportLoadLimits {
+	return artifactdb.ArtifactExportLoadLimits{
 		Messages: 2, UsageEvents: 2,
 		MessageToolCalls: 2, ToolResultEvents: 2,
 		SessionToolCalls: 3, SessionResultEvents: 3,

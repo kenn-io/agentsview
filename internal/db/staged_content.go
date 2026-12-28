@@ -784,7 +784,7 @@ func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWri
 	if err := db.RequireWritable(); err != nil {
 		return err
 	}
-	sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
+	sanitized, err := SanitizeSessionBatchWriteContext(ctx, write)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -125,7 +126,7 @@ type countingQueuedExportStore struct {
 
 func (s *countingQueuedExportStore) PendingArtifactExports(
 	ctx context.Context, limit int,
-) ([]db.ArtifactExportQueueItem, error) {
+) ([]artifactdb.ArtifactExportQueueItem, error) {
 	s.queueQueries++
 	return s.database.PendingArtifactExports(ctx, limit)
 }
@@ -167,8 +168,8 @@ func (s *countingCanonicalExportDB) GetArtifactExportSession(
 }
 
 func (s *countingCanonicalExportDB) LoadArtifactExportData(
-	ctx context.Context, id string, limits db.ArtifactExportLoadLimits,
-) (db.ArtifactExportData, error) {
+	ctx context.Context, id string, limits artifactdb.ArtifactExportLoadLimits,
+) (artifactdb.ArtifactExportData, error) {
 	s.boundedLoads++
 	return s.DB.LoadArtifactExportData(ctx, id, limits)
 }
@@ -312,8 +313,8 @@ type hiddenCheckpointHeadDB struct {
 
 func (s *hiddenCheckpointHeadDB) GetArtifactCheckpointHead(
 	context.Context, string,
-) (db.ArtifactCheckpointHead, bool, error) {
-	return db.ArtifactCheckpointHead{}, false, nil
+) (artifactdb.ArtifactCheckpointHead, bool, error) {
+	return artifactdb.ArtifactCheckpointHead{}, false, nil
 }
 
 type closeErrorVerifiedReader struct {
@@ -385,7 +386,7 @@ type staleClaimExportDB struct {
 func (s *staleClaimExportDB) ApplyArtifactPublicationChanges(
 	ctx context.Context,
 	origin string,
-	changes []db.ArtifactPublicationChange,
+	changes []artifactdb.ArtifactPublicationChange,
 ) (int64, bool, error) {
 	s.once.Do(func() {
 		_ = s.ReplaceSessionMessages(ctx, "sess-1", []db.Message{{
@@ -476,7 +477,7 @@ func TestExportContinuesPastDeterministicRejection(t *testing.T) {
 }
 
 // Invalid token usage no longer costs a session its artifact export. The
-// db layer clears a malformed usage blob on read, in scanMessages, which
+// db layer clears a malformed usage blob on read, in ScanMessages, which
 // this export path loads through (artifact_export_load.go), so the value
 // can no longer reach the segment encoder.
 // Previously one truncated usage object -- the same corruption that
@@ -599,7 +600,7 @@ func TestFullExportRemovesPublishedNativeSessionIDRejectedByCurrentWire(t *testi
 	require.Len(t, claims, 1)
 	manifestHash := strings.Repeat("a", 64)
 	revision, changed, err := database.ApplyArtifactPublicationChanges(
-		ctx, contractOrigin, []db.ArtifactPublicationChange{{
+		ctx, contractOrigin, []artifactdb.ArtifactPublicationChange{{
 			SessionID:         "legacy~native",
 			Generation:        claims[0].Generation,
 			ManifestHash:      manifestHash,
@@ -628,7 +629,7 @@ func TestFullExportRemovesPublishedNativeSessionIDRejectedByCurrentWire(t *testi
 	require.NoError(t, closeAndRemoveExportSpool(publications))
 	require.NoError(t, closeAndRemoveExportSpool(checkpointBody))
 	require.NoError(t, database.RecordArtifactCheckpointHead(
-		ctx, db.ArtifactCheckpointHead{
+		ctx, artifactdb.ArtifactCheckpointHead{
 			Origin:              contractOrigin,
 			Sequence:            1,
 			PublicationRevision: revision,
@@ -728,7 +729,7 @@ func TestExportStaleRejectionCannotConsumeMutation(t *testing.T) {
 		t.Context(), database, store,
 		ExportOptions{Origin: contractOrigin}, limits,
 	)
-	require.ErrorIs(t, err, db.ErrArtifactExportClaimStale)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportClaimStale)
 	_, ok, err := database.GetArtifactExportRejection(t.Context(), "rejected")
 	require.NoError(t, err)
 	assert.False(t, ok)
@@ -1101,7 +1102,7 @@ func TestExportToStoreDirtyBatchDefersRecordedFutureCheckpoint(t *testing.T) {
 	futureIdentity := identityForBytes(t, futureBody)
 	createCheckpointBody(t, filesystem, futureSequence, futureBody)
 	require.NoError(t, database.RecordArtifactCheckpointHead(
-		t.Context(), db.ArtifactCheckpointHead{
+		t.Context(), artifactdb.ArtifactCheckpointHead{
 			Origin: contractOrigin, Sequence: futureSequence,
 			PublicationRevision: currentHead.PublicationRevision,
 			SessionMapSHA256:    strings64("b"),
@@ -1144,7 +1145,7 @@ func TestExportToStoreUnchangedCheckpointUsesCatalogIdentityOnly(t *testing.T) {
 			database := testExportDB(t)
 			ref := requireContractRef(t, contractOrigin, KindCheckpoints, "cp-0000000001.json")
 			identity := Identity{SHA256: strings64("a"), Size: size}
-			require.NoError(t, database.RecordArtifactCheckpointHead(t.Context(), db.ArtifactCheckpointHead{
+			require.NoError(t, database.RecordArtifactCheckpointHead(t.Context(), artifactdb.ArtifactCheckpointHead{
 				Origin: contractOrigin, Sequence: 1,
 				SessionMapSHA256: strings64("b"), CheckpointSHA256: identity.SHA256,
 				CheckpointSize: identity.Size,
@@ -1457,7 +1458,7 @@ func TestExportToStoreStaleGenerationDoesNotPublishOrAcknowledge(t *testing.T) {
 	_, err = ExportToStore(t.Context(), stale, filesystem, ExportOptions{
 		Origin: contractOrigin,
 	})
-	require.ErrorIs(t, err, db.ErrArtifactExportClaimStale)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportClaimStale)
 	_, ok, err := database.GetArtifactCheckpointHead(t.Context(), contractOrigin)
 	require.NoError(t, err)
 	assert.False(t, ok)
@@ -1482,7 +1483,7 @@ func TestExportToStoreStaleGenerationAfterCheckpointDoesNotAdvanceHead(t *testin
 	_, err = ExportToStore(t.Context(), database, store, ExportOptions{
 		Origin: contractOrigin,
 	})
-	require.ErrorIs(t, err, db.ErrArtifactExportClaimStale)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportClaimStale)
 	_, ok, err := database.GetArtifactCheckpointHead(t.Context(), contractOrigin)
 	require.NoError(t, err)
 	assert.False(t, ok)
@@ -1533,11 +1534,11 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	usageA, err := first.GetUsageEvents(ctx, "session-a")
 	require.NoError(t, err)
 	manifestA, _, err := exportLoadedSessionToStore(
-		ctx, filesystem, contractOrigin, sessionA, db.ArtifactExportData{Messages: messagesA, UsageEvents: usageA}, productionArtifactLimits(), false,
+		ctx, filesystem, contractOrigin, sessionA, artifactdb.ArtifactExportData{Messages: messagesA, UsageEvents: usageA}, productionArtifactLimits(), false,
 	)
 	require.NoError(t, err)
 	revisionA, changed, err := first.ApplyArtifactPublicationChanges(ctx, contractOrigin,
-		[]db.ArtifactPublicationChange{{
+		[]artifactdb.ArtifactPublicationChange{{
 			SessionID: "session-a", Generation: claimA[0].Generation,
 			ManifestHash: manifestA, SourceFingerprint: manifestA,
 		}})
@@ -1559,11 +1560,11 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	usageB, err := second.GetUsageEvents(ctx, "session-b")
 	require.NoError(t, err)
 	manifestB, _, err := exportLoadedSessionToStore(
-		ctx, filesystem, contractOrigin, sessionB, db.ArtifactExportData{Messages: messagesB, UsageEvents: usageB}, productionArtifactLimits(), false,
+		ctx, filesystem, contractOrigin, sessionB, artifactdb.ArtifactExportData{Messages: messagesB, UsageEvents: usageB}, productionArtifactLimits(), false,
 	)
 	require.NoError(t, err)
 	revisionB, changed, err := second.ApplyArtifactPublicationChanges(ctx, contractOrigin,
-		[]db.ArtifactPublicationChange{{
+		[]artifactdb.ArtifactPublicationChange{{
 			SessionID: "session-b", Generation: claimB[0].Generation,
 			ManifestHash: manifestB, SourceFingerprint: manifestB,
 		}})
@@ -1583,7 +1584,7 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	require.NoError(t, err)
 	require.NoError(t, closeAndRemoveExportSpool(mapB))
 	require.NoError(t, closeAndRemoveExportSpool(checkpointB))
-	require.NoError(t, second.RecordArtifactCheckpointHead(ctx, db.ArtifactCheckpointHead{
+	require.NoError(t, second.RecordArtifactCheckpointHead(ctx, artifactdb.ArtifactCheckpointHead{
 		Origin: contractOrigin, Sequence: sequenceB, PublicationRevision: snapshotB,
 		SessionMapSHA256: digestB, CheckpointSHA256: identityB.SHA256,
 		CheckpointSize: identityB.Size,
@@ -1600,12 +1601,12 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 		canonicalArtifactMediaType(KindCheckpoints), checkpointA)
 	require.NoError(t, err)
 	require.NoError(t, closeAndRemoveExportSpool(checkpointA))
-	err = first.RecordArtifactCheckpointHead(ctx, db.ArtifactCheckpointHead{
+	err = first.RecordArtifactCheckpointHead(ctx, artifactdb.ArtifactCheckpointHead{
 		Origin: contractOrigin, Sequence: sequenceA, PublicationRevision: snapshotA,
 		SessionMapSHA256: digestA, CheckpointSHA256: identityA.SHA256,
 		CheckpointSize: identityA.Size,
 	}, claimA)
-	require.ErrorIs(t, err, db.ErrArtifactExportClaimStale)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportClaimStale)
 	_, err = filesystem.Stat(ctx, refA)
 	require.NoError(t, err, "the stale immutable checkpoint may exist without becoming authoritative")
 	head, ok, err := first.GetArtifactCheckpointHead(ctx, contractOrigin)
@@ -2047,7 +2048,7 @@ type reEnqueueOnBoundaryStore struct {
 
 func (s *reEnqueueOnBoundaryStore) PendingArtifactExports(
 	ctx context.Context, limit int,
-) ([]db.ArtifactExportQueueItem, error) {
+) ([]artifactdb.ArtifactExportQueueItem, error) {
 	if limit == 1 {
 		s.round++
 		if err := s.ReplaceSessionMessages(ctx, "sess-1", []db.Message{{
@@ -2092,7 +2093,7 @@ type reEnqueueAfterAcknowledgeStore struct {
 }
 
 func (s *reEnqueueAfterAcknowledgeStore) FinalizeArtifactExports(
-	ctx context.Context, outcomes []db.ArtifactExportOutcome,
+	ctx context.Context, outcomes []artifactdb.ArtifactExportOutcome,
 ) error {
 	if err := s.DB.FinalizeArtifactExports(ctx, outcomes); err != nil {
 		return err
@@ -2102,8 +2103,8 @@ func (s *reEnqueueAfterAcknowledgeStore) FinalizeArtifactExports(
 
 func (s *reEnqueueAfterAcknowledgeStore) RecordArtifactCheckpointHeadOutcomes(
 	ctx context.Context,
-	head db.ArtifactCheckpointHead,
-	outcomes []db.ArtifactExportOutcome,
+	head artifactdb.ArtifactCheckpointHead,
+	outcomes []artifactdb.ArtifactExportOutcome,
 ) error {
 	if err := s.DB.RecordArtifactCheckpointHeadOutcomes(ctx, head, outcomes); err != nil {
 		return err
@@ -2112,7 +2113,7 @@ func (s *reEnqueueAfterAcknowledgeStore) RecordArtifactCheckpointHeadOutcomes(
 }
 
 func (s *reEnqueueAfterAcknowledgeStore) requeue(ctx context.Context,
-	outcomes []db.ArtifactExportOutcome,
+	outcomes []artifactdb.ArtifactExportOutcome,
 ) error {
 	if len(outcomes) == 0 {
 		return nil
@@ -2154,7 +2155,7 @@ type finiteReEnqueueBoundaryStore struct {
 func (s *finiteReEnqueueBoundaryStore) PendingArtifactExports(
 	ctx context.Context,
 	limit int,
-) ([]db.ArtifactExportQueueItem, error) {
+) ([]artifactdb.ArtifactExportQueueItem, error) {
 	if limit == 1 && s.remaining > 0 {
 		s.remaining--
 		if err := s.ReplaceSessionMessages(ctx, "sess-1", []db.Message{{

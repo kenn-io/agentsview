@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -15,7 +17,7 @@ import (
 // touches and sessions whose only project evidence is their starting folder.
 func BenchmarkReportingStartFolder(b *testing.B) {
 	d := testDB(b)
-	require.NoError(b, d.ConfigureArtifactLocalMachine(b.Context(), coretest.TestLocalInstallation))
+	require.NoError(b, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(b.Context(), coretest.TestLocalInstallation))
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	for i := range 200 {
 		id := fmt.Sprintf("session-%d", i)

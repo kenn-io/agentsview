@@ -261,10 +261,10 @@ func bumpLocalModifiedTx(tx transactionQueries, sessionID, after string) error {
 func (db *DB) GetSessionPlanUsage(
 	ctx context.Context, sessionID string,
 ) (*SessionPlanUsage, error) {
-	return sessionPlanUsageWithQuerier(ctx, db.Reader(), sessionID)
+	return SessionPlanUsageWithQuerier(ctx, db.Reader(), sessionID)
 }
 
-func sessionPlanUsageWithQuerier(
+func SessionPlanUsageWithQuerier(
 	ctx context.Context, q MessageRowsQuerier, sessionID string,
 ) (*SessionPlanUsage, error) {
 	rows, err := q.QueryContext(ctx,

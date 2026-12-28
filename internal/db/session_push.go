@@ -41,7 +41,7 @@ func (db *DB) ApplySessionPush(
 		return false, errors.New("session push receipt does not match session id")
 	}
 	write.Session.Machine = receipt.SourceOrigin
-	write, err := sanitizeSessionBatchWriteContext(ctx, write)
+	write, err := SanitizeSessionBatchWriteContext(ctx, write)
 	if err != nil {
 		return false, err
 	}
@@ -122,7 +122,7 @@ func (db *DB) ApplySessionPush(
 		}
 	}
 	// Image offload publishes files. Decide conflicts/no-ops before any policy I/O.
-	write = db.storageImportedSessionBatchWrite(write)
+	write = db.StorageImportedSessionBatchWrite(write)
 
 	var pending RecallEvidenceRevocationEvents
 	queries := ContextTransaction{Ctx: ctx, Tx: tx}

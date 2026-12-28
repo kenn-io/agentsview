@@ -39,13 +39,13 @@ func ExcludeClaudeHooksSQL(subtypeColumn string) string {
 
 const (
 	selectMessageCols = `id, session_id, ordinal, role, content,
-		thinking_text, dialogue_text, dialogue_is_content, ` + selectMessageMetadataCols
+		thinking_text, dialogue_text, dialogue_is_content, ` + SelectMessageMetadataCols
 
 	// Bounded transcript loaders don't need the search projection.
 	SelectTranscriptMessageCols = `id, session_id, ordinal, role, content,
-		thinking_text, NULL AS dialogue_text, 0 AS dialogue_is_content, ` + selectMessageMetadataCols
+		thinking_text, NULL AS dialogue_text, 0 AS dialogue_is_content, ` + SelectMessageMetadataCols
 
-	selectMessageMetadataCols = `COALESCE(timestamp, '') AS timestamp,
+	SelectMessageMetadataCols = `COALESCE(timestamp, '') AS timestamp,
 		has_thinking, has_tool_use, content_length,
 		is_system,
 		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
@@ -634,7 +634,7 @@ func (s *MessageSnapshot) GetMessages(
 func (s *MessageSnapshot) GetUsageEvents(
 	ctx context.Context, sessionID string,
 ) ([]UsageEvent, error) {
-	return usageEventsWithQuerier(ctx, s.tx, sessionID, 0)
+	return UsageEventsWithQuerier(ctx, s.tx, sessionID, 0)
 }
 
 // SortedUsageEventFingerprints works like DB.SortedUsageEventFingerprints,
@@ -691,7 +691,7 @@ func getMessagesWith(
 		return nil, fmt.Errorf("querying messages: %w", err)
 	}
 	defer rows.Close()
-	msgs, err := scanMessages(rows)
+	msgs, err := ScanMessages(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -771,7 +771,7 @@ func (db *DB) getMessagesLinear(
 	args := append([]any{sessionID, sessionID, from}, roleArgs...)
 	args = append(args, limit)
 	msgs, err := QueryMessagesWithRevision(
-		ctx, db.Reader().QueryContext, scanMessages, w.ObservedRevision, query, args...,
+		ctx, db.Reader().QueryContext, ScanMessages, w.ObservedRevision, query, args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying messages: %w", err)
@@ -826,7 +826,7 @@ func (db *DB) getMessagesAroundAnchor(
 	args = append(args, roleArgs...)
 	args = append(args, max(w.After, 0))
 	msgs, err := QueryMessagesWithRevision(
-		ctx, db.Reader().QueryContext, scanMessages, w.ObservedRevision, query, args...,
+		ctx, db.Reader().QueryContext, ScanMessages, w.ObservedRevision, query, args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying around-window messages: %w", err)
@@ -870,7 +870,7 @@ func AllMessagesWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID
 		return nil, fmt.Errorf("querying all messages: %w", err)
 	}
 	defer rows.Close()
-	msgs, err := scanMessages(rows)
+	msgs, err := ScanMessages(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -1434,7 +1434,7 @@ func insertToolCallsChunkTx(
 	}
 	args := make([]any, 0, len(calls)*16)
 	for _, tc := range calls {
-		touches, err := encodeRepositoryTouches(tc)
+		touches, err := EncodeRepositoryTouches(tc)
 		if err != nil {
 			return err
 		}
@@ -3671,7 +3671,7 @@ func attachToolResultEventsBatch(
 	return rows.Err()
 }
 
-func scanMessages(rows MessageRows) ([]Message, error) {
+func ScanMessages(rows MessageRows) ([]Message, error) {
 	var msgs []Message
 	for rows.Next() {
 		var m Message

@@ -459,10 +459,10 @@ func appendUsageEventFingerprints(
 func (db *DB) GetUsageEvents(
 	ctx context.Context, sessionID string,
 ) ([]UsageEvent, error) {
-	return usageEventsWithQuerier(ctx, db.Reader(), sessionID, 0)
+	return UsageEventsWithQuerier(ctx, db.Reader(), sessionID, 0)
 }
 
-func usageEventsWithQuerier(
+func UsageEventsWithQuerier(
 	ctx context.Context, q MessageRowsQuerier, sessionID string, limit int,
 ) ([]UsageEvent, error) {
 	query := `

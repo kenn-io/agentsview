@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -32,7 +34,7 @@ func TestCursorAccountReassignmentAndClearing(t *testing.T) {
 		t.Run("new owner "+owner, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "local"))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, "local"))
 			start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
 			event := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "a", OutputTokens: 7}
 			require.NoError(t, d.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{event}))
@@ -75,7 +77,7 @@ func TestCursorAccountReporting(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "cursor-account:12"))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, "cursor-account:12"))
 	_, err := d.RawWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES ('archive_id','archive-a') ON CONFLICT(key) DO UPDATE SET value=excluded.value;
 		INSERT INTO pg_sync_state(key,value) VALUES ('machine_alias:peer','cursor-account:12');
 		INSERT INTO sessions(id,project,machine,agent,message_count,started_at,ended_at) VALUES
@@ -203,7 +205,7 @@ func TestCursorAccountOverlappingArchivesEvidence(t *testing.T) {
 			for i := range 2 {
 				d := testDB(t)
 				ctx := t.Context()
-				require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, []string{"host-a", "host-b"}[i]))
+				require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, []string{"host-a", "host-b"}[i]))
 				indices := []int{0, 1}
 				if i == 1 {
 					indices = tc.bEvents
@@ -249,7 +251,7 @@ func TestCursorAccountLedgerRebuildsBuckets(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "host-a"))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, "host-a"))
 	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
 	poll := start.Add(24 * time.Hour)
 	events := []db.CursorUsageEvent{

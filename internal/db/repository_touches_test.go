@@ -3,7 +3,6 @@ package db
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,22 +10,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/export"
 )
-
-func TestArtifactRepositoryTouchesWithholdExactPath(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
-	refs := repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app"})
-	refs[0].PathExact = true
-	raw, err := json.Marshal(refs)
-	require.NoError(t, err)
-	shared, err := DecodeArtifactRepositoryTouches(string(raw))
-	require.NoError(t, err)
-	require.Len(t, shared, 1)
-	assert.False(t, shared[0].PathExact)
-	assert.Nil(t, shared[0].Identity)
-	assert.Equal(t, export.ProjectResolutionUnknown, shared[0].Resolution)
-}
 
 // testTouch returns a valid catalog-safe reference for a remote repository.
 func testTouch(name string) []export.ProjectReference {
@@ -142,63 +125,6 @@ func TestRepositoryTouchesFollowUniqueCalls(t *testing.T) {
 		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
 		assert.Equal(t, map[int]string{1: "child"}, savedTouchLabels(t, d, "s"))
 	})
-}
-
-func TestRepositoryTouchesUnchangedTranscriptQueuesArtifact(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		run  func(*testing.T)
-	}{
-		{name: "new touch", run: func(t *testing.T) {
-			t.Helper()
-			d := testDB(t)
-			seedArtifactOrigin(t, d)
-			ctx := t.Context()
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-			msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "unchanged", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read"}}}}
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-			clearArtifactExportQueue(t, d)
-			msgs[0].ToolCalls[0].RepositoryTouches = testTouch("app")
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-			assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, d, "s"))
-			assert.Equal(t, []string{"s"}, artifactExportQueueIDs(t, d))
-		}},
-		{name: "remote promotion", run: func(t *testing.T) {
-			t.Helper()
-			d := testDB(t)
-			seedArtifactOrigin(t, d)
-			ctx := t.Context()
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-			observation := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", WorktreeRootPath: "/workspace/app", WorktreeRelationship: export.WorktreeMain}
-			local := repositoryTouchRefs(t, d, observation)
-			savedRemote := testTouch("original")[0]
-			msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "unchanged", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", RepositoryTouches: []export.ProjectReference{local[0], savedRemote}}}}}
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-			clearArtifactExportQueue(t, d)
-			scope, err := d.RepositoryTouchScope(ctx)
-			require.NoError(t, err)
-			observation.GitRemote = "https://example.com/team/app.git"
-			remote, ok := export.RepositoryTouchReference(observation, scope)
-			require.True(t, ok)
-			resolved := export.ResolveProjectReferenceFromObservation(observation, scope)
-			remote.Identity.RootKey = resolved.Identity.RootKey
-			msgs[0].ToolCalls[0].RepositoryTouches = []export.ProjectReference{remote, testTouch("changed")[0]}
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-			assert.Equal(t, []string{"s"}, artifactExportQueueIDs(t, d))
-			data, err := d.LoadArtifactExportData(ctx, "s", smallArtifactExportLoadLimits())
-			require.NoError(t, err)
-			require.Len(t, data.Messages, 1)
-			require.Len(t, data.Messages[0].ToolCalls, 1)
-			refs := data.Messages[0].ToolCalls[0].RepositoryTouches
-			require.Len(t, refs, 2)
-			assert.Equal(t, "example.com/team/app", refs[0].Identity.NormalizedRemote)
-			assert.Empty(t, refs[0].Identity.RootKey)
-			assert.Equal(t, "example.com/original", refs[1].Identity.NormalizedRemote)
-		}},
-	} {
-		t.Run(tc.name, tc.run)
-	}
 }
 
 func TestReplacementCheckoutTouchRemainsUnknown(t *testing.T) {

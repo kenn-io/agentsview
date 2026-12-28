@@ -842,7 +842,7 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 			if err != nil {
 				return err
 			}
-			encoded, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: markRepositoryTouchesReadOnly(refs)})
+			encoded, err := EncodeRepositoryTouches(ToolCall{RepositoryTouches: markRepositoryTouchesReadOnly(refs)})
 			if err != nil {
 				return err
 			}

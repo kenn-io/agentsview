@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -165,7 +167,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 	oldPath := filepath.Join(dir, "old.db")
 	oldDB, err := db.Open(ctx, oldPath)
 	require.NoError(t, err)
-	require.NoError(t, oldDB.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(oldDB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	oldLiveObs := export.ProjectIdentityObservation{
 		SessionID: "s-live", Project: "repo", Machine: "local",
 		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
@@ -190,7 +192,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 
 	// Fresh DB re-parsed live sessions with updated/new remotes; pruned siblings are restored from old.db.
 	fresh := testDB(t)
-	require.NoError(t, fresh.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(fresh.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	newLiveObs := oldLiveObs
 	newLiveObs.GitRemote = "https://example.com/org/new-name.git"
 	newLiveObs.ObservedAt = now.Add(time.Hour)

@@ -1,10 +1,12 @@
-package db
+package artifactdb
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // ArtifactImportedSessionResult reports whether an import replaced normalized
@@ -17,22 +19,22 @@ type ArtifactImportedSessionResult struct {
 
 // ApplyArtifactImportedSession atomically checks ownership, writes one
 // imported session when safe, and records its exact manifest provenance.
-func (db *DB) ApplyArtifactImportedSession(
+func (store *Artifact) ApplyArtifactImportedSession(
 	ctx context.Context,
 	imported ArtifactImportedSession,
-	write SessionBatchWrite,
+	write db.SessionBatchWrite,
 ) (ArtifactImportedSessionResult, error) {
-	return db.applyArtifactImportedSession(ctx, nil, nil, imported, write)
+	return store.applyArtifactImportedSession(ctx, nil, nil, imported, write)
 }
 
 // ApplyStagedArtifactImportedSession applies one staged import outcome and
 // satisfies that exact checkpoint entry in the same transaction.
-func (db *DB) ApplyStagedArtifactImportedSession(
+func (store *Artifact) ApplyStagedArtifactImportedSession(
 	ctx context.Context,
 	landing ArtifactCheckpointLanding,
 	staged ArtifactCheckpointSession,
 	imported ArtifactImportedSession,
-	write SessionBatchWrite,
+	write db.SessionBatchWrite,
 ) (ArtifactImportedSessionResult, error) {
 	if err := validateArtifactCheckpointLanding(landing); err != nil {
 		return ArtifactImportedSessionResult{}, err
@@ -46,20 +48,20 @@ func (db *DB) ApplyStagedArtifactImportedSession(
 		return ArtifactImportedSessionResult{},
 			errors.New("staged artifact import does not match provenance")
 	}
-	return db.applyArtifactImportedSession(
+	return store.applyArtifactImportedSession(
 		ctx, &landing, &staged, imported, write,
 	)
 }
 
-func (db *DB) applyArtifactImportedSession(
+func (store *Artifact) applyArtifactImportedSession(
 	ctx context.Context,
 	landing *ArtifactCheckpointLanding,
 	staged *ArtifactCheckpointSession,
 	imported ArtifactImportedSession,
-	write SessionBatchWrite,
+	write db.SessionBatchWrite,
 ) (ArtifactImportedSessionResult, error) {
 	var result ArtifactImportedSessionResult
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return result, err
 	}
 	if err := validateArtifactImportedSession(imported); err != nil {
@@ -72,16 +74,16 @@ func (db *DB) applyArtifactImportedSession(
 			"artifact imported session write does not match provenance",
 		)
 	}
-	write, err := sanitizeSessionBatchWriteContext(ctx, write)
+	write, err := db.SanitizeSessionBatchWriteContext(ctx, write)
 	if err != nil {
 		return result, err
 	}
-	write.artifactImport = true
-	write = db.storageImportedSessionBatchWrite(write)
+	write.ArtifactImport = true
+	write = store.StorageImportedSessionBatchWrite(write)
 
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return result, fmt.Errorf("beginning artifact imported session: %w", err)
 	}
@@ -111,34 +113,34 @@ func (db *DB) applyArtifactImportedSession(
 		return result, fmt.Errorf("checking artifact imported session ownership: %w", err)
 	}
 
-	var pendingRecallRevocations RecallEvidenceRevocationEvents
+	var pendingRecallRevocations db.RecallEvidenceRevocationEvents
 	write.KeepTrashedCopyOnlyOnPinLoss = true
-	messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
+	messagesWritten, copyID, err := store.WriteSessionBatchPreservingPinsTx(ctx, tx, db.ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
 	switch {
 	case err == nil:
 		result.Written = true
 		result.WrittenMessages = messagesWritten
-	case errors.Is(err, ErrSessionExcluded):
+	case errors.Is(err, db.ErrSessionExcluded):
 		result.SuppressionReason = "session is excluded"
-	case errors.Is(err, ErrSessionPushConflict):
+	case errors.Is(err, db.ErrSessionPushConflict):
 		result.SuppressionReason = "session ID belongs to another source"
-	case errors.Is(err, ErrSessionTrashed):
-		return ArtifactImportedSessionResult{}, ErrSessionTrashed
+	case errors.Is(err, db.ErrSessionTrashed):
+		return ArtifactImportedSessionResult{}, db.ErrSessionTrashed
 	default:
 		return result, err
 	}
 	if result.Written {
 		if write.ExternalParentSessionID != nil {
-			if _, err := saveLaunchedRuns(ctx, tx, *write.ExternalParentSessionID, []string{write.Session.ID}); err != nil {
+			if _, err := db.SaveLaunchedRuns(ctx, tx, *write.ExternalParentSessionID, []string{write.Session.ID}); err != nil {
 				return result, err
 			}
 		}
 		if write.ReplaceMessages {
-			if err := clearCodexForkSummaryParticipantsTx(ctx, tx, write.Session.ID); err != nil {
+			if err := db.ClearCodexForkSummaryParticipantsTx(ctx, tx, write.Session.ID); err != nil {
 				return ArtifactImportedSessionResult{}, err
 			}
 		}
-		if _, err := linkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID}); err != nil {
+		if _, err := db.LinkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID}); err != nil {
 			return ArtifactImportedSessionResult{}, err
 		}
 	}
@@ -155,7 +157,7 @@ func (db *DB) applyArtifactImportedSession(
 			fmt.Errorf("committing artifact imported session: %w", err)
 	}
 	if copyID != "" {
-		db.NotifyUsageSessions([]string{copyID})
+		store.NotifyUsageSessions([]string{copyID})
 	}
 	pendingRecallRevocations.Flush()
 	return result, nil

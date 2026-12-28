@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
@@ -389,7 +390,7 @@ func TestRewindCopyNotifications(t *testing.T) {
 				write.ReplaceIfStale = true
 				_, err = d.WriteSessionBatchContext(ctx, []db.SessionBatchWrite{write})
 			case "artifact":
-				_, err = d.ApplyArtifactImportedSession(ctx, db.ArtifactImportedSession{
+				_, err = artifactdb.New(d.DB).ApplyArtifactImportedSession(ctx, artifactdb.ArtifactImportedSession{
 					Origin: "peer", GID: id, ImportedSessionID: id, ManifestHash: strings.Repeat("a", 64),
 				}, write)
 			case "atomic":

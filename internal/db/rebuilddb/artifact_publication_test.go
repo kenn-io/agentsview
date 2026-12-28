@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
@@ -20,19 +21,19 @@ func TestArtifactRequeueLifecycleClearsRejection(t *testing.T) {
 		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: "session", Project: "project", Machine: "local", Agent: "claude",
 		}))
-		claims, err := database.PendingArtifactExports(ctx, 10)
+		claims, err := artifactdb.New(database.DB).PendingArtifactExports(ctx, 10)
 		require.NoError(t, err)
 		require.Len(t, claims, 1)
-		require.NoError(t, database.FinalizeArtifactExports(ctx, []db.ArtifactExportOutcome{{
+		require.NoError(t, artifactdb.New(database.DB).FinalizeArtifactExports(ctx, []artifactdb.ArtifactExportOutcome{{
 			Item: claims[0], Rejection: "message limit exceeded",
 		}}))
 
 		require.NoError(t, database.AdoptArtifactOrigin(ctx, "origin-d4e5f6"))
-		pending, err := database.PendingArtifactExports(ctx, 10)
+		pending, err := artifactdb.New(database.DB).PendingArtifactExports(ctx, 10)
 		require.NoError(t, err)
 		require.Len(t, pending, 1)
 		assert.Greater(t, pending[0].Generation, claims[0].Generation)
-		_, ok, err := database.GetArtifactExportRejection(ctx, "session")
+		_, ok, err := artifactdb.New(database.DB).GetArtifactExportRejection(ctx, "session")
 		require.NoError(t, err)
 		assert.False(t, ok)
 	})
@@ -46,11 +47,11 @@ func TestArtifactRequeueLifecycleClearsRejection(t *testing.T) {
 		require.NoError(t, source.UpsertSession(t.Context(), db.Session{
 			ID: "session", Project: "project", Machine: "local", Agent: "claude",
 		}))
-		claims, err := source.PendingArtifactExports(t.Context(), 10)
+		claims, err := artifactdb.New(source).PendingArtifactExports(t.Context(), 10)
 		require.NoError(t, err)
 		require.Len(t, claims, 1)
-		require.NoError(t, source.FinalizeArtifactExports(
-			t.Context(), []db.ArtifactExportOutcome{{
+		require.NoError(t, artifactdb.New(source).FinalizeArtifactExports(
+			t.Context(), []artifactdb.ArtifactExportOutcome{{
 				Item: claims[0], Rejection: "message limit exceeded",
 			}},
 		))
@@ -61,11 +62,11 @@ func TestArtifactRequeueLifecycleClearsRejection(t *testing.T) {
 		target := New(targetCore)
 		t.Cleanup(func() { require.NoError(t, target.Close()) })
 		require.NoError(t, target.CopySyncStateFrom(t.Context(), sourcePath))
-		pending, err := target.PendingArtifactExports(t.Context(), 10)
+		pending, err := artifactdb.New(target.DB).PendingArtifactExports(t.Context(), 10)
 		require.NoError(t, err)
 		require.Len(t, pending, 1)
 		assert.Greater(t, pending[0].Generation, claims[0].Generation)
-		_, ok, err := target.GetArtifactExportRejection(t.Context(), "session")
+		_, ok, err := artifactdb.New(target.DB).GetArtifactExportRejection(t.Context(), "session")
 		require.NoError(t, err)
 		assert.False(t, ok)
 	})
@@ -86,26 +87,26 @@ func TestArtifactPublicationStateSurvivesFullResyncCopy(t *testing.T) {
 	require.NoError(t, source.UpsertSession(ctx, db.Session{
 		ID: "published", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	claims, err := source.PendingArtifactExports(ctx, 10)
+	claims, err := artifactdb.New(source).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
-	var publishedClaim db.ArtifactExportQueueItem
+	var publishedClaim artifactdb.ArtifactExportQueueItem
 	for _, claim := range claims {
 		if claim.SessionID == "published" {
 			publishedClaim = claim
 		}
 	}
 	require.NotZero(t, publishedClaim.Generation)
-	revision, _, err := source.ApplyArtifactPublicationChanges(ctx, "desktop-a1b2c3", []db.ArtifactPublicationChange{{
+	revision, _, err := artifactdb.New(source).ApplyArtifactPublicationChanges(ctx, "desktop-a1b2c3", []artifactdb.ArtifactPublicationChange{{
 		SessionID: "published", Generation: publishedClaim.Generation,
 		ManifestHash: "manifest", SourceFingerprint: "source",
 	}})
 	require.NoError(t, err)
-	require.NoError(t, source.AcknowledgeArtifactExports(ctx, []db.ArtifactExportQueueItem{publishedClaim}))
-	require.NoError(t, source.RecordArtifactCheckpointHead(ctx, db.ArtifactCheckpointHead{
+	require.NoError(t, artifactdb.New(source).AcknowledgeArtifactExports(ctx, []artifactdb.ArtifactExportQueueItem{publishedClaim}))
+	require.NoError(t, artifactdb.New(source).RecordArtifactCheckpointHead(ctx, artifactdb.ArtifactCheckpointHead{
 		Origin: "desktop-a1b2c3", Sequence: 4, PublicationRevision: revision,
 		SessionMapSHA256: "map", CheckpointSHA256: "checkpoint",
 	}, nil))
-	sequence, err := source.ReserveArtifactCheckpointSequence(ctx, "desktop-a1b2c3", 8)
+	sequence, err := artifactdb.New(source).ReserveArtifactCheckpointSequence(ctx, "desktop-a1b2c3", 8)
 	require.NoError(t, err)
 	require.Equal(t, 9, sequence)
 	require.NoError(t, source.Close())
@@ -118,14 +119,14 @@ func TestArtifactPublicationStateSurvivesFullResyncCopy(t *testing.T) {
 
 	// A resync re-verifies every copied session, so the acknowledged
 	// "published" row is re-dirtied alongside the still-pending "queued" row.
-	pending, err := target.PendingArtifactExports(ctx, 10)
+	pending, err := artifactdb.New(target.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 2)
 	assert.ElementsMatch(t, []string{"queued", "published"}, []string{
 		pending[0].SessionID, pending[1].SessionID,
 	})
-	var publications []db.ArtifactPublication
-	streamedRevision, err := target.StreamArtifactPublications(ctx, "desktop-a1b2c3", func(row db.ArtifactPublication) error {
+	var publications []artifactdb.ArtifactPublication
+	streamedRevision, err := artifactdb.New(target.DB).StreamArtifactPublications(ctx, "desktop-a1b2c3", func(row artifactdb.ArtifactPublication) error {
 		publications = append(publications, row)
 		return nil
 	})
@@ -133,11 +134,11 @@ func TestArtifactPublicationStateSurvivesFullResyncCopy(t *testing.T) {
 	assert.Equal(t, revision, streamedRevision)
 	require.Len(t, publications, 1)
 	assert.Equal(t, "published", publications[0].SessionID)
-	head, ok, err := target.GetArtifactCheckpointHead(ctx, "desktop-a1b2c3")
+	head, ok, err := artifactdb.New(target.DB).GetArtifactCheckpointHead(ctx, "desktop-a1b2c3")
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, 4, head.Sequence)
-	next, err := target.ReserveArtifactCheckpointSequence(ctx, "desktop-a1b2c3", 0)
+	next, err := artifactdb.New(target.DB).ReserveArtifactCheckpointSequence(ctx, "desktop-a1b2c3", 0)
 	require.NoError(t, err)
 	assert.Equal(t, 10, next)
 
@@ -147,20 +148,20 @@ func TestArtifactPublicationStateSurvivesFullResyncCopy(t *testing.T) {
 	require.NoError(t, target.UpsertSession(ctx, db.Session{
 		ID: "published", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	pending, err = target.PendingArtifactExports(ctx, 10)
+	pending, err = artifactdb.New(target.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
-	var republished db.ArtifactExportQueueItem
+	var republished artifactdb.ArtifactExportQueueItem
 	for _, item := range pending {
 		if item.SessionID == "published" {
 			republished = item
 		}
 	}
 	require.Greater(t, republished.Generation, publishedClaim.Generation)
-	_, _, err = target.ApplyArtifactPublicationChanges(ctx, "desktop-a1b2c3", []db.ArtifactPublicationChange{{
+	_, _, err = artifactdb.New(target.DB).ApplyArtifactPublicationChanges(ctx, "desktop-a1b2c3", []artifactdb.ArtifactPublicationChange{{
 		SessionID: "published", Generation: publishedClaim.Generation,
 		ManifestHash: "stale", SourceFingerprint: "stale",
 	}})
-	require.ErrorIs(t, err, db.ErrArtifactExportClaimStale)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportClaimStale)
 }
 
 // TestCopySyncStateForcesPendingOnFreshCopiedQueueRows models the shipped
@@ -182,11 +183,11 @@ func TestCopySyncStateForcesPendingOnFreshCopiedQueueRows(t *testing.T) {
 			ID: id, Project: "project", Machine: "local", Agent: "claude",
 		}))
 	}
-	claims, err := source.PendingArtifactExports(ctx, 10)
+	claims, err := artifactdb.New(source).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, claims, 2)
-	require.NoError(t, source.AcknowledgeArtifactExports(ctx, claims))
-	drained, err := source.PendingArtifactExports(ctx, 10)
+	require.NoError(t, artifactdb.New(source).AcknowledgeArtifactExports(ctx, claims))
+	drained, err := artifactdb.New(source).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Empty(t, drained, "old queue rows are acknowledged before the resync")
 	oldGen := map[string]int64{}
@@ -204,13 +205,13 @@ func TestCopySyncStateForcesPendingOnFreshCopiedQueueRows(t *testing.T) {
 			ID: id, Project: "project", Machine: "local", Agent: "claude",
 		}))
 	}
-	emptyBefore, err := target.PendingArtifactExports(ctx, 10)
+	emptyBefore, err := artifactdb.New(target.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Empty(t, emptyBefore, "no origin key: queue triggers stay gated during resync")
 
 	require.NoError(t, target.CopySyncStateFrom(t.Context(), sourcePath))
 
-	pending, err := target.PendingArtifactExports(ctx, 10)
+	pending, err := artifactdb.New(target.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 2, "a resync must re-verify every copied session")
 	assert.ElementsMatch(t, []string{"sess-1", "sess-2"}, []string{
@@ -234,10 +235,10 @@ func TestCopySyncStateQueuesSessionsDiscoveredDuringRebuild(t *testing.T) {
 	require.NoError(t, source.UpsertSession(ctx, db.Session{
 		ID: "existing", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	sourceClaims, err := source.PendingArtifactExports(ctx, 10)
+	sourceClaims, err := artifactdb.New(source).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, sourceClaims, 1)
-	require.NoError(t, source.AcknowledgeArtifactExports(ctx, sourceClaims))
+	require.NoError(t, artifactdb.New(source).AcknowledgeArtifactExports(ctx, sourceClaims))
 	require.NoError(t, source.Close())
 
 	targetCore, err := db.Open(ctx, filepath.Join(dir, "target.db"))
@@ -249,13 +250,13 @@ func TestCopySyncStateQueuesSessionsDiscoveredDuringRebuild(t *testing.T) {
 			ID: id, Project: "project", Machine: "local", Agent: "claude",
 		}))
 	}
-	before, err := target.PendingArtifactExports(ctx, 10)
+	before, err := artifactdb.New(target.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Empty(t, before, "the rebuild has no origin until sync state is restored")
 
 	require.NoError(t, target.CopySyncStateFrom(t.Context(), sourcePath))
 
-	pending, err := target.PendingArtifactExports(ctx, 10)
+	pending, err := artifactdb.New(target.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 2)
 	generations := make(map[string]int64, len(pending))
@@ -291,12 +292,12 @@ func TestCopySyncStateMergesQueueRowsAsPending(t *testing.T) {
 			`UPDATE sessions SET display_name = ? WHERE id = 'overlap'`, "v"+strconv.Itoa(i))
 		require.NoError(t, err)
 	}
-	oldClaims, err := source.PendingArtifactExports(ctx, 10)
+	oldClaims, err := artifactdb.New(source).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, oldClaims, 1)
 	oldGen := oldClaims[0].Generation
 	require.Greater(t, oldGen, int64(1))
-	require.NoError(t, source.AcknowledgeArtifactExports(ctx, oldClaims))
+	require.NoError(t, artifactdb.New(source).AcknowledgeArtifactExports(ctx, oldClaims))
 	require.NoError(t, source.Close())
 
 	targetCore, err := db.Open(ctx, filepath.Join(dir, "target.db"))
@@ -307,18 +308,18 @@ func TestCopySyncStateMergesQueueRowsAsPending(t *testing.T) {
 	require.NoError(t, target.UpsertSession(ctx, db.Session{
 		ID: "overlap", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	newClaims, err := target.PendingArtifactExports(ctx, 10)
+	newClaims, err := artifactdb.New(target.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, newClaims, 1)
 	newGen := newClaims[0].Generation
-	require.NoError(t, target.AcknowledgeArtifactExports(ctx, newClaims))
-	acked, err := target.PendingArtifactExports(ctx, 10)
+	require.NoError(t, artifactdb.New(target.DB).AcknowledgeArtifactExports(ctx, newClaims))
+	acked, err := artifactdb.New(target.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Empty(t, acked, "both queue rows are acknowledged before the merge")
 
 	require.NoError(t, target.CopySyncStateFrom(t.Context(), sourcePath))
 
-	pending, err := target.PendingArtifactExports(ctx, 10)
+	pending, err := artifactdb.New(target.DB).PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "the merged row is re-dirtied by the resync")
 	assert.Equal(t, "overlap", pending[0].SessionID)
@@ -348,19 +349,19 @@ func TestArtifactPublicationStateCopyAcceptsPreRevisionCheckpointHead(t *testing
 
 	target := testDB(t)
 	require.NoError(t, target.CopySyncStateFrom(t.Context(), sourcePath))
-	head, ok, err := target.GetArtifactCheckpointHead(t.Context(), "desktop-a1b2c3")
+	head, ok, err := artifactdb.New(target.DB).GetArtifactCheckpointHead(t.Context(), "desktop-a1b2c3")
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, 4, head.Sequence)
 	assert.Zero(t, head.PublicationRevision)
 	assert.Zero(t, head.CheckpointSize)
-	floor, ok, err := target.GetArtifactCheckpointFloor(
+	floor, ok, err := artifactdb.New(target.DB).GetArtifactCheckpointFloor(
 		t.Context(), "desktop-a1b2c3",
 	)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, 4, floor)
-	next, err := target.ReserveArtifactCheckpointSequence(
+	next, err := artifactdb.New(target.DB).ReserveArtifactCheckpointSequence(
 		t.Context(), "desktop-a1b2c3", 0,
 	)
 	require.NoError(t, err)

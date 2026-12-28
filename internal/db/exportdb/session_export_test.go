@@ -17,6 +17,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
@@ -2647,7 +2649,7 @@ func TestSessionExportStartFolders(t *testing.T) {
 	assert.Equal(t, "/a/Desktop", rows["a"].StartFolder)
 	assert.Equal(t, "/b/Desktop", rows["b"].StartFolder)
 	assert.Empty(t, rows["foreign"].StartFolder)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "origin-a"))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, "origin-a"))
 	restored, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
 	require.NoError(t, err)
 	for _, row := range restored.Rows {
@@ -2658,7 +2660,7 @@ func TestSessionExportStartFolders(t *testing.T) {
 func TestSessionExportFilterStartingFolder(t *testing.T) {
 	d := New(analyticsdb.New(coretest.TestSessionExportDB(t)))
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "this-machine"))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, "this-machine"))
 	for _, s := range []db.Session{
 		{ID: "a", Machine: "local", StartCwd: "/a", StartedAt: coretest.Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
 		{ID: "b", Machine: "local", StartCwd: "/b", StartedAt: coretest.Ptr("2026-01-02T00:00:00Z"), MessageCount: 1},

@@ -21,7 +21,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	}
 	write.ReplaceMessages = true
 	write.RejectMessageCountDecrease = false
-	sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
+	sanitized, err := SanitizeSessionBatchWriteContext(ctx, write)
 	if err != nil {
 		return "", err
 	}
@@ -98,7 +98,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 		}
 	}
 
-	if _, err := linkSubagentSessionsForSessionsTx(ctx, tx, []string{id, copyID}); err != nil {
+	if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, []string{id, copyID}); err != nil {
 		return "", err
 	}
 	if err := tx.Commit(); err != nil {
@@ -134,10 +134,10 @@ func (prior *sessionCopyData) read(ctx context.Context, tx *sql.Tx, id string) (
 	if prior.messages, err = sessionMessagesTx(ctx, tx, id); err != nil {
 		return nil, err
 	}
-	if prior.events, err = usageEventsWithQuerier(ctx, tx, id, 0); err != nil {
+	if prior.events, err = UsageEventsWithQuerier(ctx, tx, id, 0); err != nil {
 		return nil, err
 	}
-	if prior.plan, err = sessionPlanUsageWithQuerier(ctx, tx, id); err != nil {
+	if prior.plan, err = SessionPlanUsageWithQuerier(ctx, tx, id); err != nil {
 		return nil, err
 	}
 	if prior.parent, err = loadSessionExternalParent(ctx, tx, id); err != nil && !errors.Is(err, sql.ErrNoRows) {

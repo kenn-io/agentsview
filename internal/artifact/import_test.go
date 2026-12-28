@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -503,13 +504,13 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 
 	_, err = destination.ArtifactCheckpointStageProgress(
 		t.Context(),
-		db.ArtifactCheckpointLanding{
+		artifactdb.ArtifactCheckpointLanding{
 			Origin: contractOrigin, Sequence: 1,
 			CheckpointSHA256: futureEntry.Identity.SHA256,
 			CheckpointSize:   futureEntry.Identity.Size,
 		},
 	)
-	require.ErrorIs(t, err, db.ErrArtifactImportConflict)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactImportConflict)
 }
 
 func TestStoreImportCoordinatorFinishesSupportedSessionsAlongsideFutureFiles(
@@ -712,7 +713,7 @@ func TestStoreImportCoordinatorDiscardsPartialStageAfterQuarantineCrash(
 	first, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	require.True(t, first.More)
-	landing := db.ArtifactCheckpointLanding{
+	landing := artifactdb.ArtifactCheckpointLanding{
 		Origin:           contractOrigin,
 		Sequence:         1,
 		CheckpointSHA256: checkpointEntry.Identity.SHA256,
@@ -738,7 +739,7 @@ func TestStoreImportCoordinatorDiscardsPartialStageAfterQuarantineCrash(
 	_, err = destination.ArtifactCheckpointStageProgress(
 		t.Context(), landing,
 	)
-	require.ErrorIs(t, err, db.ErrArtifactImportConflict)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactImportConflict)
 }
 
 func TestStoreImportCoordinatorRetainsClaimOnOperationalStoreError(t *testing.T) {
@@ -1545,7 +1546,7 @@ func TestStoreImportCoordinatorRecoversTerminalCheckpointPage(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, page)
 	require.True(t, done)
-	stage := db.ArtifactCheckpointLanding{
+	stage := artifactdb.ArtifactCheckpointLanding{
 		Origin:           contractOrigin,
 		Sequence:         1,
 		CheckpointSHA256: entry.Identity.SHA256,

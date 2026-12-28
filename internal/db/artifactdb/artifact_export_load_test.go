@@ -1,4 +1,4 @@
-package db
+package artifactdb
 
 import (
 	"strconv"
@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func smallArtifactExportLoadLimits() ArtifactExportLoadLimits {
@@ -21,7 +23,7 @@ func smallArtifactExportLoadLimits() ArtifactExportLoadLimits {
 func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 	t.Run("messages", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{
 			artifactExportLoadMessage(0),
 			artifactExportLoadMessage(1),
 		}))
@@ -31,7 +33,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, data.Messages, 2)
 
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{
 			artifactExportLoadMessage(0),
 			artifactExportLoadMessage(1),
 			artifactExportLoadMessage(2),
@@ -44,7 +46,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 
 	t.Run("usage events", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", []UsageEvent{
+		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
 			artifactExportLoadUsageEvent(0),
 			artifactExportLoadUsageEvent(1),
 		}))
@@ -54,7 +56,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, data.UsageEvents, 2)
 
-		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", []UsageEvent{
+		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
 			artifactExportLoadUsageEvent(0),
 			artifactExportLoadUsageEvent(1),
 			artifactExportLoadUsageEvent(2),
@@ -67,9 +69,9 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 
 	t.Run("tool calls per message", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "assistant", Content: "calls",
-			ToolCalls: []ToolCall{
+			ToolCalls: []db.ToolCall{
 				artifactExportLoadToolCall(0),
 				artifactExportLoadToolCall(1),
 			},
@@ -81,9 +83,9 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 		require.Len(t, data.Messages, 1)
 		assert.Len(t, data.Messages[0].ToolCalls, 2)
 
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "assistant", Content: "calls",
-			ToolCalls: []ToolCall{
+			ToolCalls: []db.ToolCall{
 				artifactExportLoadToolCall(0),
 				artifactExportLoadToolCall(1),
 				artifactExportLoadToolCall(2),
@@ -97,17 +99,17 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 
 	t.Run("tool calls per session", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{
 			{
 				SessionID: "session", Ordinal: 0, Role: "assistant", Content: "first",
-				ToolCalls: []ToolCall{
+				ToolCalls: []db.ToolCall{
 					artifactExportLoadToolCall(0),
 					artifactExportLoadToolCall(1),
 				},
 			},
 			{
 				SessionID: "session", Ordinal: 1, Role: "assistant", Content: "second",
-				ToolCalls: []ToolCall{artifactExportLoadToolCall(0)},
+				ToolCalls: []db.ToolCall{artifactExportLoadToolCall(0)},
 			},
 		}))
 		data, err := database.LoadArtifactExportData(
@@ -118,17 +120,17 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 		assert.Len(t, data.Messages[0].ToolCalls, 2)
 		assert.Len(t, data.Messages[1].ToolCalls, 1)
 
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{
 			{
 				SessionID: "session", Ordinal: 0, Role: "assistant", Content: "first",
-				ToolCalls: []ToolCall{
+				ToolCalls: []db.ToolCall{
 					artifactExportLoadToolCall(0),
 					artifactExportLoadToolCall(1),
 				},
 			},
 			{
 				SessionID: "session", Ordinal: 1, Role: "assistant", Content: "second",
-				ToolCalls: []ToolCall{
+				ToolCalls: []db.ToolCall{
 					artifactExportLoadToolCall(0),
 					artifactExportLoadToolCall(1),
 				},
@@ -143,13 +145,13 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 	t.Run("result events per call", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
 		call := artifactExportLoadToolCall(0)
-		call.ResultEvents = []ToolResultEvent{
+		call.ResultEvents = []db.ToolResultEvent{
 			artifactExportLoadResultEvent(0),
 			artifactExportLoadResultEvent(1),
 		}
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "assistant", Content: "results",
-			ToolCalls: []ToolCall{call},
+			ToolCalls: []db.ToolCall{call},
 		}}))
 		data, err := database.LoadArtifactExportData(
 			t.Context(), "session", smallArtifactExportLoadLimits(),
@@ -162,9 +164,9 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 		call.ResultEvents = append(
 			call.ResultEvents, artifactExportLoadResultEvent(2),
 		)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "assistant", Content: "results",
-			ToolCalls: []ToolCall{call},
+			ToolCalls: []db.ToolCall{call},
 		}}))
 		_, err = database.LoadArtifactExportData(
 			t.Context(), "session", smallArtifactExportLoadLimits(),
@@ -175,15 +177,15 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 	t.Run("result events per session", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
 		first := artifactExportLoadToolCall(0)
-		first.ResultEvents = []ToolResultEvent{
+		first.ResultEvents = []db.ToolResultEvent{
 			artifactExportLoadResultEvent(0),
 			artifactExportLoadResultEvent(1),
 		}
 		second := artifactExportLoadToolCall(1)
-		second.ResultEvents = []ToolResultEvent{artifactExportLoadResultEvent(0)}
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		second.ResultEvents = []db.ToolResultEvent{artifactExportLoadResultEvent(0)}
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "assistant", Content: "results",
-			ToolCalls: []ToolCall{first, second},
+			ToolCalls: []db.ToolCall{first, second},
 		}}))
 		data, err := database.LoadArtifactExportData(
 			t.Context(), "session", smallArtifactExportLoadLimits(),
@@ -197,9 +199,9 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 		second.ResultEvents = append(
 			second.ResultEvents, artifactExportLoadResultEvent(1),
 		)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "assistant", Content: "results",
-			ToolCalls: []ToolCall{first, second},
+			ToolCalls: []db.ToolCall{first, second},
 		}}))
 		_, err = database.LoadArtifactExportData(
 			t.Context(), "session", smallArtifactExportLoadLimits(),
@@ -211,10 +213,10 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 	t.Run("repository references", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read"}}}}))
-		refs := append(testTouch("app"), testTouch("lib")...)
-		refs = append(refs, testTouch("other")...)
-		encoded, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: refs})
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{SessionID: "session", Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read"}}}}))
+		refs := append(coretest.TestTouch("app"), coretest.TestTouch("lib")...)
+		refs = append(refs, coretest.TestTouch("other")...)
+		encoded, err := db.EncodeRepositoryTouches(db.ToolCall{RepositoryTouches: refs})
 		require.NoError(t, err)
 		_, err = database.Writer().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=? WHERE session_id='session'`, encoded)
 		require.NoError(t, err)
@@ -226,8 +228,8 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 	t.Run("prompt dialogue bytes", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
 		content := strings.Repeat("x", 600)
-		message := Message{SessionID: "session", Role: "user", Content: content, DialogueText: &content}
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{message}))
+		message := db.Message{SessionID: "session", Role: "user", Content: content, DialogueText: &content}
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{message}))
 		limits := smallArtifactExportLoadLimits()
 		limits.MessageBytes = 1000
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
@@ -235,7 +237,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 		require.Equal(t, &content, data.Messages[0].DialogueText)
 		different := content[:500]
 		message.DialogueText = &different
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{message}))
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{message}))
 		data, err = database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
 		require.Equal(t, &different, data.Messages[0].DialogueText)
@@ -244,7 +246,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
 		content := "first\n[Thinking]\nplan\n[/Thinking]\nlast"
 		dialogue := "first\nlast"
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Role: "user", Content: content,
 			ThinkingText: "plan", DialogueText: &dialogue, HasThinking: true,
 		}}))
@@ -265,7 +267,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
 		dialogue := strings.Repeat("x", 1024)
 		content := dialogue + " [Thinking] ponder"
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Role: "assistant", Content: content, DialogueText: new(dialogue),
 		}}))
 		limits := smallArtifactExportLoadLimits()
@@ -285,7 +287,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 
 	t.Run("message data", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "user", Content: "abcd",
 		}}))
 		limits := smallArtifactExportLoadLimits()
@@ -301,7 +303,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 
 	t.Run("prompt source data", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "user", Content: "abcd",
 			PromptSource: "typed",
 		}}))
@@ -318,7 +320,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 
 	t.Run("usage data", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", []UsageEvent{{
+		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{{
 			SessionID: "session", Source: "src", Model: "model",
 		}}))
 		limits := smallArtifactExportLoadLimits()
@@ -334,9 +336,9 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 
 	t.Run("tool call data", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0,
-			ToolCalls: []ToolCall{{
+			ToolCalls: []db.ToolCall{{
 				ToolName: "Read", Category: "file", InputJSON: "abcd",
 			}},
 		}}))
@@ -354,10 +356,10 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 
 	t.Run("result event data", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0,
-			ToolCalls: []ToolCall{{
-				ResultEvents: []ToolResultEvent{{
+			ToolCalls: []db.ToolCall{{
+				ResultEvents: []db.ToolResultEvent{{
 					Source: "src", Status: "ok", Content: "abc",
 				}},
 			}},
@@ -377,11 +379,11 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 
 	t.Run("message and nested aggregate", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 			SessionID: "session", Ordinal: 0, Role: "user", Content: "a",
-			ToolCalls: []ToolCall{{
+			ToolCalls: []db.ToolCall{{
 				ToolName: "Read", Category: "file",
-				ResultEvents: []ToolResultEvent{{
+				ResultEvents: []db.ToolResultEvent{{
 					Source: "src", Status: "ok", Content: "zz",
 				}},
 			}},
@@ -403,10 +405,10 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 func TestLoadArtifactExportDataDoesNotHydrateMismatchedNestedRows(t *testing.T) {
 	t.Parallel()
 	database := artifactExportLoadTestDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "foreign", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{
 		SessionID: "session", Ordinal: 0, Role: "user", Content: "message",
 	}}))
 	message, err := database.GetMessageByOrdinal(t.Context(), "session", 0)
@@ -434,7 +436,7 @@ func BenchmarkLoadArtifactExportDataPreflightLimit(b *testing.B) {
 	for _, count := range []int{3, 10_000} {
 		b.Run("messages_"+strconv.Itoa(count), func(b *testing.B) {
 			database := artifactExportLoadTestDB(b)
-			messages := make([]Message, count)
+			messages := make([]db.Message, count)
 			for i := range messages {
 				messages[i] = artifactExportLoadMessage(i)
 			}
@@ -449,37 +451,37 @@ func BenchmarkLoadArtifactExportDataPreflightLimit(b *testing.B) {
 	}
 }
 
-func artifactExportLoadTestDB(tb testing.TB) *DB {
+func artifactExportLoadTestDB(tb testing.TB) *Artifact {
 	tb.Helper()
 	database := testDB(tb)
-	require.NoError(tb, database.UpsertSession(tb.Context(), Session{
+	require.NoError(tb, database.UpsertSession(tb.Context(), db.Session{
 		ID: "session", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	return database
 }
 
-func artifactExportLoadMessage(ordinal int) Message {
-	return Message{
+func artifactExportLoadMessage(ordinal int) db.Message {
+	return db.Message{
 		SessionID: "session", Ordinal: ordinal, Role: "user", Content: "message",
 	}
 }
 
-func artifactExportLoadUsageEvent(index int) UsageEvent {
-	return UsageEvent{
+func artifactExportLoadUsageEvent(index int) db.UsageEvent {
+	return db.UsageEvent{
 		SessionID: "session", Source: "source", Model: "model",
 		DedupKey: "event-" + strconv.Itoa(index),
 	}
 }
 
-func artifactExportLoadToolCall(index int) ToolCall {
-	return ToolCall{
+func artifactExportLoadToolCall(index int) db.ToolCall {
+	return db.ToolCall{
 		SessionID: "session", ToolName: "Read", Category: "file",
 		ToolUseID: "call-" + strconv.Itoa(index), CallIndex: index,
 	}
 }
 
-func artifactExportLoadResultEvent(index int) ToolResultEvent {
-	return ToolResultEvent{
+func artifactExportLoadResultEvent(index int) db.ToolResultEvent {
+	return db.ToolResultEvent{
 		Source: "tool", Status: "completed", Content: "result",
 		EventIndex: index,
 	}

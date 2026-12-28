@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -217,7 +218,7 @@ func TestSessionPushReceiptTracksTranscriptContent(t *testing.T) {
 			t.Helper()
 			session := db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1, UserMessageCount: 1}
 			content := "[" + strings.Repeat("0,", 4096) + "0]"
-			data := db.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "hello", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content, Category: "Read", FilePath: "file", SkillName: "one"}}}}}
+			data := artifactdb.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "hello", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content, Category: "Read", FilePath: "file", SkillName: "one"}}}}}
 			first, err := encodeSessionPushData(t.Context(), "source", session, data)
 			require.NoError(t, err)
 			data.Messages[0].TokenUsage = []byte(`{"input_tokens":100}`)
@@ -252,7 +253,7 @@ func TestSessionPushReceiptTracksTranscriptContent(t *testing.T) {
 			session := db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1, UserMessageCount: 1}
 			hash := func(t *testing.T, dialogue *string) string {
 				t.Helper()
-				data := db.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "hello world", DialogueText: dialogue}}}
+				data := artifactdb.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "hello world", DialogueText: dialogue}}}
 				packet, err := encodeSessionPushData(t.Context(), "source", session, data)
 				require.NoError(t, err)
 				receipt, _, err := DecodeSessionPush(packet)
@@ -265,7 +266,7 @@ func TestSessionPushReceiptTracksTranscriptContent(t *testing.T) {
 			assert.NotEqual(t, hash(t, nil), hash(t, new("")))
 
 			// The same dialogue sent as content or as explicit text is one transcript.
-			data := db.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "hello", DialogueText: new("hello")}}}
+			data := artifactdb.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "hello", DialogueText: new("hello")}}}
 			packet, err := encodeSessionPushData(t.Context(), "source", session, data)
 			require.NoError(t, err)
 			original, _, err := DecodeSessionPush(packet)
@@ -294,7 +295,7 @@ func TestSessionPushReceiptTracksTranscriptContent(t *testing.T) {
 		"segments and wire version": func(t *testing.T) {
 			t.Helper()
 			session := db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 2, UserMessageCount: 1}
-			data := db.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "hello"}, {Ordinal: 1, Role: "assistant", Content: "world"}}}
+			data := artifactdb.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "hello"}, {Ordinal: 1, Role: "assistant", Content: "world"}}}
 			packet, err := encodeSessionPushData(t.Context(), "source", session, data)
 			require.NoError(t, err)
 			original, _, err := DecodeSessionPush(packet)
@@ -352,20 +353,20 @@ func TestSessionPushIdentityV1(t *testing.T) {
 	require.NoError(t, err)
 	const expected = `{"messages":[{"content":"answer","has_thinking":true,"has_tool_use":true,"is_compact_boundary":true,"is_system":true,"ordinal":0,"prompt_source":"prompt","role":"assistant","source_subtype":"notice","thinking_text":"thought","timestamp":"2026-01-01T00:00:00Z","tool_calls":[{"events":[{"agent":"agent","content":"result","id":"call","source":"tool","status":"done","subagent":"child","timestamp":"2026-01-01T00:00:01Z"}],"id":"call","input":"input","name":"Read","result":"result","subagent":"child"}]}],"v":1}` + "\n"
 	assert.Equal(t, expected, string(canonical))
-	packet, err := encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, db.ArtifactExportData{Messages: []db.Message{message.dbMessage()}})
+	packet, err := encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, artifactdb.ArtifactExportData{Messages: []db.Message{message.dbMessage()}})
 	require.NoError(t, err)
 	receipt, _, err := DecodeSessionPush(packet)
 	require.NoError(t, err)
 	assert.Equal(t, "d544bb593031823a5b2175f36a2135f9619c000846b3289f15bfa8b5ea203bf0", receipt.PayloadHash)
 	message.IsSidechain = true
-	packet, err = encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, db.ArtifactExportData{Messages: []db.Message{message.dbMessage()}})
+	packet, err = encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, artifactdb.ArtifactExportData{Messages: []db.Message{message.dbMessage()}})
 	require.NoError(t, err)
 	sidechainReceipt, _, err := DecodeSessionPush(packet)
 	require.NoError(t, err)
 	assert.NotEqual(t, receipt.PayloadHash, sidechainReceipt.PayloadHash)
 	message.IsSidechain = false
 	message.ToolCalls[0].ResultContent = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
-	packet, err = encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, db.ArtifactExportData{Messages: []db.Message{message.dbMessage()}})
+	packet, err = encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, artifactdb.ArtifactExportData{Messages: []db.Message{message.dbMessage()}})
 	require.NoError(t, err)
 	receipt, _, err = DecodeSessionPush(packet)
 	require.NoError(t, err)
@@ -419,7 +420,7 @@ func TestSessionPushSparseOrdinalsAndToolResultCarrier(t *testing.T) {
 			t.Helper()
 			ordinal := 5
 			session := db.Session{ID: "cortex:sample", Agent: "cortex", Machine: "source", MessageCount: 3, UserMessageCount: 1}
-			data := db.ArtifactExportData{
+			data := artifactdb.ArtifactExportData{
 				Messages: []db.Message{
 					{Ordinal: 0, Role: "user", Content: "question"},
 					{Ordinal: 3, Role: "user", SourceSubtype: "tool_result", Content: "tool output"},
@@ -450,7 +451,7 @@ func TestSessionPushSparseOrdinalsAndToolResultCarrier(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					session := db.Session{ID: "goose:sample", Agent: "goose", Machine: "source", MessageCount: tc.count, UserMessageCount: 1}
-					packet, err := encodeSessionPushData(t.Context(), "source", session, db.ArtifactExportData{Messages: tc.messages})
+					packet, err := encodeSessionPushData(t.Context(), "source", session, artifactdb.ArtifactExportData{Messages: tc.messages})
 					require.NoError(t, err)
 					_, write, err := DecodeSessionPush(packet)
 					require.NoError(t, err)
@@ -465,7 +466,7 @@ func TestSessionPushSparseOrdinalsAndToolResultCarrier(t *testing.T) {
 			t.Helper()
 			ordinal := 1
 			session := db.Session{ID: "zcode:sample", Agent: "zcode", Machine: "source", MessageCount: 2, UserMessageCount: 1}
-			data := db.ArtifactExportData{
+			data := artifactdb.ArtifactExportData{
 				Messages:    []db.Message{{Ordinal: 0, Role: "user", Content: "question"}, {Ordinal: 2, Role: "assistant", Content: "answer"}},
 				UsageEvents: []db.UsageEvent{{SessionID: session.ID, MessageOrdinal: &ordinal, Source: "session", DedupKey: "carrier", InputTokens: 42}},
 			}
@@ -550,7 +551,7 @@ func TestSessionPushRejectMalformed(t *testing.T) {
 		require.ErrorContains(t, err, "json")
 	}
 	ordinal := 0
-	packet, err := encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source"}, db.ArtifactExportData{UsageEvents: []db.UsageEvent{{SessionID: "sample", MessageOrdinal: &ordinal, Source: "session"}}})
+	packet, err := encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source"}, artifactdb.ArtifactExportData{UsageEvents: []db.UsageEvent{{SessionID: "sample", MessageOrdinal: &ordinal, Source: "session"}}})
 	require.NoError(t, err)
 	var envelope SessionPushEnvelope
 	require.NoError(t, json.Unmarshal(packet, &envelope))
@@ -578,7 +579,7 @@ func TestSessionPushRejectMalformed(t *testing.T) {
 		require.NoError(t, err, "ignore unknown manifest fields like artifact import")
 	})
 	t.Run("future parser version", func(t *testing.T) {
-		packet, err := encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source"}, db.ArtifactExportData{})
+		packet, err := encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source"}, artifactdb.ArtifactExportData{})
 		require.NoError(t, err)
 		var envelope SessionPushEnvelope
 		require.NoError(t, json.Unmarshal(packet, &envelope))
@@ -670,7 +671,7 @@ func TestSessionPushUsageRoundTrip(t *testing.T) {
 	ordinal, weekly, credits, cost := 0, 12.5, "3.25", money.Money{Microdollars: 12345}
 	usage := []db.UsageEvent{{SessionID: session.ID, MessageOrdinal: &ordinal, Source: "session", Model: "fixture-model", ProviderID: "fixture-provider", InputTokens: 100, OutputTokens: 20, CacheCreationInputTokens: 3, CacheReadInputTokens: 4, ReasoningTokens: 5, Cost: &cost, CostStatus: "available", CostSource: "provider", OccurredAt: "2026-01-01T00:00:00Z", DedupKey: "turn-1"}}
 	plan := &db.SessionPlanUsage{HasPlanUsage: true, DataAsOf: "2026-01-01T00:01:00Z", DataStatus: "available", UsageSource: "fixture", WeeklyPercent: &weekly, Credits: &credits, Groups: []db.SessionPlanUsageGroup{{Model: "fixture-model", WeeklyPercent: &weekly, Credits: &credits}}, Final: true, OutcomeKind: "counted_under", OutcomeAt: "2026-01-01T00:02:00Z", CountedUnder: "codex:historical", HasCoverage: true, LastCaptureAt: "2026-01-01T00:00:00Z", UncapturedTurns: 2}
-	data := db.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "fixture"}}, UsageEvents: usage, PlanUsage: plan}
+	data := artifactdb.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "fixture"}}, UsageEvents: usage, PlanUsage: plan}
 	packet, err := encodeSessionPushData(t.Context(), "source", session, data)
 	require.NoError(t, err)
 	_, write, err := DecodeSessionPush(packet)
@@ -687,7 +688,7 @@ func TestSessionPushKeepsDialogueMixedWithOtherContent(t *testing.T) {
 	// encodes two compact ranges instead of falling back to literal dialogue.
 	content := question + "\n[thinking: reasoning kept out of dialogue]\n" + followUp
 	session := db.Session{ID: "claude:selected", Agent: "claude", Machine: "source", MessageCount: 1, UserMessageCount: 1}
-	packet, err := encodeSessionPushData(t.Context(), "source", session, db.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: content, DialogueText: &dialogue}}})
+	packet, err := encodeSessionPushData(t.Context(), "source", session, artifactdb.ArtifactExportData{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: content, DialogueText: &dialogue}}})
 	require.NoError(t, err)
 	require.Contains(t, string(packet), "dialogue_ranges", "the sender must exercise the range encoding")
 	_, write, err := DecodeSessionPush(packet)
@@ -761,7 +762,7 @@ func TestSessionPushRichRoundTripProperty(t *testing.T) {
 				{EventIndex: 1, ToolUseID: "call-1", Source: "tool", Status: "completed", Content: "second:" + toolText},
 			}}}},
 		}
-		packet, err := encodeSessionPushData(t.Context(), "source", session, db.ArtifactExportData{Messages: messages})
+		packet, err := encodeSessionPushData(t.Context(), "source", session, artifactdb.ArtifactExportData{Messages: messages})
 		require.NoError(ht, err)
 		receipt, write, err := DecodeSessionPush(packet)
 		require.NoError(ht, err)
@@ -791,7 +792,7 @@ func TestSessionPushRichRoundTripProperty(t *testing.T) {
 func adversarialSessionPushPacket(t *testing.T, session db.Session, messages []db.Message) []byte {
 	t.Helper()
 	sink := &sessionPushCapture{}
-	_, _, err := exportLoadedSessionToStore(t.Context(), sink, "source", &session, db.ArtifactExportData{Messages: messages}, productionArtifactLimits(), false)
+	_, _, err := exportLoadedSessionToStore(t.Context(), sink, "source", &session, artifactdb.ArtifactExportData{Messages: messages}, productionArtifactLimits(), false)
 	require.NoError(t, err)
 	segments, err := json.Marshal(sink.segments)
 	require.NoError(t, err)

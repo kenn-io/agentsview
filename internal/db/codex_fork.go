@@ -172,7 +172,7 @@ func (db *DB) GetCodexForkMessageMetadata(ctx context.Context, sessionID string)
 		return nil, err
 	}
 	defer rows.Close()
-	messages, err := scanMessages(rows)
+	messages, err := ScanMessages(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func writeCodexForkStateTx(ctx context.Context, tx *sql.Tx, id string, state *Co
 // Artifact replacement changes the result observations even when every event's
 // metadata matches. Preserve fork origins and pending usage, but require fresh
 // evidence before counting imported results as summary contributors again.
-func clearCodexForkSummaryParticipantsTx(ctx context.Context, tx *sql.Tx, id string) error {
+func ClearCodexForkSummaryParticipantsTx(ctx context.Context, tx *sql.Tx, id string) error {
 	var encoded string
 	err := tx.QueryRowContext(ctx, `SELECT state_json FROM codex_fork_state WHERE session_id = ?`, id).Scan(&encoded)
 	if errors.Is(err, sql.ErrNoRows) {

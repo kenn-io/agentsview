@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -18,7 +20,7 @@ func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
 	}{{"same folder", "/home/example", "local", "notes", "notes", true}, {"outside", "/other", "local", "notes", "notes", false}, {"other machine", "/home/example", "remote", "notes", "notes", false}, {"same name, other repository", "/home/example", "local", "notes", "other", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
-			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 			id := "b"
 			if tc.machine == "remote" {
 				id = "remote~b"
@@ -65,7 +67,7 @@ func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
 func TestReportingStartFolderLocalOrigins(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 	d.SetReportingMachine("this-host")
 	require.NoError(t, d.SetSyncState(t.Context(), "machine_alias:old-name", "this-host"))
 	for _, session := range []struct {
@@ -99,7 +101,7 @@ func TestReportingStartFolderLocalOrigins(t *testing.T) {
 func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 	obs := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved}
 	coretest.SeedTouchSession(t, d.DB, "s", "codex", "notes", "/home/example", obs, [][]export.ProjectReference{coretest.RepositoryTouchRefsWithRoot(t, d.DB, obs)})
 	_, err := d.Writer().ExecContext(t.Context(), "UPDATE messages SET token_usage = '' WHERE session_id = ?", "s")
@@ -125,7 +127,7 @@ func TestReportingStartFolderChild(t *testing.T) {
 	}{{"prefix", "/home/example/sub", false}} {
 		t.Run(folder.name, func(t *testing.T) {
 			d := testDB(t)
-			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 			coretest.InsertSession(t, d.DB, "baseline", "notes", func(s *db.Session) {
 				s.Agent, s.Machine, s.StartCwd = "claude", "local", "/home/example"
 				s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
@@ -159,7 +161,7 @@ func TestReportingStartFolderChild(t *testing.T) {
 func TestReportingStartFolderSnapshot(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 	add := func(id, folder string, tokens int) {
 		coretest.InsertSession(t, d.DB, id, "notes", func(s *db.Session) {
 			s.Agent, s.Machine, s.StartCwd = "codex", "local", folder

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -835,7 +836,7 @@ func copyArtifactImportState(ctx context.Context, tx *sql.Tx) error {
 		if conflicts > 0 {
 			return fmt.Errorf(
 				"%w: copied artifact import queue identity changed",
-				db.ErrArtifactImportConflict,
+				artifactdb.ErrArtifactImportConflict,
 			)
 		}
 		_, err = tx.ExecContext(ctx, `
@@ -953,7 +954,7 @@ func copyArtifactCheckpointStages(ctx context.Context, tx *sql.Tx) error {
 	if conflicts > 0 {
 		return fmt.Errorf(
 			"%w: copied artifact checkpoint stage changed",
-			db.ErrArtifactImportConflict,
+			artifactdb.ErrArtifactImportConflict,
 		)
 	}
 	oldHasStageSessions := db.OldDBHasTable(
@@ -972,7 +973,7 @@ func copyArtifactCheckpointStages(ctx context.Context, tx *sql.Tx) error {
 		if stages > 0 {
 			return fmt.Errorf(
 				"%w: copied artifact checkpoint stage map is unavailable",
-				db.ErrArtifactImportConflict,
+				artifactdb.ErrArtifactImportConflict,
 			)
 		}
 	}
@@ -1147,7 +1148,7 @@ func validateArtifactCheckpointStageMerges(
 	if conflicts > 0 {
 		return fmt.Errorf(
 			"%w: copied artifact checkpoint stage map changed",
-			db.ErrArtifactImportConflict,
+			artifactdb.ErrArtifactImportConflict,
 		)
 	}
 	return nil
@@ -1173,7 +1174,7 @@ func copyArtifactPeerHeads(ctx context.Context, tx *sql.Tx) error {
 	if conflicts > 0 {
 		return fmt.Errorf(
 			"%w: copied artifact peer head identity changed",
-			db.ErrArtifactImportConflict,
+			artifactdb.ErrArtifactImportConflict,
 		)
 	}
 	_, err = tx.ExecContext(ctx, `
@@ -1213,7 +1214,7 @@ func copyArtifactCheckpointLandings(ctx context.Context, tx *sql.Tx) error {
 	if conflicts > 0 {
 		return fmt.Errorf(
 			"%w: copied artifact checkpoint landing identity changed",
-			db.ErrArtifactImportConflict,
+			artifactdb.ErrArtifactImportConflict,
 		)
 	}
 	_, err = tx.ExecContext(ctx, `

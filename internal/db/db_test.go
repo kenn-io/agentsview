@@ -4593,9 +4593,9 @@ func TestReopenDoesNotBlockNewReadsWhileClosingRetiredPool(t *testing.T) {
 	insertSession(t, d, "s1", "proj")
 
 	blockingPool, closeStarted, releaseClose := openBlockingCloseDB(t)
-	d.connMu.Lock()
+	d.ConnMu.Lock()
 	d.retired = append(d.retired, blockingPool)
-	d.connMu.Unlock()
+	d.ConnMu.Unlock()
 
 	reopenDone := make(chan error, 1)
 	go func() {

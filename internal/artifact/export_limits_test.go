@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -115,7 +116,7 @@ func TestExportClassifiesBoundedLoadLimit(t *testing.T) {
 		t, ctx, database, store, contractOrigin, limits,
 	)
 	require.ErrorIs(t, err, ErrArtifactExportRejected)
-	require.ErrorIs(t, err, db.ErrArtifactExportLimit)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportLimit)
 	assertNoPublishedArtifacts(t, store, contractOrigin)
 }
 
@@ -151,7 +152,7 @@ func TestExportRejectsNativeSessionIDsImporterCannotRepresent(t *testing.T) {
 				store,
 				contractOrigin,
 				session,
-				db.ArtifactExportData{Messages: messages},
+				artifactdb.ArtifactExportData{Messages: messages},
 				productionArtifactLimits(), false,
 			)
 			require.ErrorIs(t, err, ErrArtifactExportRejected)
@@ -175,7 +176,7 @@ func TestExportRejectsPlanUsageGroupsImporterRejects(t *testing.T) {
 	}
 
 	_, _, err := exportLoadedSessionToStore(
-		t.Context(), store, contractOrigin, session, db.ArtifactExportData{Messages: messages, PlanUsage: planUsage}, limits, false,
+		t.Context(), store, contractOrigin, session, artifactdb.ArtifactExportData{Messages: messages, PlanUsage: planUsage}, limits, false,
 	)
 	require.ErrorIs(t, err, ErrArtifactExportRejected)
 	assert.Contains(t, err.Error(), "manifest plan usage group limit exceeded for sess-1: got 3, limit 2")
@@ -555,7 +556,7 @@ func TestExportSessionRejectsAggregateLimitsBeforeWritingWithSmallLimits(t *test
 			messages, err := database.GetAllMessages(ctx, "sess-1")
 			require.NoError(t, err)
 			_, _, err = exportLoadedSessionToStore(
-				ctx, store, origin, sess, db.ArtifactExportData{Messages: messages}, limits, false,
+				ctx, store, origin, sess, artifactdb.ArtifactExportData{Messages: messages}, limits, false,
 			)
 			require.Error(t, err)
 			require.ErrorIs(t, err, ErrArtifactExportRejected)

@@ -1,4 +1,4 @@
-package db
+package artifactdb
 
 import (
 	"context"
@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 const maxArtifactQueuePageSize = 1024
-
-const artifactLocalInstallationStateKey = "artifact_local_installation_id"
 
 // ErrArtifactExportClaimStale tells callers to discard computed export
 // output and retry from a fresh queue claim.
@@ -83,9 +83,9 @@ type ArtifactCheckpointHead struct {
 // CountPendingArtifactExports snapshots the current dirty queue cardinality.
 // Full exports use the count as a finite drain boundary so work arriving after
 // the snapshot is left for a later convergence round.
-func (db *DB) CountPendingArtifactExports(ctx context.Context) (int, error) {
+func (store *Artifact) CountPendingArtifactExports(ctx context.Context) (int, error) {
 	var count int
-	if err := db.Reader().QueryRowContext(ctx, `
+	if err := store.Reader().QueryRowContext(ctx, `
 		SELECT count(*) FROM artifact_export_queue
 		WHERE pending = 1`).Scan(&count); err != nil {
 		return 0, fmt.Errorf("counting artifact export queue: %w", err)
@@ -95,13 +95,13 @@ func (db *DB) CountPendingArtifactExports(ctx context.Context) (int, error) {
 
 // PendingArtifactExports returns the oldest bounded page of dirty local
 // sessions. Reading work never acknowledges it.
-func (db *DB) PendingArtifactExports(
+func (store *Artifact) PendingArtifactExports(
 	ctx context.Context, limit int,
 ) ([]ArtifactExportQueueItem, error) {
 	if err := validateArtifactQueueLimit(limit); err != nil {
 		return nil, err
 	}
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT session_id, enqueued_at, generation
 		FROM artifact_export_queue
 		WHERE pending = 1
@@ -129,7 +129,7 @@ func (db *DB) PendingArtifactExports(
 // session set requested by a watcher batch. Missing or already-clean IDs are
 // omitted; mutation APIs revalidate every returned generation under a writer
 // reservation before changing publication authority.
-func (db *DB) ArtifactExportClaims(
+func (store *Artifact) ArtifactExportClaims(
 	ctx context.Context, sessionIDs []string,
 ) ([]ArtifactExportQueueItem, error) {
 	if len(sessionIDs) == 0 {
@@ -155,7 +155,7 @@ func (db *DB) ArtifactExportClaims(
 	for i, id := range unique {
 		args[i] = id
 	}
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT session_id, enqueued_at, generation
 		FROM artifact_export_queue
 		WHERE pending = 1 AND session_id IN (`+placeholders+`)
@@ -182,7 +182,7 @@ func (db *DB) ArtifactExportClaims(
 // returns the resulting per-origin publication revision. The revision advances
 // only when a publication row changes. Queue rows remain pending until the
 // resulting checkpoint has been created.
-func (db *DB) ApplyArtifactPublicationChanges(
+func (store *Artifact) ApplyArtifactPublicationChanges(
 	ctx context.Context, origin string, changes []ArtifactPublicationChange,
 ) (int64, bool, error) {
 	if origin == "" {
@@ -193,15 +193,15 @@ func (db *DB) ApplyArtifactPublicationChanges(
 			"artifact publication batch exceeds %d rows", maxArtifactQueuePageSize,
 		)
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, false, fmt.Errorf("beginning artifact publication changes: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	beforeApplyArtifactPublicationLock()
-	if err := lockArtifactPublicationTx(ctx, tx); err != nil {
+	if err := db.LockArtifactPublicationTx(ctx, tx); err != nil {
 		return 0, false, err
 	}
 	if err := validateArtifactOriginTx(ctx, tx, origin); err != nil {
@@ -316,28 +316,28 @@ func artifactPublicationRevisionTx(
 
 // AcknowledgeArtifactExports marks successfully processed work clean while
 // retaining its generation authority when no checkpoint-head update is needed.
-func (db *DB) AcknowledgeArtifactExports(
+func (store *Artifact) AcknowledgeArtifactExports(
 	ctx context.Context, items []ArtifactExportQueueItem,
 ) error {
-	return db.FinalizeArtifactExports(ctx, successfulArtifactExportOutcomes(items))
+	return store.FinalizeArtifactExports(ctx, successfulArtifactExportOutcomes(items))
 }
 
 // FinalizeArtifactExports records terminal outcomes while retaining generation
 // authority when no checkpoint-head update is needed.
-func (db *DB) FinalizeArtifactExports(
+func (store *Artifact) FinalizeArtifactExports(
 	ctx context.Context, outcomes []ArtifactExportOutcome,
 ) error {
 	if len(outcomes) > maxArtifactQueuePageSize {
 		return fmt.Errorf("artifact export finalization exceeds %d rows", maxArtifactQueuePageSize)
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact export finalization: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := lockArtifactPublicationTx(ctx, tx); err != nil {
+	if err := db.LockArtifactPublicationTx(ctx, tx); err != nil {
 		return err
 	}
 	if err := finalizeArtifactExportOutcomesTx(ctx, tx, outcomes); err != nil {
@@ -351,10 +351,10 @@ func (db *DB) FinalizeArtifactExports(
 
 // RecordArtifactCheckpointHead atomically records a successfully created head
 // and acknowledges exactly the queue rows represented by that export batch.
-func (db *DB) RecordArtifactCheckpointHead(
+func (store *Artifact) RecordArtifactCheckpointHead(
 	ctx context.Context, head ArtifactCheckpointHead, acknowledgedItems []ArtifactExportQueueItem,
 ) error {
-	return db.RecordArtifactCheckpointHeadOutcomes(
+	return store.RecordArtifactCheckpointHeadOutcomes(
 		ctx, head, successfulArtifactExportOutcomes(acknowledgedItems),
 	)
 }
@@ -362,7 +362,7 @@ func (db *DB) RecordArtifactCheckpointHead(
 // RecordArtifactCheckpointHeadOutcomes atomically records a successfully
 // created head and finalizes exactly the queue claims represented by the
 // export batch.
-func (db *DB) RecordArtifactCheckpointHeadOutcomes(
+func (store *Artifact) RecordArtifactCheckpointHeadOutcomes(
 	ctx context.Context, head ArtifactCheckpointHead, outcomes []ArtifactExportOutcome,
 ) error {
 	if head.Origin == "" || head.Sequence < 1 || head.PublicationRevision < 0 ||
@@ -372,14 +372,14 @@ func (db *DB) RecordArtifactCheckpointHeadOutcomes(
 	if len(outcomes) > maxArtifactQueuePageSize {
 		return fmt.Errorf("artifact checkpoint finalization exceeds %d rows", maxArtifactQueuePageSize)
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact checkpoint head: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := lockArtifactPublicationTx(ctx, tx); err != nil {
+	if err := db.LockArtifactPublicationTx(ctx, tx); err != nil {
 		return err
 	}
 	currentRevision, err := artifactPublicationRevisionTx(ctx, tx, head.Origin, false)
@@ -548,11 +548,11 @@ const artifactExportRejectedSQL = `rejected_generation IS NOT NULL AND last_erro
 
 // GetArtifactExportRejection returns the deterministic rejection diagnostics
 // for a session's current clean generation, if present.
-func (db *DB) GetArtifactExportRejection(
+func (store *Artifact) GetArtifactExportRejection(
 	ctx context.Context, sessionID string,
 ) (ArtifactExportRejection, bool, error) {
 	var rejection ArtifactExportRejection
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT session_id, rejected_generation, last_error, rejected_at
 		FROM artifact_export_queue
 		WHERE session_id = ?
@@ -571,22 +571,12 @@ func (db *DB) GetArtifactExportRejection(
 	return rejection, true, nil
 }
 
-// lockArtifactPublicationTx obtains SQLite's writer reservation before claim
-// validation, closing the check-to-mutate race with other database handles.
-func lockArtifactPublicationTx(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE artifact_export_queue SET generation = generation WHERE 0`); err != nil {
-		return fmt.Errorf("locking artifact publication transaction: %w", err)
-	}
-	return nil
-}
-
 // GetArtifactCheckpointHead returns the current recorded head for origin.
-func (db *DB) GetArtifactCheckpointHead(
+func (store *Artifact) GetArtifactCheckpointHead(
 	ctx context.Context, origin string,
 ) (ArtifactCheckpointHead, bool, error) {
 	var head ArtifactCheckpointHead
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT origin, sequence, publication_revision, session_map_sha256,
 		       checkpoint_sha256, checkpoint_size
 		FROM artifact_checkpoint_heads WHERE origin = ?`, origin).Scan(
@@ -605,20 +595,20 @@ func (db *DB) GetArtifactCheckpointHead(
 // StreamArtifactPublications visits publication rows in canonical session-id
 // order without materializing the full checkpoint map. The returned revision
 // and every visited row come from the same SQLite read snapshot.
-func (db *DB) StreamArtifactPublications(
+func (store *Artifact) StreamArtifactPublications(
 	ctx context.Context, origin string, visit func(ArtifactPublication) error,
 ) (int64, error) {
 	if visit == nil {
 		return 0, errors.New("artifact publication visitor is required")
 	}
-	db.connMu.RLock()
-	reader := db.RawReader()
+	store.ConnMu.RLock()
+	reader := store.RawReader()
 	if reader == nil {
-		db.connMu.RUnlock()
+		store.ConnMu.RUnlock()
 		return 0, errors.New("database is closed")
 	}
 	tx, err := reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	db.connMu.RUnlock()
+	store.ConnMu.RUnlock()
 	if err != nil {
 		return 0, fmt.Errorf("beginning artifact publication snapshot: %w", err)
 	}
@@ -663,7 +653,7 @@ func (db *DB) StreamArtifactPublications(
 // ArtifactPublicationPage returns a bounded canonical page after sessionID.
 // The revision and rows come from the same SQLite read snapshot, allowing a
 // caller to reject pages that no longer match its checkpoint head.
-func (db *DB) ArtifactPublicationPage(
+func (store *Artifact) ArtifactPublicationPage(
 	ctx context.Context,
 	origin string,
 	afterSessionID string,
@@ -674,14 +664,14 @@ func (db *DB) ArtifactPublicationPage(
 			"artifact publication page limit must be between 1 and 512",
 		)
 	}
-	db.connMu.RLock()
-	reader := db.RawReader()
+	store.ConnMu.RLock()
+	reader := store.RawReader()
 	if reader == nil {
-		db.connMu.RUnlock()
+		store.ConnMu.RUnlock()
 		return nil, 0, false, errors.New("database is closed")
 	}
 	tx, err := reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	db.connMu.RUnlock()
+	store.ConnMu.RUnlock()
 	if err != nil {
 		return nil, 0, false, fmt.Errorf(
 			"beginning artifact publication page snapshot: %w",
@@ -747,7 +737,7 @@ func (db *DB) ArtifactPublicationPage(
 // ReserveArtifactCheckpointSequence commits the next sequence in an immediate
 // transaction before returning. observedFloor is a stable vault traversal's
 // maximum sequence and can only raise, never lower, the retained authority.
-func (db *DB) ReserveArtifactCheckpointSequence(
+func (store *Artifact) ReserveArtifactCheckpointSequence(
 	ctx context.Context, origin string, observedFloor int,
 ) (_ int, retErr error) {
 	if origin == "" {
@@ -756,9 +746,9 @@ func (db *DB) ReserveArtifactCheckpointSequence(
 	if observedFloor < 0 {
 		return 0, errors.New("artifact checkpoint observed floor must not be negative")
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	conn, err := db.Writer().Conn(ctx)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	conn, err := store.Writer().Conn(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("acquiring artifact checkpoint connection: %w", err)
 	}
@@ -795,14 +785,14 @@ func (db *DB) ReserveArtifactCheckpointSequence(
 
 // GetArtifactCheckpointFloor reports the durable sequence authority, if this
 // origin has already been bootstrapped.
-func (db *DB) GetArtifactCheckpointFloor(
+func (store *Artifact) GetArtifactCheckpointFloor(
 	ctx context.Context, origin string,
 ) (int, bool, error) {
 	if origin == "" {
 		return 0, false, errors.New("artifact checkpoint origin is required")
 	}
 	var sequence int
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT sequence FROM artifact_checkpoint_floors WHERE origin = ?`, origin,
 	).Scan(&sequence)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -821,44 +811,11 @@ func validateArtifactQueueLimit(limit int) error {
 	return nil
 }
 
-const enqueueArtifactExportSQL = `
-		INSERT INTO artifact_export_queue(session_id)
-		SELECT id FROM sessions WHERE id = ? AND (
-			machine = 'local' OR machine IN (
-				SELECT value FROM pg_sync_state
-				WHERE key IN ('artifact_local_machine_name', 'artifact_local_installation_id')
-			)
-		)
-			AND EXISTS (SELECT 1 FROM pg_sync_state
-				WHERE key = 'artifact_origin_id')
-		ON CONFLICT(session_id) DO UPDATE SET
-			enqueued_at = CASE WHEN pending = 0
-				THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE enqueued_at END,
-			generation = generation + 1,
-			pending = 1,
-			rejected_generation = NULL,
-			last_error = '',
-			rejected_at = NULL`
-
-// enqueueArtifactExportTx advances one locally-owned session exactly once for
-// a production transaction whose child-row mutation does not also change an
-// export-relevant sessions column. The write is gated on the presence of an
-// artifact origin (pg_sync_state key artifact_origin_id) so that archives
-// which have never created or adopted an artifact origin never populate the
-// export queue.
-func enqueueArtifactExportTx(tx transactionQueries, sessionID string) error {
-	_, err := tx.Exec(enqueueArtifactExportSQL, sessionID)
-	if err != nil {
-		return fmt.Errorf("enqueueing artifact export for %s: %w", sessionID, err)
-	}
-	return nil
-}
-
 // ArtifactLocalMachines returns the current installation identity and any
 // previously recorded export authority, including the original "local" key.
 // Display labels and source locations do not establish publication ownership.
-func (db *DB) ArtifactLocalMachines(ctx context.Context) ([]string, error) {
-	rows, err := db.Reader().QueryContext(ctx, `
+func (store *Artifact) ArtifactLocalMachines(ctx context.Context) ([]string, error) {
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT 'local' UNION
 		SELECT value FROM pg_sync_state
 		WHERE key IN ('artifact_local_machine_name', 'artifact_local_installation_id')
@@ -881,88 +838,21 @@ func (db *DB) ArtifactLocalMachines(ctx context.Context) ([]string, error) {
 // ConfigureArtifactLocalMachine persists the current installation identity and
 // requeues active-origin publications when it changes. Archive adoption must
 // run first so historical local rows already use this installation identity.
-func (db *DB) ConfigureArtifactLocalMachine(ctx context.Context, machine string) error {
+func (store *Artifact) ConfigureArtifactLocalMachine(ctx context.Context, machine string) error {
 	if strings.TrimSpace(machine) == "" {
 		return errors.New("artifact local installation identity is required")
 	}
-	return db.Update(ctx, func(tx *sql.Tx) error {
-		if err := lockArtifactPublicationTx(ctx, tx); err != nil {
+	return store.Update(ctx, func(tx *sql.Tx) error {
+		if err := db.LockArtifactPublicationTx(ctx, tx); err != nil {
 			return err
 		}
-		return configureArtifactLocalMachineTx(ctx, tx, machine)
+		return db.ConfigureArtifactLocalMachineTx(ctx, tx, machine)
 	})
 }
 
-func configureArtifactLocalMachineTx(ctx context.Context, tx *sql.Tx, machine string) error {
-	var existing string
-	err := tx.QueryRowContext(ctx, `
-		SELECT value FROM pg_sync_state WHERE key = ?`,
-		artifactLocalInstallationStateKey,
-	).Scan(&existing)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("reading artifact local installation identity: %w", err)
-	}
-	if err == nil && existing == machine {
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO pg_sync_state(key, value) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		artifactLocalInstallationStateKey, machine,
-	); err != nil {
-		return fmt.Errorf("persisting artifact local installation identity: %w", err)
-	}
-	var origin string
-	err = tx.QueryRowContext(ctx, `
-		SELECT value FROM pg_sync_state WHERE key = 'artifact_origin_id'`,
-	).Scan(&origin)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("reading artifact origin: %w", err)
-	}
-	if origin == "" {
-		return nil
-	}
-	return populateArtifactOriginQueueTx(ctx, tx, origin, true)
-}
-
-func ArtifactExportGenerationTx(
-	tx transactionQueries, sessionID string,
-) (int64, bool, error) {
-	var generation int64
-	err := tx.QueryRow(`
-		SELECT generation FROM artifact_export_queue WHERE session_id = ?`, sessionID,
-	).Scan(&generation)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, fmt.Errorf("reading artifact export generation for %s: %w", sessionID, err)
-	}
-	return generation, true, nil
-}
-
-func EnqueueArtifactExportIfGenerationUnchangedTx(
-	tx transactionQueries,
-	sessionID string,
-	generationBefore int64,
-	existedBefore bool,
-) error {
-	generationAfter, existsAfter, err := ArtifactExportGenerationTx(tx, sessionID)
-	if err != nil {
-		return err
-	}
-	if existedBefore == existsAfter && generationBefore == generationAfter {
-		return enqueueArtifactExportTx(tx, sessionID)
-	}
-	return nil
-}
-
 // StreamArtifactExportRejections reports sessions still omitted after a sync.
-func (db *DB) StreamArtifactExportRejections(ctx context.Context, visit func(id, reason string)) error {
-	rows, err := db.Reader().QueryContext(ctx, `
+func (store *Artifact) StreamArtifactExportRejections(ctx context.Context, visit func(id, reason string)) error {
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT session_id, last_error FROM artifact_export_queue
 		WHERE `+artifactExportRejectedSQL+`
 		ORDER BY session_id`)

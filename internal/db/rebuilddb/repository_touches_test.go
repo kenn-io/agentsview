@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -19,7 +21,7 @@ func TestCopyRepositoryTouchesPromotesSameCheckout(t *testing.T) {
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	source := coretest.OpenUnmanaged(t, sourcePath, "source")
-	require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(source).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	require.NoError(t, source.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
 	observation := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", WorktreeRootPath: "/workspace/app", WorktreeRelationship: export.WorktreeMain}
 	local := coretest.RepositoryTouchRefs(t, source, observation)
@@ -42,7 +44,7 @@ func TestCopyRepositoryTouchesPromotesSameCheckout(t *testing.T) {
 	call.RepositoryTouches = []export.ProjectReference{remote}
 	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", []db.Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{call}}}))
 	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
-	data, err := dest.LoadArtifactExportData(ctx, "s", coretest.SmallArtifactExportLoadLimits())
+	data, err := artifactdb.New(dest.DB).LoadArtifactExportData(ctx, "s", coretest.SmallArtifactExportLoadLimits())
 	require.NoError(t, err)
 	require.Len(t, data.Messages, 1)
 	require.Len(t, data.Messages[0].ToolCalls, 1)
@@ -86,7 +88,7 @@ func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
 			ctx := t.Context()
 			sourcePath := filepath.Join(t.TempDir(), "source.db")
 			source := coretest.OpenUnmanaged(t, sourcePath, "source")
-			require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+			require.NoError(t, artifactdb.New(source).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 			require.NoError(t, source.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
 			messages := []db.Message{{SessionID: "s", Ordinal: 0, Role: "user", Content: "private"}, {SessionID: "s", Ordinal: 1, Role: "assistant", Model: "model", TokenUsage: []byte(`{"output_tokens":10}`), ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", RepositoryTouches: coretest.TestTouch("app")}}}}
 			require.NoError(t, source.ReplaceSessionMessages(ctx, "s", messages))
@@ -118,7 +120,7 @@ func TestSavedTouchSurvivesLooseningUsagePolicy(t *testing.T) {
 				path := filepath.Join(t.TempDir(), "source.db")
 				source := coretest.OpenUnmanaged(t, path, "source")
 				source.SetArchiveContent(config.ArchiveContentUsage)
-				require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+				require.NoError(t, artifactdb.New(source).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 				require.NoError(t, source.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
 				scope, err := source.RepositoryTouchScope(ctx)
 				require.NoError(t, err)
@@ -162,7 +164,7 @@ func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
 	ctx := t.Context()
 	sourcePath := filepath.Join(t.TempDir(), "source.db")
 	source := coretest.OpenUnmanaged(t, sourcePath, "source")
-	require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(source).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	require.NoError(t, source.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
 	var messages []db.Message
 	want := make(map[int]string)

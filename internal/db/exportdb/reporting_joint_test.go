@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -381,7 +383,7 @@ func TestReportingJointStandaloneUsageDoesNotInheritEmptyLabelProject(t *testing
 func TestReportingSessionCells(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1")}}))
 	for _, id := range []string{"session-a", "session-b"} {
 		coretest.InsertSession(t, d.DB, id, "project-a", func(s *db.Session) {
@@ -429,7 +431,7 @@ func TestReportingSessionCells(t *testing.T) {
 func TestReportingSessionCellsClaudeSnapshots(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 	for _, id := range []string{"parent", "child"} {
 		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
 			s.Agent = "claude"

@@ -1,4 +1,4 @@
-package db
+package artifactdb
 
 import (
 	"fmt"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 const (
@@ -55,13 +56,13 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
 	_, err := d.EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
-	const hostSessions = MaxSessionLimit + 7
+	const hostSessions = db.MaxSessionLimit + 7
 	for i := range hostSessions {
-		require.NoError(t, d.UpsertSession(ctx, Session{
+		require.NoError(t, d.UpsertSession(ctx, db.Session{
 			ID: fmt.Sprintf("devbox~%04d", i), Project: "project", Machine: "devbox", Agent: "claude",
 		}))
 	}
-	var cache ChangeStreamUsageCache
+	var cache db.ChangeStreamUsageCache
 	cursor := ""
 	for {
 		batch, err := d.ReadChangeStream(ctx, cursor, &cache)

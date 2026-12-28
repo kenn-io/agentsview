@@ -349,14 +349,14 @@ type DB struct {
 	// Mu serializes writes. Hold it while you use Writer.
 	Mu        sync.Mutex
 	CompactMu sync.Mutex // serializes staged archive compactions
-	connMu    sync.RWMutex
+	ConnMu    sync.RWMutex
 	readPause atomic.Pointer[chan struct{}] // non-nil while a live file swap pauses new readers
 	retired   []*sql.DB                     // old pools kept open for in-flight reads
 	// undrainedPools holds closed pools whose connections had not drained
 	// when CloseWriter or CloseConnections gave up. They must drain before
 	// a later close reports success, or write ownership could be released
 	// (or the database file replaced) while a connection still holds the
-	// file. Guarded by connMu.
+	// file. Guarded by ConnMu.
 	undrainedPools        []*sql.DB
 	readOnly              bool
 	scopedUpgradeReadable bool
@@ -471,12 +471,12 @@ func (r *ReadHandle) current() *sql.DB {
 }
 
 // acquirePool waits while a live database swap has paused new readers, then
-// returns the active reader pool alongside a once-wrapped connMu.RUnlock.
+// returns the active reader pool alongside a once-wrapped ConnMu.RUnlock.
 func (r *ReadHandle) acquirePool(ctx context.Context) (*sql.DB, func(), error) {
 	for {
-		r.owner.connMu.RLock()
+		r.owner.ConnMu.RLock()
 		if ch := r.owner.readPause.Load(); ch != nil {
-			r.owner.connMu.RUnlock()
+			r.owner.ConnMu.RUnlock()
 			select {
 			case <-*ch:
 				continue
@@ -484,7 +484,7 @@ func (r *ReadHandle) acquirePool(ctx context.Context) (*sql.DB, func(), error) {
 				return nil, nil, ctx.Err()
 			}
 		}
-		return r.current(), sync.OnceFunc(r.owner.connMu.RUnlock), nil
+		return r.current(), sync.OnceFunc(r.owner.ConnMu.RUnlock), nil
 	}
 }
 
@@ -573,8 +573,8 @@ func (r *ReadHandle) Conn(ctx context.Context) (*sql.Conn, error) {
 
 // tryConn returns nil during a swap instead of waiting for it to end.
 func (r *ReadHandle) tryConn(ctx context.Context) (*sql.Conn, error) {
-	r.owner.connMu.RLock()
-	defer r.owner.connMu.RUnlock()
+	r.owner.ConnMu.RLock()
+	defer r.owner.ConnMu.RUnlock()
 	if r.owner.readPause.Load() != nil {
 		return nil, nil
 	}
@@ -600,8 +600,8 @@ func (w *WriteHandle) current() (*sql.DB, error) {
 }
 
 func (w *WriteHandle) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return nil, err
@@ -612,8 +612,8 @@ func (w *WriteHandle) Exec(ctx context.Context, query string, args ...any) (sql.
 func (w *WriteHandle) ExecContext(
 	ctx context.Context, query string, args ...any,
 ) (sql.Result, error) {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return nil, err
@@ -624,8 +624,8 @@ func (w *WriteHandle) ExecContext(
 func (w *WriteHandle) Query(ctx context.Context,
 	query string, args ...any,
 ) (*sql.Rows, error) {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return nil, err
@@ -637,8 +637,8 @@ func (w *WriteHandle) Query(ctx context.Context,
 func (w *WriteHandle) QueryContext(
 	ctx context.Context, query string, args ...any,
 ) (*sql.Rows, error) {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return nil, err
@@ -648,8 +648,8 @@ func (w *WriteHandle) QueryContext(
 }
 
 func (w *WriteHandle) QueryRow(ctx context.Context, query string, args ...any) RowScanner {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return errRow{err: err}
@@ -662,8 +662,8 @@ func (w *WriteHandle) QueryRow(ctx context.Context, query string, args ...any) R
 func (w *WriteHandle) QueryRowContext(
 	ctx context.Context, query string, args ...any,
 ) RowScanner {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return errRow{err: err}
@@ -672,8 +672,8 @@ func (w *WriteHandle) QueryRowContext(
 }
 
 func (w *WriteHandle) Begin(ctx context.Context) (*sql.Tx, error) {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return nil, err
@@ -684,8 +684,8 @@ func (w *WriteHandle) Begin(ctx context.Context) (*sql.Tx, error) {
 func (w *WriteHandle) BeginTx(
 	ctx context.Context, opts *sql.TxOptions,
 ) (*sql.Tx, error) {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return nil, err
@@ -694,8 +694,8 @@ func (w *WriteHandle) BeginTx(
 }
 
 func (w *WriteHandle) Conn(ctx context.Context) (*sql.Conn, error) {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return nil, err
@@ -704,8 +704,8 @@ func (w *WriteHandle) Conn(ctx context.Context) (*sql.Conn, error) {
 }
 
 func (w *WriteHandle) Close() error {
-	w.owner.connMu.RLock()
-	defer w.owner.connMu.RUnlock()
+	w.owner.ConnMu.RLock()
+	defer w.owner.ConnMu.RUnlock()
 	db, err := w.current()
 	if err != nil {
 		return err
@@ -3936,7 +3936,7 @@ func requeueInvalidArtifactPublicationsLocked(ctx context.Context, w *WriteHandl
 	return nil
 }
 
-var populateArtifactOriginQueueTx = func(ctx context.Context, tx *sql.Tx, origin string, requeue bool) error {
+var PopulateArtifactOriginQueueTx = func(ctx context.Context, tx *sql.Tx, origin string, requeue bool) error {
 	statement := bootstrapArtifactExportQueueSQL
 	action := "bootstrapping"
 	args := []any(nil)
@@ -3970,7 +3970,7 @@ func (db *DB) AdoptArtifactOrigin(ctx context.Context, origin string) error {
 func (db *DB) setArtifactOrigin(ctx context.Context, origin string, adopt bool) (string, error) {
 	resolved := origin
 	err := db.Update(ctx, func(tx *sql.Tx) error {
-		if err := lockArtifactPublicationTx(ctx, tx); err != nil {
+		if err := LockArtifactPublicationTx(ctx, tx); err != nil {
 			return err
 		}
 		var existing string
@@ -3994,7 +3994,7 @@ func (db *DB) setArtifactOrigin(ctx context.Context, origin string, adopt bool) 
 		); err != nil {
 			return fmt.Errorf("persisting artifact origin: %w", err)
 		}
-		if err := populateArtifactOriginQueueTx(ctx, tx, origin, true); err != nil {
+		if err := PopulateArtifactOriginQueueTx(ctx, tx, origin, true); err != nil {
 			return err
 		}
 		resolved = origin
@@ -6022,14 +6022,14 @@ func (db *DB) CloseContext(ctx context.Context) error {
 	}
 	db.stopWALCheckpointLoop()
 	db.Mu.Lock()
-	db.connMu.Lock()
+	db.ConnMu.Lock()
 	w := db.RawWriter()
 	r := db.RawReader()
 	retired := db.retired
 	db.retired = nil
 	undrained := db.undrainedPools
 	db.undrainedPools = nil
-	db.connMu.Unlock()
+	db.ConnMu.Unlock()
 	db.Mu.Unlock()
 
 	// Close the writer last: SQLite checkpoints and removes the WAL when
@@ -6089,26 +6089,26 @@ func SetCloseDrainTimeoutForTest(d time.Duration) (restore func()) {
 // already leased a connection keep running and drain in CloseConnectionsLocked.
 func (db *DB) PauseReadsLocked() func() {
 	ch := make(chan struct{})
-	db.connMu.Lock()
+	db.ConnMu.Lock()
 	if prev := db.readPause.Swap(&ch); prev != nil {
 		close(*prev)
 	}
-	db.connMu.Unlock()
+	db.ConnMu.Unlock()
 	return sync.OnceFunc(func() {
-		db.connMu.Lock()
+		db.ConnMu.Lock()
 		if db.readPause.CompareAndSwap(&ch, nil) {
 			close(ch)
 		}
-		db.connMu.Unlock()
+		db.ConnMu.Unlock()
 	})
 }
 
 func (db *DB) ClearReadPause() {
-	db.connMu.Lock()
+	db.ConnMu.Lock()
 	if prev := db.readPause.Swap(nil); prev != nil {
 		close(*prev)
 	}
-	db.connMu.Unlock()
+	db.ConnMu.Unlock()
 }
 
 // ArchiveSwap exposes locked close and reopen operations inside
@@ -6194,7 +6194,7 @@ func (db *DB) CloseConnections(ctx context.Context) error {
 // writer can reopen a fresh pool between the close and the file swap.
 func (db *DB) CloseConnectionsLocked(ctx context.Context) error {
 	db.cancelHeldFills()
-	db.connMu.Lock()
+	db.ConnMu.Lock()
 
 	// Close the writer last: SQLite checkpoints and removes the WAL when
 	// the final connection closes, and the reader pool is mode=ro so its
@@ -6224,10 +6224,10 @@ func (db *DB) CloseConnectionsLocked(ctx context.Context) error {
 		closed = append(closed, w)
 	}
 	db.retired = nil
-	db.connMu.Unlock()
+	db.ConnMu.Unlock()
 
-	// Drain with connMu released: queries racing the close fail fast on
-	// the closed pools instead of blocking behind connMu, and releasing an
+	// Drain with ConnMu released: queries racing the close fail fast on
+	// the closed pools instead of blocking behind ConnMu, and releasing an
 	// in-flight row never needs either lock. A drain timeout is an error:
 	// proceeding would let the caller delete the WAL and rename the
 	// database file while a connection still holds it, which breaks the
@@ -6370,7 +6370,7 @@ func (db *DB) ReopenLockedWithBarrier(keepWriterBarrier bool) error {
 
 	reader := db.openReader(db.path)
 
-	db.connMu.Lock()
+	db.ConnMu.Lock()
 	retired := append([]*sql.DB(nil), db.retired...)
 	oldWriter := db.writer.Swap(writer)
 	var oldReader *sql.DB
@@ -6402,9 +6402,9 @@ func (db *DB) ReopenLockedWithBarrier(keepWriterBarrier bool) error {
 		freshRetired = append(freshRetired, oldReader)
 	}
 	db.retired = freshRetired
-	db.connMu.Unlock()
+	db.ConnMu.Unlock()
 
-	// Close pools from earlier reopens outside connMu. database/sql
+	// Close pools from earlier reopens outside ConnMu. database/sql
 	// may wait for active rows to finish, and that wait must not
 	// block new reads from acquiring the guarded current reader.
 	for _, p := range retired {
@@ -6440,12 +6440,12 @@ func (db *DB) CloseWriter() error {
 	db.stopWALCheckpointLoop()
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
-	db.connMu.Lock()
+	db.ConnMu.Lock()
 	old := db.writer.Swap(nil)
 	db.writerClosed.Store(true)
 	pending := db.undrainedPools
 	db.undrainedPools = nil
-	db.connMu.Unlock()
+	db.ConnMu.Unlock()
 
 	if old != nil {
 		if err := old.Close(); err != nil {
@@ -6474,9 +6474,9 @@ func (db *DB) CloseWriter() error {
 // retainUndrainedPools records closed-but-undrained pools so a later
 // CloseWriter or CloseConnections drains them before it may succeed.
 func (db *DB) retainUndrainedPools(pools []*sql.DB) {
-	db.connMu.Lock()
+	db.ConnMu.Lock()
 	db.undrainedPools = append(db.undrainedPools, pools...)
-	db.connMu.Unlock()
+	db.ConnMu.Unlock()
 }
 
 // ReopenWriter reopens the writer pool after a worker maintenance pass. It
@@ -6496,10 +6496,10 @@ func (db *DB) ReopenWriter() error {
 		return fmt.Errorf("configuring reopened writer: %w", err)
 	}
 
-	db.connMu.Lock()
+	db.ConnMu.Lock()
 	old := db.writer.Swap(writer)
 	db.writerClosed.Store(false)
-	db.connMu.Unlock()
+	db.ConnMu.Unlock()
 
 	if old != nil {
 		if err := old.Close(); err != nil {
