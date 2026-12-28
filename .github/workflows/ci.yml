@@ -55,11 +55,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
+        if: github.event_name == 'push' && !github.event.forced
+
       # The last green commit must be an ancestor of this one, so fetch the
       # history of the pushed branch, but not of all other branches.
       - name: Fetch the branch history
         if: github.event_name == 'push' && !github.event.forced
-        run: git fetch --no-tags --unshallow origin "$GITHUB_SHA"
+        run: kit-retry 3 10 git fetch --no-tags --unshallow origin "$GITHUB_SHA"
 
       - name: Resolve baseline commit for branch push
         if: github.event_name == 'push' && !github.event.forced
