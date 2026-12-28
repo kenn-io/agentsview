@@ -120,8 +120,8 @@ func ReconcileProviderHistory(
 		return mergeQwenPawHistory(ctx, candidate, prior, options)
 	}
 	if IsEmptiedTranscript(candidate) {
-		emptied := candidate.Session.MessageCount == 0 && prior.Session.MessageCount > 0 &&
-			agent != parser.AgentCodebuff && agent != parser.AgentFreebuff
+		emptied := prior.Session.NextOrdinal > 0 || (candidate.Session.MessageCount == 0 && prior.Session.MessageCount > 0 &&
+			agent != parser.AgentCodebuff && agent != parser.AgentFreebuff)
 		var err error
 		if !emptied {
 			err = prior.loadMessages(ctx)

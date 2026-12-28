@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -2017,4 +2018,45 @@ func TestSyncCodebuffReportedCountWithoutMessages(t *testing.T) {
 	require.NoError(t, os.WriteFile(meta, []byte(`{"firstPrompt":"Omitted"}`), 0o600))
 	require.False(t, e.ResyncAll(ctx, nil).Aborted)
 	check(0, "Omitted")
+}
+
+func TestSyncCodebuffEmptiedUsageOnly(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentCodebuff, parser.AgentFreebuff} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root, chat := createCodebuffSingleSession(t)
+			dir := filepath.Dir(chat)
+			meta := `{"messageCount":0}`
+			if agent == parser.AgentCodebuff {
+				require.NoError(t, os.Remove(filepath.Join(dir, "run-state.json")))
+				meta = `{}`
+			}
+			d := dbtest.OpenTestDB(t)
+			d.SetArchiveContent(config.ArchiveContentUsage)
+			e := sync.NewEngine(ctx, d, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(e.Close)
+			id := string(agent) + ":project-0:2026-07-15T10-00-00.000Z"
+			require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+			messages, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Empty(t, messages)
+			before, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			require.Equal(t, 1, before.MessageCount)
+
+			require.NoError(t, os.WriteFile(chat, []byte("[]"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "chat-meta.json"), []byte(meta), 0o600))
+			e.SyncAll(ctx, nil)
+			after, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			assert.Equal(t, before.MessageCount, after.MessageCount)
+		})
+	}
 }
