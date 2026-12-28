@@ -370,6 +370,8 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp']\nenabled_tools = ['get_memory_status']\nenv_vars = ['CUSTOM_VAR']\n"
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "example-secret")
+	t.Setenv("AGENTSVIEW_AUTH_TOKEN", "example-secret-auth")
+	t.Setenv("PGPASSWORD", "example-secret-password")
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example-secret@db.example.com/archive")
 	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
 	require.NoError(t, err, out)
@@ -389,6 +391,9 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 		"CUSTOM_VAR", "AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
 		"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
 		"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "AGENTSVIEW_PG_SCHEMA",
+		"AGENTSVIEW_MODE", "AGENTSVIEW_AUTH_TOKEN", "AGENTSVIEW_AUTH_TOKEN_FILE",
+		"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE",
+		"PGSERVICE", "PGSERVICEFILE", "PGSSLMODE", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGSSLPASSWORD",
 	}, entry.EnvVars)
 	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
 	require.NoError(t, err, out)
