@@ -730,6 +730,15 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 		"an independent completed scope must baseline its admitted source")
 }
 
+// assertPreparedRetry checks that a retry covers only the failed subtree, not
+// its healthy siblings, and that the engine can reuse the caches it cleared.
+func assertPreparedRetry(t *testing.T, engine *Engine, failed string, retry filewatch.WatchBatch) {
+	t.Helper()
+	assert.Same(t, engine, retry.PreparedBy)
+	retry.PreparedBy = nil
+	assert.EqualExportedValues(t, filewatch.WatchBatch{ReconcileRoots: []string{failed}, LostEvents: true}, retry)
+}
+
 func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions#branch")
@@ -763,8 +772,7 @@ func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
 	recovery := &WatchRecoveryScope{AvailableRoots: []string{root}}
 	err = ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery)
 	retry := partialDiscoveryRetry(t, err)
-	assert.EqualExportedValues(t, filewatch.WatchBatch{ReconcileRoots: []string{link}, LostEvents: true}, retry,
-		"a failed subtree must not retain the healthy sibling in its retry scope")
+	assertPreparedRetry(t, engine, link, retry)
 	removed, err := database.GetSessionFull(t.Context(), "removed")
 	require.NoError(t, err)
 	assertSourceMissingState(t, removed)
@@ -889,7 +897,7 @@ func TestWatchDiscoveryFailureRetryDoesNotTraverseHealthySiblings(t *testing.T) 
 				for range 3 {
 					err = ApplyWatchBatch(t.Context(), engine, retry, recovery)
 					retry = partialDiscoveryRetry(t, err)
-					assert.EqualExportedValues(t, filewatch.WatchBatch{ReconcileRoots: []string{link}, LostEvents: true}, retry)
+					assertPreparedRetry(t, engine, link, retry)
 					unrequested, getErr := database.GetSession(t.Context(), "new")
 					require.NoError(t, getErr)
 					assert.Nil(t, unrequested, "a retry must not import newly created sessions outside its scope")
