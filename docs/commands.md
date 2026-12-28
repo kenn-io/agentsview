@@ -3031,9 +3031,11 @@ archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` where the
 agent starts the MCP server, and point the skill at the same server with
 [`agentsview skills install --server`](#agentsview-skills).
 
-When `AGENTSVIEW_DATA_DIR` is set, setup records that folder in the agent's MCP
-entry so its tools read the same sessions, and rerunning setup without the
-variable keeps it. To go back to the default folder, rerun setup with
+When `AGENTSVIEW_DATA_DIR` is set, setup records that folder in the Codex MCP
+entry; Claude Code passes its own environment to the MCP server, so setup
+records nothing there. Rerunning setup without the variable keeps the recorded
+folder, so if you move your data, rerun setup with the variable set to the new
+folder. To go back to the default folder, rerun setup once with
 `AGENTSVIEW_DATA_DIR=~/.agentsview`.
 
 ______________________________________________________________________
