@@ -97,6 +97,6 @@ func (db *DB) ReadConversationMessageBody(ctx context.Context, tx *sql.Tx, mode,
 	if mode != "visible" {
 		stored = content
 	}
-	list := conversationImages(ctx, db.assetsDir, change.Role, stored)
+	list := conversationImages(ctx, db.AssetsDir(), change.Role, stored)
 	return content, list, ctx.Err()
 }
