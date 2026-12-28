@@ -15,6 +15,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -43,7 +48,7 @@ func TestDaemonArchiveNotificationsReconnectToCurrentOwner(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	})
 	port := second.Listener.Addr().(*net.TCPAddr).Port
-	writeDaemonRuntimeForTest(t, cfg.DataDir, "127.0.0.1", port, version, false)
+	runtimetest.WriteDaemonRuntime(t, cfg.DataDir, "127.0.0.1", port, buildinfo.Version, false)
 
 	disconnected := make(chan struct{})
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +61,7 @@ func TestDaemonArchiveNotificationsReconnectToCurrentOwner(t *testing.T) {
 		}
 	}))
 	t.Cleanup(first.Close)
-	backend := daemonArchiveWriteBackend{appCfg: cfg, tr: transport{Mode: transportHTTP, URL: first.URL}}
+	backend := daemonArchiveWriteBackend{appCfg: cfg, tr: daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: first.URL}}
 	changed := make(chan struct{}, 4)
 	stop, open := backend.startArchiveNotifications(t.Context(), func() { changed <- struct{}{} })
 	t.Cleanup(stop)
@@ -86,7 +91,7 @@ func TestDaemonLifecyclePushIngestsSourceChanges(t *testing.T) {
 
 func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	t.Helper()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	cfg.AuthToken = "test-token"
 	cfg.NoSync = lifecycle
@@ -95,7 +100,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	wake := make(chan struct{})
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	broadcaster := server.NewBroadcaster(0)
-	engineConfig := localSyncEngineConfig(cfg)
+	engineConfig := syncutil.EngineConfig(cfg)
 	engineConfig.Emitter = broadcaster
 	engine := syncpkg.NewEngine(t.Context(), database, engineConfig)
 	t.Cleanup(engine.Close)
@@ -142,7 +147,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	daemon.Config.Handler = srv.Handler()
 	daemon.Start()
 	t.Cleanup(daemon.Close)
-	writeDaemonRuntimeForTest(t, cfg.DataDir, cfg.Host, cfg.Port, version, false)
+	runtimetest.WriteDaemonRuntime(t, cfg.DataDir, cfg.Host, cfg.Port, buildinfo.Version, false)
 
 	clientCfg := cfg
 	clientCfg.RequireDaemon = true
@@ -152,7 +157,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	fire := make(chan time.Time, 4)
 	backend := daemonArchiveWriteBackend{
 		appCfg: clientCfg,
-		tr:     transport{Mode: transportHTTP, URL: daemon.URL},
+		tr:     daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: daemon.URL},
 		watchHooks: &archivePushWatchHooks{
 			newLoop: func(label string, _, _ time.Duration, push func(context.Context, pushReason, *filewatch.WatchBatch) error) (*pushLoop, func()) {
 				return &pushLoop{label: label, debounce: time.Hour, dirty: make(chan struct{}, 1), after: func(time.Duration) <-chan time.Time { return fire }, push: push}, func() {}
@@ -258,7 +263,7 @@ func TestDaemonPushWatchFollowsArchiveWithoutClientSourceRoots(t *testing.T) {
 						parser.AgentClaude: {filepath.Join(t.TempDir(), "client-only", "unavailable")},
 					},
 				},
-				tr:         transport{Mode: transportHTTP, URL: daemon.URL},
+				tr:         daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: daemon.URL},
 				watchHooks: hooks,
 			}
 			ctx, cancel := context.WithCancel(t.Context())

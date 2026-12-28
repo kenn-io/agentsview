@@ -21,6 +21,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -36,8 +40,8 @@ import (
 )
 
 func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -49,9 +53,9 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
 	t.Cleanup(release)
 
-	oldInstall := installLocalEmbeddings
-	t.Cleanup(func() { installLocalEmbeddings = oldInstall })
-	installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
+	oldInstall := vectors.InstallLocalEmbeddings
+	t.Cleanup(func() { vectors.InstallLocalEmbeddings = oldInstall })
+	vectors.InstallLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		enteredOnce.Do(func() { close(inspectEntered) })
 		select {
 		case <-inspectRelease:
@@ -62,7 +66,7 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	}
 
 	// Constructor returns immediately without touching local embeddings or vectors.db.
-	owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	owner, err := vectors.NewDeferredLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
 
@@ -85,7 +89,7 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	assert.False(t, status.Busy)
 
 	release()
-	owner.waitStartup()
+	owner.WaitStartup()
 
 	status, err = owner.SetupStatus(t.Context())
 	require.NoError(t, err)
@@ -180,7 +184,7 @@ func (p startupReadProvider) Parse(ctx context.Context, req parser.ParseRequest)
 }
 
 func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
-	isolateServeTestHome(t)
+	runtimetest.IsolateServeTestHome(t)
 	dataDir := t.TempDir()
 	root := filepath.Join(t.TempDir(), "gemini")
 	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), InstallationID: "0123456789abcdef0123456789abcdef", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
@@ -363,8 +367,8 @@ func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 }
 
 func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -376,9 +380,9 @@ func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.
 	releaseInspect := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
 	t.Cleanup(releaseInspect)
 
-	oldInstall := installLocalEmbeddings
-	t.Cleanup(func() { installLocalEmbeddings = oldInstall })
-	installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
+	oldInstall := vectors.InstallLocalEmbeddings
+	t.Cleanup(func() { vectors.InstallLocalEmbeddings = oldInstall })
+	vectors.InstallLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		enteredOnce.Do(func() { close(inspectEntered) })
 		select {
 		case <-inspectRelease:
@@ -388,7 +392,7 @@ func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.
 		}
 	}
 
-	owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, server.NewIdleTracker(0, func() {}), config.LoadReadOnly)
+	owner, err := vectors.NewDeferredLiveVectorServing(t.Context(), cfg, database, server.NewIdleTracker(0, func() {}), config.LoadReadOnly)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
 
@@ -439,8 +443,8 @@ func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.
 }
 
 func TestDeferredLiveVectorServingSetupSucceedsWhenStartupEnablesSearch(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -452,9 +456,9 @@ func TestDeferredLiveVectorServingSetupSucceedsWhenStartupEnablesSearch(t *testi
 	releaseInspect := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
 	t.Cleanup(releaseInspect)
 
-	oldInstall := installLocalEmbeddings
-	t.Cleanup(func() { installLocalEmbeddings = oldInstall })
-	installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
+	oldInstall := vectors.InstallLocalEmbeddings
+	t.Cleanup(func() { vectors.InstallLocalEmbeddings = oldInstall })
+	vectors.InstallLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		enteredOnce.Do(func() { close(inspectEntered) })
 		select {
 		case <-inspectRelease:
@@ -464,7 +468,7 @@ func TestDeferredLiveVectorServingSetupSucceedsWhenStartupEnablesSearch(t *testi
 		}
 	}
 
-	owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, server.NewIdleTracker(0, func() {}), config.LoadReadOnly)
+	owner, err := vectors.NewDeferredLiveVectorServing(t.Context(), cfg, database, server.NewIdleTracker(0, func() {}), config.LoadReadOnly)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
 
@@ -480,7 +484,7 @@ func TestDeferredLiveVectorServingSetupSucceedsWhenStartupEnablesSearch(t *testi
 	waited := make(chan struct{})
 	setupErr := make(chan error, 1)
 	go func() {
-		setupErr <- owner.setupWithWait(0, func() { close(waited) })
+		setupErr <- owner.SetupWithWait(0, func() { close(waited) })
 	}()
 	select {
 	case <-waited:
@@ -528,11 +532,11 @@ func TestDeferredLiveVectorServingReplaysEarlyNotifyToScheduler(t *testing.T) {
 	}))
 	t.Cleanup(stub.Close)
 
-	oldDebounce := embedDebounceInterval
-	embedDebounceInterval = 10 * time.Millisecond
-	t.Cleanup(func() { embedDebounceInterval = oldDebounce })
+	oldDebounce := vectors.EmbedDebounceInterval
+	vectors.EmbedDebounceInterval = 10 * time.Millisecond
+	t.Cleanup(func() { vectors.EmbedDebounceInterval = oldDebounce })
 
-	cfg := vectorTestConfig(dataDir)
+	cfg := clitest.VectorTestConfig(dataDir)
 	runAfterSync := true
 	cfg.Vector.Embed.RunAfterSync = &runAfterSync
 	cfg.Vector.Embed.BackstopInterval = "-1s"
@@ -540,7 +544,7 @@ func TestDeferredLiveVectorServingReplaysEarlyNotifyToScheduler(t *testing.T) {
 	srvCfg.Endpoint = stub.URL + "/v1"
 	cfg.Vector.Embeddings.Servers["local"] = srvCfg
 
-	owner, err := newDeferredLiveVectorServing(ctx, cfg, database, nil, nil)
+	owner, err := vectors.NewDeferredLiveVectorServing(ctx, cfg, database, nil, nil)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
 
@@ -554,7 +558,7 @@ func TestDeferredLiveVectorServingReplaysEarlyNotifyToScheduler(t *testing.T) {
 	// Buffer a sync notification before Start runs.
 	owner.Notify(false)
 	owner.Start()
-	owner.waitStartup()
+	owner.WaitStartup()
 
 	// The replayed Notify must trigger an embedding HTTP request without waiting on the 24h backstop.
 	require.Eventually(t, func() bool {
@@ -569,14 +573,14 @@ func TestDeferredLiveVectorServingRejectsInvalidBackstopInterval(t *testing.T) {
 	cfg.Vector.Enabled = true
 	cfg.Vector.Embed.BackstopInterval = "not-a-duration"
 
-	_, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
+	_, err := vectors.NewDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "backstop_interval")
 
 	for _, valid := range []string{"off", "0s"} {
 		t.Run("accepts_"+valid, func(t *testing.T) {
 			cfg.Vector.Embed.BackstopInterval = valid
-			owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
+			owner, err := vectors.NewDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
 			require.NoError(t, err)
 			require.NoError(t, owner.Close())
 		})
@@ -589,12 +593,12 @@ func TestDeferredLiveVectorServingCloseBeforeStartAndStartFailure(t *testing.T) 
 		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 		cfg := config.Config{DataDir: dir}
 
-		owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
+		owner, err := vectors.NewDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
 		require.NoError(t, err)
 		require.NoError(t, owner.Close())
 		// Starting after Close must be a safe no-op.
 		owner.Start()
-		owner.waitStartup()
+		owner.WaitStartup()
 	})
 
 	t.Run("background start failure records error and unavailable reason", func(t *testing.T) {
@@ -603,10 +607,10 @@ func TestDeferredLiveVectorServingCloseBeforeStartAndStartFailure(t *testing.T) 
 		cfg := config.Config{DataDir: dir}
 		cfg.Vector.Enabled = true
 		cfg.Vector.Embed.BackstopInterval = "1h"
-		// An invalid embeddings config (no server configured) triggers a setupVectorServing error in background.
+		// An invalid embeddings config (no server configured) triggers a SetupVectorServing error in background.
 		cfg.Vector.Embeddings.Model = "test-model"
 
-		owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
+		owner, err := vectors.NewDeferredLiveVectorServing(t.Context(), cfg, database, nil, nil)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, owner.Close()) }()
 
@@ -615,7 +619,7 @@ func TestDeferredLiveVectorServingCloseBeforeStartAndStartFailure(t *testing.T) 
 		require.ErrorIs(t, err, db.ErrSemanticTransient)
 
 		owner.Start()
-		owner.waitStartup()
+		owner.WaitStartup()
 
 		status, err := owner.SetupStatus(t.Context())
 		require.NoError(t, err)
@@ -708,8 +712,8 @@ func TestDeferredWatcherInstallCatchesFilesWrittenAfterStartupSync(t *testing.T)
 }
 
 func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -751,9 +755,9 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 					releaseInspect()
 				}
 
-				oldInstall := installLocalEmbeddings
-				defer func() { installLocalEmbeddings = oldInstall }()
-				installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				oldInstall := vectors.InstallLocalEmbeddings
+				defer func() { vectors.InstallLocalEmbeddings = oldInstall }()
+				vectors.InstallLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 					inspectEnteredOnce.Do(func() { close(inspectEntered) })
 					select {
 					case <-inspectRelease:
@@ -763,7 +767,7 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 					}
 				}
 
-				vectorServe, err := newDeferredLiveVectorServing(t.Context(), cfg, database, idleTracker, config.LoadReadOnly)
+				vectorServe, err := vectors.NewDeferredLiveVectorServing(t.Context(), cfg, database, idleTracker, config.LoadReadOnly)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, vectorServe.Close()) }()
 
@@ -811,7 +815,7 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 				<-inspectEntered
 				<-watchEntered
 				if !tc.blockVector {
-					vectorServe.waitStartup()
+					vectorServe.WaitStartup()
 				}
 				if !tc.blockWatch {
 					ingestion.applying.Wait()
@@ -834,7 +838,7 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 				}
 				if tc.blockVector {
 					releaseInspect()
-					vectorServe.waitStartup()
+					vectorServe.WaitStartup()
 				}
 				time.Sleep(10 * time.Second)
 				synctest.Wait()
@@ -851,7 +855,7 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 func TestReplicaServeReachesReadinessBeforeStartBackgroundCompletes(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	ln, port := listenLoopback(t)
+	ln, port := clitest.ListenLoopback(t)
 	cfg := config.Config{
 		DataDir: dir,
 		Host:    "127.0.0.1",
@@ -875,7 +879,7 @@ func TestReplicaServeReachesReadinessBeforeStartBackgroundCompletes(t *testing.T
 	startup := replicaServeStartup{
 		cfg:    cfg,
 		ctx:    ctx,
-		rtOpts: serveRuntimeOptions{Mode: "pg-serve", Listener: ln},
+		rtOpts: daemonctl.ServeRuntimeOptions{Mode: "pg-serve", Listener: ln},
 		srv:    srv,
 		cleanup: func() {
 			cancel()

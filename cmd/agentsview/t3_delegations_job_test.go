@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -38,19 +40,19 @@ func TestT3DelegationsJob(t *testing.T) {
 	dbtest.SeedSession(t, database, t3JobOrchestrator, "project")
 	dbtest.SeedSession(t, database, t3JobCodex, "project")
 
-	emitter := &scopedEmitter{scopes: make(chan string, 4)}
+	emitter := &clitest.ScopedEmitter{Scopes: make(chan string, 4)}
 	active := false
-	job := t3DelegationsJob(statePath, dir, database, emitter, nil, func() bool { return active })
+	job := daemonctl.T3DelegationsJob(statePath, dir, database, emitter, nil, func() bool { return active })
 	require.NoError(t, job.Run(ctx))
-	assert.Empty(t, emitter.scopes, "paused collection must not read T3")
+	assert.Empty(t, emitter.Scopes, "paused collection must not read T3")
 
 	active = true
 	require.NoError(t, job.Run(ctx))
-	require.Len(t, emitter.scopes, 1)
-	assert.Equal(t, "sessions", <-emitter.scopes)
+	require.Len(t, emitter.Scopes, 1)
+	assert.Equal(t, "sessions", <-emitter.Scopes)
 
 	require.NoError(t, job.Run(ctx))
-	assert.Empty(t, emitter.scopes, "an unchanged replay emits nothing")
+	assert.Empty(t, emitter.Scopes, "an unchanged replay emits nothing")
 }
 
 func TestOpenWriteDBT3ReplayGate(t *testing.T) {
@@ -83,9 +85,9 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 			}
 			require.NoError(t, seed.Close())
 
-			database, lock, err := openWriteDBWith(t.Context(), cfg, openDB)
+			database, lock, err := daemonctl.OpenWriteDBWith(t.Context(), cfg, daemonctl.OpenDB)
 			require.NoError(t, err)
-			t.Cleanup(func() { closeWriteDB(database, lock) })
+			t.Cleanup(func() { daemonctl.CloseWriteDB(database, lock) })
 			children, err := database.GetChildSessions(t.Context(), t3JobOrchestrator)
 			require.NoError(t, err)
 			if tc.linked {
@@ -141,7 +143,7 @@ func TestT3DelegationsJobUsageRollup(t *testing.T) {
 	require.NotNil(t, before)
 	assert.Equal(t, 500, before.TotalOutputTokens, "unlinked: orchestrator only")
 
-	job := t3DelegationsJob(statePath, dir, database, nil, nil, nil)
+	job := daemonctl.T3DelegationsJob(statePath, dir, database, nil, nil, nil)
 	require.NoError(t, job.Run(ctx))
 
 	after, err := service.SessionUsageWithSubagents(ctx, database, t3JobOrchestrator, false)
@@ -193,10 +195,10 @@ func TestOfflineSyncLinksT3ChildrenIntoFreshArchive(t *testing.T) {
 			parser.AgentCodex:  {codexRoot},
 		},
 	}
-	database, lock, err := openWriteDB(ctx, cfg)
+	database, lock, err := daemonctl.OpenWriteDB(ctx, cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { closeWriteDB(database, lock) })
-	captureStdout(t, func() {
+	t.Cleanup(func() { daemonctl.CloseWriteDB(database, lock) })
+	clitest.CaptureStdout(t, func() {
 		_, err = runLocalSync(ctx, cfg, database, false)
 	})
 	require.NoError(t, err)

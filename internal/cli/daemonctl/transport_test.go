@@ -1,0 +1,1229 @@
+package daemonctl
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/kit/daemon"
+)
+
+func TestDetectTransport_UsesStartupStateFallbackWithoutRuntimeRecord(t *testing.T) {
+	t.Parallel()
+	dir := runtimetest.RuntimeTestDir(t)
+	host, port := runtimetest.PingServer(t)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
+	require.True(t, ok)
+	runtimetest.WriteStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+
+	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, fmt.Sprintf("http://%s:%d", host, port), tr.URL)
+}
+
+func TestDetectTransport_UsesStartupStateFallbackWhileExternalLockRemainsHeld(t *testing.T) {
+	t.Parallel()
+	dir := runtimetest.RuntimeTestDir(t)
+	holdExternalStartupLockForTest(t, dir)
+	host, port := runtimetest.PingServer(t)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
+	require.True(t, ok)
+	state := runtimestate.StartupState{
+		PID:          os.Getpid(),
+		StartedAt:    time.Now().Add(-time.Minute),
+		Phase:        "starting HTTP server",
+		Host:         host,
+		Port:         port,
+		RuntimeError: "permission denied writing runtime record",
+		CreateTime:   strconv.FormatInt(createTime, 10),
+		APIVersion:   runtimestate.DaemonAPIVersion,
+		DataVersion:  db.CurrentDataVersion(),
+		UpdatedAt:    time.Now(),
+	}
+	data, err := json.Marshal(state)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(runtimestate.StartupStatePath(dir), data, 0o600))
+
+	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, fmt.Sprintf("http://%s:%d", host, port), tr.URL)
+}
+
+func TestEnsureTransport_SameVersionFallbackDoesNotAutostart(t *testing.T) {
+	dir := runtimetest.RuntimeTestDir(t)
+	host, port := runtimetest.PingServer(t)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
+	require.True(t, ok)
+	runtimetest.WriteStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+	clitest.SetTestVersion(t, "test")
+	forbidStartBackgroundServeForTransport(t,
+		"same-version fallback daemon must not trigger autostart")
+
+	cfg := config.Config{DataDir: dir}
+	tr, err := EnsureTransport(t.Context(), &cfg, IntentRead, time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, fmt.Sprintf("http://%s:%d", host, port), tr.URL)
+	require.NotNil(t, tr.Runtime)
+	assert.Equal(t, "test", tr.Runtime.Record.Version)
+}
+
+// forbidStopDaemonRuntimeForUpgrade fails the test if the upgrade-stop
+// hook is invoked, with msg describing the violation.
+func forbidStopDaemonRuntimeForUpgrade(t *testing.T, msg string) {
+	t.Helper()
+	stubStopDaemonRuntimeForUpgrade(t, func(context.Context,
+		config.Config, *runtimestate.DaemonRuntime,
+	) error {
+		t.Helper()
+		return errors.New(msg)
+	})
+}
+
+// stubWaitForDaemonStartupForTransport swaps the startup-wait hook for
+// the test and restores the original on cleanup.
+func stubWaitForDaemonStartupForTransport(
+	t *testing.T,
+	fn func(context.Context, string, time.Duration, ...string) bool,
+) {
+	t.Helper()
+	old := waitForDaemonStartupForTransport
+	waitForDaemonStartupForTransport = fn
+	t.Cleanup(func() { waitForDaemonStartupForTransport = old })
+}
+
+func TestDetectTransport_NoDaemon_ReturnsDirect(t *testing.T) {
+	t.Parallel()
+	dir := clitest.DaemonRuntimeDir(t)
+	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportDirect, tr.Mode)
+	assert.False(t, tr.ReadOnly)
+	assert.Empty(t, tr.URL)
+}
+
+func TestDetectTransport_LocalServe_ReturnsHTTPWriteCapable(t *testing.T) {
+	t.Parallel()
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
+
+	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.False(t, tr.ReadOnly)
+	assert.Contains(t, tr.URL, "http://127.0.0.1:"+strconv.Itoa(port))
+}
+
+func TestDetectTransport_PGServe_ReturnsReadOnlyHTTP(t *testing.T) {
+	t.Parallel()
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", true)
+
+	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.True(t, tr.ReadOnly)
+	assert.Contains(t, tr.URL, "http://127.0.0.1:"+strconv.Itoa(port))
+}
+
+func TestDetectTransport_AuthenticatedDaemonUsesBearerToken(t *testing.T) {
+	t.Parallel()
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.AuthenticatedPingServer(t, "secret")
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
+
+	tr, err := detectTransportContext(t.Context(), dir, "secret", time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.False(t, tr.ReadOnly)
+	assert.Contains(t, tr.URL, "http://127.0.0.1:"+strconv.Itoa(port))
+}
+
+// TestDetectTransport_PGServeUnreachable_AllowsDirectWrite verifies
+// that an unprobeable pg serve runtime record does not prove daemon
+// ownership, so direct access remains available.
+func TestDetectTransport_PGServeUnreachable_AllowsDirectWrite(t *testing.T) {
+	t.Parallel()
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimetest.WriteUnreachableDaemonRuntime(t, dir, true) // readOnly = pg serve
+
+	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportDirect, tr.Mode)
+}
+
+func TestDetectTransport_IncompatibleDaemonSetsDirectReason(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "old", false)
+
+	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportDirect, tr.Mode)
+	assert.True(t, tr.DirectReadOnly)
+	assert.True(t, tr.DirectIncompatible)
+	assert.Contains(t, tr.DirectReason, "API version")
+}
+
+func TestDetectTransport_LocalDaemonUnreachableDoesNotSetDirectIncompatible(t *testing.T) {
+	t.Parallel()
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimetest.WriteUnreachableDaemonRuntime(t, dir, false)
+
+	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportDirect, tr.Mode)
+	assert.True(t, tr.DirectReadOnly)
+	assert.False(t, tr.DirectIncompatible)
+	assert.Equal(t, cli.ErrLocalDaemonUnreachable.Error(), tr.DirectReason)
+}
+
+// TestDetectTransport_DaemonStarting simulates a server that's
+// starting up (start lock held, no runtime record, no listener).
+// The held kit lock makes IsDaemonStarting return true.
+// The startup-wait hook reports no daemon, then discovery falls back to direct.
+func TestDetectTransport_DaemonStarting_FallsBackToDirect(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimestate.MarkDaemonStarting(t.Context(), dir)
+	t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
+	waited := false
+	stubWaitForDaemonStartupForTransport(t, func(
+		_ context.Context, dataDir string, wait time.Duration, _ ...string,
+	) bool {
+		waited = true
+		assert.Equal(t, dir, dataDir)
+		assert.Equal(t, time.Second, wait)
+		return false
+	})
+
+	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
+	require.NoError(t, err)
+	assert.True(t, waited)
+	// Still no runtime record after wait, so IsDaemonActive sees
+	// only the start lock and returns direct (writable) since
+	// no runtime record means no daemon claim.
+	assert.Equal(t, TransportDirect, tr.Mode)
+}
+
+func TestDetectTransportRoutesStartupProgress(t *testing.T) {
+	setup := func(t *testing.T) (string, context.Context, *bytes.Buffer) {
+		t.Helper()
+		dir := clitest.DaemonRuntimeDir(t)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		progress := new(bytes.Buffer)
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond) //nolint:kennlint // deadlinetest: the held startup must time out after reporting progress
+		t.Cleanup(cancel)
+		return dir, context.WithValue(ctx, runtimestate.DaemonProgressContextKey{}, progress), progress
+	}
+	t.Run("detect", func(t *testing.T) {
+		dir, ctx, progress := setup(t)
+		runtimestate.MarkDaemonStarting(t.Context(), dir)
+		t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
+		stubWaitForDaemonStartupForTransport(t, func(context.Context, string, time.Duration, ...string) bool { return false })
+		_, err := detectTransportContext(ctx, dir, "", time.Second)
+		require.NoError(t, err)
+		assert.Contains(t, progress.String(), "server is starting up, waiting")
+	})
+	t.Run("detect external", func(t *testing.T) {
+		dir, ctx, progress := setup(t)
+		holdExternalStartupLockForTest(t, dir)
+		runtimestate.NewStartupStateWriter(dir, time.Now).SetPhase("Opening archive")
+		_, err := detectTransportContext(ctx, dir, "", 50*time.Millisecond) //nolint:kennlint // deadlinetest: the held startup ends at the deadline
+		require.ErrorIs(t, err, errServeStartupInProgress)
+		assert.Contains(t, progress.String(), "server is starting up, waiting")
+	})
+	t.Run("startup wait", func(t *testing.T) {
+		dir, ctx, progress := setup(t)
+		runtimestate.MarkDaemonStarting(t.Context(), dir)
+		t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
+		runtimestate.NewStartupStateWriter(dir, time.Now).SetPhase("Opening archive")
+		runtimestate.WaitForDaemonStartupContext(ctx, dir, 50*time.Millisecond) //nolint:kennlint // deadlinetest: the held startup ends at the deadline
+		assert.Contains(t, progress.String(), "Opening archive")
+	})
+}
+
+func TestEnsureBackgroundServeRoutesLaunchProgress(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	dir := clitest.DaemonRuntimeDir(t)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	var progress bytes.Buffer
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ctx = context.WithValue(ctx, runtimestate.DaemonProgressContextKey{}, &progress)
+	old := StartServeBackgroundProcessForEnsure
+	StartServeBackgroundProcessForEnsure = func(ctx context.Context, _ config.Config, _ []string) (*exec.Cmd, string, error) {
+		child := exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
+		if err := child.Start(); err != nil {
+			return nil, "", err
+		}
+		return child, "test.log", nil
+	}
+	t.Cleanup(func() { StartServeBackgroundProcessForEnsure = old })
+	cfg := config.Config{DataDir: dir}
+	_, err := EnsureBackgroundServe(ctx, &cfg, time.Second, false)
+	require.Error(t, err)
+	assert.Contains(t, progress.String(), "Starting agentsview")
+}
+
+func TestEnsureTransport_ReadIntentStartsDaemon(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	cfg := config.Config{DataDir: dir}
+	var started bool
+	stubStartBackgroundServeForTransport(t, func(
+		_ context.Context, gotCfg *config.Config, wait time.Duration, _ bool,
+	) (*runtimestate.DaemonRuntime, error) {
+		started = true
+		assert.Equal(t, dir, gotCfg.DataDir)
+		assert.Equal(t, BackgroundAutoStartReadyTimeout, wait)
+		return &runtimestate.DaemonRuntime{
+			Host: "127.0.0.1",
+			Port: 12345,
+		}, nil
+	})
+
+	tr, err := EnsureTransport(t.Context(), &cfg, IntentRead, 0)
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, "http://127.0.0.1:12345", tr.URL)
+}
+
+func TestEnsureTransport_ReadIntentNoDaemonEnvRefusesDirectRead(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	cfg := config.Config{DataDir: dir}
+	forbidStartBackgroundServeForTransport(t,
+		"AGENTSVIEW_NO_DAEMON must suppress daemon start")
+
+	_, err := EnsureTransport(t.Context(), &cfg, IntentRead, time.Second)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "direct SQLite reads are not supported")
+	assert.Contains(t, err.Error(), "agentsview daemon start")
+}
+
+func TestEnsureTransportStalledDaemonRespectsCallerDeadline(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
+	cfg := config.Config{DataDir: dir}
+	// The stall also ends with the test, so a failed hang guard does not
+	// leave server.Close waiting on the hour-long ping.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-t.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	host, port := clitest.SplitTestServerURL(t, server.URL)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, buildinfo.Version, false)
+	// Pings and startup waits last an hour, so the call returns within the
+	// hang guard only if it stops at the caller's deadline.
+	runtimetest.LengthenRuntimeProbe(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond) //nolint:kennlint // deadlinetest: a stalled daemon must obey the caller's deadline.
+	defer cancel()
+	var err error
+	clitest.RequireReturns(t, "transport detection", func() {
+		_, err = EnsureTransport(ctx, &cfg, IntentRead, time.Hour)
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestEnsureTransport_ReadIntentUnreachableDaemonRefusesDirectRead(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimetest.WriteUnreachableDaemonRuntime(t, dir, false)
+	cfg := config.Config{DataDir: dir}
+	forbidStartBackgroundServeForTransport(t,
+		"unreachable live daemon must not trigger a second start")
+
+	_, err := EnsureTransport(t.Context(), &cfg, IntentRead, time.Second)
+	require.ErrorIs(t, err, cli.ErrLocalDaemonUnreachable)
+}
+
+func TestEnsureTransport_ArchiveWriteStartsDaemon(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	cfg := config.Config{DataDir: dir, AuthToken: "secret"}
+	var started bool
+	stubStartBackgroundServeForTransport(t, func(
+		_ context.Context, gotCfg *config.Config, wait time.Duration, _ bool,
+	) (*runtimestate.DaemonRuntime, error) {
+		started = true
+		assert.Equal(t, dir, gotCfg.DataDir)
+		assert.Equal(t, time.Second, wait)
+		return &runtimestate.DaemonRuntime{
+			Host: "127.0.0.1",
+			Port: 12345,
+		}, nil
+	})
+
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, "http://127.0.0.1:12345", tr.URL)
+}
+
+func TestEnsureTransport_ReplacesDifferentDaemonVersion(t *testing.T) {
+	for _, tt := range []struct {
+		name, client, daemon string
+		replace              bool
+	}{
+		{"release upgrade", "1.1.0", "1.0.0", true},
+		{"release rollback", "1.0.0", "1.1.0", false},
+		{"same release", "v1.1.0", "1.1.0", false},
+		{"development upgrade", "v1.1.0-3-gabcdef", "v1.1.0-2-g123456", true},
+		{"different development commit", "v1.1.0-3-gabcdef", "v1.1.0-3-g123456", true},
+		{"unversioned development build", "dev", "1.0.0", true},
+		{"unknown daemon version", "dev", "", true},
+		{"same development build", "v1.1.0-3-gabcdef", "v1.1.0-3-gabcdef", false},
+		{"dirty release checkout", "v1.1.0-dirty", "v1.1.0", true},
+		{"replace dirty release checkout", "v1.1.0", "v1.1.0-dirty", true},
+		{"same dirty checkout", "v1.1.0-dirty", "v1.1.0-dirty", false},
+	} {
+		for _, intent := range []TransportIntent{IntentRead, IntentArchiveWrite} {
+			t.Run(fmt.Sprintf("%s/intent-%d", tt.name, intent), func(t *testing.T) {
+				dir := clitest.DaemonRuntimeDir(t)
+				host, port := runtimetest.PingServer(t)
+				_, err := runtimestate.WriteDaemonRuntimeWithAuthAndNoSync(nil,
+					dir, host, port, tt.daemon, "", false, false, true, nil,
+				)
+				require.NoError(t, err)
+				t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dir) })
+				clitest.SetTestVersion(t, tt.client)
+				var started bool
+				stubStartBackgroundServeForTransport(t, func(
+					_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+				) (*runtimestate.DaemonRuntime, error) {
+					started = true
+					assert.False(t, gotCfg.NoSync)
+					return &runtimestate.DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
+				})
+				cfg := config.Config{DataDir: dir}
+				tr, err := EnsureTransport(t.Context(), &cfg, intent, time.Second)
+				require.NoError(t, err)
+				assert.Equal(t, tt.replace, started)
+				assert.Equal(t, TransportHTTP, tr.Mode)
+				if tt.replace {
+					assert.Equal(t, "http://127.0.0.1:23456", tr.URL)
+				} else {
+					assert.Equal(t, "http://"+net.JoinHostPort(host, strconv.Itoa(port)), tr.URL)
+				}
+			})
+		}
+	}
+}
+
+func TestEnsureTransport_ReadIntentNoDaemonEnvRefusesOlderDaemon(
+	t *testing.T,
+) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.0.0", false)
+
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	clitest.SetTestVersion(t, "1.1.0")
+	forbidStartBackgroundServeForTransport(t,
+		"AGENTSVIEW_NO_DAEMON must suppress daemon replacement")
+
+	cfg := config.Config{DataDir: dir}
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentRead, time.Second,
+	)
+
+	require.Error(t, err)
+	assert.Equal(t, Transport{}, tr)
+	assert.Contains(t, err.Error(), "daemon restart required")
+	assert.Contains(t, err.Error(), "agentsview daemon restart")
+}
+
+func TestEnsureTransport_ReadIntentPreservesExplicitNoSyncWhenRestartingOlderDaemon(
+	t *testing.T,
+) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	_, err := runtimestate.WriteDaemonRuntimeWithAuthAndNoSync(nil,
+		dir, host, port, "1.0.0", "", false, false, false, nil,
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dir) })
+
+	clitest.SetTestVersion(t, "1.1.0")
+
+	var started bool
+	stubStartBackgroundServeForTransport(t, func(
+		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+	) (*runtimestate.DaemonRuntime, error) {
+		started = true
+		assert.True(t, gotCfg.NoSync)
+		return &runtimestate.DaemonRuntime{
+			Host: "127.0.0.1",
+			Port: 23456,
+		}, nil
+	})
+
+	cfg := config.Config{DataDir: dir, NoSync: true}
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentRead, time.Second,
+	)
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+}
+
+func TestEnsureTransport_ArchiveWriteNoDaemonEnvKeepsOlderDaemon(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.0.0", false)
+
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	clitest.SetTestVersion(t, "1.1.0")
+	forbidStopDaemonRuntimeForUpgrade(t,
+		"AGENTSVIEW_NO_DAEMON must not replace an older daemon")
+	forbidStartBackgroundServeForTransport(t,
+		"AGENTSVIEW_NO_DAEMON must not start a replacement daemon")
+
+	cfg := config.Config{DataDir: dir}
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, "http://"+net.JoinHostPort(host, strconv.Itoa(port)), tr.URL)
+}
+
+func TestEnsureTransport_ArchiveWriteStopsOlderDaemonUnderLaunchLock(
+	t *testing.T,
+) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.0.0", false)
+
+	// This test exercises the real auto-start machinery; bypass the
+	// test-binary guard in autoStartBackgroundServe.
+	stubStartBackgroundServeForTransport(t, EnsureBackgroundServe)
+
+	clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
+	stopErr := errors.New("stop after launch lock")
+	stubStopDaemonRuntimeForUpgrade(t, func(context.Context,
+		config.Config, *runtimestate.DaemonRuntime,
+	) error {
+		launchLock, ok := AcquireBackgroundLaunchLock(dir)
+		if ok {
+			require.NoError(t, launchLock.Unlock())
+			assert.Fail(t, "older daemon stopped without launch lock held")
+		}
+		return stopErr
+	})
+
+	cfg := config.Config{DataDir: dir}
+	_, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+	assert.ErrorIs(t, err, stopErr)
+}
+
+func TestEnsureTransport_ArchiveWriteRestartsDifferentDaemonAPI(t *testing.T) {
+	for _, apiVersion := range []int{0, runtimestate.DaemonAPIVersion + 1} {
+		t.Run(strconv.Itoa(apiVersion), func(t *testing.T) {
+			dir := clitest.DaemonRuntimeDir(t)
+			host, port := runtimetest.PingServer(t)
+			rec := runtimetest.IncompatibleRuntimeRecord(host, port, "1.0.0", true)
+			rec.Metadata[runtimestate.RuntimeAPIVersion] = strconv.Itoa(apiVersion)
+			runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
+			clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
+			var started bool
+			stubStartBackgroundServeForTransport(t, func(
+				_ context.Context, _ *config.Config, _ time.Duration, _ bool,
+			) (*runtimestate.DaemonRuntime, error) {
+				started = true
+				return &runtimestate.DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
+			})
+			cfg := config.Config{DataDir: dir}
+			tr, err := EnsureTransport(t.Context(), &cfg, IntentArchiveWrite, time.Second)
+			require.NoError(t, err)
+			assert.True(t, started)
+			assert.Equal(t, TransportHTTP, tr.Mode)
+			assert.Equal(t, "http://127.0.0.1:23456", tr.URL)
+		})
+	}
+}
+
+func TestEnsureTransport_ReadIntentPreservesExplicitNoSyncWhenRestartingIncompatibleDaemon(
+	t *testing.T,
+) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "1.0.0", false)
+
+	clitest.SetTestVersion(t, "1.1.0")
+
+	var started bool
+	stubStartBackgroundServeForTransport(t, func(
+		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+	) (*runtimestate.DaemonRuntime, error) {
+		started = true
+		assert.True(t, gotCfg.NoSync)
+		return &runtimestate.DaemonRuntime{
+			Host: "127.0.0.1",
+			Port: 23456,
+		}, nil
+	})
+
+	cfg := config.Config{DataDir: dir, NoSync: true}
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentRead, time.Second,
+	)
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+}
+
+func TestEnsureTransport_ReadIntentRestartsIncompatibleOlderDaemon(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "1.0.0", true)
+
+	clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
+
+	var started bool
+	stubStartBackgroundServeForTransport(t, func(
+		_ context.Context, _ *config.Config, _ time.Duration, _ bool,
+	) (*runtimestate.DaemonRuntime, error) {
+		started = true
+		return &runtimestate.DaemonRuntime{
+			Host: "127.0.0.1",
+			Port: 23456,
+		}, nil
+	})
+
+	cfg := config.Config{DataDir: dir}
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentRead, time.Second,
+	)
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, "http://127.0.0.1:23456", tr.URL)
+}
+
+func TestEnsureTransport_ArchiveWriteRestartsIncompatibleDaemonAfterExternalStartupAbort(
+	t *testing.T,
+) {
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
+
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "1.0.0", true)
+	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
+
+	clitest.SetTestVersion(t, "1.1.0")
+
+	var started bool
+	stubStartBackgroundServeForTransport(t, func(
+		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+	) (*runtimestate.DaemonRuntime, error) {
+		started = true
+		assert.Equal(t, dir, gotCfg.DataDir)
+		assert.False(t, gotCfg.NoSync)
+		return &runtimestate.DaemonRuntime{
+			Host: "127.0.0.1",
+			Port: 23456,
+		}, nil
+	})
+
+	released := make(chan struct{})
+	runAfterBackgroundProbe(t, func() {
+		unlockStart()
+		close(released)
+	})
+
+	cfg := config.Config{DataDir: dir}
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+
+	<-released
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, "http://127.0.0.1:23456", tr.URL)
+}
+
+func TestEnsureTransport_ArchiveWriteRejectsUnsafeOlderDaemonRestart(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	clitest.WriteTestConfig(t, dir, "host='0.0.0.0'\n")
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.0.0", false)
+
+	clitest.SetTestVersion(t, "1.1.0")
+	forbidStopDaemonRuntimeForUpgrade(t,
+		"unsafe restart must be rejected before stopping daemon")
+	forbidStartBackgroundServeForTransport(t,
+		"unsafe restart must be rejected before daemon start")
+
+	cfg := config.Config{DataDir: dir, Host: "0.0.0.0"}
+	_, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "refusing to auto-start")
+	assert.Contains(t, err.Error(), "0.0.0.0")
+}
+
+// TestEnsureTransport_ArchiveWriteNewerDaemonDataVersionHintsRestart covers a
+// long-running archive-write process (e.g. `pg push --watch`, installed as
+// `agentsview pg service`) that is still running an older binary after an
+// upgrade: it finds a live daemon already on a newer data version, correctly
+// refuses to replace it (that would downgrade the daemon), and must surface
+// the same actionable restart guidance the read-intent path already gives,
+// not the bare "data version ... incompatible" message.
+func TestEnsureTransport_ArchiveWriteNewerDaemonDataVersionHintsRestart(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteNewerDataVersionDaemonRuntime(t, dir, host, port, "1.0.0")
+
+	clitest.SetTestVersion(t, "1.1.0")
+	forbidStopDaemonRuntimeForUpgrade(t,
+		"a client with an older compiled data version must not replace a "+
+			"daemon already on a newer one")
+	forbidStartBackgroundServeForTransport(t,
+		"a client with an older compiled data version must not replace a "+
+			"daemon already on a newer one")
+
+	cfg := config.Config{DataDir: dir}
+	_, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "data version")
+	assert.Contains(t, err.Error(), "newer than this agentsview binary")
+	assert.Contains(t, err.Error(), "pg service")
+	assert.NotContains(t, err.Error(), "older agentsview version")
+}
+
+// TestEnsureTransport_ReadNewerDaemonDataVersionHintsClientUpgrade covers a
+// read command on an older binary that finds a daemon already on a newer
+// data version. It must not tell the user to restart the daemon, which is
+// the healthy side; it must point at upgrading the client.
+func TestEnsureTransport_ReadNewerDaemonDataVersionHintsClientUpgrade(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteNewerDataVersionDaemonRuntime(t, dir, host, port, "1.0.0")
+
+	clitest.SetTestVersion(t, "1.1.0")
+	forbidStopDaemonRuntimeForUpgrade(t,
+		"a read client must not replace a daemon on a newer data version")
+	forbidStartBackgroundServeForTransport(t,
+		"a read client must not replace a daemon on a newer data version")
+
+	cfg := config.Config{DataDir: dir}
+	_, err := EnsureTransport(t.Context(), &cfg, IntentRead, time.Second)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "data version")
+	assert.Contains(t, err.Error(), "newer than this agentsview binary")
+	assert.NotContains(t, err.Error(), "older agentsview version")
+}
+
+// TestAppendDaemonCompatibilityHintPicksDirection pins the two hint
+// directions: an older daemon or archive keeps the daemon-restart guidance,
+// while a daemon that is ahead of the client gets the client-upgrade one.
+func TestAppendDaemonCompatibilityHintPicksDirection(t *testing.T) {
+	base := errors.New("daemon data version 1 is incompatible with client data version 2")
+
+	older := appendDaemonCompatibilityHint(Transport{}, base)
+	require.ErrorIs(t, older, base)
+	assert.Contains(t, older.Error(), "older agentsview version")
+	assert.Contains(t, older.Error(), "agentsview daemon restart")
+	assert.NotContains(t, older.Error(), "newer than this agentsview binary")
+
+	ahead := appendDaemonCompatibilityHint(
+		Transport{DirectDaemonAhead: true}, base,
+	)
+	require.ErrorIs(t, ahead, base)
+	assert.Contains(t, ahead.Error(), "newer than this agentsview binary")
+	assert.Contains(t, ahead.Error(), "pg push --watch")
+	assert.NotContains(t, ahead.Error(), "older agentsview version")
+}
+
+func TestShouldReplaceDaemonRuntimeReplacesMissingDaemonVersion(t *testing.T) {
+	t.Parallel()
+	rt := &runtimestate.DaemonRuntime{}
+
+	assert.True(t, shouldReplaceDaemonRuntime(rt, "1.1.0"))
+	assert.True(t, shouldReplaceDaemonRuntime(rt, "dev"))
+}
+
+func TestEnsureTransport_ArchiveWriteRefusesUnauthenticatedNonLoopbackAutoStart(
+	t *testing.T,
+) {
+	dir := clitest.DaemonRuntimeDir(t)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	clitest.WriteTestConfig(t, dir, "host='0.0.0.0'\n")
+	cfg := config.Config{DataDir: dir, Host: "0.0.0.0"}
+	forbidStartBackgroundServeForTransport(t,
+		"unsafe auto-start must be rejected before launch")
+
+	_, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "refusing to auto-start")
+	assert.Contains(t, err.Error(), "0.0.0.0")
+}
+
+func TestEnsureTransport_ArchiveWriteAllowsAuthenticatedNonLoopbackAutoStart(
+	t *testing.T,
+) {
+	dir := clitest.DaemonRuntimeDir(t)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	clitest.WriteTestConfig(t, dir, "host='0.0.0.0'\nrequire_auth=true\n")
+	cfg := config.Config{
+		DataDir:     dir,
+		Host:        "0.0.0.0",
+		RequireAuth: true,
+	}
+	var started bool
+	stubStartBackgroundServeForTransport(t, func(
+		context.Context, *config.Config, time.Duration, bool,
+	) (*runtimestate.DaemonRuntime, error) {
+		started = true
+		return &runtimestate.DaemonRuntime{Host: "0.0.0.0", Port: 12345}, nil
+	})
+
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.Equal(t, "http://127.0.0.1:12345", tr.URL)
+}
+
+func TestEnsureTransport_ArchiveWriteUsesAutoStartWaitForStartingDaemon(
+	t *testing.T,
+) {
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimestate.MarkDaemonStarting(t.Context(), dir)
+	t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
+
+	var gotWait time.Duration
+	stubWaitForDaemonStartupForTransport(t, func(
+		_ context.Context, dataDir string, wait time.Duration, _ ...string,
+	) bool {
+		gotWait = wait
+		runtimestate.UnmarkDaemonStarting(dataDir)
+		return false
+	})
+
+	stubStartBackgroundServeForTransport(t, func(
+		context.Context, *config.Config, time.Duration, bool,
+	) (*runtimestate.DaemonRuntime, error) {
+		return &runtimestate.DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
+	})
+
+	cfg := config.Config{DataDir: dir}
+	_, err := EnsureTransport(t.Context(), &cfg, IntentArchiveWrite, 0)
+	require.NoError(t, err)
+	assert.Equal(t, BackgroundAutoStartReadyTimeout, gotWait)
+}
+
+func TestDetectTransportWaitsForExternalStartLockBeforeReturningRuntime(
+	t *testing.T,
+) {
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
+
+	dir := clitest.DaemonRuntimeDir(t)
+	oldHost, oldPort := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, oldHost, oldPort, "1.0.0", false)
+	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
+
+	newHost, newPort := runtimetest.PingServer(t)
+	published := make(chan error, 1)
+	runAfterBackgroundProbe(t, func() {
+		runtimestate.RemoveDaemonRuntime(dir)
+		_, err := runtimestate.WriteDaemonRuntime(dir, newHost, newPort, "1.1.0", false)
+		unlockStart()
+		published <- err
+	})
+
+	tr, err := detectTransportContext(
+		t.Context(), dir, "", time.Second,
+	)
+
+	require.NoError(t, <-published)
+	require.NoError(t, err)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, "http://"+net.JoinHostPort(
+		newHost, strconv.Itoa(newPort),
+	), tr.URL)
+}
+
+func TestEnsureTransportArchiveWriteWaitsForBackgroundReplacementLock(
+	t *testing.T,
+) {
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
+
+	dir := clitest.DaemonRuntimeDir(t)
+	oldHost, oldPort := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, oldHost, oldPort, buildinfo.Version, false)
+	launchLock, ok := AcquireBackgroundLaunchLock(dir)
+	require.True(t, ok)
+	t.Cleanup(func() { _ = launchLock.Unlock() })
+
+	newHost, newPort := runtimetest.PingServer(t)
+	published := make(chan error, 1)
+	runAfterBackgroundProbe(t, func() {
+		runtimestate.RemoveDaemonRuntime(dir)
+		_, err := runtimestate.WriteDaemonRuntime(dir, newHost, newPort, buildinfo.Version, false)
+		if err == nil {
+			err = launchLock.Unlock()
+		}
+		published <- err
+	})
+
+	cfg := config.Config{DataDir: dir}
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+
+	require.NoError(t, <-published)
+	require.NoError(t, err)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, "http://"+net.JoinHostPort(
+		newHost, strconv.Itoa(newPort),
+	), tr.URL)
+}
+
+func TestBackgroundLaunchWaitReportsProgressAndExtendsWhileWorking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
+		dir := clitest.DaemonRuntimeDir(t)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		launchLock, ok := AcquireBackgroundLaunchLock(dir)
+		require.True(t, ok)
+		t.Cleanup(func() { _ = launchLock.Unlock() })
+		runtimestate.MarkDaemonStarting(t.Context(), dir)
+		t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
+		state := runtimestate.NewStartupStateWriter(dir, time.Now)
+		state.SetPhase("Opening archive")
+		released := make(chan error, 1)
+		go func() {
+			for i := range 5 {
+				time.Sleep(50 * time.Millisecond)
+				state.SetPhase(fmt.Sprintf("Preparing archive batch %d", i+1))
+			}
+			released <- launchLock.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+		require.NoError(t, err)
+		originalStderr := os.Stderr
+		os.Stderr = stderr
+		defer func() { os.Stderr = originalStderr; _ = stderr.Close() }()
+
+		waited, err := WaitForBackgroundLaunchBeforeArchiveWrite(ctx, dir, 150*time.Millisecond)
+		require.True(t, waited)
+		require.NoError(t, err, "advancing startup must extend the wait")
+		require.NoError(t, <-released)
+		output, err := os.ReadFile(stderr.Name())
+		require.NoError(t, err)
+		assert.Contains(t, string(output), "Opening archive")
+		assert.Contains(t, string(output), "Preparing archive batch")
+	})
+}
+
+func TestEnsureTransportArchiveWriteAdoptsAuthAfterBackgroundLaunchWait(
+	t *testing.T,
+) {
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
+
+	dir := clitest.DaemonRuntimeDir(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	oldHost, oldPort := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, oldHost, oldPort, buildinfo.Version, false)
+	launchLock, ok := AcquireBackgroundLaunchLock(dir)
+	require.True(t, ok)
+	t.Cleanup(func() { _ = launchLock.Unlock() })
+
+	const token = "generated-token"
+	newHost, newPort := runtimetest.AuthenticatedPingServer(t, token)
+	published := make(chan error, 1)
+	runAfterBackgroundProbe(t, func() {
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(`require_auth = true
+auth_token = "generated-token"
+`), 0o600); err != nil {
+			published <- err
+			return
+		}
+		runtimestate.RemoveDaemonRuntime(dir)
+		_, err := runtimestate.WriteDaemonRuntimeWithAuth(
+			dir, newHost, newPort, buildinfo.Version, "", false, true,
+		)
+		if err == nil {
+			err = launchLock.Unlock()
+		}
+		published <- err
+	})
+
+	cfg := config.Config{DataDir: dir}
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+
+	require.NoError(t, <-published)
+	require.NoError(t, err)
+	assert.Equal(t, token, cfg.AuthToken)
+	assert.True(t, cfg.RequireAuth)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, "http://"+net.JoinHostPort(
+		newHost, strconv.Itoa(newPort),
+	), tr.URL)
+}
+
+func TestEnsureTransportReadAdoptsAuthAfterDaemonStartupWait(t *testing.T) {
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
+
+	dir := clitest.DaemonRuntimeDir(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
+
+	const token = "generated-token"
+	newHost, newPort := runtimetest.AuthenticatedPingServer(t, token)
+	published := make(chan error, 1)
+	runAfterBackgroundProbe(t, func() {
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(`require_auth = true
+auth_token = "generated-token"
+`), 0o600); err != nil {
+			published <- err
+			return
+		}
+		_, err := runtimestate.WriteDaemonRuntimeWithAuth(
+			dir, newHost, newPort, buildinfo.Version, "", false, true,
+		)
+		unlockStart()
+		published <- err
+	})
+
+	cfg := config.Config{DataDir: dir}
+	tr, err := EnsureTransport(t.Context(),
+		&cfg, IntentRead, time.Second,
+	)
+
+	require.NoError(t, <-published)
+	require.NoError(t, err)
+	assert.Equal(t, token, cfg.AuthToken)
+	assert.True(t, cfg.RequireAuth)
+	assert.Equal(t, TransportHTTP, tr.Mode)
+	assert.Equal(t, "http://"+net.JoinHostPort(
+		newHost, strconv.Itoa(newPort),
+	), tr.URL)
+}
+
+func TestWaitForBackgroundLaunchBeforeArchiveWriteRejectsFileDataDir(
+	t *testing.T,
+) {
+	dataDir := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(dataDir, []byte("not a dir"), 0o600))
+
+	waited, err := WaitForBackgroundLaunchBeforeArchiveWrite(
+		t.Context(), dataDir, time.Second,
+	)
+
+	require.Error(t, err)
+	assert.False(t, waited)
+	assert.Contains(t, err.Error(), "not a directory")
+}
+
+func TestEnsureTransportContextCancelDuringStartupWait(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimestate.MarkDaemonStarting(t.Context(), dir)
+	t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	stubWaitForDaemonStartupForTransport(t, func(
+		gotCtx context.Context,
+		dataDir string,
+		_ time.Duration,
+		_ ...string,
+	) bool {
+		assert.Equal(t, dir, dataDir)
+		cancel()
+		<-gotCtx.Done()
+		runtimestate.UnmarkDaemonStarting(dataDir)
+		return false
+	})
+
+	forbidStartBackgroundServeForTransport(t,
+		"canceled startup wait must not start a daemon")
+
+	cfg := config.Config{DataDir: dir}
+	_, err := EnsureTransport(
+		ctx, &cfg, IntentArchiveWrite, time.Second,
+	)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// TestEnsureTransport_ArchiveWriteNoDaemonEnvNamesIncompatibleDaemon covers
+// a writer running with AGENTSVIEW_NO_DAEMON=1 that finds a live daemon on a
+// newer data version. The env var forbids replacing the daemon, so the write
+// must fail, and the error must name the data-version mismatch rather than
+// claim the daemon is not responding.
+func TestEnsureTransport_ArchiveWriteNoDaemonEnvNamesIncompatibleDaemon(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteNewerDataVersionDaemonRuntime(t, dir, host, port, "1.0.0")
+
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	clitest.SetTestVersion(t, "1.1.0")
+	forbidStopDaemonRuntimeForUpgrade(t,
+		"AGENTSVIEW_NO_DAEMON must not replace an incompatible daemon")
+	forbidStartBackgroundServeForTransport(t,
+		"AGENTSVIEW_NO_DAEMON must not start a replacement daemon")
+
+	cfg := config.Config{DataDir: dir}
+	_, err := EnsureTransport(t.Context(),
+		&cfg, IntentArchiveWrite, time.Second,
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "data version")
+	assert.Contains(t, err.Error(), "refusing to write directly")
+	assert.NotContains(t, err.Error(), "not responding")
+}
+
+func TestEnsureTransport_ArchiveWriteNoDaemonEnvUsesDirect(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	cfg := config.Config{DataDir: dir}
+	forbidStartBackgroundServeForTransport(t,
+		"AGENTSVIEW_NO_DAEMON must suppress daemon start")
+
+	tr, err := EnsureTransport(t.Context(), &cfg, IntentArchiveWrite, time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, TransportDirect, tr.Mode)
+}
+
+func TestEnsureTransport_ArchiveWriteUnreachableDaemonRefuses(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimetest.WriteUnreachableDaemonRuntime(t, dir, false)
+
+	forbidStartBackgroundServeForTransport(t,
+		"unreachable live daemon must not trigger a second start")
+
+	cfg := config.Config{DataDir: dir}
+	_, err := EnsureTransport(t.Context(), &cfg, IntentArchiveWrite, time.Second)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, cli.ErrLocalDaemonUnreachable)
+}
+
+func TestEnsureTransport_ArchiveWritePropagatesGeneratedAuthToken(t *testing.T) {
+	dir := clitest.DaemonRuntimeDir(t)
+	cfg := config.Config{DataDir: dir}
+	stubStartBackgroundServeForTransport(t, func(
+		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+	) (*runtimestate.DaemonRuntime, error) {
+		gotCfg.AuthToken = "generated"
+		return &runtimestate.DaemonRuntime{
+			Host: "127.0.0.1",
+			Port: 12345,
+		}, nil
+	})
+
+	_, err := EnsureTransport(t.Context(), &cfg, IntentArchiveWrite, time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, "generated", cfg.AuthToken)
+}
+
+func TestUrlFromDaemonRuntime_BindAllMapsToLoopback(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		host string
+		want string
+	}{
+		{"", "http://127.0.0.1:8080"},
+		{"0.0.0.0", "http://127.0.0.1:8080"},
+		{"::", "http://[::1]:8080"},
+		{"192.168.1.10", "http://192.168.1.10:8080"},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			t.Parallel()
+			got := URLFromDaemonRuntime(&runtimestate.DaemonRuntime{
+				Host: tc.host,
+				Port: 8080,
+			})
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestDaemonOriginURLStripsPathQueryFragmentAndCredentials(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "https://viewer.example:8443",
+		DaemonOriginURL("https://user:password@viewer.example:8443/viewer/?x=1#top"))
+}
+
+func TestShouldReplaceForLookup(t *testing.T) {
+	clitest.SetTestVersion(t, "1.1.0")
+	idle := time.Minute
+	for _, tc := range []struct {
+		name, daemonVersion                                string
+		collect, noSync, persistent, known, readOnly, want bool
+	}{
+		{name: "temporary", daemonVersion: "1.1.0", collect: true, noSync: true, known: true, want: true},
+		{name: "persistent", daemonVersion: "1.1.0", collect: true, noSync: true, persistent: true, known: true},
+		{name: "unknown lifetime", daemonVersion: "1.1.0", collect: true, noSync: true},
+		{name: "collecting", daemonVersion: "1.1.0", collect: true, known: true},
+		{name: "no lookup intent", daemonVersion: "1.1.0", noSync: true, known: true},
+		{name: "read only", daemonVersion: "1.1.0", collect: true, noSync: true, known: true, readOnly: true},
+		{name: "newer daemon", daemonVersion: "1.2.0", collect: true, noSync: true, known: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{Version: tc.daemonVersion}, NoSync: tc.noSync, Persistent: tc.persistent, ReadOnly: tc.readOnly}
+			if tc.known {
+				idleTimeout := idle
+				if tc.persistent {
+					idleTimeout = 0
+				}
+				rt.IdleTimeout = &idleTimeout
+			}
+			assert.Equal(t, tc.want, ShouldReplaceForLookup(t.Context(), &config.Config{CollectOnNoSync: tc.collect, DBPath: filepath.Join(t.TempDir(), "sessions.db")}, rt))
+		})
+	}
+	archivePath := filepath.Join(t.TempDir(), "sessions.db")
+	database, err := db.Open(t.Context(), archivePath)
+	require.NoError(t, err)
+	require.NoError(t, database.EnableArchiveOnly(t.Context()))
+	require.NoError(t, database.Close())
+	rt := &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{Version: "1.1.0"}, NoSync: true, IdleTimeout: &idle}
+	cfg := &config.Config{CollectOnNoSync: true, DBPath: archivePath}
+	assert.False(t, ShouldReplaceForLookup(t.Context(), cfg, rt))
+	cfg.DBPath = filepath.Join(t.TempDir(), "broken.db")
+	require.NoError(t, os.WriteFile(cfg.DBPath, []byte("not a database"), 0o600))
+	assert.False(t, ShouldReplaceForLookup(t.Context(), cfg, rt))
+}

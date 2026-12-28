@@ -17,6 +17,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -36,24 +41,6 @@ func runInsightCommand(
 	root.SetArgs(args)
 	_, err := root.ExecuteC()
 	return stdout.String(), stderr.String(), err
-}
-
-func testInsight(id int64) db.Insight {
-	project := "agentsview"
-	model := "test-model"
-	prompt := "focus"
-	return db.Insight{
-		ID:        id,
-		Type:      "daily_activity",
-		DateFrom:  "2026-09-15",
-		DateTo:    "2026-09-15",
-		Project:   &project,
-		Agent:     "claude",
-		Model:     &model,
-		Prompt:    &prompt,
-		Content:   "# Saved insight\n\nActivity summary.",
-		CreatedAt: "2026-09-16T12:00:00Z",
-	}
 }
 
 func writeInsightJSON(t *testing.T, w http.ResponseWriter, value any) {
@@ -92,8 +79,8 @@ func TestNewInsightCommand_RegistersSubcommands(t *testing.T) {
 }
 
 func TestInsightListCommand_ForwardsFiltersAndFormats(t *testing.T) {
-	first := testInsight(7)
-	second := testInsight(8)
+	first := clitest.Insight(7)
+	second := clitest.Insight(8)
 	var requestCount int
 	ts := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
@@ -169,7 +156,7 @@ func TestInsightListCommand_ForwardsFiltersAndFormats(t *testing.T) {
 }
 
 func TestInsightGetCommand_FoundAndMissing(t *testing.T) {
-	want := testInsight(42)
+	want := clitest.Insight(42)
 	ts := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
 	) {
@@ -214,7 +201,7 @@ func TestInsightGetCommand_FoundAndMissing(t *testing.T) {
 
 func TestInsightGenerateCommand_StreamsAndSaves(t *testing.T) {
 	t.Parallel()
-	want := testInsight(99)
+	want := clitest.Insight(99)
 	var ts *httptest.Server
 	ts = httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
@@ -292,8 +279,8 @@ func TestInsightGenerateCommand_DefaultTimezone(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"session", []string{"--type", "agent_analysis", "--session-id", "session-1"}, localTimezone()},
-		{"session with blank zone", []string{"--type", "agent_analysis", "--session-id", "session-1", "--timezone", "   "}, localTimezone()},
+		{"session", []string{"--type", "agent_analysis", "--session-id", "session-1"}, cli.LocalTimezone()},
+		{"session with blank zone", []string{"--type", "agent_analysis", "--session-id", "session-1", "--timezone", "   "}, cli.LocalTimezone()},
 		{"date range", []string{"--date-from", "2026-09-01", "--date-to", "2026-09-15"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -307,7 +294,7 @@ func TestInsightGenerateCommand_DefaultTimezone(t *testing.T) {
 				}
 				assert.Equal(t, tc.want, body.Timezone)
 				w.Header().Set("Content-Type", "text/event-stream")
-				_, err := io.WriteString(w, insightSSEEvent(t, "done", testInsight(99)))
+				_, err := io.WriteString(w, insightSSEEvent(t, "done", clitest.Insight(99)))
 				assert.NoError(t, err)
 			}))
 			t.Cleanup(ts.Close)
@@ -356,7 +343,7 @@ func (r insightReadError) Read([]byte) (int, error) { return 0, r.err }
 
 func TestConsumeInsightGenerateSSE_Boundaries(t *testing.T) {
 	t.Run("framing and large final frame", func(t *testing.T) {
-		want := testInsight(123)
+		want := clitest.Insight(123)
 		want.Content = strings.Repeat("x", 70*1024)
 		done, err := json.Marshal(want)
 		require.NoError(t, err)
@@ -478,7 +465,7 @@ func TestInsightTransportModes(t *testing.T) {
 			dataDir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 			var listRequests, generateRequests int
-			ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+			ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 				"/api/v1/insights": func(
 					w http.ResponseWriter, r *http.Request,
 				) {
@@ -493,14 +480,14 @@ func TestInsightTransportModes(t *testing.T) {
 					generateRequests++
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, err := io.WriteString(w, insightSSEEvent(
-						t, "done", testInsight(5),
+						t, "done", clitest.Insight(5),
 					))
 					if !assert.NoError(t, err) {
 						return
 					}
 				},
 			})
-			registerTestRuntime(t, dataDir, ts.URL, readOnly)
+			runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, readOnly)
 
 			stdout, _, err := runInsightCommand(t, "insight", "list", "--json")
 			require.NoError(t, err)
@@ -552,10 +539,10 @@ func TestInsightCommandsDiscoverBasePathDaemon(t *testing.T) {
 			t.Setenv("AGENTSVIEW_AUTH_TOKEN", token)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 			database := dbtest.OpenTestDB(t)
-			id, err := database.InsertInsight(t.Context(), testInsight(0))
+			id, err := database.InsertInsight(t.Context(), clitest.Insight(0))
 			require.NoError(t, err)
 			ts := httptest.NewUnstartedServer(nil)
-			host, port := splitTestServerURL(t, "http://"+ts.Listener.Addr().String())
+			host, port := clitest.SplitTestServerURL(t, "http://"+ts.Listener.Addr().String())
 			srv := server.New(config.Config{
 				Host: host, Port: port, DataDir: dataDir,
 				AuthToken: token, RequireAuth: token != "",
@@ -567,7 +554,7 @@ func TestInsightCommandsDiscoverBasePathDaemon(t *testing.T) {
 			ts.Config.Handler = srv.Handler()
 			ts.Start()
 			t.Cleanup(ts.Close)
-			_, err = WriteDaemonRuntimeWithAuth(
+			_, err = runtimestate.WriteDaemonRuntimeWithAuth(
 				dataDir, host, port, "test", ts.URL+"/viewer", true, token != "",
 			)
 			require.NoError(t, err)
@@ -587,7 +574,7 @@ func TestInsightCommandsDiscoverBasePathDaemon(t *testing.T) {
 
 func TestInsightCredentials(t *testing.T) {
 	var seen []string
-	ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+	ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 		"/api/v1/insights": func(w http.ResponseWriter, r *http.Request) {
 			seen = append(seen, r.Header.Get("Authorization"))
 			writeInsightJSON(t, w, insightListResponse{
@@ -619,7 +606,7 @@ func TestInsightCredentials(t *testing.T) {
 
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	registerTestRuntime(t, dataDir, ts.URL, false)
+	runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, false)
 	stdout, stderr, err = runInsightCommand(t, "insight", "list", "--json")
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer local-token", seen[2])
@@ -653,7 +640,7 @@ func TestInsightRejectedValuesExitWithValidationCode(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"invalid timezone: Nope/Nowhere"}`))
 		}))
 		t.Cleanup(srv.Close)
-		want := cliValidationExitCode
+		want := cli.ValidationExitCode
 		if status == http.StatusInternalServerError {
 			want = 1
 		}
@@ -665,7 +652,7 @@ func TestInsightRejectedValuesExitWithValidationCode(t *testing.T) {
 				var stdout, stderr bytes.Buffer
 				err := executeCLIWithLegacyFlagCompat(append(args, "--server", srv.URL), &stdout, &stderr)
 				require.Error(t, err)
-				assert.Equal(t, want, reportCLIError(err, &stderr))
+				assert.Equal(t, want, cli.ReportError(err, &stderr))
 				assert.Empty(t, stdout.String())
 				assert.Contains(t, stderr.String(), "invalid timezone: Nope/Nowhere")
 			})
@@ -677,7 +664,7 @@ func TestInsightContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	response, err := doInsightRequest(
-		ctx, transport{Mode: transportHTTP, URL: "http://127.0.0.1:1"},
+		ctx, daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: "http://127.0.0.1:1"},
 		"", http.MethodGet, "/api/v1/insights", nil, nil,
 	)
 	if response != nil {
@@ -689,7 +676,7 @@ func TestInsightContextCancellation(t *testing.T) {
 
 func TestInsightHumanOutputSanitizesStoredFields(t *testing.T) {
 	t.Parallel()
-	value := testInsight(17)
+	value := clitest.Insight(17)
 	value.Project = new("project\x1b[31m")
 	value.Content = "safe\r\x1b[2Jcontent"
 	var out bytes.Buffer
@@ -711,7 +698,7 @@ func TestInsightHumanOutputOmitsNilAndEmptyModelPrompt(t *testing.T) {
 		{name: "empty", model: &empty, prompt: &empty},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			value := testInsight(18)
+			value := clitest.Insight(18)
 			value.Model = tc.model
 			value.Prompt = tc.prompt
 			var out bytes.Buffer
