@@ -443,12 +443,12 @@ func TestSessionDiagnoseLongGrowingArchive(t *testing.T) {
 			from, _ := strconv.Atoi(r.URL.Query().Get("from"))
 			assert.Empty(t, r.URL.Query().Get("expected_revision"))
 			messages := []db.Message{}
-			for i := from; i < min(from+1000, 10003); i++ {
+			for i := from; i < min(from+1000, 2003); i++ {
 				m := db.Message{Ordinal: i, Content: "private transcript"}
-				if i >= 9999 {
+				if i >= 1999 {
 					m.ToolCalls = []db.ToolCall{{ToolName: "read", InputJSON: "private arguments", ResultContentLength: 12345}}
 				}
-				if i == 10002 {
+				if i == 2002 {
 					m.HasContextTokens, m.ContextTokens, m.IsCompactBoundary = true, 90000, true
 				}
 				messages = append(messages, m)
@@ -465,9 +465,9 @@ func TestSessionDiagnoseLongGrowingArchive(t *testing.T) {
 	require.NoError(t, err)
 	var report sessionDiagnosis
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
-	assert.Equal(t, []int{10002}, report.Compactions)
-	assert.Equal(t, []diagnosisContext{{Ordinal: 10002, ContextTokens: 90000}}, report.Context)
-	assert.Equal(t, []diagnosisRetry{{Tool: "read", Count: 4, FirstOrdinal: 9999, LastOrdinal: 10002}}, report.RetryRuns)
+	assert.Equal(t, []int{2002}, report.Compactions)
+	assert.Equal(t, []diagnosisContext{{Ordinal: 2002, ContextTokens: 90000}}, report.Context)
+	assert.Equal(t, []diagnosisRetry{{Tool: "read", Count: 4, FirstOrdinal: 1999, LastOrdinal: 2002}}, report.RetryRuns)
 	require.Len(t, report.LargeResults, 4)
 	assert.Equal(t, 12345, report.LargeResults[0].ResultLength)
 	assert.NotContains(t, out, "private")
