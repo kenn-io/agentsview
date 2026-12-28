@@ -423,7 +423,7 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "example-secret")
 	t.Setenv("AGENTSVIEW_AUTH_TOKEN", "example-secret-auth")
 	t.Setenv("PGPASSWORD", "example-secret-password")
-	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example-secret@db.example.com/archive")
+	t.Setenv("AGENTSVIEW_PG_URL", "$WORK_PG_URL")
 	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
 	require.NoError(t, err, out)
 	got, err := os.ReadFile(path)
@@ -441,9 +441,9 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		"CUSTOM_VAR", "AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
 		"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
-		"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "AGENTSVIEW_PG_SCHEMA",
+		"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "WORK_PG_URL", "AGENTSVIEW_PG_SCHEMA",
 		"AGENTSVIEW_MODE", "AGENTSVIEW_AUTH_TOKEN", "AGENTSVIEW_AUTH_TOKEN_FILE",
-		"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE",
+		"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGTARGETSESSIONATTRS",
 		"PGSERVICE", "PGSERVICEFILE", "PGSSLMODE", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGSSLPASSWORD",
 	}, entry.EnvVars)
 	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")

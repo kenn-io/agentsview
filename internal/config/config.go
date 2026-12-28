@@ -4606,7 +4606,7 @@ func IsEnvDependentURL(s string) bool {
 // PGURLEnvNames lists the variables that expandBracedEnv would read from the
 // configured PostgreSQL URLs. It returns names only and never looks them up.
 func (c *Config) PGURLEnvNames() []string {
-	urls := []string{c.PG.URL}
+	urls := []string{c.PG.URL, c.pgEnvOverrides.URL}
 	for _, target := range c.PGTargets {
 		urls = append(urls, target.URL)
 	}
