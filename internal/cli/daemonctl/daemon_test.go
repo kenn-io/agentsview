@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -1075,7 +1076,7 @@ func TestDaemonStartPromotesAutomaticDaemon(t *testing.T) {
 		t.Run(fmt.Sprintf("fallback=%v/contention=%v", tc.fallback, tc.contended), func(t *testing.T) {
 			dir := clitest.DataDir(t)
 			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), Host: "127.0.0.1", PublicURL: "http://viewer.example.test"}
-			database, err := db.Open(t.Context(), cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			defer database.Close()
 			ts := httptest.NewUnstartedServer(nil)

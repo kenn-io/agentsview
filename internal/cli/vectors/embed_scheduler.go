@@ -11,16 +11,17 @@ import (
 	stdsync "sync"
 	"time"
 
-	"go.kenn.io/kit/embedlocal"
-	"go.kenn.io/kit/embedmodel"
-	kitvec "go.kenn.io/kit/vector"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/vector"
+	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedmodel"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 // EmbedDebounceInterval bounds the wait from the first sync-completion signal.
@@ -392,7 +393,7 @@ type searcherAdapter struct {
 type recallSearcherAdapter struct {
 	ix       *vector.Index
 	enc      kitvec.EncodeFunc
-	database *db.DB
+	database *archivedb.DB
 	cfg      config.Config
 }
 
@@ -487,7 +488,7 @@ func (a recallSearcherAdapter) revisionFresh(completed, want string) bool {
 	if maxLag <= 0 {
 		return false
 	}
-	lag, ok := db.RecallCorpusRevisionLag(completed, want)
+	lag, ok := recalldb.RecallCorpusRevisionLag(completed, want)
 	return ok && lag >= 0 && lag <= int64(maxLag)
 }
 
@@ -766,7 +767,7 @@ func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterva
 // SetupVectorServing acquires vectors.write.lock, opens vectors.db
 // read-write, builds the embeddings encoder and Manager, wires database's
 // semantic searcher, and constructs the after-sync scheduler. database is
-// passed directly as the Manager's UnitSource since *db.DB already
+// passed directly as the Manager's UnitSource since *archivedb.DB already
 // implements vector.UnitSource.
 //
 // The write lock is held for the daemon's lifetime (released by the
@@ -778,7 +779,7 @@ func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterva
 // briefly and, failing that, disables vector serving for this run — logging
 // a warning — rather than blocking or failing daemon startup.
 func SetupVectorServing(
-	ctx context.Context, cfg config.Config, database *db.DB,
+	ctx context.Context, cfg config.Config, database *archivedb.DB,
 	idle *server.IdleTracker,
 ) (VectorServing, error) {
 	if cfg.HostedRawMode() {
@@ -999,7 +1000,7 @@ func recallBackstop(cfg config.Config, configured time.Duration) time.Duration {
 // no-op cases above, and the degraded-on-error case); otherwise the
 // caller must call it when done with d to release the read-only index
 // handle.
-func InstallDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.DB) func() error {
+func InstallDirectVectorSearcher(ctx context.Context, cfg config.Config, d *archivedb.DB) func() error {
 	if cfg.HostedRawMode() || cfg.ArchiveContent.UsageOnly() || d.ArchiveContent().UsageOnly() || !cfg.Vector.Enabled {
 		return nil
 	}

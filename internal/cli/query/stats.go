@@ -19,7 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/kit/consolewindow"
@@ -409,7 +409,7 @@ func printAgentPortfolio(w io.Writer, s *service.SessionStats) {
 	fmt.Fprintln(w)
 }
 
-func printCacheEconomics(w io.Writer, c *db.StatsCacheEconomics) {
+func printCacheEconomics(w io.Writer, c *analyticsdb.StatsCacheEconomics) {
 	fmt.Fprintln(w, "Cache economics")
 	fmt.Fprintf(w, "  Overall hit ratio:   %.2f\n",
 		c.CacheHitRatio.Overall)
@@ -419,7 +419,7 @@ func printCacheEconomics(w io.Writer, c *db.StatsCacheEconomics) {
 	fmt.Fprintln(w)
 }
 
-func printAdoption(w io.Writer, a *db.StatsAdoption) {
+func printAdoption(w io.Writer, a *analyticsdb.StatsAdoption) {
 	fmt.Fprintln(w, "Adoption (claude-only)")
 	fmt.Fprintf(w, "  Plan mode rate:      %.0f%%\n",
 		a.PlanModeRate*100)
@@ -449,7 +449,7 @@ func printTemporal(w io.Writer, s *service.SessionStats) {
 	fmt.Fprintln(w)
 }
 
-func printOutcomeStats(w io.Writer, o *db.StatsOutcomeStats) {
+func printOutcomeStats(w io.Writer, o *analyticsdb.StatsOutcomeStats) {
 	fmt.Fprintln(w, "Outcome stats (git)")
 	fmt.Fprintf(w, "  Repos active:        %s\n", fmtInt(o.ReposActive))
 	fmt.Fprintf(w, "  Commits:             %s\n", fmtInt(o.Commits))
@@ -475,7 +475,7 @@ func printOutcomeStats(w io.Writer, o *db.StatsOutcomeStats) {
 	fmt.Fprintln(w)
 }
 
-func printOutcomes(w io.Writer, o *db.StatsOutcomes) {
+func printOutcomes(w io.Writer, o *analyticsdb.StatsOutcomes) {
 	fmt.Fprintln(w, "Outcomes")
 	fmt.Fprintf(w, "  Success / Failure / Unknown: %s / %s / %s\n",
 		fmtInt(o.Success), fmtInt(o.Failure), fmtInt(o.Unknown))
@@ -492,7 +492,7 @@ func printOutcomes(w io.Writer, o *db.StatsOutcomes) {
 	fmt.Fprintln(w)
 }
 
-func printCodeAttribution(w io.Writer, c *db.CodeAttribution) {
+func printCodeAttribution(w io.Writer, c *analyticsdb.CodeAttribution) {
 	fmt.Fprintln(w, "Code attribution")
 	for _, source := range c.Sources {
 		printCodeAttributionSource(w, source)
@@ -500,7 +500,7 @@ func printCodeAttribution(w io.Writer, c *db.CodeAttribution) {
 	fmt.Fprintln(w)
 }
 
-func printCodeAttributionSource(w io.Writer, s db.CodeAttributionSource) {
+func printCodeAttributionSource(w io.Writer, s analyticsdb.CodeAttributionSource) {
 	fmt.Fprintf(w, "  Source:             %s\n", s.Provider)
 	if s.Status != "" {
 		fmt.Fprintf(w, "  Status:             %s\n", s.Status)
@@ -523,7 +523,7 @@ func printCodeAttributionSource(w io.Writer, s db.CodeAttributionSource) {
 	}
 }
 
-func PrintCursorAttributionMetrics(w io.Writer, c *db.CursorAttributionMetrics) {
+func PrintCursorAttributionMetrics(w io.Writer, c *analyticsdb.CursorAttributionMetrics) {
 	fmt.Fprintf(w, "  Scored commits:      %s\n",
 		fmtInt64(c.ScoredCommits))
 	fmt.Fprintf(w, "  Lines added/deleted: %s / %s\n",
@@ -654,7 +654,7 @@ func validateStatsCLIWindow(since, until, timezone string) error {
 		if point.value == "" {
 			continue
 		}
-		if _, err := db.ParseWindowPoint(point.value, now); err != nil {
+		if _, err := analyticsdb.ParseWindowPoint(point.value, now); err != nil {
 			return cli.ValidationError(fmt.Errorf("invalid --%s: %w", point.name, err), "use --"+point.name+" with Nd, Nh, YYYY-MM-DD, or RFC3339")
 		}
 	}

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
@@ -25,7 +27,7 @@ func TestNewService_DirectMode(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "sessions.db")
-	seed, err := db.Open(t.Context(), dbPath)
+	seed, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	seed.Close()
 	cfg := config.Config{DBPath: dbPath}
@@ -43,7 +45,7 @@ func TestNewService_DirectReadOnly(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "sessions.db")
-	seed, err := db.Open(t.Context(), dbPath)
+	seed, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	seed.Close()
 	cfg := config.Config{DBPath: dbPath}
@@ -117,7 +119,7 @@ func TestNewServiceDocbankConfigured(t *testing.T) {
 		t.Run(fmt.Sprintf("%s/invalid=%t", mode, tc.invalid), func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "sessions.db")
-			seed, err := db.Open(t.Context(), path)
+			seed, err := archivedb.Wrap(db.Open(t.Context(), path))
 			require.NoError(t, err)
 			defer seed.Close()
 			require.NoError(t, seed.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "codex", Project: "example"}))

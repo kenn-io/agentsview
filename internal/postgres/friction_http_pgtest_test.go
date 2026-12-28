@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -46,13 +46,13 @@ func TestFrictionRoutesOnPostgres(t *testing.T) {
 	}
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
-	require.NoError(t, store.SaveFrictionDigest(ctx, db.FrictionDigest{
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
 		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
 		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
 		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "s", RunID: "r",
-	}, []db.FrictionDigestSubject{{SubjectID: "claude:s1", Date: "2026-09-14", SubjectKind: "session"}},
-		[]db.FrictionPatternUpdate{{Fingerprint: "fl1:x", Kind: "error", Title: "t", Date: "2026-09-14", SubjectID: "claude:s1", Occurrences: 1}}))
+	}, []frictiondb.FrictionDigestSubject{{SubjectID: "claude:s1", Date: "2026-09-14", SubjectKind: "session"}},
+		[]frictiondb.FrictionPatternUpdate{{Fingerprint: "fl1:x", Kind: "error", Title: "t", Date: "2026-09-14", SubjectID: "claude:s1", Occurrences: 1}}))
 
 	handler := server.New(config.Config{Host: "127.0.0.1", DataDir: dataDir}, store, nil).Handler()
 	get := func(path string) *httptest.ResponseRecorder {
@@ -82,10 +82,10 @@ func TestFrictionRoutesOnPostgres(t *testing.T) {
 	w := get("/api/v1/friction/groups?session_id=claude:s1&limit=1")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var groups struct {
-		Groups []db.FrictionErrorGroup `json:"groups"`
+		Groups []frictiondb.FrictionErrorGroup `json:"groups"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &groups))
-	assert.Equal(t, []db.FrictionErrorGroup{{GroupKey: "fg1:test", ToolName: "Bash", Title: "t", SessionID: "claude:s1", MessageOrdinal: 1, OccurrenceCount: 1, SessionCount: 1}}, groups.Groups)
+	assert.Equal(t, []frictiondb.FrictionErrorGroup{{GroupKey: "fg1:test", ToolName: "Bash", Title: "t", SessionID: "claude:s1", MessageOrdinal: 1, OccurrenceCount: 1, SessionCount: 1}}, groups.Groups)
 	w = get("/api/v1/friction/groups?session_id=unknown")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"groups":[]`)

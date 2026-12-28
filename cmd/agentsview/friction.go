@@ -25,7 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/server"
@@ -647,9 +647,9 @@ func printFrictionFindings(w io.Writer, page *service.FrictionFindingPage) error
 // keeps it.
 func frictionFilingLabel(state string) string {
 	switch state {
-	case db.FrictionFilingNeedsPerson:
+	case frictiondb.FrictionFilingNeedsPerson:
 		return "(file or link)"
-	case db.FrictionFilingPaused:
+	case frictiondb.FrictionFilingPaused:
 		return "-"
 	default:
 		return "(" + state + ")"

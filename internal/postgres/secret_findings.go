@@ -6,15 +6,17 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // ListSecretFindings returns findings joined to their sessions, filtered.
-// It mirrors internal/db/secret_findings_list.go using PostgreSQL idioms.
+// It mirrors internal/db/annotationdb/secret_findings_list.go using PostgreSQL idioms.
 func (s *Store) ListSecretFindings(
-	ctx context.Context, f db.SecretFindingFilter,
-) (db.SecretFindingPage, error) {
-	if f.Limit <= 0 || f.Limit > db.MaxContentSearchLimit {
-		f.Limit = db.DefaultContentSearchLimit
+	ctx context.Context, f annotationdb.SecretFindingFilter,
+) (annotationdb.SecretFindingPage, error) {
+	if f.Limit <= 0 || f.Limit > searchdb.MaxContentSearchLimit {
+		f.Limit = searchdb.DefaultContentSearchLimit
 	}
 
 	pb := &paramBuilder{}
@@ -80,14 +82,14 @@ func (s *Store) ListSecretFindings(
 
 	rows, err := s.pg.QueryContext(ctx, query, pb.args...)
 	if err != nil {
-		return db.SecretFindingPage{},
+		return annotationdb.SecretFindingPage{},
 			fmt.Errorf("listing findings: %w", err)
 	}
 	defer rows.Close()
 
-	out := make([]db.SecretFindingRow, 0, f.Limit+1)
+	out := make([]annotationdb.SecretFindingRow, 0, f.Limit+1)
 	for rows.Next() {
-		var r db.SecretFindingRow
+		var r annotationdb.SecretFindingRow
 		if err := rows.Scan(
 			&r.SessionID, &r.RuleName, &r.Confidence,
 			&r.LocationKind, &r.MessageOrdinal,
@@ -96,16 +98,16 @@ func (s *Store) ListSecretFindings(
 			&r.RedactedMatch, &r.RulesVersion,
 			&r.Project, &r.Agent,
 		); err != nil {
-			return db.SecretFindingPage{},
+			return annotationdb.SecretFindingPage{},
 				fmt.Errorf("scan finding row: %w", err)
 		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
-		return db.SecretFindingPage{}, err
+		return annotationdb.SecretFindingPage{}, err
 	}
 
-	page := db.SecretFindingPage{Findings: out}
+	page := annotationdb.SecretFindingPage{Findings: out}
 	if len(out) > f.Limit {
 		page.Findings = out[:f.Limit]
 		page.NextCursor = f.Cursor + f.Limit
@@ -123,6 +125,6 @@ func (s *Store) SecretFindingSource(
 		return "", false,
 			fmt.Errorf("loading messages for finding source: %w", err)
 	}
-	text, ok := db.FindingSourceFromMessages(msgs, f)
+	text, ok := annotationdb.FindingSourceFromMessages(msgs, f)
 	return text, ok, nil
 }

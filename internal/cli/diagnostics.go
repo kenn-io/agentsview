@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
@@ -347,9 +348,9 @@ func ApplyCLIRecovery(cmd *cobra.Command, err error, d *DiagnosticError) {
 		d.Hint = "check the embeddings server, or use --fts for keyword search (without --scope)"
 		return
 	}
-	if ok && status == http.StatusServiceUnavailable && strings.HasPrefix(message, db.SearchRebuildReason) {
+	if ok && status == http.StatusServiceUnavailable && strings.HasPrefix(message, searchdb.SearchRebuildReason) {
 		d.Kind, d.code = "unavailable", UnavailableExitCode
-		d.Display, d.Hint = db.SearchRebuildReason, "try again when it finishes"
+		d.Display, d.Hint = searchdb.SearchRebuildReason, "try again when it finishes"
 		return
 	}
 	if ok {

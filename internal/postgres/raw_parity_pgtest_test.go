@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -977,7 +978,7 @@ func TestCompareRawParityTwoSchemaEndToEnd(t *testing.T) {
 	codexOracle, codexEngine := rawtest.Oracle(t, parser.AgentCodex, codexRoot, "", "")
 	require.Equal(t, 1, rawtest.SyncOracle(t, codexEngine))
 
-	for _, oracle := range []*db.DB{claudeOracle, codexOracle} {
+	for _, oracle := range []*archivedb.DB{claudeOracle, codexOracle} {
 		syncer, err := New(t.Context(), dsn, legacySchema, oracle, "capture-device", false, storage.PusherOptions{})
 		require.NoError(t, err)
 		t.Cleanup(func() { assert.NoError(t, syncer.Close()) })

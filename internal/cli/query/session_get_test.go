@@ -16,9 +16,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
@@ -195,7 +199,7 @@ func TestResolveServiceSessionIDOldServerEmpty(t *testing.T) {
 	assert.Equal(t, []string{"/api/v1/session-ids/resolve", "/api/v1/sessions/abc", "/api/v1/sessions/openclaude:abc", "/api/v1/sessions/cowork:abc", "/api/v1/sessions/codex:abc"}, paths)
 }
 
-type trashedSuffixStore struct{ db.Store }
+type trashedSuffixStore struct{ archivedb.Store }
 
 func (trashedSuffixStore) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
 	return nil, db.ErrSessionTrashed
@@ -228,7 +232,7 @@ func (s *stubGetService) ChildSessions(context.Context, string) ([]db.Session, e
 	panic("ChildSessions not expected")
 }
 
-func (s *stubGetService) RecentFileActivity(context.Context, service.RecentFileActivityFilter) (*db.RecentFileActivityResult, error) {
+func (s *stubGetService) RecentFileActivity(context.Context, service.RecentFileActivityFilter) (*analyticsdb.RecentFileActivityResult, error) {
 	panic("RecentFileActivity not expected")
 }
 
@@ -236,23 +240,23 @@ func (s *stubGetService) ActivityReport(context.Context, service.ActivityReportR
 	panic("ActivityReport not expected")
 }
 
-func (s *stubGetService) TermTrends(context.Context, service.TermTrendsRequest) (*db.TrendsTermsResponse, error) {
+func (s *stubGetService) TermTrends(context.Context, service.TermTrendsRequest) (*analyticsdb.TrendsTermsResponse, error) {
 	panic("TermTrends not expected")
 }
 
-func (s *stubGetService) ToolAnalytics(context.Context, service.AnalyticsRequest) (*db.ToolsAnalyticsResponse, error) {
+func (s *stubGetService) ToolAnalytics(context.Context, service.AnalyticsRequest) (*analyticsdb.ToolsAnalyticsResponse, error) {
 	panic("ToolAnalytics not expected")
 }
 
-func (s *stubGetService) SkillAnalytics(context.Context, service.SkillAnalyticsRequest) (*db.SkillsAnalyticsResponse, error) {
+func (s *stubGetService) SkillAnalytics(context.Context, service.SkillAnalyticsRequest) (*analyticsdb.SkillsAnalyticsResponse, error) {
 	panic("SkillAnalytics not expected")
 }
 
-func (s *stubGetService) SignalAnalytics(context.Context, service.AnalyticsRequest) (*db.SignalsAnalyticsResponse, error) {
+func (s *stubGetService) SignalAnalytics(context.Context, service.AnalyticsRequest) (*analyticsdb.SignalsAnalyticsResponse, error) {
 	panic("SignalAnalytics not expected")
 }
 
-func (s *stubGetService) SignalSessions(context.Context, service.SignalSessionsRequest) (*db.SignalSessionsResponse, error) {
+func (s *stubGetService) SignalSessions(context.Context, service.SignalSessionsRequest) (*analyticsdb.SignalSessionsResponse, error) {
 	panic("SignalSessions not expected")
 }
 
@@ -296,7 +300,7 @@ func (s *stubGetService) ListRecallEntries(context.Context, service.RecallFilter
 	panic("ListRecallEntries not expected")
 }
 
-func (s *stubGetService) GetRecallEntry(context.Context, string) (*db.RecallEntry, error) {
+func (s *stubGetService) GetRecallEntry(context.Context, string) (*recalldb.RecallEntry, error) {
 	panic("GetRecallEntry not expected")
 }
 
@@ -304,7 +308,7 @@ func (s *stubGetService) QueryRecallEntries(context.Context, service.RecallQuery
 	panic("QueryRecallEntries not expected")
 }
 
-func (s *stubGetService) ImportRecallEntries(context.Context, io.Reader, db.RecallImportOptions) (*db.RecallImportResult, error) {
+func (s *stubGetService) ImportRecallEntries(context.Context, io.Reader, recalldb.RecallImportOptions) (*recalldb.RecallImportResult, error) {
 	panic("ImportRecallEntries not expected")
 }
 
@@ -976,10 +980,10 @@ func TestCodebuffMachineMatches_EmptyFilter(t *testing.T) {
 	), "empty filter must still reject mismatched machines")
 }
 
-func (s *stubGetService) SessionCommits(context.Context, string) (*db.SessionCommitList, error) {
+func (s *stubGetService) SessionCommits(context.Context, string) (*annotationdb.SessionCommitList, error) {
 	panic("SessionCommits not expected")
 }
 
-func (s *stubGetService) CommitSessions(context.Context, []string, string) (*db.CommitSessionList, error) {
+func (s *stubGetService) CommitSessions(context.Context, []string, string) (*annotationdb.CommitSessionList, error) {
 	panic("CommitSessions not expected")
 }

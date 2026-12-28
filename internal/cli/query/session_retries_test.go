@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -17,7 +18,7 @@ import (
 
 func TestSessionRetries(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	archive, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	archive, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = archive.Close() })
 	start := time.Date(2026, 2, 1, 14, 0, 0, 0, time.UTC)
@@ -76,7 +77,7 @@ func TestSessionRetries(t *testing.T) {
 
 func TestSessionRetriesFromRevertPage(t *testing.T) {
 	ctx := t.Context()
-	archive, err := db.Open(ctx, filepath.Join(clitest.NewAgentDataDir(t), "sessions.db"))
+	archive, err := archivedb.Wrap(db.Open(ctx, filepath.Join(clitest.NewAgentDataDir(t), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 
@@ -172,7 +173,7 @@ func TestSessionRetriesFromRevertPageWithoutRoot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			archive, err := db.Open(ctx, filepath.Join(clitest.NewAgentDataDir(t), "sessions.db"))
+			archive, err := archivedb.Wrap(db.Open(ctx, filepath.Join(clitest.NewAgentDataDir(t), "sessions.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, archive.Close()) })
 			home := t.TempDir()

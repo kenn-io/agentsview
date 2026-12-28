@@ -17,7 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -41,7 +41,7 @@ func newDBCommand() *cobra.Command {
 }
 
 func newDBCompactCommand() *cobra.Command {
-	var options db.CompactOptions
+	var options rebuilddb.CompactOptions
 	var dryRun, yes bool
 	cmd := &cobra.Command{
 		Use:          "compact",
@@ -101,15 +101,15 @@ func newDBCompactCommand() *cobra.Command {
 	return cmd
 }
 
-func estimateDBCompact(ctx context.Context, cfg config.Config) (db.CompactEstimate, error) {
+func estimateDBCompact(ctx context.Context, cfg config.Config) (rebuilddb.CompactEstimate, error) {
 	database, err := daemonctl.OpenReadOnlyDB(ctx, cfg)
 	if err != nil {
-		return db.CompactEstimate{}, fmt.Errorf("opening archive for compaction estimate: %w", err)
+		return rebuilddb.CompactEstimate{}, fmt.Errorf("opening archive for compaction estimate: %w", err)
 	}
 	defer database.Close()
 	estimate, err := database.EstimateCompact(ctx)
 	if err != nil {
-		return db.CompactEstimate{}, fmt.Errorf("estimating archive compaction: %w", err)
+		return rebuilddb.CompactEstimate{}, fmt.Errorf("estimating archive compaction: %w", err)
 	}
 	return estimate, nil
 }
@@ -139,8 +139,8 @@ func runDBCompactDryRun(
 }
 
 func runDBCompact(
-	ctx context.Context, cfg config.Config, options db.CompactOptions,
-) (db.CompactResult, error) {
+	ctx context.Context, cfg config.Config, options rebuilddb.CompactOptions,
+) (rebuilddb.CompactResult, error) {
 	// Probe for an existing daemon without auto-starting one: a daemon booted
 	// only for maintenance would still run its deferred startup sync at
 	// archive scale and then stay resident. With no daemon, the command owns
@@ -149,11 +149,11 @@ func runDBCompact(
 		ctx, &cfg, daemonctl.BackgroundAutoStartReadyTimeout,
 	)
 	if err != nil {
-		return db.CompactResult{}, fmt.Errorf("resolving archive transport: %w", err)
+		return rebuilddb.CompactResult{}, fmt.Errorf("resolving archive transport: %w", err)
 	}
 	delegate, err := decideCompactRoute(tr, options.StagingDir)
 	if err != nil {
-		return db.CompactResult{}, err
+		return rebuilddb.CompactResult{}, err
 	}
 	if delegate {
 		return requestDBCompact(ctx, tr, cfg.AuthToken, options)
@@ -192,26 +192,26 @@ func decideCompactRoute(tr daemonctl.Transport, stagingDir string) (delegate boo
 }
 
 func runDBCompactDirect(
-	ctx context.Context, cfg config.Config, options db.CompactOptions,
-) (db.CompactResult, error) {
+	ctx context.Context, cfg config.Config, options rebuilddb.CompactOptions,
+) (rebuilddb.CompactResult, error) {
 	database, lock, err := daemonctl.OpenWriteDB(ctx, cfg)
 	if err != nil {
-		return db.CompactResult{}, fmt.Errorf("opening archive for compaction: %w", err)
+		return rebuilddb.CompactResult{}, fmt.Errorf("opening archive for compaction: %w", err)
 	}
 	defer daemonctl.CloseWriteDB(database, lock)
 	return database.Compact(ctx, options)
 }
 
 func requestDBCompact(
-	ctx context.Context, tr daemonctl.Transport, authToken string, options db.CompactOptions,
-) (db.CompactResult, error) {
+	ctx context.Context, tr daemonctl.Transport, authToken string, options rebuilddb.CompactOptions,
+) (rebuilddb.CompactResult, error) {
 	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
 	if err != nil {
-		return db.CompactResult{}, err
+		return rebuilddb.CompactResult{}, err
 	}
 	response, err := api.PostAPIV1DataCompactStreamWithResponse(ctx, &apiclient.PostAPIV1DataCompactRequestOptions{Body: &apiclient.DataCompactRequest{KeepBackup: new(options.KeepBackup)}})
 	if response == nil {
-		return db.CompactResult{}, err
+		return rebuilddb.CompactResult{}, err
 	}
 	resp := response.HTTPResponse
 	defer resp.Body.Close()
@@ -223,29 +223,29 @@ func requestDBCompact(
 		if api.Error == "" {
 			api.Error = resp.Status
 		}
-		return db.CompactResult{}, fmt.Errorf("archive compaction: %s", api.Error)
+		return rebuilddb.CompactResult{}, fmt.Errorf("archive compaction: %s", api.Error)
 	}
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		if err != nil {
-			return db.CompactResult{}, err
+			return rebuilddb.CompactResult{}, err
 		}
-		result, err := query.ConsumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
+		result, err := query.ConsumeDaemonPushEvents[rebuilddb.CompactResult](response.Stream200, options.Progress)
 		if incomplete, ok := errors.AsType[storage.PushNotStartedError](err); ok {
 			return result, fmt.Errorf("lost the daemon's compaction stream, so the compaction outcome is unknown, including whether saving resumed; restart the daemon to finish or roll back an interrupted compaction: %w", incomplete.Err)
 		}
 		return result, err
 	}
 	if len(response.Body) == 0 {
-		return db.CompactResult{}, fmt.Errorf("decode archive compaction result: %w", io.ErrUnexpectedEOF)
+		return rebuilddb.CompactResult{}, fmt.Errorf("decode archive compaction result: %w", io.ErrUnexpectedEOF)
 	}
-	var result db.CompactResult
+	var result rebuilddb.CompactResult
 	if err := json.Unmarshal(response.Body, &result); err != nil {
-		return db.CompactResult{}, fmt.Errorf("decode archive compaction result: %w", err)
+		return rebuilddb.CompactResult{}, fmt.Errorf("decode archive compaction result: %w", err)
 	}
 	return result, nil
 }
 
-func writeDBCompactResult(out io.Writer, result db.CompactResult, jsonOutput bool) error {
+func writeDBCompactResult(out io.Writer, result rebuilddb.CompactResult, jsonOutput bool) error {
 	if jsonOutput {
 		return json.MarshalEncode(jsontext.NewEncoder(out), result)
 	}
@@ -281,7 +281,7 @@ func newCompactProgressPrinter(out io.Writer, now func() time.Time) *compactProg
 	return &compactProgressPrinter{out: out, now: now, started: now()}
 }
 
-func (p *compactProgressPrinter) Print(progress db.CompactProgress) {
+func (p *compactProgressPrinter) Print(progress rebuilddb.CompactProgress) {
 	line := fmt.Sprintf("[%s] %s", p.now().Sub(p.started).Round(time.Second), compactPhaseLabel(progress.Phase))
 	if progress.TotalBytes > 0 {
 		line += fmt.Sprintf(": %s of about %s", cli.FormatBytes(progress.Bytes), cli.FormatBytes(progress.TotalBytes))

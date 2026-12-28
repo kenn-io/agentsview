@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
@@ -29,6 +28,10 @@ import (
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	mcpserver "go.kenn.io/agentsview/internal/mcp"
 	"go.kenn.io/agentsview/internal/service"
@@ -369,8 +372,8 @@ func (s *mcpDaemonService) FrictionFindings(
 
 func (s *mcpDaemonService) FrictionErrorGroups(
 	ctx context.Context, sessionID string, limit int,
-) ([]db.FrictionErrorGroup, error) {
-	return mcpFrictionCall(ctx, s, func(fs service.FrictionService) ([]db.FrictionErrorGroup, error) {
+) ([]frictiondb.FrictionErrorGroup, error) {
+	return mcpFrictionCall(ctx, s, func(fs service.FrictionService) ([]frictiondb.FrictionErrorGroup, error) {
 		return fs.FrictionErrorGroups(ctx, sessionID, limit)
 	})
 }
@@ -535,8 +538,8 @@ func (s *mcpDaemonService) ChildSessions(
 
 func (s *mcpDaemonService) RecentFileActivity(
 	ctx context.Context, f service.RecentFileActivityFilter,
-) (*db.RecentFileActivityResult, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecentFileActivityResult, error) {
+) (*analyticsdb.RecentFileActivityResult, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.RecentFileActivityResult, error) {
 		return svc.RecentFileActivity(ctx, f)
 	})
 }
@@ -551,40 +554,40 @@ func (s *mcpDaemonService) ActivityReport(
 
 func (s *mcpDaemonService) ToolAnalytics(
 	ctx context.Context, req service.AnalyticsRequest,
-) (*db.ToolsAnalyticsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.ToolsAnalyticsResponse, error) {
+) (*analyticsdb.ToolsAnalyticsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.ToolsAnalyticsResponse, error) {
 		return svc.ToolAnalytics(ctx, req)
 	})
 }
 
 func (s *mcpDaemonService) SkillAnalytics(
 	ctx context.Context, req service.SkillAnalyticsRequest,
-) (*db.SkillsAnalyticsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SkillsAnalyticsResponse, error) {
+) (*analyticsdb.SkillsAnalyticsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.SkillsAnalyticsResponse, error) {
 		return svc.SkillAnalytics(ctx, req)
 	})
 }
 
 func (s *mcpDaemonService) SignalAnalytics(
 	ctx context.Context, req service.AnalyticsRequest,
-) (*db.SignalsAnalyticsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SignalsAnalyticsResponse, error) {
+) (*analyticsdb.SignalsAnalyticsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.SignalsAnalyticsResponse, error) {
 		return svc.SignalAnalytics(ctx, req)
 	})
 }
 
 func (s *mcpDaemonService) TermTrends(
 	ctx context.Context, req service.TermTrendsRequest,
-) (*db.TrendsTermsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.TrendsTermsResponse, error) {
+) (*analyticsdb.TrendsTermsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.TrendsTermsResponse, error) {
 		return svc.TermTrends(ctx, req)
 	})
 }
 
 func (s *mcpDaemonService) SignalSessions(
 	ctx context.Context, req service.SignalSessionsRequest,
-) (*db.SignalSessionsResponse, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SignalSessionsResponse, error) {
+) (*analyticsdb.SignalSessionsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*analyticsdb.SignalSessionsResponse, error) {
 		return svc.SignalSessions(ctx, req)
 	})
 }
@@ -679,8 +682,8 @@ func (s *mcpDaemonService) ListRecallEntries(
 
 func (s *mcpDaemonService) GetRecallEntry(
 	ctx context.Context, id string,
-) (*db.RecallEntry, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*recalldb.RecallEntry, error) {
 		return svc.GetRecallEntry(ctx, id)
 	})
 }
@@ -694,9 +697,9 @@ func (s *mcpDaemonService) QueryRecallEntries(
 }
 
 func (s *mcpDaemonService) ImportRecallEntries(
-	ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-) (*db.RecallImportResult, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecallImportResult, error) {
+	ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+) (*recalldb.RecallImportResult, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*recalldb.RecallImportResult, error) {
 		return svc.ImportRecallEntries(ctx, r, opts)
 	})
 }
@@ -796,12 +799,14 @@ func normalizeMCPHTTPAddr(addr string, allowInsecure bool) (string, error) {
 	return trimmed, nil
 }
 
-func (s *mcpDaemonService) SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SessionCommitList, error) { return svc.SessionCommits(ctx, id) })
+func (s *mcpDaemonService) SessionCommits(ctx context.Context, id string) (*annotationdb.SessionCommitList, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*annotationdb.SessionCommitList, error) {
+		return svc.SessionCommits(ctx, id)
+	})
 }
 
-func (s *mcpDaemonService) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.CommitSessionList, error) {
+func (s *mcpDaemonService) CommitSessions(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*annotationdb.CommitSessionList, error) {
 		return svc.CommitSessions(ctx, shas, origin)
 	})
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
@@ -22,7 +23,7 @@ func TestSessionCompactions(t *testing.T) {
 		clitest.SessionSeed{ID: "second", Project: "project", Mut: func(s *db.Session) { s.EndedAt = new("2024-06-15T00:00:00Z") }},
 		clitest.SessionSeed{ID: "evener:session", Project: "project", Mut: func(s *db.Session) { s.Agent = "evener"; s.EndedAt = new("2024-06-14T00:00:00Z") }},
 	)
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "compacted", Ordinal: 1, Role: "assistant", IsSystem: true, IsCompactBoundary: true, Content: "summary"},
@@ -77,7 +78,7 @@ func TestSessionCompactionsFilters(t *testing.T) {
 		clitest.SessionSeed{ID: "keep", Project: "project", Mut: func(s *db.Session) { s.EndedAt = new("2024-06-15T00:00:00Z") }},
 		clitest.SessionSeed{ID: "omit", Project: "project", Mut: func(s *db.Session) { s.EndedAt = new("2024-06-14T00:00:00Z") }},
 	)
-	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	for id, label := range map[string]string{"a": "day,night", "b": "weekly", "keep": "day"} {
 		_, err = d.SetSessionLabels(t.Context(), id, []string{label})

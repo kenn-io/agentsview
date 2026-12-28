@@ -17,7 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/service"
@@ -288,7 +288,7 @@ func frictionIssueHTTPResult(op string, resp *http.Response, body []byte, err er
 	return nil
 }
 
-func frictionIssueOutput(l db.FrictionIssueLink) *service.FrictionIssueView {
+func frictionIssueOutput(l frictiondb.FrictionIssueLink) *service.FrictionIssueView {
 	return &service.FrictionIssueView{
 		QualifiedID: l.QualifiedID, WebURL: l.WebURL, IssueUID: l.IssueUID,
 		Source: l.Source, LinkedAt: l.LinkedAt.UTC(),

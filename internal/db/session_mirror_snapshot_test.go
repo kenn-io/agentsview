@@ -1,30 +1,32 @@
-package db
+package db_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestSessionMirrorSnapshotKeepsOneSourceVersion(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	initial := messageCountWrite("mirror-snapshot", 2)
+	initial := coretest.MessageCountWrite("mirror-snapshot", 2)
 	initial.Session.Project = "before"
-	initial.UsageEvents = []UsageEvent{{Source: "session", InputTokens: 15}}
-	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{initial})
+	initial.UsageEvents = []db.UsageEvent{{Source: "session", InputTokens: 15}}
+	_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{initial})
 	require.NoError(t, err)
 	want, err := d.LoadSessionMirrorSnapshot(ctx, initial.Session.ID)
 	require.NoError(t, err)
 	require.NotNil(t, want)
-	changed := messageCountWrite(initial.Session.ID, 1)
+	changed := coretest.MessageCountWrite(initial.Session.ID, 1)
 	changed.Session.Project = "after"
 	changed.Messages[0].Content = "corrected payload"
 	changed.Messages[0].ContentLength = len(changed.Messages[0].Content)
-	changed.UsageEvents = []UsageEvent{{Source: "session", InputTokens: 17}}
-	got, err := d.loadSessionMirrorSnapshot(ctx, initial.Session.ID, func() {
-		_, writeErr := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{changed})
+	changed.UsageEvents = []db.UsageEvent{{Source: "session", InputTokens: 17}}
+	got, err := d.LoadSessionMirrorSnapshotForTest(ctx, initial.Session.ID, func() {
+		_, writeErr := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{changed})
 		require.NoError(t, writeErr)
 	})
 	require.NoError(t, err)

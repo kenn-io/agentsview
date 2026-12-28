@@ -6,12 +6,11 @@ import (
 	"log"
 	"strings"
 
-	kitvec "go.kenn.io/kit/vector"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/storage"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 // replicaVectorUnavailableReason explains why the replica could not serve the
@@ -162,7 +161,7 @@ func BlockHostedReplicaRead(cfg config.Config, store storage.ReplicaStore) bool 
 }
 
 func wireReplicaReadVectorSearch(
-	ctx context.Context, cfg config.Config, backend storage.Replica, store db.Store, warmer *QueryWarmer,
+	ctx context.Context, cfg config.Config, backend storage.Replica, store archivedb.Store, warmer *QueryWarmer,
 ) {
 	replicaStore, ok := store.(storage.ReplicaStore)
 	if !ok || BlockHostedReplicaRead(cfg, replicaStore) {

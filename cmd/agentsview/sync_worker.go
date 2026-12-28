@@ -11,6 +11,7 @@ import (
 	gosync "sync"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -18,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -46,19 +48,19 @@ type workerLine struct {
 // "ok" only when the pass completed and discovery was authoritative; the parent
 // treats anything else, or a missing/duplicate result, as a failed run.
 type workerResult struct {
-	FileFailure         string          `json:"fileFailure,omitempty"`
-	Status              string          `json:"status"` // "ok" | "aborted" | "failed"
-	Synced              int             `json:"synced"`
-	Skipped             int             `json:"skipped"`
-	Failed              int             `json:"failed"`
-	Tombstoned          int             `json:"tombstoned,omitempty"`
-	PlaceholdersDeleted int             `json:"placeholdersDeleted,omitempty"`
-	DiscoveryComplete   bool            `json:"discoveryComplete"`
-	OnlyFileFailures    bool            `json:"onlyFileFailures,omitempty"`
-	Error               string          `json:"error,omitempty"`
-	Deferred            int             `json:"deferred,omitempty"`
-	FileRetry           sync.WatchBatch `json:"fileRetry,omitempty"`
-	DeferredRetry       sync.WatchBatch `json:"deferredRetry,omitempty"`
+	FileFailure         string               `json:"fileFailure,omitempty"`
+	Status              string               `json:"status"` // "ok" | "aborted" | "failed"
+	Synced              int                  `json:"synced"`
+	Skipped             int                  `json:"skipped"`
+	Failed              int                  `json:"failed"`
+	Tombstoned          int                  `json:"tombstoned,omitempty"`
+	PlaceholdersDeleted int                  `json:"placeholdersDeleted,omitempty"`
+	DiscoveryComplete   bool                 `json:"discoveryComplete"`
+	OnlyFileFailures    bool                 `json:"onlyFileFailures,omitempty"`
+	Error               string               `json:"error,omitempty"`
+	Deferred            int                  `json:"deferred,omitempty"`
+	FileRetry           filewatch.WatchBatch `json:"fileRetry,omitempty"`
+	DeferredRetry       filewatch.WatchBatch `json:"deferredRetry,omitempty"`
 	// Stats carries the complete public SyncStats payload so the daemon's
 	// /sync and /resync responses keep result parity with in-process passes
 	// (total sessions, orphan counts, warnings, anomalies). The summary
@@ -204,7 +206,7 @@ func runSyncWorkerContext(
 
 // prepareScopedConversationExport finishes a pending visible-text backfill
 // before a scoped reparse. The first export builds a missing index.
-func prepareScopedConversationExport(ctx context.Context, database *db.DB) error {
+func prepareScopedConversationExport(ctx context.Context, database *archivedb.DB) error {
 	if database.NeedsResync() {
 		return nil
 	}
@@ -380,7 +382,7 @@ func runSyncWorkerResyncBuild(
 	// other worker modes inherit this through openWorkerWriteDB -> OpenDB.
 	cli.ApplyClassifierConfig(cfg)
 
-	origRO, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	origRO, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 	if err != nil {
 		return fmt.Errorf("resync-build: open read-only archive: %w", err)
 	}
@@ -512,8 +514,8 @@ func workerResultFromStats(
 // must tear down through CloseWriteDB so a failed database close (undrained
 // connections) retains the write-owner flock instead of letting another
 // process acquire writer ownership alongside a surviving SQLite connection.
-func openWorkerWriteDB(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*db.DB, *runtimestate.WriteOwnerLock, error) {
-	return daemonctl.OpenWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+func openWorkerWriteDB(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
+	return daemonctl.OpenWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 		return daemonctl.OpenDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, progress,
 			db.WithEagerRepositoryProjectRepair(),
 		)

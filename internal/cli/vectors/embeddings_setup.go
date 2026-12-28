@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/power"
@@ -35,7 +36,7 @@ type LiveVectorServing struct {
 	mu                  sync.Mutex
 	Serving             VectorServing
 	Cfg                 config.Config
-	database            *db.DB
+	database            *archivedb.DB
 	ctx                 context.Context
 	idle                *server.IdleTracker
 	cancel              context.CancelFunc
@@ -61,7 +62,7 @@ type sharedChoice struct {
 	server    bool
 }
 
-func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
+func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *archivedb.DB) (config.Config, sharedChoice) {
 	var shared sharedChoice
 	if !cfg.HostedRawMode() && !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record leaves that server off.
@@ -145,7 +146,7 @@ func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Conf
 	return cfg, eligible
 }
 
-func NewLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*LiveVectorServing, error) {
+func NewLiveVectorServing(ctx context.Context, cfg config.Config, database *archivedb.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*LiveVectorServing, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	cfg, shared := resolveSharedVectorConfig(ctx, cfg, database)
 	serving, err := SetupVectorServing(ctx, cfg, database, idle)
@@ -169,7 +170,7 @@ func NewLiveVectorServing(ctx context.Context, cfg config.Config, database *db.D
 // vectors.db, acquiring vectors.write.lock, or probing local embedding files
 // before HTTP listen. Pure config validation (such as backstop_interval) still
 // fails fast here. Call Start after the HTTP server is ready.
-func NewDeferredLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*LiveVectorServing, error) {
+func NewDeferredLiveVectorServing(ctx context.Context, cfg config.Config, database *archivedb.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*LiveVectorServing, error) {
 	if cfg.HostedRawMode() {
 		ctx, cancel := context.WithCancel(ctx)
 		reason := config.ErrHostedRawMode.Error()

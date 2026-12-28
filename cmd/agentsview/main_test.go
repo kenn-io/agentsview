@@ -30,6 +30,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -38,13 +39,18 @@ import (
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/docbank/document/glmocr"
 	"go.kenn.io/kit/stacktest"
@@ -57,11 +63,11 @@ type cursorSecretRecorder struct {
 func TestRepairMessageFTSRecoversAfterFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "archive.db")
-		database, err := db.Open(t.Context(), path)
+		database, err := archivedb.Wrap(db.Open(t.Context(), path))
 		require.NoError(t, err)
 		require.NoError(t, database.DropFTS(t.Context()))
 		require.NoError(t, database.Close())
-		database, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+		database, err = archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, database.Close()) })
 		raw, err := sql.Open("sqlite3", path)
@@ -114,7 +120,7 @@ func TestRepairMessageFTSRetryStopsOnCancellation(t *testing.T) {
 func TestDeferredMessageFTSHTTP(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Config{Host: "127.0.0.1", DBPath: filepath.Join(dir, "archive.db"), DataDir: dir, ArchiveContent: config.ArchiveContentFull}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	for id, content := range map[string]string{"first": "searchneedle deploy window", "second": "searchneedle deploy during the window"} {
 		dbtest.SeedSession(t, database, id, "project", func(s *db.Session) {
@@ -216,7 +222,7 @@ func TestServeStartsUsageCacheBackfillWithoutIdleTracker(t *testing.T) {
 }
 
 func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
-	path := filepath.Join(dbtest.MkdirTempWithCleanup(t), "archive.db")
+	path := filepath.Join(coretest.MkdirTempWithCleanup(t), "archive.db")
 	database := dbtest.OpenTestDBAt(t, path)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "session", Agent: "claude", Project: "project"}))
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
@@ -235,7 +241,7 @@ func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
 	defer finishSync()
 	startDaemonUsageCacheBackfill(t.Context(), database, tracker)
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
-	_, err := database.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+	_, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	paths, err := filepath.Glob(filepath.Join(filepath.Dir(path), "usage-cache-v*.db"))
 	require.NoError(t, err)
@@ -282,7 +288,7 @@ func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
 	reopened := dbtest.OpenTestDBAt(t, path)
 	var revisionBefore, revisionAfter int64
 	require.NoError(t, cache.QueryRowContext(t.Context(), "SELECT SUM(install_revision) FROM usage_rollup_installs").Scan(&revisionBefore))
-	daily, err := reopened.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+	daily, err := reopened.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 17, daily.Totals.InputTokens)
 	require.NoError(t, cache.QueryRowContext(t.Context(), "SELECT SUM(install_revision) FROM usage_rollup_installs").Scan(&revisionAfter))
@@ -364,7 +370,7 @@ func TestServeSkipInitialSyncStillReparsesStaleArchive(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
 			cfg.Host = "127.0.0.1"
-			database, err := db.Open(t.Context(), cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			dbtest.SeedSessionWithMessages(t, database, "retained", "project", []db.Message{dbtest.UserMsg("retained", 0, "retained transcript")})
 			if kind == "archive only" || kind == "archive only schema repair" {
@@ -423,7 +429,7 @@ func TestServeLegacyImageTextAfterRestart(t *testing.T) {
 		INSERT INTO tool_calls(message_id, session_id, tool_name, category, result_content) VALUES (2, 'retained-image', 'Read', 'file', '[{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgppbWFnZQ=="}]');`)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "replacement", []db.Message{{SessionID: "replacement", Role: "user", Content: "updated transcript"}}))
 	require.NoError(t, database.Close())
@@ -1294,13 +1300,13 @@ func TestStartFileWatcherForwardsMinInterval(t *testing.T) {
 	var got time.Duration
 	newFileWatcher = func(
 		_, minInterval time.Duration,
-		_ agentsync.WatchCallback, _ []string, _ agentsync.WatcherOptions,
-	) (*agentsync.Watcher, error) {
+		_ filewatch.WatchCallback, _ []string, _ filewatch.WatcherOptions,
+	) (*filewatch.Watcher, error) {
 		got = minInterval
 		return nil, errors.New("watcher not needed")
 	}
 
-	startFileWatcher(config.Config{}, time.Hour, nil, nil, agentsync.WatcherOptions{})
+	startFileWatcher(config.Config{}, time.Hour, nil, nil, filewatch.WatcherOptions{})
 
 	assert.Equal(t, time.Hour, got)
 }
@@ -1330,7 +1336,7 @@ func TestCollectWatchRootsPreservesDirsSharingWatchRoot(t *testing.T) {
 		{agent: parser.AgentCodex, syncDir: sessionsDir},
 		{agent: parser.AgentCodex, syncDir: archivedDir},
 	}, shared.scopes)
-	assert.ElementsMatch(t, []agentsync.WatchScope{
+	assert.ElementsMatch(t, []filewatch.WatchScope{
 		{Agent: string(parser.AgentCodex), SyncDir: sessionsDir},
 		{Agent: string(parser.AgentCodex), SyncDir: archivedDir},
 	}, shared.registeredRoot().Scopes,
@@ -1441,7 +1447,7 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	syncFn := remoteHostSyncFunc(t.Context(), config.Config{}, database, engine,
 		config.RemoteHost{Host: "test-host", Transport: config.RemoteTransportHTTP},
-		func(context.Context, config.Config, *db.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+		func(context.Context, config.Config, *archivedb.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
 			close(entered)
 			<-release
 			return remotesync.SyncStats{}, nil
@@ -1457,7 +1463,7 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 	localDone := make(chan error, 1)
 	go func() {
 		localDone <- engine.RunExclusive(func() error {
-			_, err := database.InsertInsight(t.Context(), db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+			_, err := database.InsertInsight(t.Context(), annotationdb.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
 			return err
 		})
 	}()
@@ -1532,7 +1538,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 	originalHTTP := runRemoteHostSync
 	httpCalls := 0
 	runRemoteHostSync = func(
-		ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, _ agentsync.ProgressFunc,
+		ctx context.Context, _ config.Config, _ *archivedb.DB, _ config.RemoteHost, _ bool, _ agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
 		release, err := agentsync.HoldWriteTurn(ctx)
 		if err != nil {
@@ -1549,7 +1555,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 		t.Context(), config.Config{}, database, runner,
 		config.RemoteHost{Host: "http-host", Transport: config.RemoteTransportHTTP},
 		func(
-			ctx context.Context, cfg config.Config, database *db.DB,
+			ctx context.Context, cfg config.Config, database *archivedb.DB,
 			rh config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
@@ -1583,7 +1589,7 @@ func TestRemoteHostSyncFuncUsesCallerContext(t *testing.T) {
 		engine,
 		config.RemoteHost{Host: "test-host"},
 		func(
-			runCtx context.Context, _ config.Config, _ *db.DB,
+			runCtx context.Context, _ config.Config, _ *archivedb.DB,
 			_ config.RemoteHost, _ bool,
 		) (remotesync.SyncStats, error) {
 			return remotesync.SyncStats{}, runCtx.Err()
@@ -1623,7 +1629,7 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 			URL:       "https://test-host.example.test",
 		},
 		func(
-			ctx context.Context, cfg config.Config, database *db.DB,
+			ctx context.Context, cfg config.Config, database *archivedb.DB,
 			rh config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
@@ -1641,7 +1647,7 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 
 func TestRemoteHostSyncFuncDoesNotForceFullWhenDatabaseNeedsResync(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
@@ -1651,7 +1657,7 @@ func TestRemoteHostSyncFuncDoesNotForceFullWhenDatabaseNeedsResync(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	database, err = db.Open(t.Context(), dbPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.True(t, database.NeedsResync())
@@ -1668,7 +1674,7 @@ func TestRemoteHostSyncFuncDoesNotForceFullWhenDatabaseNeedsResync(t *testing.T)
 		engine,
 		config.RemoteHost{Host: "test-host"},
 		func(
-			_ context.Context, _ config.Config, _ *db.DB,
+			_ context.Context, _ config.Config, _ *archivedb.DB,
 			_ config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			gotFull = full
@@ -1694,7 +1700,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 		String()), 0o644))
 
 	remoteDataDir := t.TempDir()
-	remoteDB, err := db.Open(t.Context(), filepath.Join(remoteDataDir, "sessions.db"))
+	remoteDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(remoteDataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, remoteDB.Close()) })
 
@@ -1731,7 +1737,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 			Token:     "remote-token",
 		}},
 	}
-	database, err := db.Open(t.Context(), collectorCfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), collectorCfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if database != nil {
@@ -1741,11 +1747,11 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 	engine1 := agentsync.NewEngine(t.Context(), database, workerEngineConfig(collectorCfg))
 
 	var lastStats remotesync.SyncStats
-	newSyncFn := func(targetDB *db.DB, runner remoteSyncExclusiveRunner) func() (bool, error) {
+	newSyncFn := func(targetDB *archivedb.DB, runner remoteSyncExclusiveRunner) func() (bool, error) {
 		return remoteHostSyncFunc(
 			t.Context(), collectorCfg, targetDB, runner, collectorCfg.RemoteHosts[0],
 			func(
-				ctx context.Context, cfg config.Config, d *db.DB,
+				ctx context.Context, cfg config.Config, d *archivedb.DB,
 				rh config.RemoteHost, full bool,
 			) (remotesync.SyncStats, error) {
 				stats, err := runRemoteSyncTransportWithCleanup(ctx, cfg, d, rh, full, false, nil)
@@ -1768,7 +1774,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 	database = nil
 	clitest.MarkArchiveStale(t, collectorCfg.DBPath)
 
-	database, err = db.Open(t.Context(), collectorCfg.DBPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), collectorCfg.DBPath))
 	require.NoError(t, err)
 	require.True(t, database.NeedsResync())
 	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), "remote-box", 1))
@@ -2195,7 +2201,7 @@ func TestCollectWatchRootsTracksExactAgentsForSharedRoot(t *testing.T) {
 		{agent: parser.AgentClaude, syncDir: root},
 		{agent: parser.AgentCodex, syncDir: root},
 	}, shared.scopes)
-	assert.ElementsMatch(t, []agentsync.WatchScope{
+	assert.ElementsMatch(t, []filewatch.WatchScope{
 		{Agent: string(parser.AgentClaude), SyncDir: root},
 		{Agent: string(parser.AgentCodex), SyncDir: root},
 	}, shared.registeredRoot().Scopes,
@@ -2253,7 +2259,7 @@ func TestStartFileWatcherSuppressesPendingPollingWhenLifecycleIsOwned(t *testing
 
 	got := accountRegisteredWatchRoots(
 		[]string{root}, []watchRoot{pending},
-		[]agentsync.RecursiveWatchResult{{
+		[]filewatch.RecursiveWatchResult{{
 			Watched:                   1,
 			MissingRootLifecycleOwned: true,
 		}},
@@ -2263,7 +2269,7 @@ func TestStartFileWatcherSuppressesPendingPollingWhenLifecycleIsOwned(t *testing
 		"native lifecycle ownership replaces the startup polling obligation")
 	assert.Empty(t, watchPollingObligations(
 		[]watchRoot{pending},
-		[]agentsync.RecursiveWatchResult{{
+		[]filewatch.RecursiveWatchResult{{
 			Watched:                   1,
 			MissingRootLifecycleOwned: true,
 		}},
@@ -2431,7 +2437,7 @@ func TestStartFileWatcherKeepsPollingWhenAnyPendingRootLacksCoverage(t *testing.
 
 	got := accountRegisteredWatchRoots(
 		[]string{root}, roots,
-		[]agentsync.RecursiveWatchResult{{Watched: 1}, {Unwatched: 1, Err: errors.New("descriptor unavailable")}},
+		[]filewatch.RecursiveWatchResult{{Watched: 1}, {Unwatched: 1, Err: errors.New("descriptor unavailable")}},
 	)
 
 	assert.Equal(t, []string{root}, got)
@@ -2455,7 +2461,7 @@ func TestStartFileWatcherKeepsPollingForIndependentReasonAfterPendingCoverage(t 
 
 	got := accountRegisteredWatchRoots(
 		[]string{root}, roots,
-		[]agentsync.RecursiveWatchResult{{
+		[]filewatch.RecursiveWatchResult{{
 			Watched:                   1,
 			MissingRootLifecycleOwned: true,
 		}, {Watched: 1}},
@@ -2470,8 +2476,8 @@ func TestWatchPollingObligationsMissingRootLifecycleCardinality(t *testing.T) {
 		t.Run(fmt.Sprintf("roots=%d", rootCount), func(t *testing.T) {
 			base := t.TempDir()
 			roots := make([]watchRoot, 0, rootCount)
-			owned := make([]agentsync.RecursiveWatchResult, 0, rootCount)
-			portable := make([]agentsync.RecursiveWatchResult, 0, rootCount)
+			owned := make([]filewatch.RecursiveWatchResult, 0, rootCount)
+			portable := make([]filewatch.RecursiveWatchResult, 0, rootCount)
 			unwatched := make([]string, 0, rootCount)
 			for i := range rootCount {
 				syncDir := filepath.Join(base, fmt.Sprintf("agent-%03d", i))
@@ -2481,11 +2487,11 @@ func TestWatchPollingObligationsMissingRootLifecycleCardinality(t *testing.T) {
 					scopes:             []watchScope{{agent: parser.AgentClaude, syncDir: syncDir}},
 					pendingPollingDirs: []string{syncDir},
 				})
-				owned = append(owned, agentsync.RecursiveWatchResult{
+				owned = append(owned, filewatch.RecursiveWatchResult{
 					Watched:                   1,
 					MissingRootLifecycleOwned: true,
 				})
-				portable = append(portable, agentsync.RecursiveWatchResult{})
+				portable = append(portable, filewatch.RecursiveWatchResult{})
 				unwatched = append(unwatched, syncDir)
 			}
 
@@ -2511,9 +2517,9 @@ func TestOpenCodeFormatMissingRootsUseNativeLifecycleWithoutPolling(t *testing.T
 
 			roots, unwatched, _, persistentDirAgents := collectWatchRoots(cfg)
 			require.Len(t, roots, rootCount)
-			results := make([]agentsync.RecursiveWatchResult, len(roots))
+			results := make([]filewatch.RecursiveWatchResult, len(roots))
 			for i := range results {
-				results[i] = agentsync.RecursiveWatchResult{
+				results[i] = filewatch.RecursiveWatchResult{
 					Watched:                   1,
 					MissingRootLifecycleOwned: true,
 				}
@@ -2545,20 +2551,20 @@ func TestWatchPollingObligationsKeepPendingAndPersistentReasonsIndependent(t *te
 
 	got := watchPollingObligations(
 		roots,
-		[]agentsync.RecursiveWatchResult{{Watched: 1}, {Watched: 1}},
+		[]filewatch.RecursiveWatchResult{{Watched: 1}, {Watched: 1}},
 		[]string{shared},
 		map[string][]parser.AgentType{shared: {parser.AgentDevin}},
 	)
 
-	assert.Equal(t, []agentsync.PollingObligation{
+	assert.Equal(t, []filewatch.PollingObligation{
 		{
 			Key:    pendingPath,
-			Scopes: []agentsync.PollingScope{{Agent: "devin", Root: shared}},
+			Scopes: []filewatch.PollingScope{{Agent: "devin", Root: shared}},
 			Probe:  pendingPath,
 		},
 		{
 			Key:    "persistent:" + shared,
-			Scopes: []agentsync.PollingScope{{Agent: "devin", Root: shared}},
+			Scopes: []filewatch.PollingScope{{Agent: "devin", Root: shared}},
 			Probe:  shared,
 		},
 	}, got)
@@ -2575,14 +2581,14 @@ func TestWatchPollingObligationsCoverRegistrationFailureByLogicalRoot(t *testing
 
 	got := watchPollingObligations(
 		roots,
-		[]agentsync.RecursiveWatchResult{{Unwatched: 1, Err: errors.New("watch failed")}},
+		[]filewatch.RecursiveWatchResult{{Unwatched: 1, Err: errors.New("watch failed")}},
 		[]string{syncDir},
 		nil,
 	)
 
-	assert.Equal(t, []agentsync.PollingObligation{{
+	assert.Equal(t, []filewatch.PollingObligation{{
 		Key:    "degraded:claude:" + watchPath,
-		Scopes: []agentsync.PollingScope{{Agent: "claude", Root: syncDir}},
+		Scopes: []filewatch.PollingScope{{Agent: "claude", Root: syncDir}},
 		Probe:  watchPath,
 	}}, got)
 }
@@ -2603,8 +2609,8 @@ func TestSymlinkPollingObligationsGateDirsOnTargetAvailability(t *testing.T) {
 	obligations := symlinkPollingObligations(map[string][]watchScope{
 		symRoot: {{syncDir: parent}},
 	})
-	require.Equal(t, []agentsync.PollingObligation{{
-		Key: "symlink:" + symRoot, Scopes: []agentsync.PollingScope{{Root: parent}}, Probe: symRoot,
+	require.Equal(t, []filewatch.PollingObligation{{
+		Key: "symlink:" + symRoot, Scopes: []filewatch.PollingScope{{Root: parent}}, Probe: symRoot,
 	}}, obligations)
 
 	combined := []pollingObligation{
@@ -2650,7 +2656,7 @@ func TestWatcherUnavailableFallbackDefersBrokenSymlinkScope(t *testing.T) {
 		},
 	)
 	t.Cleanup(coordinator.Stop)
-	options := agentsync.WatcherOptions{
+	options := filewatch.WatcherOptions{
 		OnCoverageDegraded: func(roots []string) error {
 			scopes := make([]pollingScope, 0, len(roots))
 			for _, r := range roots {
@@ -2660,7 +2666,7 @@ func TestWatcherUnavailableFallbackDefersBrokenSymlinkScope(t *testing.T) {
 				Key: "watcher-fallback", Scopes: scopes,
 			})
 		},
-		OnPollingRequired: func(obligation agentsync.PollingObligation) error {
+		OnPollingRequired: func(obligation filewatch.PollingObligation) error {
 			return coordinator.AddObligation(syncObligationToPoller(obligation))
 		},
 	}
@@ -2729,7 +2735,7 @@ func TestWatcherUnavailableFallbackDefersMissingNestedRootScope(t *testing.T) {
 		},
 	)
 	t.Cleanup(coordinator.Stop)
-	options := agentsync.WatcherOptions{
+	options := filewatch.WatcherOptions{
 		OnCoverageDegraded: func(roots []string) error {
 			scopes := make([]pollingScope, 0, len(roots))
 			for _, r := range roots {
@@ -2739,7 +2745,7 @@ func TestWatcherUnavailableFallbackDefersMissingNestedRootScope(t *testing.T) {
 				Key: "watcher-fallback", Scopes: scopes,
 			})
 		},
-		OnPollingRequired: func(obligation agentsync.PollingObligation) error {
+		OnPollingRequired: func(obligation filewatch.PollingObligation) error {
 			return coordinator.AddObligation(syncObligationToPoller(obligation))
 		},
 	}
@@ -2815,7 +2821,7 @@ func TestWatcherUnavailableFallbackDefersNestedRootLostAfterRegistration(t *test
 		},
 	)
 	t.Cleanup(coordinator.Stop)
-	options := agentsync.WatcherOptions{
+	options := filewatch.WatcherOptions{
 		OnCoverageDegraded: func(roots []string) error {
 			scopes := make([]pollingScope, 0, len(roots))
 			for _, r := range roots {
@@ -2825,7 +2831,7 @@ func TestWatcherUnavailableFallbackDefersNestedRootLostAfterRegistration(t *test
 				Key: "watcher-fallback", Scopes: scopes,
 			})
 		},
-		OnPollingRequired: func(obligation agentsync.PollingObligation) error {
+		OnPollingRequired: func(obligation filewatch.PollingObligation) error {
 			return coordinator.AddObligation(syncObligationToPoller(obligation))
 		},
 	}
@@ -2905,7 +2911,7 @@ func TestRegisterWatcherUnavailableCoversDegradedWithoutPollingRequired(t *testi
 	other := requireExistingPollRoot(t, t.TempDir(), "other")
 
 	var degradedRoots []string
-	options := agentsync.WatcherOptions{
+	options := filewatch.WatcherOptions{
 		// OnPollingRequired is intentionally nil — archive-watch callers omit it.
 		OnCoverageDegraded: func(roots []string) error {
 			degradedRoots = append(degradedRoots, roots...)
@@ -2960,7 +2966,7 @@ func TestWatcherUnavailableObligationsGateBeforeFallback(t *testing.T) {
 		}, time.Now, time.After,
 	)
 	t.Cleanup(coordinator.Stop)
-	options := agentsync.WatcherOptions{
+	options := filewatch.WatcherOptions{
 		OnCoverageDegraded: func(roots []string) error {
 			scopes := make([]pollingScope, 0, len(roots))
 			for _, r := range roots {
@@ -2970,7 +2976,7 @@ func TestWatcherUnavailableObligationsGateBeforeFallback(t *testing.T) {
 				Key: "watcher-fallback", Scopes: scopes,
 			})
 		},
-		OnPollingRequired: func(obligation agentsync.PollingObligation) error {
+		OnPollingRequired: func(obligation filewatch.PollingObligation) error {
 			return coordinator.AddObligation(syncObligationToPoller(obligation))
 		},
 	}
@@ -3079,19 +3085,19 @@ func TestFinishInitialResyncSkipsMarkerWhenSignalsNeedBackfill(t *testing.T) {
 func TestFormatAnomalySummary(t *testing.T) {
 	tests := []struct {
 		name        string
-		anomalies   agentsync.AnomalyStats
+		anomalies   sessionwrite.AnomalyStats
 		wantEmpty   bool
 		wantContain []string
 		wantOmit    []string
 	}{
 		{
 			name:      "clean run omits the section",
-			anomalies: agentsync.AnomalyStats{},
+			anomalies: sessionwrite.AnomalyStats{},
 			wantEmpty: true,
 		},
 		{
 			name: "malformed lines only",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				MalformedLinesByAgent: map[string]int{
 					"claude": 3, "codex": 1,
 				},
@@ -3107,8 +3113,8 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "sanitize fixes only, zero categories omitted",
-			anomalies: agentsync.AnomalyStats{
-				Sanitize: agentsync.SanitizeStats{
+			anomalies: sessionwrite.AnomalyStats{
+				Sanitize: sessionwrite.SanitizeStats{
 					ControlCharsStripped: 2,
 					ModelClamped:         1,
 				},
@@ -3127,10 +3133,10 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "both sections present",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				MalformedLinesByAgent: map[string]int{"gemini": 7},
 				MalformedLinesTotal:   7,
-				Sanitize: agentsync.SanitizeStats{
+				Sanitize: sessionwrite.SanitizeStats{
 					TokensClamped:     4,
 					TimestampsBlanked: 1,
 				},
@@ -3145,7 +3151,7 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "unknown schema sessions only",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				UnknownSchemaSessionsByAgent: map[string]int{
 					"antigravity": 2, "antigravity-cli": 1,
 				},
@@ -3161,7 +3167,7 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "gen_metadata without usage only",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				GenMetadataWithoutUsageByAgent: map[string]int{
 					"antigravity": 1, "antigravity-cli": 2,
 				},
@@ -3181,14 +3187,14 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "all sections present",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				MalformedLinesByAgent:          map[string]int{"gemini": 7},
 				MalformedLinesTotal:            7,
 				UnknownSchemaSessionsByAgent:   map[string]int{"antigravity": 2},
 				UnknownSchemaSessionsTotal:     2,
 				GenMetadataWithoutUsageByAgent: map[string]int{"antigravity-cli": 3},
 				GenMetadataWithoutUsageTotal:   3,
-				Sanitize: agentsync.SanitizeStats{
+				Sanitize: sessionwrite.SanitizeStats{
 					TokensClamped:     4,
 					TimestampsBlanked: 1,
 				},
@@ -3207,7 +3213,7 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "unsupported Trae layout only",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				UnsupportedSourceLayoutsByAgent: map[string]int{"trae": 2},
 				UnsupportedSourceLayoutsTotal:   2,
 			},
@@ -3248,10 +3254,10 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 	t.Run("non-zero anomalies print the section", func(t *testing.T) {
 		stats := agentsync.SyncStats{
 			Synced: 2,
-			Anomalies: agentsync.AnomalyStats{
+			Anomalies: sessionwrite.AnomalyStats{
 				MalformedLinesByAgent: map[string]int{"claude": 5},
 				MalformedLinesTotal:   5,
-				Sanitize: agentsync.SanitizeStats{
+				Sanitize: sessionwrite.SanitizeStats{
 					ControlCharsStripped: 2,
 				},
 			},
@@ -3272,7 +3278,7 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 
 func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 	_, path := clitest.StaleExportArchive(t)
-	recovery, err := db.OpenReadOnly(t.Context(), path)
+	recovery, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), path))
 	require.NoError(t, err)
 	assert.True(t, recovery.NeedsResync())
 	require.NoError(t, recovery.Close())
@@ -3301,7 +3307,7 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, raw.Close())
 			}
-			var reader *db.DB
+			var reader *archivedb.DB
 			var err error
 			if tc.allowScoped {
 				reader, err = daemonctl.OpenReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
@@ -3440,7 +3446,7 @@ type watchReconcileCall struct {
 
 type watchRetryBatchError interface {
 	error
-	WatchRetryBatch() agentsync.WatchBatch
+	WatchRetryBatch() filewatch.WatchBatch
 }
 
 type scopedReconciliationError struct {
@@ -3461,7 +3467,7 @@ func staticFullRoots(roots ...string) func() watchRecoveryScope {
 	}
 }
 
-func requireWatchRetryBatch(t *testing.T, err error) agentsync.WatchBatch {
+func requireWatchRetryBatch(t *testing.T, err error) filewatch.WatchBatch {
 	t.Helper()
 	var retryErr watchRetryBatchError
 	require.ErrorAs(t, err, &retryErr)
@@ -3525,8 +3531,8 @@ func TestSyncWatchBatch(t *testing.T) {
 
 	t.Run("file rename uses changed path", func(t *testing.T) {
 		recorder := &watchSyncRecorder{}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
-			Path: filePath, Root: root, Agent: agent, ItemType: agentsync.ItemIsFile,
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: filePath, Root: root, Agent: agent, ItemType: filewatch.ItemIsFile,
 		}}}, staticFullRoots(probedRoot))
 
 		require.NoError(t, err)
@@ -3541,8 +3547,8 @@ func TestSyncWatchBatch(t *testing.T) {
 		recorder := &watchSyncRecorder{reconcileRoots: map[string][]string{
 			agent: {root, otherRoot},
 		}}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
-			Path: dirPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsDir,
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: dirPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsDir,
 		}}}, staticFullRoots(probedRoot, root, otherRoot))
 
 		require.NoError(t, err)
@@ -3556,8 +3562,8 @@ func TestSyncWatchBatch(t *testing.T) {
 		recorder := &watchSyncRecorder{reconcileRoots: map[string][]string{
 			agent: {root, otherRoot},
 		}}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
-			Path: dirPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsDir,
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: dirPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsDir,
 		}}}, staticFullRoots(probedRoot, root))
 
 		require.NoError(t, err)
@@ -3570,8 +3576,8 @@ func TestSyncWatchBatch(t *testing.T) {
 		recorder := &watchSyncRecorder{reconcileRoots: map[string][]string{
 			agent: {root},
 		}}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
-			Path: dirPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsDir,
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: dirPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsDir,
 		}}}, staticFullRoots(probedRoot))
 
 		require.NoError(t, err)
@@ -3585,8 +3591,8 @@ func TestSyncWatchBatch(t *testing.T) {
 		recorder := &watchSyncRecorder{reconcileRoots: map[string][]string{
 			agent: {root},
 		}}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
-			Path: dirPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsDir,
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: dirPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsDir,
 		}}}, func() watchRecoveryScope {
 			return watchRecoveryScope{
 				available: []string{filepath.Join(root, "sub")},
@@ -3606,9 +3612,9 @@ func TestSyncWatchBatch(t *testing.T) {
 			agent:  {root},
 			claude: {claudeRoot},
 		}}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{
-			{Path: dirPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsDir},
-			{Path: dirPath, Root: root, Agent: claude, ItemType: agentsync.ItemIsDir},
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{
+			{Path: dirPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsDir},
+			{Path: dirPath, Root: root, Agent: claude, ItemType: filewatch.ItemIsDir},
 		}}, staticFullRoots(probedRoot, root, claudeRoot))
 
 		require.NoError(t, err)
@@ -3617,8 +3623,8 @@ func TestSyncWatchBatch(t *testing.T) {
 
 	t.Run("unknown rename stats file", func(t *testing.T) {
 		recorder := &watchSyncRecorder{}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
-			Path: filePath, Root: root, Agent: agent, ItemType: agentsync.ItemIsUnknown,
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: filePath, Root: root, Agent: agent, ItemType: filewatch.ItemIsUnknown,
 		}}}, staticFullRoots(probedRoot))
 
 		require.NoError(t, err)
@@ -3629,15 +3635,15 @@ func TestSyncWatchBatch(t *testing.T) {
 
 	for _, tc := range []struct {
 		name     string
-		itemType agentsync.WatchItemType
+		itemType filewatch.WatchItemType
 		path     string
 	}{
-		{name: "directory metadata", itemType: agentsync.ItemIsDir, path: missingPath},
-		{name: "unknown rename stats directory", itemType: agentsync.ItemIsUnknown, path: dirPath},
+		{name: "directory metadata", itemType: filewatch.ItemIsDir, path: missingPath},
+		{name: "unknown rename stats directory", itemType: filewatch.ItemIsUnknown, path: dirPath},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := &watchSyncRecorder{}
-			err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
+			err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
 				Path: tc.path, Root: root, Agent: agent, ItemType: tc.itemType,
 			}}}, staticFullRoots(probedRoot))
 
@@ -3652,8 +3658,8 @@ func TestSyncWatchBatch(t *testing.T) {
 		recorder := &watchSyncRecorder{lookupResults: map[string]bool{
 			agent + "\x00" + missingPath: true,
 		}}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
-			Path: missingPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsUnknown,
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: missingPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsUnknown,
 		}}}, staticFullRoots(probedRoot))
 
 		require.NoError(t, err)
@@ -3664,8 +3670,8 @@ func TestSyncWatchBatch(t *testing.T) {
 
 	t.Run("missing unknown without active descendant emits tombstone path", func(t *testing.T) {
 		recorder := &watchSyncRecorder{}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
-			Path: missingPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsUnknown,
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: missingPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsUnknown,
 		}}}, staticFullRoots(probedRoot))
 
 		require.NoError(t, err)
@@ -3678,8 +3684,8 @@ func TestSyncWatchBatch(t *testing.T) {
 		recorder := &watchSyncRecorder{lookupResults: map[string]bool{
 			string(parser.AgentClaude) + "\x00" + missingPath: true,
 		}}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
-			Path: missingPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsUnknown,
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: missingPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsUnknown,
 		}}}, staticFullRoots(probedRoot))
 
 		require.NoError(t, err)
@@ -3693,9 +3699,9 @@ func TestSyncWatchBatch(t *testing.T) {
 		recorder := &watchSyncRecorder{lookupResults: map[string]bool{
 			claude + "\x00" + missingPath: true,
 		}}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{
-			{Path: missingPath, Root: root, Agent: claude, ItemType: agentsync.ItemIsUnknown},
-			{Path: missingPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsUnknown},
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{
+			{Path: missingPath, Root: root, Agent: claude, ItemType: filewatch.ItemIsUnknown},
+			{Path: missingPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsUnknown},
 		}}, staticFullRoots(probedRoot))
 
 		require.NoError(t, err)
@@ -3706,7 +3712,7 @@ func TestSyncWatchBatch(t *testing.T) {
 
 	t.Run("ordinary paths precede deduplicated root reconciliation", func(t *testing.T) {
 		recorder := &watchSyncRecorder{}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			Paths:          []string{"/sessions/a.jsonl", "/sessions/b.jsonl"},
 			ReconcileRoots: []string{"/sessions", "/sessions"},
 		}, staticFullRoots(probedRoot))
@@ -3718,7 +3724,7 @@ func TestSyncWatchBatch(t *testing.T) {
 
 	t.Run("root-count overflow reconciles available roots", func(t *testing.T) {
 		recorder := &watchSyncRecorder{}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			FullSync: true, LostEvents: true,
 		}, staticFullRoots(probedRoot))
 
@@ -3732,7 +3738,7 @@ func TestSyncWatchBatch(t *testing.T) {
 
 	t.Run("full recovery defers when no scope is physically available", func(t *testing.T) {
 		recorder := &watchSyncRecorder{}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			FullSync: true, LostEvents: true,
 		}, staticFullRoots())
 
@@ -3746,7 +3752,7 @@ func TestSyncWatchBatch(t *testing.T) {
 		reconcileErr := errors.New("provider discovery incomplete")
 		recorder := &watchSyncRecorder{reconcileErr: reconcileErr}
 
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			ReconcileRoots: []string{"/sessions"},
 		}, staticFullRoots(probedRoot))
 
@@ -3759,12 +3765,12 @@ func TestSyncWatchBatch(t *testing.T) {
 		reconcileErr := scopedReconciliationError{roots: []string{failedRoot}}
 		recorder := &watchSyncRecorder{reconcileErr: reconcileErr}
 
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			FullSync: true, LostEvents: true,
 		}, staticFullRoots(probedRoot))
 
 		require.ErrorContains(t, err, reconcileErr.Error())
-		assert.Equal(t, agentsync.WatchBatch{
+		assert.Equal(t, filewatch.WatchBatch{
 			ReconcileRoots: []string{failedRoot},
 			LostEvents:     true,
 		}, requireWatchRetryBatch(t, err))
@@ -3774,12 +3780,12 @@ func TestSyncWatchBatch(t *testing.T) {
 		reconcileErr := errors.New("provider discovery incomplete")
 		recorder := &watchSyncRecorder{reconcileErr: reconcileErr}
 
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			FullSync: true, LostEvents: true,
 		}, staticFullRoots(probedRoot))
 
 		require.ErrorContains(t, err, reconcileErr.Error())
-		assert.Equal(t, agentsync.WatchBatch{FullSync: true, LostEvents: true},
+		assert.Equal(t, filewatch.WatchBatch{FullSync: true, LostEvents: true},
 			requireWatchRetryBatch(t, err),
 			"the retry must stay full so the recovery re-probes availability")
 	})
@@ -3788,7 +3794,7 @@ func TestSyncWatchBatch(t *testing.T) {
 		root := "/sessions/unavailable-provider"
 		recorder := &watchSyncRecorder{}
 
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			ReconcileRoots: []string{root},
 			LostEvents:     true,
 		}, staticFullRoots(probedRoot))
@@ -3803,12 +3809,12 @@ func TestSyncWatchBatch(t *testing.T) {
 		pathErr := errors.New("archive write failed")
 		recorder := &watchSyncRecorder{pathErr: pathErr}
 
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			Paths: []string{"/sessions/a.jsonl", "/sessions/b.jsonl"},
 		}, staticFullRoots(probedRoot))
 
 		require.ErrorIs(t, err, pathErr)
-		assert.Equal(t, agentsync.WatchBatch{
+		assert.Equal(t, filewatch.WatchBatch{
 			Paths: []string{"/sessions/a.jsonl", "/sessions/b.jsonl"},
 		}, requireWatchRetryBatch(t, err))
 		assert.Empty(t, recorder.reconcileCalls)
@@ -3818,13 +3824,13 @@ func TestSyncWatchBatch(t *testing.T) {
 		pathErr := errors.New("archive write failed")
 		recorder := &watchSyncRecorder{pathErr: pathErr}
 
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			Paths:          []string{"/sessions/a.jsonl"},
 			ReconcileRoots: []string{"/sessions", "/sessions"},
 		}, staticFullRoots(probedRoot))
 
 		require.ErrorIs(t, err, pathErr)
-		assert.Equal(t, agentsync.WatchBatch{
+		assert.Equal(t, filewatch.WatchBatch{
 			Paths:          []string{"/sessions/a.jsonl"},
 			ReconcileRoots: []string{"/sessions"},
 		}, requireWatchRetryBatch(t, err))
@@ -3835,15 +3841,15 @@ func TestSyncWatchBatch(t *testing.T) {
 		pathErr := errors.New("archive write failed")
 		recorder := &watchSyncRecorder{pathErr: pathErr}
 
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
 			Paths: []string{"/sessions/a.jsonl"},
-			Renames: []agentsync.WatchRename{{
-				Path: dirPath, Root: root, Agent: agent, ItemType: agentsync.ItemIsDir,
+			Renames: []filewatch.WatchRename{{
+				Path: dirPath, Root: root, Agent: agent, ItemType: filewatch.ItemIsDir,
 			}},
 		}, staticFullRoots(probedRoot))
 
 		require.ErrorIs(t, err, pathErr)
-		assert.Equal(t, agentsync.WatchBatch{FullSync: true}, requireWatchRetryBatch(t, err))
+		assert.Equal(t, filewatch.WatchBatch{FullSync: true}, requireWatchRetryBatch(t, err))
 		assert.Empty(t, recorder.reconcileCalls)
 	})
 }
@@ -3867,7 +3873,7 @@ func TestGapReconciliationRetryBatch(t *testing.T) {
 	scoped := gapReconciliationRetryBatch(fmt.Errorf(
 		"gap: %w", &stubRetryRootsError{roots: []string{"/b", "/a", "/a"}},
 	))
-	assert.Equal(t, agentsync.WatchBatch{
+	assert.Equal(t, filewatch.WatchBatch{
 		ReconcileRoots: []string{"/b", "/a"},
 	}, scoped)
 
@@ -3877,7 +3883,7 @@ func TestGapReconciliationRetryBatch(t *testing.T) {
 			roots: []string{"/sessions/root"},
 		},
 	))
-	assert.Equal(t, agentsync.WatchBatch{
+	assert.Equal(t, filewatch.WatchBatch{
 		Paths:          []string{"/sessions/child.jsonl"},
 		ReconcileRoots: []string{"/sessions/root"},
 	}, typed)
@@ -3885,15 +3891,15 @@ func TestGapReconciliationRetryBatch(t *testing.T) {
 	overflow := gapReconciliationRetryBatch(fmt.Errorf(
 		"gap: %w", &stubRetryRootsError{paths: []string{"/child"}, overflow: true},
 	))
-	assert.Equal(t, agentsync.WatchBatch{FullSync: true}, overflow)
+	assert.Equal(t, filewatch.WatchBatch{FullSync: true}, overflow)
 
 	full := gapReconciliationRetryBatch(errors.New("plain failure"))
-	assert.Equal(t, agentsync.WatchBatch{FullSync: true}, full)
+	assert.Equal(t, filewatch.WatchBatch{FullSync: true}, full)
 
 	empty := gapReconciliationRetryBatch(fmt.Errorf(
 		"gap: %w", &stubRetryRootsError{},
 	))
-	assert.Equal(t, agentsync.WatchBatch{FullSync: true}, empty,
+	assert.Equal(t, filewatch.WatchBatch{FullSync: true}, empty,
 		"an empty retry scope must escalate to a full sync")
 }
 
@@ -3912,16 +3918,16 @@ func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {
 
 	t.Run("unknown rename that stats as file retries roots", func(t *testing.T) {
 		recorder := &watchSyncRecorder{reconcileErr: reconcileErr}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
-			Renames: []agentsync.WatchRename{{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
+			Renames: []filewatch.WatchRename{{
 				Path: filePath, Root: root, Agent: agent,
-				ItemType: agentsync.ItemIsUnknown,
+				ItemType: filewatch.ItemIsUnknown,
 			}},
 			ReconcileRoots: []string{root, root},
 		}, staticFullRoots(probedRoot))
 
 		require.ErrorIs(t, err, reconcileErr)
-		assert.Equal(t, agentsync.WatchBatch{
+		assert.Equal(t, filewatch.WatchBatch{
 			ReconcileRoots: []string{root},
 		}, requireWatchRetryBatch(t, err))
 		assert.Equal(t, [][]string{{filePath}}, recorder.pathCalls)
@@ -3931,16 +3937,16 @@ func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {
 
 	t.Run("missing unknown rename with negative lookup retries roots", func(t *testing.T) {
 		recorder := &watchSyncRecorder{reconcileErr: reconcileErr}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{
-			Renames: []agentsync.WatchRename{{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{
+			Renames: []filewatch.WatchRename{{
 				Path: missingPath, Root: root, Agent: agent,
-				ItemType: agentsync.ItemIsUnknown,
+				ItemType: filewatch.ItemIsUnknown,
 			}},
 			ReconcileRoots: []string{root, root},
 		}, staticFullRoots(probedRoot))
 
 		require.ErrorIs(t, err, reconcileErr)
-		assert.Equal(t, agentsync.WatchBatch{
+		assert.Equal(t, filewatch.WatchBatch{
 			ReconcileRoots: []string{root},
 		}, requireWatchRetryBatch(t, err))
 		assert.Equal(t, [][]string{{missingPath}}, recorder.pathCalls)
@@ -3950,13 +3956,13 @@ func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {
 
 	t.Run("directory rename retries full reconciliation", func(t *testing.T) {
 		recorder := &watchSyncRecorder{reconcileErr: reconcileErr}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
 			Path: dirPath, Root: root, Agent: agent,
-			ItemType: agentsync.ItemIsDir,
+			ItemType: filewatch.ItemIsDir,
 		}}}, staticFullRoots(probedRoot))
 
 		require.ErrorIs(t, err, reconcileErr)
-		assert.Equal(t, agentsync.WatchBatch{FullSync: true}, requireWatchRetryBatch(t, err))
+		assert.Equal(t, filewatch.WatchBatch{FullSync: true}, requireWatchRetryBatch(t, err))
 		assert.Empty(t, recorder.pathCalls)
 		assert.Empty(t, recorder.lookupCalls)
 		assert.Equal(t, []watchReconcileCall{{roots: []string{probedRoot}}}, recorder.reconcileCalls)
@@ -3969,13 +3975,13 @@ func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {
 				agent + "\x00" + missingPath: true,
 			},
 		}
-		err := syncWatchBatch(ctx, recorder, agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
+		err := syncWatchBatch(ctx, recorder, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
 			Path: missingPath, Root: root, Agent: agent,
-			ItemType: agentsync.ItemIsUnknown,
+			ItemType: filewatch.ItemIsUnknown,
 		}}}, staticFullRoots(probedRoot))
 
 		require.ErrorIs(t, err, reconcileErr)
-		assert.Equal(t, agentsync.WatchBatch{FullSync: true}, requireWatchRetryBatch(t, err))
+		assert.Equal(t, filewatch.WatchBatch{FullSync: true}, requireWatchRetryBatch(t, err))
 		assert.Empty(t, recorder.pathCalls)
 		assert.Equal(t, [][2]string{{agent, missingPath}}, recorder.lookupCalls)
 		assert.Equal(t, []watchReconcileCall{{roots: []string{probedRoot}}}, recorder.reconcileCalls)
@@ -4237,7 +4243,7 @@ func TestSyncWatchBatchFullRecoveryDefersBrokenSymlinkRoot(t *testing.T) {
 
 	require.NoError(t, syncWatchBatch(
 		t.Context(), engine,
-		agentsync.WatchBatch{FullSync: true, LostEvents: true},
+		filewatch.WatchBatch{FullSync: true, LostEvents: true},
 		func() watchRecoveryScope { return probeWatchRecoveryScope(cfg) },
 	))
 
@@ -4337,7 +4343,7 @@ func TestSyncWatchBatchFullRecoveryDefersUnavailableRoots(t *testing.T) {
 
 	require.NoError(t, syncWatchBatch(
 		t.Context(), engine,
-		agentsync.WatchBatch{FullSync: true, LostEvents: true},
+		filewatch.WatchBatch{FullSync: true, LostEvents: true},
 		func() watchRecoveryScope { return probeWatchRecoveryScope(cfg) },
 	))
 
@@ -4422,7 +4428,7 @@ func TestSyncWatchBatchFullRecoveryDefersOverlappingUnavailableRoot(t *testing.T
 
 	require.NoError(t, syncWatchBatch(
 		t.Context(), engine,
-		agentsync.WatchBatch{FullSync: true, LostEvents: true},
+		filewatch.WatchBatch{FullSync: true, LostEvents: true},
 		func() watchRecoveryScope { return probeWatchRecoveryScope(cfg) },
 	))
 
@@ -4498,11 +4504,11 @@ func TestSyncWatchBatchDirectoryRenameDefersUnavailableProviderRoots(t *testing.
 
 	require.NoError(t, syncWatchBatch(
 		t.Context(), engine,
-		agentsync.WatchBatch{Renames: []agentsync.WatchRename{{
+		filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
 			Path:     filepath.Join(rootA, "2026"),
 			Root:     rootA,
 			Agent:    string(parser.AgentCodex),
-			ItemType: agentsync.ItemIsDir,
+			ItemType: filewatch.ItemIsDir,
 		}}},
 		func() watchRecoveryScope { return probeWatchRecoveryScope(cfg) },
 	))
@@ -4543,10 +4549,10 @@ func TestOpenCodeSQLiteOnlyRootKeepsItsPollingFallback(t *testing.T) {
 	// Degraded coverage is the only reason this root needs polling at all.
 	// Registration skips a unit that does not exist, so its result stays
 	// zero-valued.
-	results := make([]agentsync.RecursiveWatchResult, len(roots))
+	results := make([]filewatch.RecursiveWatchResult, len(roots))
 	for i := range results {
 		if roots[i].exists {
-			results[i] = agentsync.RecursiveWatchResult{Unwatched: 1}
+			results[i] = filewatch.RecursiveWatchResult{Unwatched: 1}
 		}
 	}
 	obligations := watchPollingObligations(
@@ -4575,7 +4581,7 @@ func TestOpenCodeAbsentRootPollsTheConfiguredDir(t *testing.T) {
 	roots, unwatched, symlinkGated, persistentDirAgents := collectWatchRoots(cfg)
 
 	obligations := watchPollingObligations(
-		roots, make([]agentsync.RecursiveWatchResult, len(roots)),
+		roots, make([]filewatch.RecursiveWatchResult, len(roots)),
 		unwatched, persistentDirAgents,
 	)
 	obligations = append(obligations, symlinkPollingObligations(symlinkGated)...)
@@ -4691,7 +4697,7 @@ func TestDeferredSearchIndexesBlockCatchup(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "gemini")
 	cfg := config.Config{Host: "127.0.0.1", DBPath: filepath.Join(dir, "archive.db"), DataDir: dir, ArchiveContent: config.ArchiveContentFull, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	dbtest.SeedSession(t, database, "session", "project", func(s *db.Session) {
 		s.UserMessageCount = 2
@@ -4700,7 +4706,7 @@ func TestDeferredSearchIndexesBlockCatchup(t *testing.T) {
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{SessionID: "session", Role: "user", Content: "needleexample"}}))
 	require.NoError(t, database.DropFTS(t.Context()))
 	require.NoError(t, database.Close())
-	database, err = db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, config.ArchiveContentFull, nil)
+	database, err = archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, config.ArchiveContentFull, nil))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{ArchiveContent: config.ArchiveContentFull, AgentDirs: cfg.AgentDirs})

@@ -808,7 +808,7 @@ make e2e            # Playwright E2E tests
 
 `make bench-backends` requires Docker. It starts a PostgreSQL container with
 testcontainers, mirrors the same SQLite fixture into PostgreSQL, and benchmarks
-the shared `db.Store` read queries for relative comparison. The default fixture
+the shared `archivedb.Store` read queries for relative comparison. The default fixture
 is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
 `BENCH_BACKENDS_MESSAGES_PER_SESSION` to scale it. When the Docker CLI uses a
 non-default socket, export `DOCKER_HOST` for that socket before running the

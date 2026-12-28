@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
@@ -25,6 +26,10 @@ import (
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -86,7 +91,7 @@ type exportSessionsOutput struct {
 	Cursor        exportSessionsOutputCursor        `json:"cursor"`
 	Pricing       any                               `json:"pricing"`
 	Projects      map[string]export.ProjectMapEntry `json:"projects"`
-	Sessions      []db.SessionSummaryRow            `json:"sessions"`
+	Sessions      []exportdb.SessionSummaryRow      `json:"sessions"`
 }
 
 type exportSessionsMetaOutput struct {
@@ -181,7 +186,7 @@ func newExportStatusCommand() *cobra.Command {
 	}
 }
 
-func OpenExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, error) {
+func OpenExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*archivedb.DB, error) {
 	database, err := daemonctl.OpenReadOnlyDBAllowScoped(ctx, appCfg)
 	if err == nil {
 		return database, nil
@@ -209,7 +214,7 @@ func upgradeExportSchemaOwned(ctx context.Context, cfg config.Config, cause erro
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, lock.Close()) }()
-	if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+	if err := rebuilddb.RecoverCompactManifest(cfg.DBPath); err != nil {
 		return fmt.Errorf("recovering interrupted archive compaction: %w", err)
 	}
 	return db.UpgradeExportSchemaInPlace(ctx, cfg.DBPath, cause)
@@ -365,7 +370,7 @@ func runExportSessions(cmd *cobra.Command, cfg ExportSessionsConfig) error {
 			}
 		}
 		var err error
-		if cfg.fieldList, err = db.ParseSessionExportFields(cfg.Fields); err != nil {
+		if cfg.fieldList, err = exportdb.ParseSessionExportFields(cfg.Fields); err != nil {
 			return err
 		}
 	}
@@ -394,7 +399,7 @@ func runExportSessions(cmd *cobra.Command, cfg ExportSessionsConfig) error {
 	ctx := cmd.Context()
 	// Both project fields use the stored project identity evidence.
 	needsProjects := cfg.fieldList == nil || slices.Contains(cfg.fieldList, "project") || slices.Contains(cfg.fieldList, "project_root")
-	backfill := db.BackgroundMigrationStatus{State: "not_needed"}
+	backfill := projectdb.BackgroundMigrationStatus{State: "not_needed"}
 	if needsProjects {
 		if backfill, err = database.ProjectIdentityBackfillStatus(ctx); err != nil {
 			return fmt.Errorf("checking project identity evidence: %w", err)
@@ -482,7 +487,7 @@ const exportNDJSONBatchRows = 256
 // a bounded parallel batch pipeline and buffer pool so large --all NDJSON
 // exports stay parallel without copying rows or holding the full output in RAM.
 func writeExportSessionNDJSONPages(
-	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult,
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []exportdb.SessionExportResult,
 	encodeRow exportSessionRowEncoder,
 ) error {
 	return writeExportSessionNDJSONPagesWith(
@@ -490,9 +495,9 @@ func writeExportSessionNDJSONPages(
 	)
 }
 
-type exportSessionRowEncoder func(*jsontext.Encoder, *db.SessionSummaryRow) error
+type exportSessionRowEncoder func(*jsontext.Encoder, *exportdb.SessionSummaryRow) error
 
-func encodeExportSessionRow(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
+func encodeExportSessionRow(enc *jsontext.Encoder, row *exportdb.SessionSummaryRow) error {
 	return json.MarshalEncode(enc, row)
 }
 
@@ -500,7 +505,7 @@ func encodeExportSessionRow(enc *jsontext.Encoder, row *db.SessionSummaryRow) er
 // and projects metadata describe model_usage and project, so they appear only
 // when those fields are requested.
 func writeExportSessionsFields(
-	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult, cfg ExportSessionsConfig,
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []exportdb.SessionExportResult, cfg ExportSessionsConfig,
 ) error {
 	meta, err := json.Marshal(buildExportSessionsMeta(pages))
 	if err != nil {
@@ -517,8 +522,8 @@ func writeExportSessionsFields(
 		}
 		return true
 	}
-	encodeRow := func(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
-		return db.EncodeSessionSummaryFields(enc, row, cfg.fieldList)
+	encodeRow := func(enc *jsontext.Encoder, row *exportdb.SessionSummaryRow) error {
+		return exportdb.EncodeSessionSummaryFields(enc, row, cfg.fieldList)
 	}
 	if cfg.Format == "ndjson" {
 		if err := writeJSONObjectMembers(enc, meta, keepMeta); err != nil {
@@ -600,7 +605,7 @@ func copyJSONObjectMembers(enc *jsontext.Encoder, object []byte, keep func(strin
 func writeExportSessionNDJSONPagesWith(
 	bw *bufio.Writer,
 	enc *jsontext.Encoder,
-	pages []db.SessionExportResult,
+	pages []exportdb.SessionExportResult,
 	parallelThreshold, workers, batchRows int,
 	encodeRow exportSessionRowEncoder,
 ) error {
@@ -624,7 +629,7 @@ func writeExportSessionNDJSONPagesWith(
 		err error
 	}
 	type batchJob struct {
-		rows []db.SessionSummaryRow
+		rows []exportdb.SessionSummaryRow
 		done chan encodedBatch
 	}
 
@@ -701,7 +706,7 @@ func unknownExportBackfillState(state string) error {
 	return fmt.Errorf("unknown project identification status %q; run `agentsview export status`", state)
 }
 
-func exportBackfillFailure(status db.BackgroundMigrationStatus) error {
+func exportBackfillFailure(status projectdb.BackgroundMigrationStatus) error {
 	reason := ""
 	if status.LastError != "" {
 		reason = ": " + status.LastError
@@ -709,7 +714,7 @@ func exportBackfillFailure(status db.BackgroundMigrationStatus) error {
 	return fmt.Errorf("project identification failed%s; run `agentsview daemon restart`, then check `agentsview export status`", reason)
 }
 
-func exportStatusWithLiveFailure(ctx context.Context, cfg *config.Config, status db.BackgroundMigrationStatus) db.BackgroundMigrationStatus {
+func exportStatusWithLiveFailure(ctx context.Context, cfg *config.Config, status projectdb.BackgroundMigrationStatus) projectdb.BackgroundMigrationStatus {
 	if status.State != "completed" && status.State != "not_needed" && cfg.ApplyDeploymentAuth() == nil {
 		if rt := runtimestate.FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil {
 			status = exportStatusWithDaemon(status, rt)
@@ -719,7 +724,7 @@ func exportStatusWithLiveFailure(ctx context.Context, cfg *config.Config, status
 }
 
 // A failure recorded before the live daemon started is pending: that daemon retries it, and a retry that fails again is recorded later.
-func exportStatusWithDaemon(status db.BackgroundMigrationStatus, rt *runtimestate.DaemonRuntime) db.BackgroundMigrationStatus {
+func exportStatusWithDaemon(status projectdb.BackgroundMigrationStatus, rt *runtimestate.DaemonRuntime) projectdb.BackgroundMigrationStatus {
 	if rt.BackfillError != "" && (status.State == "pending" || status.State == "running" || status.State == "failed") {
 		status.State, status.LastError = "failed", rt.BackfillError
 	} else if status.State == "failed" && rt.BackfillError == "" && status.UpdatedAt != nil {
@@ -730,7 +735,7 @@ func exportStatusWithDaemon(status db.BackgroundMigrationStatus, rt *runtimestat
 	return status
 }
 
-func exportPendingError(ctx context.Context, database *db.DB, cfg *config.Config, status db.BackgroundMigrationStatus) error {
+func exportPendingError(ctx context.Context, database *archivedb.DB, cfg *config.Config, status projectdb.BackgroundMigrationStatus) error {
 	if err := database.Close(); err != nil {
 		return err
 	}
@@ -741,7 +746,7 @@ func exportPendingError(ctx context.Context, database *db.DB, cfg *config.Config
 	return fmt.Errorf("project identification is %s; run `agentsview export sessions --wait` or check `agentsview export status`", exportStatusText(status))
 }
 
-func exportStatusText(status db.BackgroundMigrationStatus) string {
+func exportStatusText(status projectdb.BackgroundMigrationStatus) string {
 	if status.State == "pending" && status.TotalItems == 0 {
 		return status.State
 	}
@@ -749,7 +754,7 @@ func exportStatusText(status db.BackgroundMigrationStatus) string {
 }
 
 // A failure the stopped daemon never retried keeps its recorded error.
-func exportDaemonUnavailable(status db.BackgroundMigrationStatus) error {
+func exportDaemonUnavailable(status projectdb.BackgroundMigrationStatus) error {
 	if status.State == "failed" {
 		return exportBackfillFailure(status)
 	}
@@ -842,9 +847,9 @@ func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 }
 
 func CollectExportSessionPages(
-	ctx context.Context, database *db.DB, cfg ExportSessionsConfig,
-) ([]db.SessionExportResult, error) {
-	opts := db.SessionExportOptions{
+	ctx context.Context, database *archivedb.DB, cfg ExportSessionsConfig,
+) ([]exportdb.SessionExportResult, error) {
+	opts := exportdb.SessionExportOptions{
 		SchemaVersion:   cfg.SchemaVersion,
 		Filter:          exportSessionsFilter(cfg),
 		StartFolders:    cfg.StartFolders,
@@ -869,7 +874,7 @@ func CollectExportSessionPages(
 	if err != nil {
 		return nil, err
 	}
-	pages := []db.SessionExportResult{result}
+	pages := []exportdb.SessionExportResult{result}
 	return pages, nil
 }
 
@@ -902,7 +907,7 @@ func exportSessionsFilter(cfg ExportSessionsConfig) db.SessionFilter {
 }
 
 func buildExportSessionsMeta(
-	pages []db.SessionExportResult,
+	pages []exportdb.SessionExportResult,
 ) exportSessionsMetaOutput {
 	if len(pages) == 1 {
 		page := pages[0]
@@ -950,7 +955,7 @@ func buildExportSessionsMeta(
 		if page.Projects != nil {
 			for key, next := range page.Projects {
 				if existing, ok := meta.Projects[key]; ok {
-					meta.Projects[key] = db.MergeSessionProjectCatalogEntry(
+					meta.Projects[key] = exportdb.MergeSessionProjectCatalogEntry(
 						existing, next,
 					)
 					continue
@@ -966,21 +971,21 @@ func buildExportSessionsMeta(
 }
 
 func buildExportSessionsOutput(
-	pages []db.SessionExportResult,
+	pages []exportdb.SessionExportResult,
 ) exportSessionsOutput {
 	meta := buildExportSessionsMeta(pages)
-	var sessions []db.SessionSummaryRow
+	var sessions []exportdb.SessionSummaryRow
 	if len(pages) == 1 {
 		sessions = pages[0].Rows
 		if sessions == nil {
-			sessions = []db.SessionSummaryRow{}
+			sessions = []exportdb.SessionSummaryRow{}
 		}
 	} else {
 		totalRows := 0
 		for i := range pages {
 			totalRows += len(pages[i].Rows)
 		}
-		sessions = make([]db.SessionSummaryRow, 0, totalRows)
+		sessions = make([]exportdb.SessionSummaryRow, 0, totalRows)
 		for i := range pages {
 			sessions = append(sessions, pages[i].Rows...)
 		}
@@ -1237,8 +1242,8 @@ func mergeExportSessionsStringSets(a, b []string) []string {
 }
 
 func isExportSessionsCursorReset(err error) bool {
-	return errors.Is(err, db.ErrSessionExportCursorReset) ||
-		errors.Is(err, db.ErrInvalidCursor)
+	return errors.Is(err, exportdb.ErrSessionExportCursorReset) ||
+		errors.Is(err, listingdb.ErrInvalidCursor)
 }
 
 func writeExportSessionsCursorReset(

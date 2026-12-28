@@ -13,11 +13,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -365,7 +365,7 @@ type statusStubReplica struct {
 }
 
 func (r statusStubReplica) Status(
-	ctx context.Context, _ *db.DB, _ storage.ConfiguredReplica, _, _ []string,
+	ctx context.Context, _ *archivedb.DB, _ storage.ConfiguredReplica, _, _ []string,
 ) (storage.ReplicaStatus, error) {
 	return storage.ReplicaStatus{Rows: []storage.StatusRow{{Label: "PG sessions:", Value: "7"}}}, r.status(ctx)
 }

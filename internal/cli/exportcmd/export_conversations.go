@@ -9,13 +9,15 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
-
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 )
 
 func newExportConversationsCommand() *cobra.Command {
@@ -40,7 +42,7 @@ func newExportConversationsCommand() *cobra.Command {
 }
 
 func newConversationChangesCommand() *cobra.Command {
-	var options db.ConversationExportOptions
+	var options conversationdb.ConversationExportOptions
 	command := &cobra.Command{
 		Use: "changes", Short: "List changed messages without exporting their text",
 		Long: "List changed messages without their text. " +
@@ -81,7 +83,7 @@ func newConversationChangesCommand() *cobra.Command {
 }
 
 func newConversationMessageCommand() *cobra.Command {
-	var options db.ConversationMessageOptions
+	var options conversationdb.ConversationMessageOptions
 	command := &cobra.Command{
 		Use: "message SESSION_ID MESSAGE_ID", Short: "Read a bounded chunk of one message revision",
 		Long: "Read one bounded chunk of the exact message revision named by a changes result. " +
@@ -117,7 +119,7 @@ func newConversationMessageCommand() *cobra.Command {
 }
 
 func newConversationSessionCommand() *cobra.Command {
-	var options db.ConversationSessionOptions
+	var options exportdb.ConversationSessionOptions
 	command := &cobra.Command{
 		Use: "session SESSION_ID", Short: "Write one whole session as JSON lines",
 		Long: "Write one session from a single archive snapshot as JSON lines: " +
@@ -163,22 +165,22 @@ func newConversationSessionCommand() *cobra.Command {
 	return command
 }
 
-func exportConversationMessage(command *cobra.Command, options db.ConversationMessageOptions) (db.ConversationMessage, error) {
+func exportConversationMessage(command *cobra.Command, options conversationdb.ConversationMessageOptions) (conversationdb.ConversationMessage, error) {
 	database, err := openConversationExportDB(command)
 	if err != nil {
-		return db.ConversationMessage{}, err
+		return conversationdb.ConversationMessage{}, err
 	}
 	result, err := database.GetConversationMessage(command.Context(), options)
 	database.Close()
-	if !errors.Is(err, db.ErrConversationInitializationRequired) {
+	if !errors.Is(err, conversationdb.ErrConversationInitializationRequired) {
 		return result, err
 	}
 	if err := InitializeConversationExport(command); err != nil {
-		return db.ConversationMessage{}, fmt.Errorf("initializing conversation export: %w", err)
+		return conversationdb.ConversationMessage{}, fmt.Errorf("initializing conversation export: %w", err)
 	}
 	database, err = openConversationExportDB(command)
 	if err != nil {
-		return db.ConversationMessage{}, err
+		return conversationdb.ConversationMessage{}, err
 	}
 	defer database.Close()
 	return database.GetConversationMessage(command.Context(), options)
@@ -186,14 +188,14 @@ func exportConversationMessage(command *cobra.Command, options db.ConversationMe
 
 // exportConversationSession writes one session from the read-only archive,
 // building a cold archive's projection first, as the changes listing does.
-func exportConversationSession(command *cobra.Command, options db.ConversationSessionOptions, write func(any) error) error {
+func exportConversationSession(command *cobra.Command, options exportdb.ConversationSessionOptions, write func(any) error) error {
 	database, err := openConversationExportDB(command)
 	if err != nil {
 		return err
 	}
 	err = database.ExportConversationSession(command.Context(), options, write)
 	database.Close()
-	if !errors.Is(err, db.ErrConversationInitializationRequired) {
+	if !errors.Is(err, conversationdb.ErrConversationInitializationRequired) {
 		return err
 	}
 	if err := InitializeConversationExport(command); err != nil {
@@ -210,22 +212,22 @@ func exportConversationSession(command *cobra.Command, options db.ConversationSe
 // exportConversationChanges lists changes from the read-only archive. The first
 // export of an archive builds its projection through whichever process owns the
 // writer, then reads again.
-func exportConversationChanges(command *cobra.Command, options db.ConversationExportOptions) (db.ConversationExportResult, error) {
+func exportConversationChanges(command *cobra.Command, options conversationdb.ConversationExportOptions) (conversationdb.ConversationExportResult, error) {
 	database, err := openConversationExportDB(command)
 	if err != nil {
-		return db.ConversationExportResult{}, err
+		return conversationdb.ConversationExportResult{}, err
 	}
 	result, err := database.ExportConversationChanges(command.Context(), options)
 	database.Close()
-	if !errors.Is(err, db.ErrConversationInitializationRequired) {
+	if !errors.Is(err, conversationdb.ErrConversationInitializationRequired) {
 		return result, err
 	}
 	if err := InitializeConversationExport(command); err != nil {
-		return db.ConversationExportResult{}, fmt.Errorf("initializing conversation export: %w", err)
+		return conversationdb.ConversationExportResult{}, fmt.Errorf("initializing conversation export: %w", err)
 	}
 	database, err = openConversationExportDB(command)
 	if err != nil {
-		return db.ConversationExportResult{}, err
+		return conversationdb.ConversationExportResult{}, err
 	}
 	defer database.Close()
 	return database.ExportConversationChanges(command.Context(), options)
@@ -280,7 +282,7 @@ func InitializeConversationExport(command *cobra.Command) error {
 	return err
 }
 
-func openConversationExportDB(command *cobra.Command) (*db.DB, error) {
+func openConversationExportDB(command *cobra.Command) (*archivedb.DB, error) {
 	appConfig, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
@@ -303,16 +305,16 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 		Message string `json:"message"`
 	}{}
 	switch {
-	case errors.Is(cause, db.ErrConversationInitializationRequired):
+	case errors.Is(cause, conversationdb.ErrConversationInitializationRequired):
 		mode, _ := command.Flags().GetString("text-mode")
 		return fmt.Errorf("%w; run `agentsview export conversations changes --text-mode %s` first to prepare conversation text", cause, mode)
-	case errors.Is(cause, db.ErrConversationReconciliationRequired):
+	case errors.Is(cause, conversationdb.ErrConversationReconciliationRequired):
 		code, result.Error = cli.SessionExportCursorResetExitCode, "reconciliation_required"
 		result.Message = "conversation checkpoint belongs to another archive generation or predates pruned deletions; reconcile from a new changes walk"
-	case errors.Is(cause, db.ErrConversationSessionNotFound):
+	case errors.Is(cause, exportdb.ErrConversationSessionNotFound):
 		code, result.Error = cli.ConversationSessionNotFoundExitCode, "session_not_found"
 		result.Message = "the archive has no record of this session"
-	case errors.Is(cause, db.ErrConversationRevisionChanged):
+	case errors.Is(cause, conversationdb.ErrConversationRevisionChanged):
 		code, result.Error = cli.ConversationRevisionChangedExitCode, "revision_changed"
 		result.Message = "this message revision was superseded; read the next changes cycle for its current state"
 	default:
@@ -345,7 +347,7 @@ func newConversationImageCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
-			body, _, err := db.ReadConversationImage(command.Context(), filepath.Join(cfg.DataDir, "assets"), args[0])
+			body, _, err := conversationdb.ReadConversationImage(command.Context(), filepath.Join(cfg.DataDir, "assets"), args[0])
 			if err != nil {
 				return fmt.Errorf("reading image: %w", err)
 			}

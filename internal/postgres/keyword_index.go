@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/kit/search/lexical"
 )
 
@@ -110,7 +111,7 @@ func (s *Store) cjkOperator(ctx context.Context, pattern string) (string, error)
 // Use the existing Unicode word matcher for those queries.
 var nativeWord = regexp.MustCompile(`^[a-zA-Z0-9]+$`)
 
-func (s *Store) wordIndexReady(ctx context.Context, words db.ContentWords) (bool, error) {
+func (s *Store) wordIndexReady(ctx context.Context, words searchdb.ContentWords) (bool, error) {
 	if s.cockroach || s.hostedRelations {
 		return false, nil
 	}
@@ -134,7 +135,7 @@ func (s *Store) wordIndexReady(ctx context.Context, words db.ContentWords) (bool
 	return ready, err
 }
 
-func keywordCandidates(b *db.QueryBuilder, column string, words db.ContentWords, all bool) string {
+func keywordCandidates(b *db.QueryBuilder, column string, words searchdb.ContentWords, all bool) string {
 	var clauses []string
 	for _, term := range words.Terms {
 		var parts []string
@@ -162,7 +163,7 @@ func keywordSource(ctx context.Context, f db.ContentSearchFilter, op, predicate 
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("search.index", "pgroonga"))
 	// Leave scoped queries and Boolean expressions free to use other indexes.
-	if !cjkOperand.MatchString(strings.Trim(f.Pattern, `"`)) || db.ContentSearchHasSessionScope(f, db.PostgresQueryDialect()) {
+	if !cjkOperand.MatchString(strings.Trim(f.Pattern, `"`)) || searchdb.ContentSearchHasSessionScope(f, db.PostgresQueryDialect()) {
 		return "messages", predicate
 	}
 	return "(SELECT * FROM messages m WHERE " + predicate + " OFFSET 0)", "TRUE"

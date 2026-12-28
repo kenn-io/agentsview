@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -23,7 +24,7 @@ import (
 // and the resync-build worker mode test.
 func TestForegroundResyncRunnerFallsBackInProcess(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -70,7 +71,7 @@ func requireStartupMaintenanceReleased(t *testing.T, engine *sync.Engine) {
 // returns early, and archive-wide backfills stay blocked until shutdown.
 func TestForegroundResyncRunnerReleasesStartupMaintenance(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engineCfg := workerEngineConfig(cfg)

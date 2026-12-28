@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func (s Sessions) ListStarredSessionIDs(ctx context.Context) ([]string, error) {
@@ -76,32 +78,32 @@ func (s Sessions) getMachineMetadata(ctx context.Context, prefix string) (map[st
 }
 
 func (s Sessions) ListSecretFindings(
-	ctx context.Context, f db.SecretFindingFilter,
-) (db.SecretFindingPage, error) {
-	if f.Limit <= 0 || f.Limit > db.MaxContentSearchLimit {
-		f.Limit = db.DefaultContentSearchLimit
+	ctx context.Context, f annotationdb.SecretFindingFilter,
+) (annotationdb.SecretFindingPage, error) {
+	if f.Limit <= 0 || f.Limit > searchdb.MaxContentSearchLimit {
+		f.Limit = searchdb.DefaultContentSearchLimit
 	}
 	query, args := s.backend.ListSecretFindingsSQL(f)
 	rows, err := s.backend.QueryContext(ctx, query, args...)
 	if err != nil {
-		return db.SecretFindingPage{}, s.backend.ReadError(ListFindings, err)
+		return annotationdb.SecretFindingPage{}, s.backend.ReadError(ListFindings, err)
 	}
 	defer rows.Close()
-	var out []db.SecretFindingRow
+	var out []annotationdb.SecretFindingRow
 	for rows.Next() {
-		var r db.SecretFindingRow
+		var r annotationdb.SecretFindingRow
 		if err := rows.Scan(&r.SessionID, &r.RuleName, &r.Confidence,
 			&r.LocationKind, &r.MessageOrdinal, &r.CallIndex,
 			&r.EventIndex, &r.MatchStart, &r.MatchEnd, &r.MatchIndex,
 			&r.RedactedMatch, &r.RulesVersion, &r.Project, &r.Agent); err != nil {
-			return db.SecretFindingPage{}, err
+			return annotationdb.SecretFindingPage{}, err
 		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
-		return db.SecretFindingPage{}, err
+		return annotationdb.SecretFindingPage{}, err
 	}
-	page := db.SecretFindingPage{Findings: out}
+	page := annotationdb.SecretFindingPage{Findings: out}
 	if len(out) > f.Limit {
 		page.Findings = out[:f.Limit]
 		page.NextCursor = f.Cursor + f.Limit
@@ -124,7 +126,7 @@ func (s Sessions) SecretFindingSource(
 	if err != nil {
 		return "", false, err
 	}
-	text, ok := db.FindingSourceFromMessages(msgs, f)
+	text, ok := annotationdb.FindingSourceFromMessages(msgs, f)
 	return text, ok, nil
 }
 

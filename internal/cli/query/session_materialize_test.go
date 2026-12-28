@@ -9,13 +9,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestLoadMaterializeSessionMissing(t *testing.T) {
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
@@ -54,7 +54,7 @@ func TestCodexMaterializeCommand(t *testing.T) {
 	name := filepath.Join(root, "2026", "01", "01", "rollout-2026-01-01T01-00-00-"+id+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
 	require.NoError(t, os.WriteFile(name, []byte(fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q}}`+"\n", id)), 0o600))
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "codex:" + id, Agent: "codex", Machine: machine, Project: "fixture", FilePath: &name}))
 	require.NoError(t, database.Close())

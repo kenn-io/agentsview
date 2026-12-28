@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 )
 
 var (
@@ -95,8 +95,8 @@ func productionArtifactLimits() artifactLimits {
 	}
 }
 
-func artifactExportLoadLimits(limits artifactLimits) db.ArtifactExportLoadLimits {
-	return db.ArtifactExportLoadLimits{
+func artifactExportLoadLimits(limits artifactLimits) artifactdb.ArtifactExportLoadLimits {
+	return artifactdb.ArtifactExportLoadLimits{
 		Messages:            limits.sessionMessages,
 		UsageEvents:         limits.manifestUsageEvents,
 		MessageToolCalls:    limits.messageToolCalls,
@@ -115,7 +115,7 @@ func rejectArtifactExportf(format string, args ...any) error {
 }
 
 func classifyArtifactExportLoadError(err error) error {
-	if errors.Is(err, db.ErrArtifactExportLimit) {
+	if errors.Is(err, artifactdb.ErrArtifactExportLimit) {
 		return fmt.Errorf("%w: %w", ErrArtifactExportRejected, err)
 	}
 	return err
@@ -123,7 +123,7 @@ func classifyArtifactExportLoadError(err error) error {
 
 func isDeterministicArtifactExportError(err error) bool {
 	return errors.Is(err, ErrArtifactExportRejected) ||
-		errors.Is(err, db.ErrArtifactExportLimit)
+		errors.Is(err, artifactdb.ErrArtifactExportLimit)
 }
 
 type nestedCollectionCounts struct {

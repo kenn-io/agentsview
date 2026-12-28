@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -19,7 +19,7 @@ func TestDiagnosticsCatchUpRebuildsOldDay(t *testing.T) {
 	r.Diagnostics = d
 	when := time.Date(2026, 8, 30, 23, 55, 0, 0, time.UTC)
 	for range 3 {
-		_, err := d.AppendDiagnostic(t.Context(), db.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: when})
+		_, err := d.AppendDiagnostic(t.Context(), frictiondb.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: when})
 		require.NoError(t, err)
 	}
 	_, err := r.CatchUp(t.Context())
@@ -28,7 +28,7 @@ func TestDiagnosticsCatchUpRebuildsOldDay(t *testing.T) {
 	require.NotNil(t, digest)
 	assert.Equal(t, 0, digest.SessionsScanned)
 	assert.Zero(t, rowCount(t, d, "friction_patterns"))
-	_, err = d.AppendDiagnostic(t.Context(), db.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: when})
+	_, err = d.AppendDiagnostic(t.Context(), frictiondb.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: when})
 	require.NoError(t, err)
 	_, err = r.CatchUp(t.Context())
 	require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestDiagnosticsCatchUpRebuildsOldDay(t *testing.T) {
 		var err error
 		r.Loc, err = time.LoadLocation("America/Los_Angeles")
 		require.NoError(t, err)
-		_, err = d.AppendDiagnostic(t.Context(), db.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: time.Unix(0, 0)})
+		_, err = d.AppendDiagnostic(t.Context(), frictiondb.DiagnosticEvent{ID: uuid.NewV7().String(), Source: "worker", Message: "launch failed", OccurredAt: time.Unix(0, 0)})
 		require.NoError(t, err)
 		_, err = r.CatchUp(t.Context())
 		require.NoError(t, err)

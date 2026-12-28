@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
@@ -28,7 +29,6 @@ import (
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/kit/daemon"
@@ -316,7 +316,7 @@ func TestScopedConfigDirectDaemonClientsUseDeploymentAuth(t *testing.T) {
 			case "recall extraction":
 				cfg, loadErr := config.LoadMinimalFor(config.ScopeRecall)
 				require.NoError(t, loadErr)
-				var database *db.DB
+				var database *archivedb.DB
 				var lock *runtimestate.WriteOwnerLock
 				database, lock, err = recallcmd.OpenWritableExtractDB(t.Context(), cfg, true)
 				if database != nil {

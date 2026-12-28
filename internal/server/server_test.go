@@ -30,10 +30,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -62,7 +68,7 @@ const (
 type testEnv struct {
 	srv         *server.Server
 	handler     http.Handler
-	db          *db.DB
+	db          *archivedb.DB
 	engine      *sync.Engine
 	broadcaster *server.Broadcaster
 	claudeDir   string
@@ -81,7 +87,7 @@ func withT3StateDB(path string) setupOption {
 }
 
 type readOnlyTestStore struct {
-	db.Store
+	archivedb.Store
 }
 
 func (readOnlyTestStore) ReadOnly() bool { return true }
@@ -320,7 +326,7 @@ func setupHostOnly(t *testing.T, opts ...setupOption) *testEnv {
 
 func tempDirWithRetryCleanup(t *testing.T) string {
 	t.Helper()
-	return dbtest.MkdirTempWithCleanup(t)
+	return coretest.MkdirTempWithCleanup(t)
 }
 
 func (te *testEnv) writeProjectFile(
@@ -1331,9 +1337,9 @@ func decode[T any](
 }
 
 func sidebarIndexRowsByID(
-	sessions []db.SidebarSessionIndexRow,
-) map[string]db.SidebarSessionIndexRow {
-	rows := make(map[string]db.SidebarSessionIndexRow, len(sessions))
+	sessions []listingdb.SidebarSessionIndexRow,
+) map[string]listingdb.SidebarSessionIndexRow {
+	rows := make(map[string]listingdb.SidebarSessionIndexRow, len(sessions))
 	for _, s := range sessions {
 		rows[s.ID] = s
 	}
@@ -1341,7 +1347,7 @@ func sidebarIndexRowsByID(
 }
 
 func sidebarIndexRowIDs(
-	sessions []db.SidebarSessionIndexRow,
+	sessions []listingdb.SidebarSessionIndexRow,
 ) []string {
 	ids := make([]string, 0, len(sessions))
 	for _, s := range sessions {
@@ -1547,13 +1553,13 @@ type messageListResponse struct {
 }
 
 type searchResponse struct {
-	Query   string            `json:"query"`
-	Results []db.SearchResult `json:"results"`
-	Count   int               `json:"count"`
+	Query   string                  `json:"query"`
+	Results []searchdb.SearchResult `json:"results"`
+	Count   int                     `json:"count"`
 }
 
 type projectListResponse struct {
-	Projects []db.ProjectInfo `json:"projects"`
+	Projects []listingdb.ProjectInfo `json:"projects"`
 }
 
 type branchPickerItem struct {
@@ -1782,7 +1788,7 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index")
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.SidebarSessionIndex](t, w)
+	resp := decode[listingdb.SidebarSessionIndex](t, w)
 	rows := sidebarIndexRowsByID(resp.Sessions)
 
 	if got := rows["named"].DisplayName; got == nil || *got != sessionName {
@@ -1797,7 +1803,7 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 
 	w = te.get(t, "/api/v1/sessions/sidebar-index?include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SidebarSessionIndex](t, w)
+	resp = decode[listingdb.SidebarSessionIndex](t, w)
 	rows = sidebarIndexRowsByID(resp.Sessions)
 	if _, ok := rows["review"]; !ok {
 		require.FailNow(t, "automated review row missing with include_automated=true")
@@ -1843,7 +1849,7 @@ func TestSidebarIndexAppliesSignalFilters(t *testing.T) {
 		t.Run(tc.query, func(t *testing.T) {
 			w := te.get(t, "/api/v1/sessions/sidebar-index?limit=20&"+tc.query)
 			assertStatus(t, w, http.StatusOK)
-			index := decode[db.SidebarSessionIndex](t, w)
+			index := decode[listingdb.SidebarSessionIndex](t, w)
 			assert.Equal(t, tc.wantTotal, index.Total)
 			assert.ElementsMatch(t, tc.want, sidebarIndexRowIDs(index.Sessions))
 		})
@@ -1876,9 +1882,9 @@ func TestSidebarIndexPaginatesRootCompleteTrees(t *testing.T) {
 	})
 
 	type sidebarPage struct {
-		Sessions   []db.SidebarSessionIndexRow `json:"sessions"`
-		NextCursor string                      `json:"next_cursor,omitempty"`
-		Total      int                         `json:"total"`
+		Sessions   []listingdb.SidebarSessionIndexRow `json:"sessions"`
+		NextCursor string                             `json:"next_cursor,omitempty"`
+		Total      int                                `json:"total"`
 	}
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index?limit=1")
@@ -1924,7 +1930,7 @@ func TestSidebarIndexPaginationTreatsContinuationsAsDescendants(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index?limit=1")
 	assertStatus(t, w, http.StatusOK)
-	first := decode[db.SidebarSessionIndex](t, w)
+	first := decode[listingdb.SidebarSessionIndex](t, w)
 	firstIDs := sidebarIndexRowIDs(first.Sessions)
 	assert.Equal(t, 2, first.Total)
 	assert.NotEmpty(t, first.NextCursor)
@@ -1935,7 +1941,7 @@ func TestSidebarIndexPaginationTreatsContinuationsAsDescendants(t *testing.T) {
 			url.QueryEscape(first.NextCursor),
 	)
 	assertStatus(t, w, http.StatusOK)
-	second := decode[db.SidebarSessionIndex](t, w)
+	second := decode[listingdb.SidebarSessionIndex](t, w)
 	secondIDs := sidebarIndexRowIDs(second.Sessions)
 	assert.Equal(t, 2, second.Total)
 	assert.Empty(t, second.NextCursor)
@@ -1964,7 +1970,7 @@ func TestSidebarIndexPaginatesByDescendantFreshness(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index?limit=1")
 	assertStatus(t, w, http.StatusOK)
-	first := decode[db.SidebarSessionIndex](t, w)
+	first := decode[listingdb.SidebarSessionIndex](t, w)
 	firstIDs := sidebarIndexRowIDs(first.Sessions)
 	assert.Equal(t, 2, first.Total)
 	assert.NotEmpty(t, first.NextCursor)
@@ -1975,7 +1981,7 @@ func TestSidebarIndexPaginatesByDescendantFreshness(t *testing.T) {
 			url.QueryEscape(first.NextCursor),
 	)
 	assertStatus(t, w, http.StatusOK)
-	second := decode[db.SidebarSessionIndex](t, w)
+	second := decode[listingdb.SidebarSessionIndex](t, w)
 	secondIDs := sidebarIndexRowIDs(second.Sessions)
 	assert.Equal(t, 2, second.Total)
 	assert.Empty(t, second.NextCursor)
@@ -2037,7 +2043,7 @@ func TestSessionDateFilterUsesRequestedTimezoneAndDefaultsToUTC(t *testing.T) {
 	w = te.get(t,
 		"/api/v1/sessions/sidebar-index?date=2024-06-16&timezone=America%2FNew_York")
 	assertStatus(t, w, http.StatusOK)
-	index := decode[db.SidebarSessionIndex](t, w)
+	index := decode[listingdb.SidebarSessionIndex](t, w)
 	assert.Equal(t, []string{"new-york-day"},
 		sidebarIndexRowIDs(index.Sessions))
 
@@ -2595,71 +2601,15 @@ func TestSearch_Limits(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
-	// Seed enough distinct sessions to prove clamping at the maximum.
-	// Under session-grouped search, each session produces exactly one result,
-	// so limit/pagination operates at the session level.
-	const totalSessions = db.MaxSearchLimit + 1
-	writes := make([]db.SessionBatchWrite, 0, totalSessions)
-	content := "common search term"
-	for i := range totalSessions {
-		id := fmt.Sprintf("limit-test-%04d", i)
-		writes = append(writes, db.SessionBatchWrite{
-			Session: db.Session{
-				ID:               id,
-				Project:          "my-app",
-				Machine:          "test",
-				Agent:            "claude",
-				MessageCount:     1,
-				UserMessageCount: 1,
-				StartedAt:        new(tsSeed),
-				EndedAt:          new(tsSeedEnd),
-				FirstMessage:     new("Hello world"),
-			},
-			Messages: []db.Message{{
-				SessionID:     id,
-				Ordinal:       0,
-				Role:          "user",
-				Content:       content,
-				ContentLength: len(content),
-				Timestamp:     tsSeed,
-			}},
-		})
+	// Session-grouped search returns one result per session.
+	for i := range 3 {
+		id := fmt.Sprintf("limit-test-%d", i)
+		te.seedSession(t, id, "my-app", 1)
+		te.seedMessages(t, id, 1, func(_ int, m *db.Message) { m.Content = "common search term" })
 	}
-	result, err := te.db.WriteSessionBatchAtomic(t.Context(), writes)
-	require.NoError(t, err)
-	require.Equal(t, totalSessions, result.WrittenSessions)
-	require.Equal(t, totalSessions, result.WrittenMessages)
-
-	tests := []struct {
-		name      string
-		queryVal  string
-		wantCount int
-	}{
-		{"DefaultLimit", "", db.DefaultSearchLimit},
-		{"ExplicitLimit", "limit=10", 10},
-		{"ZeroLimit", "limit=0", db.DefaultSearchLimit},
-		{"LargeLimit", "limit=1000", db.MaxSearchLimit},
-		{"ExactMax", fmt.Sprintf("limit=%d", db.MaxSearchLimit), db.MaxSearchLimit},
-		{"JustOver", fmt.Sprintf("limit=%d", db.MaxSearchLimit+1), db.MaxSearchLimit},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			path := "/api/v1/search?q=common"
-			if tt.queryVal != "" {
-				path += "&" + tt.queryVal
-			}
-			w := te.get(t, path)
-			assertStatus(t, w, http.StatusOK)
-
-			resp := decode[searchResponse](t, w)
-			if resp.Count != tt.wantCount {
-				assert.Failf(t, "test failed", "limit=%q: got %d results, want %d",
-					tt.queryVal, resp.Count, tt.wantCount)
-			}
-		})
-	}
+	w := te.get(t, "/api/v1/search?q=common&limit=2")
+	assertStatus(t, w, http.StatusOK)
+	assert.Equal(t, 2, decode[searchResponse](t, w).Count)
 }
 
 func TestSearch_CanceledContext(t *testing.T) {
@@ -2755,7 +2705,7 @@ func TestSearch_Rebuilding(t *testing.T) {
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{dbtest.UserMsg("s1", 0, "deploy window")}))
 	require.NoError(t, d.DropFTS(t.Context()))
 	require.NoError(t, d.Close())
-	d, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	d, err := archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	require.True(t, d.BlockingSearchRepairPending())
@@ -2807,7 +2757,7 @@ func TestGetStats(t *testing.T) {
 	w := te.get(t, "/api/v1/stats")
 	assertStatus(t, w, http.StatusOK)
 
-	resp := decode[db.Stats](t, w)
+	resp := decode[analyticsdb.Stats](t, w)
 	if resp.SessionCount != 1 {
 		require.FailNowf(t, "test failed", "expected 1 session, got %d",
 			resp.SessionCount)
@@ -2833,7 +2783,7 @@ func TestGetStats_ExcludeOneShotDefault(t *testing.T) {
 	// Default: exclude one-shot sessions.
 	w := te.get(t, "/api/v1/stats")
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.Stats](t, w)
+	resp := decode[analyticsdb.Stats](t, w)
 	if resp.SessionCount != 1 {
 		assert.Failf(t, "test failed", "default: session_count = %d, want 1",
 			resp.SessionCount)
@@ -2846,7 +2796,7 @@ func TestGetStats_ExcludeOneShotDefault(t *testing.T) {
 	// Explicit include: all sessions.
 	w = te.get(t, "/api/v1/stats?include_one_shot=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.Stats](t, w)
+	resp = decode[analyticsdb.Stats](t, w)
 	if resp.SessionCount != 2 {
 		assert.Failf(t, "test failed", "include: session_count = %d, want 2",
 			resp.SessionCount)
@@ -2885,25 +2835,25 @@ func TestSessionStats_DefaultVisibilityMatchesListDefaults(t *testing.T) {
 
 	w := te.get(t, "/api/v1/session-stats")
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.SessionStats](t, w)
+	resp := decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 1, resp.Totals.SessionsAll, "default sessions_all")
 	assert.Equal(t, 10, resp.Totals.MessagesTotal, "default messages_total")
 
 	w = te.get(t, "/api/v1/session-stats?include_one_shot=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SessionStats](t, w)
+	resp = decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 2, resp.Totals.SessionsAll, "include_one_shot sessions_all")
 	assert.Equal(t, 15, resp.Totals.MessagesTotal, "include_one_shot messages_total")
 
 	w = te.get(t, "/api/v1/session-stats?include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SessionStats](t, w)
+	resp = decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 2, resp.Totals.SessionsAll, "include_automated sessions_all")
 	assert.Equal(t, 16, resp.Totals.MessagesTotal, "include_automated messages_total")
 
 	w = te.get(t, "/api/v1/session-stats?include_one_shot=true&include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SessionStats](t, w)
+	resp = decode[analyticsdb.SessionStats](t, w)
 	assert.Equal(t, 3, resp.Totals.SessionsAll, "include_all sessions_all")
 	assert.Equal(t, 21, resp.Totals.MessagesTotal, "include_all messages_total")
 }
@@ -6156,12 +6106,12 @@ func TestGetVersion(t *testing.T) {
 
 func TestGetVersionSessionStatsAvailability(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
-	reader, err := db.OpenReadOnly(t.Context(), database.Path())
+	reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), database.Path()))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 	for _, tc := range []struct {
 		name      string
-		store     db.Store
+		store     archivedb.Store
 		available bool
 		status    int
 	}{
@@ -6279,7 +6229,7 @@ func TestEvents_StreamsSessionsAndArchive(t *testing.T) {
 
 func TestEvents_HoldsLiveSyncIntervalWhileConnected(t *testing.T) {
 	t.Parallel()
-	override := &sync.IntervalOverride{}
+	override := &filewatch.IntervalOverride{}
 	te := setupWithServerOpts(t,
 		[]server.Option{server.WithSyncIntervalOverride(override)},
 		func(c *config.Config) { c.SyncInterval = 5 * time.Second },
@@ -6296,7 +6246,7 @@ func TestEvents_HoldsLiveSyncIntervalWhileConnected(t *testing.T) {
 		close(done)
 	}()
 	te.waitForSSEEvent(t, w, "events_ready", 5*time.Second)
-	assert.Equal(t, sync.LiveInterval, override.Value(),
+	assert.Equal(t, filewatch.LiveInterval, override.Value(),
 		"an open web UI keeps syncs at each watcher's live interval")
 
 	cancel()

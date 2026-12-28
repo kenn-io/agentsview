@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 func TestSecretFindingsSQL(t *testing.T) {
@@ -18,15 +19,15 @@ func TestSecretFindingsSQL(t *testing.T) {
 		t.Run(dialect.name, func(t *testing.T) {
 			for _, tt := range []struct {
 				name   string
-				filter db.SecretFindingFilter
+				filter annotationdb.SecretFindingFilter
 				where  string
 				args   []any
 			}{
-				{"unfiltered", db.SecretFindingFilter{Limit: 10}, "s.deleted_at IS NULL", []any{11, 0}},
-				{"empty_versions_and_all_confidence", db.SecretFindingFilter{Confidence: "all", RulesVersions: []string{"", ""}, Limit: 2}, "s.deleted_at IS NULL", []any{3, 0}},
+				{"unfiltered", annotationdb.SecretFindingFilter{Limit: 10}, "s.deleted_at IS NULL", []any{11, 0}},
+				{"empty_versions_and_all_confidence", annotationdb.SecretFindingFilter{Confidence: "all", RulesVersions: []string{"", ""}, Limit: 2}, "s.deleted_at IS NULL", []any{3, 0}},
 				{
 					"combined_filters",
-					db.SecretFindingFilter{Project: "project-a", Agent: "claude", Rule: "rule-a", Confidence: "high", RulesVersions: []string{"v1", "", "v2"}, DateFrom: "2026-01-01", DateTo: "2026-01-31", Limit: 3, Cursor: 6},
+					annotationdb.SecretFindingFilter{Project: "project-a", Agent: "claude", Rule: "rule-a", Confidence: "high", RulesVersions: []string{"v1", "", "v2"}, DateFrom: "2026-01-01", DateTo: "2026-01-31", Limit: 3, Cursor: 6},
 					"s.deleted_at IS NULL AND s.project = ? AND s.agent = ? AND sf.rule_name = ? AND sf.confidence = ? AND sf.rules_version IN (?,?) AND " + dialect.dateExpr + " >= " + dialect.dateParam + " AND " + dialect.dateExpr + " <= " + dialect.dateParam,
 					[]any{"project-a", "claude", "rule-a", "high", "v1", "v2", "2026-01-01", "2026-01-31", 4, 6},
 				},

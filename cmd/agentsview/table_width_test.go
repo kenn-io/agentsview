@@ -7,21 +7,25 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
 func TestProjectsTableAlignsWideNames(t *testing.T) {
 	out := clitest.CaptureStdout(t, func() {
-		query.WriteProjects([]db.ProjectInfo{
+		query.WriteProjects([]listingdb.ProjectInfo{
 			{Name: clitest.WideName, SessionCount: 7},
 			{Name: "plain", SessionCount: 8},
 		}, false)
@@ -50,7 +54,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 			name: "secrets",
 			print: func(w io.Writer) {
 				require.NoError(t, query.PrintSecretFindingsHuman(w, &service.SecretFindingList{
-					Findings: []db.SecretFindingRow{
+					Findings: []annotationdb.SecretFindingRow{
 						{SessionID: "s1", RuleName: "rule", RedactedMatch: "first", Project: "日本語"},
 						{SessionID: "s2", RuleName: "rule", RedactedMatch: "second", Project: "plain"},
 					},
@@ -92,7 +96,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "insight list",
 			print: func(w io.Writer) {
-				require.NoError(t, printInsightList(w, []db.Insight{
+				require.NoError(t, printInsightList(w, []annotationdb.Insight{
 					{ID: 1, Project: new(clitest.WideName), CreatedAt: "first"},
 					{ID: 2, Project: new("plain"), CreatedAt: "second"},
 				}))
@@ -149,9 +153,9 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "parse diff changed",
 			print: func(w io.Writer) {
-				renderParseDiffChanged(w, []sync.SessionDiff{
-					{Class: sync.DiffChanged, Agent: clitest.WideName, Fields: []sync.FieldDiff{{Field: "first"}}},
-					{Class: sync.DiffChanged, Agent: "plain", Fields: []sync.FieldDiff{{Field: "second"}}},
+				renderParseDiffChanged(w, []parsediff.SessionDiff{
+					{Class: parsediff.DiffChanged, Agent: clitest.WideName, Fields: []parsediff.FieldDiff{{Field: "first"}}},
+					{Class: parsediff.DiffChanged, Agent: "plain", Fields: []parsediff.FieldDiff{{Field: "second"}}},
 				}, false)
 			},
 			skip:       1,
@@ -169,7 +173,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 			name: "stats tool mix",
 			print: func(w io.Writer) {
 				query.PrintToolMix(w, &service.SessionStats{
-					ToolMix: db.StatsToolMix{ByCategory: map[string]int{clitest.WideName: 2, "plain": 1}, TotalCalls: 3},
+					ToolMix: analyticsdb.StatsToolMix{ByCategory: map[string]int{clitest.WideName: 2, "plain": 1}, TotalCalls: 3},
 				})
 			},
 			skip:       1,
@@ -178,10 +182,10 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "daily usage by model",
 			print: func(w io.Writer) {
-				require.NoError(t, query.PrintDailyTable(w, db.DailyUsageResult{
-					Daily: []db.DailyUsageEntry{{
+				require.NoError(t, query.PrintDailyTable(w, usagedb.DailyUsageResult{
+					Daily: []usagedb.DailyUsageEntry{{
 						Date: "2026-01-02",
-						ModelBreakdowns: []db.ModelBreakdown{
+						ModelBreakdowns: []usagedb.ModelBreakdown{
 							{ModelName: clitest.WideName + clitest.WideName, Unpriced: true},
 							{ModelName: "plain", Unpriced: true},
 						},
@@ -218,7 +222,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "friction error groups",
 			print: func(w io.Writer) {
-				require.NoError(t, printFrictionGroups(w, []db.FrictionErrorGroup{
+				require.NoError(t, printFrictionGroups(w, []frictiondb.FrictionErrorGroup{
 					{SessionID: clitest.WideName, Title: "first"},
 					{SessionID: "plain", Title: "second"},
 				}))
@@ -229,7 +233,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 			name: "model mix",
 			print: func(w io.Writer) {
 				query.PrintModelMix(w, &service.SessionStats{
-					ModelMix: db.StatsModelMix{ByTokens: map[string]int64{clitest.WideName: 2, "plain": 1}},
+					ModelMix: analyticsdb.StatsModelMix{ByTokens: map[string]int64{clitest.WideName: 2, "plain": 1}},
 				})
 			},
 			skip:       1,
@@ -238,8 +242,8 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "conversation counts",
 			print: func(w io.Writer) {
-				query.PrintCursorAttributionMetrics(w, &db.CursorAttributionMetrics{
-					ConversationCounts: []db.CursorConversationCount{
+				query.PrintCursorAttributionMetrics(w, &analyticsdb.CursorAttributionMetrics{
+					ConversationCounts: []analyticsdb.CursorConversationCount{
 						{Model: clitest.WideName, Mode: "agent", Count: 2},
 						{Model: "plain", Mode: "agent", Count: 1},
 					},

@@ -10,14 +10,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func TestSystemPrefixSQLClassification(t *testing.T) {
 	conn, err := sql.Open("clickhouse", chtest.ServerURL(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	query := "SELECT " + db.ClickHouseSystemPrefixSQL("content", "role") + " FROM (SELECT ? AS content, ? AS role)" + systemPrefixSettings
+	query := "SELECT " + searchdb.ClickHouseSystemPrefixSQL("content", "role") + " FROM (SELECT ? AS content, ? AS role)" + systemPrefixSettings
 	cases := []struct {
 		content string
 		role    string
@@ -44,7 +44,7 @@ func TestSystemPrefixSQLClassification(t *testing.T) {
 		args = append(args, i, tc.content, tc.role)
 	}
 	tuples := strings.TrimSuffix(strings.Repeat("tuple(?, ?, ?),", len(cases)), ",")
-	query = "SELECT i, " + db.ClickHouseSystemPrefixSQL("content", "role") + " FROM (SELECT item.1 AS i, item.2 AS content, item.3 AS role FROM (SELECT arrayJoin([" + tuples + "]) AS item)) ORDER BY i" + systemPrefixSettings
+	query = "SELECT i, " + searchdb.ClickHouseSystemPrefixSQL("content", "role") + " FROM (SELECT item.1 AS i, item.2 AS content, item.3 AS role FROM (SELECT arrayJoin([" + tuples + "]) AS item)) ORDER BY i" + systemPrefixSettings
 	rows, err := conn.QueryContext(t.Context(), query, args...)
 	require.NoError(t, err)
 	defer rows.Close()

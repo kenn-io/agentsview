@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // Trashing a session and restoring it changes only its deleted_at, not its
@@ -66,7 +68,7 @@ func requirePreparedUsageBehind(t *testing.T, store *Store, sessionID string, st
 
 func topSessionIDs(t *testing.T, store *Store) []string {
 	t.Helper()
-	top, err := store.GetTopSessionsByCost(t.Context(), db.UsageFilter{Timezone: "UTC"}, 10)
+	top, err := store.GetTopSessionsByCost(t.Context(), usagedb.UsageFilter{Timezone: "UTC"}, 10)
 	require.NoError(t, err)
 	ids := make([]string, 0, len(top))
 	for _, entry := range top {
@@ -77,7 +79,7 @@ func topSessionIDs(t *testing.T, store *Store) []string {
 
 // assertPreparedUsageMatchesSQLite compares every usage read prepared_usage
 // serves with the same read of the SQLite archive.
-func assertPreparedUsageMatchesSQLite(t *testing.T, local *db.DB, store *Store, step string) {
+func assertPreparedUsageMatchesSQLite(t *testing.T, local *archivedb.DB, store *Store, step string) {
 	t.Helper()
 	ctx := t.Context()
 	for name, filter := range usagePriceFilters() {

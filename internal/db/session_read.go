@@ -18,10 +18,15 @@ type SessionSourceBinder interface {
 	SessionSourceChanged(err error) bool
 }
 
+// SessionReader reads one session.
+type SessionReader interface {
+	GetSession(ctx context.Context, id string) (*Session, error)
+}
+
 // ReadSessionChecked runs read between two looks at the session's transcript
 // revision, end state and source binding, and retries once when a sync lands
 // in between. It returns (nil, nil) when the session doesn't exist.
-func ReadSessionChecked(ctx context.Context, store Store, id string, read func(*Session) error) (*Session, error) {
+func ReadSessionChecked(ctx context.Context, store SessionReader, id string, read func(*Session) error) (*Session, error) {
 	sess, err := readSessionOnce(ctx, store, id, read)
 	if errors.Is(err, ErrSessionChanged) {
 		sess, err = readSessionOnce(ctx, store, id, read)
@@ -29,7 +34,7 @@ func ReadSessionChecked(ctx context.Context, store Store, id string, read func(*
 	return sess, err
 }
 
-func readSessionOnce(ctx context.Context, store Store, id string, read func(*Session) error) (*Session, error) {
+func readSessionOnce(ctx context.Context, store SessionReader, id string, read func(*Session) error) (*Session, error) {
 	binder, _ := store.(SessionSourceBinder)
 	classify := func(err error) error {
 		if binder != nil && binder.SessionSourceChanged(err) {

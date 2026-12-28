@@ -12,8 +12,10 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const gooseSyncTestSchema = `
@@ -105,7 +107,7 @@ func TestSyncGooseTranscriptAndChangedDatabase(t *testing.T) {
 	assert.Equal(t, 20, usage[1].InputTokens)
 	assert.Nil(t, usage[1].Cost)
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2023-11-14", To: "2023-11-14", Agent: "goose", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -182,7 +184,7 @@ func TestReconcileProviderRootsGooseSkipsUnchangedSession(t *testing.T) {
 
 	writtenSessions := 0
 	engine.writeBatchOverride = func(
-		batch []pendingWrite, _ syncWriteMode, _ bool,
+		batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 	) (int, int, int, int) {
 		writtenSessions += len(batch)
 		return len(batch), 0, 0, 0
@@ -257,11 +259,11 @@ func TestProcessFileGooseChangedDatabaseUsesOneVirtualSource(t *testing.T) {
 	assert.False(t, files[0].ForceParse,
 		"goose relies on the fingerprint hash gate instead of forced parses")
 
-	result := engine.processFile(t.Context(), files[0])
-	require.NoError(t, result.err)
-	require.Len(t, result.results, 1)
-	require.Len(t, result.results[0].Messages, 3)
-	assert.Equal(t, "Changed.", result.results[0].Messages[2].Content)
+	result := engine.files.Process(t.Context(), files[0])
+	require.NoError(t, result.Err)
+	require.Len(t, result.Results, 1)
+	require.Len(t, result.Results[0].Messages, 3)
+	assert.Equal(t, "Changed.", result.Results[0].Messages[2].Content)
 }
 
 func TestSyncAllGooseMissingDBPreservesArchive(t *testing.T) {

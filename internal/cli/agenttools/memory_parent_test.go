@@ -20,14 +20,14 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/agenthook"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
+	"go.kenn.io/kit/agenthook"
 )
 
 func stubLaunchProcesses(t *testing.T, chain ...clitest.FakeProcess) {
@@ -65,7 +65,7 @@ func stubLaunchProcesses(t *testing.T, chain ...clitest.FakeProcess) {
 	}
 }
 
-func stubLaunchArchive(t *testing.T) *db.DB {
+func stubLaunchArchive(t *testing.T) *archivedb.DB {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	original := resolveLaunchAnnotator

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
@@ -70,7 +71,7 @@ func newSessionMaterializeCommand() *cobra.Command {
 	return cmd
 }
 
-func loadMaterializeSession(ctx context.Context, database *db.DB, id, requested string) (*db.Session, error) {
+func loadMaterializeSession(ctx context.Context, database *archivedb.DB, id, requested string) (*db.Session, error) {
 	session, err := database.GetSessionFull(ctx, id)
 	if err == nil && session == nil {
 		return nil, fmt.Errorf("session not in local archive: %s", requested)

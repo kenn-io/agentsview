@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -34,7 +35,7 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 		{"disabled", config.ArchiveContentFull, config.ArchiveContentFull, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d, err := db.Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
+			d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "archive.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			require.NoError(t, d.BackfillImageTextOccurrences(ctx))
@@ -72,7 +73,7 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 func TestImageTextJobKeepsDaemonAwake(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	started, release := make(chan struct{}), make(chan struct{})

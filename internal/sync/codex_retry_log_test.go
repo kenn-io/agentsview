@@ -9,11 +9,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -23,22 +26,22 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "sessions")
 	require.NoError(t, os.MkdirAll(root, 0o700))
-	env := setupTestEnv(t, WithCodexDirs([]string{root}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{root}))
 	initial := checkpointCodexInitial()
 	rollout := writeCheckpointCodexSession(t, env, initial)
 	sessionID := "codex:" + checkpointTestUUID
 	query := db.CodexRetryFilter{SessionID: sessionID}
 	list := func() []db.CodexRetryEvent {
 		t.Helper()
-		events, err := env.db.ListCodexRetryEvents(ctx, query)
+		events, err := env.DB.ListCodexRetryEvents(ctx, query)
 		require.NoError(t, err)
 		return events
 	}
 
 	// A missing store does not block the first transcript sync.
-	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Synced)
 	assert.Empty(t, list())
-	session, err := env.db.GetSessionFull(ctx, sessionID)
+	session, err := env.DB.GetSessionFull(ctx, sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, session)
 
@@ -49,7 +52,7 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	// A captured or older log database may be missing the expected columns.
 	updated := initial + "\n" + testjsonl.CodexMsgJSON("user", "follow-up", "2024-01-01T10:01:00Z") + "\n"
 	require.NoError(t, os.WriteFile(rollout, []byte(updated), 0o600))
-	stats := env.engine.SyncAll(ctx, nil)
+	stats := env.Engine.SyncAll(ctx, nil)
 	assert.Equal(t, 1, stats.Synced)
 	assert.Zero(t, stats.Failed)
 	assert.Empty(t, list())
@@ -77,10 +80,10 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	addCodexRetryTestLog(t, unrelatedStore, checkpointTestUUID, "outside Codex home")
 	written := updated + testjsonl.CodexMsgJSON("user", "not read by log sync", "2024-01-01T10:02:00Z") + "\n"
 	require.NoError(t, os.WriteFile(rollout, []byte(written), 0o600))
-	before, err := env.db.GetSessionFull(ctx, sessionID)
+	before, err := env.DB.GetSessionFull(ctx, sessionID)
 	require.NoError(t, err)
-	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
-	after, err := env.db.GetSessionFull(ctx, sessionID)
+	require.NoError(t, env.Engine.SyncCodexRetryLogs(ctx))
+	after, err := env.DB.GetSessionFull(ctx, sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.NotNil(t, after)
@@ -90,7 +93,7 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	assert.Equal(t, capacity, got[0].Reason)
 
 	appendLog(ts+1, transport)
-	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
+	require.NoError(t, env.Engine.SyncCodexRetryLogs(ctx))
 	require.Len(t, list(), 2)
 
 	// A replaced log database restarts row IDs, so the saved cursor (row 2)
@@ -101,25 +104,25 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	createCodexRetryTestLogs(t, store)
 	appendLog(ts, capacity)
 	appendLog(ts+2, capacity)
-	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
+	require.NoError(t, env.Engine.SyncCodexRetryLogs(ctx))
 	require.Len(t, list(), 3)
 	_, err = store.ExecContext(ctx, `DELETE FROM logs`)
 	require.NoError(t, err)
-	resyncStats := env.engine.ResyncAll(ctx, nil)
+	resyncStats := env.Engine.ResyncAll(ctx, nil)
 	assert.False(t, resyncStats.Aborted, "%+v", resyncStats)
 	assert.Zero(t, resyncStats.Failed)
 	assert.Len(t, list(), 3)
 
-	groups, err := env.db.SummarizeCodexRetryEvents(ctx, db.CodexRetryFilter{
+	groups, err := env.DB.SummarizeCodexRetryEvents(ctx, db.CodexRetryFilter{
 		Since: time.Unix(ts, 0), Until: time.Unix(ts+3, 0), ErrorText: "CAPACITY",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []db.CodexRetryGroup{{Reason: capacity, Count: 2, TotalWaitNS: int64(366 * time.Millisecond)}}, groups)
 
-	require.NoError(t, env.db.DeleteSession(ctx, sessionID))
+	require.NoError(t, env.DB.DeleteSession(ctx, sessionID))
 	assert.Empty(t, list())
 	appendLog(ts+3, capacity)
-	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
+	require.NoError(t, env.Engine.SyncCodexRetryLogs(ctx))
 	assert.Empty(t, list(), "permanent deletion must survive a later log read")
 }
 
@@ -153,13 +156,13 @@ func TestCodexRetryLogDisabledProvider(t *testing.T) {
 	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
 	assert.Empty(t, list(), "an initially disabled provider must not collect warnings")
 
-	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs})
+	engine.ReconfigureSources(sessionwrite.SourceConfig{AgentDirs: dirs})
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	history := list()
 	require.Len(t, history, 1)
 	assert.Equal(t, "historical warning", history[0].Reason)
 
-	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs, DisabledAgents: disabled})
+	engine.ReconfigureSources(sessionwrite.SourceConfig{AgentDirs: dirs, DisabledAgents: disabled})
 	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before timed read")
 	require.NoError(t, engine.SyncCodexRetryLogs(ctx))
 	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on a timed read")
@@ -279,7 +282,7 @@ func TestCodexRetryLogRecoversAfterReadLock(t *testing.T) {
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.MkdirAll(root, 0o700))
-	env := setupTestEnv(t, WithCodexDirs([]string{root}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{root}))
 	logPath := filepath.Join(filepath.Dir(root), codex.CodexRetryLogFilename)
 	store, err := sql.Open("sqlite3", logPath)
 	require.NoError(t, err)
@@ -293,16 +296,16 @@ func TestCodexRetryLogRecoversAfterReadLock(t *testing.T) {
 	require.NoError(t, err)
 
 	writeCheckpointCodexSession(t, env, checkpointCodexInitial())
-	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced, "log contention cannot hold up transcript ingestion")
-	require.Error(t, env.engine.SyncCodexRetryLogs(ctx))
-	events, err := env.db.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
+	require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Synced, "log contention cannot hold up transcript ingestion")
+	require.Error(t, env.Engine.SyncCodexRetryLogs(ctx))
+	events, err := env.DB.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
 	require.NoError(t, err)
 	require.Empty(t, events)
 
 	_, err = conn.ExecContext(ctx, "ROLLBACK")
 	require.NoError(t, err)
-	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
-	events, err = env.db.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
+	require.NoError(t, env.Engine.SyncCodexRetryLogs(ctx))
+	events, err = env.DB.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
 	require.NoError(t, err)
 	require.Len(t, events, 1, "the next timed read recovers the event")
 	assert.Equal(t, "synthetic lock test", events[0].Reason)
@@ -315,7 +318,7 @@ func TestCodexRetryLogSurvivesReopenAndRebuild(t *testing.T) {
 	root := filepath.Join(home, "sessions")
 	require.NoError(t, os.MkdirAll(root, 0o700))
 	path := filepath.Join(t.TempDir(), "archive.db")
-	archive, err := db.OpenIsolated(ctx, path)
+	archive, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
@@ -333,7 +336,7 @@ func TestCodexRetryLogSurvivesReopenAndRebuild(t *testing.T) {
 	// Reopening and rebuilding preserve the diagnostic row and its cursor even
 	// though the source log no longer holds it.
 	require.NoError(t, archive.Close())
-	upgraded, err := db.OpenIsolated(ctx, path)
+	upgraded, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 	require.False(t, upgraded.NeedsResync())

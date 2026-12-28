@@ -9,7 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -134,7 +134,7 @@ type listFrictionErrorGroupsIn struct {
 }
 
 type listFrictionErrorGroupsOut struct {
-	Groups []db.FrictionErrorGroup `json:"groups"`
+	Groups []frictiondb.FrictionErrorGroup `json:"groups"`
 }
 
 func (t *toolset) listFrictionErrorGroups(
@@ -154,7 +154,7 @@ func (t *toolset) listFrictionErrorGroups(
 		return nil, listFrictionErrorGroupsOut{}, err
 	}
 	if groups == nil {
-		groups = []db.FrictionErrorGroup{}
+		groups = []frictiondb.FrictionErrorGroup{}
 	}
 	return nil, listFrictionErrorGroupsOut{Groups: groups}, nil
 }

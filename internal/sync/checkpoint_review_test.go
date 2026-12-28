@@ -2,8 +2,6 @@ package sync
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,9 +11,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -43,7 +43,7 @@ func appendCodexTestLines(path, lines string) error {
 	return errors.Join(err, f.Close())
 }
 
-func requireCodexFreshImportParity(t *testing.T, database *db.DB, cfg EngineConfig, id string) {
+func requireCodexFreshImportParity(t *testing.T, database *archivedb.DB, cfg EngineConfig, id string) {
 	t.Helper()
 	freshDB := openTestDB(t)
 	fresh := NewEngine(t.Context(), freshDB, cfg)
@@ -184,7 +184,7 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 			)
 
 			commits := 0
-			engine.incrementalCommittedHook = func(string) { commits++ }
+			engine.writer.IncrementalCommittedHook = func(string) { commits++ }
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 			require.Equal(t, 1, commits)
 
@@ -262,11 +262,11 @@ func TestCodexCheckpointHashStateBoundedToCommittedOffset(t *testing.T) {
 	require.True(t, ok)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	_, resumedHash, err := codexResumeHash(
+	_, resumedHash, err := sourcefile.CodexResumeHash(
 		path, afterAppend.Offset, info.Size(), beforeBlobs.HashState,
 	)
 	require.NoError(t, err)
-	actualHash, err := ComputeFileHash(path)
+	actualHash, err := sourcefile.ComputeFileHash(path)
 	require.NoError(t, err)
 	require.Equal(t, actualHash, resumedHash,
 		"resuming the persisted state must reproduce the real source hash")
@@ -280,50 +280,6 @@ func TestCodexCheckpointHashStateBoundedToCommittedOffset(t *testing.T) {
 	require.NotNil(t, stored.FileHash)
 	require.Equal(t, actualHash, *stored.FileHash,
 		"a normal append resume must persist the real source hash")
-}
-
-func TestBuildCodexFullParseCheckpointUsesParseSnapshotIdentity(t *testing.T) {
-	t.Parallel()
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-
-	path := filepath.Join(t.TempDir(), "rollout.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("session\n"), 0o600))
-
-	h := sha256.New()
-	h.Write([]byte("parsed prefix"))
-	hashState, err := h.(encoding.BinaryMarshaler).MarshalBinary()
-	require.NoError(t, err)
-
-	pw := pendingWrite{
-		sess: parser.ParsedSession{
-			ID:    "codex:snapshot",
-			Agent: parser.AgentCodex,
-			File: parser.FileInfo{
-				Path:       path,
-				Size:       8,
-				Mtime:      111,
-				Inode:      222,
-				Device:     333,
-				ChangeTime: 444,
-			},
-			MessageCount: 2,
-		},
-		checkpoint:             []byte("cursor"),
-		checkpointHashState:    hashState,
-		checkpointAnchorDigest: "anchor",
-	}
-	cp, blobs, err := engine.buildCodexFullParseCheckpoint(path, pw)
-	require.NoError(t, err)
-	require.NotNil(t, cp)
-	require.NotNil(t, blobs)
-	require.Equal(t, uint64(222), cp.FileInode,
-		"identity must come from the parse snapshot, not a later stat")
-	require.Equal(t, uint64(333), cp.FileDevice)
-	require.Equal(t, int64(111), cp.FileMTime)
-	require.Equal(t, int64(444), cp.FileChangeTime)
-	require.Equal(t, int64(8), cp.Offset)
 }
 
 func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
@@ -362,7 +318,7 @@ func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
-	result, err := engine.codexCheckpointFingerprint(
+	result, err := engine.files.CodexCheckpointFingerprint(
 		t.Context(), sources[0], parser.DiscoveredFile{
 			Agent:          parser.AgentTraeX,
 			Path:           path,
@@ -370,7 +326,7 @@ func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
 		},
 	)
 	require.NoError(t, err)
-	require.Equal(t, codexCheckpointUnchanged, result.decision,
+	require.Equal(t, sourcefile.CodexCheckpointUnchanged, result.Decision,
 		"a cold TraeX worker should reuse the checkpoint it persisted")
 }
 

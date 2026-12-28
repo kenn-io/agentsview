@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // HostedStore is the explicit public identity boundary around physical queries.
@@ -33,7 +35,7 @@ type hostedCursorState struct {
 	key [32]byte
 }
 
-var _ db.Store = (*HostedStore)(nil)
+var _ archivedb.Store = (*HostedStore)(nil)
 
 type hostedRevision struct{ Identity, Selection, Corpus int64 }
 
@@ -46,7 +48,7 @@ const (
 
 var (
 	ErrHostedIdentityChanged = errors.New("hosted identity changed during read; retry the request")
-	ErrHostedCursor          = fmt.Errorf("invalid or expired hosted cursor: %w", db.ErrInvalidCursor)
+	ErrHostedCursor          = fmt.Errorf("invalid or expired hosted cursor: %w", listingdb.ErrInvalidCursor)
 )
 
 func newHostedAdapter(ctx context.Context, pg *sql.DB, tenant string) (*HostedStore, error) {

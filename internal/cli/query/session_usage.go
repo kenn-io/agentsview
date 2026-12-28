@@ -20,10 +20,12 @@ import (
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -513,7 +515,7 @@ func storeSessionUsageData(
 	ctx context.Context,
 	storeName string,
 	cfg config.Config,
-	store db.Store,
+	store archivedb.Store,
 	query SessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
 	if len(cfg.CustomModelPricing) > 0 {
@@ -547,7 +549,7 @@ func storeSessionUsageData(
 }
 
 func resolveStoreSessionID(
-	ctx context.Context, store db.Store, sessionID string,
+	ctx context.Context, store archivedb.Store, sessionID string,
 ) (string, error) {
 	matches, err := store.FindSessionIDsByRawSuffix(
 		ctx, sessionID, tokenUseResolveMatchLimit,
@@ -651,7 +653,7 @@ func renderSessionUsageHumanAt(w io.Writer, out *sessionUsageOutput, loc *time.L
 
 // recordedCostLine compares the cost the agent recorded with AgentsView's
 // cost for the same rows, "" when no row carries a recorded cost.
-func recordedCostLine(rc *db.SessionRecordedCost) string {
+func recordedCostLine(rc *usagedb.SessionRecordedCost) string {
 	if rc == nil {
 		return ""
 	}

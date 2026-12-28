@@ -11,9 +11,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawarchive"
@@ -34,7 +36,7 @@ func TestArchiveExtractCaptureAfterRestore(t *testing.T) {
 		return out.String(), err
 	}
 	sourceData := clitest.DataDir(t)
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(sourceData, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(sourceData, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	provider := t.TempDir()
@@ -114,7 +116,7 @@ func TestArchiveExtractCaptureAfterRestore(t *testing.T) {
 	}
 	_, err = run("archive", "reparse", "--all")
 	require.NoError(t, err)
-	database, err = db.OpenIsolatedContext(ctx, filepath.Join(restored, "sessions.db"))
+	database, err = archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(restored, "sessions.db")))
 	require.NoError(t, err)
 	messages, err := database.GetAllMessages(ctx, nativeID)
 	require.NoError(t, err)
@@ -157,7 +159,7 @@ func TestArchiveMoveAndReparse(t *testing.T) {
 	dbtest.WriteTestFile(t, filepath.Join(claudeRoot, "file-history", "extra"), []byte("supplemental history"))
 	dbtest.WriteTestFile(t, filepath.Join(dataDir, "assets", "example.bin"), []byte("retained asset"))
 	dbtest.WriteTestFile(t, filepath.Join(dataDir, "config.json"), []byte(`{"local_machine_name":"origin-device","auth_token":"original-test-token","cursor_secret":"b3JpZ2luYWwtdGVzdC1zZWNyZXQ="}`))
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(dataDir, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	installation, err := os.ReadFile(filepath.Join(dataDir, "telemetry-install-id"))
 	if os.IsNotExist(err) {
@@ -185,7 +187,7 @@ func TestArchiveMoveAndReparse(t *testing.T) {
 	require.NoError(t, err)
 	_, err = database.PinMessage(ctx, nativeID, before[nativeID][0].ID, nil)
 	require.NoError(t, err)
-	initialExport, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	initialExport, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	archiveID, err := database.GetOrCreateArchiveID(ctx)
 	require.NoError(t, err)
@@ -337,7 +339,7 @@ func TestArchiveMoveAndReparse(t *testing.T) {
 	report, err = run("reparse", "--all")
 	require.NoError(t, err)
 	assert.Equal(t, 2, report.Parsed)
-	database, err = db.OpenIsolatedContext(ctx, filepath.Join(restored, "sessions.db"))
+	database, err = archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(restored, "sessions.db")))
 	require.NoError(t, err)
 	defer database.Close()
 	restoredArchiveID, err := database.GetOrCreateArchiveID(ctx)
@@ -371,7 +373,7 @@ func TestArchiveMoveAndReparse(t *testing.T) {
 		pinnedMessages, e := database.GetAllMessages(ctx, nativeID)
 		require.NoError(t, e)
 		assert.Contains(t, pins, pinnedMessages[0].ID)
-		current, e := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+		current, e := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 		require.NoError(t, e)
 		var gotMessageIDs []string
 		for _, change := range current.Changes {
@@ -407,7 +409,7 @@ func TestArchiveMoveAndReparse(t *testing.T) {
 	assert.NoDirExists(t, extracted)
 	_, err = run("reparse", "--all")
 	require.Error(t, err)
-	database, err = db.OpenIsolatedContext(ctx, filepath.Join(restored, "sessions.db"))
+	database, err = archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(restored, "sessions.db")))
 	require.NoError(t, err)
 	defer database.Close()
 	check()
@@ -426,7 +428,7 @@ func TestArchiveRestorePreservesCodexSharedPath(t *testing.T) {
 	ctx := t.Context()
 	data := t.TempDir()
 	path := filepath.Join(data, "sessions.db")
-	database, err := db.OpenIsolatedContext(ctx, path)
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, path))
 	require.NoError(t, err)
 	sourcePath := "/original/rollout.jsonl"
 	for _, id := range []string{"codex:trashed-parent", "codex:active-fork"} {
@@ -447,7 +449,7 @@ func TestArchiveRestorePreservesCodexSharedPath(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 	backup := filepath.Join(t.TempDir(), "backup")
-	database, err = db.OpenIsolatedContext(ctx, path)
+	database, err = archivedb.Wrap(db.OpenIsolatedContext(ctx, path))
 	require.NoError(t, err)
 	archive, err = rawarchive.Open(ctx, database, data, nil)
 	require.NoError(t, err)
@@ -460,7 +462,7 @@ func TestArchiveRestorePreservesCodexSharedPath(t *testing.T) {
 	restored := filepath.Join(t.TempDir(), "restored")
 	_, err = rawarchive.Restore(ctx, backup, recovery.SnapshotID, restored, nil)
 	require.NoError(t, err)
-	got, err := db.OpenReadOnly(ctx, filepath.Join(restored, "sessions.db"))
+	got, err := archivedb.Wrap(db.OpenReadOnly(ctx, filepath.Join(restored, "sessions.db")))
 	require.NoError(t, err)
 	defer got.Close()
 	rebuiltGeneration, err := got.GetOrCreateDatabaseID(ctx)
@@ -481,7 +483,7 @@ func TestArchiveRestorePreservesCodexSharedPath(t *testing.T) {
 func TestArchiveCopyPreservesCustomPricing(t *testing.T) {
 	source := clitest.DataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(source, "config.toml"), []byte("[custom_model_pricing.model]\ninput_microdollars_per_mtok = 2000000\n"), 0o600))
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(source, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(source, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	destination := filepath.Join(t.TempDir(), "copy")

@@ -21,13 +21,13 @@ import (
 	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/kit/tui/termtext"
 )
 
 type insightListResponse struct {
-	Insights []db.Insight `json:"insights"`
+	Insights []annotationdb.Insight `json:"insights"`
 }
 
 // insightHTTPError keeps the status available to commands while preserving
@@ -117,7 +117,7 @@ func newInsightListCommand() *cobra.Command {
 				return fmt.Errorf("decoding insight list: %w", err)
 			}
 			if result.Insights == nil {
-				result.Insights = []db.Insight{}
+				result.Insights = []annotationdb.Insight{}
 			}
 			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(
@@ -166,7 +166,7 @@ func newInsightGetCommand() *cobra.Command {
 			}
 			defer resp.Body.Close()
 
-			var result db.Insight
+			var result annotationdb.Insight
 			if err := json.UnmarshalRead(resp.Body, &result); err != nil {
 				return fmt.Errorf("decoding insight: %w", err)
 			}
@@ -346,7 +346,7 @@ func postInsightGenerate(
 	token string,
 	req insightGenerateRequest,
 	progress io.Writer,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	data, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("encoding insight request: %w", err)
@@ -364,11 +364,11 @@ func postInsightGenerate(
 
 func consumeInsightGenerateSSE(
 	r io.Reader, progress io.Writer,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	reader := bufio.NewReaderSize(r, 64*1024)
 	var event string
 	var data strings.Builder
-	var result *db.Insight
+	var result *annotationdb.Insight
 
 	dispatch := func() error {
 		if data.Len() == 0 {
@@ -424,7 +424,7 @@ func consumeInsightGenerateSSE(
 			}
 			return errors.New(message)
 		case "done":
-			var saved db.Insight
+			var saved annotationdb.Insight
 			if err := json.Unmarshal(raw, &saved); err != nil {
 				return fmt.Errorf("decoding insight done event: %w", err)
 			}
@@ -481,7 +481,7 @@ func consumeInsightGenerateSSE(
 	return result, nil
 }
 
-func printInsightList(w io.Writer, insights []db.Insight) error {
+func printInsightList(w io.Writer, insights []annotationdb.Insight) error {
 	if len(insights) == 0 {
 		_, err := fmt.Fprintln(w, "(no insights)")
 		return err
@@ -505,7 +505,7 @@ func printInsightList(w io.Writer, insights []db.Insight) error {
 	return termtext.WriteTable(w, rows)
 }
 
-func printInsight(cmd *cobra.Command, insight *db.Insight) error {
+func printInsight(cmd *cobra.Command, insight *annotationdb.Insight) error {
 	if cli.OutputFormat(cmd) == "json" {
 		return json.MarshalEncode(
 			jsontext.NewEncoder(cmd.OutOrStdout()), insight,
@@ -514,7 +514,7 @@ func printInsight(cmd *cobra.Command, insight *db.Insight) error {
 	return printInsightHuman(cmd.OutOrStdout(), insight)
 }
 
-func printInsightHuman(w io.Writer, insight *db.Insight) error {
+func printInsightHuman(w io.Writer, insight *annotationdb.Insight) error {
 	project := "-"
 	if insight.Project != nil && *insight.Project != "" {
 		project = *insight.Project

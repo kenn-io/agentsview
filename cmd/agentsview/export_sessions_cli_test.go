@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
@@ -207,7 +209,7 @@ func TestExportSessionsStartsRealWorker(t *testing.T) {
 	require.Len(t, doc.Sessions, 2)
 	assert.Equal(t, "alpha", doc.Sessions[0].ProjectReference.DisplayLabel)
 	assert.NotEmpty(t, doc.Sessions[0].ProjectReference.ProjectKey)
-	database, err := db.OpenReadOnly(t.Context(), path)
+	database, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), path))
 	require.NoError(t, err)
 	defer database.Close()
 	snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
@@ -243,7 +245,7 @@ func testExportFailureRecovery(t *testing.T, mode string, verify func(*testing.T
 	path := clitest.PendingExportArchive(t, false)
 	dir := filepath.Dir(path)
 	if mode == "completed evidence" {
-		database, err := db.Open(t.Context(), path)
+		database, err := archivedb.Wrap(db.Open(t.Context(), path))
 		require.NoError(t, err)
 		engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{Machine: "local"})
 		require.NoError(t, engine.BackfillProjectIdentitySnapshots(t.Context()))

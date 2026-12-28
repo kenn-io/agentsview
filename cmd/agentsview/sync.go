@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
-
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
@@ -433,7 +433,7 @@ func syncLocalAndRemotes(
 // error instead of exiting, so it backs both the single-host
 // --host path and the configured-hosts fan-out.
 func runRemoteSyncOnce(
-	ctx context.Context, appCfg config.Config, database *db.DB,
+	ctx context.Context, appCfg config.Config, database *archivedb.DB,
 	rh config.RemoteHost, full bool,
 ) error {
 	progress := newRemoteProgressPrinter(os.Stdout, time.Now)
@@ -447,7 +447,7 @@ func runRemoteSyncOnce(
 func runRemoteSyncTransport(
 	ctx context.Context,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	rh config.RemoteHost,
 	full bool,
 	progress sync.ProgressFunc,
@@ -460,7 +460,7 @@ func runRemoteSyncTransport(
 func runRemoteSyncTransportWithCleanup(
 	ctx context.Context,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	rh config.RemoteHost,
 	full bool,
 	acquireHTTPCleanup bool,
@@ -540,14 +540,14 @@ func (l *preparedHTTPRebuildLeaseCLI) Commit() error {
 	return nil
 }
 
-func runBackgroundRemoteSync(ctx context.Context, cfg config.Config, database *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+func runBackgroundRemoteSync(ctx context.Context, cfg config.Config, database *archivedb.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
 	return runRemoteHostSync(ctx, cfg, database, host, full, nil)
 }
 
 var runRemoteHostSync = func(
 	ctx context.Context,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	rh config.RemoteHost,
 	full bool,
 	progress sync.ProgressFunc,
@@ -647,7 +647,7 @@ func reportRemoteFailures(failures []remoteHostFailure) {
 func runConfiguredLocalAndRemotes(
 	ctx context.Context,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	hosts []config.RemoteHost,
 	full bool,
 	progress sync.ProgressFunc,
@@ -735,7 +735,7 @@ func runLocalAndRemotes(
 	return failures, coordinatorErr
 }
 
-func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.RemoteHost, fullPulls *remoteFullPulls) func(context.Context, *sync.Engine, bool) (bool, error) {
+func pgWatchStartupSync(cfg config.Config, database *archivedb.DB, hosts []config.RemoteHost, fullPulls *remoteFullPulls) func(context.Context, *sync.Engine, bool) (bool, error) {
 	return func(ctx context.Context, engine *sync.Engine, full bool) (bool, error) {
 		didResync := full || database.NeedsResync()
 		// Request every host's full pull before a rebuild can be installed. A
@@ -792,7 +792,7 @@ var runConfiguredLocalAndRemotesCLI = runConfiguredLocalAndRemotes
 func prepareConfiguredRemoteHosts(
 	ctx context.Context,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	hosts []config.RemoteHost,
 	fullReason remotesync.FullImportReason,
 	progress sync.ProgressFunc,
@@ -887,7 +887,7 @@ func primaryCoordinatorError(err error) error {
 // ingestion is a warning, since later syncs retry it; any other failure is
 // returned so the command exits non-zero.
 func runLocalSync(
-	ctx context.Context, appCfg config.Config, database *db.DB, full bool,
+	ctx context.Context, appCfg config.Config, database *archivedb.DB, full bool,
 ) (didResync bool, err error) {
 	didResync, stats, err := runLocalSyncResult(ctx, appCfg, database, full)
 	if _, pending := errors.AsType[archivesource.DrainError](err); pending {
@@ -901,7 +901,7 @@ func runLocalSync(
 // runLocalSyncAuthoritative requires complete local ingestion before a direct
 // push. Pending attachments can retry without blocking a current archive's copy.
 func runLocalSyncAuthoritative(
-	ctx context.Context, appCfg config.Config, database *db.DB, full bool,
+	ctx context.Context, appCfg config.Config, database *archivedb.DB, full bool,
 ) (bool, error) {
 	didResync, stats, err := runLocalSyncResult(ctx, appCfg, database, full)
 	if _, pending := errors.AsType[archivesource.DrainError](err); pending && ctx.Err() == nil && !database.NeedsResync() && stats.Deferred == 0 {
@@ -925,7 +925,7 @@ func runLocalSyncAuthoritative(
 }
 
 func runLocalSyncResult(
-	ctx context.Context, appCfg config.Config, database *db.DB, full bool,
+	ctx context.Context, appCfg config.Config, database *archivedb.DB, full bool,
 ) (bool, sync.SyncStats, error) {
 	didResync := full || database.NeedsResync()
 	var progress sync.ProgressFunc
@@ -971,7 +971,7 @@ func runLocalSyncResult(
 func runLocalSyncWithRebuild(
 	ctx context.Context,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	full bool,
 	progress sync.ProgressFunc,
 	prepare func() (sync.RebuildOptions, sync.RebuildCleanup, error),
@@ -997,7 +997,7 @@ func runLocalSyncWithRebuild(
 }
 
 // prepareFirstImport runs only under exclusive archive write ownership.
-func prepareFirstImport(ctx context.Context, engine *sync.Engine, database *db.DB) bool {
+func prepareFirstImport(ctx context.Context, engine *sync.Engine, database *archivedb.DB) bool {
 	if !database.CanSuspendFTSForImport(ctx) {
 		return false
 	}
@@ -1012,7 +1012,7 @@ func prepareFirstImport(ctx context.Context, engine *sync.Engine, database *db.D
 func coordinateLocalSync(
 	ctx context.Context,
 	appCfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	full bool,
 	progress sync.ProgressFunc,
 	fallbackOnAbort bool,
@@ -1088,7 +1088,7 @@ func coordinateLocalSync(
 
 // backfillFrictionBeforePush brings stale findings current so a replica push
 // sends them. Plain syncs leave this to the daemon's reconcile tick.
-func backfillFrictionBeforePush(ctx context.Context, appCfg config.Config, database *db.DB) {
+func backfillFrictionBeforePush(ctx context.Context, appCfg config.Config, database *archivedb.DB) {
 	engine := sync.NewEngine(ctx, database, syncutil.EngineConfig(appCfg))
 	defer engine.Close()
 	drainStaleFriction(ctx, engine)
@@ -1105,7 +1105,7 @@ func drainStaleFriction(ctx context.Context, engine *sync.Engine) {
 
 func printDirectSyncResult(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	stats sync.SyncStats,
 	started time.Time,
 ) {

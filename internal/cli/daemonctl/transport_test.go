@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
@@ -1216,7 +1217,7 @@ func TestShouldReplaceForLookup(t *testing.T) {
 		})
 	}
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
-	database, err := db.Open(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())

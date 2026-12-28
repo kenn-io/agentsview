@@ -25,6 +25,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -33,6 +34,8 @@ import (
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -159,7 +162,7 @@ func TestExportSessionsNDJSONEmitsMetaThenRows(t *testing.T) {
 	assert.Empty(t, meta.Sessions)
 
 	for _, line := range lines[1:] {
-		var row db.SessionSummaryRow
+		var row exportdb.SessionSummaryRow
 		require.NoError(t, json.Unmarshal([]byte(line), &row))
 		assert.NotEmpty(t, row.ID)
 	}
@@ -243,7 +246,7 @@ func TestExportSessionsAllJSONPreservesCostOnlyReportedPricingAcrossPages(
 		"cost-only-reported", []db.UsageEvent{{
 			Source: "shutdown", Model: "copilot-cost-only",
 			Cost: &reportedCost, CostStatus: "exact",
-			CostSource: db.CopilotReportedCostSource,
+			CostSource: usagedb.CopilotReportedCostSource,
 			OccurredAt: "2026-06-16T10:10:00Z", DedupKey: "final",
 		}},
 	))
@@ -267,8 +270,8 @@ func TestExportSessionsAllJSONPreservesCostOnlyReportedPricingAcrossPages(
 func TestBuildExportSessionsOutputMarksCrossPageProjectConflictAmbiguous(t *testing.T) {
 	t.Parallel()
 	const projectKey = "pl1:sha256:project"
-	page := func(identityKey string) db.SessionExportResult {
-		return db.SessionExportResult{Projects: map[string]export.ProjectMapEntry{
+	page := func(identityKey string) exportdb.SessionExportResult {
+		return exportdb.SessionExportResult{Projects: map[string]export.ProjectMapEntry{
 			projectKey: {
 				ProjectKey: projectKey,
 				Resolution: export.ProjectResolutionResolved,
@@ -279,7 +282,7 @@ func TestBuildExportSessionsOutputMarksCrossPageProjectConflictAmbiguous(t *test
 		}}
 	}
 
-	got := buildExportSessionsOutput([]db.SessionExportResult{
+	got := buildExportSessionsOutput([]exportdb.SessionExportResult{
 		page("p1:sha256:first"), page("p1:sha256:second"),
 	})
 
@@ -543,7 +546,7 @@ func TestExportSessionsRequiresExistingDatabaseID(t *testing.T) {
 	assert.Empty(t, stderr)
 	assert.Contains(t, err.Error(), "database id")
 
-	readonly, openErr := db.OpenReadOnly(t.Context(), dbPath)
+	readonly, openErr := archivedb.Wrap(db.OpenReadOnly(t.Context(), dbPath))
 	require.NoError(t, openErr)
 	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
 	_, idErr := readonly.GetDatabaseID(t.Context())
@@ -616,7 +619,7 @@ func TestExportSessionsUpgradesRecordedRepositoryColumn(t *testing.T) {
 			next := runtimetest.AcquireWriteOwnerLock(t, dataDir)
 			require.NoError(t, next.Close())
 			// The schema is readable, but export must not bypass parser upgrades.
-			readonly, err := db.OpenReadOnly(t.Context(), dbPath)
+			readonly, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), dbPath))
 			require.NoError(t, err)
 			assert.Equal(t, stale, readonly.NeedsResync())
 			require.NoError(t, readonly.Close())
@@ -838,7 +841,7 @@ func TestExportWaitDuringDaemonChanges(t *testing.T) {
 }
 
 func backfillExportArchive(ctx context.Context, path string) error {
-	database, err := db.Open(ctx, path)
+	database, err := archivedb.Wrap(db.Open(ctx, path))
 	if err != nil {
 		return err
 	}
@@ -1431,16 +1434,16 @@ func TestExportLocalityCLI(t *testing.T) {
 func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
 	t.Parallel()
 	const count = 12
-	rows := make([]db.SessionSummaryRow, count)
+	rows := make([]exportdb.SessionSummaryRow, count)
 	for i := range rows {
-		rows[i] = db.SessionSummaryRow{
+		rows[i] = exportdb.SessionSummaryRow{
 			ID:                 fmt.Sprintf("session-%04d", i),
 			TranscriptRevision: strconv.Itoa(i),
 			Agent:              "claude",
 			MessageCount:       i + 1,
 		}
 	}
-	pages := []db.SessionExportResult{
+	pages := []exportdb.SessionExportResult{
 		{Rows: rows[0:5]},
 		{Rows: rows[5:9]},
 		{Rows: rows[9:12]},

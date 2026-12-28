@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
@@ -134,7 +136,7 @@ func RegisterSQLiteDaemonRuntimeWithEngine(
 		cfg.DataDir = dataDir
 		cfg.DBPath = clitest.SessionsDBPath(dataDir)
 	}
-	fixture, err := db.Open(t.Context(), cfg.DBPath)
+	fixture, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	clitest.RecordFixtureInstallation(t, fixture)
 	require.NoError(t, fixture.Close())
@@ -210,7 +212,7 @@ func AssertOpenWriteDBRefused(
 func RequireOpenWriteDB(
 	t *testing.T,
 	cfg config.Config,
-) (*db.DB, *runtimestate.WriteOwnerLock) {
+) (*archivedb.DB, *runtimestate.WriteOwnerLock) {
 	t.Helper()
 
 	database, lock, err := daemonctl.OpenWriteDB(t.Context(), cfg)

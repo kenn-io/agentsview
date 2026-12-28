@@ -14,9 +14,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
 
 func TestDBMigrateJSONRequiresYes(t *testing.T) {
@@ -43,7 +45,7 @@ func TestDBMigratePreviewClassifies(t *testing.T) {
 	cmd.SetOut(&preview)
 	require.NoError(t, cmd.Execute())
 
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	require.NoError(t, json.Unmarshal(preview.Bytes(), &report))
 	assert.Equal(t, 1, report.Sessions)
 	assert.Equal(t, 1, report.Changed)
@@ -71,7 +73,7 @@ func TestDBMigrateJSONApply(t *testing.T) {
 	cmd.SetOut(&output)
 	require.NoError(t, cmd.Execute())
 
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	require.NoError(t, json.Unmarshal(output.Bytes(), &report))
 	assert.Equal(t, 1, report.Sessions)
 	assert.Equal(t, 1, report.Changed)
@@ -136,7 +138,7 @@ func TestDBStripAndMigratePartialFailureReportsCommittedWork(t *testing.T) {
 			clitest.DataDir(t)
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
-			database, err := db.Open(t.Context(), cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			for _, id := range []string{"mig-pf-a", "mig-pf-b"} {
 				insertSessionForStripTest(t, database, id)
@@ -170,7 +172,7 @@ func TestDBStripAndMigratePartialFailureReportsCommittedWork(t *testing.T) {
 			assert.NotContains(t, errOutput.String(), "Run db compact separately")
 			assert.NotContains(t, output.String(), tt.title+" completed.")
 			t.Logf("partial report:\n%s", errOutput.String())
-			database, err = db.Open(cmd.Context(), cfg.DBPath)
+			database, err = archivedb.Wrap(db.Open(cmd.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, database.Close()) }()
 			committed, err := database.GetAllMessages(t.Context(), "mig-pf-a")
@@ -221,7 +223,7 @@ func TestDBMigrateReachesTrashedAndOrphanRows(t *testing.T) {
 	dataDir := clitest.DataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 
 	// Session A: active.
@@ -269,7 +271,7 @@ func TestDBMigrateReachesTrashedAndOrphanRows(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, entries, 2)
 
-	database2, err := db.Open(cmd.Context(), cfg.DBPath)
+	database2, err := archivedb.Wrap(db.Open(cmd.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database2.Close()) }()
 	for _, id := range []string{"mig-active", "mig-trashed"} {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
@@ -387,7 +388,7 @@ func TestPrunerEmptyFilterReturnsError(t *testing.T) {
 
 func TestPrunerRejectsInvalidBeforeWithoutDeleting(t *testing.T) {
 	t.Parallel()
-	seed := func(t *testing.T) (*db.DB, string, string) {
+	seed := func(t *testing.T) (*archivedb.DB, string, string) {
 		t.Helper()
 		d := dbtest.OpenTestDB(t)
 		root := t.TempDir()
@@ -961,7 +962,7 @@ func prunablePaths(t *testing.T, sessions []db.Session) []pruneFile {
 	return paths
 }
 
-func newTestPruner(t *testing.T, d *db.DB, input string) (*Pruner, *bytes.Buffer) {
+func newTestPruner(t *testing.T, d *archivedb.DB, input string) (*Pruner, *bytes.Buffer) {
 	t.Helper()
 	var buf bytes.Buffer
 	p := &Pruner{

@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
@@ -385,7 +386,7 @@ func activitySessionPageOptions(
 // costed, then resolves the report. runActivityReport and the pricing test
 // share this seam so the test exercises the same seeding the command performs.
 func resolveActivityReportPriced(
-	ctx context.Context, cfg ActivityReportConfig, database *db.DB,
+	ctx context.Context, cfg ActivityReportConfig, database *archivedb.DB,
 	customPricing map[string]config.CustomModelRate,
 ) (activity.Report, error) {
 	ensureUsagePricing(ctx, database, cfg.Offline, customPricing)
@@ -397,7 +398,7 @@ func resolveActivityReportPriced(
 // all validation (timezone, bounds, bucket allow-list, range limits) happens
 // inside activity.ResolveQuery before any database query.
 func resolveActivityReport(
-	ctx context.Context, cfg ActivityReportConfig, database *db.DB,
+	ctx context.Context, cfg ActivityReportConfig, database *archivedb.DB,
 ) (activity.Report, error) {
 	var q activity.Query
 	var f db.AnalyticsFilter
@@ -520,7 +521,7 @@ func resolveCLIActivitySelection(
 }
 
 func decodeCLIActivitySessionCursor(
-	database *db.DB,
+	database *archivedb.DB,
 	token string,
 ) (cliActivitySessionCursor, error) {
 	payload, err := database.DecodeActivityReportToken(token)

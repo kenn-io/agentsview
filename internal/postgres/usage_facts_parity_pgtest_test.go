@@ -12,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -20,7 +22,7 @@ import (
 type usageParitySnapshot struct {
 	Daily                usageParityDaily
 	Top                  []usageParityTopSession
-	Counts               db.UsageSessionCounts
+	Counts               usagedb.UsageSessionCounts
 	MatchingSessionCount int
 	Session              usageParitySession
 }
@@ -33,7 +35,7 @@ type usageParityDaily struct {
 	CacheReadTokens     int
 	CostMicrodollars    int64
 	Models              []string
-	SessionCounts       db.UsageSessionCounts
+	SessionCounts       usagedb.UsageSessionCounts
 	ProjectBreakdowns   []usageParityProjectBreakdown
 	AgentBreakdowns     []usageParityAgentBreakdown
 }
@@ -114,7 +116,7 @@ func TestSQLiteFactsAndPostgresLiveUsageParity(t *testing.T) {
 				"model-1h-cache", "model-priced",
 				"model-reported", "model-unpriced",
 			},
-			SessionCounts: db.UsageSessionCounts{
+			SessionCounts: usagedb.UsageSessionCounts{
 				Total:   4,
 				ByAgent: map[string]int{"claude": 3, "hermes": 1},
 			},
@@ -125,7 +127,7 @@ func TestSQLiteFactsAndPostgresLiveUsageParity(t *testing.T) {
 			{SessionID: "snapshot-loser", InputTokens: 20, OutputTokens: 10, TotalTokens: 30, CostMicrodollars: 10_040},
 			{SessionID: "blank-timestamp", InputTokens: 7, OutputTokens: 3, TotalTokens: 10},
 		},
-		Counts: db.UsageSessionCounts{
+		Counts: usagedb.UsageSessionCounts{
 			Total:     4,
 			ByProject: map[string]int{"project-a": 1, "project-c": 1, "project-d": 1, "project-g": 1},
 			ByAgent:   map[string]int{"claude": 3, "hermes": 1},
@@ -144,7 +146,7 @@ func TestSQLiteFactsAndPostgresLiveUsageParity(t *testing.T) {
 		},
 	}
 
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From: "2026-08-12", To: "2026-08-12", Timezone: "UTC",
 	}
 	localGot := captureUsageParitySnapshot(t, local, filter)
@@ -193,21 +195,21 @@ func TestUsageCSVFiltersParity(t *testing.T) {
 
 	for _, c := range []struct {
 		name   string
-		filter db.UsageFilter
+		filter usagedb.UsageFilter
 		tokens int
 		cost   int64
 	}{
-		{"models", db.UsageFilter{Model: " model-priced, model-reported, "}, 50, 260040},
-		{"exclude-models", db.UsageFilter{ExcludeModel: "model-unpriced, model-reported, "}, 20, 10040},
-		{"blank-models", db.UsageFilter{Model: " , ", ExcludeModel: " , "}, 57, 260040},
-		{"agents", db.UsageFilter{Agent: "missing, hermes"}, 30, 250000},
-		{"exclude-agents", db.UsageFilter{ExcludeAgent: "missing, hermes"}, 27, 10040},
-		{"projects", db.UsageFilter{Project: "missing, project-c"}, 30, 250000},
-		{"exclude-projects", db.UsageFilter{ExcludeProject: "missing, project-c"}, 27, 10040},
+		{"models", usagedb.UsageFilter{Model: " model-priced, model-reported, "}, 50, 260040},
+		{"exclude-models", usagedb.UsageFilter{ExcludeModel: "model-unpriced, model-reported, "}, 20, 10040},
+		{"blank-models", usagedb.UsageFilter{Model: " , ", ExcludeModel: " , "}, 57, 260040},
+		{"agents", usagedb.UsageFilter{Agent: "missing, hermes"}, 30, 250000},
+		{"exclude-agents", usagedb.UsageFilter{ExcludeAgent: "missing, hermes"}, 27, 10040},
+		{"projects", usagedb.UsageFilter{Project: "missing, project-c"}, 30, 250000},
+		{"exclude-projects", usagedb.UsageFilter{ExcludeProject: "missing, project-c"}, 27, 10040},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.filter.From, c.filter.To, c.filter.Timezone = "2026-08-12", "2026-08-12", "UTC"
-			for _, store := range []db.Store{local, remote} {
+			for _, store := range []archivedb.Store{local, remote} {
 				daily, err := store.GetDailyUsage(t.Context(), c.filter)
 				require.NoError(t, err)
 				require.Equal(t, c.tokens, daily.Totals.InputTokens)
@@ -259,10 +261,10 @@ func TestPGUsageFractionalMicrodollarRoundingParity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, remote.Close()) })
 
-	filter := db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
 	for _, backend := range []struct {
 		name  string
-		store db.Store
+		store archivedb.Store
 	}{
 		{name: "sqlite", store: local},
 		{name: "postgres", store: remote},
@@ -288,14 +290,14 @@ func TestPGUsageFractionalMicrodollarRoundingParity(t *testing.T) {
 }
 
 func requireCompleteUsageParity(
-	t testing.TB, local, remote db.Store, filter db.UsageFilter,
+	t testing.TB, local, remote archivedb.Store, filter usagedb.UsageFilter,
 ) {
 	t.Helper()
 	require.NoError(t, completeUsageParity(t.Context(), local, remote, filter, "snapshot-winner", true))
 }
 
 func completeUsageParity(
-	ctx context.Context, local, remote usageAggregateReader, filter db.UsageFilter, sessionID string, crossBackend bool,
+	ctx context.Context, local, remote usageAggregateReader, filter usagedb.UsageFilter, sessionID string, crossBackend bool,
 ) error {
 	localDaily, err := local.GetDailyUsage(ctx, filter)
 	if err != nil {
@@ -355,11 +357,11 @@ func completeUsageParity(
 	if sessionID == "" {
 		return nil
 	}
-	localSession, err := local.(db.Store).GetSessionUsage(ctx, sessionID, filter.Breakdowns)
+	localSession, err := local.(archivedb.Store).GetSessionUsage(ctx, sessionID, filter.Breakdowns)
 	if err != nil {
 		return fmt.Errorf("local GetSessionUsage: %w", err)
 	}
-	remoteSession, err := remote.(db.Store).GetSessionUsage(ctx, sessionID, filter.Breakdowns)
+	remoteSession, err := remote.(archivedb.Store).GetSessionUsage(ctx, sessionID, filter.Breakdowns)
 	if err != nil {
 		return fmt.Errorf("remote GetSessionUsage: %w", err)
 	}
@@ -369,7 +371,7 @@ func completeUsageParity(
 	return nil
 }
 
-func seedUsageParityFixture(t testing.TB, local *db.DB) {
+func seedUsageParityFixture(t testing.TB, local *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{
 		{
@@ -439,7 +441,7 @@ func seedUsageParityFixture(t testing.TB, local *db.DB) {
 // seedUsageParity1hCacheFixture adds issue #1452's first sample request:
 // the nested cache_creation TTL split must price 1h writes at the 1h rate
 // identically on every backend.
-func seedUsageParity1hCacheFixture(t testing.TB, local *db.DB) {
+func seedUsageParity1hCacheFixture(t testing.TB, local *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:           "model-1h-cache",
@@ -476,7 +478,7 @@ func usageParitySessionFixture(
 }
 
 func captureUsageParitySnapshot(
-	t *testing.T, store db.Store, filter db.UsageFilter,
+	t *testing.T, store archivedb.Store, filter usagedb.UsageFilter,
 ) usageParitySnapshot {
 	t.Helper()
 	ctx := t.Context()
@@ -497,7 +499,7 @@ func captureUsageParitySnapshot(
 			CacheCreationTokens: daily.Totals.CacheCreationTokens,
 			CacheReadTokens:     daily.Totals.CacheReadTokens,
 			CostMicrodollars:    daily.Totals.TotalCost.Microdollars,
-			SessionCounts: db.UsageSessionCounts{
+			SessionCounts: usagedb.UsageSessionCounts{
 				Total:   daily.SessionCounts.Total,
 				ByAgent: daily.SessionCounts.ByAgent,
 			},
@@ -539,7 +541,7 @@ func captureUsageParitySnapshot(
 }
 
 func captureUsageParitySession(
-	t *testing.T, store db.Store, includeBreakdown bool,
+	t *testing.T, store archivedb.Store, includeBreakdown bool,
 ) usageParitySession {
 	t.Helper()
 	session, err := store.GetSessionUsage(
@@ -590,28 +592,42 @@ func TestUsageMatchingSessionCountLocalDayParity(t *testing.T) {
 		message *db.Message
 	}{
 		// 12th, 11th.
-		{usageParitySessionFixture("before-midnight", "p", "claude", "2026-08-12T03:00:00Z", 1, 1),
-			new(message("before-midnight", "2026-08-12T03:30:00Z"))},
+		{
+			usageParitySessionFixture("before-midnight", "p", "claude", "2026-08-12T03:00:00Z", 1, 1),
+			new(message("before-midnight", "2026-08-12T03:30:00Z")),
+		},
 		// 12th, 11th, from the session start.
-		{usageParitySessionFixture("start-fallback", "p", "claude", "2026-08-12T02:00:00Z", 1, 1),
-			new(message("start-fallback", ""))},
+		{
+			usageParitySessionFixture("start-fallback", "p", "claude", "2026-08-12T02:00:00Z", 1, 1),
+			new(message("start-fallback", "")),
+		},
 		// 12th, 12th.
-		{usageParitySessionFixture("midday", "p", "claude", "2026-08-12T12:00:00Z", 1, 1),
-			new(message("midday", "2026-08-12T12:00:00Z"))},
+		{
+			usageParitySessionFixture("midday", "p", "claude", "2026-08-12T12:00:00Z", 1, 1),
+			new(message("midday", "2026-08-12T12:00:00Z")),
+		},
 		// 13th, 12th.
-		{usageParitySessionFixture("evening", "p", "claude", "2026-08-13T01:00:00Z", 1, 1),
-			new(message("evening", "2026-08-13T01:00:00Z"))},
+		{
+			usageParitySessionFixture("evening", "p", "claude", "2026-08-13T01:00:00Z", 1, 1),
+			new(message("evening", "2026-08-13T01:00:00Z")),
+		},
 		// 13th, 12th.
-		{usageParitySessionFixture("late", "p", "claude", "2026-08-13T03:00:00Z", 1, 1),
-			new(message("late", "2026-08-13T03:30:00Z"))},
+		{
+			usageParitySessionFixture("late", "p", "claude", "2026-08-13T03:00:00Z", 1, 1),
+			new(message("late", "2026-08-13T03:30:00Z")),
+		},
 		// 13th, 12th, from a usage event.
 		{usageParitySessionFixture("late-event", "p", "hermes", "2026-08-13T03:58:00Z", 1, 1), nil},
 		// 13th, 13th.
-		{usageParitySessionFixture("after-midnight", "p", "claude", "2026-08-13T05:00:00Z", 1, 1),
-			new(message("after-midnight", "2026-08-13T05:00:00Z"))},
+		{
+			usageParitySessionFixture("after-midnight", "p", "claude", "2026-08-13T05:00:00Z", 1, 1),
+			new(message("after-midnight", "2026-08-13T05:00:00Z")),
+		},
 		// 23:30 on September 5 in Santiago, whose next midnight is skipped.
-		{usageParitySessionFixture("before-skipped-midnight", "p", "claude", "2026-09-06T03:00:00Z", 1, 1),
-			new(message("before-skipped-midnight", "2026-09-06T03:30:00Z"))},
+		{
+			usageParitySessionFixture("before-skipped-midnight", "p", "claude", "2026-09-06T03:00:00Z", 1, 1),
+			new(message("before-skipped-midnight", "2026-09-06T03:30:00Z")),
+		},
 	}
 	var messages []db.Message
 	for _, s := range sessions {
@@ -638,19 +654,20 @@ func TestUsageMatchingSessionCountLocalDayParity(t *testing.T) {
 	const newYork = "America/New_York"
 	for _, tc := range []struct {
 		name   string
-		filter db.UsageFilter
+		filter usagedb.UsageFilter
 		want   int
 	}{
-		{"new york day", db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: newYork}, 4},
-		{"utc day", db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}, 3},
-		{"new york previous day", db.UsageFilter{From: "2026-08-11", To: "2026-08-11", Timezone: newYork}, 2},
-		{"new york from only", db.UsageFilter{From: "2026-08-12", Timezone: newYork}, 6},
-		{"new york to only", db.UsageFilter{To: "2026-08-11", Timezone: newYork}, 2},
-		{"day before skipped midnight", db.UsageFilter{
-			From: "2026-09-05", To: "2026-09-05", Timezone: "America/Santiago"}, 1},
+		{"new york day", usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: newYork}, 4},
+		{"utc day", usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}, 3},
+		{"new york previous day", usagedb.UsageFilter{From: "2026-08-11", To: "2026-08-11", Timezone: newYork}, 2},
+		{"new york from only", usagedb.UsageFilter{From: "2026-08-12", Timezone: newYork}, 6},
+		{"new york to only", usagedb.UsageFilter{To: "2026-08-11", Timezone: newYork}, 2},
+		{"day before skipped midnight", usagedb.UsageFilter{
+			From: "2026-09-05", To: "2026-09-05", Timezone: "America/Santiago",
+		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for name, store := range map[string]db.Store{"sqlite": local, "postgres": remote} {
+			for name, store := range map[string]archivedb.Store{"sqlite": local, "postgres": remote} {
 				got, err := store.GetUsageMatchingSessionCount(t.Context(), tc.filter)
 				require.NoError(t, err, name)
 				require.Equal(t, tc.want, got, name)

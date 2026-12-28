@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 )
 
 // Swap sets *target to value for the test and restores it on cleanup. Tests
@@ -36,14 +36,14 @@ func RefuseBackgroundServe(msg string) func(
 // store.
 func StubPGReadStore(
 	t *testing.T,
-	open *func(context.Context, config.Config, config.PGConfig) (db.Store, func(), error),
-	store db.Store,
+	open *func(context.Context, config.Config, config.PGConfig) (archivedb.Store, func(), error),
+	store archivedb.Store,
 ) *PGReadStoreStub {
 	t.Helper()
 	stub := &PGReadStoreStub{}
 	Swap(t, open, func(
 		_ context.Context, _ config.Config, pgCfg config.PGConfig,
-	) (db.Store, func(), error) {
+	) (archivedb.Store, func(), error) {
 		stub.Opened = true
 		stub.OpenCount++
 		stub.PG = pgCfg

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 const (
@@ -35,7 +36,7 @@ func (s *Store) usageCaptureStable(ctx context.Context, tables ...string) bool {
 }
 
 // usageDiskFilter shares one source extent per logical version across selections.
-func (s *Store) usageDiskFilter(ctx context.Context, state preparedUsageState, f db.UsageFilter, version string) db.UsageFilter {
+func (s *Store) usageDiskFilter(ctx context.Context, state preparedUsageState, f usagedb.UsageFilter, version string) usagedb.UsageFilter {
 	if !s.usageDisk.Enabled() || f.To == "" || f.Timezone == "" || db.TerminationUsesTime(f.Termination) || version == "" || !state.ready || len(state.raw) != 0 {
 		return f
 	}

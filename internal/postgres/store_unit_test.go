@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // TestStoreSearchContentSemanticModesUnavailable pins that "semantic" and
@@ -100,7 +101,7 @@ func TestPGFTSSnippetIgnoresUnmatchedAccentedTerm(t *testing.T) {
 	filter := db.ContentSearchFilter{Pattern: `"muller" OR "bug"`, Mode: "fts"}
 
 	assert.Contains(t, pgSubstringSnippet(filter, body), "bug")
-	assert.Contains(t, pgKeywordApproxSnippet(body, filter.Pattern, db.ContentWords{}), "bug")
+	assert.Contains(t, pgKeywordApproxSnippet(body, filter.Pattern, searchdb.ContentWords{}), "bug")
 }
 
 func TestMapPGWriteErrorNormalizesReadOnlyPgErrors(t *testing.T) {

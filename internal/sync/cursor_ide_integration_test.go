@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -95,7 +96,7 @@ func createCursorIDEStateDB(
 
 func newCursorIDESyncEngine(
 	t *testing.T, root string,
-) (*sync.Engine, *db.DB) {
+) (*sync.Engine, *archivedb.DB) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -747,7 +748,7 @@ func TestResyncAllCursorIDEKeepsArchivedTranscriptOverGapResult(t *testing.T) {
 
 	// Wipe one bubble, then rebuild the archive. During the rebuild e.db is
 	// the fresh database, so the truncation guard must verify against the
-	// original archive (archiveStore); admitting the gap transcript there
+	// original archive (ArchiveStore); admitting the gap transcript there
 	// would put the session into the rebuild and the orphan copy would
 	// never rescue the fuller original.
 	writer, err := sql.Open("sqlite3", dbPath)
@@ -1115,7 +1116,7 @@ func execCursorIDEStateDB(t *testing.T, dbPath, query string, args ...any) {
 	require.NoError(t, err)
 }
 
-func cursorIDESessionForTest(t *testing.T, database *db.DB, id string) *db.Session {
+func cursorIDESessionForTest(t *testing.T, database *archivedb.DB, id string) *db.Session {
 	t.Helper()
 	sess, err := database.GetSessionFull(t.Context(), "cursor-ide:"+id)
 	require.NoError(t, err)

@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"encoding/json/jsontext"
@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // BenchmarkMessageTokenUsageUpdate guards against re-tokenizing unchanged text
@@ -16,20 +18,20 @@ func BenchmarkMessageTokenUsageUpdate(b *testing.B) {
 	for _, size := range []int{1 << 10, 32 << 10, 256 << 10} {
 		b.Run(fmt.Sprintf("body=%dKiB", size>>10), func(b *testing.B) {
 			const count = 8
-			d := testDB(b)
+			d := coretest.Open(b)
 			seedBenchSession(b, d, "bench-usage", 0)
 			var body strings.Builder
 			for i := 0; body.Len() < size; i++ {
 				fmt.Fprintf(&body, "word%08d ", i)
 			}
 			messages := benchSessionMessages("bench-usage", count)
-			update := IncrementalSessionUpdate{MsgCount: count, NextOrdinal: count}
+			update := db.IncrementalSessionUpdate{MsgCount: count, NextOrdinal: count}
 			for i := range messages {
 				messages[i].Role = "assistant"
 				messages[i].Content = body.String()[:size]
 				messages[i].ContentLength = size
 				messages[i].TokenUsage = nil
-				update.MessageTokenUsageUpdates = append(update.MessageTokenUsageUpdates, MessageTokenUsageUpdate{
+				update.MessageTokenUsageUpdates = append(update.MessageTokenUsageUpdates, db.MessageTokenUsageUpdate{
 					Ordinal: i, TokenUsage: jsontext.Value(`{"output_tokens":7}`),
 					OutputTokens: 7, HasOutputTokens: true,
 				})
@@ -40,16 +42,16 @@ func BenchmarkMessageTokenUsageUpdate(b *testing.B) {
 			b.ResetTimer()
 			for range b.N {
 				b.StopTimer()
-				_, err := d.getWriter().Exec(b.Context(), `UPDATE messages
+				_, err := d.Writer().Exec(b.Context(), `UPDATE messages
 SET token_usage = '', output_tokens = 0, has_output_tokens = 0 WHERE session_id = 'bench-usage'`)
 				require.NoError(b, err)
 				var before, after int64
-				require.NoError(b, d.getWriter().QueryRow(b.Context(), "SELECT total_changes()").Scan(&before))
+				require.NoError(b, d.Writer().QueryRow(b.Context(), "SELECT total_changes()").Scan(&before))
 				b.StartTimer()
 				_, err = d.WriteSessionIncremental(b.Context(), "bench-usage", nil, update)
 				b.StopTimer()
 				require.NoError(b, err)
-				require.NoError(b, d.getWriter().QueryRow(b.Context(), "SELECT total_changes()").Scan(&after))
+				require.NoError(b, d.Writer().QueryRow(b.Context(), "SELECT total_changes()").Scan(&after))
 				writes += after - before
 			}
 			b.ReportMetric(float64(writes)/float64(b.N), "rows/op")
@@ -77,8 +79,8 @@ SET token_usage = '', output_tokens = 0, has_output_tokens = 0 WHERE session_id 
 // benchSessionMessages builds n alternating user/assistant messages.
 // Assistant messages carry a model and token_usage payload so writes
 // exercise the same columns real ingest does.
-func benchSessionMessages(sessionID string, n int) []Message {
-	msgs := make([]Message, 0, n)
+func benchSessionMessages(sessionID string, n int) []db.Message {
+	msgs := make([]db.Message, 0, n)
 	for i := range n {
 		role := "user"
 		content := fmt.Sprintf(
@@ -90,7 +92,7 @@ func benchSessionMessages(sessionID string, n int) []Message {
 				"assistant reply %d with enough text to look real", i,
 			)
 		}
-		m := Message{
+		m := db.Message{
 			SessionID:     sessionID,
 			Ordinal:       i,
 			Role:          role,
@@ -112,10 +114,10 @@ func benchSessionMessages(sessionID string, n int) []Message {
 }
 
 func seedBenchSession(
-	b *testing.B, d *DB, sessionID string, n int,
-) []Message {
+	b *testing.B, d *db.DB, sessionID string, n int,
+) []db.Message {
 	b.Helper()
-	if err := d.UpsertSession(b.Context(), Session{
+	if err := d.UpsertSession(b.Context(), db.Session{
 		ID:      sessionID,
 		Project: "bench",
 		Machine: "local",
@@ -137,7 +139,7 @@ func seedBenchSession(
 // unchanged stored rows being rewritten.
 func BenchmarkReplaceSessionMessagesStreamingMerge(b *testing.B) {
 	const stored = 1000
-	d := testDB(b)
+	d := coretest.Open(b)
 	msgs := seedBenchSession(b, d, "bench-replace", stored)
 	last := len(msgs) - 1
 
@@ -167,7 +169,7 @@ func BenchmarkReplaceSessionMessagesStreamingMerge(b *testing.B) {
 // candidate insert into identically sized databases.
 func BenchmarkInsertMessagesBatch(b *testing.B) {
 	const batch = 200
-	d := testDB(b)
+	d := coretest.Open(b)
 
 	// Build the message fixture once: constructing 200 Message
 	// structs (~400 fmt.Sprintf calls) inside the timed loop would
@@ -179,7 +181,7 @@ func BenchmarkInsertMessagesBatch(b *testing.B) {
 	b.ResetTimer()
 	for i := range b.N {
 		sid := fmt.Sprintf("bench-insert-%06d", i)
-		if err := d.UpsertSession(b.Context(), Session{
+		if err := d.UpsertSession(b.Context(), db.Session{
 			ID:      sid,
 			Project: "bench",
 			Machine: "local",

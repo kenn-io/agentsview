@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func TestContentScopeExactSessionAndBranch(t *testing.T) {
@@ -41,7 +42,7 @@ func TestBoundRegexFilterArguments(t *testing.T) {
 		{"escaped", `\b` + regexp.QuoteMeta(strings.Repeat(`%_\`, 500))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			literals := boundRegexRequiredText(db.RegexRequiredText(regexp.MustCompile(tc.pattern)))
+			literals := boundRegexRequiredText(searchdb.RegexRequiredText(regexp.MustCompile(tc.pattern)))
 			require.Len(t, literals, 1)
 			bytes := 0
 			for range 4 {

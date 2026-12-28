@@ -9,12 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -66,7 +66,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "figures and missed turns",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:a", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:a", Agent: "codex-cloud"},
 				Plan: &db.PlanUsageView{
 					DataAsOf: "2026-10-02T09:30:00Z", DataStatus: "available",
 					WeeklyPercent: new(2.25), FiveHourPercent: new(12.5), Credits: new("0"),
@@ -82,7 +82,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "missed turns before any plan usage",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:j", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:j", Agent: "codex-cloud"},
 				Coverage:     &db.CaptureCoverageView{LastCaptureAt: "2026-10-01T12:30:00Z", UncapturedTurns: 2},
 			},
 			want: []string{
@@ -92,7 +92,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "unrounded figures",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:e", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:e", Agent: "codex-cloud"},
 				Plan: &db.PlanUsageView{
 					DataAsOf: "2026-10-02T09:30:00Z", DataStatus: "available",
 					WeeklyPercent: new(2.6076414506625096), FiveHourPercent: new(0.001963673920498831),
@@ -106,14 +106,14 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "never checked",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:b", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:b", Agent: "codex-cloud"},
 			},
 			want: []string{"Plan usage:    not checked yet; a sync checks it when Codex cloud import is on"},
 		},
 		{
 			name: "empty row before the first check",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:k", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:k", Agent: "codex-cloud"},
 				Plan:         &db.PlanUsageView{},
 			},
 			want: []string{"Plan usage:    not checked yet; a sync checks it when Codex cloud import is on"},
@@ -121,7 +121,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "newer failure after figures",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:g", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:g", Agent: "codex-cloud"},
 				Plan: &db.PlanUsageView{
 					DataAsOf: "2026-10-02T09:30:00Z", DataStatus: "available", WeeklyPercent: new(2.25),
 					OutcomeKind: "could_not_check", OutcomeAt: "2026-10-09T09:30:00Z",
@@ -138,7 +138,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "left out after figures",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:h", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:h", Agent: "codex-cloud"},
 				Plan: &db.PlanUsageView{
 					DataAsOf: "2026-10-02T09:30:00Z", DataStatus: "available", WeeklyPercent: new(2.25),
 					OutcomeKind: "left_out", OutcomeAt: "2026-10-03T09:30:00Z",
@@ -152,7 +152,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "five-hour figure only",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:i", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:i", Agent: "codex-cloud"},
 				Plan: &db.PlanUsageView{
 					DataAsOf: "2026-10-02T09:30:00Z", DataStatus: "available", FiveHourPercent: new(3.0),
 				},
@@ -166,7 +166,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "partial figures",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:j", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:j", Agent: "codex-cloud"},
 				Plan: &db.PlanUsageView{
 					DataAsOf: "2026-10-02T09:30:00Z", DataStatus: "partial", WeeklyPercent: new(1.0),
 				},
@@ -180,7 +180,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "too many sub-agents",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:k", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:k", Agent: "codex-cloud"},
 				Plan:         &db.PlanUsageView{OutcomeKind: "too_many_descendants", Final: true},
 			},
 			want: []string{"Plan usage:    too many sub-agent chats for OpenAI's usage report"},
@@ -188,7 +188,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "descendant",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:c", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:c", Agent: "codex-cloud"},
 				Plan:         &db.PlanUsageView{OutcomeKind: "counted_under", CountedUnder: "codex-cloud:root"},
 			},
 			want: []string{"Plan usage:    counted under session codex-cloud:root"},
@@ -196,7 +196,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 		{
 			name: "settled without a report",
 			out: sessionUsageOutput{
-				SessionUsage: db.SessionUsage{SessionID: "codex-cloud:d", Agent: "codex-cloud"},
+				SessionUsage: usagedb.SessionUsage{SessionID: "codex-cloud:d", Agent: "codex-cloud"},
 				Plan:         &db.PlanUsageView{OutcomeKind: "left_out", Final: true},
 			},
 			want: []string{"Plan usage:    not reported by OpenAI"},
@@ -299,7 +299,7 @@ func TestDaemonDailyUsageCountsPlanUsage(t *testing.T) {
 	srvURL := clitest.StartPlanUsageTestDaemon(t, dataDir, database)
 
 	got, err := fetchHTTPDailyUsage(t.Context(), daemonctl.Transport{URL: srvURL}, "", DailyUsageQuery{
-		Filter:         db.UsageFilter{From: "2026-09-10", To: "2026-09-10", Timezone: "UTC"},
+		Filter:         usagedb.UsageFilter{From: "2026-09-10", To: "2026-09-10", Timezone: "UTC"},
 		NoDefaultRange: true,
 	})
 	require.NoError(t, err)

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	syncer "go.kenn.io/agentsview/internal/sync"
 )
@@ -29,11 +30,11 @@ func TestAttachedSourceMatchesProviderHistory(t *testing.T) {
 	require.NoError(t, err)
 	key := db.ArchiveAttachmentKey{RepositoryID: index.Info.RepositoryID, SnapshotID: index.Info.SnapshotID}
 	require.NoError(t, receiver.RegisterArchiveAttachment(t.Context(), key, index.ArchiveID))
-	targets := make([]db.ArchiveSourceTarget, 0, len(sources))
+	targets := make([]rebuilddb.ArchiveSourceTarget, 0, len(sources))
 	for _, item := range sources {
 		target, err := completionTarget(item, cfg)
 		require.NoError(t, err)
-		targets = append(targets, db.ArchiveSourceTarget{Provenance: index.provenance(item), Target: target})
+		targets = append(targets, rebuilddb.ArchiveSourceTarget{Provenance: index.provenance(item), Target: target})
 	}
 	require.NoError(t, receiver.SetArchiveAttachmentTargets(t.Context(), key, "current", targets))
 	scratch := t.TempDir()
@@ -146,7 +147,7 @@ func TestAttachedSourceHonorsCapturedDeletion(t *testing.T) {
 		}
 		p := index.provenance(item)
 		require.NoError(t, receiver.RegisterArchiveAttachment(t.Context(), p.Attachment, index.ArchiveID))
-		require.NoError(t, receiver.SetArchiveAttachmentTargets(t.Context(), p.Attachment, "target", []db.ArchiveSourceTarget{{Provenance: p, Target: "target"}}))
+		require.NoError(t, receiver.SetArchiveAttachmentTargets(t.Context(), p.Attachment, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: p, Target: "target"}}))
 		cfg := config.Config{DataDir: filepath.Dir(receiver.Path())}
 		_, err := index.syncSource(t.Context(), source.Repository, item, cfg, engine, t.TempDir(), "target", nil)
 		require.NoError(t, err)

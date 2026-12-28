@@ -7,9 +7,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 )
 
@@ -17,7 +19,7 @@ func TestSessionCommits(t *testing.T) {
 	const fullSHA = "abc1234567890123456789012345678901234567"
 	dataDir := clitest.NewAgentDataDir(t)
 	daemontest.SeedSession(t, dataDir, "s-commit", "project-a")
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
@@ -32,7 +34,7 @@ func TestSessionCommits(t *testing.T) {
 	t.Run("json", func(t *testing.T) {
 		out, err := clitest.ExecuteCommand(newRootCommand(), "session", "commits", "s-commit", "--format", "json")
 		require.NoError(t, err)
-		got := clitest.DecodeCLIJSON[db.SessionCommitList](t, out)
+		got := clitest.DecodeCLIJSON[annotationdb.SessionCommitList](t, out)
 		require.Len(t, got.Commits, 2)
 		assert.Equal(t, "github.com/example/repo", got.Commits[0].Origin)
 		// JSON preserves the full prompt; human output sanitizes and truncates it.

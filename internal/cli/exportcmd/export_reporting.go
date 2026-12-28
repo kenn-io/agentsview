@@ -6,13 +6,13 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -20,7 +20,7 @@ const maxReportingDigestDays = 31
 
 type exportReportingDeps struct {
 	now          func() time.Time
-	openDatabase func(*cobra.Command) (*db.DB, func(), error)
+	openDatabase func(*cobra.Command) (*archivedb.DB, func(), error)
 }
 
 func defaultExportReportingDeps() exportReportingDeps {
@@ -96,7 +96,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 			defer cleanup()
 			day, err := database.ExportReportingDay(
 				cmd.Context(),
-				db.ReportingExportOptions{
+				exportdb.ReportingExportOptions{
 					Date:          hourStart.Truncate(24 * time.Hour),
 					Now:           now,
 					SchemaVersion: flags.schemaVersion,
@@ -146,7 +146,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			defer cleanup()
 			day, err := database.ExportReportingDay(
 				cmd.Context(),
-				db.ReportingExportOptions{
+				exportdb.ReportingExportOptions{
 					Date: date, Now: deps.now(), SchemaVersion: flags.schemaVersion,
 					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine,
 					StartFolders: flags.startFolders,
@@ -208,7 +208,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 			now := deps.now()
 			days, err := database.ExportReportingDigest(
 				cmd.Context(),
-				db.ReportingDigestExportOptions{
+				exportdb.ReportingDigestExportOptions{
 					From: from, To: to, Now: now, SchemaVersion: flags.schemaVersion,
 					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine, StartFolders: flags.startFolders,
 				},
@@ -240,7 +240,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 
 func openReportingExportDB(
 	cmd *cobra.Command,
-) (*db.DB, func(), error) {
+) (*archivedb.DB, func(), error) {
 	appConfig, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("loading config: %w", err)
@@ -257,7 +257,7 @@ func openReportingExportDB(
 }
 
 func writeCanonicalReportingDocument(
-	cmd *cobra.Command, document any, database *db.DB,
+	cmd *cobra.Command, document any, database *archivedb.DB,
 ) error {
 	canonical, err := export.MarshalCanonical(document)
 	if err != nil {

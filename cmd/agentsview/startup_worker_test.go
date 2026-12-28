@@ -17,11 +17,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -128,7 +130,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 					reconcileCalls++
 					return tc.err
 				}),
-				func(syncpkg.WatchBatch) bool { queued = true; return tc.retryRetained },
+				func(filewatch.WatchBatch) bool { queued = true; return tc.retryRetained },
 				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue },
 			)
 
@@ -294,7 +296,7 @@ func TestStartupWorkerPublishesEnrichedResyncProgress(t *testing.T) {
 
 func TestStartupWorkerReportsDatabaseUpgradeBeforeSync(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	// Reproduce the archive shape before reasoning effort and result indexes.
@@ -541,7 +543,7 @@ func TestStartupWorkerLostResultRetriesParentLinks(t *testing.T) {
 	require.NotNil(t, child)
 	require.Nil(t, child.ParentSessionID)
 	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(carried),
-		engine.RetainSubagentLinkRetry, engine, func(syncpkg.WatchBatch) bool { assert.Fail(t, "unchanged gap should succeed"); return false },
+		engine.RetainSubagentLinkRetry, engine, func(filewatch.WatchBatch) bool { assert.Fail(t, "unchanged gap should succeed"); return false },
 		engine.RecordStartupReconciled)
 	child, err = database.GetSession(t.Context(), "startup-child")
 	require.NoError(t, err)
@@ -761,10 +763,10 @@ func TestUnavailableWatcherQueueRetainsUpgrade(t *testing.T) {
 	t.Setenv("T3CODE_HOME", t.TempDir())
 	original := newFileWatcher
 	t.Cleanup(func() { newFileWatcher = original })
-	newFileWatcher = func(time.Duration, time.Duration, syncpkg.WatchCallback, []string, syncpkg.WatcherOptions) (*syncpkg.Watcher, error) {
+	newFileWatcher = func(time.Duration, time.Duration, filewatch.WatchCallback, []string, filewatch.WatcherOptions) (*filewatch.Watcher, error) {
 		return nil, errors.New("unavailable")
 	}
-	watcher := startFileWatcher(config.Config{}, time.Second, nil, nil, syncpkg.WatcherOptions{})
+	watcher := startFileWatcher(config.Config{}, time.Second, nil, nil, filewatch.WatcherOptions{})
 	assert.Nil(t, watcher.queueRetry)
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, _ := openTestWriteDB(t, cfg)
@@ -777,7 +779,7 @@ func TestUnavailableWatcherQueueRetainsUpgrade(t *testing.T) {
 	ecfg.OnRebuildDeferred = ingestion.QueueWatchRetry
 	engine := syncpkg.NewEngine(t.Context(), database, ecfg)
 	t.Cleanup(engine.Close)
-	result := workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true, FileRetry: syncpkg.WatchBatch{Paths: []string{"/unreadable"}}}
+	result := workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true, FileRetry: filewatch.WatchBatch{Paths: []string{"/unreadable"}}}
 	stats := statsFromWorkerResult(result)
 	assert.False(t, queueWorkerRetries(t.Context(), engine, database, result, &stats, &workerReportedError{detail: "unreadable"}, true))
 	pending, err := database.ScopedUpgradePending(t.Context())

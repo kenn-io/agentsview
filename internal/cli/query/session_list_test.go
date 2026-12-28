@@ -14,10 +14,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -404,11 +406,11 @@ func TestSessionListDefaultExclusionNotice(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		filter service.ListFilter
-		counts db.SessionExclusionCounts
+		counts listingdb.SessionExclusionCounts
 		want   string
 	}{
-		{"child lower bound", service.ListFilter{ExclusionCounts: new(true), IncludeOneShot: true, IncludeAutomated: true}, db.SessionExclusionCounts{Children: 2, ChildrenLowerBound: true}, "Excluded at least 2 child sessions by default. Use --include-children to include them."},
-		{"one-shot and child guidance", service.ListFilter{ExclusionCounts: new(true)}, db.SessionExclusionCounts{OneShot: 1, Children: 1}, "Excluded 2 sessions by default: 1 one-shot, 1 child. For one-shot sessions, use --include-one-shot. For child sessions, use --include-one-shot --include-automated --include-children."},
+		{"child lower bound", service.ListFilter{ExclusionCounts: new(true), IncludeOneShot: true, IncludeAutomated: true}, listingdb.SessionExclusionCounts{Children: 2, ChildrenLowerBound: true}, "Excluded at least 2 child sessions by default. Use --include-children to include them."},
+		{"one-shot and child guidance", service.ListFilter{ExclusionCounts: new(true)}, listingdb.SessionExclusionCounts{OneShot: 1, Children: 1}, "Excluded 2 sessions by default: 1 one-shot, 1 child. For one-shot sessions, use --include-one-shot. For child sessions, use --include-one-shot --include-automated --include-children."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, sessionListDefaultExclusionNotice(tc.filter, &tc.counts))
@@ -480,7 +482,7 @@ func TestSessionListModelFilterAndModelsColumn(t *testing.T) {
 		clitest.SessionSeed{ID: "sol-session", Project: "proj"},
 		clitest.SessionSeed{ID: "other-session", Project: "proj"},
 	)
-	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	for id, model := range map[string]string{"sol-session": "gpt-6.1-sol", "other-session": "claude-opus-5-5"} {
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{

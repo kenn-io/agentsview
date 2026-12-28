@@ -10,12 +10,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -27,7 +27,7 @@ func TestSessionUsageBatchPGOrderedResults(t *testing.T) {
 	clitest.SeedUsageSession(t, store, "codex:later", "usage-project", "codex", 17)
 	opens, closes := 0, 0
 	original := OpenPGReadStore
-	OpenPGReadStore = func(context.Context, config.Config, config.PGConfig) (db.Store, func(), error) {
+	OpenPGReadStore = func(context.Context, config.Config, config.PGConfig) (archivedb.Store, func(), error) {
 		opens++
 		return store, func() { closes++ }, nil
 	}

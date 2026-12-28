@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
-
-	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/service"
@@ -66,14 +66,14 @@ type SessionUsageQuery struct {
 // cost totals leave out as billed to plan usage and the sessions whose
 // token counts miss turns live capture did not see.
 type dailyUsageReport struct {
-	db.DailyUsageResult
+	usagedb.DailyUsageResult
 	PlanOnlySessions       int
 	PartlyCapturedSessions int
 }
 
 type DailyUsageQuery struct {
 	Progress       func(string)
-	Filter         db.UsageFilter
+	Filter         usagedb.UsageFilter
 	NoDefaultRange bool
 	Breakdowns     bool
 	SessionCounts  bool
@@ -225,7 +225,7 @@ func openArchiveQueryDB(
 	ctx context.Context,
 	cfg config.Config,
 	readOnly bool,
-) (*db.DB, *runtimestate.WriteOwnerLock, error) {
+) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
 	if readOnly || cfg.HostedRawMode() {
 		database, err := daemonctl.OpenReadOnlyDBAllowScoped(ctx, cfg)
 		if err != nil {
@@ -289,7 +289,7 @@ func (b DaemonArchiveQueryBackend) MachineLabels(
 
 type LocalArchiveQueryBackend struct {
 	cfg           config.Config
-	Database      *db.DB
+	Database      *archivedb.DB
 	Offline       bool
 	SkipFreshData bool
 }
@@ -357,7 +357,7 @@ func (b LocalArchiveQueryBackend) MachineLabels(
 	return service.MachineLabelCatalog(labels), nil
 }
 
-func localDailyUsageFilter(query DailyUsageQuery) db.UsageFilter {
+func localDailyUsageFilter(query DailyUsageQuery) usagedb.UsageFilter {
 	filter := query.Filter
 	filter.Progress = query.Progress
 	filter.Breakdowns = query.Breakdowns

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 
 	"github.com/stretchr/testify/assert"
@@ -321,10 +321,10 @@ func TestPGUsageGroups(t *testing.T) {
 	require.NoError(t, err)
 	store := &Store{pg: pg}
 	for _, grouped := range []bool{false, true} {
-		rows, err := store.GetTopSessionsByCost(t.Context(), db.UsageFilter{TopSessionsByGroup: grouped}, 100)
+		rows, err := store.GetTopSessionsByCost(t.Context(), usagedb.UsageFilter{TopSessionsByGroup: grouped}, 100)
 		require.NoError(t, err)
-		byID := make(map[string]db.TopSessionEntry)
-		byGroup := make(map[string]db.TopSessionEntry)
+		byID := make(map[string]usagedb.TopSessionEntry)
+		byGroup := make(map[string]usagedb.TopSessionEntry)
 		for _, row := range rows {
 			byID[row.SessionID] = row
 			if row.Project == "hermes-cron" {

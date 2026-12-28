@@ -19,6 +19,7 @@ import (
 	"github.com/google/shlex"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -317,7 +318,7 @@ func claudeMessagePointPromptPath(sessionID string, ordinal int) (string, error)
 // archive cannot show where a session joins its parent, such as for a parent
 // that was deleted.
 func MessagesBeforeFork(
-	ctx context.Context, store db.Store, session *db.Session, msgs []db.Message,
+	ctx context.Context, store archivedb.Store, session *db.Session, msgs []db.Message,
 ) (before []db.Message, complete bool, err error) {
 	seen := map[string]bool{}
 	for first := true; ; first = false {

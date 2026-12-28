@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/readbase"
 	"go.kenn.io/agentsview/internal/readbase/readbasetest"
@@ -246,7 +247,7 @@ func TestStoreSessionsMessagesAndSearch(t *testing.T) {
 		require.NotNil(t, content.Matches[0].DisplayName)
 		assert.Equal(t, "Alpha Saved Title", *content.Matches[0].DisplayName)
 
-		findings, err := store.ListSecretFindings(ctx, db.SecretFindingFilter{
+		findings, err := store.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{
 			Project: "alpha", Limit: 10,
 		})
 		require.NoError(t, err)
@@ -331,7 +332,7 @@ func TestStoreSessionsMessagesAndSearch(t *testing.T) {
 		require.ErrorIs(t, err, db.ErrReadOnly)
 		_, err = store.EmptyTrash(t.Context())
 		require.ErrorIs(t, err, db.ErrReadOnly)
-		_, err = store.InsertInsight(t.Context(), db.Insight{})
+		_, err = store.InsertInsight(t.Context(), annotationdb.Insight{})
 		require.ErrorIs(t, err, db.ErrReadOnly)
 	})
 }

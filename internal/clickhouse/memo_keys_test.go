@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // Arguments that render the same when joined by spaces must still name
@@ -18,13 +18,13 @@ func TestAnalyticsSessionMemoKeyKeepsArgumentBoundaries(t *testing.T) {
 }
 
 func TestUsageRowMemoKeyKeepsReadInputsDistinct(t *testing.T) {
-	f := db.UsageFilter{Timezone: "UTC", From: "2026-01-12", To: "2026-01-12"}
+	f := usagedb.UsageFilter{Timezone: "UTC", From: "2026-01-12", To: "2026-01-12"}
 	a, err := usageRowMemoKeyFor("daily", f, "", "digest", [][2]string{{"a b", "c"}})
 	require.NoError(t, err)
 	b, err := usageRowMemoKeyFor("daily", f, "", "digest", [][2]string{{"a", "b c"}})
 	require.NoError(t, err)
 	require.NotEqual(t, a, b)
-	c, err := usageRowMemoKeyFor("daily", db.UsageFilter{Timezone: "UTC", From: "2026-01-12", To: "2026-01-13"}, "", "digest", nil)
+	c, err := usageRowMemoKeyFor("daily", usagedb.UsageFilter{Timezone: "UTC", From: "2026-01-12", To: "2026-01-13"}, "", "digest", nil)
 	require.NoError(t, err)
 	d, err := usageRowMemoKeyFor("daily", f, "", "digest", nil)
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func TestUsageRowMemoSkipsTimeDependentTermination(t *testing.T) {
 		{"unclean", false},
 		{"clean,active", false},
 	} {
-		f := db.UsageFilter{Timezone: "UTC", From: "2026-01-12", To: "2026-01-12", Termination: c.termination}
+		f := usagedb.UsageFilter{Timezone: "UTC", From: "2026-01-12", To: "2026-01-12", Termination: c.termination}
 		slot, err := usageRowMemoKeyFor("daily", f, "", "digest", nil)
 		require.NoError(t, err)
 		require.Equal(t, c.kept, slot != "", c.termination)

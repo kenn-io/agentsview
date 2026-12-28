@@ -8,12 +8,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/cli/daemonctl"
-	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/storage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 func TestDecideCompactRoute(t *testing.T) {
@@ -85,8 +84,8 @@ func TestDBCompactJSONRequiresYes(t *testing.T) {
 func TestDBCompactResultJSONNewline(t *testing.T) {
 	t.Parallel()
 	var output bytes.Buffer
-	require.NoError(t, writeDBCompactResult(&output, db.CompactResult{}, true))
-	var result db.CompactResult
+	require.NoError(t, writeDBCompactResult(&output, rebuilddb.CompactResult{}, true))
+	var result rebuilddb.CompactResult
 	require.NoError(t, json.Unmarshal(output.Bytes(), &result))
 	require.Equal(t, byte('\n'), output.Bytes()[output.Len()-1])
 }
@@ -114,7 +113,7 @@ func TestRequestDBCompactResponse(t *testing.T) {
 			}))
 			defer endpoint.Close()
 			var phases []string
-			result, err := requestDBCompact(t.Context(), daemonctl.Transport{URL: endpoint.URL}, "", db.CompactOptions{Progress: func(p db.CompactProgress) { phases = append(phases, p.Phase) }})
+			result, err := requestDBCompact(t.Context(), daemonctl.Transport{URL: endpoint.URL}, "", rebuilddb.CompactOptions{Progress: func(p rebuilddb.CompactProgress) { phases = append(phases, p.Phase) }})
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				if !tt.sse {

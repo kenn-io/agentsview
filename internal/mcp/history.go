@@ -17,6 +17,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -449,8 +451,8 @@ type recentFilesIn struct {
 }
 
 type recentFilesOut struct {
-	Files      []db.FileActivity `json:"files" jsonschema:"Paths ordered by latest activity, up to 20 calls each, newest first."`
-	NextCursor *int              `json:"next_cursor,omitempty"`
+	Files      []analyticsdb.FileActivity `json:"files" jsonschema:"Paths ordered by latest activity, up to 20 calls each, newest first."`
+	NextCursor *int                       `json:"next_cursor,omitempty"`
 }
 
 func (t *toolset) recentEdits(
@@ -486,7 +488,7 @@ func (t *toolset) recentFilePage(
 	}
 	out := recentFilesOut{Files: res.Files}
 	if out.Files == nil {
-		out.Files = []db.FileActivity{}
+		out.Files = []analyticsdb.FileActivity{}
 	}
 	if res.HasMore {
 		out.NextCursor = new(in.Cursor + len(out.Files))
@@ -502,7 +504,7 @@ type sessionCommitsIn struct {
 
 func (t *toolset) sessionCommits(
 	ctx context.Context, _ *mcp.CallToolRequest, in sessionCommitsIn,
-) (*mcp.CallToolResult, *db.SessionCommitList, error) {
+) (*mcp.CallToolResult, *annotationdb.SessionCommitList, error) {
 	detail, err := t.resolveSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, nil, err
@@ -520,7 +522,7 @@ type commitSessionsIn struct {
 
 func (t *toolset) commitSessions(
 	ctx context.Context, _ *mcp.CallToolRequest, in commitSessionsIn,
-) (*mcp.CallToolResult, *db.CommitSessionList, error) {
+) (*mcp.CallToolResult, *annotationdb.CommitSessionList, error) {
 	res, err := t.svc.CommitSessions(ctx, in.SHAs, in.Origin)
 	return nil, res, err
 }

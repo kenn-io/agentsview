@@ -12,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/copilot"
@@ -398,7 +400,7 @@ INSERT INTO assistant_usage_events VALUES(1,'session-0000','gpt-5.4',100,7,0,0,0
 	}
 }
 
-func syncCopilotTranscript(t *testing.T, body []byte) (*db.DB, *agentsync.Engine, string) {
+func syncCopilotTranscript(t *testing.T, body []byte) (*archivedb.DB, *agentsync.Engine, string) {
 	t.Helper()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-state", "usage.jsonl")
@@ -421,7 +423,7 @@ func TestCopilotResumeKeepsModelCost(t *testing.T) {
 	archive, engine, path := syncCopilotTranscript(t, body)
 	check := func() {
 		t.Helper()
-		daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-09-01", To: "2026-09-01"})
+		daily, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-09-01", To: "2026-09-01"})
 		require.NoError(t, err)
 		require.Len(t, daily.Daily, 1)
 		costs := make(map[string]int64)
@@ -445,7 +447,7 @@ func TestCopilotResumedCost(t *testing.T) {
 	archive, engine, path := syncCopilotTranscript(t, body)
 	check := func(from string, output int, cost int64, credits float64) {
 		t.Helper()
-		daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: from, To: "2026-09-02", Agent: "copilot"})
+		daily, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: from, To: "2026-09-02", Agent: "copilot"})
 		require.NoError(t, err)
 		assert.Equal(t, output, daily.Totals.OutputTokens)
 		assert.Equal(t, cost, daily.Totals.TotalCost.Microdollars)
@@ -477,7 +479,7 @@ func TestCopilotShutdownOutputAcrossReports(t *testing.T) {
 {"type":"session.shutdown","timestamp":"2026-06-15T10:01:00Z","data":{"modelMetrics":{"claude-sonnet-4.6":{"usage":{"outputTokens":7150}}}}}
 `))
 	filter := db.AnalyticsFilter{From: "2026-06-15", To: "2026-06-15", Timezone: "UTC"}
-	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: filter.From, To: filter.To})
+	daily, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: filter.From, To: filter.To})
 	require.NoError(t, err)
 	assert.Equal(t, 7150, daily.Totals.OutputTokens)
 	session, err := archive.GetSessionUsage(t.Context(), "copilot:usage", true)

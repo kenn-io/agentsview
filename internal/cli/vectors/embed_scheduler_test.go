@@ -21,22 +21,24 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/embedlocal"
-	"go.kenn.io/kit/embedlocal/embedassets"
-	"go.kenn.io/kit/embedmodel"
-	kitvec "go.kenn.io/kit/vector"
-	"go.kenn.io/kit/vector/sqlitevec"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/agentsview/internal/vector"
+	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
+	"go.kenn.io/kit/embedmodel"
+	kitvec "go.kenn.io/kit/vector"
+	"go.kenn.io/kit/vector/sqlitevec"
 )
 
 // --- fake embedManager ---
@@ -1010,7 +1012,7 @@ func TestSearcherAdapterActivityCandidateExpansion(t *testing.T) {
 	assert.True(t, exhausted)
 	t.Run("engine ceiling", func(t *testing.T) {
 		encodes = 0
-		hits, err := db.SelectSurvivingVectorHits(t.Context(), db.ContentSearchFilter{
+		hits, err := searchdb.SelectSurvivingVectorHits(t.Context(), db.ContentSearchFilter{
 			Pattern: "query", Limit: 4, ExcludeActiveSince: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		}, adapter, 5000, func(_ context.Context, _ db.ContentSearchFilter, ids []string) (map[string]bool, error) {
 			allowed := make(map[string]bool, len(ids))
@@ -1175,7 +1177,7 @@ func generationSpace(gen kitvec.Generation) embedmodel.Descriptor {
 
 // --- integration: real serve/server construction path ---
 
-func liveVectorServingFixture(t *testing.T, cfg config.Config, database *db.DB, serving VectorServing) *LiveVectorServing {
+func liveVectorServingFixture(t *testing.T, cfg config.Config, database *archivedb.DB, serving VectorServing) *LiveVectorServing {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -1281,7 +1283,7 @@ func TestRecallSchedulerBackstopRemovesArchivedEntryVectors(t *testing.T) {
 			VALUES ('extract-active', 'active', 'extract-model', 'turns-v1', '{}')`)
 		return err
 	}))
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "recall-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Database pool", Body: "Reuse idle connections.",
 		SourceSessionID: "s1", SourceRunID: "extract-active",
@@ -1332,7 +1334,7 @@ func TestRecallSchedulerSyncRemovesDeletedEntryWithoutExtraction(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "recall-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Database pool", Body: "Reuse idle connections.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1396,7 +1398,7 @@ func TestRecallSchedulerSessionDeletionRemovesImportedEntryWithoutExtraction(t *
 			dataDir := t.TempDir()
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 			dbtest.SeedSession(t, database, "s1", "agentsview")
-			_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+			_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 				ID: "imported-entry", Type: "fact", Scope: "project", Status: "accepted",
 				Title: "Imported policy", Body: "Remove this with its source session.",
 				SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1506,7 +1508,7 @@ func TestRecallSchedulerStartupBuildsOfflineImportedCorpus(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "offline-import", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Offline policy", Body: "Refresh this entry after daemon restart.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1543,7 +1545,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "offline-import", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Offline policy", Body: "Refresh Recall independently of session sync.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1579,7 +1581,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 		return listErr == nil && len(generations) == 1 && generations[0].Embedded == 1
 	}, "Recall startup reconciliation must not depend on run_after_sync")
 
-	_, err = database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "runtime-import", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Runtime policy", Body: "Refresh this non-sync mutation too.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1597,7 +1599,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 // laggedRecallSearch is a Recall index built over two accepted entries and
 // served with a revision lag bound.
 type laggedRecallSearch struct {
-	database     *db.DB
+	database     *archivedb.DB
 	mgr          *vector.Manager
 	searcher     recallSearcherAdapter
 	queryEncoder kitvec.EncodeFunc
@@ -1608,7 +1610,7 @@ func newLaggedRecallSearch(t *testing.T, maxLag int) laggedRecallSearch {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	for _, entry := range []db.RecallEntry{
+	for _, entry := range []recalldb.RecallEntry{
 		{ID: "entry-1", Title: "Database pool", Body: "Reuse idle connections."},
 		{ID: "entry-2", Title: "Connection reuse", Body: "Keep idle connections open."},
 	} {
@@ -1731,7 +1733,7 @@ func TestRecallSchedulerRequiresExplicitOptInForAutomaticBuilds(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "offline-import", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Offline policy", Body: "Do not send this entry automatically.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1784,7 +1786,7 @@ func TestRecallSchedulerRequiresExplicitOptInForAutomaticBuilds(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	var imported db.RecallImportResult
+	var imported recalldb.RecallImportResult
 	require.NoError(t, json.UnmarshalRead(resp.Body, &imported))
 	assert.Equal(t, 1, imported.Imported)
 
@@ -1852,7 +1854,7 @@ func TestRecallImportSchedulesEmbeddingRefresh(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	var imported db.RecallImportResult
+	var imported recalldb.RecallImportResult
 	require.NoError(t, json.UnmarshalRead(resp.Body, &imported))
 	assert.Equal(t, 1, imported.Imported)
 
@@ -1901,7 +1903,7 @@ func TestVectorServingCloseCancelsAPIStartedRecallBuild(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "manual-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Manual build", Body: "Keep the index open.", SourceSessionID: "s1",
 	})

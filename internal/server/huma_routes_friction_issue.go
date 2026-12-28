@@ -8,7 +8,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/kata"
 )
@@ -31,7 +31,7 @@ type frictionIssueItem struct {
 	LinkedAt    time.Time `json:"linked_at"`
 }
 
-func frictionIssueItemFrom(l *db.FrictionIssueLink) *frictionIssueItem {
+func frictionIssueItemFrom(l *frictiondb.FrictionIssueLink) *frictionIssueItem {
 	if l == nil {
 		return nil
 	}
@@ -49,7 +49,7 @@ type frictionFilingItem struct {
 	LastError     string     `json:"last_error,omitempty"`
 }
 
-func frictionFilingItemFrom(st *db.FrictionFilingState) *frictionFilingItem {
+func frictionFilingItemFrom(st *frictiondb.FrictionFilingState) *frictionFilingItem {
 	if st == nil {
 		return nil
 	}

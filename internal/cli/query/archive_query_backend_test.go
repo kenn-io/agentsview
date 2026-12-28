@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -160,7 +161,7 @@ func TestLocalArchiveQuerySessionUsageNoSyncSkipsSingleSessionSync(
 	}))
 	require.NoError(t, writer.Close())
 
-	readonly, err := db.OpenReadOnly(t.Context(), dbPath)
+	readonly, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { readonly.Close() })
 
@@ -348,7 +349,7 @@ func TestLocalSessionUsageReportsNotFoundWhenStale(t *testing.T) {
 	assert.NotContains(t, missingStderr, "warning:")
 }
 
-func staleSessionUsageBackend(t *testing.T) (*db.DB, LocalArchiveQueryBackend, string) {
+func staleSessionUsageBackend(t *testing.T) (*archivedb.DB, LocalArchiveQueryBackend, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "sessions.db")
 	writer := dbtest.OpenTestDBAt(t, dbPath)
@@ -370,7 +371,7 @@ func staleSessionUsageBackend(t *testing.T) (*db.DB, LocalArchiveQueryBackend, s
 	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 0")
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	database, err := db.OpenIsolatedContext(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { database.Close() })
 	agentDirs := map[parser.AgentType][]string{

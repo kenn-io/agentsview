@@ -36,7 +36,7 @@ to break together:
 Two PRs that bump a version to the same number make the same edit, so Git merges
 them without a conflict. For the SQLite data version, the merge group catches
 this: `TestParsedOutputMatchesDataVersion` fails when one version has two bump
-records, and two `dataVersionScopes` entries for one version do not compile.
+records, and two `DataVersionScopes` entries for one version do not compile.
 
 Merge groups skip `test-extended` (Windows and macOS), the x86-64-v2 startup
 check, the race detector, the PostgreSQL, CockroachDB, and ClickHouse

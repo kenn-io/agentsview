@@ -5,12 +5,14 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func (s *Store) TrendSessionVersions(ctx context.Context, f db.AnalyticsFilter) (map[string]string, error) {
 	pb := &paramBuilder{}
 	where := buildAnalyticsWhereWithDate(f.TrendsSessionFilter(), "", pb, false, "s.id", s.sessionDialect())
-	return db.ScanTrendVersions(s.pg.QueryContext(ctx, `SELECT s.id, `+frustrationSessionVersion("s."+s.trendsVersion)+` FROM sessions s WHERE `+where, pb.args...))
+	return analyticsdb.ScanTrendVersions(s.pg.QueryContext(ctx, `SELECT s.id, `+frustrationSessionVersion("s."+s.trendsVersion)+` FROM sessions s WHERE `+where, pb.args...))
 }
 
 // pgTrendSessionWindow selects sessions that start or have a message in the
@@ -31,11 +33,11 @@ func (s *Store) TrendWindowSessions(ctx context.Context, f db.AnalyticsFilter, i
 	if window := pgTrendSessionWindow(f); window != "" {
 		query += " AND " + window
 	}
-	return db.ScanTrendIDs(s.pg.QueryContext(ctx, query, ids))
+	return analyticsdb.ScanTrendIDs(s.pg.QueryContext(ctx, query, ids))
 }
 
 func (s *Store) VisitTrendMessages(ctx context.Context, f db.AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
-	rows, err := s.pg.QueryContext(ctx, `SELECT m.session_id, CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, COALESCE(m.timestamp, s.started_at, s.created_at) FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id = ANY($1) AND m.role IN ('user', 'assistant') AND m.is_system = FALSE AND `+db.PostgresSystemPrefixSQL("m.content", "m.role"), ids)
+	rows, err := s.pg.QueryContext(ctx, `SELECT m.session_id, CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, COALESCE(m.timestamp, s.started_at, s.created_at) FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id = ANY($1) AND m.role IN ('user', 'assistant') AND m.is_system = FALSE AND `+searchdb.PostgresSystemPrefixSQL("m.content", "m.role"), ids)
 	if err != nil {
 		return err
 	}

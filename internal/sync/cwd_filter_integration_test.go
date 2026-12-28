@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,63 +15,27 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func encodeCursorProjectDir(path string) string {
-	path = filepath.Clean(path)
-	volume := filepath.VolumeName(path)
-	path = strings.TrimLeft(strings.TrimPrefix(path, volume), `/\`)
-	parts := make([]string, 0)
-	if volume != "" {
-		parts = append(parts, strings.TrimSuffix(volume, ":"))
-	}
-	for _, component := range strings.FieldsFunc(path, func(r rune) bool {
-		return r == '/' || r == '\\'
-	}) {
-		parts = append(parts, strings.FieldsFunc(component, func(r rune) bool {
-			return r == '-' || r == '.' || r == '_'
-		})...)
-	}
-	return strings.Join(parts, "-")
-}
-
-// cursorWorkspaceTempDir returns the public spelling of a macOS temporary
-// directory. Cursor workspace resolution normalizes /private/var to /var, so
-// fixtures must use that same user-facing path for filters and assertions.
-func cursorWorkspaceTempDir(t *testing.T) string {
-	t.Helper()
-
-	dir := t.TempDir()
-	if runtime.GOOS != "darwin" || !strings.HasPrefix(dir, "/private/") {
-		return dir
-	}
-	publicDir := strings.TrimPrefix(dir, "/private")
-	privateInfo, err := os.Stat(dir)
-	require.NoError(t, err)
-	publicInfo, err := os.Stat(publicDir)
-	require.NoError(t, err)
-	require.True(t, os.SameFile(privateInfo, publicInfo),
-		"macOS temporary path spellings must identify the same directory")
-	return publicDir
-}
-
 func setupClaudeEnvWithCwdPrefixes(
 	t *testing.T, prefixes []string,
-) *testEnv {
+) *syncenv.Env {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir()}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine:            "local",
 		IncludeCwdPrefixes: prefixes,
@@ -87,36 +50,36 @@ func TestSyncEngineCwdPrefixFilter(t *testing.T) {
 	)
 
 	inside := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Inside", "/Users/alice/work/my-app").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Inside", "/Users/alice/work/my-app").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 	outside := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Outside", "/Users/alice/personal/blog").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Outside", "/Users/alice/personal/blog").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 	sibling := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Sibling", "/Users/alice/workspace").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Sibling", "/Users/alice/workspace").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/alice/work/my-app",
 		"inside-session.jsonl", inside,
 	)
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/alice/personal/blog",
 		"outside-session.jsonl", outside,
 	)
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/alice/workspace",
 		"sibling-session.jsonl", sibling,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionProject(t, env.db, "inside-session", "my_app")
+	assertSessionProject(t, env.DB, "inside-session", "my_app")
 	for _, id := range []string{"outside-session", "sibling-session"} {
-		sess, err := env.db.GetSession(t.Context(), id)
+		sess, err := env.DB.GetSession(t.Context(), id)
 		require.NoError(t, err, "GetSession(%q)", id)
 		assert.Nil(t, sess,
 			"session %q outside the cwd allow-list must not be ingested", id)
@@ -129,26 +92,26 @@ func TestSyncEngineCursorCwdPrefixFilterAndProjectIdentity(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	matchingWorkspace := filepath.Join(workspaceRoot, "app")
 	boundaryWorkspace := filepath.Join(workspaceRoot, "app2")
-	outsideWorkspace := filepath.Join(cursorWorkspaceTempDir(t), "other")
+	outsideWorkspace := filepath.Join(syncenv.CursorWorkspaceTempDir(t), "other")
 	for _, workspace := range []string{matchingWorkspace, boundaryWorkspace, outsideWorkspace} {
 		require.NoError(t, os.MkdirAll(workspace, 0o755))
 	}
-	matchingDir := encodeCursorProjectDir(matchingWorkspace)
-	boundaryDir := encodeCursorProjectDir(boundaryWorkspace)
-	outsideDir := encodeCursorProjectDir(outsideWorkspace)
+	matchingDir := syncenv.EncodeCursorProjectDir(matchingWorkspace)
+	boundaryDir := syncenv.EncodeCursorProjectDir(boundaryWorkspace)
+	outsideDir := syncenv.EncodeCursorProjectDir(outsideWorkspace)
 	prefix := matchingWorkspace
-	env := &testEnv{db: dbtest.OpenTestDB(t)}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t)}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCursor: {root},
 		},
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{prefix},
 	})
-	t.Cleanup(func() { env.engine.Close() })
+	t.Cleanup(func() { env.Engine.Close() })
 
 	writeCursor := func(projectDir, sessionID string) {
 		path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
@@ -160,9 +123,9 @@ func TestSyncEngineCursorCwdPrefixFilterAndProjectIdentity(t *testing.T) {
 	writeCursor(boundaryDir, "22222222-3333-4444-8555-666666666666")
 	writeCursor(outsideDir, "33333333-4444-4555-8666-777777777777")
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	allowedID := "cursor:11111111-2222-4333-8444-555555555555"
-	assertSessionState(t, env.db, allowedID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, allowedID, func(sess *db.Session) {
 		assert.Equal(t, matchingWorkspace, sess.Cwd)
 		assert.Equal(t, cursor.DecodeCursorProjectDir(matchingDir), sess.Project)
 	})
@@ -170,7 +133,7 @@ func TestSyncEngineCursorCwdPrefixFilterAndProjectIdentity(t *testing.T) {
 		"cursor:22222222-3333-4444-8555-666666666666",
 		"cursor:33333333-4444-4555-8666-777777777777",
 	} {
-		sess, err := env.db.GetSession(t.Context(), id)
+		sess, err := env.DB.GetSession(t.Context(), id)
 		require.NoError(t, err)
 		assert.Nil(t, sess, "Cursor session %q must fail the Cwd boundary", id)
 	}
@@ -182,9 +145,9 @@ func TestSyncEngineCursorIssue1418ShapeRetainsMatchingSession(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	workspace := filepath.Join(cursorWorkspaceTempDir(t), "work-area")
+	workspace := filepath.Join(syncenv.CursorWorkspaceTempDir(t), "work-area")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	prefix := filepath.Dir(workspace)
 	const (
 		pathOnlySessionID      = "55555555-6666-4777-8888-999999999999"
@@ -208,22 +171,22 @@ func TestSyncEngineCursorIssue1418ShapeRetainsMatchingSession(t *testing.T) {
 		`{"role":"user","message":{"content":"issue 1418"}}
 {"role":"assistant","message":{"content":[{"type":"tool_use","input":{"working_directory":`+string(recordedCwdJSON)+`}}]}}`+"\n",
 	), 0o644))
-	env := &testEnv{db: dbtest.OpenTestDB(t)}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t)}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCursor: {root},
 		},
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{prefix},
 	})
-	t.Cleanup(func() { env.engine.Close() })
+	t.Cleanup(func() { env.Engine.Close() })
 
-	env.engine.SyncAll(t.Context(), nil)
-	pathOnlySession, err := env.db.GetSession(t.Context(), "cursor:"+pathOnlySessionID)
+	env.Engine.SyncAll(t.Context(), nil)
+	pathOnlySession, err := env.DB.GetSession(t.Context(), "cursor:"+pathOnlySessionID)
 	require.NoError(t, err)
 	assert.Nil(t, pathOnlySession,
 		"the exact issue shape must not receive an invented cwd")
-	assertSessionState(t, env.db, "cursor:"+authoritativeSessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "cursor:"+authoritativeSessionID, func(sess *db.Session) {
 		assert.Equal(t, workspace, sess.Cwd)
 		assert.Equal(t, cursor.DecodeCursorProjectDir(projectDir), sess.Project)
 	})
@@ -239,8 +202,8 @@ func TestSyncEngineCursorCwdNegativeSpaceLeavesClaudeUnchanged(t *testing.T) {
 	claudeCwd := filepath.Join(prefix, "claude-app")
 	root := t.TempDir()
 	claudeDir := t.TempDir()
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: claudeDir}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: claudeDir}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCursor: {root},
 			parser.AgentClaude: {claudeDir},
@@ -248,11 +211,11 @@ func TestSyncEngineCursorCwdNegativeSpaceLeavesClaudeUnchanged(t *testing.T) {
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{prefix},
 	})
-	t.Cleanup(func() { env.engine.Close() })
+	t.Cleanup(func() { env.Engine.Close() })
 	const cursorID = "88888888-9999-4000-1111-222222222222"
 	missingWorkspace := filepath.Join(t.TempDir(), "missing")
 	path := filepath.Join(
-		root, encodeCursorProjectDir(missingWorkspace), "agent-transcripts",
+		root, syncenv.EncodeCursorProjectDir(missingWorkspace), "agent-transcripts",
 		cursorID+".jsonl",
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -260,16 +223,16 @@ func TestSyncEngineCursorCwdNegativeSpaceLeavesClaudeUnchanged(t *testing.T) {
 		`{"role":"user","message":{"content":"ambiguous cursor"}}`+"\n",
 	), 0o644))
 	claude := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Claude", claudeCwd).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Claude", claudeCwd).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
-	env.writeClaudeSessionForProject(t, claudeCwd, "claude.jsonl", claude)
+	env.WriteClaudeSessionForProject(t, claudeCwd, "claude.jsonl", claude)
 
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionState(t, env.db, "claude", func(sess *db.Session) {
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionState(t, env.DB, "claude", func(sess *db.Session) {
 		assert.Equal(t, claudeCwd, sess.Cwd)
 	})
-	sess, err := env.db.GetSession(t.Context(), "cursor:"+cursorID)
+	sess, err := env.DB.GetSession(t.Context(), "cursor:"+cursorID)
 	require.NoError(t, err)
 	assert.Nil(t, sess, "ambiguous Cursor Cwd must fail the configured filter")
 }
@@ -287,8 +250,8 @@ func TestSyncEngineCursorCwdEmptyFilterKeepsLowConfidenceSession(
 	otherWorkspace := filepath.Join(workspaceRoot, "code-app")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
 	require.NoError(t, os.MkdirAll(otherWorkspace, 0o755))
-	projectDir := encodeCursorProjectDir(workspace)
-	require.Equal(t, projectDir, encodeCursorProjectDir(otherWorkspace))
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
+	require.Equal(t, projectDir, syncenv.EncodeCursorProjectDir(otherWorkspace))
 	const sessionID = "99999999-0000-4111-8222-333333333333"
 	path := filepath.Join(
 		root, projectDir, "agent-transcripts", sessionID+".jsonl",
@@ -297,17 +260,17 @@ func TestSyncEngineCursorCwdEmptyFilterKeepsLowConfidenceSession(
 	require.NoError(t, os.WriteFile(path, []byte(
 		`{"role":"user","message":{"content":"low confidence"}}`+"\n",
 	), 0o644))
-	env := &testEnv{db: dbtest.OpenTestDB(t)}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t)}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCursor: {root},
 		},
 		Machine: "local",
 	})
-	t.Cleanup(func() { env.engine.Close() })
+	t.Cleanup(func() { env.Engine.Close() })
 
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionState(t, env.db, "cursor:"+sessionID, func(sess *db.Session) {
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionState(t, env.DB, "cursor:"+sessionID, func(sess *db.Session) {
 		assert.Empty(t, sess.Cwd,
 			"an empty filter still admits an ambiguous Cursor session without inventing a workspace")
 	})
@@ -317,9 +280,9 @@ func TestSyncEngineCursorCwdConsumerPaths(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
-	cwd := filepath.Join(cursorWorkspaceTempDir(t), "cursorworkspace")
+	cwd := filepath.Join(syncenv.CursorWorkspaceTempDir(t), "cursorworkspace")
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
-	projectDir := encodeCursorProjectDir(cwd)
+	projectDir := syncenv.EncodeCursorProjectDir(cwd)
 
 	writeCursor := func(
 		t *testing.T, root, sessionID string,
@@ -336,16 +299,16 @@ func TestSyncEngineCursorCwdConsumerPaths(t *testing.T) {
 
 	t.Run("active mapping", func(t *testing.T) {
 		root := t.TempDir()
-		env := &testEnv{db: dbtest.OpenTestDB(t)}
-		env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		env := &syncenv.Env{DB: dbtest.OpenTestDB(t)}
+		env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 			AgentDirs: map[parser.AgentType][]string{
 				parser.AgentCursor: {root},
 			},
 			Machine:            "local",
 			IncludeCwdPrefixes: []string{cwd},
 		})
-		t.Cleanup(func() { env.engine.Close() })
-		_, err := env.db.CreateWorktreeProjectMapping(t.Context(),
+		t.Cleanup(func() { env.Engine.Close() })
+		_, err := env.DB.CreateWorktreeProjectMapping(t.Context(),
 			db.WorktreeProjectMapping{
 				Machine: "local", PathPrefix: cwd,
 				Project: "canonical-cursor", Enabled: true,
@@ -355,8 +318,8 @@ func TestSyncEngineCursorCwdConsumerPaths(t *testing.T) {
 		const sessionID = "66666666-7777-4888-9999-000000000000"
 		writeCursor(t, root, sessionID)
 
-		env.engine.SyncAll(t.Context(), nil)
-		assertSessionState(t, env.db, "cursor:"+sessionID, func(sess *db.Session) {
+		env.Engine.SyncAll(t.Context(), nil)
+		syncenv.AssertSessionState(t, env.DB, "cursor:"+sessionID, func(sess *db.Session) {
 			assert.Equal(t, cwd, sess.Cwd)
 			assert.Equal(t, "canonical_cursor", sess.Project)
 		})
@@ -364,21 +327,21 @@ func TestSyncEngineCursorCwdConsumerPaths(t *testing.T) {
 
 	t.Run("unavailable source preserves snapshot project", func(t *testing.T) {
 		root := t.TempDir()
-		env := &testEnv{db: dbtest.OpenTestDB(t)}
-		env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		env := &syncenv.Env{DB: dbtest.OpenTestDB(t)}
+		env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 			AgentDirs: map[parser.AgentType][]string{
 				parser.AgentCursor: {root},
 			},
 			Machine: "local",
 		})
-		t.Cleanup(func() { env.engine.Close() })
+		t.Cleanup(func() { env.Engine.Close() })
 		const sessionID = "77777777-8888-4999-0000-111111111111"
-		require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+		require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 			ID: "cursor:" + sessionID, Project: "resolved_cursor",
 			Machine: "local", Agent: string(parser.AgentCursor), Cwd: cwd,
 		}))
 		require.NoError(t,
-			env.db.UpsertProjectIdentityObservationWithSnapshotProject(
+			env.DB.UpsertProjectIdentityObservationWithSnapshotProject(
 				t.Context(), export.ProjectIdentityObservation{
 					SessionID: "cursor:" + sessionID, Project: "resolved_cursor",
 					Machine: "local", RootPath: filepath.Dir(cwd),
@@ -387,14 +350,14 @@ func TestSyncEngineCursorCwdConsumerPaths(t *testing.T) {
 				}, "resolved_cursor",
 			),
 		)
-		env.engine.SyncAll(t.Context(), nil)
-		assertSessionProject(t, env.db, "cursor:"+sessionID, "resolved_cursor")
+		env.Engine.SyncAll(t.Context(), nil)
+		assertSessionProject(t, env.DB, "cursor:"+sessionID, "resolved_cursor")
 	})
 
 	t.Run("snapshot candidate keeps Cursor cwd", func(t *testing.T) {
 		project := cursor.DecodeCursorProjectDir(projectDir)
-		candidates := db.BuildWorktreeCandidates(
-			[]db.WorktreeCandidateSession{{
+		candidates := projectdb.BuildWorktreeCandidates(
+			[]projectdb.WorktreeCandidateSession{{
 				ID: "cursor:snapshot", Project: project,
 				Machine: "local", Cwd: cwd,
 				HasSnapshot: true,
@@ -418,9 +381,9 @@ func TestSyncEngineCursorCwdDataVersionRefresh(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	workspace := filepath.Join(cursorWorkspaceTempDir(t), "refresh")
+	workspace := filepath.Join(syncenv.CursorWorkspaceTempDir(t), "refresh")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	prefix := workspace
 	sessionID := "44444444-5555-4666-8777-888888888888"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
@@ -431,46 +394,46 @@ func TestSyncEngineCursorCwdDataVersionRefresh(t *testing.T) {
 			`{"role":"assistant","message":{"content":[{"type":"text","text":"assistant reply"}]}}`,
 		}, "\n")+"\n",
 	), 0o644))
-	env := &testEnv{db: dbtest.OpenTestDB(t)}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t)}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCursor: {root},
 		},
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{prefix},
 	})
-	t.Cleanup(func() { env.engine.Close() })
-	env.engine.SyncAll(t.Context(), nil)
+	t.Cleanup(func() { env.Engine.Close() })
+	env.Engine.SyncAll(t.Context(), nil)
 	fullID := "cursor:" + sessionID
 	expectedCwd := workspace
-	assertSessionState(t, env.db, fullID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, fullID, func(sess *db.Session) {
 		assert.Equal(t, expectedCwd, sess.Cwd)
 	})
 
 	oldCwd := filepath.Join(t.TempDir(), "old")
-	require.NoError(t, env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET cwd = ? WHERE id = ?", oldCwd, fullID)
 		return err
 	}))
-	changed, err := env.db.UpdateSessionCwdByIdentity(t.Context(),
+	changed, err := env.DB.UpdateSessionCwdByIdentity(t.Context(),
 		fullID, path, string(parser.AgentCursor), expectedCwd,
 	)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	assert.Equal(t, db.CurrentDataVersion()-1, env.db.GetSessionDataVersion(t.Context(), fullID),
+	assert.Equal(t, db.CurrentDataVersion()-1, env.DB.GetSessionDataVersion(t.Context(), fullID),
 		"cwd repair must mark the row stale by exactly one version")
-	stats := env.engine.SyncAllSince(
+	stats := env.Engine.SyncAllSince(
 		t.Context(), time.Now().Add(time.Hour), nil,
 	)
 	assert.Zero(t, stats.Failed)
 	assert.False(t, stats.Aborted)
-	assertSessionState(t, env.db, fullID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, fullID, func(sess *db.Session) {
 		assert.Equal(t, expectedCwd, sess.Cwd,
 			"stale Cursor rows must be reparsed through the cutoff")
 	})
-	assert.Equal(t, db.CurrentDataVersion(), env.db.GetSessionDataVersion(t.Context(), fullID))
+	assert.Equal(t, db.CurrentDataVersion(), env.DB.GetSessionDataVersion(t.Context(), fullID))
 
-	refreshed, err := env.db.GetSession(t.Context(), fullID)
+	refreshed, err := env.DB.GetSession(t.Context(), fullID)
 	require.NoError(t, err)
 	require.NotNil(t, refreshed)
 	require.NotNil(t, refreshed.StartedAt)
@@ -479,7 +442,7 @@ func TestSyncEngineCursorCwdDataVersionRefresh(t *testing.T) {
 	assert.Equal(t, "2026-07-02T15:11:00Z", *refreshed.StartedAt)
 	assert.Equal(t, "2026-07-02T15:11:00Z", *refreshed.EndedAt)
 
-	messages, err := env.db.GetMessages(t.Context(), fullID, 0, 10, true)
+	messages, err := env.DB.GetMessages(t.Context(), fullID, 0, 10, true)
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.Equal(t, "2026-07-02T15:11:00Z", messages[0].Timestamp)
@@ -488,7 +451,7 @@ func TestSyncEngineCursorCwdDataVersionRefresh(t *testing.T) {
 
 // A session archived before the cwd allow-list was configured must not
 // keep receiving appended messages through the incremental JSONL path,
-// which bypasses the prepareSessionWrite veto.
+// which bypasses the PrepareSessionWrite veto.
 func TestSyncEngineCwdPrefixFilterBlocksIncrementalAppend(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -497,47 +460,47 @@ func TestSyncEngineCwdPrefixFilterBlocksIncrementalAppend(t *testing.T) {
 
 	// Archive the outside-prefix session with no filter configured,
 	// as if it was ingested before sync_include_cwd_prefixes was set.
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir()}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine: "local",
 	})
 
 	initial := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Outside", "/Users/alice/personal/blog").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Outside", "/Users/alice/personal/blog").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
-	path := env.writeClaudeSessionForProject(
+	path := env.WriteClaudeSessionForProject(
 		t, "/Users/alice/personal/blog",
 		"outside-append.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "outside-append", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "outside-append", 2)
 
 	// Turn the filter on and append to the archived session's file.
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{"/Users/alice/work"},
 	})
 
-	appended := testjsonl.ClaudeUserJSON("appended", tsEarlyS1) + "\n"
+	appended := testjsonl.ClaudeUserJSON("appended", syncenv.TsEarlyS1) + "\n"
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err, "open for append")
 	_, err = f.WriteString(appended)
 	f.Close()
 	require.NoError(t, err, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	// Neither the incremental path nor the full-parse fallback may
 	// store the appended message; the archived rows stay untouched.
-	assertSessionMessageCount(t, env.db, "outside-append", 2)
-	assertMessageRoles(t, env.db, "outside-append", "user", "assistant")
+	syncenv.AssertSessionMessageCount(t, env.DB, "outside-append", 2)
+	assertMessageRoles(t, env.DB, "outside-append", "user", "assistant")
 }
 
 func TestReconcileWatchRootsCwdFilteredSourceRevokesDeletionProof(t *testing.T) {
@@ -546,36 +509,36 @@ func TestReconcileWatchRootsCwdFilteredSourceRevokesDeletionProof(t *testing.T) 
 		t.Skip("skipping integration test")
 	}
 
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir()}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine: "local",
 	})
-	t.Cleanup(func() { env.engine.Close() })
+	t.Cleanup(func() { env.Engine.Close() })
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Outside", "/workspace/personal/blog").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Outside", "/workspace/personal/blog").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
-	path := env.writeClaudeSessionForProject(
+	path := env.WriteClaudeSessionForProject(
 		t, "/workspace/personal/blog", "outside-reconcile.jsonl", content,
 	)
 	allowedContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Inside", "/workspace/work/project").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Inside", "/workspace/work/project").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
-	allowedPath := env.writeClaudeSessionForProject(
+	allowedPath := env.WriteClaudeSessionForProject(
 		t, "/workspace/work/project", "inside-reconcile.jsonl", allowedContent,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "outside-reconcile", 2)
-	assertSessionMessageCount(t, env.db, "inside-reconcile", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "outside-reconcile", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "inside-reconcile", 2)
 
-	ownership, err := env.db.ListActiveSessionSourceOwnershipScopesPage(
+	ownership, err := env.DB.ListActiveSessionSourceOwnershipScopesPage(
 		t.Context(), "local", string(parser.AgentClaude),
-		[]db.StoredSourcePathHintScope{{Path: env.claudeDir}},
+		[]db.StoredSourcePathHintScope{{Path: env.ClaudeDir}},
 		db.SessionSourceCursor{},
 	)
 	require.NoError(t, err)
@@ -585,40 +548,40 @@ func TestReconcileWatchRootsCwdFilteredSourceRevokesDeletionProof(t *testing.T) 
 	// Truncate the source so reconciliation must parse it and evaluate the
 	// newly configured allow-list instead of taking the unchanged-source skip.
 	filtered := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Outside", "/workspace/personal/blog").
+		AddClaudeUser(syncenv.TsEarly, "Outside", "/workspace/personal/blog").
 		String()
 	require.NoError(t, os.WriteFile(path, []byte(filtered), 0o644))
 
-	env.engine.Close()
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env.Engine.Close()
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{"/workspace/work"},
 	})
-	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(
-		t.Context(), []string{env.claudeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRootsAfterLostEvents(
+		t.Context(), []string{env.ClaudeDir}, false,
 	))
 
-	ownership, err = env.db.ListActiveSessionSourceOwnershipScopesPage(
+	ownership, err = env.DB.ListActiveSessionSourceOwnershipScopesPage(
 		t.Context(), "local", string(parser.AgentClaude),
-		[]db.StoredSourcePathHintScope{{Path: env.claudeDir}},
+		[]db.StoredSourcePathHintScope{{Path: env.ClaudeDir}},
 		db.SessionSourceCursor{},
 	)
 	require.NoError(t, err)
 	require.Len(t, ownership, 1,
 		"only the CWD-admitted source may retain deletion proof")
 	assert.Equal(t, allowedPath, ownership[0].FilePath)
-	assertSessionMessageCount(t, env.db, "outside-reconcile", 2)
-	assertSessionMessageCount(t, env.db, "inside-reconcile", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "outside-reconcile", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "inside-reconcile", 2)
 
 	require.NoError(t, os.Remove(path))
-	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(
-		t.Context(), []string{env.claudeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRootsAfterLostEvents(
+		t.Context(), []string{env.ClaudeDir}, false,
 	))
-	assertSessionMessageCount(t, env.db, "outside-reconcile", 2)
-	assertSessionMessageCount(t, env.db, "inside-reconcile", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "outside-reconcile", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "inside-reconcile", 2)
 }
 
 func TestSyncAllCwdFilterChangeRevokesSkippedSourceDeletionProof(t *testing.T) {
@@ -627,41 +590,41 @@ func TestSyncAllCwdFilterChangeRevokesSkippedSourceDeletionProof(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir()}
 	newEngine := func(sourceMachine string, prefixes []string) *sync.Engine {
-		return sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		return sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 			AgentDirs: map[parser.AgentType][]string{
-				parser.AgentClaude: {env.claudeDir},
+				parser.AgentClaude: {env.ClaudeDir},
 			},
 			SourceMachines: map[parser.AgentType]map[string]string{
-				parser.AgentClaude: {env.claudeDir: sourceMachine},
+				parser.AgentClaude: {env.ClaudeDir: sourceMachine},
 			},
 			Machine:            "local",
 			IncludeCwdPrefixes: prefixes,
 		})
 	}
 
-	env.engine = newEngine("archivebox", nil)
-	t.Cleanup(func() { env.engine.Close() })
+	env.Engine = newEngine("archivebox", nil)
+	t.Cleanup(func() { env.Engine.Close() })
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Outside", "/workspace/personal/blog").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Outside", "/workspace/personal/blog").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
-	path := env.writeClaudeSessionForProject(
+	path := env.WriteClaudeSessionForProject(
 		t, "/workspace/personal/blog", "outside-periodic.jsonl", content,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "outside-periodic", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "outside-periodic", 2)
 
 	// Restart with a newly restrictive filter, leaving the source unchanged so
 	// ordinary discovery takes its freshness-skip path. The skipped source must
 	// lose the deletion proof established before the filter changed.
-	env.engine.Close()
-	env.engine = newEngine("renamedbox", []string{"/workspace/work"})
-	env.engine.SyncAll(t.Context(), nil)
-	ownership, err := env.db.ListActiveSessionSourceOwnershipScopesPage(
+	env.Engine.Close()
+	env.Engine = newEngine("renamedbox", []string{"/workspace/work"})
+	env.Engine.SyncAll(t.Context(), nil)
+	ownership, err := env.DB.ListActiveSessionSourceOwnershipScopesPage(
 		t.Context(), "archivebox", string(parser.AgentClaude),
-		[]db.StoredSourcePathHintScope{{Path: env.claudeDir}},
+		[]db.StoredSourcePathHintScope{{Path: env.ClaudeDir}},
 		db.SessionSourceCursor{},
 	)
 	require.NoError(t, err)
@@ -669,10 +632,10 @@ func TestSyncAllCwdFilterChangeRevokesSkippedSourceDeletionProof(t *testing.T) {
 		"an unchanged source rejected by the new CWD filter must lose deletion proof")
 
 	require.NoError(t, os.Remove(path))
-	require.NoError(t, env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.claudeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.ClaudeDir}, false,
 	))
-	assertSessionMessageCount(t, env.db, "outside-periodic", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "outside-periodic", 2)
 }
 
 func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
@@ -693,7 +656,7 @@ func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 				`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"fork-2222","sessionKind":"bg","message":{"content":"first question"}}`,
 				`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"fork-2222","sessionKind":"bg","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
 			}, "\n") + "\n"
-			path := env.writeClaudeSession(
+			path := env.WriteClaudeSession(
 				t, "project", "fork-2222.jsonl", pureReplay,
 			)
 			info, err := os.Stat(path)
@@ -708,7 +671,7 @@ func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 				allowedID:    "/workspace/work/project",
 				disallowedID: "/workspace/personal/project",
 			} {
-				require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+				require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 					ID:               id,
 					Project:          "project",
 					Machine:          "local",
@@ -721,16 +684,16 @@ func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 					FileMtime:        &fileMtime,
 					FileHash:         &fileHash,
 				}))
-				require.NoError(t, env.db.SetSessionDataVersion(t.Context(), id, 0))
+				require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), id, 0))
 			}
 			syncSource := func() {
 				if reconcile {
-					require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(
-						t.Context(), []string{env.claudeDir}, false,
+					require.NoError(t, env.Engine.ReconcileWatchRootsAfterLostEvents(
+						t.Context(), []string{env.ClaudeDir}, false,
 					))
 					return
 				}
-				stats := env.engine.SyncAll(t.Context(), nil)
+				stats := env.Engine.SyncAll(t.Context(), nil)
 				require.Zero(t, stats.Failed)
 			}
 
@@ -739,7 +702,7 @@ func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 				allowedID: 1, disallowedID: 0,
 			} {
 				var got int
-				require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+				require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 					SELECT count(*) FROM local_session_source_baselines
 					WHERE session_id = ?`, id,
 				).Scan(&got))
@@ -748,43 +711,43 @@ func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 			}
 
 			syncSource()
-			allowed, err := env.db.GetSessionFull(t.Context(), allowedID)
+			allowed, err := env.DB.GetSessionFull(t.Context(), allowedID)
 			require.NoError(t, err)
 			assertSourceMissingState(t, allowed)
-			disallowed, err := env.db.GetSession(t.Context(), disallowedID)
+			disallowed, err := env.DB.GetSession(t.Context(), disallowedID)
 			require.NoError(t, err)
 			assert.NotNil(t, disallowed,
 				"a stale fork outside the CWD allow-list must remain active")
 
 			if !reconcile {
-				env.engine.Close()
-				env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+				env.Engine.Close()
+				env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 					AgentDirs: map[parser.AgentType][]string{
-						parser.AgentClaude: {env.claudeDir},
+						parser.AgentClaude: {env.ClaudeDir},
 					},
 					Machine:            "local",
 					IncludeCwdPrefixes: []string{"/workspace/work"},
 				})
-				steady := env.engine.SyncAll(t.Context(), nil)
+				steady := env.Engine.SyncAll(t.Context(), nil)
 				require.Zero(t, steady.Failed)
 				assert.Equal(t, 1, steady.Skipped,
 					"a persisted current-version rowless marker must restore source freshness")
 
-				env.engine.Close()
-				env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+				env.Engine.Close()
+				env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 					AgentDirs: map[parser.AgentType][]string{
-						parser.AgentClaude: {env.claudeDir},
+						parser.AgentClaude: {env.ClaudeDir},
 					},
 					Machine:            "local",
 					IncludeCwdPrefixes: []string{"/workspace/personal"},
 				})
-				t.Cleanup(env.engine.Close)
-				broadened := env.engine.SyncAll(t.Context(), nil)
+				t.Cleanup(env.Engine.Close)
+				broadened := env.Engine.SyncAll(t.Context(), nil)
 				require.Zero(t, broadened.Failed)
 				assert.Zero(t, broadened.Skipped,
 					"a broader CWD filter must revoke the freshness exemption")
-				require.Zero(t, env.engine.SyncAll(t.Context(), nil).Failed)
-				disallowed, err = env.db.GetSessionFull(t.Context(), disallowedID)
+				require.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+				disallowed, err = env.DB.GetSessionFull(t.Context(), disallowedID)
 				require.NoError(t, err)
 				assertSourceMissingState(t, disallowed)
 			}
@@ -798,12 +761,12 @@ func TestSyncSingleSessionBaselinesOnlyAdmittedStaleClaudeFork(t *testing.T) {
 		t, []string{"/workspace/work"},
 	)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello", "/workspace/work/project").
+		AddClaudeUser(syncenv.TsEarly, "hello", "/workspace/work/project").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "project", "single-cwd.jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	parentID := "single-cwd"
 	allowedID := parentID + "-11111111-2222-4333-8444-555555555555"
@@ -812,7 +775,7 @@ func TestSyncSingleSessionBaselinesOnlyAdmittedStaleClaudeFork(t *testing.T) {
 		allowedID:    "/workspace/work/project",
 		disallowedID: "/workspace/personal/project",
 	} {
-		require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+		require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 			ID:               id,
 			Project:          "project",
 			Machine:          "local",
@@ -822,17 +785,17 @@ func TestSyncSingleSessionBaselinesOnlyAdmittedStaleClaudeFork(t *testing.T) {
 			RelationshipType: "fork",
 			FilePath:         &path,
 		}))
-		require.NoError(t, env.db.SetSessionDataVersion(t.Context(), id, 0))
+		require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), id, 0))
 	}
-	require.NoError(t, env.db.ReplaceActiveSessionSourceBaselines(
+	require.NoError(t, env.DB.ReplaceActiveSessionSourceBaselines(
 		t.Context(), "local",
 		[]db.SessionSourcePath{{Agent: "claude", FilePath: path}}, nil,
 	))
 
-	require.NoError(t, env.engine.SyncSingleSession(parentID))
+	require.NoError(t, env.Engine.SyncSingleSession(parentID))
 	for id, want := range map[string]int{allowedID: 1, disallowedID: 0} {
 		var got int
-		require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+		require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 			SELECT count(*) FROM local_session_source_baselines
 			WHERE session_id = ?`, id,
 		).Scan(&got))
@@ -840,11 +803,11 @@ func TestSyncSingleSessionBaselinesOnlyAdmittedStaleClaudeFork(t *testing.T) {
 			"single-session sync must baseline only CWD-admitted stale forks")
 	}
 
-	require.NoError(t, env.engine.SyncSingleSession(parentID))
-	allowed, err := env.db.GetSessionFull(t.Context(), allowedID)
+	require.NoError(t, env.Engine.SyncSingleSession(parentID))
+	allowed, err := env.DB.GetSessionFull(t.Context(), allowedID)
 	require.NoError(t, err)
 	assertSourceMissingState(t, allowed)
-	disallowed, err := env.db.GetSession(t.Context(), disallowedID)
+	disallowed, err := env.DB.GetSession(t.Context(), disallowedID)
 	require.NoError(t, err)
 	assert.NotNil(t, disallowed,
 		"single-session sync must preserve a filtered stale fork")
@@ -855,29 +818,29 @@ func TestSyncSingleSessionEmitsSessionsForStaleClaudeForkTombstone(
 ) {
 	t.Parallel()
 	emitter := &fakeEmitter{}
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir()}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine: "local",
 		Emitter: emitter,
 	})
-	t.Cleanup(env.engine.Close)
+	t.Cleanup(env.Engine.Close)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello", "/workspace/work/project").
+		AddClaudeUser(syncenv.TsEarly, "hello", "/workspace/work/project").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "project", "single-notify.jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 	emitter.mu.Lock()
 	emitter.scopes = nil
 	emitter.mu.Unlock()
 
 	parentID := "single-notify"
 	staleID := parentID + "-11111111-2222-4333-8444-555555555555"
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:               staleID,
 		Project:          "project",
 		Machine:          "local",
@@ -886,17 +849,17 @@ func TestSyncSingleSessionEmitsSessionsForStaleClaudeForkTombstone(
 		RelationshipType: "fork",
 		FilePath:         &path,
 	}))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), staleID, 0))
-	require.NoError(t, env.db.BaselineActiveSessionSourceOwnerships(
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), staleID, 0))
+	require.NoError(t, env.DB.BaselineActiveSessionSourceOwnerships(
 		t.Context(), []db.SessionSourceOwnership{{
 			ID: staleID, Machine: "local", Agent: "claude", FilePath: path,
 		}},
 	))
 
-	require.NoError(t, env.engine.SyncSingleSession(parentID))
+	require.NoError(t, env.Engine.SyncSingleSession(parentID))
 	assert.Equal(t, []string{"messages", "sessions"}, emitter.got(),
 		"single-session fork cleanup must refresh messages and the session index")
-	stale, err := env.db.GetSessionFull(t.Context(), staleID)
+	stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
 	assertSourceMissingState(t, stale)
 }
@@ -907,16 +870,16 @@ func TestSyncSingleSessionFreshnessSkipReconcilesNarrowedCwdBaselines(
 	t.Parallel()
 	env := setupClaudeEnvWithCwdPrefixes(t, nil)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello", "/workspace/work/project").
+		AddClaudeUser(syncenv.TsEarly, "hello", "/workspace/work/project").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "project", "single-fresh-cwd.jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	parentID := "single-fresh-cwd"
 	rejectedID := parentID + "-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:               rejectedID,
 		Project:          "project",
 		Machine:          "local",
@@ -926,32 +889,32 @@ func TestSyncSingleSessionFreshnessSkipReconcilesNarrowedCwdBaselines(
 		RelationshipType: "fork",
 		FilePath:         &path,
 	}))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), rejectedID, 0))
-	require.NoError(t, env.db.BaselineActiveSessionSourcePaths(
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), rejectedID, 0))
+	require.NoError(t, env.DB.BaselineActiveSessionSourcePaths(
 		t.Context(), "local",
 		[]db.SessionSourcePath{{Agent: "claude", FilePath: path}},
 	))
 
-	env.engine.Close()
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env.Engine.Close()
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{"/workspace/work"},
 	})
-	t.Cleanup(env.engine.Close)
+	t.Cleanup(env.Engine.Close)
 
-	require.NoError(t, env.engine.SyncSingleSession(parentID))
+	require.NoError(t, env.Engine.SyncSingleSession(parentID))
 	require.NoError(t, os.Remove(path))
-	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(
-		t.Context(), []string{env.claudeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRootsAfterLostEvents(
+		t.Context(), []string{env.ClaudeDir}, false,
 	))
 
-	primary, err := env.db.GetSessionFull(t.Context(), parentID)
+	primary, err := env.DB.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
 	assertSourceMissingState(t, primary)
-	rejected, err := env.db.GetSession(t.Context(), rejectedID)
+	rejected, err := env.DB.GetSession(t.Context(), rejectedID)
 	require.NoError(t, err)
 	assert.NotNil(t, rejected,
 		"a fresh single-session skip must revoke the rejected fork's old proof")
@@ -965,12 +928,12 @@ func TestSyncAllCwdRejectedStaleClaudeForkReturnsToFreshnessSkip(
 		t, []string{"/workspace/work"},
 	)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello", "/workspace/work/project").
+		AddClaudeUser(syncenv.TsEarly, "hello", "/workspace/work/project").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "project", "freshness-cwd.jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	parentID := "freshness-cwd"
 	allowedID := parentID + "-11111111-2222-4333-8444-555555555555"
@@ -979,7 +942,7 @@ func TestSyncAllCwdRejectedStaleClaudeForkReturnsToFreshnessSkip(
 		allowedID:    "/workspace/work/project",
 		disallowedID: "/workspace/personal/project",
 	} {
-		require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+		require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 			ID:               id,
 			Project:          "project",
 			Machine:          "local",
@@ -989,22 +952,22 @@ func TestSyncAllCwdRejectedStaleClaudeForkReturnsToFreshnessSkip(
 			RelationshipType: "fork",
 			FilePath:         &path,
 		}))
-		require.NoError(t, env.db.SetSessionDataVersion(t.Context(), id, 0))
+		require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), id, 0))
 	}
 
-	first := env.engine.SyncAll(t.Context(), nil)
+	first := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, first.Failed)
-	second := env.engine.SyncAll(t.Context(), nil)
+	second := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, second.Failed)
-	allowed, err := env.db.GetSessionFull(t.Context(), allowedID)
+	allowed, err := env.DB.GetSessionFull(t.Context(), allowedID)
 	require.NoError(t, err)
 	assertSourceMissingState(t, allowed)
-	disallowed, err := env.db.GetSession(t.Context(), disallowedID)
+	disallowed, err := env.DB.GetSession(t.Context(), disallowedID)
 	require.NoError(t, err)
 	require.NotNil(t, disallowed,
 		"the CWD-rejected stale fork must remain active")
 
-	third := env.engine.SyncAll(t.Context(), nil)
+	third := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, third.Failed)
 	assert.Zero(t, third.Synced,
 		"a rejected stale fork must not force an unchanged source to reparse")
@@ -1012,13 +975,13 @@ func TestSyncAllCwdRejectedStaleClaudeForkReturnsToFreshnessSkip(
 		"the unchanged source must return to the Claude freshness path")
 
 	require.NoError(t, os.Remove(path))
-	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(
-		t.Context(), []string{env.claudeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRootsAfterLostEvents(
+		t.Context(), []string{env.ClaudeDir}, false,
 	))
-	primary, err := env.db.GetSessionFull(t.Context(), parentID)
+	primary, err := env.DB.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
 	assertSourceMissingState(t, primary)
-	disallowed, err = env.db.GetSession(t.Context(), disallowedID)
+	disallowed, err = env.DB.GetSession(t.Context(), disallowedID)
 	require.NoError(t, err)
 	assert.NotNil(t, disallowed,
 		"the mixed-CWD skip must not grant proof to the rejected fork")
@@ -1032,9 +995,9 @@ func TestSyncAllParsesPrimaryBeforeTrustingPreservedClaudeForkFreshness(
 		t, []string{"/workspace/work"},
 	)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "new primary", "/workspace/work/project").
+		AddClaudeUser(syncenv.TsEarly, "new primary", "/workspace/work/project").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "project", "upgrade-primary.jsonl", content,
 	)
 	info, err := os.Stat(path)
@@ -1044,7 +1007,7 @@ func TestSyncAllParsesPrimaryBeforeTrustingPreservedClaudeForkFreshness(
 	fileHash := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 	parentID := "upgrade-primary"
 	staleID := parentID + "-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:               staleID,
 		Project:          "project",
 		Machine:          "local",
@@ -1057,17 +1020,17 @@ func TestSyncAllParsesPrimaryBeforeTrustingPreservedClaudeForkFreshness(
 		FileMtime:        &fileMtime,
 		FileHash:         &fileHash,
 	}))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), staleID, 0))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), staleID, 0))
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, stats.Failed)
 	assert.Equal(t, 1, stats.Synced,
 		"legacy fork metadata must not suppress the current parser's first pass")
-	primary, err := env.db.GetSession(t.Context(), parentID)
+	primary, err := env.DB.GetSession(t.Context(), parentID)
 	require.NoError(t, err)
 	assert.NotNil(t, primary,
 		"the newly parseable primary session must be archived")
-	stale, err := env.db.GetSession(t.Context(), staleID)
+	stale, err := env.DB.GetSession(t.Context(), staleID)
 	require.NoError(t, err)
 	assert.NotNil(t, stale,
 		"the CWD-rejected legacy fork must remain preserved")
@@ -1078,15 +1041,15 @@ func TestReconcileWatchRootsReportsSourceMissingClaudeForkTombstone(
 ) {
 	t.Parallel()
 	emitter := &fakeEmitter{}
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir()}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine: "local",
 		Emitter: emitter,
 	})
-	t.Cleanup(env.engine.Close)
+	t.Cleanup(env.Engine.Close)
 	original := strings.Join([]string{
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"audit-original","message":{"content":"first question"}}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"audit-original","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
@@ -1095,20 +1058,20 @@ func TestReconcileWatchRootsReportsSourceMissingClaudeForkTombstone(
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"audit-replay","sessionKind":"bg","message":{"content":"first question"}}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"audit-replay","sessionKind":"bg","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
 	}, "\n") + "\n"
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "project", "audit-original.jsonl", original,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "project", "audit-replay.jsonl", pureReplay,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced,
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced,
 		"the original transcript should seed without writing the replay")
 	emitter.mu.Lock()
 	emitter.scopes = nil
 	emitter.mu.Unlock()
 	parentID := "audit-replay"
 	staleID := parentID + "-11111111-2222-4333-8444-555555555555"
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:               staleID,
 		Project:          "project",
 		Machine:          "local",
@@ -1118,15 +1081,15 @@ func TestReconcileWatchRootsReportsSourceMissingClaudeForkTombstone(
 		RelationshipType: "fork",
 		FilePath:         &path,
 	}))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), staleID, 0))
-	require.NoError(t, env.db.BaselineActiveSessionSourceOwnerships(
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), staleID, 0))
+	require.NoError(t, env.DB.BaselineActiveSessionSourceOwnerships(
 		t.Context(), []db.SessionSourceOwnership{{
 			ID: staleID, Machine: "local", Agent: "claude", FilePath: path,
 		}},
 	))
 
-	stats, tombstoned, err := env.engine.ReconcileWatchRootsWithStats(
-		t.Context(), []string{env.claudeDir}, false, nil,
+	stats, tombstoned, err := env.Engine.ReconcileWatchRootsWithStats(
+		t.Context(), []string{env.ClaudeDir}, false, nil,
 	)
 	require.NoError(t, err)
 	assert.Zero(t, stats.Synced,
@@ -1135,7 +1098,7 @@ func TestReconcileWatchRootsReportsSourceMissingClaudeForkTombstone(
 		"the audit-facing reconciliation result must report the member tombstone")
 	assert.Equal(t, []string{"sessions"}, emitter.got(),
 		"member-only reconciliation changes must emit a sessions event")
-	stale, err := env.db.GetSessionFull(t.Context(), staleID)
+	stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
 	assertSourceMissingState(t, stale)
 }
@@ -1148,16 +1111,16 @@ func TestWatchReconcilePreservesCwdRejectedForkAfterMixedSourceDeleted(
 		t, []string{"/workspace/work"},
 	)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello", "/workspace/work/project").
+		AddClaudeUser(syncenv.TsEarly, "hello", "/workspace/work/project").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "project", "deleted-mixed-cwd.jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	parentID := "deleted-mixed-cwd"
 	disallowedID := parentID + "-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:               disallowedID,
 		Project:          "project",
 		Machine:          "local",
@@ -1167,26 +1130,26 @@ func TestWatchReconcilePreservesCwdRejectedForkAfterMixedSourceDeleted(
 		RelationshipType: "fork",
 		FilePath:         &path,
 	}))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), disallowedID, 0))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), disallowedID, 0))
 
 	changed := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello", "/workspace/work/project").
-		AddClaudeAssistant(tsEarlyS5, "changed").
+		AddClaudeUser(syncenv.TsEarly, "hello", "/workspace/work/project").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "changed").
 		String()
 	require.NoError(t, os.WriteFile(path, []byte(changed), 0o644))
-	parsed := env.engine.SyncAll(t.Context(), nil)
+	parsed := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, parsed.Failed)
 	require.Equal(t, 1, parsed.Synced,
 		"the changed mixed-CWD source must take the full write path")
 
 	require.NoError(t, os.Remove(path))
-	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(
-		t.Context(), []string{env.claudeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRootsAfterLostEvents(
+		t.Context(), []string{env.ClaudeDir}, false,
 	))
-	primary, err := env.db.GetSessionFull(t.Context(), parentID)
+	primary, err := env.DB.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
 	assertSourceMissingState(t, primary)
-	disallowed, err := env.db.GetSession(t.Context(), disallowedID)
+	disallowed, err := env.DB.GetSession(t.Context(), disallowedID)
 	require.NoError(t, err)
 	assert.NotNil(t, disallowed,
 		"source-wide admission must not authorize deleting the rejected fork")
@@ -1205,43 +1168,43 @@ func TestResyncAllProceedsWhenAllSessionsCwdFiltered(t *testing.T) {
 	}
 
 	// Archive two sessions with no filter configured.
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir()}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine: "local",
 	})
 
 	first := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "First", "/Users/alice/personal/blog").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "First", "/Users/alice/personal/blog").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 	second := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Second", "/Users/alice/personal/notes").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Second", "/Users/alice/personal/notes").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/alice/personal/blog",
 		"filtered-one.jsonl", first,
 	)
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/alice/personal/notes",
 		"filtered-two.jsonl", second,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "filtered-one", 2)
-	assertSessionMessageCount(t, env.db, "filtered-two", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "filtered-one", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "filtered-two", 2)
 
 	// Resync with an allow-list that excludes every session.
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{"/Users/alice/work"},
 	})
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 
 	require.False(t, stats.Aborted,
 		"all-filtered resync must not abort: %+v", stats.Warnings)
@@ -1250,9 +1213,9 @@ func TestResyncAllProceedsWhenAllSessionsCwdFiltered(t *testing.T) {
 	assert.Equal(t, 2, stats.OrphanedCopied, "orphaned copied")
 
 	// The archived sessions survive the swap via the orphan copy.
-	assertSessionMessageCount(t, env.db, "filtered-one", 2)
-	assertSessionMessageCount(t, env.db, "filtered-two", 2)
-	assert.False(t, env.db.NeedsResync(),
+	syncenv.AssertSessionMessageCount(t, env.DB, "filtered-one", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "filtered-two", 2)
+	assert.False(t, env.DB.NeedsResync(),
 		"completed resync must clear the needs-resync marker")
 }
 
@@ -1267,13 +1230,13 @@ func TestSyncAllSourceMissingPrimaryWithRejectedForkReturnsToFreshnessSkip(
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"missing-primary","sessionKind":"bg","message":{"content":"first question"}}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"missing-primary","sessionKind":"bg","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
 	}, "\n") + "\n"
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "project", "missing-primary.jsonl", pureReplay,
 	)
 
 	parentID := "missing-primary"
 	rejectedID := parentID + "-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:       parentID,
 		Project:  "project",
 		Machine:  "local",
@@ -1281,17 +1244,17 @@ func TestSyncAllSourceMissingPrimaryWithRejectedForkReturnsToFreshnessSkip(
 		Cwd:      "/workspace/work/project",
 		FilePath: &path,
 	}))
-	require.NoError(t, env.db.BaselineActiveSessionSourceOwnerships(
+	require.NoError(t, env.DB.BaselineActiveSessionSourceOwnerships(
 		t.Context(), []db.SessionSourceOwnership{{
 			ID: parentID, Machine: "local", Agent: "claude", FilePath: path,
 		}},
 	))
-	tombstoned, err := env.db.MarkSessionSourceMissing(
+	tombstoned, err := env.DB.MarkSessionSourceMissing(
 		t.Context(), "local", "claude", parentID, path,
 	)
 	require.NoError(t, err)
 	require.True(t, tombstoned, "seed a source-missing canonical primary")
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:               rejectedID,
 		Project:          "project",
 		Machine:          "local",
@@ -1301,20 +1264,20 @@ func TestSyncAllSourceMissingPrimaryWithRejectedForkReturnsToFreshnessSkip(
 		RelationshipType: "fork",
 		FilePath:         &path,
 	}))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), rejectedID, 0))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), rejectedID, 0))
 
-	first := env.engine.SyncAll(t.Context(), nil)
+	first := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, first.Failed)
-	second := env.engine.SyncAll(t.Context(), nil)
+	second := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, second.Failed)
 	assert.Zero(t, second.Synced)
 	assert.Equal(t, 1, second.Skipped,
 		"a source-missing primary must not defeat the rowless freshness skip")
 
-	primary, err := env.db.GetSessionFull(t.Context(), parentID)
+	primary, err := env.DB.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
 	assertSourceMissingState(t, primary)
-	rejected, err := env.db.GetSession(t.Context(), rejectedID)
+	rejected, err := env.DB.GetSession(t.Context(), rejectedID)
 	require.NoError(t, err)
 	assert.NotNil(t, rejected,
 		"the CWD-rejected stale fork must remain active")
@@ -1326,11 +1289,11 @@ func TestSyncEngineCursorCwdFilterRelaxationRefreshesStaleRows(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "relaxed")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
 	otherRoot := t.TempDir()
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "55555555-6666-4777-8888-999999999999"
 	path := filepath.Join(
 		root, projectDir, "agent-transcripts", sessionID+".jsonl",
@@ -1348,7 +1311,7 @@ func TestSyncEngineCursorCwdFilterRelaxationRefreshesStaleRows(t *testing.T) {
 	open.SyncAll(t.Context(), nil)
 	open.Close()
 	fullID := "cursor:" + sessionID
-	assertSessionState(t, d, fullID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, d, fullID, func(sess *db.Session) {
 		assert.Equal(t, workspace, sess.Cwd)
 	})
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
@@ -1363,7 +1326,7 @@ func TestSyncEngineCursorCwdFilterRelaxationRefreshesStaleRows(t *testing.T) {
 		IncludeCwdPrefixes: []string{otherRoot},
 	})
 	vetoing.SyncAll(t.Context(), nil)
-	assertSessionState(t, d, fullID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, d, fullID, func(sess *db.Session) {
 		assert.Equal(t, workspace, sess.Cwd,
 			"the vetoed parse must still reconcile the source-owned cwd")
 	})
@@ -1383,7 +1346,7 @@ func TestSyncEngineCursorCwdFilterRelaxationRefreshesStaleRows(t *testing.T) {
 	stats = relaxed.SyncAllSince(t.Context(), time.Now().Add(time.Hour), nil)
 	assert.Zero(t, stats.Failed)
 	assert.False(t, stats.Aborted)
-	assertSessionState(t, d, fullID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, d, fullID, func(sess *db.Session) {
 		assert.Equal(t, workspace, sess.Cwd)
 	})
 	assert.Equal(t, db.CurrentDataVersion(), d.GetSessionDataVersion(t.Context(), fullID),
