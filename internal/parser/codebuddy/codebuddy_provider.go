@@ -407,7 +407,7 @@ func newCodeBuddySourceSet(roots []string) codeBuddySourceSet {
 		sourceset.WithRecursive(),
 		sourceset.WithExtensions(".json"),
 		sourceset.WithContentHashing(),
-		sourceset.WithIncludePath(isCodeBuddySourcePath),
+		sourceset.WithIncludePath(IsCodeBuddySourcePath),
 		sourceset.WithProjectHint(codeBuddyProjectHintFromPath),
 		sourceset.WithSessionIDFromPath(codeBuddySessionIDFromPath),
 		sourceset.WithLookupIDValid(isCodeBuddyLookupID),
@@ -497,7 +497,7 @@ func codeBuddyParseFile(
 	return []parser.ParseResult{{Session: *sess, Messages: msgs}}, nil, nil
 }
 
-func isCodeBuddySourcePath(root, path string) bool {
+func IsCodeBuddySourcePath(root, path string) bool {
 	if filepath.Base(path) != "index.json" {
 		return false
 	}
