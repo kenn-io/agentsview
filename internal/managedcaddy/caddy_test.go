@@ -1,4 +1,4 @@
-package main
+package managedcaddy
 
 import (
 	"bufio"
@@ -26,14 +26,14 @@ func TestBrowserURLUsesPublicURL(t *testing.T) {
 		Port:      8080,
 		PublicURL: "https://viewer.example.test",
 	}
-	assert.Equal(t, "https://viewer.example.test", browserURL(cfg))
+	assert.Equal(t, "https://viewer.example.test", BrowserURL(cfg))
 }
 
 func TestBrowserURLWithPlatformUsesWSLEth0ForBindAll(t *testing.T) {
 	t.Parallel()
 	cfg := config.Config{Host: "0.0.0.0", Port: 8080}
 
-	got := browserURLWithPlatform(
+	got := BrowserURLWithPlatform(
 		cfg,
 		func() bool { return true },
 		func(name string) (string, bool) {
@@ -49,7 +49,7 @@ func TestBrowserURLWithPlatformKeepsLoopbackOutsideWSL(t *testing.T) {
 	t.Parallel()
 	cfg := config.Config{Host: "0.0.0.0", Port: 8080}
 
-	got := browserURLWithPlatform(
+	got := BrowserURLWithPlatform(
 		cfg,
 		func() bool { return false },
 		func(string) (string, bool) {
@@ -65,7 +65,7 @@ func TestBrowserURLWithPlatformKeepsLoopbackWhenWSLEth0Missing(t *testing.T) {
 	t.Parallel()
 	cfg := config.Config{Host: "0.0.0.0", Port: 8080}
 
-	got := browserURLWithPlatform(
+	got := BrowserURLWithPlatform(
 		cfg,
 		func() bool { return true },
 		func(string) (string, bool) { return "", false },
@@ -94,7 +94,7 @@ func TestValidateServeConfigManagedCaddyAllowsHTTPS(t *testing.T) {
 			AllowedSubnets: []string{"10.0.0.0/16"},
 		},
 	}
-	assert.NoError(t, validateServeConfig(cfg))
+	assert.NoError(t, ValidateServeConfig(cfg))
 }
 
 func TestValidateServeConfigManagedCaddyRejectsNonLoopbackHost(t *testing.T) {
@@ -108,7 +108,7 @@ func TestValidateServeConfigManagedCaddyRejectsNonLoopbackHost(t *testing.T) {
 			Bin:  os.Args[0],
 		},
 	}
-	err := validateServeConfig(cfg)
+	err := ValidateServeConfig(cfg)
 	require.Error(t, err, "expected error for non-loopback backend host")
 	assert.Contains(t, err.Error(), "loopback backend host")
 }
@@ -149,7 +149,7 @@ func TestValidateServeConfigNonLoopbackHostGuardrail(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := validateServeConfig(tt.cfg)
+			err := ValidateServeConfig(tt.cfg)
 			if tt.wantErr == "" {
 				assert.NoError(t, err)
 				return
@@ -179,7 +179,7 @@ func TestValidateServeConfigManagedCaddyRequiresAllowlistForNonLoopbackBind(t *t
 			TLSKey:   keyPath,
 		},
 	}
-	err := validateServeConfig(cfg)
+	err := ValidateServeConfig(cfg)
 	require.Error(t, err, "expected non-loopback bind allowlist error")
 	assert.Contains(t, err.Error(), "allowed_subnet")
 }
@@ -196,7 +196,7 @@ func TestValidateServeConfigManagedCaddyRejectsHTTPWithTLS(t *testing.T) {
 			TLSKey:  "/tmp/viewer.key",
 		},
 	}
-	err := validateServeConfig(cfg)
+	err := ValidateServeConfig(cfg)
 	require.Error(t, err, "expected HTTP-with-TLS error")
 	assert.Contains(t, err.Error(), "HTTP mode")
 }
@@ -275,7 +275,7 @@ func TestPrepareManagedCaddyConfigForPGServeUsesNamespacedPathAndBackend(t *test
 
 func TestRewriteConfiguredPublicURLPort_RewritesMatchingExplicitPort(t *testing.T) {
 	t.Parallel()
-	updatedURL, updatedOrigins, changed, err := rewriteConfiguredPublicURLPort(
+	updatedURL, updatedOrigins, changed, err := RewriteConfiguredPublicURLPort(
 		"http://viewer.example.test:8004",
 		[]string{"http://viewer.example.test:8004"},
 		8004,
@@ -290,7 +290,7 @@ func TestRewriteConfiguredPublicURLPort_RewritesMatchingExplicitPort(t *testing.
 
 func TestRewriteConfiguredPublicURLPort_PreservesExternalProxyPort(t *testing.T) {
 	t.Parallel()
-	updatedURL, updatedOrigins, changed, err := rewriteConfiguredPublicURLPort(
+	updatedURL, updatedOrigins, changed, err := RewriteConfiguredPublicURLPort(
 		"https://viewer.example.test",
 		[]string{"https://viewer.example.test"},
 		8080,
@@ -321,7 +321,7 @@ func TestReadinessProbeHost(t *testing.T) {
 func TestWaitForLocalPortReturnsEarlyOnErrorChannel(t *testing.T) {
 	errCh := make(chan error, 1)
 	errCh <- errors.New("backend failed")
-	err := waitForLocalPort(
+	err := WaitForLocalPort(
 		t.Context(),
 		"127.0.0.1",
 		65535,
@@ -336,7 +336,7 @@ func TestWaitForLocalPortHonorsContextCancellation(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := waitForLocalPort(
+	err := WaitForLocalPort(
 		ctx,
 		"127.0.0.1",
 		65535,
@@ -352,7 +352,7 @@ func TestWaitForLocalPortPrefersContextCancellationOverError(t *testing.T) {
 	cancel()
 	errCh := make(chan error, 1)
 	errCh <- errors.New("caddy exited")
-	err := waitForLocalPort(
+	err := WaitForLocalPort(
 		ctx,
 		"127.0.0.1",
 		65535,
@@ -373,7 +373,7 @@ func TestManagedCaddyStopClosesGuard(t *testing.T) {
 	t.Parallel()
 	guard := &countingCaddyGuard{}
 	called := 0
-	m := &managedCaddy{
+	m := &Process{
 		cancel: func() { called++ },
 		guard:  guard,
 	}
@@ -384,9 +384,9 @@ func TestManagedCaddyStopClosesGuard(t *testing.T) {
 
 func TestManagedCaddyStopNilSafe(t *testing.T) {
 	t.Parallel()
-	var m *managedCaddy
+	var m *Process
 	assert.NotPanics(t, func() { m.Stop() })
-	assert.NotPanics(t, func() { (&managedCaddy{}).Stop() })
+	assert.NotPanics(t, func() { (&Process{}).Stop() })
 }
 
 // TestManagedCaddyLogsOmitQueryToken runs the generated config under a real
@@ -442,7 +442,7 @@ func TestManagedCaddyLogsOmitQueryToken(t *testing.T) {
 		}
 	}()
 
-	require.NoError(t, waitForLocalPort(
+	require.NoError(t, WaitForLocalPort(
 		t.Context(), "127.0.0.1", proxyPort, 30*time.Second, exited))
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
 		"http://127.0.0.1:"+strconv.Itoa(proxyPort)+

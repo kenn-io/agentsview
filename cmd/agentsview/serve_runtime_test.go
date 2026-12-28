@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
 )
 
@@ -210,7 +211,7 @@ func TestPrepareRunServeRuntimeConfigRestartPreservesConfiguredURLRewrite(t *tes
 		"https://viewer.example.test:%d", got.Port,
 	), got.PublicURL)
 	assert.Equal(t, []string{got.PublicURL}, got.PublicOrigins)
-	assert.Equal(t, got.PublicURL, strings.TrimRight(browserURL(got), "/"))
+	assert.Equal(t, got.PublicURL, strings.TrimRight(managedcaddy.BrowserURL(got), "/"))
 
 	// Release the chosen fallback so the subtest can use it too.
 	require.NoError(t, rtOpts.Listener.Close())

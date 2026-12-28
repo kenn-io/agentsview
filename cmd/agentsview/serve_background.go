@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/daemon"
 )
@@ -431,7 +432,7 @@ func prepareBackgroundReplacement(ctx context.Context,
 		// configuration rather than treating an omitted host as non-loopback.
 		validationCfg.Host = "127.0.0.1"
 	}
-	if err := validateServeConfig(validationCfg); err != nil {
+	if err := managedcaddy.ValidateServeConfig(validationCfg); err != nil {
 		return fmt.Errorf("invalid serve configuration: %w", err)
 	}
 	return nil

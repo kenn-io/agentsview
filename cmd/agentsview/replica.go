@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -637,7 +638,7 @@ func prepareReplicaServeImpl(
 	watch *ReplicaPushConfig, pprof bool,
 ) (replicaServeStartup, error) {
 	name := backend.Name()
-	if err := validateServeConfig(appCfg); err != nil {
+	if err := managedcaddy.ValidateServeConfig(appCfg); err != nil {
 		return replicaServeStartup{}, fmt.Errorf("invalid serve config: %w", err)
 	}
 

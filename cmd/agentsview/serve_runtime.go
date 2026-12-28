@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/chromehost"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
 )
 
@@ -37,7 +38,7 @@ type serveRuntime struct {
 	LocalURL   string
 	PublicURL  string
 	ServeErrCh <-chan error
-	Caddy      *managedCaddy
+	Caddy      *managedcaddy.Process
 }
 
 func prepareRunServeRuntimeConfig(ctx context.Context,
@@ -105,7 +106,7 @@ func claimServeRuntimeConfig(ctx context.Context,
 	cfg.Port = port
 
 	if cfg.Proxy.Mode == "" && cfg.PublicURL != "" {
-		updatedURL, updatedOrigins, changed, err := rewriteConfiguredPublicURLPort(
+		updatedURL, updatedOrigins, changed, err := managedcaddy.RewriteConfiguredPublicURLPort(
 			cfg.PublicURL,
 			cfg.PublicOrigins,
 			requestedPort,
@@ -181,10 +182,10 @@ func startServerWithOptionalCaddy(
 		return nil, fmt.Errorf("server failed to start: %w", err)
 	}
 
-	var caddy *managedCaddy
+	var caddy *managedcaddy.Process
 	if cfg.Proxy.Mode == "caddy" {
 		var err error
-		caddy, err = startManagedCaddy(
+		caddy, err = managedcaddy.Start(
 			ctx, cfg, opts.Mode, opts.OnCaddyStarted,
 		)
 		if err != nil {
@@ -198,7 +199,7 @@ func startServerWithOptionalCaddy(
 			return nil, fmt.Errorf("managed caddy error: %w", err)
 		}
 
-		publicPort, err := publicURLPort(cfg.PublicURL)
+		publicPort, err := managedcaddy.PublicURLPort(cfg.PublicURL)
 		if err != nil {
 			// Shutdown runs after ctx may be canceled, so keep its values but not
 			// its cancellation.
@@ -210,7 +211,7 @@ func startServerWithOptionalCaddy(
 			_ = srv.Shutdown(shutdownCtx)
 			return nil, fmt.Errorf("invalid public url: %w", err)
 		}
-		if err := waitForLocalPort(
+		if err := managedcaddy.WaitForLocalPort(
 			ctx,
 			cfg.Proxy.BindHost,
 			publicPort,
@@ -235,7 +236,7 @@ func startServerWithOptionalCaddy(
 	return &serveRuntime{
 		Cfg:        cfg,
 		LocalURL:   fmt.Sprintf("http://%s:%d", cfg.Host, cfg.Port),
-		PublicURL:  strings.TrimRight(browserURL(cfg), "/") + strings.TrimRight(opts.BasePath, "/"),
+		PublicURL:  strings.TrimRight(managedcaddy.BrowserURL(cfg), "/") + strings.TrimRight(opts.BasePath, "/"),
 		ServeErrCh: serveErrCh,
 		Caddy:      caddy,
 	}, nil

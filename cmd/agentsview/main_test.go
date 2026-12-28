@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/server"
@@ -979,7 +980,7 @@ func TestPrepareServeRuntimeConfigPortZeroUsesAssignedPort(t *testing.T) {
 	wantURL := fmt.Sprintf("http://viewer.example:%d", cfg.Port)
 	assert.Equal(t, wantURL, cfg.PublicURL)
 	require.True(t, writeReplicaServeRuntimeRecord("pg", &serveRuntime{
-		Cfg: cfg, PublicURL: browserURL(cfg),
+		Cfg: cfg, PublicURL: managedcaddy.BrowserURL(cfg),
 	}))
 	recordPath, err := runtimeStore(cfg.DataDir).Path(os.Getpid())
 	require.NoError(t, err)
