@@ -1835,7 +1835,9 @@ func TestSessionExportIDOrderRejectsFutureCursorVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, payload.SchemaVersion)
 	payload.SchemaVersion = 9
-	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: d.encodeSessionExportCursor(payload), UseCursorFilter: true})
+	cursor, err := d.encodeSessionExportCursor(payload)
+	require.NoError(t, err)
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: cursor, UseCursorFilter: true})
 	assert.ErrorIs(t, err, ErrSessionExportCursorConflict)
 }
 
@@ -2596,7 +2598,8 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 	require.NoError(t, err)
 	legacyPayload.SnapshotCount = 0
 	legacyPayload.SnapshotDigest = ""
-	legacyCursor := d.encodeSessionExportCursor(legacyPayload)
+	legacyCursor, err := d.encodeSessionExportCursor(legacyPayload)
+	require.NoError(t, err)
 	p2Legacy, q2Legacy := runPage(legacyCursor)
 	require.Equal(t, []string{"s-03", "s-04"}, sessionExportRowIDs(p2Legacy.Rows))
 	c2Legacy, err := d.decodeSessionExportCursor(p2Legacy.NextCursor)
@@ -2692,7 +2695,9 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 				assert.NotEqual(t, legacyPayload.SchemaVersion, folderPayload.SchemaVersion)
 				folderPayload.SchemaVersion = -1
 				folderPayload.Filters.StartFolders = nil
-				_, err = d.decodeSessionExportCursor(d.encodeSessionExportCursor(folderPayload))
+				folderCursor, err := d.encodeSessionExportCursor(folderPayload)
+				require.NoError(t, err)
+				_, err = d.decodeSessionExportCursor(folderCursor)
 				require.Error(t, err)
 			})
 			t.Run("filter results", func(t *testing.T) {
@@ -2894,4 +2899,14 @@ func TestSessionExportProjectRoot(t *testing.T) {
 			assert.Empty(t, row.ProjectRoot)
 		}
 	}
+}
+
+func TestSessionExportFiltersEqualRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	equal, err := sessionExportFiltersEqual(
+		sessionExportCursorFilters{Project: "\xff"},
+		sessionExportCursorFilters{Project: "\xfe"},
+	)
+	require.Error(t, err)
+	assert.False(t, equal)
 }

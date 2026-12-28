@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"math"
 	"net/http"
@@ -30,6 +29,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/t3code/t3test"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -1374,7 +1374,7 @@ func writeDirectVSCopilotTrace(
 func directVSCopilotTraceLine(
 	conversationID, spanID, start, end, prompt string,
 ) string {
-	inputMessages, _ := json.Marshal(
+	inputMessages := stringutil.QuoteJSON(
 		`[{"role":"user","parts":[{"type":"text","content":"` +
 			prompt + `"}]}]`,
 	)
@@ -1389,7 +1389,7 @@ func directVSCopilotTraceLine(
 		conversationID + `"}},` +
 		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
 		`{"key":"gen_ai.input.messages","value":{"stringValue":` +
-		string(inputMessages) + `}}` +
+		inputMessages + `}}` +
 		`]}]}]}]}`
 }
 
@@ -1814,7 +1814,7 @@ func TestDirectBackend_Messages_AroundClampsOversizedWindowEndToEnd(t *testing.T
 // vsCopilotChatTraceLine builds one Visual Studio Copilot trace JSONL line
 // carrying a single user-prompt chat span for the given conversation.
 func vsCopilotChatTraceLine(conversationID, spanID, prompt string) string {
-	encoded, _ := json.Marshal(
+	encoded := stringutil.QuoteJSON(
 		`[{"role":"user","parts":[{"type":"text","content":"` + prompt +
 			`"}]}]`,
 	)
@@ -1826,7 +1826,7 @@ func vsCopilotChatTraceLine(conversationID, spanID, prompt string) string {
 		conversationID + `"}},` +
 		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
 		`{"key":"gen_ai.input.messages","value":{"stringValue":` +
-		string(encoded) + `}}]}]}]}]}`
+		encoded + `}}]}]}]}]}`
 }
 
 // TestDirectBackendSyncVisualStudioCopilotByIDFollowsConversationToSibling

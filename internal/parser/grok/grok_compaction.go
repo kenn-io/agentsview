@@ -2,7 +2,6 @@ package grok
 
 import (
 	"context"
-	"encoding/json/v2"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // grokCompactionSummaryPreamble opens the user_meta row that carries a
@@ -395,14 +395,13 @@ func (r *grokSegmentReducer) onToolCallUpdate(update gjson.Result, timestamp tim
 			Timestamp: timestamp,
 		})
 	}
-	quoted, _ := json.Marshal(content)
 	r.messages = append(r.messages, parser.ParsedMessage{
 		Role:          parser.RoleUser,
 		Timestamp:     timestamp,
 		ContentLength: len(content),
 		ToolResults: []parser.ParsedToolResult{{
 			ToolUseID:     id,
-			ContentRaw:    string(quoted),
+			ContentRaw:    stringutil.QuoteJSON(content),
 			ContentLength: len(content),
 		}},
 	})
