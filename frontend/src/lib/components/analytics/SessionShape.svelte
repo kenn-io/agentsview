@@ -3,6 +3,7 @@
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import { router } from "../../stores/router.svelte.js";
+  import { ui } from "../../stores/ui.svelte.js";
   import type { DbDistributionBucket as DistributionBucket } from "../../api/generated/index.js";
   import { m } from "../../i18n/index.js";
 
@@ -64,6 +65,8 @@
       params["max_messages"] = String(max);
     }
     router.navigateToSessions(params, ["min_messages", "max_messages"]);
+    // The list and its filter chip are hidden on phones and when collapsed.
+    ui.sidebarOpen = true;
   }
 </script>
 

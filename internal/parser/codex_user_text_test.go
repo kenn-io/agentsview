@@ -16,6 +16,21 @@ func TestCodexUserTextMixedInjectedBlocks(t *testing.T) {
 		want   string
 	}{
 		{
+			name:   "heading without instructions",
+			blocks: `{"type":"input_text","text":"# AGENTS.md instructions\nExplain this example."}`,
+			want:   "# AGENTS.md instructions\nExplain this example.",
+		},
+		{
+			name:   "unclosed instructions",
+			blocks: `{"type":"input_text","text":"# AGENTS.md instructions\n<INSTRUCTIONS>Explain why this tag is unclosed."}`,
+			want:   "# AGENTS.md instructions\n<INSTRUCTIONS>Explain why this tag is unclosed.",
+		},
+		{
+			name:   "heading with extra words",
+			blocks: `{"type":"input_text","text":"# AGENTS.md instructions cleanup\n<INSTRUCTIONS>old rules</INSTRUCTIONS>\nExplain this example."}`,
+			want:   "# AGENTS.md instructions cleanup\n<INSTRUCTIONS>old rules</INSTRUCTIONS>\nExplain this example.",
+		},
+		{
 			name: "prompt before context",
 			blocks: `{"type":"input_text","text":"Review the changes"},` +
 				`{"type":"input_text","text":"<environment_context>runtime context</environment_context>"}`,
@@ -23,7 +38,7 @@ func TestCodexUserTextMixedInjectedBlocks(t *testing.T) {
 		},
 		{
 			name: "instructions before prompt",
-			blocks: `{"type":"input_text","text":"# AGENTS.md\n<INSTRUCTIONS>Repository rules</INSTRUCTIONS>"},` +
+			blocks: `{"type":"input_text","text":"# AGENTS.md instructions\n<INSTRUCTIONS>Repository rules</INSTRUCTIONS>"},` +
 				`{"type":"input_text","text":"Review the changes"}`,
 			want: "Review the changes",
 		},

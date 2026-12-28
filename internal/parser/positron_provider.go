@@ -633,6 +633,7 @@ func positronProviderCapabilities() Capabilities {
 			SessionName:          CapabilitySupported,
 			ToolCalls:            CapabilitySupported,
 			ToolResults:          CapabilitySupported,
+			ToolResultEvents:     CapabilitySupported,
 			Thinking:             CapabilitySupported,
 			AggregateUsageEvents: CapabilitySupported,
 			Model:                CapabilitySupported,

@@ -11,9 +11,9 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/stringutil"
 	syncer "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/docbank/docbank"
+	"go.kenn.io/kit/textcut"
 )
 
 type drainRun struct {
@@ -41,6 +41,15 @@ type retryState struct {
 	delay           time.Duration
 	next            time.Time
 }
+
+// MissingVaultError names the attachment that needs the original session files.
+type MissingVaultError struct{ Source string }
+
+func (e MissingVaultError) Error() string {
+	return fmt.Sprintf("archive source %q: %s", e.Source, errMissingVault)
+}
+
+func (e MissingVaultError) Unwrap() error { return errMissingVault }
 
 // DrainError reports unfinished attachment ingestion. Committed SQLite history
 // remains available to push, and later drains retry unfinished sources.
@@ -179,7 +188,9 @@ func (m *Manager) drain(progress syncer.ProgressFunc, scheduled bool) (syncer.Sy
 		}
 		stats, err := m.drainAttachment(source, progress, scheduled)
 		total.Merge(stats)
-		if err != nil {
+		if errors.Is(err, errMissingVault) {
+			result = errors.Join(result, MissingVaultError{Source: source.Name})
+		} else if err != nil {
 			result = errors.Join(result, fmt.Errorf("archive source %q incomplete; later syncs retry it: %w", source.Name, err))
 		}
 	}
@@ -249,7 +260,7 @@ func (m *Manager) drainAttachment(cfg config.ArchiveSource, progress syncer.Prog
 			}
 			if err != nil {
 				m.recordFailure(key, item.Target, err)
-				message := stringutil.SafeTruncate(err.Error(), maxSourceErrorBytes)
+				message := textcut.PrefixBytes(err.Error(), maxSourceErrorBytes)
 				recordErr := m.engine.RunExclusive(func() error { return m.database.RecordArchiveSourceError(m.ctx, item.Provenance, message) })
 				retErr = errors.Join(retErr, err, recordErr)
 				if errors.Is(err, docbank.ErrBackupRepositoryLocked) {

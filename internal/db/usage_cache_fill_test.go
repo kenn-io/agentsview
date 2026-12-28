@@ -1620,7 +1620,7 @@ func usageCursorBatchFailureFixture(t *testing.T, database *DB) (usageQuerySnaps
 	t.Helper()
 	const batchSize = usageCursorCopyBatchSize
 	events := make([]CursorUsageEvent, 0, batchSize+1)
-	for index := range batchSize + 1 {
+	for index := range batchSize + 1 { //nolint:kennlint // benchtest: one event more than the copy batch holds
 		events = append(events, CursorUsageEvent{
 			OccurredAt: "2026-08-11T00:00:00Z", Model: "cursor-model",
 			InputTokens: 1, DedupKey: fmt.Sprintf("cursor-batch-%04d", index),

@@ -16,6 +16,12 @@ import (
 
 const testVSCodeCopilotHardRecordLimit = 16 * 1024
 
+func TestCopilotTerminalOversizedGap(t *testing.T) {
+	var td vscodeCopilotToolData
+	td.Output.Text = "a\x1b[999999999999999999999999Cb"
+	assert.Equal(t, "a"+strings.Repeat(" ", 4096)+"b", td.terminalText())
+}
+
 func TestParseVSCodeCopilotSession(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -286,7 +292,7 @@ func TestVSCodeCopilotInlineReferences(t *testing.T) {
 
 func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
 	ref := jsontext.Value(`{"kind":"inlineReference","inlineReference":{"name":"load_config"}}`)
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte("{\"value\":\"```py\\n\"}"),
 		ref,
 		[]byte("{\"value\":\"()\\n```\\nCall `\"}"),
@@ -298,7 +304,7 @@ func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
 }
 
 func TestVSCodeCopilotInlineReferenceAfterStrayBacktick(t *testing.T) {
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte("{\"value\":\"Press the ` key.\\n\\nOpen \"}"),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/src/__init__.py"}}`),
 	})
@@ -306,7 +312,7 @@ func TestVSCodeCopilotInlineReferenceAfterStrayBacktick(t *testing.T) {
 }
 
 func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","inlineReference":{"uri":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"},"range":{"startLineNumber":2}}}`),
 		[]byte(`{"value":" in "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"}}`),
@@ -315,7 +321,7 @@ func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
 }
 
 func TestVSCodeCopilotInvalidResponseNames(t *testing.T) {
-	text, calls := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, calls := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"value":"Read ","name":42}`),
 		[]byte(`{"kind":"inlineReference","name":42,"inlineReference":{"path":"/src/a.py"}}`),
 		[]byte(`{"value":" and "}`),
@@ -328,7 +334,7 @@ func TestVSCodeCopilotInvalidResponseNames(t *testing.T) {
 }
 
 func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","name":"alias","inlineReference":{"name":"original","location":{"uri":{"path":"/src/config.py"}}}}`),
 		[]byte(`{"value":" in "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"external":"file:///src/config.py"}}`),
@@ -539,7 +545,8 @@ func TestExtractVSCopilotInputJSON(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var inv, past, td jsontext.Value
+			var inv, past jsontext.Value
+			var td vscodeCopilotToolData
 			if tt.invMsg != "" {
 				inv = jsontext.Value(tt.invMsg)
 			}
@@ -547,7 +554,7 @@ func TestExtractVSCopilotInputJSON(t *testing.T) {
 				past = jsontext.Value(tt.pastMsg)
 			}
 			if tt.toolData != "" {
-				td = jsontext.Value(tt.toolData)
+				require.NoError(t, json.Unmarshal([]byte(tt.toolData), &td))
 			}
 			got := extractVSCopilotInputJSON(inv, past, td)
 
@@ -723,7 +730,7 @@ func TestReconstructJSONL(t *testing.T) {
 			},
 		},
 		{
-			name: "push with splice index replaces existing items",
+			name: "indexed push discards the old tail",
 			lines: []string{
 				`{"kind":0,"v":{"items":["a","old","c"]}}`,
 				`{"kind":2,"k":["items"],"v":["b"],"i":1}`,
@@ -733,13 +740,11 @@ func TestReconstructJSONL(t *testing.T) {
 
 				var m map[string]any
 				require.NoError(t, json.Unmarshal(data, &m))
-				items := m["items"].([]any)
-				require.Len(t, items, 3, "len")
-				assert.Equal(t, []any{"a", "b", "c"}, items, "items")
+				assert.Equal(t, []any{"a", "b"}, m["items"])
 			},
 		},
 		{
-			name: "push with negative splice index replaces from front",
+			name: "push with negative splice index rewinds to the front",
 			lines: []string{
 				`{"kind":0,"v":{"items":["a","b"]}}`,
 				`{"kind":2,"k":["items"],"v":["z"],"i":-1}`,
@@ -749,10 +754,7 @@ func TestReconstructJSONL(t *testing.T) {
 
 				var m map[string]any
 				require.NoError(t, json.Unmarshal(data, &m))
-				items := m["items"].([]any)
-				require.Len(t, items, 2, "len")
-				// Negative index clamped to 0: replaced at front.
-				assert.Equal(t, "z", items[0], "items[0]")
+				assert.Equal(t, []any{"z"}, m["items"])
 			},
 		},
 		{
@@ -1629,4 +1631,72 @@ func TestVSCodeCopilotRequestSourceIdentity(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestParseVSCodeCopilotSession_Thinking(t *testing.T) {
+	const data = `{"version":3,"sessionId":"thinking","requests":[
+		{"message":{"text":"Which option?"},"response":[
+			{"kind":"thinking","value":"Reject cormorant."},
+			{"kind":"thinking","value":["Check ","gannet."]},
+			{"value":"Use gannet."}
+		]},
+		{"message":{"text":"Why?"},"response":[
+			{"kind":"thinking","value":""},
+			{"kind":"thinking","value":[]},
+			{"kind":"thinking","id":"boundary"},
+			{"value":"It fits."}
+		]},
+		{"message":{"text":"Are you sure?"},"response":[
+			{"kind":"thinking","value":"Recheck."}
+		]}
+	]}`
+	path := filepath.Join(t.TempDir(), "chat.json")
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	_, msgs, err := parseVSCodeCopilotTestSession(t, path, "proj", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 6)
+	const content = "[Thinking]\nReject cormorant.\n\nCheck gannet.\n[/Thinking]\n\nUse gannet."
+	assert.Equal(t, content, msgs[1].Content)
+	assert.Equal(t, len(content), msgs[1].ContentLength)
+	assert.Equal(t, new("Use gannet."), msgs[1].DialogueText)
+	assert.True(t, msgs[1].HasThinking)
+	assert.Equal(t, "Reject cormorant.\n\nCheck gannet.", msgs[1].ThinkingText)
+	assert.Equal(t, "It fits.", msgs[3].Content)
+	assert.False(t, msgs[3].HasThinking)
+	assert.Empty(t, msgs[3].ThinkingText)
+	assert.Equal(t, "[Thinking]\nRecheck.\n[/Thinking]", msgs[5].Content)
+	assert.Equal(t, new(""), msgs[5].DialogueText)
+	assert.Equal(t, "Recheck.", msgs[5].ThinkingText)
+}
+
+func TestVSCodeCopilotTerminalResults(t *testing.T) {
+	for _, tc := range []struct{ data, status, content string }{
+		{`"terminalCommandOutput":{"text":"\u001b[31mfail\u001b[0m\u001b[3Chere\r\n"},"terminalCommandState":{"exitCode":1}`, "errored", "fail   here\n"},
+		{`"terminalCommandState":{"exitCode":0}`, "completed", ""},
+		{`"terminalCommandOutput":{"text":"done"}`, "", "done"},
+		{`"terminalCommandOutput":{"text":"partial","truncated":true}`, "", "partial\n[output truncated]"},
+		{`"terminalCommandOutput":{"text":"","truncated":true}`, "", "[output truncated]"},
+		{`"terminalCommandState":{}`, "", ""},
+	} {
+		raw := jsontext.Value(`{"kind":"toolInvocationSerialized","toolId":"copilot_runInTerminal","toolCallId":"call","toolSpecificData":{"kind":"terminal",` + tc.data + `}}`)
+		_, _, calls := parseVSCodeCopilotResponse([]jsontext.Value{raw})
+		require.Len(t, calls, 1)
+		if tc.status == "" && tc.content == "" {
+			assert.Empty(t, calls[0].ResultEvents)
+			continue
+		}
+		require.Len(t, calls[0].ResultEvents, 1)
+		event := calls[0].ResultEvents[0]
+		assert.Equal(t, tc.status, event.Status)
+		assert.Equal(t, tc.content, event.Content)
+	}
+}
+
+func TestPositronTerminalResult(t *testing.T) {
+	_, msgs, err := (&positronProvider{}).parseSession("testdata/data-version-corpus/vscode-copilot/workspaceStorage/workspace-hash/chatSessions/terminal.json", "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "errored", msgs[1].ToolCalls[0].ResultEvents[0].Status)
 }

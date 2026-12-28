@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type claudeAIConversation struct {
@@ -55,11 +57,19 @@ type claudeAIBlock struct {
 // and a type assertion.
 type ClaudeAIExportParser interface {
 	// ParseClaudeAIExport streams a Claude.ai conversations.json export and
-	// calls onConversation for each non-empty conversation.
+	// calls onConversation for each non-empty conversation. A conversation
+	// that cannot be converted supplies only its session ID, its name if
+	// readable, and the error.
 	ParseClaudeAIExport(
 		r io.Reader,
-		onConversation func(ParseResult) error,
+		onConversation func(ParseResult, error) error,
 	) error
+}
+
+// validExportedChatID reports whether id can become a session ID. Changing a
+// damaged one could give two chats the same ID.
+func validExportedChatID(id string) bool {
+	return id != "" && stringutil.SanitizeUTF8(id) == id
 }
 
 // claudeAIAttachment holds content emitted by Claude attachments.
@@ -70,10 +80,10 @@ type claudeAIAttachment struct {
 
 // ParseClaudeAIExport streams a Claude.ai conversations.json
 // export and calls onConversation for each non-empty
-// conversation.
+// conversation until the callback returns an error.
 func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 	r io.Reader,
-	onConversation func(ParseResult) error,
+	onConversation func(ParseResult, error) error,
 ) error {
 	dec := jsontext.NewDecoder(r)
 
@@ -86,24 +96,33 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 	}
 
 	for dec.PeekKind() != jsontext.KindEndArray {
-		var conv claudeAIConversation
-		if err := json.UnmarshalDecode(dec, &conv); err != nil {
+		raw, err := dec.ReadValue()
+		if err != nil {
 			return fmt.Errorf("decoding conversation: %w", err)
 		}
 
-		if len(conv.Messages) == 0 {
-			continue
+		var conv claudeAIConversation
+		var result ParseResult
+		err = json.Unmarshal(raw, &conv)
+		if err == nil {
+			if len(conv.Messages) == 0 || !validExportedChatID(conv.UUID) {
+				continue
+			}
+			result, err = convertClaudeAIConversation(conv)
+		} else {
+			// The invalid field may precede the UUID or name. A field
+			// that is itself invalid stays empty.
+			var fields map[string]jsontext.Value
+			if json.Unmarshal(raw, &fields) == nil {
+				_ = json.Unmarshal(fields["uuid"], &conv.UUID)
+				_ = json.Unmarshal(fields["name"], &conv.Name)
+			}
 		}
-
-		result, err := convertClaudeAIConversation(conv)
 		if err != nil {
-			return fmt.Errorf(
-				"converting conversation %s: %w",
-				conv.UUID, err,
-			)
+			result.Session.ID = claudeAISessionID(conv.UUID)
+			result.Session.SessionName = conv.Name
 		}
-
-		if err := onConversation(result); err != nil {
+		if err := onConversation(result, err); err != nil {
 			return err
 		}
 	}
@@ -117,7 +136,7 @@ func ParseClaudeAIDetail(data []byte) (ParseResult, error) {
 	if err := json.Unmarshal(data, &conv); err != nil {
 		return ParseResult{}, err
 	}
-	if conv == nil || conv.UUID == "" || len(conv.Messages) == 0 {
+	if conv == nil || !validExportedChatID(conv.UUID) || len(conv.Messages) == 0 {
 		return ParseResult{}, errors.New("expected conversation with chat_messages")
 	}
 	messages, err := selectedClaudeAIPath(*conv)
@@ -294,6 +313,8 @@ func selectedClaudeAIPath(conv claudeAIConversation) ([]claudeAIMessage, error) 
 	return path, nil
 }
 
+func claudeAISessionID(uuid string) string { return "claude-ai:" + uuid }
+
 func convertClaudeAIConversation(
 	conv claudeAIConversation,
 ) (ParseResult, error) {
@@ -344,7 +365,7 @@ func convertClaudeAIConversation(
 
 	return ParseResult{
 		Session: ParsedSession{
-			ID:               "claude-ai:" + conv.UUID,
+			ID:               claudeAISessionID(conv.UUID),
 			Project:          "claude.ai",
 			Machine:          "local",
 			Agent:            AgentClaudeAI,

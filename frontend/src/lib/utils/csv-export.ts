@@ -15,6 +15,7 @@ export interface AnalyticsData {
   projects: ProjectsAnalyticsResponse | null;
   tools: ToolsAnalyticsResponse | null;
   velocity: VelocityResponse | null;
+  activityFailed?: boolean;
 }
 
 function escapeCSV(value: string): string {
@@ -125,6 +126,7 @@ export function generateAnalyticsCSV(data: AnalyticsData): string {
   return [
     data.summary && buildSummarySection(data.summary),
     data.activity && buildActivitySection(data.activity),
+    data.activityFailed && "Activity\nNot included: it could not be loaded.",
     data.projects && buildProjectsSection(data.projects),
     data.tools && buildToolsSection(data.tools),
     data.velocity && buildVelocitySection(data.velocity),

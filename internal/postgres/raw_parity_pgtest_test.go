@@ -728,7 +728,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			"display_name": true, "source_display_name": true, "session_name": true,
 			"deleted_at": true, "source_deleted_at": true, "deletion_cause": true,
 			"trash_includes_codex_pages": true, "source_trash_includes_codex_pages": true,
-			"labels": true, "project_assigned": true,
+			"labels": true, "project_assigned": true, "offered_curation": true,
 			"prompt_evidence_discarded": true, "automation_audit_hash": true,
 			// Version stamps, recency gates, and session-ID-dependent hashes
 			"data_version": true, "quality_signal_version": true,

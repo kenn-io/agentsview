@@ -4,6 +4,7 @@
     autoReposition,
     floatingPopoverStyle,
     SearchInput,
+    isComposingKey,
   } from "@kenn-io/kit-ui";
   import { CheckIcon, ChevronDownIcon } from "../../icons.js";
   import { NO_BRANCH_FILTER_TOKEN } from "../../branchFilters.js";
@@ -220,6 +221,7 @@
   }
 
   function onPanelKeydown(event: KeyboardEvent) {
+    if (isComposingKey(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();

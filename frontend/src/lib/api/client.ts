@@ -555,20 +555,36 @@ export async function syncBrowser(
   }
 }
 
-export async function importClaudeAI(file: File, cb?: ImportCallbacks): Promise<ImportStats> {
+export async function importClaudeAI(
+  file: File,
+  cb?: ImportCallbacks,
+  replace?: string[],
+): Promise<ImportStats> {
   return readImportResponse(
-    await ImportService.postApiV1ImportClaudeAi({ file }, undefined, {
-      headers: { Accept: "text/event-stream" },
-    }),
+    await ImportService.postApiV1ImportClaudeAi(
+      { file },
+      { replace },
+      {
+        headers: { Accept: "text/event-stream" },
+      },
+    ),
     cb,
   );
 }
 
-export async function importChatGPT(file: File, cb?: ImportCallbacks): Promise<ImportStats> {
+export async function importChatGPT(
+  file: File,
+  cb?: ImportCallbacks,
+  replace?: string[],
+): Promise<ImportStats> {
   return readImportResponse(
-    await ImportService.postApiV1ImportChatgpt({ file }, undefined, {
-      headers: { Accept: "text/event-stream" },
-    }),
+    await ImportService.postApiV1ImportChatgpt(
+      { file },
+      { replace },
+      {
+        headers: { Accept: "text/event-stream" },
+      },
+    ),
     cb,
   );
 }

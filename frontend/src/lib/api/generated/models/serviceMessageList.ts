@@ -8,9 +8,13 @@ export interface ServiceMessageList {
   count: number;
   /** Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification. */
   dialogue_text?: ServiceMessageListDialogueText;
+  /** Digests in messages order */
+  digests?: string[];
   evidence_source?: string;
   first_ordinal?: number;
   last_ordinal?: number;
   messages: DbMessage[];
   transcript_revision?: string;
+  /** Ordinals omitted because the caller already has their digests */
+  unchanged?: number[];
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { DateRangePicker as KitRangePicker, type RangePreset } from "@kenn-io/kit-ui";
   import { getLocale, m } from "../../i18n/index.js";
+  import { allFromDate } from "./dateRangeSelector.js";
   import { RELATIVE_PRESETS, type RangeSelection } from "./rangeSelection.js";
 
   // Thin wrapper over kit-ui's RangePicker: same call-site API as the old
@@ -59,7 +60,7 @@
   {selection}
   {onSelect}
   {busy}
-  earliestDate={earliestSession}
+  earliestDate={earliestSession ? allFromDate(earliestSession) : null}
   {align}
   {maxDate}
   {block}

@@ -15,6 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/insight"
+	"go.kenn.io/agentsview/internal/publish"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -119,18 +121,30 @@ func (s *Server) insightByID(
 	return result, nil
 }
 
+// exportedInsight loads an insight for a file or a Gist, with detected secrets
+// masked as in session exports. Its text can quote tool input and output.
+func (s *Server) exportedInsight(ctx context.Context, id int64) (*db.Insight, error) {
+	insight, err := s.insightByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	exported := *insight
+	exported.Content = secrets.Redact(insight.Content)
+	return &exported, nil
+}
+
 func (s *Server) humaExportInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*bytesOutput, error) {
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
 	return &bytesOutput{
 		ContentType:        "text/html; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, insightExportHTMLFilename(insight)),
-		Body:               []byte(generateInsightExportHTML(insight)),
+		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, publish.InsightHTMLFilename(insight)),
+		Body:               []byte(publish.InsightHTML(insight)),
 	}, nil
 }
 
@@ -138,13 +152,13 @@ func (s *Server) humaMarkdownInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*bytesOutput, error) {
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, insightExportMarkdownFilename(insight)),
+		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, publish.InsightMarkdownFilename(insight)),
 		Body:               []byte(insight.Content),
 	}, nil
 }
@@ -152,27 +166,27 @@ func (s *Server) humaMarkdownInsight(
 func (s *Server) humaPublishInsight(
 	ctx context.Context,
 	in *publishInsightInput,
-) (*jsonOutput[publishResponse], error) {
-	token := s.githubToken(ctx)
+) (*jsonOutput[publish.PublishResponse], error) {
+	token := s.githubToken(ctx, "github.com")
 	if token == "" {
 		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
 	}
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := publishExportHTML(
+	resp, err := publish.HTMLGist(
 		ctx,
 		token,
-		insightExportHTMLFilename(insight),
-		insightPublishDescription(insight),
-		generateInsightExportHTML(insight),
+		publish.InsightHTMLFilename(insight),
+		publish.InsightDescription(insight),
+		publish.InsightHTML(insight),
 		!in.Secret,
 	)
 	if err != nil {
 		return nil, apiError(http.StatusBadGateway, err.Error())
 	}
-	return &jsonOutput[publishResponse]{Body: *resp}, nil
+	return &jsonOutput[publish.PublishResponse]{Body: *resp}, nil
 }
 
 func (s *Server) humaDeleteInsight(
@@ -191,6 +205,32 @@ func (s *Server) humaDeleteInsight(
 	return &noContentOutput{Status: http.StatusNoContent}, nil
 }
 
+// validateGenerateInsightRequest checks the type and session_id pairing and
+// replaces a non-empty timezone with its normalized name.
+func validateGenerateInsightRequest(req *generateInsightRequest) error {
+	if !insight.ValidTypes[req.Type] {
+		return apiError(http.StatusBadRequest,
+			"invalid type: must be daily_activity, agent_analysis, llm_canned, or tool_effectiveness")
+	}
+	if req.SessionID != "" && req.Type != "agent_analysis" && req.Type != insight.ToolEffectivenessType {
+		return apiError(http.StatusBadRequest,
+			"session_id is only supported for agent_analysis and tool_effectiveness")
+	}
+	if req.Type == insight.ToolEffectivenessType && req.SessionID == "" {
+		return apiError(http.StatusBadRequest,
+			"session_id is required for tool_effectiveness")
+	}
+	if req.Timezone == "" {
+		return nil
+	}
+	zone, err := db.NormalizeSessionTimezone(req.Timezone)
+	if err != nil {
+		return apiError(http.StatusBadRequest, err.Error())
+	}
+	req.Timezone = zone
+	return nil
+}
+
 func (s *Server) humaGenerateInsight(
 	ctx context.Context,
 	in *generateInsightInput,
@@ -203,17 +243,8 @@ func (s *Server) humaGenerateInsight(
 		return nil, err
 	}
 	req := in.Body
-	if !insight.ValidTypes[req.Type] {
-		return nil, apiError(http.StatusBadRequest,
-			"invalid type: must be daily_activity, agent_analysis, llm_canned, or tool_effectiveness")
-	}
-	if req.SessionID != "" && req.Type != "agent_analysis" && req.Type != insight.ToolEffectivenessType {
-		return nil, apiError(http.StatusBadRequest,
-			"session_id is only supported for agent_analysis and tool_effectiveness")
-	}
-	if req.Type == insight.ToolEffectivenessType && req.SessionID == "" {
-		return nil, apiError(http.StatusBadRequest,
-			"session_id is required for tool_effectiveness")
+	if err := validateGenerateInsightRequest(&req); err != nil {
+		return nil, err
 	}
 	if req.Type == insight.CannedType {
 		return s.humaGenerateCannedInsight(ctx, req)
@@ -226,7 +257,7 @@ func (s *Server) humaGenerateInsight(
 		if session == nil {
 			return nil, apiError(http.StatusNotFound, "session not found")
 		}
-		date := insightSessionDate(session)
+		date := insightSessionDate(session, db.LoadLocationOr(req.Timezone, time.UTC))
 		if req.DateFrom == "" && date != "" {
 			req.DateFrom = date
 		}
@@ -281,6 +312,7 @@ func (s *Server) humaGenerateInsight(
 			Type:           req.Type,
 			DateFrom:       req.DateFrom,
 			DateTo:         req.DateTo,
+			Timezone:       req.Timezone,
 			Project:        req.Project,
 			Prompt:         req.Prompt,
 			SessionID:      req.SessionID,
@@ -530,7 +562,7 @@ func (s *Server) insightSaveErrorMessage(err error) string {
 	return "failed to save insight"
 }
 
-func insightSessionDate(session *db.Session) string {
+func insightSessionDate(session *db.Session, loc *time.Location) string {
 	if session == nil {
 		return ""
 	}
@@ -540,7 +572,7 @@ func insightSessionDate(session *db.Session) string {
 		session.CreatedAt,
 	} {
 		if len(ts) >= len("2006-01-02") {
-			return ts[:10]
+			return db.LocalDate(ts, loc)
 		}
 	}
 	return ""
@@ -561,9 +593,7 @@ func insightStringValue(s *string) string {
 // shows rather than a UTC-shifted one. It applies the same automated-session
 // scope as BuildPrompt's session list so the summary reflects the same work the
 // prompt focuses on. Both use session activity windows instead of start dates,
-// including the latest-message fallback for open sessions. The report resolves
-// its bounds in the requested timezone, so it remains a range-level overview
-// rather than a row-for-row mirror of BuildPrompt's UTC calendar-date filter.
+// including the latest-message fallback for open sessions.
 func (s *Server) activityRangeSummary(
 	ctx context.Context, req generateInsightRequest,
 ) (*insight.RangeSummary, error) {

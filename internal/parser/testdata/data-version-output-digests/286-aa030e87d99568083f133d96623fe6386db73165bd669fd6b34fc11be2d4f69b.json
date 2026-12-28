@@ -1,0 +1,9 @@
+{
+  "version": 286,
+  "digest": "aa030e87d99568083f133d96623fe6386db73165bd669fd6b34fc11be2d4f69b",
+  "providers": {
+    "antigravity": {
+      "brain/12345678-aaaa-bbbb-cccc-dddddddddddd/.system_generated/logs/transcript.jsonl": "03b8c96aa5d852fd6059e4a2aec45aa586f86a6e642538fe26505d92db7a7db1"
+    }
+  }
+}

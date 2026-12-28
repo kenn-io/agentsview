@@ -720,8 +720,11 @@ func (db *DB) ListRecallEntries(
 	if err := ValidateRecallQuery(q); err != nil {
 		return nil, err
 	}
-	q = NormalizeRecallQuery(q)
-	where, args := buildRecallEntryWhere(q, false)
+	return db.listRecallEntries(ctx, NormalizeRecallQuery(q), false)
+}
+
+func (db *DB) listRecallEntries(ctx context.Context, q RecallQuery, includeText bool) ([]RecallEntry, error) {
+	where, args := buildRecallEntryWhere(q, includeText)
 	limit := RecallLimit(q.Limit)
 	if q.ProbeNext {
 		limit++
@@ -813,9 +816,6 @@ func (db *DB) ListRecallEntryTextCandidates(
 func (db *DB) listRecallMetadataCandidates(
 	ctx context.Context, q RecallQuery, terms []string,
 ) ([]RecallEntry, error) {
-	if len(terms) == 0 {
-		return nil, nil
-	}
 	where, args := buildRecallEntryWhere(q, false)
 	metadataWhere, metadataArgs := buildRecallMetadataWhere(terms)
 	query := "SELECT " + recallBaseCols +
@@ -1039,15 +1039,19 @@ func (db *DB) QueryRecallEntries(
 func (db *DB) queryRecallEntriesLexical(
 	ctx context.Context, q RecallQuery,
 ) (RecallPage, error) {
-	if strings.TrimSpace(q.Text) == "" {
-		entries, err := db.ListRecallEntries(ctx, q)
+	q.Text = strings.TrimSpace(q.Text)
+	lexicalText := strings.TrimSpace(corerecall.LexicalQueryText(q.Text))
+	if q.Text != "" && lexicalText == "" {
+		return RecallPage{RecallEntries: []RecallResult{}}, nil
+	}
+	terms := recallQueryTerms(q.Text)
+	if len(terms) == 0 {
+		q.Text = lexicalText
+		entries, err := db.listRecallEntries(ctx, q, true)
 		if err != nil {
 			return RecallPage{}, err
 		}
 		return recallPageFromList(entries), nil
-	}
-	if strings.TrimSpace(corerecall.LexicalQueryText(q.Text)) == "" {
-		return RecallPage{RecallEntries: []RecallResult{}}, nil
 	}
 
 	candidateQuery := q
@@ -1061,7 +1065,7 @@ func (db *DB) queryRecallEntriesLexical(
 		supplemental, err = db.listRecallEntriesForTemporalRanking(ctx, candidateQuery)
 	} else {
 		supplemental, err = db.listRecallMetadataCandidates(
-			ctx, candidateQuery, recallQueryTerms(q.Text),
+			ctx, candidateQuery, terms,
 		)
 	}
 	if err != nil {
@@ -1617,10 +1621,15 @@ func buildRecallEntryWhere(q RecallQuery, includeText bool) (string, []any) {
 		preds = append(preds, "provenance_ok = 1")
 	}
 	if includeText && q.Text != "" {
-		like := "%" + escapeLike(q.Text) + "%"
-		preds = append(preds,
-			"(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR trigger LIKE ? ESCAPE '\\')")
-		args = append(args, like, like, like)
+		preds = append(preds, `(agentsview_terms_contains(title, ?)
+			OR agentsview_terms_contains(body, ?)
+			OR agentsview_terms_contains(trigger, ?)
+			OR EXISTS (
+				SELECT 1 FROM recall_evidence
+				WHERE recall_evidence.entry_id = recall_entries.id
+					AND agentsview_terms_contains(recall_evidence.snippet, ?)
+			))`)
+		args = append(args, q.Text, q.Text, q.Text, q.Text)
 	}
 	return strings.Join(preds, " AND "), args
 }

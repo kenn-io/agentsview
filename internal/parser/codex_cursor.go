@@ -22,6 +22,8 @@ const (
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
+	// Version 13 preserves subagent identity across appends.
+	// Version 12 persists whether a typed skill was seen.
 	// Version 11 persists whether the active turn was imported.
 	// Version 10 persists pendingUsageRecordTotal so an incremental resume
 	// split between a compaction token_usage_record and its compacted line can
@@ -39,7 +41,7 @@ const (
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 11
+	codexCursorCheckpointVersion   = 13
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
@@ -72,6 +74,7 @@ type codexCursorState struct {
 	firstUserDigest            [sha256.Size]byte
 	firstUserSeen              bool
 	importedTurn               bool
+	isSubagent                 bool
 	sawUserTurnAfterFirst      bool
 	mayReplayFirstUserPrompt   bool
 	lastTokenUsageDigest       [sha256.Size]byte // previous token_count full-info key
@@ -95,6 +98,24 @@ type codexCursorState struct {
 	pendingCalls                       [codexCursorMaxPendingCalls]codexPendingToolCall
 	pendingCallCount                   uint8
 	pendingCallsOverflow               bool
+	typedSkillSeen                     bool // a <skill> block was parsed
+}
+
+// flagFields lists the persisted booleans in wire bit order.
+func (s *codexCursorState) flagFields() []*bool {
+	return []*bool{
+		&s.firstUserSeen,
+		&s.sawUserTurnAfterFirst,
+		&s.mayReplayFirstUserPrompt,
+		&s.lastTokenUsageSeen,
+		&s.pendingUsageRecord,
+		&s.lastTokenCountSeen,
+		&s.lastTokenCountTotalKnown,
+		&s.pendingUsageRecordThreadTotalKnown,
+		&s.importedTurn,
+		&s.typedSkillSeen,
+		&s.isSubagent,
+	}
 }
 
 // MarshalBinary encodes the compact continuation state for persistence.
@@ -131,32 +152,10 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 		return nil, err
 	}
 	flags := uint16(0)
-	if s.firstUserSeen {
-		flags |= 1 << 0
-	}
-	if s.sawUserTurnAfterFirst {
-		flags |= 1 << 1
-	}
-	if s.mayReplayFirstUserPrompt {
-		flags |= 1 << 2
-	}
-	if s.lastTokenUsageSeen {
-		flags |= 1 << 3
-	}
-	if s.pendingUsageRecord {
-		flags |= 1 << 4
-	}
-	if s.lastTokenCountSeen {
-		flags |= 1 << 5
-	}
-	if s.lastTokenCountTotalKnown {
-		flags |= 1 << 6
-	}
-	if s.pendingUsageRecordThreadTotalKnown {
-		flags |= 1 << 7
-	}
-	if s.importedTurn {
-		flags |= 1 << 8
+	for bit, field := range s.flagFields() {
+		if *field {
+			flags |= 1 << bit
+		}
 	}
 	if err := write(flags); err != nil {
 		return nil, err
@@ -283,15 +282,9 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	if err := read(&flags); err != nil {
 		return err
 	}
-	s.firstUserSeen = flags&(1<<0) != 0
-	s.sawUserTurnAfterFirst = flags&(1<<1) != 0
-	s.mayReplayFirstUserPrompt = flags&(1<<2) != 0
-	s.lastTokenUsageSeen = flags&(1<<3) != 0
-	s.pendingUsageRecord = flags&(1<<4) != 0
-	s.lastTokenCountSeen = flags&(1<<5) != 0
-	s.lastTokenCountTotalKnown = flags&(1<<6) != 0
-	s.pendingUsageRecordThreadTotalKnown = flags&(1<<7) != 0
-	s.importedTurn = flags&(1<<8) != 0
+	for bit, field := range s.flagFields() {
+		*field = flags&(1<<bit) != 0
+	}
 	if err := read(&s.lastTokenUsageDigest); err != nil {
 		return err
 	}
@@ -589,11 +582,7 @@ func (s *codexCursorState) observeTokenUsageRecord(raw, responseID string, threa
 // token_count. A larger total means it also covers this token_count's own
 // response, so both count. With neither total, matching counters are a mirror.
 func (s *codexCursorState) observeTokenUsage(raw, dedupKey string, cumulative int64, hasCumulative bool) bool {
-	canonical := jsontext.Value(dedupKey).Clone()
-	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
-		canonical = jsontext.Value(dedupKey)
-	}
-	digest := sha256.Sum256(canonical)
+	digest := codexTokenCountDigest(dedupKey)
 	if s.lastTokenCountSeen && digest == s.lastTokenUsageDigest {
 		return true
 	}
@@ -808,4 +797,12 @@ func codexPendingCallStringBytes(state codexCursorState) int {
 		total += len(state.pendingCalls[i].id) + len(state.pendingCalls[i].name)
 	}
 	return total
+}
+
+func codexTokenCountDigest(info string) [sha256.Size]byte {
+	canonical := jsontext.Value(info).Clone()
+	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
+		canonical = jsontext.Value(info)
+	}
+	return sha256.Sum256(canonical)
 }

@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -42,10 +43,11 @@ func callParseClaudeSessionFrom(
 func callParseClaudeSessionFromWithLinks(
 	path string, offset int64, startOrdinal int, lastEntryUUID string,
 ) ([]ParsedMessage, []ClaudeSubagentLink, time.Time, int64, error) {
-	return claudeParseSessionFrom(context.Background(), path, offset, claudeIncrementalScan{
+	msgs, links, endedAt, consumed, _, err := claudeParseSessionFrom(context.Background(), path, offset, claudeIncrementalScan{
 		startOrdinal:  startOrdinal,
 		lastEntryUUID: lastEntryUUID,
 	})
+	return msgs, links, endedAt, consumed, err
 }
 
 // TestParseClaudeSession_UsageProbe verifies that sessions whose only
@@ -254,7 +256,7 @@ func TestParseClaudeSession_SkippedMessages(t *testing.T) {
 		assert.Equal(t, 1, sess.MessageCount)
 		assert.Equal(t, "real question", sess.FirstMessage)
 		path := createTestFile(t, "meta.jsonl", content)
-		appended, _, _, _, err := claudeParseSessionFrom(t.Context(), path, 0, claudeIncrementalScan{})
+		appended, _, _, _, _, err := claudeParseSessionFrom(t.Context(), path, 0, claudeIncrementalScan{})
 		require.NoError(t, err)
 		require.Len(t, appended, 1)
 		assert.Equal(t, "real question", appended[0].Content)
@@ -1651,7 +1653,7 @@ func TestParseClaudeSessionFrom_LinearBoundSessionAcceptsChainBreaks(
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
 
-			newMsgs, _, _, _, perr := claudeParseSessionFrom(t.Context(),
+			newMsgs, _, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 				path, offset, claudeIncrementalScan{
 					startOrdinal:      1,
 					lastEntryUUID:     "stored-tip",
@@ -1799,6 +1801,21 @@ func TestParseClaudeSession_ResolvesPersistedToolResultOutput(
 	got := results[0].Messages[2].ToolResults[0]
 	assert.Equal(t, len(fullOutput), got.ContentLength)
 	assert.Equal(t, fullOutput, got.DecodedContent())
+}
+
+func TestReadPersistedToolResultTextKeepsCharacterAtCapWhole(t *testing.T) {
+	t.Parallel()
+
+	resultPath := filepath.Join(t.TempDir(), "accent.txt")
+	require.NoError(t, os.WriteFile(resultPath, []byte("aaae\u0301 tail"), 0o644))
+	f, err := os.Open(resultPath)
+	require.NoError(t, err)
+	defer f.Close()
+
+	got, ok, err := readPersistedToolResultText(t.Context(), f, 4, 4)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "aaa"+persistedToolResultTruncatedSuffix, got)
 }
 
 func TestReadClaudePersistedToolResultTruncatesOversizedFile(
@@ -1998,7 +2015,7 @@ func TestParseClaudeSessionFrom_QueuedCommandBeforeContinuationFallsBack(
 		require.NoError(t, err)
 		require.NoError(t, f.Close())
 
-		msgs, _, _, _, perr := claudeParseSessionFrom(t.Context(),
+		msgs, _, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 			path, offset, claudeIncrementalScan{
 				startOrdinal:              2,
 				lastEntryUUID:             "a1",
@@ -2159,7 +2176,7 @@ func TestParseClaudeSessionFrom_LinearBoundNewRootFallsBack(
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	_, _, _, _, perr := claudeParseSessionFrom(t.Context(),
+	_, _, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 		path, offset, claudeIncrementalScan{
 			startOrdinal:      1,
 			lastEntryUUID:     "stored-tip",
@@ -2211,7 +2228,7 @@ func TestParseClaudeSessionFrom_UUIDLessAppendFallsBackForDAGSessions(
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
 
-			msgs, _, _, _, perr := claudeParseSessionFrom(t.Context(),
+			msgs, _, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 				path, offset, claudeIncrementalScan{
 					startOrdinal:      1,
 					lastEntryUUID:     "stored-tip",
@@ -2271,7 +2288,7 @@ func TestParseClaudeSessionFrom_RewindOntoFilteredEntryFallsBack(
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	_, _, _, _, perr := claudeParseSessionFrom(t.Context(),
+	_, _, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 		path, offset, claudeIncrementalScan{
 			startOrdinal:      4,
 			lastEntryUUID:     "a2",
@@ -3419,6 +3436,46 @@ func TestClaudeAcceptedPlanTag(t *testing.T) {
 			require.NotEmpty(t, msgs)
 			assert.Equal(t, tc.subtype, msgs[0].SourceSubtype)
 			assert.Equal(t, tc.system, msgs[0].IsSystem)
+		})
+	}
+}
+
+func TestClaudeTypedSkill(t *testing.T) {
+	data, err := os.ReadFile("testdata/data-version-corpus/claude/project/typed-skill.jsonl")
+	require.NoError(t, err)
+	_, msgs := runClaudeParserTest(t, "", string(data))
+	require.Len(t, msgs, 1)
+	assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, msgs[0].DirectSkills)
+	path := createTestFile(t, "skill.jsonl", string(data))
+	appended, _, _, err := callParseClaudeSessionFrom(path, 0, 0, "")
+	require.NoError(t, err)
+	require.Len(t, appended, 1)
+	assert.Equal(t, msgs[0].DirectSkills, appended[0].DirectSkills)
+	_, _, _, err = callParseClaudeSessionFrom(path, int64(bytes.IndexByte(data, '\n')+1), 1, "u1")
+	require.ErrorIs(t, err, ErrClaudeIncrementalNeedsFullParse)
+	_, msgs = runClaudeParserTest(t, "", strings.Replace(string(data), `"isMeta":true`, `"isMeta":true,"sourceToolUseID":"tool"`, 1))
+	require.Len(t, msgs, 1)
+	assert.Empty(t, msgs[0].DirectSkills)
+
+	expansion := dagEntry{parentUuid: "cmd", line: `{"message":{"content":[{"type":"text","text":"Base directory for this skill: /skills/deploy-it"}]}}`}
+	for _, tc := range []struct {
+		name     string
+		messages []ParsedMessage
+	}{
+		{"screenshot", []ParsedMessage{
+			{SourceUUID: "cmd", Role: RoleUser, Content: PrependUserImageLines("/deploy-it stage", "![image](data:image/png;base64,AAAA)")},
+		}},
+		{"intervening command", []ParsedMessage{
+			{SourceUUID: "cmd", Role: RoleUser, Content: "/deploy-it stage"},
+			{SourceUUID: "other", Role: RoleUser, Content: "/cost"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.False(t, recordClaudeSkill(expansion, tc.messages))
+			assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, tc.messages[0].DirectSkills)
+			for _, msg := range tc.messages[1:] {
+				assert.Empty(t, msg.DirectSkills)
+			}
 		})
 	}
 }

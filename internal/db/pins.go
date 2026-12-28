@@ -135,9 +135,9 @@ func pinnedMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessio
 			FROM pinned_messages p
 			JOIN sessions s ON p.session_id = s.id AND s.deleted_at IS NULL
 			LEFT JOIN messages m ON p.message_id = m.id`
-		if project != "" {
-			query += " WHERE s.project = ?"
-			args = []any{project}
+		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		if pred := b.ProjectPredicate("s.project", project, true); pred != "" {
+			query, args = query+" WHERE "+pred, b.Args()
 		}
 		query += " ORDER BY p.created_at DESC LIMIT 500"
 	}

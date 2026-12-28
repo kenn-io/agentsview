@@ -143,3 +143,53 @@ func TestUpdateChatGPTDeletingLastProjectStaysValid(t *testing.T) {
 	require.Nil(t, reloadedAgain.ChatGPT.Err)
 	assert.Equal(t, ChatGPTConfig{SkipRegular: true}, reloadedAgain.ChatGPT)
 }
+
+func TestUpdateChatGPTKeepsHandwrittenRows(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir()}
+	const kept = "[[agents.chatgpt.projects]]\nid = ' G-P-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ' # work\nname  = ' Work ' # label\n[[agents.chatgpt.projects]]\nid = 'g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' # default name\n"
+	const last = "[[agents.chatgpt.projects]]\nid = 'g-p-cccccccccccccccccccccccccccccccc'\n"
+	writeRawConfig(t, cfg.DataDir, kept+last)
+	for _, remove := range []bool{false, true} {
+		require.NoError(t, cfg.UpdateChatGPT(func(c *ChatGPTConfig) error {
+			if remove {
+				c.Projects = c.Projects[:2]
+			} else {
+				c.Projects[2].Selected = false
+			}
+			return nil
+		}))
+		data, err := os.ReadFile(cfg.configPath())
+		require.NoError(t, err)
+		if remove {
+			assert.Equal(t, kept, string(data))
+		} else {
+			assert.Contains(t, string(data), kept+last)
+			assert.Contains(t, string(data), "selected = false")
+		}
+	}
+}
+
+func TestUpdateChatGPTInlineProjects(t *testing.T) {
+	t.Parallel()
+	cfg := Config{DataDir: t.TempDir()}
+	const projects = "projects  = [{ id = ' G-P-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ', name = ' Work ' }] # saved\n"
+	writeRawConfig(t, cfg.DataDir, "[agents.chatgpt]\ninclude_regular = true\n"+projects)
+	require.NoError(t, cfg.UpdateChatGPT(func(c *ChatGPTConfig) error {
+		c.SkipRegular = true
+		return nil
+	}))
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.Equal(t, "[agents.chatgpt]\ninclude_regular = false\n"+projects, string(data))
+
+	require.NoError(t, cfg.UpdateChatGPT(func(c *ChatGPTConfig) error {
+		c.Projects[0].Selected = false
+		return nil
+	}))
+	raw, err := cfg.readConfigMap()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"agents": map[string]any{"chatgpt": map[string]any{
+		"include_regular": false,
+		"projects":        []any{map[string]any{"id": " G-P-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ", "name": " Work ", "selected": false}},
+	}}}, raw)
+}

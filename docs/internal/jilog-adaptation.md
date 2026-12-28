@@ -30,9 +30,9 @@ current behavior.
 - `iteration_runaway` requires 150 tool calls without an intervening user
   message; sub-agents are exempt (`health.rs:220-278`).
 - Issue title construction (`tracker.rs:59-90`), `python_repr`, rune truncation,
-  truncation with a marker (`util.rs:69-113`), display sanitization
-  (`digest.rs:147-155`), and USD formatting (`digest.rs:1120-1127`) have pure
-  Go equivalents. A source-specific title exception was dropped.
+  truncation with a marker (`util.rs:69-113`), and display sanitization
+  (`digest.rs:147-155`) have pure Go equivalents. A source-specific title
+  exception was dropped.
 - `internal/serdejson` reproduces the relevant serde_json 1.x output: sorted
   keys, no HTML escaping, and float layout. The planned event ledger must
   match jilog's format byte for byte, and the digest JSON uses the same
@@ -146,8 +146,6 @@ Additions beyond jilog:
   ports zmij's layout. serde_json's default parser can be one unit in the last
   place off for some long literals, such as `12345678901234567.0`; Go parses
   them exactly, so those values print differently.
-- `friction.ParseUSD` accepts plain decimals only. rust_decimal also accepts
-  exponents and underscores, which AgentsView does not produce.
 - An empty tool name becomes `unknown`; jilog does this only for a missing name.
 
 ## Digest goldens
@@ -157,8 +155,10 @@ The digest follows jilog's `learning-digest.md` layout with these differences:
 - The heading is `# Friction Log` with the digest date.
 - Frustration and interruption counts and sections extend jilog's five kinds.
   Interruptions group by session in first-appearance order.
-- Personas, spend, issue links and recurrence costs await the slices that supply
-  them. Timezone handling belongs to daily digest scheduling.
+- Personas, issue links and recurrence costs await the slices that supply them.
+  Timezone handling belongs to daily digest scheduling.
+- Digests show no spend, and the runner does not record any. The Usage page
+  covers cost.
 - Archived text renders in code spans that preserve backticks and boundary
   spaces. Control characters become spaces. Markdown and HTML render
   literally. Stored pattern evidence and the detector rules version stay
@@ -175,19 +175,22 @@ JSON counts use the same signal grouping.
 
 The daily runner adapts jilog `9e8e094`
 `crates/jilog-review/src/digest.rs:208-706` (`run_review`), `reader.rs:233-270`
-(processed sessions), and `archive_spend.rs:83-109`.
+(processed sessions).
 
 - Database tables replace the processed-sessions file. An hourly catch-up builds
   completed dates and revisits dates with late sessions within the configured
   backfill window. Local dates wait for current findings without a timeout;
   PostgreSQL accepts each source's stored rules version. Each daily build has
   its own sync lock, and PostgreSQL defaults to UTC.
-- Subjects use their last activity date. Rebuilds retain prior membership, and
-  recurrence counts include each subject once. Dry runs write nothing.
-- Frozen snapshots retain findings, usage totals, and the preceding week's
-  native archive spend. Costs use archive microdollars; sub-agent spend uses
-  the `subagent` role. The merged Markdown and schema 1 JSON renderers remain
-  unchanged; spend display and persona integration are deferred.
+- Subjects use their last activity date. Rebuilds retain prior membership, and a
+  pattern's session count includes each session once, even when a rebuild is
+  the first to find the pattern in it. Dry runs write nothing.
+- Pre-upgrade snapshots don't say which sessions counted. Missed sessions stay
+  uncounted only if the pattern's first-to-last-seen range covers that day. An
+  error absent from the last pre-upgrade build can count again if it returns.
+- Frozen snapshots retain findings. Snapshots from earlier versions also hold
+  usage totals and archive spend, which nothing reads. Persona integration is
+  deferred.
 - The runner respects the merged finding pipeline's skipped-session marker. It
   derives seat labels from configured paths without a dimensions table or
   changes to detector fingerprints. Generic diagnostic subjects remain an

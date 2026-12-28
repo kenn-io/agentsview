@@ -10,14 +10,15 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 type sessionListDocument struct {
@@ -29,7 +30,7 @@ const machineFilterHelp = "Exact machine IDs or aliases (comma-separated), or on
 
 const outcomeFilterHelp = "Filter by outcome (comma-separated: completed,abandoned,errored,unknown)"
 
-func validateSessionFilters(date, from, to, activeSince, outcome, grade string) error {
+func validateSessionDates(date, from, to, activeSince string) error {
 	for _, f := range []struct{ flag, value string }{
 		{"date", date}, {"date-from", from}, {"date-to", to},
 	} {
@@ -39,6 +40,13 @@ func validateSessionFilters(date, from, to, activeSince, outcome, grade string) 
 	}
 	if activeSince != "" && !timeutil.IsValidTimestamp(activeSince) {
 		return cliValidationError(fmt.Errorf("invalid --active-since %q", activeSince), "use an RFC3339 timestamp such as 2026-12-01T09:00:00Z")
+	}
+	return nil
+}
+
+func validateSessionFilters(date, from, to, activeSince, outcome, grade string) error {
+	if err := validateSessionDates(date, from, to, activeSince); err != nil {
+		return err
 	}
 	for _, f := range []struct {
 		flag, value string
@@ -119,6 +127,7 @@ func newSessionListCommand() *cobra.Command {
 				GitBranch:          gitBranch,
 				Agent:              agent,
 				Date:               date,
+				Timezone:           localTimezone(),
 				DateFrom:           dateFrom,
 				DateTo:             dateTo,
 				ActiveSince:        activeSince,
@@ -238,15 +247,15 @@ func newSessionListCommand() *cobra.Command {
 	flags.StringVar(&agent, "agent", "",
 		"Filter by agent (claude, codex, cursor, ...)")
 	flags.StringVar(&date, "date", "",
-		"Filter sessions active on YYYY-MM-DD")
+		"Filter sessions active on YYYY-MM-DD (local time)")
 	flags.StringVar(&dateFrom, "date-from", "",
-		"Filter sessions active on or after YYYY-MM-DD")
+		"Filter sessions active on or after YYYY-MM-DD (local time)")
 	flags.StringVar(&dateTo, "date-to", "",
-		"Filter sessions active on or before YYYY-MM-DD")
+		"Filter sessions active on or before YYYY-MM-DD (local time)")
 	flags.StringVar(&activeSince, "active-since", "",
 		"Filter sessions active since RFC3339 timestamp")
 	flags.StringVar(&since, "since", "",
-		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD")
+		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD (local time)")
 	flags.IntVar(&minMessages, "min-messages", 0,
 		"Minimum total message count")
 	flags.IntVar(&maxMessages, "max-messages", 0,
@@ -373,9 +382,9 @@ const sessionNameWidth = 44
 // humanized AGE since last activity, AGENT, PROJECT, BRANCH, MSGS, NAME,
 // and a ~-collapsed CWD. now and home are passed in so output is
 // deterministic under test. A trailing hint is printed when another page is
-// available. Prints "(no sessions)" for empty lists. Every session-derived
-// string is run through sanitizeTerminal so untrusted DB rows cannot drive
-// terminal escape sequences.
+// available. Prints "(no sessions)" for empty lists. WriteTable and the hint
+// sanitize session-derived strings so untrusted DB rows cannot drive terminal
+// escape sequences.
 func printSessionListHuman(
 	w io.Writer, list *service.SessionList, now time.Time, home string,
 ) error {
@@ -383,28 +392,27 @@ func printSessionListHuman(
 		fmt.Fprintln(w, "(no sessions)")
 		return nil
 	}
-	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "\tID\tAGE\tAGENT\tPROJECT\tBRANCH\tMSGS\tMODELS\tNAME\tCWD")
+	rows := [][]string{{"", "ID", "AGE", "AGENT", "PROJECT", "BRANCH", "MSGS", "MODELS", "NAME", "CWD"}}
 	for _, s := range list.Sessions {
 		marker := ""
 		if isSessionRecentlyActive(s, now) {
 			marker = activeMarker
 		}
 		name := truncName(sessionDisplayName(s), sessionNameWidth)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+		rows = append(rows, []string{
 			marker,
-			sanitizeTerminal(s.ID),
+			s.ID,
 			humanizeSessionAge(s, now),
-			sanitizeTerminal(orEmDash(s.Agent)),
-			sanitizeTerminal(orEmDash(s.Project)),
-			sanitizeTerminal(orEmDash(s.GitBranch)),
-			s.MessageCount,
-			sanitizeTerminal(sessionModelsCell(s.Models, !list.ModelsAvailable)),
-			sanitizeTerminal(name),
-			sanitizeTerminal(collapseHome(s.Cwd, home)),
-		)
+			orEmDash(s.Agent),
+			orEmDash(s.Project),
+			orEmDash(s.GitBranch),
+			strconv.Itoa(s.MessageCount),
+			sessionModelsCell(s.Models, !list.ModelsAvailable),
+			name,
+			collapseHome(s.Cwd, home),
+		})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
 	}
 	if list.NextCursor != "" {

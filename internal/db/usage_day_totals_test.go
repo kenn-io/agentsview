@@ -291,3 +291,17 @@ func usageDayTotalsFilterCases() []struct {
 		{"active since", func(f *UsageFilter) { f.ActiveSince = "2026-08-06T00:00:00Z" }},
 	}
 }
+
+func TestUsageDayTotalsReasoningOnly(t *testing.T) {
+	d := testDB(t)
+	const id = "copilot:reasoning"
+	insertSession(t, d, id, "proj", func(s *Session) { s.Agent = "copilot"; s.StartedAt = new("2026-05-20T10:00:00Z") })
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{{
+		Source: "shutdown", Model: "custom-unknown", ReasoningTokens: 100, OccurredAt: "2026-05-20T10:10:00Z", DedupKey: id,
+	}}))
+	filter := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC", Breakdowns: true}
+	warmJournaledUsage(t, d, filter)
+	result, err := d.getDailyUsageUncached(t.Context(), filter)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"custom-unknown"}, result.UnpricedModels)
+}

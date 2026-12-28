@@ -14,7 +14,7 @@ import (
 )
 
 // Kimi stores each session as a wire.jsonl transcript under a per-workspace
-// directory, with subagent transcripts nested under an "agents" subdirectory.
+// directory, with nested wires in agents/ and subagents/.
 // It is a directory-of-files provider: discovery, watching, change
 // classification, and fingerprinting come from JSONLSourceSet. The ParseFile
 // option makes that source set a full SourceSet so it rides the generic
@@ -63,6 +63,10 @@ func kimiParseFile(
 	}
 	if sess == nil {
 		return nil, nil, nil
+	}
+	if parts := strings.Split(sess.ID, ":"); len(parts) == 5 && parts[2] == "subagents" {
+		sess.ParentSessionID = "kimi:" + parts[1] + ":" + parts[3]
+		sess.RelationshipType = RelSubagent
 	}
 	title, err := kimiSessionTitle(path)
 	if err != nil {
@@ -131,7 +135,7 @@ func isKimiSourcePath(root, path string) bool {
 	case 3:
 		return kimiIDComponentsValid(parts[0], parts[1])
 	case 5:
-		return parts[2] == "agents" &&
+		return (parts[2] == "agents" || parts[2] == "subagents") &&
 			kimiIDComponentsValid(parts[0], parts[1], parts[3])
 	default:
 		return false

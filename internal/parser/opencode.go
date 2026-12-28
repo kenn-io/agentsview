@@ -1527,11 +1527,6 @@ func finishOpenCodeSessionContext(
 		project = "unknown"
 	}
 
-	parentID := ""
-	if s.parentID != "" {
-		parentID = "opencode:" + s.parentID
-	}
-
 	startedAt := millisToTime(s.timeCreated)
 	endedAt := millisToTime(s.timeUpdated)
 
@@ -1548,7 +1543,6 @@ func finishOpenCodeSessionContext(
 		Machine:          machine,
 		Agent:            AgentOpenCode,
 		Cwd:              cwd,
-		ParentSessionID:  parentID,
 		FirstMessage:     firstMsg,
 		SessionName:      sessionName,
 		StartedAt:        startedAt,
@@ -1559,6 +1553,13 @@ func finishOpenCodeSessionContext(
 			Path:  filePath,
 			Mtime: fileMtime,
 		},
+	}
+
+	// OpenCode sets parentID for delegated work. Forks copy messages
+	// into a new session without setting parentID.
+	if s.parentID != "" {
+		sess.ParentSessionID = "opencode:" + s.parentID
+		sess.RelationshipType = RelSubagent
 	}
 
 	accumulateMessageTokenUsage(sess, parsed)
@@ -1770,6 +1771,16 @@ func normalizeOpenCodeRole(role string) RoleType {
 	}
 }
 
+func openCodeAttachment(name, mime string) string {
+	if strings.HasPrefix(mime, "image/") {
+		if name == "" {
+			return imageMarker
+		}
+		return imageMarker + "\n[Attachment: " + name + "]"
+	}
+	return "[Attachment: " + firstNonEmptyJSONLString(name, mime) + "]"
+}
+
 func buildOpenCodeMessage(
 	ctx context.Context,
 	ordinal int,
@@ -1791,6 +1802,11 @@ func buildOpenCodeMessage(
 	for _, p := range parts {
 		partType := extractOpenCodePartType(p.data)
 		switch partType {
+		case "file":
+			if role != RoleUser {
+				continue
+			}
+			texts = append(texts, openCodeAttachment(gjson.Get(p.data, "filename").Str, gjson.Get(p.data, "mime").Str))
 		case "text":
 			d := decodeOpenCodeText(p.data)
 			text := d.Text
@@ -1899,8 +1915,16 @@ type openCodeToolState struct {
 
 // openCodeToolMetadata holds the optional metadata from a tool state.
 type openCodeToolMetadata struct {
-	Exit        int  `json:"exit"`
-	Interrupted bool `json:"interrupted"`
+	SessionID   string `json:"sessionId"`
+	Exit        int    `json:"exit"`
+	Interrupted bool   `json:"interrupted"`
+}
+
+func openCodeSubagentID(metadata []byte, key string) string {
+	if id := gjson.GetBytes(metadata, key).Str; id != "" {
+		return "opencode:" + id
+	}
+	return ""
 }
 
 func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCall {
@@ -1955,6 +1979,10 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 		Category:  NormalizeToolCategory(d.ToolName),
 		InputJSON: inputJSON,
 		SkillName: skillName,
+	}
+
+	if d.ToolName == "task" && metadata.SessionID != "" {
+		tc.SubagentSessionID = "opencode:" + metadata.SessionID
 	}
 
 	// OpenCode records model calls to unknown or malformed tools as a

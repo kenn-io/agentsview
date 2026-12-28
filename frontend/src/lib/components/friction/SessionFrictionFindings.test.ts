@@ -102,6 +102,13 @@ describe("SessionFrictionFindings", () => {
           message_ordinal: 7,
           seq: 3,
         }),
+        finding({
+          kind: "workaround",
+          detector: "workaround",
+          text: "Introduction",
+          evidence: "Use CSV for now.",
+          seq: 4,
+        }),
       ],
       next_cursor: "",
     });
@@ -117,7 +124,9 @@ describe("SessionFrictionFindings", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     const rows = document.querySelectorAll(".finding-row");
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
+    expect(rows[4]!.textContent).toContain("Use CSV for now.");
+    expect(rows[4]!.textContent).not.toContain("Introduction");
     expect(rows[0]!.querySelector(".kind")?.textContent).toBe("Correction");
     expect(rows[0]!.textContent).not.toContain("correction.coding");
     expect(rows[0]!.textContent).toContain("no, use the other flag");

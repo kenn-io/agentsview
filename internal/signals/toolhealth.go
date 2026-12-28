@@ -46,6 +46,10 @@ type ToolHealthSignals struct {
 }
 
 var (
+	codexShellExitRe = regexp.MustCompile(`\AExit code: (-?\d+)\nWall time: `)
+	codexExitRe      = regexp.MustCompile(
+		`\A(?:Chunk ID: [^\n]*\n)?(?:Wall time: [^\n]*\n)?Process exited with code (-?\d+)(?:\n|$)`,
+	)
 	goRoutineRe  = regexp.MustCompile(`goroutine \d+`)
 	exitStatusRe = regexp.MustCompile(
 		`exit (?:status|code) ([1-9]\d*)`,
@@ -75,21 +79,31 @@ func IsFailure(c ToolCallRow) bool {
 	if c.ContentFailureKnown || c.ContentFailure {
 		return c.ContentFailure
 	}
-	return isContentFailure(c.Category, c.ResultContent)
+	return isContentFailure(c.Category, c.ToolName, c.ResultContent)
 }
 
-func isContentFailure(category, content string) bool {
+func isContentFailure(category, toolName, content string) bool {
 	switch category {
 	case "Bash":
-		return isBashFailure(content)
+		return isBashFailure(toolName, content)
 	case "Edit", "Write":
-		return strings.Contains(content, "FAILED")
+		return strings.HasPrefix(content, "FAILED")
 	default:
 		return false
 	}
 }
 
-func isBashFailure(content string) bool {
+func isBashFailure(toolName, content string) bool {
+	switch toolName {
+	case "shell_command", "shell":
+		if match := codexShellExitRe.FindStringSubmatch(content); match != nil {
+			return match[1] != "0"
+		}
+	case "exec_command", "write_stdin":
+		if match := codexExitRe.FindStringSubmatch(content); match != nil {
+			return match[1] != "0"
+		}
+	}
 	if strings.Contains(content, "command not found") {
 		return true
 	}
@@ -224,10 +238,7 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 		if call.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
 			continue
 		}
-		id := ""
-		if call.ToolName == "apply_patch" {
-			id = patchPathSuffix.ReplaceAllString(call.ToolUseID, "")
-		}
+		id := PatchID(call.ToolName, call.ToolUseID)
 		if id != "" && id == previousPatch && provider[len(provider)-1].MessageOrdinal == call.MessageOrdinal {
 			mergePatchRow(&provider[len(provider)-1], call)
 			continue
@@ -239,6 +250,38 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 }
 
 var patchPathSuffix = regexp.MustCompile(`#[0-9]+$`)
+
+// PatchID strips a patch path suffix and returns an empty ID for other tools.
+func PatchID(name, id string) string {
+	if name == "patch" {
+		return id
+	}
+	if name != "apply_patch" {
+		return ""
+	}
+	return patchPathSuffix.ReplaceAllString(id, "")
+}
+
+type patchKey struct {
+	message int64
+	id      string
+}
+
+// SeenPatches tracks file rows already counted for a provider call.
+type SeenPatches map[patchKey]bool
+
+func (seen SeenPatches) Duplicate(message int64, name, id string) bool {
+	patch := PatchID(name, id)
+	if patch == "" {
+		return false
+	}
+	key := patchKey{message, patch}
+	if seen[key] {
+		return true
+	}
+	seen[key] = true
+	return false
+}
 
 // mergePatchRow folds another file's row into its patch call. The row with
 // the result wins; InputJSON joins each distinct input so retries compare

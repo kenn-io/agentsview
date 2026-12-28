@@ -120,6 +120,32 @@ func TestFileCreatesTheIssueOnceAndLinksIt(t *testing.T) {
 	assert.Len(t, s.RequestsMatching(http.MethodPost, "/issues"), 1, "a linked pattern is never filed twice")
 }
 
+func TestFileShortensWindowsHomeDirectories(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, text, want string }{
+		{"one word", `no, open C:\Users\Quinta\app\cfg.yml`, `no, open ~\app\cfg.yml`},
+		{"space", `no, open C:\Users\Quinta Vexford\app\cfg.yml`, `no, open ~\app\cfg.yml`},
+		{"apostrophe", `no, open C:\Users\Quinta O'Vex\app\cfg.yml`, `no, open ~\app\cfg.yml`},
+		{"JSON string", `no, open "C:\\Users\\Quinta Vexford\\app"`, `no, open "~\\app"`},
+		{"forward slashes", `no, open C:/Users/Quinta Vexford/app`, `no, open ~/app`},
+		{"no separator after the name", `no, use C:\Users\Quinta and /srv/app`, `no, use ~ and /srv/app`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := katatest.New(t)
+			sig := correction
+			sig.Text = tt.text
+			f, _ := newFiler(t, s, katatest.DefaultProjectName, sig)
+			res, err := f.File(t.Context(), sig.Fingerprint())
+			require.NoError(t, err)
+			is := mustIssue(t, s, res.Link.IssueUID)
+			assert.Contains(t, is.Body, tt.want)
+			assert.NotContains(t, is.Title+is.Body, "Quinta")
+			assert.NotContains(t, is.Title+is.Body, "Vex")
+		})
+	}
+}
+
 func TestFileLinksTheIssueKataAlreadyHolds(t *testing.T) {
 	s := katatest.New(t)
 	f, d := newFiler(t, s, katatest.DefaultProjectName, correction)
@@ -252,12 +278,41 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 		keyCut string
 	}{
 		{
+			name: "short_workaround_evidence", kept: "Workaround:切换打印机。",
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "workaround",
+				Text: strings.Repeat("a", 200), Evidence: "Workaround:切换打印机。",
+			},
+		},
+		{
+			// Saved before friction-v9, which cut at 200 runes with no marker.
+			name: "unmarked_workaround_credential", secret: "s3cretP4ss", kept: "I'll use the admin login for now",
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now",
+				Text: friction.TruncateRunes("I'll use the admin login for now "+strings.Repeat("x", 140)+" "+url, 200),
+			},
+		},
+		{
+			name: "uncut_long_workaround", kept: "for now, keep the last word",
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now",
+				Text: strings.Repeat("a", 167) + " for now, keep the last word",
+			},
+		},
+		{
+			name: "workaround_evidence_escaped_key", secret: pemBody[:20], kept: "Use CSV for now",
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now", Text: strings.Repeat("a", 200),
+				Evidence: friction.TruncateWithMarker("Use CSV for now "+strings.Repeat("x", 120)+" "+strings.ReplaceAll(block, "\n", `\n`), 200),
+			},
+		},
+		{
 			// The workaround detector keeps 200 runes: the password, not
 			// the host that marks it as a credential.
 			name: "workaround_credential", secret: "s3cretP4ss", kept: "I'll use the admin login for now",
 			sig: friction.Signal{
 				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now",
-				Text: friction.TruncateRunes("I'll use the admin login for now "+strings.Repeat("x", 140)+" "+url, 200),
+				Text: friction.TruncateWithMarker("I'll use the admin login for now "+strings.Repeat("x", 140)+" "+url, 200),
 			},
 		},
 		{
@@ -280,15 +335,20 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 				sig = keyErrorCutAfter(t, tt.keyCut)
 			}
 			sig.SubjectID, sig.SubjectKind, sig.Ordinal = "claude:s1", friction.SubjectSession, new(4)
-			require.Contains(t, sig.Text, tt.secret, "the stored text holds the secret")
+
 			s := katatest.New(t)
 			f, _ := newFiler(t, s, katatest.DefaultProjectName, sig)
 
 			req, err := f.Preview(t.Context(), sig.Fingerprint())
 			require.NoError(t, err)
+			assert.Contains(t, req.Body, tt.kept)
+			if tt.secret == "" {
+				assert.NotContains(t, req.Body, "[truncated]")
+				return
+			}
+			require.Contains(t, sig.Text+sig.Evidence, tt.secret, "the stored text holds the secret")
 			assert.NotContains(t, req.Title, tt.secret)
 			assert.NotContains(t, req.Body, tt.secret)
-			assert.Contains(t, req.Body, tt.kept, "text before the cut is still filed")
 			assert.Contains(t, req.Body, "[truncated]")
 		})
 	}
@@ -497,4 +557,17 @@ func TestLinkWritesRunInsideTheExclusiveSection(t *testing.T) {
 	rep, err := f.Reconcile(t.Context(), filing.Policy{Kinds: []friction.Kind{friction.KindError}, Since: digestDate})
 	require.NoError(t, err)
 	assert.Equal(t, filing.ReconcileReport{Retry: 1}, rep)
+}
+
+func TestWorkaroundSentenceBoundary(t *testing.T) {
+	const sentence = "Workaround:切换打印机。"
+	sig := friction.Signal{
+		Kind: friction.KindWorkaround, Detector: "workaround", Label: "workaround",
+		SubjectID: "claude:s1", SubjectKind: friction.SubjectSession, Ordinal: new(4),
+		Text: friction.TruncateWithMarker(sentence+strings.Repeat("字", 200), 200),
+	}
+	f, _ := newFiler(t, katatest.New(t), katatest.DefaultProjectName, sig)
+	req, err := f.Preview(t.Context(), sig.Fingerprint())
+	require.NoError(t, err)
+	assert.Contains(t, req.Body, sentence+friction.TruncatedMarker)
 }

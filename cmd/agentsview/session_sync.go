@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sync"
@@ -113,6 +114,9 @@ func classifySyncArg(arg string) service.SyncInput {
 	fi, err := os.Stat(arg)
 	if err != nil || !fi.Mode().IsRegular() {
 		return service.SyncInput{ID: arg}
+	}
+	if abs, err := pathutil.AbsoluteInputPath(arg); err == nil {
+		arg = abs
 	}
 	return service.SyncInput{Path: arg}
 }

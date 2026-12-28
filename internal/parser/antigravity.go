@@ -126,7 +126,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	// matters only when the transcript must stand in for the database, so it
 	// is held until then.
 	brainPath := antigravityBrainTranscriptPath(root, id)
-	brainEntries, brainErr := readAntigravityBrainTranscript(brainPath)
+	brainEntries, skipped, brainErr := readAntigravityBrainTranscript(brainPath)
 	if os.IsNotExist(brainErr) {
 		brainErr = nil
 	}
@@ -202,14 +202,11 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	var firstMessage string
 	var userCount int
 	var startedAt, endedAt time.Time
-	for _, m := range messages {
+	for i, m := range messages {
 		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
-				firstMessage = truncate(
-					strings.ReplaceAll(m.Content, "\n", " "),
-					300,
-				)
+				firstMessage = antigravityNameFromMessage(&messages[i])
 			}
 		}
 		if !m.Timestamp.IsZero() {
@@ -244,6 +241,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	}
 
 	sess := &ParsedSession{
+		MalformedLines:     skipped,
 		ID:                 antigravityIDPrefix + id,
 		Project:            project,
 		Machine:            machine,
@@ -521,7 +519,7 @@ func restoreAntigravityClearedToolCalls(steps []antigravityLoadedStep) {
 		headersOnly := p.msg.Content == antigravityToolHeaders(p.msg.ToolCalls)
 		if headersOnly {
 			call.Rendering = formatToolHeader(
-				call.Category, agyToolDetail(call.ToolName, call.InputJSON),
+				call.Category, agyToolDetail(call),
 			)
 		}
 		p.msg.ToolCalls = append(p.msg.ToolCalls, call)
@@ -554,12 +552,7 @@ func antigravityStepRanCall(fields []agProtoField) ParsedToolCall {
 		return ParsedToolCall{}
 	}
 	name := agProtoNestedString(call, agChatToolCallNameField)
-	return ParsedToolCall{
-		ToolUseID: agProtoNestedString(call, agChatToolCallIDField),
-		ToolName:  name,
-		Category:  NormalizeToolCategory(name),
-		InputJSON: agProtoNestedString(call, agChatToolCallArgumentsField),
-	}
+	return antigravityToolCall(agProtoNestedString(call, agChatToolCallIDField), name, agProtoNestedString(call, agChatToolCallArgumentsField))
 }
 
 type antigravityGenerationMetadata struct {
@@ -1539,19 +1532,14 @@ func decodeAntigravityPlannerResponse(
 		if id == "" {
 			id = fmt.Sprintf("ag-step-%d-%d", step.idx, len(calls))
 		}
-		calls = append(calls, ParsedToolCall{
-			ToolUseID: id,
-			ToolName:  name,
-			Category:  NormalizeToolCategory(name),
-			InputJSON: agProtoNestedString(call, agChatToolCallArgumentsField),
-		})
+		calls = append(calls, antigravityToolCall(id, name, agProtoNestedString(call, agChatToolCallArgumentsField)))
 	}
 	content := response
 	if content == "" && len(calls) > 0 {
 		for i := range calls {
 			calls[i].Rendering = formatToolHeader(
 				calls[i].Category,
-				agyToolDetail(calls[i].ToolName, calls[i].InputJSON),
+				agyToolDetail(calls[i]),
 			)
 		}
 		content = antigravityToolHeaders(calls)

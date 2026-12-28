@@ -15,7 +15,14 @@ describe("date range selector presets", () => {
   it("uses earliest session date for all-time preset", () => {
     vi.setSystemTime(new Date("2026-04-25T12:00:00Z"));
 
-    expect(presetRange(0, "2024-02-03T04:05:06Z")).toEqual({
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      expect(allFromDate("2024-02-03")).toBe("2024-02-03");
+      expect(allFromDate("2024-02-03T04:05:06Z")).toBe("2024-02-02");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(presetRange(0, "2024-02-03")).toEqual({
       from: "2024-02-03",
       to: "2026-04-25",
     });
@@ -37,12 +44,12 @@ describe("date range selector presets", () => {
   it("uses rolling state to avoid duplicate active presets", () => {
     vi.setSystemTime(new Date("2026-04-25T12:00:00Z"));
 
-    expect(activePresetDays("2026-04-18", "2026-04-25", "2026-04-18T00:00:00Z", 7, false)).toBe(7);
+    expect(activePresetDays("2026-04-18", "2026-04-25", "2026-04-18", 7, false)).toBe(7);
   });
 
   it("uses all-time when a pinned range matches all sessions", () => {
     vi.setSystemTime(new Date("2026-04-25T12:00:00Z"));
 
-    expect(activePresetDays("2026-04-18", "2026-04-25", "2026-04-18T00:00:00Z", 7, true)).toBe(0);
+    expect(activePresetDays("2026-04-18", "2026-04-25", "2026-04-18", 7, true)).toBe(0);
   });
 });

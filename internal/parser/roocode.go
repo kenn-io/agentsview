@@ -96,7 +96,7 @@ func parseRooCodeSession(
 	model := historyItem.APIConfigName
 
 	// Read and parse ui_messages.json (may not exist for empty sessions).
-	parsedMessages, peakCtx, maxTS, err := parseRooCodeMessages(
+	parsedMessages, peakCtx, maxTS, legacyCache, err := parseRooCodeMessages(
 		ctx, messagesPath, model,
 	)
 	if err != nil && !os.IsNotExist(err) {
@@ -245,9 +245,8 @@ func parseRooCodeSession(
 	// history_item's tokensIn and tokensOut are CUMULATIVE totals
 	// across all API requests. We map tokensOut to TotalOutputTokens
 	// (cumulative output) and use the peak from api_req_started
-	// entries (extracted above) for PeakContextTokens. Cumulative
-	// tokensIn is still reported through the usage event's
-	// InputTokens field for cost accounting.
+	// entries (extracted above) for PeakContextTokens. Split cached tokens out of the
+	// cumulative input count for pricing, except on old tasks.
 	if peakCtx > 0 {
 		sess.PeakContextTokens = peakCtx
 		sess.HasPeakContextTokens = true
@@ -287,7 +286,8 @@ func parseRooCodeSession(
 			DedupKey: "session:" + sessionID,
 		}
 		if historyItem.TokensIn > 0 {
-			event.InputTokens = historyItem.TokensIn
+			includedCache := max(0, historyItem.CacheReads+historyItem.CacheWrites-legacyCache)
+			event.InputTokens = uncachedInput(historyItem.TokensIn, includedCache, 0)
 		}
 		if historyItem.TokensOut > 0 {
 			event.OutputTokens = historyItem.TokensOut
@@ -322,6 +322,13 @@ func parseRooCodeSession(
 	return sess, parsedMessages, nil
 }
 
+// Roo Code and legacy Kilo stored Anthropic input without cache before
+// 416fa5727e. Later requests can still come from older installations.
+func rooLegacyInput(ts int64, protocol string, total, cache int) bool {
+	change := time.Date(2025, time.October, 31, 19, 14, 29, 0, time.UTC).UnixMilli()
+	return total < cache || (protocol == "anthropic" && ts > 0 && ts < change)
+}
+
 // parseRooCodeMessages reads and parses ui_messages.json into ParsedMessages.
 // Returns nil, nil, 0 when the file does not exist (empty sessions).
 // Also returns peakContextTokens: the maximum per-request tokensIn from
@@ -340,10 +347,10 @@ func parseRooCodeSession(
 //     skipped.
 func parseRooCodeMessages(
 	ctx context.Context, path string, model string,
-) ([]ParsedMessage, int, time.Time, error) {
+) ([]ParsedMessage, int, time.Time, int, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, 0, time.Time{}, err
+		return nil, 0, time.Time{}, 0, err
 	}
 
 	var rawMessages []jsontext.Value
@@ -351,7 +358,7 @@ func parseRooCodeMessages(
 		// Try parsing as a single message.
 		var single rooCodeMessage
 		if err2 := json.Unmarshal(data, &single); err2 != nil {
-			return nil, 0, time.Time{}, fmt.Errorf(
+			return nil, 0, time.Time{}, 0, fmt.Errorf(
 				"parsing ui_messages.json: %w", err,
 			)
 		}
@@ -362,6 +369,7 @@ func parseRooCodeMessages(
 	ordinal := 0
 	isFirst := true
 	peakCtx := 0
+	legacyCache := 0
 	// maxTS tracks the latest raw transcript timestamp across all
 	// parsed messages, including paired command/MCP responses that are
 	// consumed during pairing and never emitted as standalone messages.
@@ -403,12 +411,14 @@ func parseRooCodeMessages(
 			if msg.Say == "api_req_started" && msg.Text != "" {
 				var reqData map[string]any
 				if json.Unmarshal([]byte(msg.Text), &reqData) == nil {
-					ctx := floatInt(reqData["tokensIn"]) +
-						floatInt(reqData["cacheReads"]) +
-						floatInt(reqData["cacheWrites"])
-					if ctx > peakCtx {
-						peakCtx = ctx
+					total := floatInt(reqData["tokensIn"])
+					cache := floatInt(reqData["cacheReads"]) + floatInt(reqData["cacheWrites"])
+					protocol, _ := reqData["apiProtocol"].(string)
+					if rooLegacyInput(msg.Timestamp, protocol, total, cache) {
+						legacyCache += cache
+						total += cache
 					}
+					peakCtx = max(peakCtx, total)
 				}
 			}
 			continue
@@ -775,7 +785,7 @@ func parseRooCodeMessages(
 	// last activity was a command).
 	finalizeRooCommandStream(parsedMessages, pendingCmdMsgIdx, pendingCmdErrored)
 
-	return parsedMessages, peakCtx, maxTS, nil
+	return parsedMessages, peakCtx, maxTS, legacyCache, nil
 }
 
 // finalizeRooCommandStream closes a streamed command_output sequence by

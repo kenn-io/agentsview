@@ -20,9 +20,11 @@ syncing never pays that cost. If a daemon owns the archive, the build runs
 through the daemon and finishes even if the command is interrupted; the next
 `changes` call reads the index or waits for it. If the daemon stops during the
 build, the next call starts it again. Without a daemon, the build runs directly.
-If you try to read a message before that first `changes` call, the command fails
-without returning a checkpoint. Existing session and reporting exports keep
-their current formats.
+While the daemon re-reads some agents' files after an update, a first `changes`
+or `session` call or [live stream](#follow-changes-live) connection fails with a
+message to retry after it finishes. If you try to read a message before that
+first `changes` call, the command fails without returning a checkpoint. Existing
+session and reporting exports keep their current formats.
 
 Version 0.44.0 also fixes how Codex prompts are stored. Before you run read-only
 exports on an existing archive, let the normal startup resync refresh those
@@ -300,7 +302,8 @@ Record details:
   `header`.
 - Each `text` record has `message_id`, `offset`, and a UTF-8-safe chunk of at
   most `--max-bytes` bytes. The default limit is 65,536 bytes.
-- A deleted message appears as a tombstone record with no text.
+- A deleted message appears as a tombstone record with no text. So does a
+  message that you took back with a rewind.
 
 The stream contains the same session and message changes for this session that a
 full `changes` walk would list at the header's `revision`. Every session and

@@ -355,8 +355,7 @@ func TestCollidingFileDeletionMarksOnlyItsRow(t *testing.T) {
 }
 
 // Deleting or trashing the base never deletes the derived transcript or refills
-// the base from it. Trashing the base hides the linked session from the sidebar;
-// permanent deletion promotes it to a top-level entry.
+// the base from it. In both cases, the linked session gets its own sidebar row.
 func TestUserDeletedBaseKeepsCollidingFileSeparate(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -382,12 +381,8 @@ func TestUserDeletedBaseKeepsCollidingFileSeparate(t *testing.T) {
 				assertSessionMessageCount(t, env.db, altID, 1)
 				index, err := env.db.GetSidebarSessionIndex(t.Context(), db.SessionFilter{})
 				require.NoError(t, err)
-				if tt.name == "trashed" {
-					assert.Empty(t, index.Sessions)
-				} else {
-					require.Len(t, index.Sessions, 1)
-					assert.Equal(t, altID, index.Sessions[0].ID)
-				}
+				require.Len(t, index.Sessions, 1)
+				assert.Equal(t, altID, index.Sessions[0].ID)
 				base, err := env.db.GetSessionFull(t.Context(), collisionBaseID)
 				require.NoError(t, err)
 				if base != nil {

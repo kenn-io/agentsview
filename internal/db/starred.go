@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -95,11 +97,21 @@ func (db *DB) ListStarredSessionIDs(
 func (db *DB) ListStarredSessionIDsForScope(
 	ctx context.Context, projects, excludeProjects []string,
 ) ([]string, error) {
+	stars, err := db.StarTimesForScope(ctx, projects, excludeProjects)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(stars)), nil
+}
+
+// StarTimesForScope maps session IDs to the creation time of each current star.
+func (db *DB) StarTimesForScope(
+	ctx context.Context, projects, excludeProjects []string,
+) (map[string]string, error) {
 	where, args := curationScopeWhere("s", projects, excludeProjects)
 	rows, err := db.getReader().QueryContext(ctx,
-		`SELECT ss.session_id FROM starred_sessions ss
-		 JOIN sessions s ON s.id = ss.session_id`+where+
-			` ORDER BY ss.session_id`,
+		`SELECT ss.session_id, ss.created_at FROM starred_sessions ss
+		 JOIN sessions s ON s.id = ss.session_id`+where,
 		args...,
 	)
 	if err != nil {
@@ -107,15 +119,15 @@ func (db *DB) ListStarredSessionIDsForScope(
 	}
 	defer rows.Close()
 
-	var ids []string
+	stars := make(map[string]string)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, created string
+		if err := rows.Scan(&id, &created); err != nil {
 			return nil, fmt.Errorf("scanning scoped starred session: %w", err)
 		}
-		ids = append(ids, id)
+		stars[id] = created
 	}
-	return ids, rows.Err()
+	return stars, rows.Err()
 }
 
 // curationScopeWhere builds a " WHERE ..." clause (with a leading space, ""

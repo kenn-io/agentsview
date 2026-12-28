@@ -52,6 +52,32 @@ func findQwenTestSourceFile(tb testing.TB, root, rawID string) string {
 	return source.DisplayPath
 }
 
+func TestParseQwenSessionSeparateThinkingTokens(t *testing.T) {
+	content := `{"uuid":"a1","sessionId":"thinking","type":"assistant","message":{"role":"model","parts":[{"text":"Considering options","thought":true}]},"usageMetadata":{"promptTokenCount":100,"thoughtsTokenCount":20,"totalTokenCount":120}}`
+	for _, tc := range []struct {
+		name     string
+		path     string
+		messages int
+		output   int
+	}{
+		{"candidates present", "testdata/data-version-corpus/qwen/project/chats/session-thinking.jsonl", 2, 5100},
+		{"candidates omitted", createTestFile(t, "qwen-session.jsonl", content), 1, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess, msgs, err := parseQwenTestSession(t, tc.path, "", "local")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			require.Len(t, msgs, tc.messages)
+			reply := msgs[len(msgs)-1]
+			assert.True(t, reply.HasOutputTokens)
+			assert.Equal(t, tc.output, reply.OutputTokens)
+			assert.Equal(t, tc.output, sess.TotalOutputTokens)
+			require.Len(t, sess.UsageEvents, 1)
+			assert.Equal(t, tc.output, sess.UsageEvents[0].OutputTokens)
+		})
+	}
+}
+
 func TestParseQwenSession(t *testing.T) {
 	t.Parallel()
 
@@ -93,12 +119,6 @@ func TestParseQwenSession(t *testing.T) {
 	assert.Equal(t, 47, msgs[1].OutputTokens)
 	assert.True(t, msgs[1].HasContextTokens)
 	assert.Equal(t, 18009, msgs[1].ContextTokens)
-	require.NotEmpty(t, msgs[1].TokenUsage)
-	// Normalized input_tokens is the uncached remainder
-	// (promptTokenCount - cachedContentTokenCount).
-	assert.Equal(t, int64(17997), gjson.GetBytes(msgs[1].TokenUsage, "input_tokens").Int())
-	assert.Equal(t, int64(47), gjson.GetBytes(msgs[1].TokenUsage, "output_tokens").Int())
-	assert.Equal(t, int64(12), gjson.GetBytes(msgs[1].TokenUsage, "cache_read_input_tokens").Int())
 }
 
 // TestParseQwenSession_CoalescesToolCallOnlyAssistants verifies that a
@@ -111,7 +131,7 @@ func TestParseQwenSession_CoalescesToolCallOnlyAssistants(t *testing.T) {
 
 	content := `{"uuid":"u1","sessionId":"sess-coalesce","timestamp":"2026-05-15T10:26:54.209Z","type":"user","cwd":"/work","message":{"role":"user","parts":[{"text":"Find the bug"}]}}
 {"uuid":"u2","sessionId":"sess-coalesce","timestamp":"2026-05-15T10:26:55.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Looking at the code first.","thought":true},{"functionCall":{"id":"c1","name":"read_file","args":{"path":"a.go"}}}]},"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":10,"cachedContentTokenCount":0}}
-{"uuid":"u3","sessionId":"sess-coalesce","timestamp":"2026-05-15T10:26:56.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Now searching.","thought":true},{"functionCall":{"id":"c2","name":"grep","args":{"q":"bug"}}}]},"usageMetadata":{"promptTokenCount":200,"candidatesTokenCount":20,"cachedContentTokenCount":50}}
+{"uuid":"u3","sessionId":"sess-coalesce","timestamp":"2026-05-15T10:26:56.000Z","type":"assistant","model":"other","message":{"role":"model","parts":[{"text":"Now searching.","thought":true},{"functionCall":{"id":"c2","name":"grep","args":{"q":"bug"}}}]},"usageMetadata":{"promptTokenCount":200,"candidatesTokenCount":20,"cachedContentTokenCount":50}}
 {"uuid":"u4","sessionId":"sess-coalesce","timestamp":"2026-05-15T10:26:57.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Putting it together.","thought":true},{"text":"The bug is on line 42."}]},"usageMetadata":{"promptTokenCount":300,"candidatesTokenCount":15,"cachedContentTokenCount":80}}`
 
 	path := createTestFile(t, "coalesce.jsonl", content)
@@ -141,18 +161,12 @@ func TestParseQwenSession_CoalescesToolCallOnlyAssistants(t *testing.T) {
 	assert.True(t, a.HasContextTokens)
 	assert.Equal(t, 300, a.ContextTokens, "max(prompt) across coalesced entries")
 
-	// Normalized input/cache usage sums across iterations so a turn
-	// with multiple tool-call API calls reports the total tokens that
-	// were billed, not just the peak call's contribution:
-	//   input_tokens = (100-0) + (200-50) + (300-80) = 470
-	//   cache_read_input_tokens = 0 + 50 + 80 = 130
-	require.NotEmpty(t, a.TokenUsage)
-	assert.Equal(t, int64(470),
-		gjson.GetBytes(a.TokenUsage, "input_tokens").Int())
-	assert.Equal(t, int64(45),
-		gjson.GetBytes(a.TokenUsage, "output_tokens").Int())
-	assert.Equal(t, int64(130),
-		gjson.GetBytes(a.TokenUsage, "cache_read_input_tokens").Int())
+	assert.Empty(t, a.TokenUsage)
+	assert.Equal(t, []ParsedUsageEvent{
+		{MessageOrdinal: &a.Ordinal, Source: "qwen", Model: "qwen", OccurredAt: "2026-05-15T10:26:55Z", DedupKey: "u2", InputTokens: 100, OutputTokens: 10},
+		{MessageOrdinal: &a.Ordinal, Source: "qwen", Model: "other", OccurredAt: "2026-05-15T10:26:56Z", DedupKey: "u3", InputTokens: 150, CacheReadInputTokens: 50, OutputTokens: 20},
+		{MessageOrdinal: &a.Ordinal, Source: "qwen", Model: "qwen", OccurredAt: "2026-05-15T10:26:57Z", DedupKey: "u4", InputTokens: 220, CacheReadInputTokens: 80, OutputTokens: 15},
+	}, sess.UsageEvents)
 
 	// Tool calls from each iteration aggregate onto the coalesced turn.
 	require.True(t, a.HasToolUse)
@@ -197,14 +211,6 @@ func TestParseQwenSession_TrailingToolCallOnlyAssistants(t *testing.T) {
 	assert.Contains(t, a.ThinkingText, "Re-running with verbose.")
 	assert.Equal(t, 12, a.OutputTokens, "5 + 7")
 	assert.Equal(t, 80, a.ContextTokens, "max(prompt) across coalesced entries")
-	// Summed normalized input/cache usage:
-	//   input_tokens = (50-0) + (80-10) = 120
-	//   cache_read_input_tokens = 0 + 10 = 10
-	require.NotEmpty(t, a.TokenUsage)
-	assert.Equal(t, int64(120),
-		gjson.GetBytes(a.TokenUsage, "input_tokens").Int())
-	assert.Equal(t, int64(10),
-		gjson.GetBytes(a.TokenUsage, "cache_read_input_tokens").Int())
 	require.True(t, a.HasToolUse)
 	require.Len(t, a.ToolCalls, 2)
 	assert.Equal(t, "shell", a.ToolCalls[0].ToolName)
@@ -248,9 +254,12 @@ func TestParseQwenSession_ToolUseRoundTrip(t *testing.T) {
 			assert.Equal(t, RoleAssistant, a.Role)
 			assert.Equal(t, "That's the file.", a.Content)
 			require.True(t, a.HasToolUse)
-			require.Len(t, a.ToolCalls, 1)
+			require.Len(t, a.ToolCalls, 2)
 			assert.Equal(t, "read_file", a.ToolCalls[0].ToolName)
 			assert.Equal(t, "c1", a.ToolCalls[0].ToolUseID)
+			assert.Equal(t, "skill", a.ToolCalls[1].ToolName)
+			assert.Equal(t, "c2", a.ToolCalls[1].ToolUseID)
+			assert.Equal(t, "review", a.ToolCalls[1].SkillName)
 			require.Len(t, a.ToolResults, 1)
 			tr := a.ToolResults[0]
 			assert.Equal(t, "c1", tr.ToolUseID)
@@ -258,14 +267,8 @@ func TestParseQwenSession_ToolUseRoundTrip(t *testing.T) {
 			// not be left empty by mismatched object-shape handling.
 			assert.Equal(t, "package main\n", DecodeContent(tr.ContentRaw))
 			assert.Equal(t, len("package main\n"), tr.ContentLength)
-			// Peak prompt (150) becomes ContextTokens. Normalized input/cache
-			// usage sums across the two iterations so multi-call turns don't
-			// drop the earlier API call's tokens:
-			//   input_tokens = (100-10) + (150-20) = 220
-			//   cache_read_input_tokens = 10 + 20 = 30
 			assert.Equal(t, 150, a.ContextTokens)
-			assert.Equal(t, int64(220), gjson.GetBytes(a.TokenUsage, "input_tokens").Int())
-			assert.Equal(t, int64(30), gjson.GetBytes(a.TokenUsage, "cache_read_input_tokens").Int())
+			assert.Empty(t, a.TokenUsage)
 		})
 	}
 }
@@ -424,4 +427,101 @@ func TestParseQwenSession_CustomTitle(t *testing.T) {
 			assert.Equal(t, "First question", sess.FirstMessage)
 		})
 	}
+}
+
+func TestQwenStandaloneToolResult(t *testing.T) {
+	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
+	reply := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[{"text":"Reading it."}]}}`
+	result := `{"sessionId":"result","type":"tool_result","message":{"parts":[{"functionResponse":{"id":"call","name":"read","response":{"output":"done"}}}]}}`
+	path := createTestFile(t, "result.jsonl", strings.Join([]string{prompt, reply, result}, "\n"))
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[2].ToolResults, 1)
+	assert.False(t, msgs[2].IsSystem)
+}
+
+func TestQwenMainChatSkipsUsageOnly(t *testing.T) {
+	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
+	usage := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}`
+	path := createTestFile(t, "usage.jsonl", prompt+"\n"+usage+"\n"+prompt)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, RoleUser, msgs[1].Role)
+}
+
+func TestQwenRewind(t *testing.T) {
+	data, err := os.ReadFile("testdata/data-version-corpus/qwen/project/chats/session-rewind.jsonl")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		parent  string
+		count   int
+		preview string
+	}{
+		{`"first"`, 2, "kept"}, {`null`, 1, "replacement"},
+	} {
+		t.Run(tc.parent, func(t *testing.T) {
+			content := strings.Replace(string(data), `"parentUuid":"first"`, `"parentUuid":`+tc.parent, 1)
+			content += "\n" + `{"type":"system","subtype":"rewind","parentUuid":"second"}`
+			sess, msgs, err := parseQwenTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+			require.NoError(t, err)
+			require.Len(t, msgs, 4)
+			assert.Equal(t, tc.count, sess.UserMessageCount)
+			assert.Equal(t, tc.preview, sess.FirstMessage)
+			assert.Equal(t, 12, sess.TotalOutputTokens)
+
+			assert.Equal(t, "withdrawn", msgs[1].Content)
+			assert.True(t, msgs[2].IsSystem)
+			assert.Len(t, msgs[2].ToolCalls, 1)
+			assert.True(t, msgs[2].HasToolUse)
+		})
+	}
+
+	_, msgs, err := parseQwenTestSession(t, "testdata/qwen-rewind-tool.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, SourceSubtypeWithdrawn, msgs[1].SourceSubtype)
+	assert.Equal(t, "replacement", msgs[2].Content)
+
+	content := `{"sessionId":"rewind","uuid":"first","type":"user","message":{"role":"user","parts":[{"text":"kept"}]}}
+{"uuid":"call","type":"assistant","message":{"role":"model","parts":[{"functionCall":{"id":"call","name":"read_file","args":{}}}]}}
+{"uuid":"prompt","type":"user","message":{"role":"user","parts":[{"inlineData":{"mimeType":"image/png","data":"AA=="}}]}}
+{"uuid":"reply","type":"assistant","message":{"role":"model","parts":[{"text":"withdrawn"}]}}
+{"type":"system","subtype":"rewind","parentUuid":"call"}`
+	sess, msgs, err := parseQwenTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(msgs), 3)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.Len(t, msgs[1].ToolCalls, 1)
+	assert.False(t, msgs[1].IsSystem)
+	assert.True(t, msgs[len(msgs)-1].IsSystem)
+}
+
+func TestQwenImagePrompt(t *testing.T) {
+	s, msgs, err := parseQwenTestSession(t, "testdata/data-version-corpus/qwen/project/chats/session-images.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, 1, s.UserMessageCount)
+	assert.Equal(t, "[image]", s.FirstMessage)
+}
+
+func TestQwenImageWithFileReference(t *testing.T) {
+	path := createTestFile(t, "session.jsonl", `{"type":"system","subtype":"at_command","systemPayload":{"status":"success"}}
+{"type":"user","message":{"role":"user","parts":[{"text":"review @notes.txt"},{"text":"file contents"},{"inlineData":{"mimeType":"image/png","data":"AQ=="}}]}}`)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "review @notes.txt", msgs[0].Content)
+	assert.Equal(t, RoleTool, msgs[1].Role)
+	assert.Equal(t, "file contents\n[image]", msgs[1].Content)
+}
+
+func TestQwenSkillName(t *testing.T) {
+	t.Parallel()
+	calls := qwenExtractToolCalls(gjson.Parse(`[{"functionCall":{"name":"skill","args":{"skill":"review"}}}]`))
+	require.Len(t, calls, 1)
+	assert.Equal(t, "review", calls[0].SkillName)
 }

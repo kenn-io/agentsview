@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 
@@ -130,7 +131,8 @@ func (s *Sync) snapshotFingerprint(
 }
 
 func hashJSON(sessionID string, value any) (string, error) {
-	data, err := json.Marshal(value)
+	// Tool names and IDs come from transcripts and can hold broken characters.
+	data, err := json.Marshal(value, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return "", fmt.Errorf("encoding session fingerprint %s: %w", sessionID, err)
 	}

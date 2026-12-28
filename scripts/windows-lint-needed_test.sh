@@ -6,7 +6,8 @@ TEST_TMP="$(mktemp -d)"
 trap 'rm -rf "$TEST_TMP"' EXIT
 while IFS= read -r name; do unset "$name"; done < <(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p')
 export GIT_CONFIG_GLOBAL="$TEST_TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
-: > "$GIT_CONFIG_GLOBAL"
+# Keep detached maintenance from writing to .git during cleanup.
+git config --global maintenance.auto false
 REPO="$TEST_TMP/repo"
 mkdir "$REPO"
 cd "$REPO"

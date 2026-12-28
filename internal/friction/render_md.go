@@ -2,10 +2,13 @@ package friction
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 // DigestSnapshot holds one day's findings in detector order.
@@ -74,7 +77,7 @@ func RenderMarkdown(s DigestSnapshot) []byte {
 	})
 	section(&b, "Workarounds", "_No workarounds detected._", workarounds, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s pattern=%s: %s\n",
-			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label), code(sig.Text))
+			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label), code(cmp.Or(sig.Evidence, sig.Text)))
 	})
 	section(&b, "Deferrals", "_No deferrals detected._", deferrals, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s pattern=%s\n", dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label))
@@ -192,7 +195,8 @@ func code(s string) string {
 	if s == "" {
 		return ""
 	}
-	s = SanitizeDisplay(s)
+	// Masked before line breaks go, because a private key block needs them.
+	s = SanitizeDisplay(secrets.Redact(s))
 	longest, run := 0, 0
 	for _, r := range s {
 		if r == '`' {

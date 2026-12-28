@@ -1,6 +1,7 @@
 package filing
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strings"
@@ -47,8 +48,13 @@ func buildIssue(sig friction.Signal, ic issueContext) kata.CreateIssue {
 	}
 	shown := sig
 	shown.Text = shareableText(sig.Kind, sig.Text)
-	for _, f := range []*string{&shown.SubjectID, &shown.ToolName, &shown.Label, &shown.Evidence} {
+	for _, f := range []*string{&shown.SubjectID, &shown.ToolName, &shown.Label} {
 		*f = redact(*f)
+	}
+	if sig.Kind == friction.KindWorkaround {
+		shown.Evidence = shareableText(sig.Kind, sig.Evidence)
+	} else {
+		shown.Evidence = redact(sig.Evidence)
 	}
 	return kata.CreateIssue{
 		Title:    shown.Title(),
@@ -101,7 +107,7 @@ func detail(sig friction.Signal) string {
 	case friction.KindError:
 		return "Tool `" + oneLine(sig.ToolName) + "` failed:\n\n" + quote(sig.Text)
 	case friction.KindWorkaround:
-		return "Workaround (" + oneLine(sig.Label) + "):\n\n" + quote(sig.Text)
+		return "Workaround (" + oneLine(sig.Label) + "):\n\n" + quote(cmp.Or(sig.Evidence, sig.Text))
 	case friction.KindDeferral:
 		return "The agent put work off: \"" + oneLine(sig.Label) + "\"."
 	case friction.KindPattern:
@@ -136,12 +142,22 @@ func shareableText(k friction.Kind, text string) string {
 	if i := strings.LastIndex(head, "-----BEGIN "); i >= 0 && !pemFooterRe.MatchString(head[i:]) {
 		head = head[:i]
 	} else {
-		head = head[:max(strings.LastIndexFunc(head, unicode.IsSpace), 0)]
+		head = strings.TrimRightFunc(head, partialTokenRune)
 	}
 	return strings.TrimRightFunc(head, unicode.IsSpace) + friction.TruncatedMarker
 }
 
-var homePathRe = regexp.MustCompile(`(?:/Users|/home)/[^/\s'"` + "`" + `]+|[A-Za-z]:\\Users\\[^\\\s'"]+`)
+func partialTokenRune(r rune) bool {
+	return !unicode.IsSpace(r) && (r <= unicode.MaxASCII || !unicode.Is(unicode.STerm, r))
+}
+
+// homePathRe finds a home directory. A Windows profile folder can hold spaces
+// and apostrophes, so its name runs to the next separator when there is one.
+// Separators can be doubled, as in a path inside a JSON string.
+var homePathRe = regexp.MustCompile(
+	`[A-Za-z]:\\+Users\\+(?:[^\\/:*?"<>|\r\n]{1,64}(\\)|[^\\\s'"]+)` +
+		`|[A-Za-z]:/+Users/+(?:[^\\/:*?"<>|\r\n]{1,64}(/)|[^/\s'"]+)` +
+		`|(?:/Users|/home)/[^/\s'"` + "`" + `]+`)
 
 // escapedKeyRe finds a private key block whose line breaks are written as
 // \n escapes, as a key inside a JSON string is.
@@ -164,5 +180,5 @@ func redact(s string) string {
 		}
 		return block
 	})
-	return homePathRe.ReplaceAllString(secrets.Redact(s), "~")
+	return homePathRe.ReplaceAllString(secrets.Redact(s), "~$1$2")
 }

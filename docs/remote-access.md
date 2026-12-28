@@ -132,6 +132,12 @@ or oversized image assets stop the push. Raw files, checkpoints, archive-wide
 metadata, and embeddings aren't transferred. Receiver content and image policies
 still apply. Usage-only archives cannot send or receive transcript pushes.
 
+The receiver scans the content it keeps for definite secrets as each session
+arrives, so `agentsview secrets list` there shows any findings at once. Sessions
+received before this scan was added stay unscanned, and pushing them again
+changes nothing. Run `agentsview secrets scan --backfill` once on the receiver
+to scan them.
+
 The first accepted transcript is immutable in this version. Retrying it returns
 `"status":"unchanged"` without rewriting the receiver's session or curation,
 even if the sender's metadata, usage, or parent link changes. Retries don't
@@ -398,7 +404,9 @@ down behind a reachable jump host.
 While a sync runs, `ssh` checks the connection every 15 seconds. If the host
 stops answering for about a minute, `ssh` exits with
 `Timeout, server ... not responding.` Because the sync had already started,
-AgentsView reports that as a failure instead of skipping the host.
+AgentsView reports that as a failure instead of skipping the host. AgentsView
+also stops `ssh` when the remote command neither sends output nor reads input
+for 15 minutes.
 
 ### Limits
 
@@ -427,6 +435,21 @@ AgentsView reports that as a failure instead of skipping the host.
 - Offline detection depends on OpenSSH's English error text. With another ssh
   client or new OpenSSH wording, AgentsView reports an unreachable host as a
   failure instead of skipping it.
+
+## Unsupported agents
+
+Over HTTP or SSH, remote sync skips Goose, Forge, Charm Crush, Warp, Piebald,
+Devin, ZCode, Freebuff Desktop, Omnigent, Trae, Augure Desktop, and Cursor IDE.
+Their sessions and costs don't reach the collector.
+
+When the remote has folders for any of these agents, the sync names them:
+
+```text
+Skipped Goose, Warp on devbox: not supported by remote sync
+```
+
+An HTTP remote running an older AgentsView version doesn't report them, so the
+sync prints nothing.
 
 ## Incremental sync
 
@@ -696,8 +719,8 @@ or private.
 
 Opening that URL locally helps when you want the same HTTPS hostname and proxy
 route as other clients. Direct backend access uses a different browser origin,
-with separate browser storage. On a headless server, pass `--no-browser`. The
-URL still contributes to origin validation and managed Caddy configuration.
+with separate browser storage. The URL also contributes to origin
+validation and managed Caddy configuration.
 
 Use a concrete hostname or IP in `--public-url`. Wildcard addresses such as
 `0.0.0.0` and `::` select listening interfaces, so put them in `--host` or
@@ -903,7 +926,7 @@ directly in `--public-url`. `--public-port` has no effect in that mode. For
 example, if an existing proxy listens on 443 and forwards to backend port 8080:
 
 ```bash
-agentsview serve --port 8080 --public-url https://agents.example.com --no-browser
+agentsview serve --port 8080 --public-url https://agents.example.com
 ```
 
 ### Subnet allowlists

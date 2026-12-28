@@ -302,7 +302,7 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 			if !f.IsExported() || f.Name == "UsageAutomationProjected" || f.Name == "TrashIncludesCodexPages" ||
 				(v.Type() == reflect.TypeFor[db.Message]() && (f.Name == "DialogueText" || f.Name == "PriorContent" || f.Name == "Images")) ||
 				(v.Type() == reflect.TypeFor[db.ToolCall]() && (f.Name == "RepositoryTouches" || f.Name == "Commands")) ||
-				(v.Type() == rawSessionType && (f.Name == "SourceMachines" || f.Name == "RecordedProject" || f.Name == "LaunchedRuns" || f.Name == "Models" || f.Name == "StartCwd")) ||
+				(v.Type() == rawSessionType && (f.Name == "BumpLocalModifiedAt" || f.Name == "SourceMachines" || f.Name == "RecordedProject" || f.Name == "LaunchedRuns" || f.Name == "Models" || f.Name == "StartCwd")) ||
 				f.Name == "ToolObservations" || f.Name == "ObservedOutcome" || f.Name == "ObservedRepeat" || f.Name == "SequenceEnding" ||
 				(v.Type() == reflect.TypeFor[db.Session]() && f.Name == "GroupKey" && v.Field(i).IsZero()) ||
 				(v.Type() == reflect.TypeFor[ingest.PreparedSession]() &&

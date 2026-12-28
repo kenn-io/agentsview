@@ -579,6 +579,16 @@ func TestChangeStreamReportsTrashedSessionsAsDeleted(t *testing.T) {
 	}
 }
 
+func TestChangeStreamColdArchiveWithClosedWriter(t *testing.T) {
+	te := setup(t)
+	require.NoError(t, te.db.CloseWriter())
+	defer func() { assert.NoError(t, te.db.ReopenWriter()) }()
+
+	stream := openChangeStream(t, te, "")
+	events := stream.events(t, "error", 1)
+	assert.Contains(t, events[len(events)-1].Data, "retry after it finishes")
+}
+
 func TestChangeStreamInitializesAColdArchive(t *testing.T) {
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pending=%t", pending), func(t *testing.T) {

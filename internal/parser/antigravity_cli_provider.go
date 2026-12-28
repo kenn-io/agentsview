@@ -145,7 +145,7 @@ func (p *antigravityCLIProvider) Parse(
 		}, nil
 	}
 	if !strings.HasPrefix(src.ID, antigravityImplicitTag) {
-		applyAntigravityTitle(ctx, sess, src.Root, src.ID)
+		applyAntigravityTitle(ctx, sess, msgs, src.Root, src.ID)
 	}
 	if antigravityHashCoversSummary(req.Fingerprint.Hash, status.summaryDigest) {
 		sess.File.Hash = req.Fingerprint.Hash

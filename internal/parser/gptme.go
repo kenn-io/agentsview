@@ -56,7 +56,7 @@ func (p *gptmeProvider) parseSession(
 		}
 
 		role := gjson.Get(line, "role").Str
-		ts := parseTimestamp(gjson.Get(line, "timestamp").Str)
+		ts := parseHermesTimestamp(strings.Replace(gjson.Get(line, "timestamp").Str, " ", "T", 1))
 		if !ts.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = ts

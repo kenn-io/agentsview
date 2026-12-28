@@ -155,8 +155,8 @@ func TestSavedChatGPTProjectRoutes(t *testing.T) {
 	// The daemon reads the same table the next time it loads config.toml.
 	data, err := os.ReadFile(filepath.Join(srv.cfg.DataDir, "config.toml"))
 	require.NoError(t, err)
-	assert.Contains(t, string(data), `id = "`+first+`"`)
-	assert.Contains(t, string(data), `name = "Renamed"`)
+	assert.Contains(t, string(data), `id = '`+first+`'`)
+	assert.Contains(t, string(data), `name = 'Renamed'`)
 	assert.Contains(t, string(data), `include_regular = false`)
 
 	// Nothing is selected, so Sync refuses before it reaches Chrome.
@@ -236,5 +236,20 @@ func TestSavedChatGPTProjectRoutesArchiveChecks(t *testing.T) {
 				assert.Contains(t, res.Body.String(), tc.want, endpoint.method+" "+endpoint.path)
 			}
 		})
+	}
+}
+
+func TestConfigSaveReportsParseError(t *testing.T) {
+	t.Parallel()
+	srv := testServer(t, 5*time.Second)
+	require.NoError(t, os.WriteFile(filepath.Join(srv.cfg.DataDir, "config.toml"), []byte("port = ]"), 0o600))
+	for _, tt := range []struct{ method, path, body string }{
+		{http.MethodPut, "/api/v1/settings", `{"chart_palette":"matplotlib"}`},
+		{http.MethodPost, "/api/v1/config/terminal", `{"mode":"auto"}`},
+		{http.MethodPost, "/api/v1/import/chatgpt/projects", `{"url":"https://chatgpt.com/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/project"}`},
+	} {
+		res := chatGPTProjectRequest(t, srv, tt.method, tt.path, tt.body, "")
+		assert.Equal(t, http.StatusConflict, res.Code, res.Body.String())
+		assert.Contains(t, res.Body.String(), "config.toml: line 1", tt.path)
 	}
 }

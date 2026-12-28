@@ -40,7 +40,7 @@ func TestArtifactImportKeepsLauncherParentEditable(t *testing.T) {
 			for _, parent := range []string{"manager-a", "manager-b"} {
 				_, err := source.SetSessionExternalParent(t.Context(), "worker", parent)
 				require.NoError(t, err)
-				assert.Equal(t, before, exportHash(), "launcher annotations must not change canonical content")
+				assert.NotEqual(t, before, exportHash())
 			}
 			destination := testDB(t)
 			coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
@@ -51,6 +51,13 @@ func TestArtifactImportKeepsLauncherParentEditable(t *testing.T) {
 			worker, err := destination.GetSessionFull(t.Context(), id)
 			require.NoError(t, err)
 			require.NotNil(t, worker)
+			assert.Equal(t, new(contractOrigin+"~manager-b"), worker.ParentSessionID)
+			assert.Equal(t, "subagent", worker.RelationshipType)
+			_, err = destination.ClearSessionExternalParent(t.Context(), id)
+			require.NoError(t, err)
+			worker, err = destination.GetSessionFull(t.Context(), id)
+			require.NoError(t, err)
+			require.NotNil(t, worker)
 			assert.Nil(t, worker.ParentSessionID)
 			assert.Equal(t, relationship, worker.RelationshipType)
 			_, err = source.ClearSessionExternalParent(t.Context(), "worker")
@@ -58,6 +65,41 @@ func TestArtifactImportKeepsLauncherParentEditable(t *testing.T) {
 			assert.Equal(t, before, exportHash(), "clearing the annotation must preserve canonical content")
 		})
 	}
+}
+
+func TestArtifactImportIncrementalParentChanges(t *testing.T) {
+	t.Parallel()
+	source, destination := testExportDB(t), testDB(t)
+	seedSession(t, source, "worker", "project")
+	seedSession(t, source, "other-worker", "project")
+	seedSession(t, source, "manager", "project")
+	seedSession(t, destination, "local-manager", "project")
+	store := newTestArtifactStore(t)
+	sync := func(full bool) {
+		t.Helper()
+		_, err := ExportToStore(t.Context(), source, store, ExportOptions{Origin: contractOrigin, Full: full})
+		require.NoError(t, err)
+		coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
+		recordAllImportEntries(t, coordinator, store, contractOrigin)
+		_, err = coordinator.Finalize(t.Context())
+		require.NoError(t, err)
+	}
+	sync(true)
+	id := contractOrigin + "~worker"
+	_, err := destination.SetSessionExternalParent(t.Context(), id, "local-manager")
+	require.NoError(t, err)
+	_, err = source.SetSessionExternalParent(t.Context(), "worker", "manager")
+	require.NoError(t, err)
+	_, err = source.SetSessionExternalParent(t.Context(), "other-worker", "missing-manager")
+	require.NoError(t, err)
+	sync(false)
+	link, err := destination.GetSessionExternalParent(t.Context(), contractOrigin+"~other-worker")
+	require.NoError(t, err)
+	assert.Equal(t, contractOrigin+"~missing-manager", link.ParentSessionID)
+	worker, err := destination.GetSessionFull(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	assert.Equal(t, new("local-manager"), worker.ParentSessionID)
 }
 
 func TestArtifactImportReappliesAutomationToHeadlessRuns(t *testing.T) {
@@ -312,6 +354,7 @@ func TestStoreImportCoordinatorRetriesMissingSegmentAfterArrival(t *testing.T) {
 	first, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, first.Deferred)
+	assert.Equal(t, []SessionOmission{{contractOrigin + "~session", "missing message segment"}}, first.Omitted)
 	count, _, err := destination.ArtifactImportQueueStats(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
@@ -335,15 +378,12 @@ func TestStoreImportCoordinatorRetriesMissingSegmentAfterArrival(t *testing.T) {
 	require.NotNil(t, session)
 }
 
-func TestStoreImportCoordinatorTracksIndependentFutureRequirements(t *testing.T) {
+func TestStoreImportCoordinatorRetriesFutureSessionFiles(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		prepare      func(*testing.T, ArtifactStore) string
-		wantManifest int
-		wantSegment  int
-		understood   db.ArtifactImportVersions
+		name    string
+		prepare func(*testing.T, ArtifactStore) string
 	}{
 		{
 			name: "future manifest",
@@ -354,13 +394,6 @@ func TestStoreImportCoordinatorTracksIndependentFutureRequirements(t *testing.T)
 					t, store, KindManifests, ".json",
 					fmt.Appendf(nil, `{"origin":"contract-a1b2c3","v":%d}`, manifestFormatVersion+1),
 				)
-			},
-			wantManifest: manifestFormatVersion + 1,
-			wantSegment:  messageSegmentFormatVersion,
-			understood: db.ArtifactImportVersions{
-				Checkpoint: checkpointFormatVersion,
-				Manifest:   manifestFormatVersion + 1,
-				Segment:    messageSegmentFormatVersion,
 			},
 		},
 		{
@@ -378,13 +411,6 @@ func TestStoreImportCoordinatorTracksIndependentFutureRequirements(t *testing.T)
 				m := importTestManifest("session")
 				m.Segments = []string{segmentHash}
 				return createImportTestManifest(t, store, m, false)
-			},
-			wantManifest: manifestFormatVersion,
-			wantSegment:  messageSegmentFormatVersion + 1,
-			understood: db.ArtifactImportVersions{
-				Checkpoint: checkpointFormatVersion,
-				Manifest:   manifestFormatVersion,
-				Segment:    messageSegmentFormatVersion + 1,
 			},
 		},
 	}
@@ -409,17 +435,12 @@ func TestStoreImportCoordinatorTracksIndependentFutureRequirements(t *testing.T)
 			result, err := coordinator.Finalize(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, 1, result.Deferred)
-			attempt, err := destination.ReserveArtifactImportAttemptGeneration(
-				t.Context(),
-			)
+			require.Len(t, result.Omitted, 1)
+			assert.Equal(t, contractOrigin+"~session", result.Omitted[0].SessionID)
+			assert.Contains(t, result.Omitted[0].Reason, "upgrade AgentsView")
+			retry, err := NewStoreImportCoordinator(destination, store, importLocalOrigin).Finalize(t.Context())
 			require.NoError(t, err)
-			pending, err := destination.PendingArtifactImports(
-				t.Context(), tc.understood, attempt, 10,
-			)
-			require.NoError(t, err)
-			require.Len(t, pending, 1)
-			assert.Equal(t, tc.wantManifest, pending[0].RequiredManifestVersion)
-			assert.Equal(t, tc.wantSegment, pending[0].RequiredSegmentVersion)
+			assert.Equal(t, result.Omitted, retry.Omitted)
 		})
 	}
 }
@@ -429,7 +450,8 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 ) {
 	t.Parallel()
 
-	const futureSessionCount = artifactImportDrainLimit*2 + 1
+	const drainLimit = 2
+	const futureSessionCount = drainLimit*2 + 1
 	store := newTestArtifactStore(t)
 	futureSessions := make(map[string]string, futureSessionCount)
 	for i := range futureSessionCount {
@@ -455,12 +477,22 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 	coordinator := NewStoreImportCoordinator(
 		destination, store, importLocalOrigin,
 	)
+	coordinator.drainLimit = drainLimit
 	require.NoError(t, coordinator.RecordChanged(t.Context(), futureEntry))
 	require.NoError(t, coordinator.RecordChanged(t.Context(), supportedEntry))
 
 	result, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Deferred)
+	require.Len(t, result.Omitted, 1)
+	assert.Empty(t, result.Omitted[0].SessionID)
+	assert.Contains(t, result.Omitted[0].Reason, contractOrigin+"/"+futureRef.Name)
+	assert.Contains(t, result.Omitted[0].Reason, "upgrade AgentsView")
+	coordinator = NewStoreImportCoordinator(destination, store, importLocalOrigin)
+	coordinator.drainLimit = drainLimit
+	retry, err := coordinator.Finalize(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, result.Omitted, retry.Omitted)
 	landing, _, found, err := destination.GetArtifactCheckpointLanding(
 		t.Context(), supportedOrigin,
 	)
@@ -479,7 +511,7 @@ func TestStoreImportCoordinatorDefersLargeFutureCheckpointBeforeValidClaim(
 	require.ErrorIs(t, err, db.ErrArtifactImportConflict)
 }
 
-func TestStoreImportCoordinatorFinishesSupportedSessionsBeforeFutureGate(
+func TestStoreImportCoordinatorFinishesSupportedSessionsAlongsideFutureFiles(
 	t *testing.T,
 ) {
 	t.Parallel()
@@ -491,7 +523,8 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsBeforeFutureGate(
 			fmt.Appendf(nil, `{"origin":"contract-a1b2c3","v":%d}`, manifestFormatVersion+1),
 		),
 	}
-	const supportedSessions = artifactImportDrainLimit + 1
+	const drainLimit = 2
+	const supportedSessions = drainLimit + 1
 	for i := range supportedSessions {
 		nativeID := fmt.Sprintf("supported-%03d", i)
 		m := importTestManifest(nativeID)
@@ -508,6 +541,7 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsBeforeFutureGate(
 	coordinator := NewStoreImportCoordinator(
 		destination, store, importLocalOrigin,
 	)
+	coordinator.drainLimit = drainLimit
 	require.NoError(t, coordinator.RecordChanged(
 		t.Context(), checkpointEntry,
 	))
@@ -521,6 +555,7 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsBeforeFutureGate(
 	coordinator = NewStoreImportCoordinator(
 		destination, store, importLocalOrigin,
 	)
+	coordinator.drainLimit = drainLimit
 	imported := first.Sessions + second.Sessions
 	deferred := first.Deferred + second.Deferred
 	for rounds := 0; ; rounds++ {
@@ -536,7 +571,7 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsBeforeFutureGate(
 	assert.Equal(t, supportedSessions, imported)
 	assert.Positive(t, deferred)
 	session, err := destination.GetSessionFull(
-		t.Context(), contractOrigin+"~supported-128",
+		t.Context(), contractOrigin+"~supported-002",
 	)
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -548,17 +583,11 @@ func TestStoreImportCoordinatorFinishesSupportedSessionsBeforeFutureGate(
 	require.NoError(t, err)
 	pending, err := destination.PendingArtifactImports(
 		t.Context(),
-		db.ArtifactImportVersions{
-			Checkpoint: checkpointFormatVersion,
-			Manifest:   manifestFormatVersion + 1,
-			Segment:    messageSegmentFormatVersion,
-		},
 		attempt,
 		10,
 	)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
-	assert.Equal(t, manifestFormatVersion+1, pending[0].RequiredManifestVersion)
 }
 
 func TestStoreImportCoordinatorQuarantinesInvalidCheckpointAndContinues(
@@ -594,6 +623,7 @@ func TestStoreImportCoordinatorQuarantinesInvalidCheckpointAndContinues(
 	result, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Quarantined)
+	assert.Equal(t, []SessionOmission{{Reason: invalidOrigin + "/cp-0000000001.json: invalid import checkpoint"}}, result.Omitted)
 	assert.Equal(t, 1, result.Sessions)
 	_, err = store.Stat(t.Context(), invalidRef)
 	require.ErrorIs(t, err, ErrArtifactNotFound)
@@ -770,6 +800,7 @@ func TestStoreImportCoordinatorSuppressesExcludedAndTrashedSessions(t *testing.T
 	require.NoError(t, err)
 	assert.Zero(t, result.Sessions)
 	assert.Zero(t, result.Deferred)
+	assert.Contains(t, result.Omitted, SessionOmission{excludedID, "session is excluded"})
 
 	excluded, err := destination.GetSessionFull(t.Context(), excludedID)
 	require.NoError(t, err)
@@ -968,6 +999,7 @@ func TestStoreImportCoordinatorSuppressesLocalSessionIDCollision(t *testing.T) {
 	result, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, result.Sessions)
+	assert.Contains(t, result.Omitted, SessionOmission{collidingID, "session ID belongs to another source"})
 
 	session, err := destination.GetSessionFull(t.Context(), collidingID)
 	require.NoError(t, err)
@@ -1014,7 +1046,11 @@ func TestStoreImportCoordinatorKeepsCheckpointPendingAfterInvalidDependency(
 
 	result, err := coordinator.Finalize(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, 1, result.Quarantined)
+	assert.Zero(t, result.Quarantined)
+	retry, err := NewStoreImportCoordinator(destination, store, importLocalOrigin).Finalize(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, result.Omitted, retry.Omitted)
+	assert.Equal(t, []SessionOmission{{contractOrigin + "~session", "invalid import segment"}}, result.Omitted)
 	assert.Equal(t, 1, result.Deferred)
 	count, _, err := destination.ArtifactImportQueueStats(t.Context())
 	require.NoError(t, err)

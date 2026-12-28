@@ -212,6 +212,7 @@ func TestKimiProviderParseNewLayoutRoundTrip(t *testing.T) {
 	require.Len(t, outcome.Results, 1)
 	session := outcome.Results[0].Result.Session
 	assert.Equal(t, "kimi:"+rawID, session.ID)
+	assert.Empty(t, session.ParentSessionID)
 	assert.Equal(t, "kimi-code", session.Project)
 	assert.Equal(t, "devbox", session.Machine)
 	assert.Equal(t, sourcePath, session.File.Path)
@@ -317,4 +318,24 @@ func TestKimiProviderSessionTitle(t *testing.T) {
 		require.Len(t, changed, 1)
 		assert.Equal(t, sources[0].Key, changed[0].Key)
 	})
+}
+
+func TestKimiSubagentSources(t *testing.T) {
+	root := t.TempDir()
+	p, ok := NewProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	path := filepath.Join(root, "atlas", "parent01", "subagents", "worker", "wire.jsonl")
+	writeSourceFile(t, path, kimiProviderFixture("question"))
+	refs, err := p.Discover(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{path}, sourceDisplayPaths(refs))
+	rawID := "atlas:subagents:parent01:worker"
+	out, err := p.Parse(t.Context(), ParseRequest{Source: refs[0]})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	sess := out.Results[0].Result.Session
+	assert.Equal(t, "kimi:"+rawID, sess.ID)
+	assert.Equal(t, "kimi:atlas:parent01", sess.ParentSessionID)
+	assert.Equal(t, RelSubagent, sess.RelationshipType)
+	assert.Equal(t, "atlas", sess.Project)
 }

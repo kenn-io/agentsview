@@ -363,7 +363,8 @@ func TestCJKFTSRebuildsAfterLegacyWriter(t *testing.T) {
 		{"user", "原始中文内容。"},
 	})
 
-	raw, err := sql.Open("sqlite3", makeDSN(path, false))
+	// The other writer has the text fold the indexes need, but not the CJK index.
+	raw, err := sql.Open(sqliteUsageDriverName, makeDSN(path, false))
 	require.NoError(t, err)
 	tx, err := raw.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
@@ -669,7 +670,7 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 				require.NoError(t, err)
 				assert.False(t, d.HasCJKFTS(t.Context()))
 				_, err = d.SearchContent(t.Context(), filter)
-				require.ErrorIs(t, err, errFTSUnavailable)
+				require.ErrorIs(t, err, ErrSearchRebuilding)
 				substring := filter
 				substring.Mode = "substring"
 				content, err := d.SearchContent(t.Context(), substring)

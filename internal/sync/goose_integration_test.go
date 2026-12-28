@@ -97,19 +97,19 @@ func TestSyncGooseTranscriptAndChangedDatabase(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, usage, 2)
 	assert.Equal(t, "goose-request", usage[0].Source)
-	assert.Equal(t, 100, usage[0].InputTokens)
+	assert.Equal(t, 70, usage[0].InputTokens)
 	assert.Equal(t, 20, usage[0].OutputTokens)
 	require.NotNil(t, usage[0].Cost)
 	assert.Equal(t, money.Money{Microdollars: 12_500}, *usage[0].Cost)
 	assert.Equal(t, "goose-request", usage[1].Source)
-	assert.Equal(t, 25, usage[1].InputTokens)
+	assert.Equal(t, 20, usage[1].InputTokens)
 	assert.Nil(t, usage[1].Cost)
 
 	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
 		From: "2023-11-14", To: "2023-11-14", Agent: "goose", Timezone: "UTC",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 125, daily.Totals.InputTokens)
+	assert.Equal(t, 90, daily.Totals.InputTokens)
 	assert.Equal(t, 25, daily.Totals.OutputTokens)
 	assert.Equal(t, 11, daily.Totals.CacheCreationTokens)
 	assert.Equal(t, 24, daily.Totals.CacheReadTokens)
@@ -333,10 +333,10 @@ func writeSyncGooseDB(t *testing.T) (string, string, *sql.DB) {
 			cache_write_tokens, cost, cost_source, is_compaction
 		) VALUES (
 			'session-001', 1700000010, 'claude-sonnet-4-6',
-			100, 20, 150, 20, 10, 0.0125, 'provider_reported', 0
+			100, 20, 120, 20, 10, 0.0125, 'provider_reported', 0
 		), (
 			'session-001', 1700000011, 'claude-sonnet-4-6',
-			25, 5, 35, 4, 1, NULL, '', 0
+			25, 5, 30, 4, 1, NULL, '', 0
 		)
 	`)
 	require.NoError(t, err)

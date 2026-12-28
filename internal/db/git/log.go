@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -36,7 +35,7 @@ func AggregateLog(
 	ctx context.Context, repo, authorEmail, since, until string,
 ) (LogResult, error) {
 	commits, err := logCommits(ctx, repo, authorEmail, since, until)
-	return aggregateCommits(commits, make(map[string]struct{})), err
+	return AggregateCommits(commits, make(map[string]struct{})), err
 }
 
 func logCommits(ctx context.Context, repo, authorEmail, since, until string) (map[string]LogResult, error) {
@@ -50,7 +49,7 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 		"--format=%H",
 		"--since="+since,
 		"--until="+until,
-		"--author="+authorEmailPattern(authorEmail),
+		"--fixed-strings", "--author=<"+authorEmail+">",
 	)
 	if err != nil {
 		msg := strings.TrimSpace(string(stderr))
@@ -73,7 +72,7 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 //	<added>\t<removed>\t<path>
 //	-\t-\t<binary-path>
 func parseNumstat(out []byte) LogResult {
-	return aggregateCommits(parseCommitNumstat(out), make(map[string]struct{}))
+	return AggregateCommits(parseCommitNumstat(out), make(map[string]struct{}))
 }
 
 func parseCommitNumstat(out []byte) map[string]LogResult {
@@ -105,7 +104,8 @@ func parseCommitNumstat(out []byte) map[string]LogResult {
 	return commits
 }
 
-func aggregateCommits(commits map[string]LogResult, seen map[string]struct{}) LogResult {
+// AggregateCommits counts only commits new to this report.
+func AggregateCommits(commits map[string]LogResult, seen map[string]struct{}) LogResult {
 	var total LogResult
 	for sha, result := range commits {
 		if _, ok := seen[sha]; ok {
@@ -164,17 +164,6 @@ func parseNumstatCount(s string) (int, error) {
 		return 0, nil
 	}
 	return strconv.Atoi(s)
-}
-
-// authorEmailPattern returns a regex that matches authorEmail literally.
-// `git log --author` interprets its value as a regex, so emails containing
-// metacharacters like "." or "+" (e.g. "first.last+dev@example.com") match
-// many unrelated authors. Anchoring an escaped pattern with `<...>` keeps
-// the match scoped to the author header's "<email>" portion — git formats
-// the author line as "Name <email>", so the angle brackets bound the email
-// without needing a full ^...$ on the whole header.
-func authorEmailPattern(email string) string {
-	return "<" + regexp.QuoteMeta(email) + ">"
 }
 
 // CommonDir returns the directory shared by linked worktrees, or "" on failure.

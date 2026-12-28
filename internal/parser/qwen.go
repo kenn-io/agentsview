@@ -3,7 +3,6 @@ package parser
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,11 +54,15 @@ func parseQwenSession(
 		ordinal      int
 		userCount    int
 		messages     []ParsedMessage
+		events       []ParsedUsageEvent
 		pending      qwenAssistantBuffer
+		cuts         = qwenCuts{after: make(map[string]qwenCut)}
+		lastID       string
 	)
 
 	flushPending := func() {
-		if msg, ok := pending.flush(ordinal); ok {
+		if msg, requests, ok := pending.flush(ordinal); ok {
+			events = append(events, requests...)
 			messages = append(messages, msg)
 			ordinal++
 		}
@@ -75,6 +78,11 @@ func parseQwenSession(
 		}
 
 		root := gjson.Parse(line)
+		// Record the previous entry after processing it, including entries that emitted no row.
+		if lastID != "" {
+			cuts.record(lastID, qwenCutAt(len(messages), &pending))
+		}
+		lastID = strings.Clone(root.Get("uuid").Str)
 		if sessionID == "" {
 			sessionID = root.Get("sessionId").Str
 		}
@@ -94,6 +102,17 @@ func parseQwenSession(
 
 		switch root.Get("type").Str {
 		case "system":
+			if root.Get("subtype").Str == "rewind" {
+				cut, known := cuts.rewind(root.Get("parentUuid"))
+				if !known {
+					continue
+				}
+				flushPending()
+				for i := cut.start(messages); i < len(messages); i++ {
+					messages[i].withdraw()
+				}
+				continue
+			}
 			if root.Get("subtype").Str == "at_command" {
 				atCommand = root.Get("systemPayload.status").Str == "success"
 				continue
@@ -130,7 +149,7 @@ func parseQwenSession(
 				continue
 			}
 			parts := root.Get("message.parts")
-			content := qwenJoinedParts(parts, false)
+			content := qwenJoinedParts(parts, false, !parts.Get("#(functionResponse)").Exists())
 			toolResults := qwenExtractToolResults(parts)
 			if strings.TrimSpace(content) == "" {
 				// Tool-result-only user entries are part of the
@@ -139,6 +158,8 @@ func parseQwenSession(
 				// own ToolResults without breaking message ordering.
 				if len(toolResults) > 0 {
 					pending.absorbToolResults(toolResults)
+				} else {
+					flushPending()
 				}
 				continue
 			}
@@ -148,19 +169,13 @@ func parseQwenSession(
 			hidden := subtype == "notification" || subtype == "cron"
 			var attached string
 			if atCommand && !hidden {
-				texts := qwenTextParts(parts, false)
+				texts := qwenTextParts(parts, false, true)
 				if len(texts) > 1 {
 					content = texts[0]
 					attached = strings.Join(texts[1:], "\n")
 				}
 			}
 			atCommand = false
-			if !hidden && firstMessage == "" {
-				firstMessage = truncate(
-					strings.ReplaceAll(content, "\n", " "),
-					300,
-				)
-			}
 			messages = append(messages, ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          RoleUser,
@@ -171,9 +186,6 @@ func parseQwenSession(
 				IsSystem:      hidden,
 			})
 			ordinal++
-			if !hidden {
-				userCount++
-			}
 			if attached != "" {
 				messages = append(messages, attachedText(messages[len(messages)-1], attached))
 				ordinal++
@@ -185,12 +197,12 @@ func parseQwenSession(
 			}
 
 			parts := root.Get("message.parts")
-			content := qwenJoinedParts(parts, false)
-			thinking := qwenJoinedParts(parts, true)
+			content := qwenJoinedParts(parts, false, false)
+			thinking := qwenJoinedParts(parts, true, false)
 			hasThinking := qwenHasThought(parts)
 			toolCalls := qwenExtractToolCalls(parts)
 			if strings.TrimSpace(content) == "" && !hasThinking &&
-				len(toolCalls) == 0 {
+				len(toolCalls) == 0 && (!root.Get("usageMetadata").Exists() || !isQwenChild("", path)) {
 				continue
 			}
 
@@ -201,7 +213,7 @@ func parseQwenSession(
 				toolCalls:   toolCalls,
 				timestamp:   ts,
 				model:       root.Get("model").Str,
-				usage:       root.Get("usageMetadata"),
+				usage:       root.Get("usageMetadata"), requestID: lastID,
 			})
 
 			// Only flush on a "closing" entry: text with no tool call.
@@ -227,12 +239,22 @@ func parseQwenSession(
 		project = ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
 	}
 
+	for _, msg := range messages {
+		if msg.Role != RoleUser || msg.IsSystem {
+			continue
+		}
+		userCount++
+		if firstMessage == "" {
+			firstMessage = truncate(strings.ReplaceAll(msg.Content, "\n", " "), 300)
+		}
+	}
 	sessionName := cmp.Or(userTitle, autoTitle)
 	if firstMessage == "" {
 		firstMessage = truncate(sessionName, 300)
 	}
 
 	sess := &ParsedSession{
+		UsageEvents:      events,
 		MalformedLines:   lr.SkippedLines(),
 		ID:               "qwen:" + sessionID,
 		Project:          project,
@@ -255,11 +277,11 @@ func parseQwenSession(
 	return sess, messages, nil
 }
 
-func qwenJoinedParts(parts gjson.Result, thoughtsOnly bool) string {
-	return strings.Join(qwenTextParts(parts, thoughtsOnly), "\n")
+func qwenJoinedParts(parts gjson.Result, thoughtsOnly, showImages bool) string {
+	return strings.Join(qwenTextParts(parts, thoughtsOnly, showImages), "\n")
 }
 
-func qwenTextParts(parts gjson.Result, thoughtsOnly bool) []string {
+func qwenTextParts(parts gjson.Result, thoughtsOnly, showImages bool) []string {
 	if !parts.IsArray() {
 		return nil
 	}
@@ -268,6 +290,9 @@ func qwenTextParts(parts gjson.Result, thoughtsOnly bool) []string {
 		isThought := part.Get("thought").Bool()
 		if isThought != thoughtsOnly {
 			return true
+		}
+		if showImages && geminiImagePart(part) {
+			textParts = append(textParts, imageMarker)
 		}
 		text := part.Get("text").Str
 		if text != "" {
@@ -311,11 +336,17 @@ func qwenExtractToolCalls(parts gjson.Result) []ParsedToolCall {
 		if name == "" {
 			return true
 		}
+		args := fc.Get("args")
+		var skillName string
+		if name == "skill" {
+			skillName = args.Get("skill").Str
+		}
 		calls = append(calls, ParsedToolCall{
+			SkillName: skillName,
 			ToolUseID: fc.Get("id").Str,
 			ToolName:  name,
 			Category:  NormalizeToolCategory(name),
-			InputJSON: fc.Get("args").Raw,
+			InputJSON: args.Raw,
 		})
 		return true
 	})
@@ -353,6 +384,66 @@ func qwenExtractToolResults(parts gjson.Result) []ParsedToolResult {
 	return results
 }
 
+// qwenCuts holds the cut after each record on the current branch.
+type qwenCuts struct {
+	after  map[string]qwenCut
+	branch []string
+}
+
+func (c *qwenCuts) record(id string, cut qwenCut) {
+	c.branch = append(c.branch, id)
+	c.after[id] = cut
+}
+
+// rewind returns the cut after parent, or the start for a null parent, and
+// forgets the records the rewind abandons. It reports false for any other
+// parent that is not on the current branch.
+func (c *qwenCuts) rewind(parent gjson.Result) (qwenCut, bool) {
+	cut, known := c.after[parent.Str]
+	if !known && (!parent.Exists() || parent.Type != gjson.Null) {
+		return qwenCut{}, false
+	}
+	for len(c.branch) > 0 && c.branch[len(c.branch)-1] != parent.Str {
+		delete(c.after, c.branch[len(c.branch)-1])
+		c.branch = c.branch[:len(c.branch)-1]
+	}
+	return cut, true
+}
+
+// qwenCut records where one record ended: the rows built by then and, while an
+// assistant turn was still merging, how much of that turn had arrived.
+type qwenCut struct {
+	rows, held int
+	merging    bool
+}
+
+func qwenCutAt(rows int, b *qwenAssistantBuffer) qwenCut {
+	thinkingBytes := max(0, len(b.thinking)-1)
+	for _, part := range b.thinking {
+		thinkingBytes += len(part)
+	}
+	held := qwenTurnSize(b.content, thinkingBytes, b.toolCalls, b.toolResults)
+	return qwenCut{rows: rows, held: held, merging: b.pending}
+}
+
+// start returns the first row a rewind to this record withdraws. A turn that
+// grew after the record is withdrawn whole, including its earlier part:
+// splitting it would leave an already stored merged row visible.
+func (c qwenCut) start(messages []ParsedMessage) int {
+	if !c.merging || c.rows >= len(messages) {
+		return c.rows
+	}
+	m := messages[c.rows]
+	if qwenTurnSize(m.Content, len(m.ThinkingText), m.ToolCalls, m.ToolResults) > c.held {
+		return c.rows
+	}
+	return c.rows + 1
+}
+
+func qwenTurnSize(content string, thinkingBytes int, calls []ParsedToolCall, results []ParsedToolResult) int {
+	return len(content) + thinkingBytes + len(calls) + len(results)
+}
+
 // qwenAssistantEntry holds the fields extracted from a single
 // `type=assistant` JSONL line, ready to be folded into a turn buffer.
 type qwenAssistantEntry struct {
@@ -363,6 +454,7 @@ type qwenAssistantEntry struct {
 	timestamp   time.Time
 	model       string
 	usage       gjson.Result
+	requestID   string
 }
 
 // qwenAssistantBuffer accumulates one logical assistant turn across
@@ -382,12 +474,11 @@ type qwenAssistantBuffer struct {
 	timestamp   time.Time
 	model       string
 
-	sumOutput    int
-	sumUncached  int
-	sumCacheRead int
-	hasOutput    bool
-	peakPrompt   int
-	hasContext   bool
+	sumOutput  int
+	events     []ParsedUsageEvent
+	hasOutput  bool
+	peakPrompt int
+	hasContext bool
 }
 
 func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
@@ -426,26 +517,34 @@ func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
 		return
 	}
 
-	// Qwen reports promptTokenCount as the full input count with the
-	// cached portion already included (totalTokenCount = prompt +
-	// candidates). For a turn coalesced from multiple model calls,
-	// normalized input/cache usage sums the per-call uncached and cache-
-	// read counts so we report total tokens billed across iterations.
-	// ContextTokens stays at the peak prompt to reflect the largest
-	// single-call context window (cached + uncached) without double-
-	// counting cached tokens across calls.
+	// The prompt includes cached tokens. Keep billing per request even
+	// when the transcript shows one reply with the peak prompt size.
 	prompt := int(inputField.Int())
 	output := int(outputField.Int())
+	// Qwen's OpenAI converter already includes thoughts in candidates.
+	// Add them only when the request total counts them separately.
+	thoughts := int(e.usage.Get("thoughtsTokenCount").Int())
+	if thoughts > 0 &&
+		int(e.usage.Get("totalTokenCount").Int()) == prompt+output+thoughts {
+		output += thoughts
+	}
 	cacheRead := int(cacheReadField.Int())
 
-	if outputField.Exists() {
+	event := ParsedUsageEvent{
+		Source: string(AgentQwen), Model: e.model, DedupKey: e.requestID,
+		InputTokens: max(prompt-cacheRead, 0), CacheReadInputTokens: cacheRead, OutputTokens: output,
+	}
+	if !e.timestamp.IsZero() {
+		event.OccurredAt = e.timestamp.Format(time.RFC3339Nano)
+	}
+	b.events = append(b.events, event)
+
+	if outputField.Exists() || output > 0 {
 		b.hasOutput = true
 		b.sumOutput += output
 	}
 	if inputField.Exists() || cacheReadField.Exists() {
 		b.hasContext = true
-		b.sumUncached += max(prompt-cacheRead, 0)
-		b.sumCacheRead += cacheRead
 		if prompt > b.peakPrompt {
 			b.peakPrompt = prompt
 		}
@@ -460,9 +559,9 @@ func (b *qwenAssistantBuffer) absorbToolResults(trs []ParsedToolResult) {
 	b.toolResults = append(b.toolResults, trs...)
 }
 
-func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, bool) {
+func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, []ParsedUsageEvent, bool) {
 	if !b.pending {
-		return ParsedMessage{}, false
+		return ParsedMessage{}, nil, false
 	}
 
 	msg := ParsedMessage{
@@ -480,20 +579,22 @@ func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, bool) {
 	}
 
 	if b.hasOutput || b.hasContext {
-		normalized := map[string]int{
-			"input_tokens":            b.sumUncached,
-			"output_tokens":           b.sumOutput,
-			"cache_read_input_tokens": b.sumCacheRead,
-		}
-		if j, err := json.Marshal(normalized, json.Deterministic(true)); err == nil {
-			msg.TokenUsage = j
-		}
 		msg.OutputTokens = b.sumOutput
 		msg.HasOutputTokens = b.hasOutput
 		msg.ContextTokens = b.peakPrompt
 		msg.HasContextTokens = b.hasContext
 	}
 
+	events := b.events
+	for i := range events {
+		events[i].MessageOrdinal = &ordinal
+	}
 	*b = qwenAssistantBuffer{}
-	return msg, true
+	if msg.Content == "" && !msg.HasThinking && !msg.HasToolUse && len(msg.ToolResults) == 0 {
+		if msg.ContextTokens <= 0 && msg.OutputTokens <= 0 {
+			return ParsedMessage{}, nil, false
+		}
+		msg.IsSystem = true
+	}
+	return msg, events, true
 }

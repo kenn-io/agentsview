@@ -279,6 +279,13 @@ func TestTelemetryCaptureHandlerScreenClaimsMigration(t *testing.T) {
 		assert.Equal(t, legacy, string(data), "migration must still be waiting for the held lock")
 		require.NoError(t, lock.Unlock())
 		require.Eventually(t, func() bool {
+			// Windows readers without delete sharing can block the migration's
+			// rename. Observe claims under the same lock as the writer.
+			locked, err := lock.TryLock()
+			if err != nil || !locked {
+				return false
+			}
+			defer func() { _ = lock.Unlock() }()
 			data, err := os.ReadFile(path)
 			return err == nil && jsontext.Value(data).IsValid()
 		}, 5*time.Second, 10*time.Millisecond, "migration must finish after its only capture was canceled")
@@ -311,6 +318,13 @@ func TestTelemetryCaptureHandlerScreenClaimsMigration(t *testing.T) {
 		assert.Equal(t, legacy, string(data), "migration must still be waiting for the held lock")
 		require.NoError(t, lock.Unlock())
 		require.Eventually(t, func() bool {
+			// Windows readers without delete sharing can block the migration's
+			// rename. Observe claims under the same lock as the writer.
+			locked, err := lock.TryLock()
+			if err != nil || !locked {
+				return false
+			}
+			defer func() { _ = lock.Unlock() }()
 			data, err := os.ReadFile(path)
 			return err == nil && jsontext.Value(data).IsValid()
 		}, 5*time.Second, 10*time.Millisecond, "startup must convert claims without a capture")

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codemode"
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
@@ -76,7 +77,7 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 			}
 		}
 		if src == literalSrcToolInput && parser.CodeModeToolCallRE.MatchString(body) {
-			for _, call := range parser.CodeModeCalls(body) {
+			for _, call := range codemode.CodeModeCalls(body) {
 				values := map[string]string{call.ArgName: call.Arg}
 				maps.Copy(values, call.Fields)
 				for _, name := range slices.Sorted(maps.Keys(values)) {

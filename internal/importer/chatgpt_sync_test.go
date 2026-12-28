@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,6 +40,248 @@ func chatGPTSyncDetail(updated float64, extraTurn bool, firstQuestion string) st
 	}
 	body := strings.TrimSuffix(strings.TrimPrefix(chatGPTChainConvID(chatGPTSyncID, chain...), "["), "]")
 	return strings.Replace(body, `"update_time":1706745710.0`, fmt.Sprintf(`"update_time":%g`, updated), 1)
+}
+
+func TestChatGPTRecoverToolRequests(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Plan lunch"},
+		chatGPTNodeSpec{"assistant", "code", `{\"query\":\"lunch\"}`},
+		chatGPTNodeSpec{"assistant", "text", "User is vegetarian."},
+		chatGPTNodeSpec{"assistant", "text", "Done."},
+	)
+	detail := strings.Replace(old, `"content":{"content_type":"code"`, `"recipient":"web","content":{"content_type":"code"`, 1)
+	detail = strings.Replace(detail, `"content":{"content_type":"text","parts":["User`, `"recipient":"bio","content":{"content_type":"text","parts":["User`, 1)
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newChatGPTReplaceFixture(t, old)
+			ctx := t.Context()
+			if mode == "import" {
+				f.write(t, detail)
+				assert.Equal(t, 1, f.importWith(t, f.d).Updated)
+			} else {
+				session, err := f.d.GetSessionFull(ctx, id)
+				require.NoError(t, err)
+				require.NoError(t, f.d.UpsertProviderStatHash(ctx, parser.AgentChatGPT, id, browserFreshness("1706745710000:attachments", session)))
+				details := 0
+				_, err = syncChatGPT(ctx, f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(detail, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+			}
+			rows, err := f.d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Plan lunch", "", "", "Done."}, messageContents(rows))
+			require.Len(t, rows[1].ToolCalls, 1)
+			assert.Equal(t, "web", rows[1].ToolCalls[0].ToolName)
+			assert.JSONEq(t, `{"query":"lunch"}`, rows[1].ToolCalls[0].InputJSON)
+			require.Len(t, rows[2].ToolCalls, 1)
+			assert.Equal(t, "bio", rows[2].ToolCalls[0].ToolName)
+			assert.JSONEq(t, `{"text":"User is vegetarian."}`, rows[2].ToolCalls[0].InputJSON)
+		})
+	}
+}
+
+// The transcripts policy drops tool inputs, so an archived request stays as text.
+func TestChatGPTTranscriptsKeepsArchivedRequest(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	for _, tc := range []struct {
+		name, recipient, input string
+		calls                  int
+		// results follow the request in both the old and the new chat.
+		results []chatGPTNodeSpec
+		// archivedCall is a call the archived row already had.
+		archivedCall []chatGPTNodeSpec
+	}{
+		{name: "canvas", recipient: "canmore.create_textdoc", input: `{\"content\":\"essay\"}`},
+		{
+			name: "python", recipient: "python", input: "print(42)", calls: 1,
+			archivedCall: []chatGPTNodeSpec{{"tool", "code", "print(42)"}},
+		},
+		{
+			name: "image", recipient: "dalle", input: "Draw a cat",
+			results: []chatGPTNodeSpec{{"tool", "multimodal_text", "image"}},
+		},
+	} {
+		request := []chatGPTNodeSpec{{"user", "text", "Go"}, {"assistant", "code", tc.input}}
+		conv := func(extra []chatGPTNodeSpec) string {
+			body := chatGPTChainConvID(chatGPTSyncID, slices.Concat(request, tc.results, extra)...)
+			return strings.Replace(body, `"text":"image"`,
+				`"parts":[{"content_type":"image_asset_pointer","asset_pointer":"file-service://cat"}]`, 1)
+		}
+		detail := strings.Replace(conv(nil), `"content":{"content_type":"code"`,
+			`"recipient":"`+tc.recipient+`","content":{"content_type":"code"`, 1)
+		for _, mode := range []string{"import", "sync"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				f := newChatGPTReplaceFixture(t, conv(tc.archivedCall))
+				f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+				before, err := f.d.GetAllMessages(t.Context(), id)
+				require.NoError(t, err)
+				require.Len(t, before, 2)
+				require.Len(t, before[1].ToolCalls, tc.calls)
+				if mode == "import" {
+					f.write(t, detail)
+					assert.Zero(t, f.importWith(t, f.d).Errors)
+				} else {
+					details := 0
+					stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(detail, "[]"), &details), BrowserSyncOptions{}, nil)
+					require.NoError(t, err)
+					assert.Zero(t, stats.Errors)
+				}
+				rows, err := f.d.GetAllMessages(t.Context(), id)
+				require.NoError(t, err)
+				require.Len(t, rows, 2)
+				assert.Equal(t, before[1].Content, rows[1].Content)
+				assert.Len(t, rows[1].ToolCalls, tc.calls)
+			})
+		}
+	}
+}
+
+// A request that grew since it was archived as text keeps the newer text.
+func TestChatGPTTranscriptsExtendsGrownRequest(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Lunch"},
+		chatGPTNodeSpec{"assistant", "text", "User is"},
+	)
+	grown := strings.Replace(old, `"content":{"content_type":"text","parts":["User is"`,
+		`"recipient":"bio","content":{"content_type":"text","parts":["User is vegetarian."`, 1)
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newChatGPTReplaceFixture(t, old)
+			f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+			if mode == "import" {
+				f.write(t, grown)
+				assert.Zero(t, f.importWith(t, f.d).Errors)
+			} else {
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(grown, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Zero(t, stats.Errors)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Lunch", "User is vegetarian."}, messageContents(rows))
+			assert.Equal(t, len(rows[1].Content), rows[1].ContentLength)
+			assert.Empty(t, rows[1].ToolCalls)
+		})
+	}
+}
+
+// A request archived before markup was converted no longer matches the export,
+// and its stored text is the only copy under the transcripts policy.
+func TestChatGPTTranscriptsKeepsArchivedMarkupRequest(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	const markup = `User likes <Entity category="software" value="Example Synth"/>.`
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Remember"},
+		chatGPTNodeSpec{"assistant", "text", strings.ReplaceAll(markup, `"`, `\"`)},
+	)
+	detail := strings.Replace(old, `"content":{"content_type":"text","parts":["User`,
+		`"recipient":"bio","content":{"content_type":"text","parts":["User`, 1)
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newChatGPTReplaceFixture(t, old)
+			f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+			// Store the reply as the earlier parser did, markup included.
+			require.NoError(t, f.d.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(),
+					"UPDATE messages SET content = ?, content_length = ? WHERE session_id = ? AND role = 'assistant'",
+					markup, len(markup), id)
+				return err
+			}))
+			if mode == "import" {
+				f.write(t, detail)
+				assert.Zero(t, f.importWith(t, f.d).Errors)
+			} else {
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(detail, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Zero(t, stats.Errors)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Remember", markup}, messageContents(rows))
+			assert.Empty(t, rows[1].ToolCalls)
+		})
+	}
+}
+
+func TestChatGPTTranscriptsExtendsGrownReplyWithCode(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Cats"},
+		chatGPTNodeSpec{"assistant", "text", "Looking"},
+	)
+	grown := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Cats"},
+		chatGPTNodeSpec{"assistant", "text", "Looking now"},
+		chatGPTNodeSpec{"tool", "code", "print(42)"},
+	)
+	// An export re-import never adds calls to a reply; sync does.
+	for mode, calls := range map[string]int{"import": 0, "sync": 1} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newChatGPTReplaceFixture(t, old)
+			f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+			if mode == "import" {
+				f.write(t, grown)
+				assert.Zero(t, f.importWith(t, f.d).Errors)
+			} else {
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(grown, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Zero(t, stats.Errors)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Cats", "Looking now"}, messageContents(rows))
+			assert.Len(t, rows[1].ToolCalls, calls)
+		})
+	}
+}
+
+func TestChatGPTRecoverAttachments(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", ""},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+		chatGPTNodeSpec{"user", "text", "Compare"},
+	)
+	detail := strings.ReplaceAll(old, `"metadata":{}`, `"metadata":{"attachments":[
+ {"name":"contract.pdf","mime_type":"application/pdf"},
+ {"name":"scan.png","mime_type":"image/png"},
+ {"name":"photo.png","mimeType":"image/png"},
+ {"name":"  "},{"name":"prices.xlsx"}]}`)
+	const files = "[Attachment: contract.pdf]\n[Attachment: prices.xlsx]"
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChatGPTReplaceFixture(t, old)
+			if mode == "import" {
+				f.write(t, detail)
+				assert.Equal(t, 1, f.importWith(t, f.d).Updated)
+			} else {
+				session, err := f.d.GetSessionFull(t.Context(), id)
+				require.NoError(t, err)
+				require.NoError(t, f.d.UpsertProviderStatHash(t.Context(), parser.AgentChatGPT, id, browserFreshness("1706745710000:voice", session)))
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(detail, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 1, stats.Updated)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, []string{files, "Reply", "Compare\n" + files}, messageContents(rows))
+		})
+	}
 }
 
 func TestChatGPTRecoverBlankVoiceChat(t *testing.T) {
@@ -1335,7 +1578,7 @@ func TestSyncChatGPTUpdatesArchivedToolCalls(t *testing.T) {
 
 func TestSyncChatGPTBlockedResultsStayUnchanged(t *testing.T) {
 	d := testDB(t)
-	d.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash"}), ingest.ComputeSignalsFromMessages)
+	d.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash"}), ingest.ComputeSignalsAndSecrets)
 	body := strings.ReplaceAll(chatGPTToolRunConv("private output", false), "cg-tool", chatGPTSyncID)
 	body = strings.TrimSuffix(strings.TrimPrefix(body, "["), "]")
 	details := 0
@@ -1735,7 +1978,12 @@ func TestChatGPTRepairsArchivedPrograms(t *testing.T) {
 					if role == "assistant" {
 						query = "DELETE FROM tool_calls WHERE session_id = ?"
 					}
-					_, err := tx.ExecContext(ctx, query, id)
+					if _, err := tx.ExecContext(ctx, query, id); err != nil || role != "assistant" {
+						return err
+					}
+					program := "```\nprint(42)\n```"
+					_, err := tx.ExecContext(ctx, "UPDATE messages SET content = ?, content_length = ? WHERE id = ?",
+						program, len(program), before.ID)
 					return err
 				}))
 				if source == "browser" {
@@ -1753,4 +2001,18 @@ func TestChatGPTRepairsArchivedPrograms(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestSyncChatGPTListsFailedChatUnderItsRename(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	d := testDB(t)
+	details := 0
+	_, err := syncChatGPT(t.Context(), d, chatGPTSyncFetch(t, "1706745710", chatGPTSyncDetail(1706745710, false, "Question"), &details), BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, d.RenameSession(t.Context(), id, new("My rename")))
+
+	stats, err := syncChatGPT(t.Context(), d, chatGPTSyncFetch(t, "1706745720", "{", &details), BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assertImportRefusal(t, stats, id, RefusalTransient)
+	assert.Equal(t, "My rename", stats.Refusals[0].Title)
 }

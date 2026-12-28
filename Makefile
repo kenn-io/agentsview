@@ -42,7 +42,7 @@ DESKTOP_DIST_DIR := dist/desktop
 # fastgcl builds ./custom-gcl: golangci-lint with the kit and NilAway plugins and
 # a faster engine. .custom-gcl.yml pins the golangci-lint version, and each
 # fastgcl release supports exactly one, so update both together.
-FASTGCL_VERSION := v0.0.3
+FASTGCL_VERSION := v0.0.4
 # Isolate each checkout from stale sibling-worktree fixes and issue positions.
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.golangci-cache
 export GOLANGCI_LINT_CACHE
@@ -94,7 +94,7 @@ override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build tidy clean install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -156,6 +156,9 @@ install: build-release
 		fi; \
 		mkdir -p "$$INSTALL_DIR"; \
 	fi; \
+	if [ -d "$$INSTALL_DIR/agentsview" ]; then \
+		echo "Cannot install: $$INSTALL_DIR/agentsview is a directory. Move or delete it, then try again." >&2; exit 1; \
+	fi; \
 	echo "Installing to $$INSTALL_DIR/agentsview"; \
 	tmp="$$(mktemp "$$INSTALL_DIR/agentsview.tmp.XXXXXX")" || exit $$?; \
 	cleanup() { rm -f "$$tmp"; }; \
@@ -174,7 +177,7 @@ simple-fts:
 
 # Install the binary and its CJK-search sidecar in sibling bin/lib trees.
 install-cjk-fts: install simple-fts
-	@if [ -d "$(HOME)/.local/bin" ]; then \
+	@set -e; if [ -d "$(HOME)/.local/bin" ]; then \
 		INSTALL_DIR="$(HOME)/.local/bin"; \
 	else \
 		INSTALL_DIR="$${GOBIN:-$$(go env GOBIN)}"; \
@@ -188,14 +191,18 @@ install-cjk-fts: install simple-fts
 	for name in libsimple.so libsimple.dylib simple.dll; do \
 		if [ -f "dist/agentsview-simple/$$name" ]; then \
 			install -m 0755 "dist/agentsview-simple/$$name" "$$SIMPLE_DIR/$$name"; \
+			[ -f "$$SIMPLE_DIR/$$name" ]; \
 		fi; \
 	done; \
 	install -m 0644 dist/agentsview-simple/VERSIONS "$$SIMPLE_DIR/VERSIONS"; \
+	[ -f "$$SIMPLE_DIR/VERSIONS" ]; \
 	for name in hmm_model.utf8 idf.utf8 jieba.dict.utf8 stop_words.utf8 user.dict.utf8; do \
 		install -m 0644 "dist/agentsview-simple/dict/$$name" "$$SIMPLE_DIR/dict/$$name"; \
+		[ -f "$$SIMPLE_DIR/dict/$$name" ]; \
 	done; \
 	for name in simple-LICENSE cppjieba-LICENSE; do \
 		install -m 0644 "dist/agentsview-simple/licenses/$$name" "$$SIMPLE_DIR/licenses/$$name"; \
+		[ -f "$$SIMPLE_DIR/licenses/$$name" ]; \
 	done; \
 	echo "Installed CJK FTS sidecar to $$SIMPLE_DIR"
 
@@ -427,7 +434,7 @@ PERF_SIM_FLAGS ?=
 perf-sim: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 go run -buildvcs=true -tags fts5 ./cmd/perfsim $(PERF_SIM_FLAGS)
 
-# Check that the generated OpenAPI contract matches its API version record
+# Check API version history and new version records
 test-api-version: pricing-snapshot ensure-embed-dir
 	@base="$${API_VERSION_BASE:-}"; if [ -z "$$base" ]; then base=$$(git merge-base HEAD origin/main) || exit 1; fi; \
 	API_VERSION_BASE="$$base" go test -tags "fts5" ./cmd/agentsview -run '^(TestAPIVersionContract|TestCheckAPIVersionContract|TestLoadAPIVersionRecords|TestOpenAPIProsePreservesSchemaValues|TestBaseAPIVersionRecords)$$' -v
@@ -660,6 +667,7 @@ lint-sql:
 
 lint-config-check:
 	$(KIT_TOOL) kennlint config -check
+	$(KIT_TOOL) kennlint install-scripts -check
 
 # Check the Huma API contract without rewriting files.
 lint-huma: pricing-snapshot ensure-embed-dir
@@ -735,32 +743,6 @@ docs-assets-branch:
 docs-generated-assets-branch:
 	bash docs/screenshots/update-generated-assets-branch.sh --source "$(CAPTURE_ASSETS)"
 
-# Build release binary for current platform (CGO required for sqlite3)
-release: pricing-snapshot frontend
-	mkdir -p dist
-	CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-$$(go env GOOS)-$$(go env GOARCH) ./cmd/agentsview
-
-# Cross-compile targets (require CC set to target cross-compiler)
-release-darwin-arm64: pricing-snapshot frontend
-	mkdir -p dist
-	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-darwin-arm64 ./cmd/agentsview
-
-release-darwin-amd64: pricing-snapshot frontend
-	mkdir -p dist
-	GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-darwin-amd64 ./cmd/agentsview
-
-release-linux-amd64: pricing-snapshot frontend
-	mkdir -p dist
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-linux-amd64 ./cmd/agentsview
-
 # Install pre-commit and pre-push hooks via prek
 install-hooks:
 	@if ! command -v prek >/dev/null 2>&1; then \
@@ -817,7 +799,6 @@ help:
 	@echo "  nilaway        - Run NilAway through custom golangci-lint"
 	@echo "  tidy           - Tidy go.mod"
 	@echo ""
-	@echo "  release        - Release build for current platform"
 	@echo "  clean          - Remove build artifacts"
 	@echo "  install-hooks  - Install pre-commit and pre-push git hooks"
 

@@ -8,13 +8,13 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 // HealthConfig configures the `health` command.
@@ -129,43 +129,16 @@ func resolveHealthSessionID(
 	if err != nil {
 		return "", err
 	}
+	if exactDetail != nil {
+		return partial, nil
+	}
 	matches, err := svc.FindSessionIDsByPartial(
 		ctx, partial, resolveLookupLimit,
 	)
 	if err != nil {
 		return "", err
 	}
-	if exactDetail != nil {
-		for _, m := range matches {
-			if m != partial && shortID(m) == partial {
-				return "", ambiguousMatchErr(partial, matches)
-			}
-		}
-		return partial, nil
-	}
-	switch len(matches) {
-	case 0:
-		return "", nil
-	case 1:
-		return matches[0], nil
-	}
-
-	exact := ""
-	for _, m := range matches {
-		if m == partial {
-			exact = m
-			break
-		}
-	}
-	if exact != "" {
-		for _, m := range matches {
-			if m != exact && shortID(m) == partial {
-				return "", ambiguousMatchErr(partial, matches)
-			}
-		}
-		return exact, nil
-	}
-	return "", ambiguousMatchErr(partial, matches)
+	return resolveSessionMatches(ctx, partial, matches, svc.FindSessionIDsByRawSuffix)
 }
 
 // resolveLookupLimit caps the partial-match query for
@@ -180,8 +153,7 @@ const resolveLookupLimit = 1000
 
 // resolveSessionID returns the unique session id matching the
 // input (full ID or substring against id), or "" when no row
-// matches. Substring matching covers the short IDs shown in
-// `health` list output.
+// matches. Substring matching covers short IDs.
 //
 // When the input matches multiple rows, an exact full-ID match
 // wins as long as no other matching row's displayed short ID
@@ -200,6 +172,13 @@ func resolveSessionID(
 	if err != nil {
 		return "", err
 	}
+	return resolveSessionMatches(ctx, partial, matches, database.FindSessionIDsByRawSuffix)
+}
+
+func resolveSessionMatches(
+	ctx context.Context, partial string, matches []string,
+	findSuffix func(context.Context, string, int) ([]string, error),
+) (string, error) {
 	switch len(matches) {
 	case 0:
 		return "", nil
@@ -222,6 +201,13 @@ func resolveSessionID(
 		}
 		return exact, nil
 	}
+	ids, err := findSuffix(ctx, partial, 2)
+	if err != nil {
+		return "", err
+	}
+	if len(ids) == 1 {
+		return ids[0], nil
+	}
 	return "", ambiguousMatchErr(partial, matches)
 }
 
@@ -233,25 +219,23 @@ func ambiguousMatchErr(partial string, matches []string) error {
 }
 
 func printHealthList(w io.Writer, sessions []db.Session) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw,
-		"DATE\tAGENT\tGRADE\tOUTCOME\tMSGS\tFAILS\tPROJECT\tID")
-	fmt.Fprintln(tw,
-		"----\t-----\t-----\t-------\t----\t-----\t-------\t--")
+	rows := [][]string{
+		{"DATE", "AGENT", "GRADE", "OUTCOME", "MSGS", "FAILS", "PROJECT", "ID"},
+		{"----", "-----", "-----", "-------", "----", "-----", "-------", "--"},
+	}
 	for _, s := range sessions {
-		fmt.Fprintf(tw,
-			"%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
+		rows = append(rows, []string{
 			shortDate(sessionDisplayTime(s)),
 			truncate(sanitizeTerminal(s.Agent), 10),
 			gradeCell(s.HealthGrade),
 			outcomeCell(s.Outcome),
-			s.MessageCount,
-			s.FinalFailureStreak,
+			strconv.Itoa(s.MessageCount),
+			strconv.Itoa(s.ToolFailureSignalCount),
 			truncate(sanitizeTerminal(s.Project), 30),
-			shortID(sanitizeTerminal(s.ID)),
-		)
+			s.ID,
+		})
 	}
-	_ = tw.Flush()
+	_ = termtext.WriteTable(w, rows)
 }
 
 func printHealthDetail(w io.Writer, s db.Session) {
@@ -411,9 +395,9 @@ func truncate(s string, n int) string {
 		return s
 	}
 	if n <= 1 {
-		return stringutil.SafeTruncate(s, n)
+		return textcut.PrefixBytes(s, n)
 	}
-	return stringutil.SafeTruncate(s, n-1) + "…"
+	return textcut.PrefixBytes(s, n-1) + "…"
 }
 
 func shortID(id string) string {

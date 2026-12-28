@@ -149,12 +149,8 @@ func shelleyFingerprintSource(ctx context.Context, src multiSessionSource) (Sour
 		fingerprint.Hash = meta.Fingerprint
 		return fingerprint, nil
 	}
-	// The conversation row is gone but the database file is still present.
-	// Return a keyed-empty fingerprint without error (matching the db-backed
-	// and Kiro tombstone behavior) so the engine proceeds to Parse rather than
-	// aborting on the fingerprint. Parse then force-replaces the deleted
-	// conversation out of the archive; erroring here would strand the stale
-	// session because the engine fingerprints before parsing.
+	// If the database still exists but the conversation is gone, return an
+	// empty fingerprint so sync can mark the archived session's source missing.
 	return SourceFingerprint{}, nil
 }
 

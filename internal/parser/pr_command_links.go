@@ -258,6 +258,19 @@ func ghPRArgs(args []*syntax.Word) []*syntax.Word {
 	return append(result, args[i+2:]...)
 }
 
+// ShellScript returns the literal script passed to a single shell invocation.
+func ShellScript(command string) (string, bool) {
+	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil || len(file.Stmts) != 1 {
+		return "", false
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok {
+		return "", false
+	}
+	return shellCommand(call.Args)
+}
+
 func shellCommand(args []*syntax.Word) (string, bool) {
 	words, literal := shellWords(args)
 	if len(words) < 3 || !literal[0] {

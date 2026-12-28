@@ -1930,3 +1930,39 @@ func TestAntigravityBrainTranscriptTransfersNormalizedModelAndReasoningEffort(t 
 	assert.Equal(t, "gemini-4-neon", usageEvents[0].Model)
 	assert.Equal(t, "gemini-4-neon", usageEvents[1].Model)
 }
+
+func TestAntigravityT3SessionName(t *testing.T) {
+	t.Parallel()
+	const id = "12345678-aaaa-bbbb-cccc-dddddddddddd"
+	const request = "Show the refund total on the receipt"
+	path := antigravityBrainTranscriptPath("testdata/data-version-corpus/antigravity", id)
+	transcript, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var entry struct {
+		Content string `json:"content"`
+	}
+	require.NoError(t, json.Unmarshal(transcript, &entry))
+	for _, name := range []string{"brain", "desktop", "cli"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var session *ParsedSession
+			var messages []ParsedMessage
+			var err error
+			if name == "brain" {
+				session, messages, err = parseAntigravityBrainTranscriptSession(path, id, "", "devbox")
+			} else {
+				path := antigravityCLIBrainFixture{setupDB: func(*testing.T, *sql.DB) {}, transcript: string(transcript)}.write(t, id)
+				if name == "cli" {
+					session, messages, err = parseAntigravityCLITestSession(t, path, "", "devbox")
+				} else {
+					session, messages, _, err = parseAntigravityTestSession(t, path, "", "devbox")
+				}
+			}
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, request, session.FirstMessage)
+			require.Len(t, messages, 1)
+			assert.Equal(t, entry.Content, messages[0].Content)
+		})
+	}
+}
