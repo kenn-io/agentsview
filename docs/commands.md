@@ -3002,6 +3002,9 @@ to replace a different MCP entry. Setup leaves other MCP entries intact.
 `--check` makes no changes, `--print`
 shows the MCP commands to run by hand, and `--mcp=false` installs or checks
 the skill without inspecting or changing the MCP entry.
+If a variable setup forwards to Codex is set, `--print` shows no Codex command,
+because Codex's CLI can't forward variables by name; run
+`agentsview agent setup --agent codex` instead.
 
 The SessionStart hook refreshes memory and links runs to their launching
 session on Linux and Windows. Parent linking on macOS is unverified. Codex
