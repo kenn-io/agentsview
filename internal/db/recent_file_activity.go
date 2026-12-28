@@ -381,13 +381,11 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 // BuildRecentFileActivityQuery ranks calls by resolved key.
 func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, paths string) string {
 	rowNumber, rowSuffix := "ROW_NUMBER()", ""
-	countExpr := "COUNT(*)"
-	sessionCountExpr := "COUNT(DISTINCT session_id)"
+	countExpr, sessionCountExpr := "COUNT(*)", "COUNT(DISTINCT session_id)"
 	lastActivity, timestamp := "fp.last_activity_at", "r.timestamp"
 	if b.dialect.signedWindowCounts {
 		rowNumber, rowSuffix = "toInt64(row_number()", ")"
-		countExpr = "toInt64(count())"
-		sessionCountExpr = "toInt64(uniqExact(session_id))"
+		countExpr, sessionCountExpr = "toInt64(count())", "toInt64(uniqExact(session_id))"
 	}
 	if b.dialect.fileActivityTimestamp != nil {
 		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
@@ -395,7 +393,7 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
 	var filters string
 	message, pathJoin, afterPaths := "m", "INNER JOIN", ""
-	callKey, callJoin := "tc.id", "input_tc.id = r.call_key"
+	inputs, callKey, callJoin := "tool_calls", "tc.id", "input_tc.id = r.call_key"
 	prefix, filePath := "WITH ", "tc.file_path"
 	if b.dialect.name == "sqlite" {
 		// Use unary + to prevent SQLite from probing tool_calls by filename alone.
@@ -422,8 +420,11 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 		callKey = "tc.session_id"
 		callJoin = "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index"
 	}
-	limitPH, offsetPH, capPH := b.Add(p.Limit), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
-	query := prefix + `activity AS (
+	limitPH, offsetPH := b.Add(p.Limit), b.Add(p.Offset)
+	if b.dialect.name == "clickhouse" {
+		inputs = "(SELECT * FROM tool_calls WHERE (session_id, message_ordinal, call_index) IN (SELECT session_id, ordinal, call_index FROM ranked WHERE rn <= " + b.Add(p.MaxCallsPerFile) + "))"
+	}
+	return prefix + `activity AS (
   SELECT s.project AS project, paths.resolved AS path_key, paths.display AS file_path,
          tc.session_id AS session_id, tc.tool_name AS tool_name,
          tc.category AS category, tc.tool_use_id AS tool_use_id,
@@ -460,12 +461,11 @@ SELECT fp.project, fp.file_path, fp.call_count, fp.session_count, ` + lastActivi
        r.call_index, r.tool_name, r.category, ` + timestamp + `, input_tc.input_json
 FROM file_page fp
 JOIN ranked r ON r.project = fp.project AND r.path_key = fp.path_key
-JOIN tool_calls input_tc ON ` + callJoin + `
-WHERE r.rn <= ` + capPH + `
+JOIN ` + inputs + ` input_tc ON ` + callJoin + `
+WHERE r.rn <= ` + b.Add(p.MaxCallsPerFile) + `
 ORDER BY ` + b.dialect.instant("fp.last_activity_at") + ` DESC NULLS LAST, fp.last_session_id DESC,
          fp.last_ordinal DESC, fp.last_call_index DESC, fp.file_path DESC,
          r.rn`
-	return query
 }
 
 func fileActivityRFC3339Expr(col string) string {

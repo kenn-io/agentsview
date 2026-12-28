@@ -221,6 +221,9 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 				} else {
 					wantArgs = append(wantArgs, 5, 3, 2)
 				}
+				if d.name == "clickhouse" {
+					wantArgs = append(wantArgs, p.MaxCallsPerFile)
+				}
 				if filters != "" {
 					assert.Contains(t, got, "AND s.deleted_at IS NULL "+normalize(matrixSQL(d, filters, 2))+" ),")
 				}
