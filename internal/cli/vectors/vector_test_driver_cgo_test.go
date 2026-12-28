@@ -1,5 +1,5 @@
 //go:build !windows && cgo
 
-package main
+package vectors
 
 const vectorTestDriverName = "sqlite3"

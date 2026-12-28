@@ -1,6 +1,6 @@
 // ABOUTME: after-sync embedding scheduler and the daemon's vector subsystem
 // ABOUTME: wiring — index open, encoder/Manager construction, searcher adapter.
-package main
+package vectors
 
 import (
 	"context"
@@ -23,8 +23,8 @@ import (
 	"go.kenn.io/agentsview/internal/vector"
 )
 
-// embedDebounceInterval bounds the wait from the first sync-completion signal.
-var embedDebounceInterval = 30 * time.Second
+// EmbedDebounceInterval bounds the wait from the first sync-completion signal.
+var EmbedDebounceInterval = 30 * time.Second
 
 // embedBuildErrorRetryLimit bounds retries for one scheduled work item. A
 // fresh notification, backstop tick, or daemon restart gets a fresh attempt;
@@ -40,15 +40,15 @@ type embedManager interface {
 	BuildState() (done <-chan struct{}, paused bool)
 }
 
-// embedScheduler debounces sync-completion signals into background
+// EmbedScheduler debounces sync-completion signals into background
 // embedding builds: a burst of Notify calls collapses into one TryBuild
 // after debounce has elapsed from the first signal, and a backstop ticker
 // periodically forces a full mirror reconciliation regardless of sync
 // activity.
-type embedScheduler struct {
+type EmbedScheduler struct {
 	mgr      embedManager
 	debounce time.Duration
-	backstop time.Duration
+	Backstop time.Duration
 	// idle keeps queued debounce work and active builds alive in detached
 	// daemon mode. Nil is a no-op tracker for foreground mode.
 	idle *server.IdleTracker
@@ -60,7 +60,7 @@ type embedScheduler struct {
 	onBattery           func() bool
 	batteryDeferredPath string
 
-	dirty chan func()
+	Dirty chan func()
 	// dirtyMu keeps a notification's build state and queued lease together.
 	dirtyMu     stdsync.Mutex
 	duringBuild bool
@@ -68,21 +68,21 @@ type embedScheduler struct {
 	done        chan struct{}
 }
 
-// newEmbedScheduler builds a scheduler over mgr. backstop <= 0 disables the
+// NewEmbedScheduler builds a scheduler over mgr. backstop <= 0 disables the
 // periodic backstop ticker entirely, leaving only the after-sync debounce
 // path. includeAutomated is the configured [vector].include_automated scope
 // applied to every build this scheduler triggers.
-func newEmbedScheduler(
+func NewEmbedScheduler(
 	mgr embedManager, debounce, backstop time.Duration, includeAutomated bool,
 	idle *server.IdleTracker,
-) *embedScheduler {
-	return &embedScheduler{
+) *EmbedScheduler {
+	return &EmbedScheduler{
 		mgr:              mgr,
 		debounce:         debounce,
-		backstop:         backstop,
+		Backstop:         backstop,
 		idle:             idle,
 		includeAutomated: includeAutomated,
-		dirty:            make(chan func(), 1),
+		Dirty:            make(chan func(), 1),
 		stop:             make(chan struct{}),
 		done:             make(chan struct{}),
 	}
@@ -92,7 +92,7 @@ func newEmbedScheduler(
 // has capacity 1, so a burst of calls while Run is busy (or not yet
 // started) coalesces into a single pending signal. The queued signal carries
 // an idle work lease so a startup build cannot be reaped during its debounce.
-func (s *embedScheduler) Notify() {
+func (s *EmbedScheduler) Notify() {
 	release, ok := s.idle.BeginWork()
 	if !ok {
 		return
@@ -102,7 +102,7 @@ func (s *embedScheduler) Notify() {
 	done, _ := s.mgr.BuildState()
 	s.duringBuild = s.duringBuild || done != nil
 	select {
-	case s.dirty <- release:
+	case s.Dirty <- release:
 	default:
 		release()
 	}
@@ -111,7 +111,7 @@ func (s *embedScheduler) Notify() {
 // Stop signals Run to exit and blocks until it has, so a caller that
 // closes the underlying Index right after Stop can never race a build
 // still in flight.
-func (s *embedScheduler) Stop() {
+func (s *EmbedScheduler) Stop() {
 	close(s.stop)
 	<-s.done
 }
@@ -119,17 +119,17 @@ func (s *embedScheduler) Stop() {
 // Run is the scheduler's goroutine body: it debounces Notify signals into
 // TryBuild calls and, independently, fires a Backstop TryBuild on every
 // backstop tick. It returns when ctx is done or Stop is called.
-func (s *embedScheduler) Run(ctx context.Context) {
+func (s *EmbedScheduler) Run(ctx context.Context) {
 	var backstopC <-chan time.Time
-	if s.backstop > 0 {
-		ticker := time.NewTicker(s.backstop)
+	if s.Backstop > 0 {
+		ticker := time.NewTicker(s.Backstop)
 		defer ticker.Stop()
 		backstopC = ticker.C
 	}
 	s.run(ctx, backstopC)
 }
 
-func (s *embedScheduler) run(
+func (s *EmbedScheduler) run(
 	ctx context.Context, backstopC <-chan time.Time,
 ) {
 	defer close(s.done)
@@ -177,7 +177,7 @@ func (s *embedScheduler) run(
 		defer s.dirtyMu.Unlock()
 		s.duringBuild = false
 		select {
-		case release := <-s.dirty:
+		case release := <-s.Dirty:
 			pendingRelease = release
 			arm(0)
 		default:
@@ -189,7 +189,7 @@ func (s *embedScheduler) run(
 		}
 		for {
 			select {
-			case release := <-s.dirty:
+			case release := <-s.Dirty:
 				release()
 			default:
 				return
@@ -203,7 +203,7 @@ func (s *embedScheduler) run(
 			return
 		case <-s.stop:
 			return
-		case release := <-s.dirty:
+		case release := <-s.Dirty:
 			if pendingRelease == nil {
 				pendingRelease = release
 			} else {
@@ -233,7 +233,7 @@ func (s *embedScheduler) run(
 					pendingRelease()
 					pendingRelease = nil
 				}
-				debounceTimer.Reset(batteryRecheckInterval)
+				debounceTimer.Reset(BatteryRecheckInterval)
 				continue
 			}
 			if pendingRelease == nil {
@@ -297,7 +297,7 @@ func (s *embedScheduler) run(
 				}
 				pendingBackstop = true
 				armed = false
-				debounceTimer.Reset(batteryRecheckInterval)
+				debounceTimer.Reset(BatteryRecheckInterval)
 				continue
 			}
 			// With no error retry pending, a periodic reconciliation gets a
@@ -347,7 +347,7 @@ func (s *embedScheduler) run(
 }
 
 // setBatteryDeferred carries paused message work across a daemon exit.
-func (s *embedScheduler) setBatteryDeferred(deferred bool) {
+func (s *EmbedScheduler) setBatteryDeferred(deferred bool) {
 	if s.batteryDeferredPath == "" {
 		return
 	}
@@ -373,10 +373,10 @@ func stopTimer(t *time.Timer) {
 	}
 }
 
-// wrapEmbeddingSyncEmitter connects successful sync and resync events to both
+// WrapEmbeddingSyncEmitter connects successful sync and resync events to both
 // embedding stores. Recall refreshes cannot depend on extraction being enabled:
 // a resync can journal removed Recall entries while copying the durable corpus.
-func wrapEmbeddingSyncEmitter(primary sync.Emitter, notify func(bool)) sync.Emitter {
+func WrapEmbeddingSyncEmitter(primary sync.Emitter, notify func(bool)) sync.Emitter {
 	return sync.NotifyTeeEmitter{Primary: primary, Notify: func() { notify(false); notify(true) }}
 }
 
@@ -409,11 +409,11 @@ func (a recallSearcherAdapter) corpusIdentity(
 	if err != nil {
 		return db.RecallVectorSnapshot{}, embedmodel.Descriptor{}, err
 	}
-	gen := recallVectorGeneration(a.cfg.Vector.Embeddings, extractionFingerprint)
+	gen := RecallVectorGeneration(a.cfg.Vector.Embeddings, extractionFingerprint)
 	return db.RecallVectorSnapshot{
 		GenerationFingerprint: gen.Fingerprint(),
 		CorpusRevision:        revision,
-	}, vectorSpace(a.cfg.Vector.Embeddings, gen), nil
+	}, VectorSpace(a.cfg.Vector.Embeddings, gen), nil
 }
 
 func (a recallSearcherAdapter) SearchRecall(
@@ -495,9 +495,9 @@ func (a recallSearcherAdapter) MaxRecallSearchCandidates() int {
 	return a.ix.MaxSearchCandidates()
 }
 
-// newSearcherAdapter builds a searcherAdapter for the configured embedding
+// NewSearcherAdapter builds a searcherAdapter for the configured embedding
 // space.
-func newSearcherAdapter(ix *vector.Index, enc kitvec.EncodeFunc, space embedmodel.Descriptor) searcherAdapter {
+func NewSearcherAdapter(ix *vector.Index, enc kitvec.EncodeFunc, space embedmodel.Descriptor) searcherAdapter {
 	return searcherAdapter{ix: ix, enc: enc, space: space}
 }
 
@@ -687,14 +687,14 @@ func translateRecallSearchError(err error) error {
 	}
 }
 
-// vectorServing bundles what runServe needs to wire the vector subsystem
+// VectorServing bundles what runServe needs to wire the vector subsystem
 // into the daemon. All fields are zero when [vector] is disabled, so
 // callers can treat it uniformly without a separate enabled check.
-type vectorServing struct {
-	manager, recallManager *vector.Manager
+type VectorServing struct {
+	Manager, recallManager *vector.Manager
 	ServerOpts             []server.Option
-	Scheduler              *embedScheduler
-	RecallScheduler        *embedScheduler
+	Scheduler              *EmbedScheduler
+	RecallScheduler        *EmbedScheduler
 	RecallMutationNotify   func()
 	Close                  func() error
 }
@@ -711,7 +711,7 @@ func installGranite30M(ctx context.Context, idle *server.IdleTracker) error {
 	if err != nil {
 		return err
 	}
-	_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.Granite30MModel, Confirm: func(context.Context, int64) (bool, error) { return true, nil }})
+	_, err = InstallLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.Granite30MModel, Confirm: func(context.Context, int64) (bool, error) { return true, nil }})
 	return err
 }
 
@@ -763,7 +763,7 @@ func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterva
 	return true
 }
 
-// setupVectorServing acquires vectors.write.lock, opens vectors.db
+// SetupVectorServing acquires vectors.write.lock, opens vectors.db
 // read-write, builds the embeddings encoder and Manager, wires database's
 // semantic searcher, and constructs the after-sync scheduler. database is
 // passed directly as the Manager's UnitSource since *db.DB already
@@ -774,23 +774,23 @@ func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterva
 // daemon's own builds over vectors.db — both writers park evicted rows at
 // sentinel ordinals, and a race between them can trip unique-index
 // conflicts or silently discard embeddings. If the lock is already held
-// (typically by a long-running direct build), setupVectorServing retries
+// (typically by a long-running direct build), SetupVectorServing retries
 // briefly and, failing that, disables vector serving for this run — logging
 // a warning — rather than blocking or failing daemon startup.
-func setupVectorServing(
+func SetupVectorServing(
 	ctx context.Context, cfg config.Config, database *db.DB,
 	idle *server.IdleTracker,
-) (vectorServing, error) {
+) (VectorServing, error) {
 	if cfg.HostedRawMode() {
-		return vectorServing{}, nil
+		return VectorServing{}, nil
 	}
 	if cfg.ArchiveContent.UsageOnly() || database.ArchiveContent().UsageOnly() || !cfg.Vector.Enabled {
-		return vectorServing{}, nil
+		return VectorServing{}, nil
 	}
 
 	lock, ok, err := daemonctl.AcquireVectorsWriteLockWithRetry(ctx, cfg.DataDir)
 	if err != nil {
-		return vectorServing{}, fmt.Errorf("acquiring vectors write lock: %w", err)
+		return VectorServing{}, fmt.Errorf("acquiring vectors write lock: %w", err)
 	}
 	if !ok {
 		log.Printf(
@@ -802,7 +802,7 @@ func setupVectorServing(
 		// generic "embeddings manager not available" reads like a missing
 		// feature, when the actual fix is restarting the daemon once the
 		// lock-holding process (typically a direct build) exits.
-		return vectorServing{ServerOpts: []server.Option{
+		return VectorServing{ServerOpts: []server.Option{
 			server.WithEmbeddingsUnavailableReason(
 				"vector serving is disabled for this daemon run: another " +
 					"process (typically a direct 'agentsview index embeddings build') " +
@@ -818,7 +818,7 @@ func setupVectorServing(
 	)
 	if err != nil {
 		_ = lock.Close()
-		return vectorServing{}, fmt.Errorf("opening vectors.db: %w", err)
+		return VectorServing{}, fmt.Errorf("opening vectors.db: %w", err)
 	}
 	recallIX, err := vector.OpenSpec(
 		ctx, path, vector.RecallIndexSpec(), false,
@@ -827,24 +827,24 @@ func setupVectorServing(
 	if err != nil {
 		ix.Close()
 		_ = lock.Close()
-		return vectorServing{}, fmt.Errorf("opening recall vectors: %w", err)
+		return VectorServing{}, fmt.Errorf("opening recall vectors: %w", err)
 	}
 
-	encoders, err := vectorDocumentEncoderSet(cfg.Vector.Embeddings)
+	encoders, err := VectorDocumentEncoderSet(cfg.Vector.Embeddings)
 	if err != nil {
 		recallIX.Close()
 		ix.Close()
 		_ = lock.Close()
-		return vectorServing{}, err
+		return VectorServing{}, err
 	}
 	// Search-time query encoding always uses the default server; builds may
 	// pick any named entry via BuildRequest.Using.
-	queryEnc, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
+	queryEnc, err := NewVectorQueryEncoder(cfg.Vector.Embeddings, "")
 	if err != nil {
 		recallIX.Close()
 		ix.Close()
 		_ = lock.Close()
-		return vectorServing{}, err
+		return VectorServing{}, err
 	}
 
 	backstop, err := config.ParseBackstopInterval(cfg.Vector.Embed.BackstopInterval)
@@ -852,30 +852,30 @@ func setupVectorServing(
 		recallIX.Close()
 		ix.Close()
 		_ = lock.Close()
-		return vectorServing{}, fmt.Errorf(
+		return VectorServing{}, fmt.Errorf(
 			"parsing [vector.embed] backstop_interval %q: %w",
 			cfg.Vector.Embed.BackstopInterval, err)
 	}
 
-	gen := vectorGeneration(cfg.Vector.Embeddings)
+	gen := VectorGeneration(cfg.Vector.Embeddings)
 	warmCtx, stopWarm := context.WithCancel(ctx)
-	warmer := newQueryWarmer(warmCtx)
+	warmer := NewQueryWarmer(warmCtx)
 	queryEncode := warmer.wrap(queryEnc, cfg.Vector.Embeddings)
 	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, queryEnc.Endpoint)
 	recallMgr := embeddingManager(
 		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name, queryEnc.Endpoint,
 	)
-	database.SetVectorSearcher(newSearcherAdapter(
-		ix, queryEncode, vectorSpace(cfg.Vector.Embeddings, gen),
+	database.SetVectorSearcher(NewSearcherAdapter(
+		ix, queryEncode, VectorSpace(cfg.Vector.Embeddings, gen),
 	))
 	database.SetRecallVectorSearcher(recallSearcherAdapter{
 		ix: recallIX, enc: queryEncode, database: database, cfg: cfg,
 	})
-	scheduler := newEmbedScheduler(
-		mgr, embedDebounceInterval, backstop, cfg.Vector.IncludeAutomated, idle,
+	scheduler := NewEmbedScheduler(
+		mgr, EmbedDebounceInterval, backstop, cfg.Vector.IncludeAutomated, idle,
 	)
-	recallScheduler := newEmbedScheduler(
-		recallMgr, embedDebounceInterval, recallBackstop(cfg, backstop), false, idle,
+	recallScheduler := NewEmbedScheduler(
+		recallMgr, EmbedDebounceInterval, recallBackstop(cfg, backstop), false, idle,
 	)
 	var migrationDone chan struct{}
 	messageAuto := cfg.Vector.Embed.RunAfterSyncEnabled() || backstop > 0
@@ -936,8 +936,8 @@ func setupVectorServing(
 		recallMutationNotify = recallScheduler.Notify
 	}
 
-	return vectorServing{
-		manager: mgr, recallManager: recallMgr,
+	return VectorServing{
+		Manager: mgr, recallManager: recallMgr,
 		Scheduler:            scheduler,
 		RecallScheduler:      recallScheduler,
 		RecallMutationNotify: recallMutationNotify,
@@ -946,7 +946,7 @@ func setupVectorServing(
 			if migrationDone != nil {
 				<-migrationDone
 			}
-			warmer.wait()
+			warmer.Wait()
 			// Shutdown, not Wait: a detached API build may be waiting out
 			// provider rate limits indefinitely and must be canceled for
 			// daemon shutdown to complete.
@@ -973,7 +973,7 @@ func recallBackstop(cfg config.Config, configured time.Duration) time.Duration {
 	return configured
 }
 
-// installDirectVectorSearcher wires a read-only vectors.db into d's
+// InstallDirectVectorSearcher wires a read-only vectors.db into d's
 // semantic searcher for direct (non-daemon) CLI reads, e.g. `session
 // search --semantic` with no daemon running. It is a no-op — leaving d
 // without a VectorSearcher, so callers see db.ErrSemanticUnavailable
@@ -999,7 +999,7 @@ func recallBackstop(cfg config.Config, configured time.Duration) time.Duration {
 // no-op cases above, and the degraded-on-error case); otherwise the
 // caller must call it when done with d to release the read-only index
 // handle.
-func installDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.DB) func() error {
+func InstallDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.DB) func() error {
 	if cfg.HostedRawMode() || cfg.ArchiveContent.UsageOnly() || d.ArchiveContent().UsageOnly() || !cfg.Vector.Enabled {
 		return nil
 	}
@@ -1024,7 +1024,7 @@ func installDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.D
 		return nil
 	}
 	// Query encoding uses the default server.
-	enc, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
+	enc, err := NewVectorQueryEncoder(cfg.Vector.Embeddings, "")
 	if err != nil {
 		if ix != nil {
 			ix.Close()
@@ -1039,8 +1039,8 @@ func installDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.D
 		return nil
 	}
 	if ix != nil {
-		gen := vectorGeneration(cfg.Vector.Embeddings)
-		d.SetVectorSearcher(newSearcherAdapter(ix, enc.Encode, vectorSpace(cfg.Vector.Embeddings, gen)))
+		gen := VectorGeneration(cfg.Vector.Embeddings)
+		d.SetVectorSearcher(NewSearcherAdapter(ix, enc.Encode, VectorSpace(cfg.Vector.Embeddings, gen)))
 	}
 	if recallIX != nil {
 		d.SetRecallVectorSearcher(recallSearcherAdapter{

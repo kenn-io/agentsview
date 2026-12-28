@@ -1,6 +1,6 @@
 // ABOUTME: replica push adapter exposing the local vectors.db active generation
 // ABOUTME: to replica pushes as a lazily-opened read-only storage.VectorPushSource.
-package main
+package vectors
 
 import (
 	"context"
@@ -16,41 +16,41 @@ import (
 	"go.kenn.io/agentsview/internal/vector"
 )
 
-// vectorPushSource adapts a read-only vector.Index to
+// VectorPushSource adapts a read-only vector.Index to
 // storage.VectorPushSource, opening vectors.db lazily so a pg push whose
 // target has vectors disabled never touches the file. Only a successful open is
 // memoized; a missing file or open failure is never cached, so a daemon push
 // that starts before embeddings exist picks up a build that lands afterward.
 // BeginExport owns one SQLite read transaction for the complete push phase. The
 // read-only handle stays open for the adapter's lifetime; the creator owns
-// that lifetime and must release it via closeVectorPushSource — per push in
+// that lifetime and must release it via CloseVectorPushSource — per push in
 // PGPush, at loop exit in the watch path (which reuses one adapter across
 // reconnects) — since the pusher never closes its source.
-type vectorPushSource struct {
-	cfg     config.Config
-	adopted bool
+type VectorPushSource struct {
+	Cfg     config.Config
+	Adopted bool
 
 	mu sync.Mutex
 	ix *vector.Index
 }
 
-// newVectorPushSource returns a lazy vectors.db push adapter, or nil when
+// NewVectorPushSource returns a lazy vectors.db push adapter, or nil when
 // [vector] is disabled: there is then no vectors.db to open and nothing to
 // push, and a nil source leaves the pusher's vector phase skipped.
-func newVectorPushSource(appCfg config.Config) storage.VectorPushSource {
+func NewVectorPushSource(appCfg config.Config) storage.VectorPushSource {
 	if appCfg.ArchiveContent.UsageOnly() || !appCfg.Vector.Enabled {
 		return nil
 	}
-	return &vectorPushSource{cfg: appCfg}
+	return &VectorPushSource{Cfg: appCfg}
 }
 
-// closeVectorPushSource releases a push source's memoized read-only
+// CloseVectorPushSource releases a push source's memoized read-only
 // vectors.db handle. the pusher never closes its source — the creator
 // owns the handle's lifetime — so every call site that builds a source must
 // close it when the push (or watch loop) is done, or repeated pushes leak
 // one SQLite handle each. Safe on a nil source and on sources holding no
 // handle.
-func closeVectorPushSource(src storage.VectorPushSource) {
+func CloseVectorPushSource(src storage.VectorPushSource) {
 	c, ok := src.(io.Closer)
 	if !ok {
 		return
@@ -66,21 +66,21 @@ func closeVectorPushSource(src storage.VectorPushSource) {
 // up a build that lands afterward. A nil index without error means the file is
 // absent ("nothing to push"); the pointer's own nil checks gate every
 // dereference. The caller must hold s.mu.
-func (s *vectorPushSource) openIndex(ctx context.Context) (*vector.Index, error) {
-	if !s.cfg.Vector.Enabled {
+func (s *VectorPushSource) openIndex(ctx context.Context) (*vector.Index, error) {
+	if !s.Cfg.Vector.Enabled {
 		return nil, nil
 	}
 	if s.ix != nil {
 		return s.ix, nil
 	}
-	path := s.cfg.Vector.ResolvedDBPath(s.cfg.DataDir)
+	path := s.Cfg.Vector.ResolvedDBPath(s.Cfg.DataDir)
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("stat vectors.db: %w", err)
 	}
-	ix, err := vector.Open(ctx, path, true, s.cfg.Vector.Embeddings.MaxInputChars)
+	ix, err := vector.Open(ctx, path, true, s.Cfg.Vector.Embeddings.MaxInputChars)
 	if err != nil {
 		return nil, fmt.Errorf("opening vectors.db: %w", err)
 	}
@@ -91,7 +91,7 @@ func (s *vectorPushSource) openIndex(ctx context.Context) (*vector.Index, error)
 // Close releases the memoized read-only vectors.db handle, if one was opened.
 // Safe to call multiple times; a later interface call reopens the file via
 // openIndex's uncached-miss path.
-func (s *vectorPushSource) Close() error {
+func (s *VectorPushSource) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ix == nil {
@@ -105,10 +105,10 @@ func (s *vectorPushSource) Close() error {
 // reconfigure points later exports at cfg's vectors.db by dropping the
 // memoized handle. BeginExport holds s.mu until its snapshot exists; an export
 // already running keeps its own read transaction.
-func (s *vectorPushSource) reconfigure(cfg config.Config) {
+func (s *VectorPushSource) reconfigure(cfg config.Config) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cfg = cfg
+	s.Cfg = cfg
 	if s.ix == nil {
 		return
 	}
@@ -118,7 +118,7 @@ func (s *vectorPushSource) reconfigure(cfg config.Config) {
 	s.ix = nil
 }
 
-func (s *vectorPushSource) BeginExport(
+func (s *VectorPushSource) BeginExport(
 	ctx context.Context, sessionIDs []string,
 ) (storage.VectorExport, bool, error) {
 	s.mu.Lock()
@@ -140,22 +140,22 @@ func (s *vectorPushSource) BeginExport(
 	// Publish the recipe only for the generation the configured recipe
 	// produces: params must rebuild the fingerprint they are stored with.
 	out := &vectorPushExport{export: exp}
-	if configured := s.configuredGeneration(); exp.Generation().Fingerprint ==
+	if configured := s.ConfiguredGeneration(); exp.Generation().Fingerprint ==
 		configured.Fingerprint {
 		out.params = configured.Params
 	}
 	return out, true, nil
 }
 
-// configuredGeneration is the generation the configured recipe builds. It
+// ConfiguredGeneration is the generation the configured recipe builds. It
 // carries the recipe for publication unless the recipe was adopted from the
 // replica. Callers hold s.mu when the source can be reconfigured.
-func (s *vectorPushSource) configuredGeneration() storage.VectorGenerationInfo {
-	gen := vectorGeneration(s.cfg.Vector.Embeddings)
+func (s *VectorPushSource) ConfiguredGeneration() storage.VectorGenerationInfo {
+	gen := VectorGeneration(s.Cfg.Vector.Embeddings)
 	info := storage.VectorGenerationInfo{
 		Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions,
 	}
-	if !s.adopted {
+	if !s.Adopted {
 		info.Params = gen.Params
 	}
 	return info

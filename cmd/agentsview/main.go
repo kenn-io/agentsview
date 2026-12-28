@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -364,7 +365,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	broadcaster := server.NewBroadcaster(cfg.EventsCoalesceInterval)
 
-	vectorServe, err := newDeferredLiveVectorServing(ctx, cfg, database, idleTracker, opts.ReloadConfig)
+	vectorServe, err := vectors.NewDeferredLiveVectorServing(ctx, cfg, database, idleTracker, opts.ReloadConfig)
 	if err != nil {
 		cli.Fatal("setting up vector index: %v", err)
 	}
@@ -374,7 +375,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}()
 
-	emitter := wrapEmbeddingSyncEmitter(broadcaster, vectorServe.Notify)
+	emitter := vectors.WrapEmbeddingSyncEmitter(broadcaster, vectorServe.Notify)
 
 	extractSched, err := setupRecallExtraction(ctx, cfg, database, idleTracker)
 	if err != nil {
@@ -382,11 +383,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	if extractSched != nil {
 		if cfg.Recall.Extract.Enabled {
-			extractSched.onBattery = power.OnBattery
-			extractSched.onBatteryMgr = extract.NewReconciler(database)
+			extractSched.OnBattery = power.OnBattery
+			extractSched.OnBatteryMgr = extract.NewReconciler(database)
 		}
-		extractSched.onPassFinished = func() { vectorServe.Notify(true) }
-		emitter = extractTeeEmitter{primary: emitter, scheduler: extractSched}
+		extractSched.OnPassFinished = func() { vectorServe.Notify(true) }
+		emitter = vectors.ExtractTeeEmitter{Primary: emitter, Scheduler: extractSched}
 	}
 
 	imageTextManager, err := setupDaemonImageText(cfg, database)
@@ -586,7 +587,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		defer engine.Close()
 	}
 
-	if closeScan := enableExtractScan(ctx, extractSched, cfg, database, engine); closeScan != nil {
+	if closeScan := vectors.EnableExtractScan(ctx, extractSched, cfg, database, engine); closeScan != nil {
 		defer closeScan()
 	}
 
@@ -783,7 +784,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		// no sync activity follows. Notify never blocks.
 		srvOpts = append(srvOpts,
 			server.WithSessionMutationNotifier(extractSched.Notify))
-		if manager, ok := extractSched.mgr.(*extract.Manager); ok {
+		if manager, ok := extractSched.Mgr.(*extract.Manager); ok {
 			srvOpts = append(srvOpts,
 				server.WithRecallExtractionStatusProvider(manager))
 		}
@@ -3372,13 +3373,13 @@ func startArchiveAudit(
 						}
 					}
 					if ingestion != nil && !ingestion.Active() {
-						timer.Reset(batteryRecheckInterval)
+						timer.Reset(vectors.BatteryRecheckInterval)
 						continue
 					}
 					if startupReady != nil || database.NeedsResync() || onBattery == nil || !onBattery() {
 						return true
 					}
-					timer.Reset(batteryRecheckInterval)
+					timer.Reset(vectors.BatteryRecheckInterval)
 				}
 			}
 		},

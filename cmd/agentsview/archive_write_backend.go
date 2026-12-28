@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -663,7 +664,7 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 		}
 		embedder.buildOnPrepare = true
 		embedder.out = os.Stdout
-		defer closeVectorPushSource(embedder)
+		defer vectors.CloseVectorPushSource(embedder)
 		// Adopt the published recipe before the local sync, so a missing
 		// or ambiguous recipe fails before any session work.
 		if err := embedder.resolve(ctx); err != nil {
@@ -675,7 +676,7 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 		vectorSource = embedder
 	} else {
 		vectorSource = replicaVectorPushSource(b.appCfg, target, cfg)
-		defer closeVectorPushSource(vectorSource)
+		defer vectors.CloseVectorPushSource(vectorSource)
 	}
 	session := archivepush.ReplicaSession{
 		Connect: func(c context.Context) (storage.Pusher, error) {
@@ -793,7 +794,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	if b.watchHooks != nil && b.watchHooks.newReplicaPusher != nil {
 		pusher = b.watchHooks.newReplicaPusher(engine)
 		if embedder != nil {
-			defer closeVectorPushSource(embedder)
+			defer vectors.CloseVectorPushSource(embedder)
 		}
 	} else {
 		// One vectors.db adapter for the watch loop's lifetime: connect runs on
@@ -807,7 +808,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		} else {
 			vectorSource = replicaVectorPushSource(b.appCfg, target, cfg)
 		}
-		defer closeVectorPushSource(vectorSource)
+		defer vectors.CloseVectorPushSource(vectorSource)
 		pusher = b.newReplicaPusher(
 			backend,
 			func(c context.Context) (storage.Pusher, error) {

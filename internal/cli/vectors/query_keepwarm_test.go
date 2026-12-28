@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"context"
@@ -81,7 +81,7 @@ func setWarmTransport(t *testing.T, transport warmTestTransport) {
 	ollamaWarmClient = &http.Client{Transport: transport}
 }
 
-func warmTestQuery(warmer *queryWarmer, endpoint string) func(context.Context, []string) ([][]float32, error) {
+func warmTestQuery(warmer *QueryWarmer, endpoint string) func(context.Context, []string) ([][]float32, error) {
 	return warmer.wrap(vectorEncoder{
 		Endpoint: func(context.Context) (string, error) { return endpoint, nil },
 		Encode: func(ctx context.Context, _ []string) ([][]float32, error) {
@@ -109,8 +109,8 @@ func TestQueryKeepWarmRespectsShortRetention(t *testing.T) {
 					}
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 				})
-				warmer := newQueryWarmer(ctx)
-				defer func() { cancel(); warmer.wait() }()
+				warmer := NewQueryWarmer(ctx)
+				defer func() { cancel(); warmer.Wait() }()
 				query := warmer.wrap(vectorEncoder{
 					Endpoint: func(context.Context) (string, error) { return "http://127.0.0.1:11434/v1", nil },
 					Encode: func(ctx context.Context, _ []string) ([][]float32, error) {
@@ -139,8 +139,8 @@ func TestQueryKeepWarmAfterWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		warmer := newQueryWarmer(ctx)
-		warmer.wait()
+		warmer := NewQueryWarmer(ctx)
+		warmer.Wait()
 		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
@@ -160,11 +160,11 @@ func TestQueryReturnsWhileKeepWarmIsBlocked(t *testing.T) {
 			<-release
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"models":[]}`)), Header: make(http.Header)}, nil
 		})
-		warmer := newQueryWarmer(ctx)
+		warmer := NewQueryWarmer(ctx)
 		defer func() {
 			close(release)
 			cancel()
-			warmer.wait()
+			warmer.Wait()
 		}()
 
 		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
@@ -201,8 +201,8 @@ func TestQueryKeepWarmDoesNotProbeEveryQuery(t *testing.T) {
 					body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(duration).Format(time.RFC3339Nano))
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 				})
-				warmer := newQueryWarmer(ctx)
-				defer func() { cancel(); warmer.wait() }()
+				warmer := NewQueryWarmer(ctx)
+				defer func() { cancel(); warmer.Wait() }()
 				query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
 				for range 3 {
 					_, err := query(ctx, []string{"query"})
@@ -243,8 +243,8 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 			}
 			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		})
-		warmer := newQueryWarmer(ctx)
-		defer func() { cancel(); warmer.wait() }()
+		warmer := NewQueryWarmer(ctx)
+		defer func() { cancel(); warmer.Wait() }()
 		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
@@ -283,8 +283,8 @@ func TestQueryKeepWarmStopsForOtherServers(t *testing.T) {
 					mu.Unlock()
 					return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
 				})
-				warmer := newQueryWarmer(ctx)
-				defer func() { cancel(); warmer.wait() }()
+				warmer := NewQueryWarmer(ctx)
+				defer func() { cancel(); warmer.Wait() }()
 				endpoint := "http://127.0.0.1:1234/v1"
 				query := warmer.wrap(vectorEncoder{
 					Endpoint: func(context.Context) (string, error) { return endpoint, nil },
@@ -331,8 +331,8 @@ func TestQueryKeepWarmStopsForOtherServerAfterTouchDuringProbe(t *testing.T) {
 			}
 			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("404 page not found\n")), Header: make(http.Header)}, nil
 		})
-		warmer := newQueryWarmer(ctx)
-		defer func() { releaseOnce.Do(func() { close(release) }); cancel(); warmer.wait() }()
+		warmer := NewQueryWarmer(ctx)
+		defer func() { releaseOnce.Do(func() { close(release) }); cancel(); warmer.Wait() }()
 		query := warmTestQuery(warmer, "http://127.0.0.1:1234/v1")
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
@@ -362,8 +362,8 @@ func TestQueryKeepWarmLifecycle(t *testing.T) {
 			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(time.Hour).Format(time.RFC3339Nano))
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		})
-		warmer := newQueryWarmer(ctx)
-		defer func() { cancel(); warmer.wait() }()
+		warmer := NewQueryWarmer(ctx)
+		defer func() { cancel(); warmer.Wait() }()
 		makeQuery := func(endpoint string) func(context.Context, []string) ([][]float32, error) {
 			return warmTestQuery(warmer, endpoint)
 		}
@@ -436,8 +436,8 @@ func TestQueryKeepWarmSkipsKitAndLocal(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				var calls atomic.Int32
-				warmer := newQueryWarmer(ctx)
-				defer func() { cancel(); warmer.wait() }()
+				warmer := NewQueryWarmer(ctx)
+				defer func() { cancel(); warmer.Wait() }()
 				query := warmer.wrap(vectorEncoder{
 					Endpoint: func(context.Context) (string, error) { calls.Add(1); return "http://127.0.0.1:11434/v1", nil },
 					Encode: func(context.Context, []string) ([][]float32, error) {
@@ -454,9 +454,9 @@ func TestQueryKeepWarmSkipsKitAndLocal(t *testing.T) {
 
 func TestQueryKeepWarmDiscoversAutomaticServer(t *testing.T) {
 	server := clitest.NewEmbeddingsStubServer(t, 3)
-	original := localEmbeddingEndpoint
-	t.Cleanup(func() { localEmbeddingEndpoint = original })
-	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return server.URL + "/v1", nil }
+	original := LocalEmbeddingEndpoint
+	t.Cleanup(func() { LocalEmbeddingEndpoint = original })
+	LocalEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return server.URL + "/v1", nil }
 	probes := make(chan struct{}, 1)
 	setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
 		probes <- struct{}{}
@@ -464,11 +464,11 @@ func TestQueryKeepWarmDiscoversAutomaticServer(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})
 	cfg := config.VectorEmbeddingsConfig{Model: "nomic-embed-text", Dimension: 3}
-	queryEncoder, err := newVectorQueryEncoder(cfg, "")
+	queryEncoder, err := NewVectorQueryEncoder(cfg, "")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
-	warmer := newQueryWarmer(ctx)
-	defer func() { cancel(); warmer.wait() }()
+	warmer := NewQueryWarmer(ctx)
+	defer func() { cancel(); warmer.Wait() }()
 	query := warmer.wrap(queryEncoder, cfg)
 	_, err = query(ctx, []string{"query"})
 	require.NoError(t, err)
@@ -506,8 +506,8 @@ func TestQueryKeepWarmRetriesFailedInitialProbe(t *testing.T) {
 					body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 				})
-				warmer := newQueryWarmer(ctx)
-				defer func() { cancel(); warmer.wait() }()
+				warmer := NewQueryWarmer(ctx)
+				defer func() { cancel(); warmer.Wait() }()
 				query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
 				_, err := query(ctx, []string{"query"})
 				require.NoError(t, err)
@@ -538,8 +538,8 @@ func TestQueryKeepWarmPreservesLongRetention(t *testing.T) {
 			body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		})
-		warmer := newQueryWarmer(ctx)
-		defer func() { cancel(); warmer.wait() }()
+		warmer := NewQueryWarmer(ctx)
+		defer func() { cancel(); warmer.Wait() }()
 		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
 		_, err := query(ctx, []string{"query"})
 		require.NoError(t, err)
@@ -584,8 +584,8 @@ func TestQueryKeepWarmDelayedProbeUsesRetention(t *testing.T) {
 					body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, expiry.Format(time.RFC3339Nano))
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 				})
-				warmer := newQueryWarmer(ctx)
-				defer func() { cancel(); warmer.wait() }()
+				warmer := NewQueryWarmer(ctx)
+				defer func() { cancel(); warmer.Wait() }()
 				query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
 				_, err := query(ctx, []string{"query"})
 				require.NoError(t, err)
@@ -624,8 +624,8 @@ func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
 			expiryMu.Unlock()
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		})
-		warmer := newQueryWarmer(ctx)
-		defer func() { releaseOnce.Do(func() { close(release) }); cancel(); warmer.wait() }()
+		warmer := NewQueryWarmer(ctx)
+		defer func() { releaseOnce.Do(func() { close(release) }); cancel(); warmer.Wait() }()
 		query := warmTestQuery(warmer, "http://127.0.0.1:11434/v1")
 		_, err := query(ctx, []string{"first"})
 		require.NoError(t, err)
@@ -656,8 +656,8 @@ func TestQueryKeepWarmRecordsDocumentEmbedding(t *testing.T) {
 	server := clitest.NewEmbeddingsStubServer(t, 3)
 	cfg := config.VectorEmbeddingsConfig{Model: "model-a", Dimension: 3, Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: server.URL + "/v1", Timeout: "10s"}}}
 	ctx, cancel := context.WithCancel(t.Context())
-	warmer := newQueryWarmer(ctx)
-	defer func() { cancel(); warmer.wait() }()
+	warmer := NewQueryWarmer(ctx)
+	defer func() { cancel(); warmer.Wait() }()
 	identity, ok := warmIdentityFor(cfg, "")
 	require.True(t, ok)
 	before := time.Now().Add(-time.Minute)
@@ -700,15 +700,15 @@ func TestQueryKeepWarmRecordsSuccessfulRetry(t *testing.T) {
 			defer server.Close()
 			cfg := config.VectorEmbeddingsConfig{Model: "model-a", Dimension: 3, Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: server.URL + "/v1", Timeout: "10s", MaxRetries: 2}}}
 			ctx, cancel := context.WithCancel(t.Context())
-			warmer := newQueryWarmer(ctx)
-			defer func() { cancel(); warmer.wait() }()
+			warmer := NewQueryWarmer(ctx)
+			defer func() { cancel(); warmer.Wait() }()
 			setWarmTransport(t, func(*http.Request) (*http.Response, error) {
 				body := fmt.Sprintf(`{"models":[{"name":"model-a","expires_at":%q}]}`, time.Now().Add(time.Hour).Format(time.RFC3339Nano))
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 			})
 			var encode func(context.Context, []string) ([][]float32, error)
 			if role == "query" {
-				enc, err := newVectorQueryEncoder(cfg, "")
+				enc, err := NewVectorQueryEncoder(cfg, "")
 				require.NoError(t, err)
 				encode = warmer.wrap(enc, cfg)
 			} else {

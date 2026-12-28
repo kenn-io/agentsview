@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"context"
@@ -10,12 +10,12 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-// adoptReplicaVectorConfig returns cfg with the single embedding recipe
+// AdoptReplicaVectorConfig returns cfg with the single embedding recipe
 // published to a PostgreSQL replica, served through the deployment
 // embeddings server. Callers require [vector] disabled and a deployment
 // server configured. Other backends return cfg unchanged. Callers keep the
 // adopted value for their lifetime without writing it to config.toml.
-func adoptReplicaVectorConfig(
+func AdoptReplicaVectorConfig(
 	ctx context.Context, cfg config.Config,
 	backend storage.Replica, store storage.ReplicaStore,
 ) (config.Config, error) {
@@ -81,7 +81,7 @@ func decodeReplicaRecipe(gen storage.VectorGenerationInfo) (config.VectorEmbeddi
 		InputSuffix:       gen.Params["input_suffix"],
 		RequestDimensions: gen.Params["request_dimensions"] == "true",
 	}
-	rebuilt := vectorGeneration(c)
+	rebuilt := VectorGeneration(c)
 	if rebuilt.Fingerprint() != gen.Fingerprint || !maps.Equal(rebuilt.Params, gen.Params) {
 		return config.VectorEmbeddingsConfig{}, false
 	}

@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -117,7 +118,7 @@ func postDaemonPush[T, P any](
 				continue
 			}
 			return zero, daemonPushError(
-				errors.New(daemonErrorMessage(resp.StatusCode, msg)), msg, false,
+				errors.New(vectors.DaemonErrorMessage(resp.StatusCode, msg)), msg, false,
 			)
 		}
 		defer resp.Body.Close()

@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"context"
@@ -21,20 +21,20 @@ import (
 	"go.kenn.io/kit/embedlocal"
 )
 
-// sharedServerApp is the name a shared embedding server lists to let
+// SharedServerApp is the name a shared embedding server lists to let
 // AgentsView use it.
-const sharedServerApp = "agentsview"
+const SharedServerApp = "agentsview"
 
 var (
-	inspectLocalEmbeddings = embedlocal.Inspect
-	onBattery              = power.OnBattery
+	InspectLocalEmbeddings = embedlocal.Inspect
+	OnBattery              = power.OnBattery
 )
 
-// liveVectorServing enables browser setup over the daemon's open indexes.
-type liveVectorServing struct {
+// LiveVectorServing enables browser setup over the daemon's open indexes.
+type LiveVectorServing struct {
 	mu                  sync.Mutex
-	serving             vectorServing
-	cfg                 config.Config
+	Serving             VectorServing
+	Cfg                 config.Config
 	database            *db.DB
 	ctx                 context.Context
 	idle                *server.IdleTracker
@@ -51,7 +51,7 @@ type liveVectorServing struct {
 	paused              bool
 	switchLockRelease   func()
 	reload              func() (config.Config, error)
-	push                *vectorPushSource
+	push                *VectorPushSource
 	shared              sharedChoice
 }
 
@@ -65,7 +65,7 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 	var shared sharedChoice
 	if !cfg.HostedRawMode() && !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record leaves that server off.
-		named, listed, err := embedlocal.ServerFor(sharedServerApp)
+		named, listed, err := embedlocal.ServerFor(SharedServerApp)
 		if err != nil {
 			log.Printf("search by meaning: read shared server: %v", err)
 		}
@@ -100,7 +100,7 @@ func localModelUsable(ctx context.Context, model string) bool {
 	defer cancel()
 	dir, err := embedlocal.DefaultDir()
 	if err == nil {
-		_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model})
+		_, err = InstallLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model})
 	}
 	if err != nil {
 		log.Printf("search by meaning: check local model %s: %v", model, err)
@@ -118,7 +118,7 @@ func sharedDimensionsField(ctx context.Context, c config.VectorEmbeddingsConfig)
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	probe := func(c config.VectorEmbeddingsConfig) error {
-		encoder, err := newVectorQueryEncoder(c, "")
+		encoder, err := NewVectorQueryEncoder(c, "")
 		if err == nil {
 			_, err = encoder.Encode(ctx, []string{"search by meaning"})
 		}
@@ -145,18 +145,18 @@ func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Conf
 	return cfg, eligible
 }
 
-func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*liveVectorServing, error) {
+func NewLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*LiveVectorServing, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	cfg, shared := resolveSharedVectorConfig(ctx, cfg, database)
-	serving, err := setupVectorServing(ctx, cfg, database, idle)
+	serving, err := SetupVectorServing(ctx, cfg, database, idle)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	v := &liveVectorServing{
-		serving: serving, cfg: cfg, database: database,
+	v := &LiveVectorServing{
+		Serving: serving, Cfg: cfg, database: database,
 		ctx: ctx, cancel: cancel, idle: idle, reload: reload,
-		push: &vectorPushSource{cfg: cfg}, shared: shared,
+		push: &VectorPushSource{Cfg: cfg}, shared: shared,
 	}
 	v.startSchedulers()
 	if shared.automatic && serving.Scheduler != nil {
@@ -165,24 +165,24 @@ func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.D
 	return v, nil
 }
 
-// newDeferredLiveVectorServing creates a liveVectorServing without touching
+// NewDeferredLiveVectorServing creates a LiveVectorServing without touching
 // vectors.db, acquiring vectors.write.lock, or probing local embedding files
 // before HTTP listen. Pure config validation (such as backstop_interval) still
 // fails fast here. Call Start after the HTTP server is ready.
-func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*liveVectorServing, error) {
+func NewDeferredLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*LiveVectorServing, error) {
 	if cfg.HostedRawMode() {
 		ctx, cancel := context.WithCancel(ctx)
 		reason := config.ErrHostedRawMode.Error()
 		database.SetVectorUnavailableError(db.NewSemanticUnavailableError(reason))
-		return &liveVectorServing{
-			cfg:               cfg,
+		return &LiveVectorServing{
+			Cfg:               cfg,
 			database:          database,
 			ctx:               ctx,
 			cancel:            cancel,
 			idle:              idle,
 			reload:            reload,
 			unavailableReason: reason,
-			push:              &vectorPushSource{cfg: cfg},
+			push:              &VectorPushSource{Cfg: cfg},
 		}, nil
 	}
 	if cfg.Vector.Enabled && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
@@ -194,14 +194,14 @@ func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, databa
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	v := &liveVectorServing{
-		cfg:      cfg,
+	v := &LiveVectorServing{
+		Cfg:      cfg,
 		database: database,
 		ctx:      ctx,
 		cancel:   cancel,
 		idle:     idle,
 		reload:   reload,
-		push:     &vectorPushSource{cfg: cfg},
+		push:     &VectorPushSource{Cfg: cfg},
 	}
 	if !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		v.startupPending = true
@@ -217,7 +217,7 @@ func newDeferredLiveVectorServing(ctx context.Context, cfg config.Config, databa
 
 // Start opens vectors.db and starts background embedding schedulers off the
 // daemon HTTP startup critical path. Safe to call at most once.
-func (v *liveVectorServing) Start() {
+func (v *LiveVectorServing) Start() {
 	v.mu.Lock()
 	if v.startupStarted || v.startupDone == nil {
 		v.mu.Unlock()
@@ -225,7 +225,7 @@ func (v *liveVectorServing) Start() {
 	}
 	v.startupStarted = true
 	done := v.startupDone
-	cfg := v.cfg
+	cfg := v.Cfg
 	finish, ok := v.idle.BeginWork()
 	if !ok {
 		v.startupPending = false
@@ -245,11 +245,11 @@ func (v *liveVectorServing) Start() {
 			return
 		}
 		resolvedCfg, shared := resolveSharedVectorConfig(v.ctx, cfg, v.database)
-		serving, err := setupVectorServing(v.ctx, resolvedCfg, v.database, v.idle)
+		serving, err := SetupVectorServing(v.ctx, resolvedCfg, v.database, v.idle)
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		v.startupPending = false
-		v.cfg, v.shared = resolvedCfg, shared
+		v.Cfg, v.shared = resolvedCfg, shared
 		if err != nil {
 			if v.ctx.Err() == nil {
 				reason := fmt.Sprintf("search by meaning could not start: %v. Fix the cause, then restart agentsview", err)
@@ -267,10 +267,10 @@ func (v *liveVectorServing) Start() {
 			}
 			return
 		}
-		v.serving = serving
+		v.Serving = serving
 		v.push.reconfigure(resolvedCfg)
 		v.unavailableReason = ""
-		if serving.manager == nil && len(serving.ServerOpts) > 0 && resolvedCfg.Vector.Enabled {
+		if serving.Manager == nil && len(serving.ServerOpts) > 0 && resolvedCfg.Vector.Enabled {
 			v.unavailableReason = "search by meaning is disabled for this daemon run: another " +
 				"process (typically a direct 'agentsview index embeddings build') " +
 				"held vectors.write.lock at startup; wait for it to finish, " +
@@ -293,8 +293,8 @@ func (v *liveVectorServing) Start() {
 	}()
 }
 
-// waitStartup blocks until asynchronous startup initialization finishes, if any.
-func (v *liveVectorServing) waitStartup() {
+// WaitStartup blocks until asynchronous startup initialization finishes, if any.
+func (v *LiveVectorServing) WaitStartup() {
 	v.mu.Lock()
 	done := v.startupDone
 	started := v.startupStarted
@@ -306,37 +306,37 @@ func (v *liveVectorServing) waitStartup() {
 
 // UnavailableReason returns the live reason embeddings are unavailable, such
 // as while vectors.db is initializing or when another process held the lock.
-func (v *liveVectorServing) UnavailableReason() string {
+func (v *LiveVectorServing) UnavailableReason() string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.serving.manager != nil {
+	if v.Serving.Manager != nil {
 		return ""
 	}
 	return v.unavailableReason
 }
 
-func (v *liveVectorServing) startSchedulers() {
-	if v.serving.Scheduler == nil {
+func (v *LiveVectorServing) startSchedulers() {
+	if v.Serving.Scheduler == nil {
 		return
 	}
-	v.serving.Scheduler.onBattery = onBattery
-	v.serving.RecallScheduler.onBattery = onBattery
+	v.Serving.Scheduler.onBattery = OnBattery
+	v.Serving.RecallScheduler.onBattery = OnBattery
 	ctx, cancel := context.WithCancel(v.ctx)
 	v.cancelSchedulers = cancel
-	go v.serving.Scheduler.Run(ctx)
-	go v.serving.RecallScheduler.Run(ctx)
+	go v.Serving.Scheduler.Run(ctx)
+	go v.Serving.RecallScheduler.Run(ctx)
 }
 
-func (v *liveVectorServing) stopBuilders() {
-	if v.serving.Scheduler == nil {
+func (v *LiveVectorServing) stopBuilders() {
+	if v.Serving.Scheduler == nil {
 		return
 	}
 	v.cancelSchedulers()
-	v.serving.Scheduler.Stop()
-	v.serving.RecallScheduler.Stop()
+	v.Serving.Scheduler.Stop()
+	v.Serving.RecallScheduler.Stop()
 }
 
-func (v *liveVectorServing) Close() error {
+func (v *LiveVectorServing) Close() error {
 	v.cancel()
 	v.mu.Lock()
 	startupDone := v.startupDone
@@ -361,8 +361,8 @@ func (v *liveVectorServing) Close() error {
 	defer v.mu.Unlock()
 	v.stopBuilders()
 	var err error
-	if v.serving.Close != nil {
-		err = v.serving.Close()
+	if v.Serving.Close != nil {
+		err = v.Serving.Close()
 	}
 	if v.switchLockRelease != nil {
 		v.switchLockRelease()
@@ -371,41 +371,41 @@ func (v *liveVectorServing) Close() error {
 	return errors.Join(err, v.push.Close())
 }
 
-func (v *liveVectorServing) Notify(recall bool) {
+func (v *LiveVectorServing) Notify(recall bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if recall {
-		if v.serving.RecallMutationNotify != nil {
-			v.serving.RecallMutationNotify()
+		if v.Serving.RecallMutationNotify != nil {
+			v.Serving.RecallMutationNotify()
 		} else if v.startupPending || v.setup.Busy {
 			v.pendingRecallNotify = true
 		}
-	} else if v.serving.Scheduler != nil {
-		if v.cfg.Vector.Embed.RunAfterSyncEnabled() {
-			v.serving.Scheduler.Notify()
+	} else if v.Serving.Scheduler != nil {
+		if v.Cfg.Vector.Embed.RunAfterSyncEnabled() {
+			v.Serving.Scheduler.Notify()
 		}
 	} else if v.startupPending || v.setup.Busy {
 		v.pendingSyncNotify = true
 	}
 }
 
-func (v *liveVectorServing) Manager(store string) server.EmbeddingsManager {
+func (v *LiveVectorServing) Manager(store string) server.EmbeddingsManager {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.serving.manager == nil {
+	if v.Serving.Manager == nil {
 		return nil
 	}
 	if store == "" || store == vector.MessageIndexSpec().Name {
-		return v.serving.manager
+		return v.Serving.Manager
 	}
 	if store == vector.RecallIndexSpec().Name {
-		return v.serving.recallManager
+		return v.Serving.recallManager
 	}
 	return nil
 }
 
-func (v *liveVectorServing) ServerOptions() []server.Option {
-	if v.cfg.HostedRawMode() {
+func (v *LiveVectorServing) ServerOptions() []server.Option {
+	if v.Cfg.HostedRawMode() {
 		return []server.Option{server.WithEmbeddingsUnavailableReason(config.ErrHostedRawMode.Error())}
 	}
 	options := []server.Option{
@@ -414,21 +414,21 @@ func (v *liveVectorServing) ServerOptions() []server.Option {
 		server.WithSessionMutationNotifier(func() { v.Notify(false); v.Notify(true) }),
 		server.WithRecallCorpusMutationNotifier(func() { v.Notify(true) }),
 	}
-	if v.serving.manager == nil {
-		options = append(options, v.serving.ServerOpts...)
+	if v.Serving.Manager == nil {
+		options = append(options, v.Serving.ServerOpts...)
 	}
 	return options
 }
 
-func (v *liveVectorServing) IncludeAutomated() bool {
+func (v *LiveVectorServing) IncludeAutomated() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.cfg.Vector.IncludeAutomated
+	return v.Cfg.Vector.IncludeAutomated
 }
 
-func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsSetupStatus, error) {
+func (v *LiveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsSetupStatus, error) {
 	v.mu.Lock()
-	status, cfg, missingManager, startupPending, shared := v.setup, v.cfg, v.serving.manager == nil, v.startupPending, v.shared
+	status, cfg, missingManager, startupPending, shared := v.setup, v.Cfg, v.Serving.Manager == nil, v.startupPending, v.shared
 	status.CanTurnOff = cfg.Vector.Enabled && !status.Busy && !startupPending && !v.paused && cfg.DeploymentEmbeddings == nil
 	v.mu.Unlock()
 	status.RecallAutoEnabled = cfg.Vector.Embed.Recall
@@ -475,7 +475,7 @@ func sharedServerHost(embeddings config.VectorEmbeddingsConfig) string {
 
 // setupEmbeddings previews Turn on without probing the shared server.
 func setupEmbeddings(cfg config.Config, shared sharedChoice) (config.VectorEmbeddingsConfig, bool, error) {
-	named, listed, err := embedlocal.ServerFor(sharedServerApp)
+	named, listed, err := embedlocal.ServerFor(SharedServerApp)
 	if err == nil && listed && (!cfg.Vector.Enabled || shared.automatic) {
 		candidate, eligible, err := cfg.SharedVectorSetup(&named, true)
 		if err != nil || eligible {
@@ -508,7 +508,7 @@ func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupSta
 		}
 		return status, nil
 	}
-	inspected, err := inspectLocalEmbeddings(ctx, embedlocal.Options{Model: cfg.Vector.Embeddings.BuiltinModel(), SkipOllama: deployment.Local})
+	inspected, err := InspectLocalEmbeddings(ctx, embedlocal.Options{Model: cfg.Vector.Embeddings.BuiltinModel(), SkipOllama: deployment.Local})
 	if err != nil {
 		return status, err
 	}
@@ -529,7 +529,7 @@ func setupRequestError(err error) error {
 	return err
 }
 
-func (v *liveVectorServing) waitStartupBeforeOp(ctx context.Context, onWait func()) (bool, error) {
+func (v *LiveVectorServing) waitStartupBeforeOp(ctx context.Context, onWait func()) (bool, error) {
 	v.mu.Lock()
 	pending := v.startupPending
 	started := v.startupStarted
@@ -553,7 +553,7 @@ func (v *liveVectorServing) waitStartupBeforeOp(ctx context.Context, onWait func
 }
 
 // TurnOff stops indexing and serving but keeps the index for a later Turn on.
-func (v *liveVectorServing) TurnOff(ctx context.Context) error {
+func (v *LiveVectorServing) TurnOff(ctx context.Context) error {
 	if _, err := v.waitStartupBeforeOp(ctx, nil); err != nil {
 		return err
 	}
@@ -562,10 +562,10 @@ func (v *liveVectorServing) TurnOff(ctx context.Context) error {
 	if v.setup.Busy || v.paused {
 		return fmt.Errorf("%w: wait for search setup or the server switch to finish", vector.ErrBuildRunning)
 	}
-	if v.cfg.DeploymentEmbeddings != nil {
+	if v.Cfg.DeploymentEmbeddings != nil {
 		return fmt.Errorf("%w: search by meaning can't be turned off because the deployment sets its embeddings provider", vector.ErrInvalidBuildRequest)
 	}
-	if err := v.cfg.SetVectorDisabled(true); err != nil {
+	if err := v.Cfg.SetVectorDisabled(true); err != nil {
 		return setupRequestError(err)
 	}
 	cfg, err := v.reload()
@@ -576,23 +576,23 @@ func (v *liveVectorServing) TurnOff(ctx context.Context) error {
 	v.database.SetRecallVectorSearcher(nil)
 	v.database.SetVectorUnavailableError(nil)
 	v.stopBuilders()
-	if v.serving.Close != nil {
-		err = v.serving.Close()
+	if v.Serving.Close != nil {
+		err = v.Serving.Close()
 	}
 	v.push.reconfigure(cfg)
-	v.cfg = cfg
-	v.serving = vectorServing{}
+	v.Cfg = cfg
+	v.Serving = VectorServing{}
 	v.shared = sharedChoice{}
 	v.setup = server.EmbeddingsSetupStatus{}
 	v.unavailableReason = ""
 	return err
 }
 
-func (v *liveVectorServing) Setup(approvedBytes int64) error {
-	return v.setupWithWait(approvedBytes, nil)
+func (v *LiveVectorServing) Setup(approvedBytes int64) error {
+	return v.SetupWithWait(approvedBytes, nil)
 }
 
-func (v *liveVectorServing) setupWithWait(_ int64, onWait func()) error {
+func (v *LiveVectorServing) SetupWithWait(_ int64, onWait func()) error {
 	waitedForStartup, err := v.waitStartupBeforeOp(v.ctx, onWait)
 	if err != nil {
 		return err
@@ -606,12 +606,12 @@ func (v *liveVectorServing) setupWithWait(_ int64, onWait func()) error {
 	if v.startupPending || v.setup.Busy || v.paused {
 		return vector.ErrBuildRunning
 	}
-	if waitedForStartup && status.Action != "turn-on" && v.serving.manager != nil && v.cfg.Vector.Enabled {
+	if waitedForStartup && status.Action != "turn-on" && v.Serving.Manager != nil && v.Cfg.Vector.Enabled {
 		return nil
 	}
-	embeddings := v.cfg.Vector.Embeddings
-	if v.serving.manager == nil {
-		embeddings, _, err = setupEmbeddings(v.cfg, v.shared)
+	embeddings := v.Cfg.Vector.Embeddings
+	if v.Serving.Manager == nil {
+		embeddings, _, err = setupEmbeddings(v.Cfg, v.shared)
 		if err != nil {
 			return setupRequestError(err)
 		}
@@ -643,7 +643,7 @@ func (v *liveVectorServing) setupWithWait(_ int64, onWait func()) error {
 		} else {
 			v.setup.Action = ""
 		}
-		manager := v.serving.manager
+		manager := v.Serving.Manager
 		close(done)
 		v.mu.Unlock()
 		if err == nil && manager != nil {
@@ -654,7 +654,7 @@ func (v *liveVectorServing) setupWithWait(_ int64, onWait func()) error {
 }
 
 // PauseBuilds blocks new setup and builds while a server switch is in progress.
-func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (func(), <-chan struct{}, error) {
+func (v *LiveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (func(), <-chan struct{}, error) {
 	for {
 		if _, err := v.waitStartupBeforeOp(ctx, onWait); err != nil {
 			return nil, nil, err
@@ -670,7 +670,7 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 		}
 		if !v.setup.Busy {
 			v.paused = true
-			managers := []*vector.Manager{v.serving.manager, v.serving.recallManager}
+			managers := []*vector.Manager{v.Serving.Manager, v.Serving.recallManager}
 			v.mu.Unlock()
 			var releases []func()
 			release := sync.OnceFunc(func() {
@@ -683,7 +683,7 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 				v.mu.Unlock()
 			})
 			if managers[0] == nil && managers[1] == nil {
-				lock, err := waitForEmbeddingsWriteLockWithWait(ctx, v.cfg.DataDir, onWait)
+				lock, err := waitForEmbeddingsWriteLockWithWait(ctx, v.Cfg.DataDir, onWait)
 				if err != nil {
 					release()
 					return nil, nil, err
@@ -726,8 +726,8 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 	}
 }
 
-func (v *liveVectorServing) activate(model string, deployment config.VectorEmbeddingsServerConfig, builtin bool) error {
-	cfg := v.cfg
+func (v *LiveVectorServing) activate(model string, deployment config.VectorEmbeddingsServerConfig, builtin bool) error {
+	cfg := v.Cfg
 	_, err := resolveLocalEmbeddings(v.ctx, model, deployment, embedconfig.RoleDocument, nil,
 		func(done, total int64) {
 			v.mu.Lock()
@@ -738,7 +738,7 @@ func (v *liveVectorServing) activate(model string, deployment config.VectorEmbed
 	if err != nil {
 		return err
 	}
-	if v.serving.manager == nil {
+	if v.Serving.Manager == nil {
 		// Without an opt-out, a shared choice applies on every launch.
 		if err := cfg.SetVectorDisabled(false); err != nil {
 			return err
@@ -760,26 +760,26 @@ func (v *liveVectorServing) activate(model string, deployment config.VectorEmbed
 		}
 		// Turn off must remain available even if opening the index fails.
 		v.mu.Lock()
-		v.cfg, v.shared = cfg, shared
+		v.Cfg, v.shared = cfg, shared
 		v.mu.Unlock()
 		status, err := embeddingsSetupStatus(v.ctx, server.EmbeddingsSetupStatus{}, cfg)
 		builtin = builtin && err == nil && status.Provider == "built-in"
 		// Opening can wait on another process's write lock; status stays available.
-		serving, err := setupVectorServing(v.ctx, cfg, v.database, v.idle)
+		serving, err := SetupVectorServing(v.ctx, cfg, v.database, v.idle)
 		if err != nil {
 			return err
 		}
 		v.mu.Lock()
-		v.serving = serving
+		v.Serving = serving
 		v.push.reconfigure(cfg)
-		if serving.manager == nil {
+		if serving.Manager == nil {
 			v.mu.Unlock()
 			return errors.New("Another process may be using search. Close it and retry.") //nolint:staticcheck // ST1005: This recovery message appears directly in the UI.
 		}
 		v.startSchedulers()
 		v.mu.Unlock()
 	}
-	err = v.serving.manager.StartBuild(vector.BuildRequest{IncludeAutomated: cfg.Vector.IncludeAutomated})
+	err = v.Serving.Manager.StartBuild(vector.BuildRequest{IncludeAutomated: cfg.Vector.IncludeAutomated})
 	if errors.Is(err, vector.ErrBuildRunning) {
 		err = nil
 	}

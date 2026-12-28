@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -315,7 +316,7 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	t.Cleanup(unsubscribe)
 
 	embedManager := &clitest.FakeEmbedManager{}
-	embedScheduler := newEmbedScheduler(
+	embedScheduler := vectors.NewEmbedScheduler(
 		embedManager,
 		time.Millisecond,
 		0,
@@ -328,11 +329,11 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	recallNotified := make(chan struct{}, 1)
 	cfg := config.Config{}
 	cfg.Vector.Embed.RunAfterSync = new(true)
-	owner := &liveVectorServing{cfg: cfg, serving: vectorServing{
+	owner := &vectors.LiveVectorServing{Cfg: cfg, Serving: vectors.VectorServing{
 		Scheduler:            embedScheduler,
 		RecallMutationNotify: func() { recallNotified <- struct{}{} },
 	}}
-	emitter := wrapEmbeddingSyncEmitter(broadcaster, owner.Notify)
+	emitter := vectors.WrapEmbeddingSyncEmitter(broadcaster, owner.Notify)
 	engine := agentsync.NewEngine(t.Context(),
 		database,
 		agentsync.EngineConfig{Emitter: emitter},

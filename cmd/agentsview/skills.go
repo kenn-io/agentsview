@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/skills"
 )
@@ -175,7 +176,7 @@ func runSkillsInstall(
 	if local {
 		cfg, err := config.LoadReadOnlyFor(config.ScopeVector)
 		if err == nil && !cfg.Vector.Enabled && !cfg.ArchiveContent.UsageOnly() {
-			fmt.Fprintln(out, "Search by meaning:", semanticSearchSetupHint)
+			fmt.Fprintln(out, "Search by meaning:", vectors.SemanticSearchSetupHint)
 		}
 	}
 	return nil

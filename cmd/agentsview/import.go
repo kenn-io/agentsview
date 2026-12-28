@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -131,7 +132,7 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	}
 	defer response.HTTPResponse.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return stats, errors.New(daemonErrorMessage(response.StatusCode, response.Body))
+		return stats, errors.New(vectors.DaemonErrorMessage(response.StatusCode, response.Body))
 	}
 	result, err := consumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) })
 	if err == nil {

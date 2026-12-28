@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -386,7 +388,7 @@ func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 	require.NoError(t, pusher.push(t.Context(), reasonChange, false))
 	require.NoError(t, embedder.startScheduler(t.Context()))
 	require.NotNil(t, embedder.serving.Scheduler)
-	assert.Equal(t, time.Second, embedder.serving.Scheduler.backstop)
+	assert.Equal(t, time.Second, embedder.serving.Scheduler.Backstop)
 	require.Eventually(t, func() bool {
 		export, ok, err := embedder.BeginExport(t.Context(), nil)
 		if err != nil || !ok {
@@ -406,7 +408,7 @@ func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 	require.NoError(t, archive.ReplaceSessionMessages(t.Context(), "s1",
 		[]db.Message{dbtest.UserMsg("s1", 0, "edited content")}))
 	require.Eventually(t, func() bool {
-		manager := embedder.serving.manager
+		manager := embedder.serving.Manager
 		gens, err := manager.Generations(t.Context())
 		status := manager.Status()
 		return err == nil && len(gens) == 1 && gens[0].Missing == 1 &&
@@ -450,7 +452,7 @@ func TestReplicaWatchEmbedRunsRecallScheduler(t *testing.T) {
 	require.NoError(t, embedder.startScheduler(t.Context()))
 	recall := embedder.serving.RecallScheduler
 	require.NotNil(t, recall)
-	require.Eventually(t, func() bool { return len(recall.dirty) == 0 },
+	require.Eventually(t, func() bool { return len(recall.Dirty) == 0 },
 		10*time.Second, 10*time.Millisecond, "the recall scheduler consumes its startup signal")
 	require.NoError(t, embedder.Close())
 }
@@ -663,11 +665,11 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 					require.NoError(t, err)
 					require.NotNil(t, session)
 					embedder := replica.source.(*replicaEmbedder)
-					require.Len(t, embedder.serving.Scheduler.dirty, 1)
-					release := <-embedder.serving.Scheduler.dirty
+					require.Len(t, embedder.serving.Scheduler.Dirty, 1)
+					release := <-embedder.serving.Scheduler.Dirty
 					release()
 					require.NoError(t, push(ctx, reasonInterval, nil))
-					assert.Empty(t, embedder.serving.Scheduler.dirty, "interval pushes must leave the build debounce alone")
+					assert.Empty(t, embedder.serving.Scheduler.Dirty, "interval pushes must leave the build debounce alone")
 					assert.Equal(t, []string{"connect", "push", "push", "push"}, replica.events)
 				}
 				return func() {}, func() {}, nil
@@ -885,7 +887,7 @@ func TestReplicaEmbedderExportsOnlyTheRecipeGeneration(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, archive, "s1", "project",
 		[]db.Message{dbtest.UserMsg("s1", 0, "content embedded under the old recipe")},
 		func(s *db.Session) { s.EndedAt = new("2026-01-01T00:00:00Z") })
-	require.NoError(t, runEmbeddingsBuildDirect(t.Context(), io.Discard, cfg, vector.BuildRequest{}))
+	require.NoError(t, vectors.RunEmbeddingsBuildDirect(t.Context(), io.Discard, cfg, vector.BuildRequest{}))
 
 	current, err := newReplicaEmbedder(cfg, &embedPushReplica{}, embedTarget(), archive)
 	require.NoError(t, err)
@@ -905,4 +907,12 @@ func TestReplicaEmbedderExportsOnlyTheRecipeGeneration(t *testing.T) {
 		"an older active generation is not the recipe's vectors")
 	assert.False(t, ok)
 	assert.Nil(t, export)
+}
+
+func publishedRecipe() storage.VectorGenerationInfo {
+	gen := vectors.VectorGeneration(clitest.PublishedRecipeConfig("published-model"))
+	return storage.VectorGenerationInfo{
+		Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions,
+		Params: maps.Clone(gen.Params),
+	}
 }

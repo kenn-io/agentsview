@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/vector"
@@ -40,13 +41,13 @@ func TestVectorGenerationFingerprintsMatchPreKitRelease(t *testing.T) {
 		want string
 	}{
 		{"messages", plain, func(c config.VectorEmbeddingsConfig) string {
-			return vectorGeneration(c).Fingerprint()
+			return vectors.VectorGeneration(c).Fingerprint()
 		}, "97856d475cdedc12"},
 		{"messages with every recipe key", full, func(c config.VectorEmbeddingsConfig) string {
-			return vectorGeneration(c).Fingerprint()
+			return vectors.VectorGeneration(c).Fingerprint()
 		}, "d6535c8c0b152c2f"},
 		{"recall", plain, func(c config.VectorEmbeddingsConfig) string {
-			return recallVectorGeneration(c, "extract-v1").Fingerprint()
+			return vectors.RecallVectorGeneration(c, "extract-v1").Fingerprint()
 		}, "f5344001f763b46d"},
 	}
 	for _, tt := range tests {
@@ -55,7 +56,7 @@ func TestVectorGenerationFingerprintsMatchPreKitRelease(t *testing.T) {
 		})
 	}
 
-	space := vectorSpace(plain, vectorGeneration(plain))
+	space := vectors.VectorSpace(plain, vectors.VectorGeneration(plain))
 	matches, err := space.Matches("97856d475cdedc12")
 	require.NoError(t, err)
 	assert.True(t, matches, "the descriptor owns the stored generation")
@@ -65,7 +66,7 @@ func TestVectorGenerationFingerprintsMatchPreKitRelease(t *testing.T) {
 		"chunk recipe":    {Model: "nomic-embed-text", Dimension: 768, MaxInputChars: 4096},
 		"document prefix": {Model: "nomic-embed-text", Dimension: 768, MaxInputChars: 8192, DocumentPrefix: "d: "},
 	} {
-		changedSpace := vectorSpace(changed, vectorGeneration(changed))
+		changedSpace := vectors.VectorSpace(changed, vectors.VectorGeneration(changed))
 		matches, err := changedSpace.Matches("97856d475cdedc12")
 		require.NoError(t, err)
 		assert.False(t, matches, "a %s change must cut a new generation", name)
@@ -126,7 +127,7 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 		},
 	}
 	path := cfg.Vector.ResolvedDBPath(cfg.DataDir)
-	gen := vectorGeneration(cfg.Vector.Embeddings)
+	gen := vectors.VectorGeneration(cfg.Vector.Embeddings)
 	src := clitest.PushUnitSource()
 
 	// The existing index, built before the kit client was adopted.
@@ -139,9 +140,9 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 	ix, err := vector.Open(ctx, path, false, cfg.Vector.Embeddings.MaxInputChars)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
-	encoders, err := vectorDocumentEncoderSet(cfg.Vector.Embeddings)
+	encoders, err := vectors.VectorDocumentEncoderSet(cfg.Vector.Embeddings)
 	require.NoError(t, err)
-	space := vectorSpace(cfg.Vector.Embeddings, gen)
+	space := vectors.VectorSpace(cfg.Vector.Embeddings, gen)
 	var source vector.UnitSource = src
 	manager := vector.NewResolvingManager(ix, encoders, gen,
 		func(context.Context) (vector.BuildTarget, error) {
@@ -158,9 +159,9 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 	assert.Equal(t, gen.Fingerprint(), generations[0].Fingerprint)
 	assert.Equal(t, "active", generations[0].State)
 
-	queryEncoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
+	queryEncoder, err := vectors.NewVectorQueryEncoder(cfg.Vector.Embeddings, "")
 	require.NoError(t, err)
-	searcher := newSearcherAdapter(ix, queryEncoder.Encode, space)
+	searcher := vectors.NewSearcherAdapter(ix, queryEncoder.Encode, space)
 	hits, err := dbtest.SemanticSearch(ctx, searcher, "hello", 10)
 	require.NoError(t, err, "the stored generation is not reported stale")
 	assert.Len(t, hits, 3)

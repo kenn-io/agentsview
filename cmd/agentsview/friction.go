@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -289,7 +290,7 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 	}
 	if before.JSON200 == nil {
 		return fmt.Errorf("identifying the running server: %s",
-			daemonErrorMessage(before.StatusCode, before.Body))
+			vectors.DaemonErrorMessage(before.StatusCode, before.Body))
 	}
 	enabled := apiclient.SettingsUpdateRequestFrictionEnabled(true)
 	body := &apiclient.PutAPIV1SettingsBody{FrictionEnabled: &enabled}
@@ -300,11 +301,11 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 	saved, err := api.PutAPIV1SettingsWithResponse(ctx, &apiclient.PutAPIV1SettingsRequestOptions{Body: body})
 	if saved != nil && saved.StatusCode == http.StatusBadRequest {
 		// The server refused the run date, so nothing was turned on.
-		return errors.New(daemonErrorMessage(saved.StatusCode, saved.Body))
+		return errors.New(vectors.DaemonErrorMessage(saved.StatusCode, saved.Body))
 	}
 	if saved != nil && saved.StatusCode != http.StatusOK {
 		return fmt.Errorf("turning on Friction Log: %s",
-			daemonErrorMessage(saved.StatusCode, saved.Body))
+			vectors.DaemonErrorMessage(saved.StatusCode, saved.Body))
 	}
 	if err != nil {
 		return fmt.Errorf("turning on Friction Log: %w; Friction Log may be on but not running yet, so run this command again to finish", err)
@@ -313,7 +314,7 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 	// error status from the server ends the command here.
 	restarted, _ := api.PostAPIV1DaemonRestartWithResponse(ctx)
 	if restarted != nil && restarted.StatusCode >= http.StatusBadRequest {
-		return frictionNotRestarted(daemonErrorMessage(restarted.StatusCode, restarted.Body))
+		return frictionNotRestarted(vectors.DaemonErrorMessage(restarted.StatusCode, restarted.Body))
 	}
 	printFrictionOn(cmd)
 	progressTicker := time.NewTicker(5 * time.Second)

@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -116,7 +117,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		return replicaServeStartup{}, errors.New("hosted store has no database")
 	}
 	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
-	warmer := newQueryWarmer(ctx)
+	warmer := vectors.NewQueryWarmer(ctx)
 	var runtime *pgRawRuntime
 	var embeddingRuntime *pgRawRuntime
 	var pricingRuntime *poller.Scheduler
@@ -127,7 +128,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	cleanup := func() {
 		once.Do(func() {
 			stop()
-			warmer.wait()
+			warmer.Wait()
 			if runtime != nil {
 				runtime.Stop()
 			}
@@ -182,12 +183,12 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		return fail(err)
 	}
 	if pg.RawDerivation && app.Vector.Enabled && !app.ArchiveContent.UsageOnly() {
-		fingerprint := vectorGeneration(app.Vector.Embeddings).Fingerprint()
+		fingerprint := vectors.VectorGeneration(app.Vector.Embeddings).Fingerprint()
 		if err = postgres.CheckHostedVectorPrivileges(ctx, database, pg.Schema, fingerprint); err != nil {
 			return fail(err)
 		}
 	}
-	if err = wireReplicaVectorSearch(ctx, app, pgReplica{}, store, "hosted pg serve", warmer); err != nil {
+	if err = vectors.WireReplicaVectorSearch(ctx, app, pgReplica{}, store, "hosted pg serve", warmer); err != nil {
 		return fail(err)
 	}
 	if pg.RawDerivation {
@@ -293,7 +294,7 @@ func newPGHostedProvisionCommand() *cobra.Command {
 			return fmt.Errorf("hosted provisioning failed: %w", err)
 		}
 		if cfg.Vector.Enabled && !cfg.ArchiveContent.UsageOnly() {
-			gen := vectorGeneration(cfg.Vector.Embeddings)
+			gen := vectors.VectorGeneration(cfg.Vector.Embeddings)
 			info := storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions, Params: gen.Params}
 			if err = postgres.ProvisionHostedVector(cmd.Context(), database, pg.Schema, pg.RawTenant, info); err != nil {
 				return fmt.Errorf("hosted provisioning failed: %w", err)

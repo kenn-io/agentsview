@@ -1,6 +1,6 @@
 // ABOUTME: `embeddings` command group — build, switch, list, activate, and retire
 // ABOUTME: semantic-search embedding generations, via the daemon or directly.
-package main
+package vectors
 
 import (
 	"bufio"
@@ -36,9 +36,9 @@ import (
 	"go.kenn.io/agentsview/internal/vector"
 )
 
-// embeddingsPollInterval bounds how often the daemon build path polls
+// EmbeddingsPollInterval bounds how often the daemon build path polls
 // /api/v1/embeddings/status. A package var so tests can shrink it.
-var embeddingsPollInterval = 2 * time.Second
+var EmbeddingsPollInterval = 2 * time.Second
 
 // directBuildProgressInterval bounds how often the direct build path polls
 // the in-process Manager's Status for a progress line. A package var so
@@ -55,7 +55,7 @@ const fingerprintDisplayLen = 12
 // HTTP clients in this codebase use (internal/servicehttp/http.go's
 // httpBackend.client). This is a per-request timeout, not a deadline on the
 // overall command: buildViaDaemon's poll loop issues one status call every
-// embeddingsPollInterval, so a build that legitimately runs for longer than
+// EmbeddingsPollInterval, so a build that legitimately runs for longer than
 // this timeout keeps polling fine — only an individual unresponsive call is
 // cut off.
 var embeddingsDaemonHTTPClient = &http.Client{Timeout: 30 * time.Second}
@@ -66,11 +66,11 @@ var embeddingsSwitchDrainHTTPClient = &http.Client{Timeout: 0}
 
 var errNoReachableEmbeddingsDaemon = errors.New("no reachable local agentsview daemon found")
 
-var restartEmbeddingsDaemon = func(ctx context.Context, out io.Writer) error {
+var RestartEmbeddingsDaemon = func(ctx context.Context, out io.Writer) error {
 	return daemonctl.RunDaemonRestart(ctx, out, daemonctl.DefaultDaemonCommandDeps())
 }
 
-func newEmbeddingsCommand() *cobra.Command {
+func NewEmbeddingsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "embeddings",
 		Short: "Manage the semantic search embedding index",
@@ -134,7 +134,7 @@ func runEmbeddingsSwitch(
 		return config.ErrHostedRawMode
 	}
 	if cfg.ArchiveContent.UsageOnly() {
-		return requireVectorEnabled(cfg)
+		return RequireVectorEnabled(cfg)
 	}
 	stores := []string{"messages"}
 	if cfg.Vector.Embed.Recall {
@@ -186,7 +186,7 @@ func runEmbeddingsSwitch(
 		}
 		directBuildLock = nil
 	}
-	if err := restartEmbeddingsDaemon(ctx, out); err != nil {
+	if err := RestartEmbeddingsDaemon(ctx, out); err != nil {
 		return fmt.Errorf("embedding server saved, but daemon restart failed: %w; fix it, then rerun 'agentsview index embeddings switch' to start the rebuild", err)
 	}
 
@@ -331,7 +331,7 @@ func waitForEmbeddingsWriteLockWithWait(
 }
 
 func preflightEmbeddingsServer(ctx context.Context, embeddings config.VectorEmbeddingsConfig) error {
-	encode, err := newVectorQueryEncoder(embeddings, "default")
+	encode, err := NewVectorQueryEncoder(embeddings, "default")
 	if err != nil {
 		return err
 	}
@@ -369,7 +369,7 @@ func newEmbeddingsBuildCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.IncludeAutomatedSet = cmd.Flags().Changed("include-automated")
-			return runEmbeddingsBuild(
+			return RunEmbeddingsBuild(
 				cmd.Context(), cmd.OutOrStdout(), cmd.InOrStdin(), opts,
 			)
 		},
@@ -428,7 +428,7 @@ func newEmbeddingsActivateCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseGenerationID(args[0])
+			id, err := ParseGenerationID(args[0])
 			if err != nil {
 				return err
 			}
@@ -453,7 +453,7 @@ func newEmbeddingsRetireCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseGenerationID(args[0])
+			id, err := ParseGenerationID(args[0])
 			if err != nil {
 				return err
 			}
@@ -490,7 +490,7 @@ func vectorStoreSpec(name string) (vector.IndexSpec, error) {
 	return spec, nil
 }
 
-func parseGenerationID(raw string) (int64, error) {
+func ParseGenerationID(raw string) (int64, error) {
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("invalid generation id %q: %w", raw, err)
@@ -498,30 +498,30 @@ func parseGenerationID(raw string) (int64, error) {
 	return id, nil
 }
 
-const semanticSearchSetupHint = "run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on"
+const SemanticSearchSetupHint = "run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on"
 
-// requireVectorEnabled rejects every embeddings subcommand up front when
+// RequireVectorEnabled rejects every embeddings subcommand up front when
 // [vector] is not configured, with the exact message the brief specifies.
-func requireVectorEnabled(cfg config.Config) error {
+func RequireVectorEnabled(cfg config.Config) error {
 	if cfg.ArchiveContent.UsageOnly() {
 		return fmt.Errorf("%w: embeddings require transcript content", db.ErrArchiveContentExcluded)
 	}
 	if !cfg.Vector.Enabled {
 		return errors.New(
-			"vector search is not enabled: " + semanticSearchSetupHint,
+			"vector search is not enabled: " + SemanticSearchSetupHint,
 		)
 	}
 	return nil
 }
 
-// vectorGeneration maps the configured embeddings model to the kit
+// VectorGeneration maps the configured embeddings model to the kit
 // Generation identity Build/Fill fingerprint against. Defined once here so
 // the daemon serve wiring (Task 16) can reuse the exact same mapping.
 // doc_unit_scheme and chunk_overlap_chars are part of the fingerprint so
 // that changing either value cuts a new generation. Run caps preserve
 // run_v1 and reuse embeddings by content hash; run_max_runes metadata and
 // mirror schema version "4" track the cap separately.
-func vectorGeneration(c config.VectorEmbeddingsConfig) kitvec.Generation {
+func VectorGeneration(c config.VectorEmbeddingsConfig) kitvec.Generation {
 	params := map[string]string{
 		"max_input_chars":     strconv.Itoa(c.MaxInputChars),
 		"doc_unit_scheme":     "run_v1",
@@ -557,22 +557,22 @@ func vectorGeneration(c config.VectorEmbeddingsConfig) kitvec.Generation {
 	}
 }
 
-func recallVectorGeneration(
+func RecallVectorGeneration(
 	c config.VectorEmbeddingsConfig, extractionFingerprint string,
 ) kitvec.Generation {
-	gen := vectorGeneration(c)
+	gen := VectorGeneration(c)
 	gen.Params["doc_unit_scheme"] = "recall_entry_v2"
 	gen.Params[vector.CorpusFingerprintParam] = extractionFingerprint
 	return gen
 }
 
-// vectorSpace describes gen's embedding space with kit's shared descriptor.
+// VectorSpace describes gen's embedding space with kit's shared descriptor.
 // Generations stay keyed by agentsview's own fingerprint, which covers both
 // the vector space and the input recipe (unit scheme, chunk size and overlap,
 // corpus), so Legacy holds gen's fingerprint and existing generations keep
 // matching without a re-embed. A genuine model or recipe change produces a
 // different fingerprint and still cuts a new generation.
-func vectorSpace(c config.VectorEmbeddingsConfig, gen kitvec.Generation) embedmodel.Descriptor {
+func VectorSpace(c config.VectorEmbeddingsConfig, gen kitvec.Generation) embedmodel.Descriptor {
 	return embedmodel.Descriptor{
 		Model: c.EmbedModel(),
 		Roles: c.EmbedRoles(),
@@ -594,10 +594,10 @@ type vectorEncoder struct {
 	Endpoint func(context.Context) (string, error)
 }
 
-// newVectorEncoder builds the embeddings encoder for role on one named
+// NewVectorEncoder builds the embeddings encoder for role on one named
 // server ("" means the default), combining the global model identity with
 // that server's transport settings.
-func newVectorEncoder(
+func NewVectorEncoder(
 	c config.VectorEmbeddingsConfig, serverName string, role embedconfig.Role, retryRateLimits bool,
 ) (vectorEncoder, error) {
 	name, server, err := c.Server(serverName)
@@ -687,13 +687,13 @@ func vectorEncoderConfig(
 	}
 }
 
-// newVectorQueryEncoder builds the default or named server encoder used only
+// NewVectorQueryEncoder builds the default or named server encoder used only
 // for search queries. Queries are latency-sensitive, so a 429 fails fast
 // through the normal MaxRetries budget rather than retrying indefinitely.
-func newVectorQueryEncoder(
+func NewVectorQueryEncoder(
 	c config.VectorEmbeddingsConfig, serverName string,
 ) (vectorEncoder, error) {
-	return newVectorEncoder(c, serverName, embedconfig.RoleQuery, false)
+	return NewVectorEncoder(c, serverName, embedconfig.RoleQuery, false)
 }
 
 // newVectorDocumentEncoder builds the default or named server encoder used
@@ -703,13 +703,13 @@ func newVectorQueryEncoder(
 func newVectorDocumentEncoder(
 	c config.VectorEmbeddingsConfig, serverName string,
 ) (vectorEncoder, error) {
-	return newVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
+	return NewVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
 }
 
-// vectorDocumentEncoderSet builds one document encoder per available
+// VectorDocumentEncoderSet builds one document encoder per available
 // embeddings server, so a Manager can run any build against the server the
 // request names without sharing the query recipe.
-func vectorDocumentEncoderSet(c config.VectorEmbeddingsConfig) (vector.EncoderSet, error) {
+func VectorDocumentEncoderSet(c config.VectorEmbeddingsConfig) (vector.EncoderSet, error) {
 	names := c.ServerNames()
 	set := vector.EncoderSet{
 		Default: c.ResolvedDefaultServer(),
@@ -739,9 +739,9 @@ func vectorDocumentEncoderSet(c config.VectorEmbeddingsConfig) (vector.EncoderSe
 	return set, nil
 }
 
-// runEmbeddingsBuild enables search when needed and runs a build through
+// RunEmbeddingsBuild enables search when needed and runs a build through
 // the writable local daemon or directly against the archive.
-func runEmbeddingsBuild(
+func RunEmbeddingsBuild(
 	ctx context.Context, out io.Writer, in io.Reader, opts EmbeddingsBuildOptions,
 ) error {
 	cfg, err := daemonctl.LoadDaemonClientConfig(config.ScopeVector)
@@ -752,7 +752,7 @@ func runEmbeddingsBuild(
 		return config.ErrHostedRawMode
 	}
 	if cfg.ArchiveContent.UsageOnly() {
-		return requireVectorEnabled(cfg)
+		return RequireVectorEnabled(cfg)
 	}
 	needsSetup := !cfg.Vector.Enabled
 	flag := ""
@@ -854,7 +854,7 @@ func runEmbeddingsBuild(
 		}
 		return err
 	}
-	return runEmbeddingsBuildDirect(ctx, out, cfg, req)
+	return RunEmbeddingsBuildDirect(ctx, out, cfg, req)
 }
 
 // confirmFullRebuild prints and reads the "This re-embeds all N documents."
@@ -904,10 +904,10 @@ func countEmbeddingStoreUnits(
 	return n, nil
 }
 
-// runEmbeddingsBuildDirect acquires the vectors write lock, opens the
+// RunEmbeddingsBuildDirect acquires the vectors write lock, opens the
 // archive read-only (so it never competes with a daemon for the SQLite
 // write lock) and vectors.db read-write, and runs one build synchronously.
-func runEmbeddingsBuildDirect(
+func RunEmbeddingsBuildDirect(
 	ctx context.Context, out io.Writer, cfg config.Config, req vector.BuildRequest,
 ) error {
 	lock, err := runtimestate.TryAcquireNamedLock(cfg.DataDir, runtimestate.VectorsWriteLockFile)
@@ -935,7 +935,7 @@ func runEmbeddingsBuildDirect(
 	}
 	defer ix.Close()
 
-	encoders, err := vectorDocumentEncoderSet(cfg.Vector.Embeddings)
+	encoders, err := VectorDocumentEncoderSet(cfg.Vector.Embeddings)
 	if err != nil {
 		return err
 	}
@@ -976,7 +976,7 @@ func embeddingBuildTarget(
 	ctx context.Context, database *db.DB, cfg config.Config, store string,
 ) (vector.UnitSource, kitvec.Generation, string, error) {
 	if store != vector.RecallIndexSpec().Name {
-		return database, vectorGeneration(cfg.Vector.Embeddings), "", nil
+		return database, VectorGeneration(cfg.Vector.Embeddings), "", nil
 	}
 	fingerprint, err := recallCorpusFingerprint(ctx, database)
 	if err != nil {
@@ -987,7 +987,7 @@ func embeddingBuildTarget(
 		return nil, kitvec.Generation{}, "", err
 	}
 	return recallEmbeddingSource{db: database},
-		recallVectorGeneration(cfg.Vector.Embeddings, fingerprint), revision, nil
+		RecallVectorGeneration(cfg.Vector.Embeddings, fingerprint), revision, nil
 }
 
 func embeddingManager(
@@ -995,11 +995,11 @@ func embeddingManager(
 	cfg config.Config, store string, endpoint func(context.Context) (string, error),
 ) *vector.Manager {
 	if store != vector.RecallIndexSpec().Name {
-		gen := vectorGeneration(cfg.Vector.Embeddings)
+		gen := VectorGeneration(cfg.Vector.Embeddings)
 		target := vector.BuildTarget{
 			Source: database, Generation: gen, Agents: cfg.Vector.Agents, Roles: cfg.Vector.Roles,
 			SettleAfter: cfg.Vector.Embed.SettleAfter,
-			Space:       vectorSpace(cfg.Vector.Embeddings, gen),
+			Space:       VectorSpace(cfg.Vector.Embeddings, gen),
 		}
 		return vector.NewResolvingManager(
 			ix, encoders, gen,
@@ -1010,14 +1010,14 @@ func embeddingManager(
 	return vector.NewResolvingManager(
 		ix,
 		encoders,
-		recallVectorGeneration(cfg.Vector.Embeddings, ""),
+		RecallVectorGeneration(cfg.Vector.Embeddings, ""),
 		func(ctx context.Context) (vector.BuildTarget, error) {
 			source, generation, revision, err := embeddingBuildTarget(
 				ctx, database, cfg, store,
 			)
 			return vector.BuildTarget{
 				Source: source, Generation: generation, CorpusRevision: revision,
-				Space: vectorSpace(cfg.Vector.Embeddings, generation),
+				Space: VectorSpace(cfg.Vector.Embeddings, generation),
 			}, err
 		}, vector.SearchReport{Endpoint: endpoint, RevisionFresh: recallSearcherAdapter{cfg: cfg}.revisionFresh},
 	)
@@ -1095,7 +1095,7 @@ func buildViaDaemon(
 }
 
 // pollDaemonBuildStatus polls the daemon's build status at
-// embeddingsPollInterval, printing a progress line on every poll while the
+// EmbeddingsPollInterval, printing a progress line on every poll while the
 // build is running, until it reports Running == false.
 func pollDaemonBuildStatus(
 	ctx context.Context, out io.Writer, client embeddingsDaemonClient, setup bool,
@@ -1136,7 +1136,7 @@ func waitDaemonBuild(
 		select {
 		case <-ctx.Done():
 			return status, ctx.Err()
-		case <-time.After(embeddingsPollInterval):
+		case <-time.After(EmbeddingsPollInterval):
 		}
 	}
 }
@@ -1239,7 +1239,7 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 		return fmt.Errorf("loading config: %w", err)
 	}
 	if _, active := activeEmbeddingsDaemon(ctx, cfg); !active {
-		if err := requireVectorEnabled(cfg); err != nil {
+		if err := RequireVectorEnabled(cfg); err != nil {
 			return err
 		}
 	}
@@ -1278,7 +1278,7 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 		}{gens})
 
 	}
-	printGenerationsTable(out, gens)
+	PrintGenerationsTable(out, gens)
 	return nil
 }
 
@@ -1313,7 +1313,7 @@ func directListGenerations(
 		defer database.Close()
 	}
 	var endpoint func(context.Context) (string, error)
-	if encoder, encoderErr := newVectorQueryEncoder(cfg.Vector.Embeddings, ""); encoderErr == nil {
+	if encoder, encoderErr := NewVectorQueryEncoder(cfg.Vector.Embeddings, ""); encoderErr == nil {
 		endpoint = encoder.Endpoint
 	}
 	manager := embeddingManager(ix, database, vector.EncoderSet{}, cfg, spec.Name, endpoint)
@@ -1321,9 +1321,9 @@ func directListGenerations(
 	return manager.Generations(ctx)
 }
 
-// printGenerationsTable renders gens as the `embeddings list`
+// PrintGenerationsTable renders gens as the `embeddings list`
 // table, truncating each fingerprint to fingerprintDisplayLen characters.
-func printGenerationsTable(out io.Writer, gens []vector.GenerationInfo) {
+func PrintGenerationsTable(out io.Writer, gens []vector.GenerationInfo) {
 	rows := [][]string{{"STORE", "ID", "STATE", "MODEL", "DIM", "EMBEDDED", "MISSING", "FINGERPRINT"}}
 	for _, g := range gens {
 		rows = append(rows, []string{
@@ -1358,7 +1358,7 @@ func runEmbeddingsGenerationAction(
 		return config.ErrHostedRawMode
 	}
 	if _, active := activeEmbeddingsDaemon(ctx, cfg); !active {
-		if err := requireVectorEnabled(cfg); err != nil {
+		if err := RequireVectorEnabled(cfg); err != nil {
 			return err
 		}
 	}
@@ -1414,7 +1414,7 @@ func directGenerationAction(
 	defer ix.Close()
 
 	// Activate/retire never encode, so the manager needs no encoder set.
-	m := vector.NewManager(ix, nil, vector.EncoderSet{}, vectorGeneration(cfg.Vector.Embeddings))
+	m := vector.NewManager(ix, nil, vector.EncoderSet{}, VectorGeneration(cfg.Vector.Embeddings))
 	if retire {
 		return m.Retire(ctx, id, force)
 	}
@@ -1737,15 +1737,15 @@ func daemonEmbeddingStore(name string) string {
 
 func embeddingResponseError(status int, body []byte, err error) error {
 	if status >= 300 {
-		return &daemonAPIError{status: status, message: daemonErrorMessage(status, body)}
+		return &daemonAPIError{status: status, message: DaemonErrorMessage(status, body)}
 	}
 	return err
 }
 
-// daemonErrorMessage extracts the {"error": "..."} message huma's error
+// DaemonErrorMessage extracts the {"error": "..."} message huma's error
 // responses carry, falling back to a generic "HTTP <status>: <body>" when
 // the body isn't in that shape.
-func daemonErrorMessage(status int, body []byte) string {
+func DaemonErrorMessage(status int, body []byte) string {
 	var apiErr struct {
 		Error string `json:"error"`
 	}

@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -67,7 +68,7 @@ func TestHostedServeReadinessPreservesImageTextSkipsSharedEmbeddingServerAndGuar
 		URL:        embedStub.URL + "/v1",
 		Model:      "shared-model",
 		Dimensions: 4,
-		Apps:       []string{sharedServerApp},
+		Apps:       []string{vectors.SharedServerApp},
 	}))
 
 	cfg := config.Config{
@@ -360,7 +361,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 	t.Run("blockHostedReplicaRead disables direct replica query encoder", func(t *testing.T) {
 		store := &hostedFakeReplicaVectorStore{}
 		cfg := config.Config{RawSync: config.RawSyncConfig{Hosted: true}}
-		assert.True(t, blockHostedReplicaRead(cfg, store))
+		assert.True(t, vectors.BlockHostedReplicaRead(cfg, store))
 		assert.Equal(t, config.ErrHostedRawMode.Error(), store.reason)
 	})
 }

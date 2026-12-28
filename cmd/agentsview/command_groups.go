@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 )
 
 type commandMove struct {
@@ -32,7 +33,7 @@ func commandMoves() []commandMove {
 		{"usage", "report usage", newReportUsageCommand, "agentsview report usage daily --no-sync"},
 		{"pg", "replica pg", newPGCommand, "agentsview replica pg status"},
 		{"clickhouse", "replica clickhouse", newClickHouseCommand, "agentsview replica clickhouse status"},
-		{"embeddings", "index embeddings", newEmbeddingsCommand, "agentsview index embeddings list"},
+		{"embeddings", "index embeddings", vectors.NewEmbeddingsCommand, "agentsview index embeddings list"},
 		{"classifier", "index classifier", newClassifierCommand, "agentsview index classifier rebuild"},
 		{"parse-diff", "archive diff", newParseDiffCommand, "agentsview archive diff --agent claude --limit 10"},
 	}

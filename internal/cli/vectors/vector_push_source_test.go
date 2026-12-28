@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"context"
@@ -20,46 +20,24 @@ import (
 	"go.kenn.io/agentsview/internal/vector"
 )
 
-// buildTestVectorsDB opens a read-write index at cfg's resolved vectors.db
-// path, builds and activates one generation over two sessions, then closes
-// it so the push source can reopen the file read-only.
-func buildTestVectorsDB(t *testing.T, cfg config.Config) {
-	t.Helper()
-
-	ctx := t.Context()
-	ix, err := vector.Open(
-		ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), false,
-		cfg.Vector.Embeddings.MaxInputChars,
-	)
-	require.NoError(t, err)
-	defer ix.Close()
-
-	gen := kitvec.Generation{Model: "fake-model", Dimensions: 4}
-	result, err := ix.Build(
-		ctx, clitest.PushUnitSource(), clitest.FakePushEncoder(), gen, vector.BuildOptions{},
-	)
-	require.NoError(t, err)
-	require.True(t, result.Activated)
-}
-
 // closePushSource registers a cleanup that closes the adapter's vectors.db
 // handle. Required on Windows, where TempDir removal fails while the sqlite
 // file is still open.
 func closePushSource(t *testing.T, src storage.VectorPushSource) {
 	t.Helper()
 	t.Cleanup(func() {
-		require.NoError(t, src.(*vectorPushSource).Close())
+		require.NoError(t, src.(*VectorPushSource).Close())
 	})
 }
 
 func TestVectorPushSourceDisabled(t *testing.T) {
 	cfg := config.Config{} // [vector] disabled
-	assert.Nil(t, newVectorPushSource(cfg))
+	assert.Nil(t, NewVectorPushSource(cfg))
 
 	cfg = clitest.EnabledVectorConfig(t)
-	buildTestVectorsDB(t, cfg)
+	clitest.BuildTestVectorsDB(t, cfg)
 	cfg.Vector.Enabled = false
-	source := &vectorPushSource{cfg: cfg}
+	source := &VectorPushSource{Cfg: cfg}
 	t.Cleanup(func() { require.NoError(t, source.Close()) })
 	_, ok, err := source.BeginExport(t.Context(), nil)
 	require.NoError(t, err)
@@ -68,7 +46,7 @@ func TestVectorPushSourceDisabled(t *testing.T) {
 
 func TestVectorPushSourceMissingFile(t *testing.T) {
 	cfg := clitest.EnabledVectorConfig(t)
-	src := newVectorPushSource(cfg)
+	src := NewVectorPushSource(cfg)
 	require.NotNil(t, src)
 	closePushSource(t, src)
 
@@ -84,7 +62,7 @@ func TestVectorPushSourceMissingFile(t *testing.T) {
 func TestVectorPushSourceMissingFileThenBuilt(t *testing.T) {
 	ctx := t.Context()
 	cfg := clitest.EnabledVectorConfig(t)
-	src := newVectorPushSource(cfg)
+	src := NewVectorPushSource(cfg)
 	require.NotNil(t, src)
 	closePushSource(t, src)
 
@@ -92,7 +70,7 @@ func TestVectorPushSourceMissingFileThenBuilt(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok, "no vectors.db yet -> nothing to push")
 
-	buildTestVectorsDB(t, cfg)
+	clitest.BuildTestVectorsDB(t, cfg)
 
 	export, ok, err := src.BeginExport(ctx, nil)
 	require.NoError(t, err)
@@ -114,7 +92,7 @@ func TestVectorPushSourceMissingFileThenBuilt(t *testing.T) {
 func TestVectorPushSourceNotReadyDuringRebuild(t *testing.T) {
 	ctx := t.Context()
 	cfg := clitest.EnabledVectorConfig(t)
-	buildTestVectorsDB(t, cfg)
+	clitest.BuildTestVectorsDB(t, cfg)
 
 	// Start a full rebuild whose encoder fails: resetGeneration has already
 	// cleared the active generation's stamps, so coverage is now partial —
@@ -134,7 +112,7 @@ func TestVectorPushSourceNotReadyDuringRebuild(t *testing.T) {
 	require.Error(t, err, "rebuild must abort on encoder failure")
 	require.NoError(t, ix.Close())
 
-	src := newVectorPushSource(cfg)
+	src := NewVectorPushSource(cfg)
 	require.NotNil(t, src)
 	closePushSource(t, src)
 
@@ -151,7 +129,7 @@ func TestVectorPushSourceNotReadyDuringRebuild(t *testing.T) {
 func TestVectorPushSourceScopedGenerationIgnoresOutOfScopePendingDocs(t *testing.T) {
 	ctx := t.Context()
 	cfg := clitest.EnabledVectorConfig(t)
-	buildTestVectorsDB(t, cfg)
+	clitest.BuildTestVectorsDB(t, cfg)
 
 	ix, err := vector.Open(
 		ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), false,
@@ -172,7 +150,7 @@ func TestVectorPushSourceScopedGenerationIgnoresOutOfScopePendingDocs(t *testing
 	require.Error(t, err, "incremental build must abort on encoder failure")
 	require.NoError(t, ix.Close())
 
-	src := newVectorPushSource(cfg)
+	src := NewVectorPushSource(cfg)
 	require.NotNil(t, src)
 	closePushSource(t, src)
 
@@ -191,9 +169,9 @@ func TestVectorPushSourceScopedGenerationIgnoresOutOfScopePendingDocs(t *testing
 func TestVectorPushSourceRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	cfg := clitest.EnabledVectorConfig(t)
-	buildTestVectorsDB(t, cfg)
+	clitest.BuildTestVectorsDB(t, cfg)
 
-	src := newVectorPushSource(cfg)
+	src := NewVectorPushSource(cfg)
 	require.NotNil(t, src)
 	closePushSource(t, src)
 
@@ -257,11 +235,11 @@ func TestVectorPushSourceRoundTrip(t *testing.T) {
 // per-watch-loop sources do not leak SQLite handles), a nil source is a
 // no-op, and a closed adapter transparently reopens on the next call.
 func TestCloseVectorPushSource(t *testing.T) {
-	closeVectorPushSource(nil) // must not panic
+	CloseVectorPushSource(nil) // must not panic
 
 	cfg := clitest.EnabledVectorConfig(t)
-	buildTestVectorsDB(t, cfg)
-	src := newVectorPushSource(cfg)
+	clitest.BuildTestVectorsDB(t, cfg)
+	src := NewVectorPushSource(cfg)
 	require.NotNil(t, src)
 
 	ctx := t.Context()
@@ -269,12 +247,12 @@ func TestCloseVectorPushSource(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	defer export.Close()
-	adapter := src.(*vectorPushSource)
+	adapter := src.(*VectorPushSource)
 	require.NotNil(t, adapter.ix, "Generation memoizes the open handle")
 
-	closeVectorPushSource(src)
+	CloseVectorPushSource(src)
 	assert.Nil(t, adapter.ix, "close releases the memoized handle")
-	closeVectorPushSource(src) // idempotent
+	CloseVectorPushSource(src) // idempotent
 
 	export, ok, err = src.BeginExport(ctx, nil)
 	require.NoError(t, err)
@@ -288,7 +266,7 @@ func TestVectorPushExportPublishesMatchingRecipe(t *testing.T) {
 	t.Run("matching generation publishes the configured recipe", func(t *testing.T) {
 		cfg := clitest.EnabledVectorConfig(t)
 		cfg.Vector.Embeddings.QueryPrefix = "query: "
-		want := vectorGeneration(cfg.Vector.Embeddings)
+		want := VectorGeneration(cfg.Vector.Embeddings)
 		ix, err := vector.Open(ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), false,
 			cfg.Vector.Embeddings.MaxInputChars)
 		require.NoError(t, err)
@@ -298,7 +276,7 @@ func TestVectorPushExportPublishesMatchingRecipe(t *testing.T) {
 		require.True(t, result.Activated)
 		require.NoError(t, ix.Close())
 
-		src := newVectorPushSource(cfg)
+		src := NewVectorPushSource(cfg)
 		closePushSource(t, src)
 		export, ok, err := src.BeginExport(ctx, nil)
 		require.NoError(t, err)
@@ -308,7 +286,7 @@ func TestVectorPushExportPublishesMatchingRecipe(t *testing.T) {
 		assert.Equal(t, want.Fingerprint(), got.Fingerprint)
 		assert.Equal(t, want.Params, got.Params)
 		require.NoError(t, export.Close())
-		src.(*vectorPushSource).adopted = true
+		src.(*VectorPushSource).Adopted = true
 		adoptedExport, ok, err := src.BeginExport(ctx, nil)
 		require.NoError(t, err)
 		require.True(t, ok)
@@ -319,15 +297,15 @@ func TestVectorPushExportPublishesMatchingRecipe(t *testing.T) {
 
 	t.Run("other generation publishes nothing", func(t *testing.T) {
 		cfg := clitest.EnabledVectorConfig(t)
-		buildTestVectorsDB(t, cfg)
-		src := newVectorPushSource(cfg)
+		clitest.BuildTestVectorsDB(t, cfg)
+		src := NewVectorPushSource(cfg)
 		closePushSource(t, src)
 		export, ok, err := src.BeginExport(ctx, nil)
 		require.NoError(t, err)
 		require.True(t, ok)
 		defer export.Close()
 		got := export.Generation()
-		require.NotEqual(t, vectorGeneration(cfg.Vector.Embeddings).Fingerprint(), got.Fingerprint)
+		require.NotEqual(t, VectorGeneration(cfg.Vector.Embeddings).Fingerprint(), got.Fingerprint)
 		assert.Nil(t, got.Params)
 	})
 }
@@ -340,7 +318,7 @@ func TestVectorPushSourceConcurrentSetupReloadSnapshot(t *testing.T) {
 	next.Vector.Embeddings.QueryPrefix = "new query: "
 	recipes := make(map[string]map[string]string)
 	for _, candidate := range []config.Config{cfg, next} {
-		gen := vectorGeneration(candidate.Vector.Embeddings)
+		gen := VectorGeneration(candidate.Vector.Embeddings)
 		recipes[gen.Fingerprint()] = gen.Params
 		ix, err := vector.Open(t.Context(), candidate.Vector.ResolvedDBPath(candidate.DataDir), false, candidate.Vector.Embeddings.MaxInputChars)
 		require.NoError(t, err)
@@ -350,7 +328,7 @@ func TestVectorPushSourceConcurrentSetupReloadSnapshot(t *testing.T) {
 		require.NoError(t, ix.Close())
 	}
 	require.Len(t, recipes, 2, "the reload must change the actual recipe fingerprint")
-	src := &vectorPushSource{cfg: cfg}
+	src := &VectorPushSource{Cfg: cfg}
 	defer func() { require.NoError(t, src.Close()) }()
 	start := make(chan struct{})
 	var done atomic.Bool

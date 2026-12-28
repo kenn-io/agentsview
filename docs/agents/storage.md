@@ -943,11 +943,11 @@ The push side needs no new interface: `storage.PusherOptions.VectorSource` is
 non-nil when the archive has an active generation and the target accepts vectors
 (`push_vectors`), and the pusher replicates what the export hands it.
 
-`cmd/agentsview/replica_vector_search.go` is the one serve-side gate. It runs
-for every replica in `prepareReplicaServeImpl` and on the CLI direct-read path,
-handles usage-only archives, `[vector]` disabled, fingerprint lookup, encoder
-construction, and the miss notice, then installs the searcher. A replica that
-implements neither interface gets a plain unsupported reason. PostgreSQL
+`internal/cli/vectors/replica_vector_search.go` is the one serve-side gate. It
+runs for every replica in `prepareReplicaServeImpl` and on the CLI direct-read
+path, handles usage-only archives, `[vector]` disabled, fingerprint lookup,
+encoder construction, and the miss notice, then installs the searcher. A replica
+that implements neither interface gets a plain unsupported reason. PostgreSQL
 (`internal/postgres/backend.go`, `vector_search.go`) and ClickHouse
 (`internal/clickhouse/backend.go`, `vector_search.go`, `vector_push.go`) are the
 two implementations; `internal/backendcontract` asserts both.

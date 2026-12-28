@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/vector"
@@ -21,14 +22,14 @@ func TestUsageOnlyRejectsEmbeddingsBuild(t *testing.T) {
 	dir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("archive_content = \"usage\"\n"), 0o600))
-	err := runEmbeddingsBuild(t.Context(), io.Discard, strings.NewReader("yes\n"), EmbeddingsBuildOptions{})
+	err := vectors.RunEmbeddingsBuild(t.Context(), io.Discard, strings.NewReader("yes\n"), vectors.EmbeddingsBuildOptions{})
 	require.ErrorIs(t, err, db.ErrArchiveContentExcluded)
 }
 
 func TestUsageOnlyClearsExistingVectorContent(t *testing.T) {
 	cfg := clitest.EnabledVectorConfig(t)
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
-	buildTestVectorsDB(t, cfg)
+	clitest.BuildTestVectorsDB(t, cfg)
 	// Recall has an independent store in the same vector database.
 	recall, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(cfg.DataDir), vector.RecallIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
 	require.NoError(t, err)
@@ -42,10 +43,10 @@ func TestUsageOnlyClearsExistingVectorContent(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	// Usage-only gating also applies when vectors are explicitly enabled.
 	cfg.Vector.Enabled = true
-	require.ErrorIs(t, requireVectorEnabled(cfg), db.ErrArchiveContentExcluded)
-	assert.Nil(t, newVectorPushSource(cfg))
-	assert.Nil(t, installDirectVectorSearcher(t.Context(), cfg, database))
-	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
+	require.ErrorIs(t, vectors.RequireVectorEnabled(cfg), db.ErrArchiveContentExcluded)
+	assert.Nil(t, vectors.NewVectorPushSource(cfg))
+	assert.Nil(t, vectors.InstallDirectVectorSearcher(t.Context(), cfg, database))
+	serving, err := vectors.SetupVectorServing(t.Context(), cfg, database, nil)
 	require.NoError(t, err)
 	assert.Nil(t, serving.Scheduler)
 	// Read the actual previously built generation: no old content can be exported.

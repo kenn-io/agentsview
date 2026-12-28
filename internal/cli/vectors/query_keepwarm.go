@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"bytes"
@@ -35,9 +35,9 @@ type warmIdentity struct {
 	model, endpoint, key string
 }
 
-// queryWarmer follows the current serving encoder across replica rewires.
-type queryWarmer struct {
-	ctx       context.Context
+// QueryWarmer follows the current serving encoder across replica rewires.
+type QueryWarmer struct {
+	Ctx       context.Context
 	mu        sync.Mutex
 	current   *warmQuery
 	scheduler *poller.Scheduler
@@ -48,18 +48,18 @@ type queryWarmer struct {
 
 var activeQueryWarmers = struct {
 	sync.Mutex
-	items map[*queryWarmer]struct{}
-}{items: make(map[*queryWarmer]struct{})}
+	items map[*QueryWarmer]struct{}
+}{items: make(map[*QueryWarmer]struct{})}
 
-func newQueryWarmer(ctx context.Context) *queryWarmer {
-	w := &queryWarmer{ctx: ctx}
+func NewQueryWarmer(ctx context.Context) *QueryWarmer {
+	w := &QueryWarmer{Ctx: ctx}
 	activeQueryWarmers.Lock()
 	activeQueryWarmers.items[w] = struct{}{}
 	activeQueryWarmers.Unlock()
 	return w
 }
 
-func (w *queryWarmer) wait() {
+func (w *QueryWarmer) Wait() {
 	activeQueryWarmers.Lock()
 	delete(activeQueryWarmers.items, w)
 	activeQueryWarmers.Unlock()
@@ -131,7 +131,7 @@ func warmEmbeddingClient(endpoint, model string, timeout time.Duration) *http.Cl
 	}}
 }
 
-func (w *queryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig) kitvec.EncodeFunc {
+func (w *QueryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig) kitvec.EncodeFunc {
 	identity, ok := warmIdentityFor(cfg, "")
 	var current *warmQuery
 	if ok {
@@ -181,16 +181,16 @@ func warmIdentityFor(cfg config.VectorEmbeddingsConfig, name string) (warmIdenti
 	return warmIdentity{model: cfg.Model, endpoint: endpoint, key: key}, true
 }
 
-func (w *queryWarmer) startLocked() {
+func (w *QueryWarmer) startLocked() {
 	if w.scheduler != nil {
 		return
 	}
 	w.wake = make(chan struct{}, 1)
-	w.scheduler = poller.Start(w.ctx, poller.Job{Name: "query-model-warm", Interval: queryKeepWarmInterval, Run: w.run})
+	w.scheduler = poller.Start(w.Ctx, poller.Job{Name: "query-model-warm", Interval: queryKeepWarmInterval, Run: w.run})
 	w.wg.Go(func() {
 		for {
 			select {
-			case <-w.ctx.Done():
+			case <-w.Ctx.Done():
 				return
 			case <-w.wake:
 				_ = w.scheduler.TriggerNow("query-model-warm")
@@ -199,8 +199,8 @@ func (w *queryWarmer) startLocked() {
 	})
 }
 
-func (w *queryWarmer) signalLocked() {
-	if w.wake == nil || w.stopped || w.ctx.Err() != nil {
+func (w *QueryWarmer) signalLocked() {
+	if w.wake == nil || w.stopped || w.Ctx.Err() != nil {
 		return
 	}
 	select {
@@ -209,10 +209,10 @@ func (w *queryWarmer) signalLocked() {
 	}
 }
 
-func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string, started time.Time) {
+func (w *QueryWarmer) querySucceeded(current *warmQuery, endpoint string, started time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.stopped || w.current != current || w.ctx.Err() != nil {
+	if w.stopped || w.current != current || w.Ctx.Err() != nil {
 		return
 	}
 	if current.identity.endpoint != endpoint {
@@ -235,7 +235,7 @@ func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string, starte
 	}
 }
 
-func (w *queryWarmer) run(ctx context.Context) error {
+func (w *QueryWarmer) run(ctx context.Context) error {
 	w.mu.Lock()
 	current := w.current
 	if current == nil || !current.armed || current.short || current.notOllama {

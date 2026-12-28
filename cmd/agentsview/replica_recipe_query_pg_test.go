@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -86,10 +87,10 @@ func TestReplicaRecipeQueryWithoutConfig(t *testing.T) {
 			[]db.Message{dbtest.UserMsg(id, 0, content)},
 			func(s *db.Session) { s.EndedAt = new("2026-01-01T00:00:00Z") })
 	}
-	require.NoError(t, runEmbeddingsBuildDirect(t.Context(), io.Discard, workstation,
+	require.NoError(t, vectors.RunEmbeddingsBuildDirect(t.Context(), io.Discard, workstation,
 		vector.BuildRequest{}))
-	source := newVectorPushSource(workstation)
-	t.Cleanup(func() { require.NoError(t, source.(*vectorPushSource).Close()) })
+	source := vectors.NewVectorPushSource(workstation)
+	t.Cleanup(func() { require.NoError(t, source.(*vectors.VectorPushSource).Close()) })
 	sync, err := postgres.New(t.Context(), pgURL, schema, local, "workstation", true,
 		storage.PusherOptions{VectorSource: source})
 	require.NoError(t, err)
@@ -127,7 +128,7 @@ SELECT EXISTS (
 	mu.Lock()
 	calls = nil
 	mu.Unlock()
-	require.NoError(t, wireReplicaVectorSearch(t.Context(), container, pgReplica{}, store, "pg serve", nil))
+	require.NoError(t, vectors.WireReplicaVectorSearch(t.Context(), container, pgReplica{}, store, "pg serve", nil))
 
 	// The seeded single-message sessions are one-shots, which the default
 	// search scope hides.

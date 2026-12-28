@@ -272,7 +272,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		sched, err := setupRecallExtraction(ctx, cfg, d, nil)
 		require.NoError(t, err)
 		require.NotNil(t, sched)
-		started, _, err := sched.mgr.TryPass(ctx, extract.PassOptions{})
+		started, _, err := sched.Mgr.TryPass(ctx, extract.PassOptions{})
 		require.NoError(t, err)
 		require.True(t, started)
 		entry, err := d.GetRecallEntry(ctx, "e-scratch")
@@ -309,7 +309,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		sched, err := setupRecallExtraction(t.Context(), cfg, d, nil)
 		require.NoError(t, err)
 		require.NotNil(t, sched)
-		started, _, err := sched.mgr.TryPass(ctx, extract.PassOptions{})
+		started, _, err := sched.Mgr.TryPass(ctx, extract.PassOptions{})
 		require.NoError(t, err)
 		require.True(t, started)
 

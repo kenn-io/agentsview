@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -92,7 +93,7 @@ func newRootCommand() *cobra.Command {
 	root.AddCommand(newRawSyncCommand())
 	root.AddCommand(newArchiveCommand())
 	root.AddCommand(newClickHouseCommand())
-	root.AddCommand(newEmbeddingsCommand())
+	root.AddCommand(vectors.NewEmbeddingsCommand())
 	root.AddCommand(newSessionCommand())
 	root.AddCommand(newCaptureCommand())
 	root.AddCommand(newMCPCommand())
