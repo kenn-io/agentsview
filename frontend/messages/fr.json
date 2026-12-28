@@ -3453,6 +3453,7 @@
   "meaning_ollama": "Activée · Ollama",
   "meaning_turning_on": "Activation",
   "meaning_turn_on": "Activer",
+  "meaning_turn_off": "Désactiver",
   "meaning_download": "Télécharge {size} une fois, partagés entre les applications Kenn",
   "meaning_downloaded": "Déjà sur cet ordinateur",
   "meaning_configured": "Utilise votre serveur configuré",

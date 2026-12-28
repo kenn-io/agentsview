@@ -252,7 +252,7 @@ func codebuffSubagentKey(agentID string) string {
 // agents become further children linked to this one.
 func (s *codebuffSubagentSink) collect(
 	b *codebuffWireBlock, ts time.Time, parentID string,
-) string {
+) (string, error) {
 	id := s.allocate(b.AgentID)
 	idx := len(s.out)
 	s.out = append(s.out, codebuffSubagent{
@@ -272,18 +272,22 @@ func (s *codebuffSubagentSink) collect(
 			ContentLength: len(prompt),
 		})
 	}
-	msgs = append(msgs, codebuffBlockMessages(b.Blocks, ts, id, s)...)
+	blockMsgs, err := codebuffBlockMessages(b.Blocks, ts, id, s)
+	if err != nil {
+		return "", err
+	}
+	msgs = append(msgs, blockMsgs...)
 	if len(msgs) == 0 {
 		// Nothing rendered, so no nested agent block was seen either and
 		// nothing was appended after idx.
 		s.out = s.out[:idx]
-		return ""
+		return "", nil
 	}
 	for i := range msgs {
 		msgs[i].Ordinal = i
 	}
 	s.out[idx].Messages = msgs
-	return id
+	return id, nil
 }
 
 // decodeCodebuffMessages streams chat-messages.json one array element at a
@@ -341,7 +345,9 @@ func decodeCodebuffMessages(
 				t.EndedAt = ts
 			}
 		}
-		appendCodebuffWireMessage(&t, &m, ts, &ordinal, sessionID, subs)
+		if err := appendCodebuffWireMessage(&t, &m, ts, &ordinal, sessionID, subs); err != nil {
+			return codebuffTranscript{}, err
+		}
 	}
 	if _, err := dec.ReadToken(); err != nil {
 		return codebuffTranscript{}, fmt.Errorf("decode chat-messages: %w", err)
@@ -473,7 +479,7 @@ func codebuffEmitSystem(
 func appendCodebuffWireMessage(
 	t *codebuffTranscript, m *codebuffWireMessage, ts time.Time, ordinal *int,
 	sessionID string, subs *codebuffSubagentSink,
-) {
+) error {
 	switch m.Variant {
 	case "user":
 		content := strings.TrimSpace(m.Content)
@@ -515,7 +521,10 @@ func appendCodebuffWireMessage(
 
 	case "ai":
 		firstOrdinal := *ordinal
-		parsed := codebuffBlockMessages(m.Blocks, ts, sessionID, subs)
+		parsed, err := codebuffBlockMessages(m.Blocks, ts, sessionID, subs)
+		if err != nil {
+			return err
+		}
 		if len(parsed) > 0 {
 			for i := range parsed {
 				parsed[i].Ordinal = *ordinal
@@ -572,6 +581,7 @@ func appendCodebuffWireMessage(
 	for _, v := range m.ValidationErrors {
 		codebuffEmitSystem(t, "[Validation error] "+v.Message, ts, ordinal)
 	}
+	return nil
 }
 
 // codebuffMessageRunState returns the message's metadata.runState, or nil.
@@ -651,9 +661,9 @@ func codebuffEmitSystemBlock(out *[]parser.ParsedMessage, content string, ts tim
 func codebuffBlockMessages(
 	blocks []codebuffWireBlock, ts time.Time, sessionID string,
 	subs *codebuffSubagentSink,
-) []parser.ParsedMessage {
+) ([]parser.ParsedMessage, error) {
 	if len(blocks) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	// textEntry tracks a text block with its type to preserve interleaving.
@@ -829,14 +839,21 @@ func codebuffBlockMessages(
 			}
 			inputParts["status"] = status
 
-			inputJSON, _ := json.Marshal(inputParts, json.Deterministic(true))
+			inputJSON, err := json.Marshal(inputParts, json.Deterministic(true))
+			if err != nil {
+				return nil, fmt.Errorf("encode agent block input: %w", err)
+			}
+			subagentID, err := subs.collect(&block, ts, sessionID)
+			if err != nil {
+				return nil, err
+			}
 
 			tc := parser.ParsedToolCall{
 				ToolUseID:         block.AgentID,
 				ToolName:          block.AgentType,
 				Category:          "Task",
 				InputJSON:         string(inputJSON),
-				SubagentSessionID: subs.collect(&block, ts, sessionID),
+				SubagentSessionID: subagentID,
 			}
 			toolCalls = append(toolCalls, tc)
 
@@ -950,9 +967,9 @@ func codebuffBlockMessages(
 	flushTools()
 
 	if len(out) == 0 {
-		return nil
+		return nil, nil
 	}
-	return out
+	return out, nil
 }
 
 // parseCodebuffWireToolCall mirrors parseCodebuffToolCall on a wire block.

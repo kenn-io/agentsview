@@ -5048,3 +5048,19 @@ func TestCodexDeepArguments(t *testing.T) {
 	assert.False(t, parser.ValidJSONText(msgs[1].ToolCalls[0].InputJSON))
 	assert.Equal(t, "after", msgs[2].Content)
 }
+
+func TestCodexHeaderlessRolloutID(t *testing.T) {
+	const prefix = "rollout-2026-09-01T11-00-00-"
+	const page = revertThread + "_" + revertRollout
+	for _, key := range []string{revertThread, page} {
+		sess, msgs := runCodexParserTest(t, prefix+key+".jsonl", "", false)
+		require.NotNil(t, sess)
+		assert.Empty(t, msgs)
+		assert.Equal(t, "codex:"+key, sess.ID)
+	}
+	line := testjsonl.CodexMsgJSON("user", "hello", "2026-09-01T11:00:00Z")
+	sess, msgs := runCodexParserTest(t, prefix+revertThread+".jsonl", line+"\n", false)
+	require.NotNil(t, sess)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "codex:"+revertThread, sess.ID)
+}

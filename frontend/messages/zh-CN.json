@@ -3290,6 +3290,7 @@
   "meaning_ollama": "开启 · Ollama",
   "meaning_turning_on": "正在开启",
   "meaning_turn_on": "开启",
+  "meaning_turn_off": "关闭",
   "meaning_download": "一次下载 {size}，供所有 Kenn 应用共享",
   "meaning_downloaded": "已在此计算机上",
   "meaning_configured": "使用已配置的服务器",
