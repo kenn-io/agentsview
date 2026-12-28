@@ -89,7 +89,7 @@ func TestArchiveAuditRetriesRequiredRebuild(t *testing.T) {
 				})
 			}
 			require.NoError(t, seed.Close())
-			markArchiveStale(t, cfg.DBPath)
+			clitest.MarkArchiveStale(t, cfg.DBPath)
 			database, lock := openTestWriteDB(t, cfg)
 			engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 			t.Cleanup(engine.Close)
@@ -629,7 +629,7 @@ func TestStartArchiveAuditSelectsFirstDelay(t *testing.T) {
 				seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 				require.NoError(t, seed.Close())
 				if tc.stale {
-					markArchiveStale(t, cfg.DBPath)
+					clitest.MarkArchiveStale(t, cfg.DBPath)
 				}
 				database, lock := openTestWriteDB(t, cfg)
 				ctx, cancel := context.WithCancel(t.Context())

@@ -481,18 +481,6 @@ func TestSyncWorkerResyncBuildAppliesClassifierConfig(t *testing.T) {
 		"the rebuilt archive must classify sessions with the configured user prefixes")
 }
 
-// markArchiveStale drops the archive's user_version so the next open reports
-// NeedsResync, mimicking a parser data-version bump under a running daemon.
-func markArchiveStale(t *testing.T, dbPath string) {
-	t.Helper()
-
-	conn, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = 0")
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-}
-
 // TestSyncWorkerRefusesResyncForLiveArchiveModes locks in the split-brain guard:
 // the live-archive worker passes (sync/audit) run inside the daemon's writer
 // handoff, so they must refuse a stale-version archive instead of swapping the
@@ -507,7 +495,7 @@ func TestSyncWorkerRefusesResyncForLiveArchiveModes(t *testing.T) {
 			require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
 			engine.Close()
 			require.NoError(t, database.Close())
-			markArchiveStale(t, cfg.DBPath)
+			clitest.MarkArchiveStale(t, cfg.DBPath)
 
 			before, err := os.Stat(cfg.DBPath)
 			require.NoError(t, err)
@@ -569,7 +557,7 @@ func TestSyncWorkerStartupAbortedResyncFallsBackIncremental(t *testing.T) {
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
 	engine.Close()
 	require.NoError(t, database.Close())
-	markArchiveStale(t, cfg.DBPath)
+	clitest.MarkArchiveStale(t, cfg.DBPath)
 
 	// Empty discovery against an archive with data safety-aborts the resync.
 	claudeDir := cfg.AgentDirs[parser.AgentClaude][0]
@@ -1046,7 +1034,7 @@ func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t
 		ContentLength: 24,
 	}}))
 	require.NoError(t, database.Close())
-	markArchiveStale(t, cfg.DBPath)
+	clitest.MarkArchiveStale(t, cfg.DBPath)
 
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(

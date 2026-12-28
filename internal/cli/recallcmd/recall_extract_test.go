@@ -1,15 +1,13 @@
-package main
+package recallcmd
 
 import (
 	"context"
 	"encoding/json/v2"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -50,21 +48,6 @@ func extractModelStub(t *testing.T) *httptest.Server {
 	return server
 }
 
-// writeExtractConfig writes a config.toml enabling extraction against url.
-func writeExtractConfig(t *testing.T, dataDir, url string, settings ...string) {
-	t.Helper()
-	content := fmt.Sprintf(`[recall.extract]
-enabled = true
-model = "test-model"
-quiet_period = "0s"
-%s
-[recall.extract.servers.local]
-endpoint = %q
-`, strings.Join(settings, "\n"), url)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(dataDir, "config.toml"), []byte(content), 0o644))
-}
-
 // seedExtractCLISession stores one ended, extractable session.
 func seedExtractCLISession(t *testing.T, dataDir string) {
 	t.Helper()
@@ -102,7 +85,7 @@ func TestRecallExtractCommandsRejectRemoteServer(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	server := extractModelStub(t)
-	writeExtractConfig(t, dataDir, server.URL)
+	clitest.WriteExtractConfig(t, dataDir, server.URL)
 
 	for _, sub := range [][]string{
 		{"recall", "extract", "run"},
@@ -160,7 +143,7 @@ func TestRecallExtractProjectFilterCommands(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	model := extractModelStub(t)
-	writeExtractConfig(t, dataDir, model.URL)
+	clitest.WriteExtractConfig(t, dataDir, model.URL)
 	seedExtractCLISession(t, dataDir)
 
 	readStatus := func() extract.Status {
@@ -175,7 +158,7 @@ func TestRecallExtractProjectFilterCommands(t *testing.T) {
 	assert.Equal(t, 1, before.EligibleBacklog)
 	assert.Zero(t, before.ProjectExcludedSessions)
 
-	writeExtractConfig(t, dataDir, model.URL, `exclude_projects = ["proj"]`)
+	clitest.WriteExtractConfig(t, dataDir, model.URL, `exclude_projects = ["proj"]`)
 	after := readStatus()
 	assert.Equal(t, before.Fingerprint, after.Fingerprint)
 	assert.Zero(t, after.EligibleBacklog)
@@ -205,7 +188,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		d, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
-		sched, err := setupRecallExtraction(t.Context(), config.Config{}, d, nil)
+		sched, err := SetupRecallExtraction(t.Context(), config.Config{}, d, nil)
 		require.NoError(t, err)
 		assert.Nil(t, sched,
 			"a disabled daemon with no generation starts no scheduler")
@@ -231,7 +214,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, d.SoftDeleteSession(ctx, "sess-gone"))
 
-		sched, err := setupRecallExtraction(t.Context(), config.Config{}, d, nil)
+		sched, err := SetupRecallExtraction(t.Context(), config.Config{}, d, nil)
 		require.NoError(t, err)
 		require.NotNil(t, sched,
 			"a disabled daemon with a generation runs reconciliation")
@@ -269,7 +252,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		cfg := config.Config{Recall: config.RecallConfig{Extract: config.RecallExtractConfig{
 			ExcludeProjects: []string{"scratch"},
 		}}}
-		sched, err := setupRecallExtraction(ctx, cfg, d, nil)
+		sched, err := SetupRecallExtraction(ctx, cfg, d, nil)
 		require.NoError(t, err)
 		require.NotNil(t, sched)
 		started, _, err := sched.Mgr.TryPass(ctx, extract.PassOptions{})
@@ -306,7 +289,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 
 		cfg := config.Config{}
 		cfg.Recall.Extract.CandidateFindings = config.RecallCandidateFindingsAllow
-		sched, err := setupRecallExtraction(t.Context(), cfg, d, nil)
+		sched, err := SetupRecallExtraction(t.Context(), cfg, d, nil)
 		require.NoError(t, err)
 		require.NotNil(t, sched)
 		started, _, err := sched.Mgr.TryPass(ctx, extract.PassOptions{})
@@ -347,7 +330,7 @@ func TestRecallExtractRetireRequiresForceForActive(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	server := extractModelStub(t)
-	writeExtractConfig(t, dataDir, server.URL)
+	clitest.WriteExtractConfig(t, dataDir, server.URL)
 	seedExtractCLISession(t, dataDir)
 
 	_, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "run")
@@ -372,7 +355,7 @@ func TestRecallExtractDoctorProbesTheModel(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	server := extractModelStub(t)
-	writeExtractConfig(t, dataDir, server.URL)
+	clitest.WriteExtractConfig(t, dataDir, server.URL)
 
 	out, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "doctor")
 	require.NoError(t, err, "doctor output: %s", out)
@@ -410,7 +393,7 @@ func TestRecallExtractDoctorSanitizesEndpointErrors(t *testing.T) {
 					"\x1b]8;;\x07 \x1b[2Jwiped"))
 		}))
 	t.Cleanup(server.Close)
-	writeExtractConfig(t, dataDir, server.URL)
+	clitest.WriteExtractConfig(t, dataDir, server.URL)
 
 	_, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "doctor")
 	require.Error(t, err)
@@ -532,7 +515,7 @@ func TestRecallExtractRunRefusesWhileOfflineWriterHoldsLock(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	server := extractModelStub(t)
-	writeExtractConfig(t, dataDir, server.URL)
+	clitest.WriteExtractConfig(t, dataDir, server.URL)
 	seedExtractCLISession(t, dataDir)
 	runtimetest.HoldWriteOwnerLock(t, dataDir)
 
@@ -607,7 +590,7 @@ func TestRecallExtractDoctorRedactsEndpointCredentials(t *testing.T) {
 	server := extractModelStub(t)
 	parsed, err := url.Parse(server.URL)
 	require.NoError(t, err)
-	writeExtractConfig(t, dataDir,
+	clitest.WriteExtractConfig(t, dataDir,
 		"http://tester:hunter2@"+parsed.Host)
 
 	out, cmdErr := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "doctor")

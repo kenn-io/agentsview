@@ -16,7 +16,9 @@ import (
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/exportcmd"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/recallcmd"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/clickhouse"
@@ -70,7 +72,7 @@ func newRootCommand() *cobra.Command {
 	root.AddCommand(newImportCommand())
 	root.AddCommand(newChromeCommand())
 	root.AddCommand(newChromeHostCommand())
-	root.AddCommand(newExportCommand())
+	root.AddCommand(exportcmd.NewExportCommand())
 	root.AddCommand(query.NewPushSessionCommand())
 	root.AddCommand(query.NewProjectsCommand())
 	root.AddCommand(query.NewHealthCommand())
@@ -84,7 +86,7 @@ func newRootCommand() *cobra.Command {
 	root.AddCommand(query.NewSessionCommand())
 	root.AddCommand(newCaptureCommand())
 	root.AddCommand(newMCPCommand())
-	root.AddCommand(newRecallCommand())
+	root.AddCommand(recallcmd.NewRecallCommand())
 	root.AddCommand(newInsightCommand())
 	root.AddCommand(newKataCommand())
 	root.AddCommand(newFrictionCommand())

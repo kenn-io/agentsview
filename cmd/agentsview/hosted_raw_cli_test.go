@@ -22,7 +22,9 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/exportcmd"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/recallcmd"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/cli/vectors"
@@ -183,7 +185,7 @@ func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *
 		var out, stderr bytes.Buffer
 		require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"archive", "sources"}, &out, &stderr))
 		assert.Empty(t, out.String())
-		writeExtractConfig(t, dir, "http://127.0.0.1:11434/v1")
+		clitest.WriteExtractConfig(t, dir, "http://127.0.0.1:11434/v1")
 		require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"recall", "extract", "status", "--format", "json"}, &out, &stderr))
 		assert.Contains(t, out.String(), `"eligible_backlog":0`)
 		_, err = os.Stat(cfg.DBPath)
@@ -276,7 +278,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 		_, _, err = resolveArchiveWriteBackend(t.Context(), cfg, daemonctl.IntentArchiveWrite)
 		require.ErrorIs(t, err, config.ErrHostedRawMode)
 
-		_, _, err = openWritableExtractDB(t.Context(), cfg, true)
+		_, _, err = recallcmd.OpenWritableExtractDB(t.Context(), cfg, true)
 		require.ErrorIs(t, err, config.ErrHostedRawMode)
 
 		var workerOut bytes.Buffer
@@ -304,7 +306,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 		dbPath := filepath.Join(dir, "sessions.db")
 		clitest.SeedHostedArchive(t, dbPath)
 
-		// Drop an export-upgradeable column so openExportReadOnlyDB would
+		// Drop an export-upgradeable column so OpenExportReadOnlyDB would
 		// upgrade the archive in place if the hosted guard were missing.
 		conn, err := sql.Open("agentsview_archive_sqlite3", dbPath)
 		require.NoError(t, err)
@@ -317,7 +319,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 			DBPath:  dbPath,
 			RawSync: config.RawSyncConfig{Hosted: true},
 		}
-		_, err = openExportReadOnlyDB(t.Context(), cfg)
+		_, err = exportcmd.OpenExportReadOnlyDB(t.Context(), cfg)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "Disable [raw_sync] hosted")
 

@@ -127,7 +127,7 @@ func assertEmbeddedCLIUsage(t *testing.T, model string, want int64) {
 		"--date-from", "2026-09-30", "--date-to", "2026-10-02")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.Len(t, doc.Sessions, 1)
 	usage := doc.Sessions[0].ModelUsage
 	require.NotNil(t, usage)

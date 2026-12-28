@@ -1,4 +1,4 @@
-package main
+package exportcmd
 
 import (
 	"bufio"
@@ -37,9 +37,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -61,7 +59,7 @@ func TestExportSessionsPublishesArchiveIdentity(t *testing.T) {
 				if format == "ndjson" {
 					stdout, _, _ = strings.Cut(stdout, "\n")
 				}
-				doc := decodeExportSessionsDocument(t, stdout)
+				doc := clitest.DecodeExportSessionsDocument(t, stdout)
 				assert.Equal(t, "stable-archive", doc.ArchiveID)
 				assert.Equal(t, "export-sessions-test-db", doc.DatabaseID)
 				if !empty {
@@ -70,7 +68,7 @@ func TestExportSessionsPublishesArchiveIdentity(t *testing.T) {
 						"export", "sessions", "--cursor", doc.Cursor.Next)
 					require.NoError(t, err)
 					require.Empty(t, stderr)
-					resumed := decodeExportSessionsDocument(t, stdout)
+					resumed := clitest.DecodeExportSessionsDocument(t, stdout)
 					assert.Equal(t, "stable-archive", resumed.ArchiveID)
 					assert.Equal(t, doc.DatabaseID, resumed.DatabaseID)
 				}
@@ -88,7 +86,7 @@ func TestExportSessionsJSONEmitsOneDocument(t *testing.T) {
 	require.NoError(t, err, "export sessions")
 	assert.Empty(t, stderr)
 
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	assert.Equal(t, export.SessionSummarySchemaVersion, doc.SchemaVersion)
 	assert.NotEmpty(t, doc.DatabaseID)
 	assert.NotNil(t, doc.Pricing)
@@ -108,7 +106,7 @@ func TestExportSessionsJSONAliasEmitsOneDocument(t *testing.T) {
 	require.NoError(t, err, "export sessions --json")
 	assert.Empty(t, stderr)
 
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	assert.Equal(t, export.SessionSummarySchemaVersion, doc.SchemaVersion)
 	assert.Len(t, doc.Sessions, 2)
 	assert.Empty(t, strings.TrimSpace(decoderRemainder(t, stdout)),
@@ -137,7 +135,7 @@ func TestExportSessionsJSONNoUsageKeepsClosedCostSource(t *testing.T) {
 	require.NoError(t, err, "export sessions")
 	assert.Empty(t, stderr)
 
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	assert.Equal(t, "computed", doc.Pricing["cost_source"])
 	assert.NotEmpty(t, doc.Pricing["cost_source"])
 }
@@ -153,7 +151,7 @@ func TestExportSessionsNDJSONEmitsMetaThenRows(t *testing.T) {
 
 	lines := clitest.NonEmptyLines(stdout)
 	require.Len(t, lines, 3)
-	meta := decodeExportSessionsDocument(t, lines[0])
+	meta := clitest.DecodeExportSessionsDocument(t, lines[0])
 	assert.Equal(t, "meta", meta.Type)
 	assert.Equal(t, export.SessionSummarySchemaVersion, meta.SchemaVersion)
 	assert.NotEmpty(t, meta.DatabaseID)
@@ -177,7 +175,7 @@ func TestExportSessionsAllJSONEmitsOneDocument(t *testing.T) {
 	require.NoError(t, err, "export all sessions")
 	assert.Empty(t, stderr)
 
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	assert.Len(t, doc.Sessions, 2)
 	assert.Empty(t, doc.Cursor.Next)
 	assert.Empty(t, strings.TrimSpace(decoderRemainder(t, stdout)),
@@ -205,7 +203,7 @@ func TestExportSessionsAllJSONMergesPricingAcrossPages(t *testing.T) {
 	require.NoError(t, err, "export all sessions")
 	assert.Empty(t, stderr)
 
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.Len(t, doc.Sessions, 4)
 	models, ok := doc.Pricing["models"].(map[string]any)
 	require.True(t, ok, "pricing.models must be an object")
@@ -259,7 +257,7 @@ func TestExportSessionsAllJSONPreservesCostOnlyReportedPricingAcrossPages(
 	require.NoError(t, err, "export all sessions")
 	assert.Empty(t, stderr)
 
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.Len(t, doc.Sessions, 2)
 	assert.Equal(t, string(export.CostSourceMixed), doc.Pricing["cost_source"])
 	require.NotNil(t, doc.Sessions[1].ModelUsage)
@@ -436,7 +434,7 @@ func TestExportSessionsAllNDJSONCursorNextEmpty(t *testing.T) {
 
 	lines := clitest.NonEmptyLines(stdout)
 	require.Len(t, lines, 3)
-	meta := decodeExportSessionsDocument(t, lines[0])
+	meta := clitest.DecodeExportSessionsDocument(t, lines[0])
 	assert.Empty(t, meta.Cursor.Next)
 }
 
@@ -486,78 +484,6 @@ func TestExportSessionsWrongDatabaseCursorWritesStructuredResetError(t *testing.
 	assert.NotEmpty(t, got.DatabaseID)
 }
 
-func TestExportSessionsCursorResetMainStderrIsOnlyStructuredJSON(t *testing.T) {
-	dataDir := clitest.DataDir(t)
-	clitest.SeedExportSessionsArchiveAt(t, filepath.Join(dataDir, "sessions.db"))
-
-	cmd := exec.CommandContext(t.Context(),
-		os.Args[0],
-		"-test.run=^TestExportSessionsCursorResetMainHelperProcess$",
-		"--",
-		"export", "sessions", "--cursor", "not-a-cursor",
-	)
-	cmd.Env = append(os.Environ(),
-		"AGENTSVIEW_EXPORT_SESSIONS_MAIN_HELPER=1",
-		"AGENTSVIEW_DATA_DIR="+dataDir,
-	)
-	stdout, err := cmd.Output()
-	require.Error(t, err, "cursor reset should exit non-zero")
-	assert.Empty(t, stdout)
-
-	var exitErr *exec.ExitError
-	require.ErrorAs(t, err, &exitErr)
-	assert.Equal(t, cli.SessionExportCursorResetExitCode, exitErr.ExitCode())
-	stderr := string(exitErr.Stderr)
-	assert.NotContains(t, stderr, "fatal:")
-
-	var got clitest.ExportSessionsDocument
-	require.NoError(t, json.Unmarshal([]byte(stderr), &got))
-	assert.Equal(t, "cursor_reset", got.Error)
-	assert.Equal(t, "session export cursor is no longer valid; restart the export",
-		got.Message,
-	)
-	assert.NotEmpty(t, got.DatabaseID)
-}
-
-func TestExportSessionsMainPrintsValidationHintForInvalidFormat(t *testing.T) {
-	dataDir := clitest.DataDir(t)
-	clitest.SeedExportSessionsArchiveAt(t, filepath.Join(dataDir, "sessions.db"))
-
-	cmd := exec.CommandContext(t.Context(),
-		os.Args[0],
-		"-test.run=^TestExportSessionsCursorResetMainHelperProcess$",
-		"--",
-		"export", "sessions", "--format", "xml",
-	)
-	cmd.Env = append(os.Environ(),
-		"AGENTSVIEW_EXPORT_SESSIONS_MAIN_HELPER=1",
-		"AGENTSVIEW_DATA_DIR="+dataDir,
-	)
-	stdout, err := cmd.Output()
-	require.Error(t, err, "invalid format should exit non-zero")
-	assert.Empty(t, stdout)
-
-	var exitErr *exec.ExitError
-	require.ErrorAs(t, err, &exitErr)
-	assert.Equal(t, 65, exitErr.ExitCode())
-	assert.Contains(t, string(exitErr.Stderr), "fatal:")
-	assert.Contains(t, string(exitErr.Stderr), "\nhint:")
-}
-
-func TestExportSessionsCursorResetMainHelperProcess(t *testing.T) {
-	if os.Getenv("AGENTSVIEW_EXPORT_SESSIONS_MAIN_HELPER") != "1" {
-		return
-	}
-	for i, arg := range os.Args {
-		if arg == "--" {
-			os.Args = append([]string{"agentsview"}, os.Args[i+1:]...)
-			main()
-			return
-		}
-	}
-	require.FailNow(t, "missing helper args")
-}
-
 func TestExportSessionsExitCode4ReservedForCursorReset(t *testing.T) {
 	clitest.SeedExportSessionsArchive(t)
 	for _, tc := range []struct {
@@ -588,7 +514,7 @@ func TestExportSessionsRunsWhileWriteOwnerLockHeld(t *testing.T) {
 	require.NoError(t, err, "read-only export should not need writer lock")
 	assert.Empty(t, stderr)
 
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	assert.Len(t, doc.Sessions, 2)
 	assert.Equal(t, "export-sessions-test-db", doc.DatabaseID)
 }
@@ -684,7 +610,7 @@ func TestExportSessionsUpgradesRecordedRepositoryColumn(t *testing.T) {
 				assert.Empty(t, stdout)
 			} else {
 				require.NoError(t, err)
-				doc := decodeExportSessionsDocument(t, stdout)
+				doc := clitest.DecodeExportSessionsDocument(t, stdout)
 				assert.Len(t, doc.Sessions, 2)
 				assert.Equal(t, "export-sessions-test-db", doc.DatabaseID)
 			}
@@ -759,27 +685,11 @@ func TestExportSessionsUpgradeRequiresBackgroundEvidenceBackfill(t *testing.T) {
 	assert.Equal(t, "pending", state)
 }
 
-func pendingExportArchive(t *testing.T, archiveOnly bool) string {
-	t.Helper()
-	database := clitest.SeedExportSessionsArchive(t)
-	if archiveOnly {
-		require.NoError(t, database.EnableArchiveOnly(t.Context()))
-	}
-	require.NoError(t, database.Close())
-	path := filepath.Join(os.Getenv("AGENTSVIEW_DATA_DIR"), "sessions.db")
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), `DELETE FROM session_project_identity_snapshots; DELETE FROM background_migrations WHERE name = 'session_project_identity_snapshots_v1'; DELETE FROM stats WHERE key = 'session_project_identity_snapshots_v1_verified'`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	return path
-}
-
 func TestExportSessionsArchiveOnlyPending(t *testing.T) {
 	for _, state := range []string{"pending", "failed"} {
 		t.Run(state, func(t *testing.T) {
 			if state == "pending" {
-				pendingExportArchive(t, true)
+				clitest.PendingExportArchive(t, true)
 			} else {
 				database := clitest.SeedExportSessionsArchive(t)
 				require.NoError(t, database.EnableArchiveOnly(t.Context()))
@@ -803,7 +713,7 @@ func TestExportSessionsArchiveOnlyPending(t *testing.T) {
 }
 
 func TestExportSessionsFieldsWithoutProjectIdentitySkipPendingBackfill(t *testing.T) {
-	pendingExportArchive(t, true)
+	clitest.PendingExportArchive(t, true)
 	daemontest.ForbidStartBackgroundServeForTransport(t, "field export without project must not start a daemon")
 	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions",
 		"--format", "ndjson", "--all", "--fields", "id")
@@ -840,7 +750,7 @@ func exportWaitCommand(t *testing.T, ctx context.Context, progress io.Writer) (*
 	cmd.SetOut(out)
 	cmd.SetErr(progress)
 	done := make(chan error, 1)
-	go func() { done <- runExportSessions(cmd, exportSessionsConfig{Limit: 500, Wait: true}) }()
+	go func() { done <- runExportSessions(cmd, ExportSessionsConfig{Limit: 500, Wait: true}) }()
 	return out, done
 }
 
@@ -875,7 +785,7 @@ func TestExportWaitDuringDaemonChanges(t *testing.T) {
 	for _, mode := range []string{"daemon stops", "daemon stops during retry", "temporary ping failures", "single ping"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				path := pendingExportArchive(t, false)
+				path := clitest.PendingExportArchive(t, false)
 				if mode == "daemon stops during retry" {
 					raw, err := sql.Open("sqlite3", path)
 					require.NoError(t, err)
@@ -934,7 +844,7 @@ func TestExportWaitDuringDaemonChanges(t *testing.T) {
 					require.EqualValues(t, 2, observed.Load())
 					require.NoError(t, backfillExportArchive(t.Context(), path))
 					require.NoError(t, <-done)
-					assert.Len(t, decodeExportSessionsDocument(t, out.String()).Sessions, 2)
+					assert.Len(t, clitest.DecodeExportSessionsDocument(t, out.String()).Sessions, 2)
 				}
 			})
 		})
@@ -950,24 +860,6 @@ func backfillExportArchive(ctx context.Context, path string) error {
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Machine: "local"})
 	defer engine.Close()
 	return engine.BackfillProjectIdentitySnapshots(ctx)
-}
-
-func TestExportStatusReportsLiveFailureWithOnePing(t *testing.T) {
-	path := pendingExportArchive(t, false)
-	var calls atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"agentsview","pid":%d,"project_identity_backfill_error":"blocked"}`, os.Getpid())
-	}))
-	t.Cleanup(ts.Close)
-	ep := clitest.ServerEndpoint(t, ts)
-	runtimetest.WriteDaemonRuntime(t, filepath.Dir(path), ep.Host, ep.Port, "test", false)
-	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "status")
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "blocked")
-	assert.Contains(t, stdout, "agentsview daemon restart")
-	assert.EqualValues(t, 1, calls.Load())
 }
 
 func stubExportDaemon(t *testing.T, dir string) func() {
@@ -1008,13 +900,13 @@ func stubExportDaemon(t *testing.T, dir string) func() {
 }
 
 func TestExportSessionsStartsRealWorker(t *testing.T) {
-	path := pendingExportArchive(t, false)
+	path := clitest.PendingExportArchive(t, false)
 	stubExportDaemon(t, filepath.Dir(path))
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	out, done := exportWaitCommand(t, ctx, io.Discard)
 	require.NoError(t, <-done)
-	doc := decodeExportSessionsDocument(t, out.String())
+	doc := clitest.DecodeExportSessionsDocument(t, out.String())
 	require.Len(t, doc.Sessions, 2)
 	assert.Equal(t, "alpha", doc.Sessions[0].ProjectReference.DisplayLabel)
 	assert.NotEmpty(t, doc.Sessions[0].ProjectReference.ProjectKey)
@@ -1033,7 +925,7 @@ func TestExportWaitAfterDaemonRestart(t *testing.T) {
 }
 
 func TestExportFailureSurvivesInterruptedDaemonStartup(t *testing.T) {
-	path := pendingExportArchive(t, false)
+	path := clitest.PendingExportArchive(t, false)
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `INSERT INTO background_migrations (name, state, last_error) VALUES (?, 'failed', 'disk error')`, db.ProjectIdentityBackfillName)
@@ -1049,7 +941,7 @@ func TestExportFailureSurvivesInterruptedDaemonStartup(t *testing.T) {
 }
 
 func TestExportWaitDuringRestartBeforeWorkerStarts(t *testing.T) {
-	path := pendingExportArchive(t, false)
+	path := clitest.PendingExportArchive(t, false)
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `INSERT INTO background_migrations (name, state, last_error, updated_at) VALUES (?, 'failed', 'disk error', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour'))`, db.ProjectIdentityBackfillName)
@@ -1086,7 +978,7 @@ func TestExportLiveFailureReporting(t *testing.T) {
 
 func testExportFailureRecovery(t *testing.T, mode string, verify func(*testing.T)) {
 	t.Helper()
-	path := pendingExportArchive(t, false)
+	path := clitest.PendingExportArchive(t, false)
 	dir := filepath.Dir(path)
 	if mode == "completed evidence" {
 		database, err := db.Open(t.Context(), path)
@@ -1137,7 +1029,7 @@ func testExportFailureRecovery(t *testing.T, mode string, verify func(*testing.T
 	require.NoError(t, err)
 	out, done = exportWaitCommand(t, ctx, io.Discard)
 	require.NoError(t, <-done)
-	assert.Len(t, decodeExportSessionsDocument(t, out.String()).Sessions, 2)
+	assert.Len(t, clitest.DecodeExportSessionsDocument(t, out.String()).Sessions, 2)
 	status, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "status")
 	require.NoError(t, err)
 	assert.Contains(t, status, "completed")
@@ -1191,7 +1083,7 @@ func TestExportWaitRejectsIncompatibleDaemon(t *testing.T) {
 		{"newer", runtimestate.DaemonAPIVersion + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := pendingExportArchive(t, false)
+			path := clitest.PendingExportArchive(t, false)
 			runtimetest.WriteLiveRuntime(t, filepath.Dir(path), false, clitest.WithRuntimeVersion(tc.name), runtimetest.WithRuntimeAPIVersion(tc.api))
 			daemontest.ForbidStartBackgroundServeForTransport(t, "incompatible daemon")
 			stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--wait")
@@ -1212,7 +1104,7 @@ func TestExportWaitRejectsIncompatibleDaemon(t *testing.T) {
 }
 
 func TestExportWaitRejectsNewerBackfillState(t *testing.T) {
-	path := pendingExportArchive(t, false)
+	path := clitest.PendingExportArchive(t, false)
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	defer raw.Close()
@@ -1227,7 +1119,7 @@ func TestExportWaitRejectsNewerBackfillState(t *testing.T) {
 }
 
 func TestExportWaitCursorResetSuppressesStubStartupProgress(t *testing.T) {
-	path := pendingExportArchive(t, false)
+	path := clitest.PendingExportArchive(t, false)
 	dir := filepath.Dir(path)
 	host, port := runtimetest.PingServer(t)
 	started := false
@@ -1278,28 +1170,18 @@ func TestExportSessionsWaitReadyDoesNotStartDaemon(t *testing.T) {
 	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--wait")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
-	assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 2)
+	assert.Len(t, clitest.DecodeExportSessionsDocument(t, stdout).Sessions, 2)
 	cursor := firstExportSessionsCursor(t)
 	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--wait")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.Len(t, doc.Sessions, 1)
 	assert.Equal(t, "alpha-old", doc.Sessions[0].ID)
 }
 
-func TestExportDaemonHelper(t *testing.T) {
-	t.Parallel()
-	if os.Getenv("AGENTSVIEW_EXPORT_HELPER") != "1" {
-		return
-	}
-	dir := os.Getenv("AGENTSVIEW_DATA_DIR")
-	cfg := config.Config{Host: "127.0.0.1", Port: 0, DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), NoSync: true}
-	runServe(t.Context(), cfg, serveOptions{}, 0)
-}
-
 func TestExportSessionsFailedBackfillDoesNotStartDaemon(t *testing.T) {
-	path := pendingExportArchive(t, false)
+	path := clitest.PendingExportArchive(t, false)
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `INSERT INTO background_migrations (name, state, total_items, completed_items, last_error) VALUES ('session_project_identity_snapshots_v1', 'failed', 1, 0, 'metadata unavailable')`)
@@ -1340,7 +1222,7 @@ func TestExportStatusReportsBackfillFailure(t *testing.T) {
 			stdout)
 	})
 	t.Run("restart before worker starts", func(t *testing.T) {
-		path := pendingExportArchive(t, false)
+		path := clitest.PendingExportArchive(t, false)
 		raw, err := sql.Open("sqlite3", path)
 		require.NoError(t, err)
 		_, err = raw.ExecContext(t.Context(), `INSERT INTO background_migrations (name, state, last_error, updated_at) VALUES (?, 'failed', 'disk error', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour'))`, db.ProjectIdentityBackfillName)
@@ -1418,7 +1300,7 @@ func TestExportSessionsStartFolderFilter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
 	var ids []string
-	for _, row := range decodeExportSessionsDocument(t, stdout).Sessions {
+	for _, row := range clitest.DecodeExportSessionsDocument(t, stdout).Sessions {
 		ids = append(ids, row.ID)
 	}
 	assert.ElementsMatch(t, []string{"comma", "second"}, ids)
@@ -1430,20 +1312,20 @@ func TestExportSessionsCursorAllowsFormatAndLimit(t *testing.T) {
 	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--format", "json", "--limit", "1")
 	require.NoError(t, err, "cursor with format and limit")
 	assert.Empty(t, stderr)
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.Len(t, doc.Sessions, 1)
 	assert.Equal(t, "alpha-old", doc.Sessions[0].ID)
 
 	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--schema-version", "8")
 	require.NoError(t, err)
 	require.Empty(t, stderr)
-	first := decodeExportSessionsDocument(t, stdout)
+	first := clitest.DecodeExportSessionsDocument(t, stdout)
 	assert.Equal(t, 8, first.SchemaVersion)
 	require.NotEmpty(t, first.Cursor.Next)
 	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", first.Cursor.Next)
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
-	assert.Equal(t, 8, decodeExportSessionsDocument(t, stdout).SchemaVersion)
+	assert.Equal(t, 8, clitest.DecodeExportSessionsDocument(t, stdout).SchemaVersion)
 }
 
 func TestExportSessionsCursorResumesFilteredExport(t *testing.T) {
@@ -1465,7 +1347,7 @@ func TestExportSessionsCursorResumesFilteredExport(t *testing.T) {
 	)
 	require.NoError(t, err, "first filtered export page")
 	require.Empty(t, stderr)
-	first := decodeExportSessionsDocument(t, stdout)
+	first := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.Len(t, first.Sessions, 1)
 	assert.Equal(t, "alpha-new", first.Sessions[0].ID)
 	require.NotEmpty(t, first.Cursor.Next)
@@ -1476,7 +1358,7 @@ func TestExportSessionsCursorResumesFilteredExport(t *testing.T) {
 	)
 	require.NoError(t, err, "filtered cursor resume")
 	require.Empty(t, stderr)
-	second := decodeExportSessionsDocument(t, stdout)
+	second := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.Len(t, second.Sessions, 1)
 	assert.Equal(t, "alpha-old", second.Sessions[0].ID)
 	assert.Empty(t, second.Cursor.Next)
@@ -1524,7 +1406,7 @@ func firstExportSessionsCursor(t *testing.T) string {
 	)
 	require.NoError(t, err, "first export page")
 	require.Empty(t, stderr)
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.NotEmpty(t, doc.Cursor.Next)
 	return doc.Cursor.Next
 }
@@ -1572,7 +1454,7 @@ func TestExportSessionsFallbackPricingOnUnseededArchive(t *testing.T) {
 	require.NoError(t, err, "export sessions on unseeded archive")
 	assert.Empty(t, stderr)
 
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.Len(t, doc.Sessions, 1, "exported sessions")
 	usage := doc.Sessions[0].ModelUsage
 	require.NotNil(t, usage, "model usage")
@@ -1585,15 +1467,6 @@ func TestExportSessionsFallbackPricingOnUnseededArchive(t *testing.T) {
 	assert.Equal(t, true, fallback["used"], "fallback used")
 	assert.Contains(t, doc.Pricing["source"], "embedded",
 		"pricing source provenance")
-}
-
-func decodeExportSessionsDocument(
-	t *testing.T, input string,
-) clitest.ExportSessionsDocument {
-	t.Helper()
-	var doc clitest.ExportSessionsDocument
-	require.NoError(t, json.Unmarshal([]byte(input), &doc))
-	return doc
 }
 
 func decoderRemainder(t *testing.T, input string) string {
@@ -1633,33 +1506,6 @@ func TestExportDayDuringLockedSchemaUpgradeSaysToWait(t *testing.T) {
 	assert.NotContains(t, err.Error(), "daemon restart")
 }
 
-func TestExportSessionsSyncedStartFolders(t *testing.T) {
-	runtimetest.IsolateServeTestHome(t)
-	cfg := clitest.ConfigWithClaudeFixture(t)
-	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "telemetry-install-id"), []byte(cfg.InstallationID), 0o600))
-	folders := map[string]string{"folder-a": "/work/a/Desktop", "folder-b": "/work/b/Desktop"}
-	for id, folder := range folders {
-		content := testjsonl.NewSessionBuilder().
-			AddClaudeUser("2026-01-02T00:00:00Z", "hello", folder).
-			AddClaudeAssistant("2026-01-02T00:00:01Z", "reply").
-			AddClaudeUser("2026-01-02T00:00:02Z", "follow up").String()
-		path := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", id+".jsonl")
-		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-	}
-	var out bytes.Buffer
-	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out))
-	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--all")
-	require.NoError(t, err)
-	var got []string
-	for _, row := range decodeExportSessionsDocument(t, stdout).Sessions {
-		if row.StartFolder != "" {
-			got = append(got, row.StartFolder)
-		}
-	}
-	assert.ElementsMatch(t, []string{folders["folder-a"], folders["folder-b"]}, got)
-}
-
 func TestExportSessionsStartFolders(t *testing.T) {
 	database := clitest.SeedExportSessionsArchive(t)
 	const host = "0123456789abcdef0123456789abcdef"
@@ -1672,7 +1518,7 @@ func TestExportSessionsStartFolders(t *testing.T) {
 	_, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--include-locality")
 	require.NoError(t, err)
 	assert.Equal(t, "warning: '--include-locality' is deprecated; add locality to --fields instead\n", stderr)
-	cursor := decodeExportSessionsDocument(t, stdout).Cursor.Next
+	cursor := clitest.DecodeExportSessionsDocument(t, stdout).Cursor.Next
 	require.NotEmpty(t, cursor)
 	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor)
 	require.NoError(t, err)

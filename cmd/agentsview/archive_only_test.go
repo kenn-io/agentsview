@@ -37,7 +37,7 @@ func TestArchiveOnlyRefusesReceivingHostOnRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())
-	markArchiveStale(t, cfg.DBPath)
+	clitest.MarkArchiveStale(t, cfg.DBPath)
 	data, err := json.Marshal(cfg)
 	require.NoError(t, err)
 	for range 2 {

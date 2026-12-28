@@ -1,4 +1,4 @@
-package main
+package exportcmd
 
 import (
 	"bytes"

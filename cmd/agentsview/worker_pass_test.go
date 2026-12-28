@@ -530,7 +530,7 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 			require.NoError(t, seed.Close())
 			if tc.stale {
-				markArchiveStale(t, cfg.DBPath)
+				clitest.MarkArchiveStale(t, cfg.DBPath)
 			}
 			database, _ := openTestWriteDB(t, cfg)
 			engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -565,7 +565,7 @@ func TestStartupRebuildFailurePassesStartupAndReleasesWriter(t *testing.T) {
 			require.NoError(t, err)
 			dbtest.SeedSessionWithMessages(t, seed, "retained", "project", []db.Message{dbtest.UserMsg("retained", 0, "retained transcript")})
 			require.NoError(t, seed.Close())
-			markArchiveStale(t, cfg.DBPath)
+			clitest.MarkArchiveStale(t, cfg.DBPath)
 			database, _ := openTestWriteDB(t, cfg)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{DeferStartupMaintenance: true})
 			t.Cleanup(engine.Close)

@@ -22,6 +22,8 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/cli/exportcmd"
+	"go.kenn.io/agentsview/internal/cli/recallcmd"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/clickhouse"
@@ -93,7 +95,7 @@ func TestScopedConfigExportIgnoresUnusedSections(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte("cursor_secret = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='\n"+tt.data), 0o600))
 			stdout, stderr, err := runScopedConfigCLI(t, nil, "export", "sessions", "--format", "json")
 			require.NoError(t, err, stderr)
-			assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 2)
+			assert.Len(t, clitest.DecodeExportSessionsDocument(t, stdout).Sessions, 2)
 			assert.Contains(t, stderr, "warning:")
 			assert.Contains(t, stderr, tt.section)
 			persisted, err := os.ReadFile(path)
@@ -122,7 +124,7 @@ func TestScopedConfigDeploymentOnlyAffectsServer(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("AGENTSVIEW_DATA_DIR"), "config.toml"), []byte(tt.data), 0o600))
 			stdout, stderr, err := runScopedConfigCLI(t, tt.env, "export", "sessions", "--format", "json")
 			require.NoError(t, err, stderr)
-			assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 2)
+			assert.Len(t, clitest.DecodeExportSessionsDocument(t, stdout).Sessions, 2)
 			_, stderr, err = runScopedConfigCLI(t, tt.env, "serve", "--no-browser", "--no-sync")
 			require.Error(t, err)
 			assert.Contains(t, stderr, tt.want)
@@ -150,7 +152,7 @@ func TestScopedConfigWarnsForEveryInvalidUnusedSection(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("AGENTSVIEW_DATA_DIR"), "config.toml"), []byte(data), 0o600))
 	stdout, stderr, err := runScopedConfigCLI(t, nil, "export", "sessions", "--format", "json")
 	require.NoError(t, err, stderr)
-	assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 2)
+	assert.Len(t, clitest.DecodeExportSessionsDocument(t, stdout).Sessions, 2)
 	for _, section := range []string{"public_url", "[vector]", "[insights]"} {
 		assert.Contains(t, stderr, section)
 	}
@@ -310,13 +312,13 @@ func TestScopedConfigDirectDaemonClientsUseDeploymentAuth(t *testing.T) {
 			case "conversation initialization":
 				cmd := parseCommand(t, []string{"export", "conversations", "changes"})
 				cmd.SetContext(t.Context())
-				err = initializeConversationExport(cmd)
+				err = exportcmd.InitializeConversationExport(cmd)
 			case "recall extraction":
 				cfg, loadErr := config.LoadMinimalFor(config.ScopeRecall)
 				require.NoError(t, loadErr)
 				var database *db.DB
 				var lock *runtimestate.WriteOwnerLock
-				database, lock, err = openWritableExtractDB(t.Context(), cfg, true)
+				database, lock, err = recallcmd.OpenWritableExtractDB(t.Context(), cfg, true)
 				if database != nil {
 					daemonctl.CloseWriteDB(database, lock)
 				}
