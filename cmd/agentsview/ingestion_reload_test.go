@@ -843,7 +843,7 @@ func TestDaemonWatchBatchSkipsOpenCodeSHMDuringSync(t *testing.T) {
 	shm := filepath.Join(openCode, "opencode.db-shm")
 	result := make(chan error, 1)
 	go func() {
-		result <- ingestion.syncWatchBatch(t.Context(), agentsync.WatchBatch{Paths: []string{shm}})
+		result <- ingestion.syncWatchBatch(t.Context(), filewatch.WatchBatch{Paths: []string{shm}})
 	}()
 	select {
 	case err := <-result:
@@ -857,7 +857,7 @@ func TestDaemonWatchBatchSkipsOpenCodeSHMDuringSync(t *testing.T) {
 	<-finished
 
 	writeReloadGeminiSession(t, gemini, "new")
-	require.NoError(t, ingestion.syncWatchBatch(t.Context(), agentsync.WatchBatch{
+	require.NoError(t, ingestion.syncWatchBatch(t.Context(), filewatch.WatchBatch{
 		Paths: []string{shm, reloadGeminiSessionPath(gemini, "new")},
 	}))
 	assert.True(t, sessionImported(t, database, "gemini:new"))
