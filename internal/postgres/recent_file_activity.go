@@ -17,7 +17,7 @@ func (s *Store) RecentFileActivity(
 	p = db.NormalizeRecentFileActivityParams(p)
 	b := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)
 	var projects, dirs, recorded, resolved, displays []string
-	err := db.ResolveActivityPaths(ctx, p, db.PostgresQueryDialect(), s.pg.QueryContext, func(project, dir, path, full, display string) error {
+	offset, hasMore, err := db.ResolveActivityPaths(ctx, p, db.PostgresQueryDialect(), s.pg.QueryContext, func(project, dir, path, full, display string) error {
 		projects = append(projects, project)
 		dirs = append(dirs, dir)
 		recorded = append(recorded, path)
@@ -28,6 +28,7 @@ func (s *Store) RecentFileActivity(
 	if err != nil {
 		return db.RecentFileActivityResult{}, err
 	}
+	p.Offset = offset
 	paths := "unnest(" + b.Add(projects) + "::text[], " + b.Add(dirs) + "::text[], " + b.Add(recorded) + "::text[], " + b.Add(resolved) + "::text[], " + b.Add(displays) + "::text[]) AS paths(project, cwd, recorded, resolved, display)"
 	query := db.BuildRecentFileActivityQuery(p, b, paths)
 	rows, err := s.pg.QueryContext(ctx, query, append([]any{pgx.QueryExecModeDescribeExec}, b.Args()...)...)
@@ -35,5 +36,5 @@ func (s *Store) RecentFileActivity(
 		return db.RecentFileActivityResult{}, fmt.Errorf("pg recent file activity: %w", err)
 	}
 	defer rows.Close()
-	return db.ScanRecentFileActivity(rows, p)
+	return db.ScanRecentFileActivity(rows, p, hasMore)
 }

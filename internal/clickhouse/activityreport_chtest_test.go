@@ -456,3 +456,65 @@ func TestRecentFileActivityFingerprint(t *testing.T) {
 	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[2].CallFingerprint)
 	assert.NotEqual(t, calls[0].CallFingerprint, calls[1].CallFingerprint)
 }
+
+func TestRecentFileActivityPagePaths(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	var messages []db.Message
+	for i, edit := range []struct{ path, ts string }{
+		{"../a.go", "2026-06-24T10:00:00Z"},
+		{"/proj/a.go", "2026-06-24T12:00:00Z"},
+		{"../b.go", "2026-06-24T11:00:00.31Z"},
+		{"../c.go", "2026-06-24T11:00:00.310Z"},
+		{"../d.go", "2026-06-24T11:00:00Z"},
+		{"../e.go", ""},
+	} {
+		call := db.ToolCall{ToolName: "Edit", Category: "Edit", FilePath: edit.path}
+		messages = append(messages, fixtureMessage("edits", i, "assistant", "", edit.ts, call))
+	}
+	sess := fixtureSession("edits", "proj", "test", "2026-06-24T10:00:00Z", len(messages))
+	sess.Cwd = "/proj/sub"
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: sess, Messages: messages, DataVersion: db.CurrentDataVersion(), ReplaceMessages: true}})
+	require.NoError(t, err)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		offset int
+		want   []string
+	}{
+		{0, []string{"../a.go", "/proj/a.go", "../b.go", "../c.go"}},
+		{1, []string{"../b.go", "../c.go"}},
+	} {
+		var paths []string
+		offset, hasMore, err := db.ResolveActivityPaths(ctx, db.RecentFileActivityParams{Limit: 1, Offset: tc.offset}, db.ClickHouseQueryDialect(), store.queryContext, func(_, _, recorded, _, _ string) error {
+			paths = append(paths, recorded)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.True(t, hasMore)
+		assert.Zero(t, offset)
+		assert.ElementsMatch(t, tc.want, paths)
+	}
+
+	for _, search := range []string{"", "../"} {
+		p := db.RecentFileActivityParams{Project: "proj", Limit: 200, Search: search}
+		all, err := store.RecentFileActivity(ctx, p)
+		require.NoError(t, err)
+		require.Len(t, all.Files, 5)
+		assert.Equal(t, "/proj/a.go", all.Files[0].FilePath)
+		assert.Len(t, all.Files[0].Calls, 2)
+		assert.Equal(t, "/proj/e.go", all.Files[4].FilePath)
+
+		p.Limit = 2
+		var files []db.FileActivity
+		for p.Offset = 0; p.Offset < len(all.Files); p.Offset += p.Limit {
+			page, err := store.RecentFileActivity(ctx, p)
+			require.NoError(t, err)
+			assert.Equal(t, p.Offset+p.Limit < len(all.Files), page.HasMore)
+			files = append(files, page.Files...)
+		}
+		assert.Equal(t, all.Files, files, "search %q", search)
+	}
+}

@@ -22,12 +22,13 @@ func (s *Store) RecentFileActivity(
 	if err != nil {
 		return db.RecentFileActivityResult{}, err
 	}
-	err = db.ResolveActivityPaths(ctx, p, db.ClickHouseQueryDialect(), s.queryContext, func(project, dir, path, full, display string) error {
+	offset, hasMore, err := db.ResolveActivityPaths(ctx, p, db.ClickHouseQueryDialect(), s.queryContext, func(project, dir, path, full, display string) error {
 		return table.Append(project, dir, path, full, display)
 	})
 	if err != nil {
 		return db.RecentFileActivityResult{}, err
 	}
+	p.Offset = offset
 	ctx = chdriver.Context(ctx, chdriver.WithExternalTable(table))
 	paths := "activity_paths AS paths"
 	query := db.BuildRecentFileActivityQuery(p, b, paths)
@@ -36,5 +37,5 @@ func (s *Store) RecentFileActivity(
 		return db.RecentFileActivityResult{}, fmt.Errorf("querying clickhouse recent file activity: %w", err)
 	}
 	defer rows.Close()
-	return db.ScanRecentFileActivity(rows, p)
+	return db.ScanRecentFileActivity(rows, p, hasMore)
 }

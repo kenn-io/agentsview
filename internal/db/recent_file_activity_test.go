@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 				}
 				assert.NotRegexp(t, `(SEARCH|SCAN) m\b`, plan)
 			}
-			err := ResolveActivityPaths(t.Context(), p, dialect, func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+			_, _, err := ResolveActivityPaths(t.Context(), p, dialect, func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
 				check(q, args...)
 				return d.getReader().QueryContext(ctx, q, args...)
 			}, nil)
@@ -378,11 +379,32 @@ func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
 	dialect := SQLiteQueryDialect()
 	dialect.fileActivityCopy = true
 	var got [][2]string
-	require.NoError(t, ResolveActivityPaths(ctx, NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 1}), dialect, d.getReader().QueryContext, func(_, _, recorded, resolved, _ string) error {
+	var paths [][5]string
+	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 1})
+	offset, hasMore, err := ResolveActivityPaths(ctx, p, dialect, d.getReader().QueryContext, func(project, cwd, recorded, resolved, display string) error {
+		paths = append(paths, [5]string{project, cwd, recorded, resolved, display})
 		got = append(got, [2]string{recorded, resolved})
 		return nil
-	}))
+	})
+	require.NoError(t, err)
+	assert.True(t, hasMore)
+	p.Offset = offset
 	assert.ElementsMatch(t, [][2]string{{"pkg/a.go", "/repo/pkg/a.go"}, {"/repo/pkg/a.go", "/repo/pkg/a.go"}, {"/repo/pkg/b.go", "/repo/pkg/b.go"}}, got)
+
+	// Mirrors can lose the extra file between discovery and ranking.
+	_, err = d.getWriter().Exec(ctx, "UPDATE sessions SET deleted_at = '2026-06-24T14:00:00Z' WHERE id = 'second'")
+	require.NoError(t, err)
+	data, err := json.Marshal(paths)
+	require.NoError(t, err)
+	b := NewQueryBuilder(dialect, 0)
+	query := BuildRecentFileActivityQuery(p, b, b.Add(string(data)))
+	rows, err := d.getReader().QueryContext(ctx, query, b.Args()...)
+	require.NoError(t, err)
+	defer rows.Close()
+	page, err := ScanRecentFileActivity(rows, p, hasMore)
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.True(t, page.HasMore)
 }
 
 func TestRecentFileActivityCopyPagingParity(t *testing.T) {
