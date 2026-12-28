@@ -381,7 +381,9 @@ func TestStoredMemberFreshnessPagerEmitsOnlyVouchableRows(t *testing.T) {
 				assert.Equal(t, container+"#a", rows[0].Path)
 				assert.Equal(t, int64(100)*1_000_000, rows[0].CoveredThroughNS)
 				assert.Equal(t, container+"#b", rows[1].Path)
-				assert.Equal(t, int64(30)*1_000_000, rows[1].CoveredThroughNS)
+				// Before the upgrade the digest included project time 30.
+				// A session update at 25 must still reach the watcher.
+				assert.Equal(t, int64(20)*1_000_000, rows[1].CoveredThroughNS)
 			}
 		})
 	}

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-24
+last_edited: 2026-12-27
 ---
 
 # Session Format Source Inventory
@@ -3542,10 +3542,11 @@ not persist the approval instant.
 
 V2 change detection includes projection timestamps, row counts, and ordered
 `id/seq/time_updated` identities. Earlier previews add these to the v1 composite
-described below; current beta databases combine them with session/project
-metadata. Per-session queries use the producer's `session_id` indexes.
-Watermark-only discovery still reads session/project metadata; child-only
-changes follow the existing five-minute full-digest reconciliation policy.
+described below; current beta databases combine them with the session
+timestamp and project folder. Per-session queries use the producer's
+`session_id` indexes. Watermark-only discovery reads only session rows.
+Child edits and folder changes that leave the session timestamp unchanged
+wait for the complete check described below.
 `cmd/perfsim` accepts `--source-format opencode-v2` to exercise projection
 inserts, finalization, child-only updates, archive parsing, and usage queries.
 This simulator models the persisted projector output; it does not implement
@@ -3689,36 +3690,35 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   physical `opencode.db`, so the container's own size and mtime move whenever
   any single session is written and cannot discriminate between sessions.
   Agentsview instead builds a per-session composite from
-  `session.time_updated`, `project.time_updated`, `MAX(message.time_updated)`,
+  `session.time_updated`, `MAX(message.time_updated)`,
   and `MAX(part.time_updated)` (`openCodeCompositeMtimeExpr`), and omits the
   container size from the per-session fingerprint. Verified 2026-07-27 against
   an isolated clone of a production container (13.5 GB, 5,981 sessions, 104k
   messages, 508k parts): 432,779 of 508,400 parts (86%) carry
   `time_updated != time_created`, so in-place child edits do move the signal;
   437 sessions have `MAX(part.time_updated) > session.time_updated`, so the
-  session row alone is insufficient; and no project's `time_updated` falls
-  within 5s of its newest session, so folding `project` in tracks genuine
-  worktree/metadata changes rather than ordinary session activity. The child
-  scans cost ~0.6s warm on that container because `part.data` lives in SQLite
-  overflow pages, so scanning `(session_id, time_updated)` does not read
-  transcript bytes. A MAX over timestamps cannot see a deletion: on that
-  container 5,758 of 5,981 sessions (96%) carry a session or project timestamp
-  at or above every child, so removing a message or part leaves the max
-  untouched. The fingerprint hash therefore carries a per-session digest of
-  the watermark plus the child row counts, and freshness compares it
-  (`FingerprintHashRequiredForFreshness`). An earlier revision of this entry
-  claimed a revert stays detectable because it lowers the max; that is wrong for
-  the 96% above, and the row counts are what actually cover deletions. Known
-  gap: a write that leaves the watermark, the message count and the part count
-  all unchanged is not attributed to any session, which requires an in-place
-  edit that does not stamp `time_updated`. Containers whose schema lacks the
+  session row alone is insufficient. OpenCode 1.19.6 updates
+  [`project.time_updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/project/project.ts)
+  on launch, even when the folder stays the same. AgentsView hashes
+  `project.worktree` in each session's digest instead. If only the folder
+  changes, sessions can keep the old project name until the daily audit.
+  Restarting the daemon or syncing manually picks up the change if at
+  least five minutes have passed since the last complete check. OpenCode
+  has no 15-minute reconciliation pass. The child scans cost ~0.6s warm on
+  that container because `part.data` lives in SQLite overflow pages, so
+  scanning `(session_id, time_updated)` does not read
+  transcript bytes. A deletion can leave the
+  maximum unchanged, so the digest also includes child counts and ordered
+  pairs of IDs and update times. Freshness requires a matching digest
+  (`FingerprintHashRequiredForFreshness`). An in-place edit that preserves
+  the row ID and update time can go undetected. Containers without the
   child `time_updated` columns (older OpenCode, Kilo, MiMoCode, ICodeMate)
   fall back to the session-only mtime plus the container size and emit an
   empty digest, preserving prior behavior. Watcher events do not pay the child
   scan at all: changed-path classification lists sessions through a bounded
-  session-row watermark (`MAX(session.time_updated, project.time_updated)`,
+  session-row watermark (`session.time_updated`,
   `ForEachOpenCodeSessionWatermarkMeta`, ordered by session id), compares it
-  per session and like-for-like against the stored session/project metadata
+  per session and like-for-like against the stored session metadata
   watermark recovered from the persisted child digest
   (`OpenCodeChildDigestMetadataWatermarkNS`; rows without a parseable digest
   fall back to the stored composite), merged in ascending virtual-path order
@@ -3734,8 +3734,8 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   the per-file gates. The comparison must be like-for-like: the stored
   composite can be dominated by a newer child timestamp, and comparing the
   session-row watermark against it would hide a metadata update (title,
-  directory, worktree rename) whose stamp lands below that child maximum. A
-  session or project row that advances past its own stored metadata watermark
+  directory) whose stamp lands below that child maximum. A
+  session row that advances past its own stored metadata watermark
   is always a candidate, wherever other sessions' watermarks or its own child
   timestamps sit.
 
@@ -3762,17 +3762,11 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
     (`sqliteContainerPassCaptureValid`) — a container that changes between
     listing and the recapture check resolves full per-session digests instead,
     so a concurrent child-only write cannot hide beneath an unchanged metadata
-    watermark. The trade is explicit: any child-only write that leaves the
-    session and project rows untouched — wherever its timestamps land relative
-    to the stored composite — is invisible to watermark-only discovery and is
-    reconciled by the next full digest pass, at most five minutes after the last
-    successful digest verification. That due pass bypasses the container-level
-    trusted-state skip so every session reaches the authoritative digest
-    comparison; when the platform cannot provide stable file identity, the
-    policy fails closed to this full digest form rather than authorizing a stale
-    verification timestamp; on the production container above, 96% of sessions
-    carry a session/project timestamp at or above every child, and actively
-    watched sessions bypass this entirely via the per-session composite poll.
+    watermark. A complete check bypasses the container skip and compares
+    every session's digest, catching child edits and folder changes that
+    left the session row untouched.
+    Platforms without stable file identity always use full verification.
+    Actively watched sessions also poll the per-session composite for edits.
     Per-event work is bounded by the changed batch plus one O(session-count)
     scan of small fixed-width rows (the session table and the paged
     stored-member reads); that floor is irreducible without a watermark index,

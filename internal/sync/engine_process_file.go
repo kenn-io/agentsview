@@ -901,12 +901,9 @@ func (e *Engine) processProviderFile(
 		}
 	}
 
-	// Watermark-only shared-container sources (changed-path classification)
-	// carry just the session-row watermark. When it does not advance past
-	// the stored composite watermark, the session and project rows provably
-	// did not change, so skip before Fingerprint pays the per-session child
-	// lookup; a child-only edit this cannot see is reconciled by the next
-	// full-discovery pass, whose digest comparison still catches it.
+	// Skip the child lookup when the stored session watermark covers the
+	// live session timestamp. A complete digest check catches child edits
+	// and project moves that leave that timestamp unchanged.
 	if !forceSourceCwdParse && !codexForceFullParse &&
 		!codexProvenUnchanged && !codexAuditDeepVerify {
 		if freshMtime, fresh := e.watermarkOnlySQLiteSourceFresh(ctx,
