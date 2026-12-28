@@ -1341,6 +1341,14 @@ func TestReportingIgnoresShellRepositories(t *testing.T) {
 			encoded, err := json.Marshal(hour)
 			require.NoError(t, err)
 			assert.NotContains(t, string(encoded), "payments")
+
+			tx, err := d.getReader().BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer tx.Rollback()
+			selected := []string{"payments/resolved/" + refs[0].Identity.Key}
+			candidates, err := reportingReplyCandidates(ctx, tx, []activity.SessionMeta{{SessionID: "s", Project: "notes"}}, nil, nil, export.IdentityScope{}, nil, selected, nil)
+			require.NoError(t, err)
+			assert.Empty(t, candidates)
 		})
 	}
 }

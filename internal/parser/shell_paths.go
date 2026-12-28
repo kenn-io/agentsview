@@ -10,17 +10,9 @@ import (
 
 // ShellPaths returns absolute paths named by literal shell words, without executing expansions.
 func ShellPaths(command, base string, join func(base, path string) string) []string {
-	return shellPaths(command, base, join, 0)
-}
-
-func shellPaths(command, base string, join func(string, string) string, depth int) []string {
-	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
-	if err != nil {
-		return nil
-	}
 	var paths []string
-	var walk func(syntax.Node, string)
-	walk = func(root syntax.Node, base string) {
+	var walk func(syntax.Node, string, int)
+	walk = func(root syntax.Node, base string, depth int) {
 		add := func(word string, force bool) string {
 			if strings.HasPrefix(word, "--") {
 				_, word, _ = strings.Cut(word, "=")
@@ -28,71 +20,83 @@ func shellPaths(command, base string, join func(string, string) string, depth in
 			if word == "" || word == "-" || !force && word != ".." && !strings.ContainsAny(word, `/\`) && !strings.HasPrefix(word, "~") {
 				return ""
 			}
-			path, err := pathutil.ExpandHome(word)
-			if err == nil {
-				if path = join(base, path); filepath.IsAbs(path) {
-					paths = append(paths, path)
-					return path
-				}
+			path, err := pathutil.ExpandHome(strings.ReplaceAll(word, `\ `, " "))
+			if path = join(base, path); err == nil && filepath.IsAbs(path) {
+				paths = append(paths, path)
+				return path
 			}
 			return ""
 		}
 		syntax.Walk(root, func(node syntax.Node) bool {
+			local := false
 			switch n := node.(type) {
-			case *syntax.Subshell, *syntax.CmdSubst, *syntax.FuncDecl, *syntax.ProcSubst:
-				if node != root {
-					walk(node, base)
-					return false
-				}
-			case *syntax.WordIter:
-				words, _ := shellWords(n.Items)
-				for _, word := range words {
-					add(word, false)
-				}
-			case *syntax.Redirect:
-				if n.Hdoc != nil {
-					return false
-				}
-				word, _ := shellLiteral(n.Word.Parts)
-				add(word, false)
-			case *syntax.Assign:
-				if n.Value != nil {
-					word, _ := shellLiteral(n.Value.Parts)
-					add(word, false)
-				}
-			case *syntax.CallExpr:
-				if inner, ok := shellCommand(n.Args); ok {
-					if depth < 8 {
-						paths = append(paths, shellPaths(inner, base, join, depth+1)...)
+			case *syntax.Stmt:
+				for _, redirect := range n.Redirs {
+					if redirect.Hdoc == nil {
+						walk(redirect, base, depth)
 					}
-					break
 				}
-				words, _ := shellWords(n.Args)
+				n.Redirs = nil
+				local = n.Background
+			case *syntax.Subshell, *syntax.CmdSubst, *syntax.FuncDecl, *syntax.ProcSubst:
+				local = true
+			case *syntax.BinaryCmd:
+				if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
+					walk(n.X, base, depth)
+					walk(n.Y, base, depth)
+					return false
+				}
+			case *syntax.Word:
+				word, _ := shellLiteral(n.Parts)
+				add(word, false)
+			case *syntax.CallExpr:
+				words, literal := shellWords(n.Args)
+				for _, assign := range n.Assigns {
+					walk(assign, base, depth)
+				}
+				for _, arg := range n.Args {
+					for _, part := range arg.Parts {
+						walk(part, base, depth)
+					}
+				}
+				if inner, ok := takeShellCommand(words, literal); ok && depth < 8 {
+					if script, err := syntax.NewParser().Parse(strings.NewReader(inner), ""); err == nil {
+						walk(script, base, depth+1)
+					}
+				}
 				if len(words) > 0 && words[0] == "cd" {
-					dir := ""
-					if len(words) > 1 {
-						dir = words[1]
-						if dir == "--" && len(words) > 2 {
-							dir = words[2]
+					for _, arg := range words[1:] {
+						if arg == "-" || !strings.HasPrefix(arg, "-") {
+							base = add(arg, true)
+							return false
 						}
 					}
-					for _, assign := range n.Assigns {
-						walk(assign, base)
-					}
-					// Substitutions run before cd changes the working directory.
-					for _, arg := range n.Args[1:] {
-						walk(arg, base)
-					}
-					base = add(dir, true)
+					base = ""
 					return false
+				}
+				saved := base
+				if len(words) > 0 && words[0] == "git" {
+					for len(words) >= 3 && words[1] == "-C" {
+						base = add(words[2], true)
+						words = words[2:]
+					}
+					words = words[1:]
 				}
 				for i, word := range words {
 					add(word, i > 0 && words[i-1] == "-C")
 				}
+				base = saved
+				return false
+			}
+			if local && node != root {
+				walk(node, base, depth)
+				return false
 			}
 			return true
 		})
 	}
-	walk(file, base)
+	if file, err := syntax.NewParser().Parse(strings.NewReader(command), ""); err == nil {
+		walk(file, base, 0)
+	}
 	return paths
 }

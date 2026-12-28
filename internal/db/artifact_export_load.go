@@ -307,7 +307,8 @@ func attachArtifactNestedCollectionsTx(
 			return fmt.Errorf("loading artifact repository touches: %w", err)
 		}
 		// Older peers would charge a reply to repositories named only in command text.
-		row.call.RepositoryTouches = row.call.RepositoryTouches[:structuredTouchCount(row.call.RepositoryTouches)]
+		refs := row.call.RepositoryTouches
+		row.call.RepositoryTouches = refs[:sort.Search(len(refs), func(i int) bool { return refs[i].Shell })]
 		toolCalls = append(toolCalls, row)
 	}
 	if err := rows.Err(); err != nil {

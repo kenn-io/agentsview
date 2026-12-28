@@ -113,18 +113,25 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 	}
 	callReadOnly := db.IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName)
 	observed := make([]export.ProjectReference, 0, len(locations))
+	cache := map[string]export.ProjectReference{}
+	resolve := func(path string) export.ProjectReference {
+		if _, ok := cache[path]; !ok {
+			cache[path], _ = o.reference(session, path)
+		}
+		return cache[path]
+	}
+	same := func(a, b export.ProjectReference) bool {
+		return a.Identity != nil && a.Identity.Key == b.Identity.Key && a.Identity.RootKey == b.Identity.RootKey
+	}
 	for _, loc := range locations {
-		ref, ok := o.reference(session, loc.path)
-		if !ok || ref.Identity == nil {
+		ref := resolve(loc.path)
+		if ref.Identity == nil {
 			continue
 		}
 		if loc.readOnly && !callReadOnly {
 			ref.ReadOnly = true
 		}
-		if n := len(observed); n > 0 &&
-			observed[n-1].Identity != nil &&
-			observed[n-1].Identity.Key == ref.Identity.Key &&
-			observed[n-1].Identity.RootKey == ref.Identity.RootKey {
+		if n := len(observed); n > 0 && same(observed[n-1], ref) {
 			if !ref.ReadOnly {
 				observed[n-1].ReadOnly = false
 			}
@@ -132,20 +139,11 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 		}
 		observed = append(observed, ref)
 	}
-	if len(paths) > 0 {
-		home, _ := o.reference(session, session.Cwd)
-		for _, path := range paths {
-			ref, ok := o.reference(session, path)
-			if !ok || ref.Identity == nil {
-				continue
-			}
-			same := func(other export.ProjectReference) bool {
-				return other.Identity != nil && other.Identity.Key == ref.Identity.Key && other.Identity.RootKey == ref.Identity.RootKey
-			}
-			if !same(home) && !slices.ContainsFunc(observed, same) {
-				ref.Shell = true
-				observed = append(observed, ref)
-			}
+	for _, path := range paths {
+		ref := resolve(path)
+		if ref.Identity != nil && !same(resolve(session.Cwd), ref) && !slices.ContainsFunc(observed, func(other export.ProjectReference) bool { return same(other, ref) }) {
+			ref.Shell = true
+			observed = append(observed, ref)
 		}
 	}
 	call.RepositoryTouches = observed

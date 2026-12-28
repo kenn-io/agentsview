@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -323,17 +324,10 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 // MergeRepositoryTouchEvidence keeps saved checkouts unless fresh evidence
 // identifies the same checkout or a more specific nested checkout.
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
-	// Both observation and merging put command-only references last. They
-	// must never replace or invalidate evidence used to charge a reply.
-	i, j := structuredTouchCount(saved), structuredTouchCount(observed)
+	// Command-only references come last and must never replace chargeable evidence.
+	i := sort.Search(len(saved), func(i int) bool { return saved[i].Shell })
+	j := sort.Search(len(observed), func(i int) bool { return observed[i].Shell })
 	return append(mergeTouchGroup(saved[:i], observed[:j]), mergeTouchGroup(saved[i:], observed[j:])...)
-}
-
-func structuredTouchCount(refs []export.ProjectReference) int {
-	if i := slices.IndexFunc(refs, func(ref export.ProjectReference) bool { return ref.Shell }); i >= 0 {
-		return i
-	}
-	return len(refs)
 }
 
 func mergeTouchGroup(saved, observed []export.ProjectReference) []export.ProjectReference {
