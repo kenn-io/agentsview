@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -39,7 +40,7 @@ func TestRepositoryTouchesRetainDeletedCheckouts(t *testing.T) {
 
 func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
 	repo, worktree := filepath.Join(root, "repo"), filepath.Join(root, "worktree")
@@ -77,7 +78,7 @@ func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
 
 func TestObserveRepositoryTouches(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	for _, name := range []string{"app", "lib"} {
 		repo := filepath.Join(root, name)
@@ -124,7 +125,7 @@ func TestObserveRepositoryTouches(t *testing.T) {
 
 func TestRepositoryTouchesKeepSeparateRootsForSameRemote(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
 	for _, name := range []string{"work", "target"} {
@@ -164,7 +165,7 @@ func TestRepositoryTouchesKeepSeparateRootsForSameRemote(t *testing.T) {
 
 func checkLinkedWorktreeTouch(t *testing.T) {
 	t.Helper()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
@@ -204,7 +205,7 @@ func checkLinkedWorktreeTouch(t *testing.T) {
 
 func TestRepositoryTouchesAcquireRemote(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
@@ -236,7 +237,7 @@ func checkNestedCheckoutTouch(t *testing.T) {
 	t.Helper()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			database.SetArchiveContent(policy)
 			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 			root := t.TempDir()
@@ -267,7 +268,7 @@ func checkNestedCheckoutTouch(t *testing.T) {
 
 func checkLocalChildTouch(t *testing.T) {
 	t.Helper()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
@@ -299,7 +300,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 	}
 
 	t.Run("structured code-mode extraction", func(t *testing.T) {
-		database := openTestDB(t)
+		database := dbtest.OpenTestDB(t)
 		e := newTestProcessor(t, database, testConfig{Machine: "local"})
 		libDir := filepath.Join(root, "lib")
 		docsDir := filepath.Join(root, "docs")
@@ -390,7 +391,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 	})
 
 	t.Run("completed patch keeps script touch order", func(t *testing.T) {
-		database := openTestDB(t)
+		database := dbtest.OpenTestDB(t)
 		e := newTestProcessor(t, database, testConfig{Machine: "local"})
 		for _, wait := range []bool{false, true} {
 			t.Run(fmt.Sprintf("wait=%t", wait), func(t *testing.T) {
@@ -408,7 +409,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 	})
 
 	t.Run("reporting attribution", func(t *testing.T) {
-		database := openTestDB(t)
+		database := dbtest.OpenTestDB(t)
 		require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 		processor := newTestProcessor(t, database, testConfig{Machine: "local"})
 		start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
@@ -476,7 +477,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".git"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(fmt.Sprintf("[remote \"origin\"]\nurl = https://example.com/%s.git\n", name)), 0o644))
 	}
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	database.SetArchiveContent(config.ArchiveContentUsage)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	processor := newTestProcessor(t, database, testConfig{Machine: "local", ArchiveContent: config.ArchiveContentUsage})

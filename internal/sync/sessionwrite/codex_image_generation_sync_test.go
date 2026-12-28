@@ -43,7 +43,7 @@ func TestCodexGeneratedImageStoredAsImageResult(t *testing.T) {
 					initial = head
 				}
 				require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
-				database := openTestDB(t)
+				database := dbtest.OpenTestDB(t)
 				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 					Machine: "local", Ephemeral: true,
 					AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},

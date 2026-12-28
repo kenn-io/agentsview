@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -26,7 +27,7 @@ func TestPreserveUnavailableSourceProjectsRetriesSnapshotLookupFailure(
 		fallbackProject = "parser-fallback"
 		machine         = "test-machine"
 	)
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := filepath.Join(t.TempDir(), "missing-checkout")
 	cwd := filepath.Join(root, "nested")
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -124,7 +125,7 @@ func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 			if snapshotMachine == "" {
 				snapshotMachine = machine
 			}
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			root := filepath.Join(t.TempDir(), "checkout")
 			cwd := filepath.Join(root, "nested")
 			storedSessionID := ApplyIDPrefixToID(tc.idPrefix, sessionID)
@@ -188,7 +189,7 @@ func TestPreserveUnavailableSourceProjectsHonorsDiscoveryPolicy(t *testing.T) {
 		t.Run(fmt.Sprintf("disabled=%t", disabled), func(t *testing.T) {
 			t.Parallel()
 			cwd := t.TempDir()
-			writer := newTestWriter(t, openTestDB(t), &Writer{
+			writer := newTestWriter(t, dbtest.OpenTestDB(t), &Writer{
 				Machine: "source-host", IDPrefix: "source-host~",
 				DisableProjectDiscovery: disabled,
 			})
@@ -223,7 +224,7 @@ func TestPreserveUnavailableSourceProjectsHonorsDiscoveryPolicy(t *testing.T) {
 // guarded folder before any git metadata is read.
 func TestPreserveUnavailableSourceProjectsSkipsProtectedPath(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home := t.TempDir()
 	cwd := filepath.Join(home, "Downloads", "checkout")
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
@@ -256,7 +257,7 @@ func TestPreserveUnavailableSourceProjectsSkipsProtectedPath(t *testing.T) {
 // refused root falls back to lexical containment, so the reconciliation
 // completes without EvalSymlinks ever walking the guarded path.
 func TestPreserveUnavailableSourceProjectsSkipsProtectedSnapshotRoot(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home := t.TempDir()
 	protectedRoot := filepath.Join(home, "Documents", "proj")
 	cwd := filepath.Join(home, "src", "gone")

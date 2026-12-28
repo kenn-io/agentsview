@@ -7,13 +7,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Only a source-recorded cwd is verified.
 func TestPendingContentPathEvidence(t *testing.T) {
 	t.Parallel()
-	archive := openTestDB(t)
+	archive := dbtest.OpenTestDB(t)
 	e := &Writer{DB: archive, Machine: "machine"}
 	cwd := t.TempDir()
 	for _, tc := range []struct {

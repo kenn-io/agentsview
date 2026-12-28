@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	sessionsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -127,7 +128,7 @@ func TestStartupSessionRefreshPreservesArchiveAndFreshness(t *testing.T) {
 				sessionID = "gemini:aaa"
 			}
 			database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			engine := sessionsync.NewEngine(t.Context(), database, sessionsync.EngineConfig{AgentDirs: cfg.AgentDirs, Emitter: emitter})
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
@@ -144,7 +145,7 @@ func TestStartupSessionRefreshPreservesArchiveAndFreshness(t *testing.T) {
 			const markerBefore = "2000-01-01T00:00:00.000Z"
 			_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET sync_marker = ? WHERE id = ?`, markerBefore, sessionID)
 			require.NoError(t, err)
-			eventsBefore := len(emitter.got())
+			eventsBefore := len(emitter.Scopes())
 			require.NoError(t, engine.RefreshSessionWithSubagentsContext(t.Context(), sessionID))
 			after, err := database.GetSessionFull(t.Context(), sessionID)
 			require.NoError(t, err)
@@ -158,7 +159,7 @@ func TestStartupSessionRefreshPreservesArchiveAndFreshness(t *testing.T) {
 				var markerAfter string
 				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT sync_marker FROM sessions WHERE id = ?`, sessionID).Scan(&markerAfter))
 				assert.Equal(t, markerBefore, markerAfter, "unchanged reads must not rewrite the session")
-				assert.Len(t, emitter.got(), eventsBefore, "unchanged reads must not notify clients")
+				assert.Len(t, emitter.Scopes(), eventsBefore, "unchanged reads must not notify clients")
 				require.NoError(t, engine.SyncSessionWithSubagentsContext(t.Context(), sessionID))
 				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT sync_marker FROM sessions WHERE id = ?`, sessionID).Scan(&markerAfter))
 				assert.NotEqual(t, markerBefore, markerAfter, "explicit refresh must still reparse the session")

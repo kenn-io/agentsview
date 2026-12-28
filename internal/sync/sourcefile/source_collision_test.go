@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 )
@@ -25,7 +26,7 @@ func TestSourceCollisionKeepsRetryFlag(t *testing.T) {
 	for _, path := range []string{owner, other} {
 		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o644))
 	}
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const id = "gemini:shared"
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: id, Project: "p", Machine: "local", Agent: string(parser.AgentGemini), FilePath: &owner,
@@ -63,7 +64,7 @@ func TestSourceCollisionLookupErrorSkipsSource(t *testing.T) {
 	path := filepath.Join(root, "tmp", "hash", "chats", "session-2026-01-01T10-00-a.json")
 	provider, ok := providers.New(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
-	e := newTestProcessor(t, openTestDB(t), testConfig{
+	e := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local",
 	})
 	ctx, cancel := context.WithCancel(t.Context())

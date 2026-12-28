@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -17,7 +18,7 @@ import (
 // rebuilt one as well would lose the session.
 func TestRestoreLongerCopiesKeepsExcludedSession(t *testing.T) {
 	t.Parallel()
-	rebuilt, archive := openTestDB(t), openTestDB(t)
+	rebuilt, archive := dbtest.OpenTestDB(t), dbtest.OpenTestDB(t)
 	for _, id := range []string{"pi:carried", "pi:excluded"} {
 		for path, database := range map[string]*db.DB{"/backup/a.jsonl": rebuilt, "/live/a.jsonl": archive} {
 			messages := map[*db.DB]int{rebuilt: 2, archive: 8}[database]
@@ -50,7 +51,7 @@ func TestShorterCopyThatGrewAfterReadIsReadAgain(t *testing.T) {
 	path := syncfixture.WritePiCopy(t, root, id, 2)
 	read, err := os.Stat(path)
 	require.NoError(t, err)
-	processor := newTestProcessor(t, openTestDB(t), testConfig{
+	processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local",
 	})
 	lost := sessionwrite.PendingWrite{Sess: parser.ParsedSession{Agent: parser.AgentPi, File: parser.FileInfo{

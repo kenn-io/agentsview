@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -260,7 +261,7 @@ func TestSyncThenRunFlushesSignalsBeforeWork(t *testing.T) {
 func TestWatchBatchLeavesDeferredSignalsToTimer(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	em := &fakeEmitter{}
+	em := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), em)
 	var timerCB func()
 	fx.engine.writer.SignalSched.AfterFunc = func(_ time.Duration, f func()) func() bool {
@@ -290,10 +291,10 @@ func TestWatchBatchLeavesDeferredSignalsToTimer(t *testing.T) {
 	fx.engine.writer.SignalSched.Now = func() time.Time {
 		return time.Now().Add(sessionwrite.SignalRecomputeInterval)
 	}
-	reported := len(em.got())
+	reported := len(em.Scopes())
 	timerCB()
 	assert.Equal(t, 2, secretLeakCount(t, fx, sid))
-	assert.Equal(t, []string{"sessions"}, em.got()[reported:],
+	assert.Equal(t, []string{"sessions"}, em.Scopes()[reported:],
 		"the timer pass must report the recomputed session")
 
 	fx.engine.writer.SignalSched.Now = time.Now
@@ -343,7 +344,7 @@ func TestRunExclusiveFlushedFlushesSignalsBeforeWork(t *testing.T) {
 func TestExplicitSignalFlushReportsToLiveReaders(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	em := &fakeEmitter{}
+	em := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), em)
 	timers := make(chan func(), 4)
 	fx.engine.writer.SignalSched.AfterFunc = func(_ time.Duration, f func()) func() bool {
@@ -360,10 +361,10 @@ func TestExplicitSignalFlushReportsToLiveReaders(t *testing.T) {
 	require.Equal(t, 1, secretLeakCount(t, fx, sid))
 	<-timers // the deferral's timer, which the flush replaces
 
-	reported := len(em.got())
+	reported := len(em.Scopes())
 	require.NoError(t, fx.engine.RunExclusiveFlushed(t.Context(), func() error { return nil }))
 	require.Equal(t, 2, secretLeakCount(t, fx, sid))
-	assert.Len(t, em.got(), reported, "nothing reports while the push holds the lock")
+	assert.Len(t, em.Scopes(), reported, "nothing reports while the push holds the lock")
 
 	var report func()
 	select {
@@ -372,7 +373,7 @@ func TestExplicitSignalFlushReportsToLiveReaders(t *testing.T) {
 		require.Fail(t, "the flush should arm a timer to report its recompute")
 	}
 	report()
-	assert.Equal(t, []string{"sessions"}, em.got()[reported:])
+	assert.Equal(t, []string{"sessions"}, em.Scopes()[reported:])
 }
 
 func TestSettleForPushFlushesSignals(t *testing.T) {

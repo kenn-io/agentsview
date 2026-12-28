@@ -2425,7 +2425,7 @@ func TestStartupReconcilesCursorDeletedAfterDiscovery(t *testing.T) {
 	session, err := database.GetSessionFull(t.Context(), "cursor:"+sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assertSourceMissingState(t, session)
+	syncfixture.AssertSourceMissingState(t, session)
 }
 
 func TestReconcileWatchRootsRemoteOnlyIncrementalScopeIsBoundedNoOp(t *testing.T) {
@@ -4919,27 +4919,6 @@ func TestVisualStudioCopilotArchiveDecisionMatchesTimestampShiftedUserPrompt(t *
 	assert.Equal(t, "Archived answer.", decision.merged[1].Content)
 }
 
-// fakeEmitter records scopes passed to Emit. Thread-safe so it
-// can be called from engine goroutines under test.
-type fakeEmitter struct {
-	mu     gosync.Mutex
-	scopes []string
-}
-
-func (f *fakeEmitter) Emit(scope string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.scopes = append(f.scopes, scope)
-}
-
-func (f *fakeEmitter) got() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]string, len(f.scopes))
-	copy(out, f.scopes)
-	return out
-}
-
 // engineFixture bundles a *db.DB, a Claude directory, and an
 // *Engine for emitter tests. The engine is rebuilt by
 // engineWithEmitter so tests can swap emitters in.
@@ -5019,13 +4998,13 @@ func (fx *engineFixture) sessionIDFor(
 func TestEngine_SyncAllEmitsWhenSessionsChange(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	em := &fakeEmitter{}
+	em := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), em)
 
 	fx.writeClaudeSession(t, "proj", "s1.jsonl", "hello")
 	stats := fx.engine.SyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced, "expected Synced > 0")
-	got := em.got()
+	got := em.Scopes()
 	require.Len(t, got, 1, "expected 1 emission, got %v", got)
 	assert.Equal(t, "sessions", got[0], "SyncAll scope")
 }
@@ -5033,13 +5012,13 @@ func TestEngine_SyncAllEmitsWhenSessionsChange(t *testing.T) {
 func TestEngine_SyncAllDoesNotEmitOnEmptyRun(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	em := &fakeEmitter{}
+	em := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), em)
 
 	// No session files — sync finds nothing.
 	stats := fx.engine.SyncAll(t.Context(), nil)
 	require.Zero(t, stats.Synced)
-	assert.Empty(t, em.got(), "expected no emissions")
+	assert.Empty(t, em.Scopes(), "expected no emissions")
 }
 
 func TestEngine_ReconcileWatchRootsClearsCurrentProgress(t *testing.T) {
@@ -5336,7 +5315,7 @@ func TestEngine_ZeroSyncedSuccessfulResyncEmits(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fx := newEngineFixture(t)
-			em := &fakeEmitter{}
+			em := &syncfixture.Emitter{}
 			fx.engineWithEmitter(t.Context(), em)
 
 			stats, err := tt.run(t, fx.engine)
@@ -5344,7 +5323,7 @@ func TestEngine_ZeroSyncedSuccessfulResyncEmits(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, stats.Aborted)
 			assert.Zero(t, stats.Synced)
-			assert.Equal(t, []string{"sync"}, em.got(),
+			assert.Equal(t, []string{"sync"}, em.Scopes(),
 				"a completed database swap must publish corpus changes")
 		})
 	}
@@ -5412,13 +5391,13 @@ func TestRebuildCommitFailurePreventsPostRebuildWork(t *testing.T) {
 func TestEngine_SyncPathsEmitsWhenSessionsChange(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	em := &fakeEmitter{}
+	em := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), em)
 
 	path := fx.writeClaudeSession(t, "proj", "s1.jsonl", "hello")
 	fx.engine.SyncPaths([]string{path})
 
-	got := em.got()
+	got := em.Scopes()
 	require.Len(t, got, 1, "expected 1 emission, got %v", got)
 	assert.Equal(t, "sessions", got[0], "SyncPaths scope")
 }
@@ -5502,14 +5481,14 @@ func TestEngine_SyncAllForceParseRestoresModeBeforeQueuedSync(t *testing.T) {
 func TestEngine_SyncPathsDoesNotEmitOnNoMatches(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	em := &fakeEmitter{}
+	em := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), em)
 
 	// Path doesn't match any known session pattern — classifyPaths
 	// returns zero files and SyncPaths returns early.
 	fx.engine.SyncPaths([]string{"/nonexistent/bogus.txt"})
 
-	assert.Empty(t, em.got(), "expected no emissions")
+	assert.Empty(t, em.Scopes(), "expected no emissions")
 }
 
 func TestEngine_ClassifyOnePathClaudeStatPermissionErrorStillClassifies(
@@ -6714,23 +6693,21 @@ func TestSyncAllReparsesCursorLegacyToolResultsFromVersion101(t *testing.T) {
 func TestEngine_SyncSingleSessionEmitsOnSuccess(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	em := &fakeEmitter{}
+	em := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), em)
 
 	path := fx.writeClaudeSession(t, "proj", "s1.jsonl", "hello")
 	sessionID := fx.sessionIDFor(t, path)
 	// A session the archive never held also tells open session lists to reload.
 	require.NoError(t, fx.engine.SyncSingleSession(sessionID), "first SyncSingleSession")
-	assert.Equal(t, []string{"messages", "sessions"}, em.got(), "new session scopes")
+	assert.Equal(t, []string{"messages", "sessions"}, em.Scopes(), "new session scopes")
 
 	// Clear emissions from the first sync, then append + SyncSingleSession.
-	em.mu.Lock()
-	em.scopes = em.scopes[:0]
-	em.mu.Unlock()
+	em.Reset()
 
 	fx.appendClaudeMessage(t, path, "world")
 	require.NoError(t, fx.engine.SyncSingleSession(sessionID), "SyncSingleSession")
-	got := em.got()
+	got := em.Scopes()
 	require.Len(t, got, 1, "expected 1 emission, got %v", got)
 	assert.Equal(t, "messages", got[0], "SyncSingleSession scope")
 }

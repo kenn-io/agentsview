@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestReconcileJunieRefreshesMetadataWithoutChangedPathEvent(t *testing.T) {
@@ -193,7 +194,7 @@ func TestSyncJunieMetadataFreshnessAndSourceDeletion(t *testing.T) {
 	archived, err := database.GetSessionFull(t.Context(), "junie:session-one")
 	require.NoError(t, err)
 	require.NotNil(t, archived)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	messages, err = database.GetMessages(t.Context(), "junie:session-one", 0, 100, true)
 	require.NoError(t, err)
 	assert.Empty(t, messages)
@@ -454,7 +455,7 @@ func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 			))
 			sess, err = database.GetSessionFull(t.Context(), "junie:session-000")
 			require.NoError(t, err)
-			assertSourceMissingState(t, sess)
+			syncfixture.AssertSourceMissingState(t, sess)
 			unchanged, err := database.GetSessionFull(t.Context(), "junie:session-001")
 			require.NoError(t, err)
 			require.NotNil(t, unchanged)

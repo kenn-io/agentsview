@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/parsediff"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func createWindsurfWorkspaceDB(t *testing.T, root, payload string) string {
@@ -63,18 +64,6 @@ func createTraeStateDB(t *testing.T, root string, sessions []any) string {
 	)
 	require.NoError(t, err)
 	return dbPath
-}
-
-func traeParseDiffSession(id, reply string) map[string]any {
-	return map[string]any{
-		"sessionId": id,
-		"createdAt": 1715340600000,
-		"updatedAt": 1715340900000,
-		"messages": []any{
-			map[string]any{"role": "user", "content": "same prompt"},
-			map[string]any{"role": "assistant", "content": reply},
-		},
-	}
 }
 
 // TestParseDiffCoversForge proves Forge's shared .forge.db, discovered as one
@@ -401,8 +390,8 @@ func TestParseDiffTraePartialRemovalUsesContainerPresenceSweep(t *testing.T) {
 	t.Parallel()
 	env := syncenv.SetupAgent(t, parser.AgentTrae)
 	dbPath := createTraeStateDB(t, env.TraeDir, []any{
-		traeParseDiffSession("trae-a", "Answer A."),
-		traeParseDiffSession("trae-b", "Answer B."),
+		syncfixture.TraeSession("trae-a", "Answer A."),
+		syncfixture.TraeSession("trae-b", "Answer B."),
 	})
 	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 2})
 
@@ -410,7 +399,7 @@ func TestParseDiffTraePartialRemovalUsesContainerPresenceSweep(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 	value, err := json.Marshal(map[string]any{
-		"list": []any{traeParseDiffSession("trae-a", "Answer A.")},
+		"list": []any{syncfixture.TraeSession("trae-a", "Answer A.")},
 	})
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(),

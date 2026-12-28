@@ -1,12 +1,9 @@
 package sourcefile
 
 import (
-	"database/sql"
-	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
@@ -16,19 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
-
-func rewriteTraeSyncDB(t *testing.T, path, reply string, mtime time.Time) {
-	t.Helper()
-
-	db, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	value, err := json.Marshal(map[string]any{"list": []any{syncfixture.TraeSession("rewrite", reply)}}, json.Deterministic(true))
-	require.NoError(t, err)
-	_, err = db.ExecContext(t.Context(), `UPDATE ItemTable SET value = ? WHERE key = ?`, value, "memento/icube-ai-agent-storage")
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-	require.NoError(t, os.Chtimes(path, mtime, mtime))
-}
 
 func TestProcessFileProviderTraeSameSizeSameMtimeRewriteReparses(t *testing.T) {
 	t.Parallel()
@@ -49,7 +33,7 @@ func TestProcessFileProviderTraeSameSizeSameMtimeRewriteReparses(t *testing.T) {
 			require.Equal(t, 0, failed)
 			info, err := os.Stat(path)
 			require.NoError(t, err)
-			rewriteTraeSyncDB(t, path, "changed reply", info.ModTime())
+			syncfixture.SetTraeSessions(t, path, []any{syncfixture.TraeSession("rewrite", "changed reply")}, info.ModTime())
 			if seedCache {
 				processor.Writer.CacheSkip(first.CacheKey, first.Results[0].Session.File.Mtime)
 			} else {

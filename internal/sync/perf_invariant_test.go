@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
@@ -164,7 +165,7 @@ func TestScheduledReconcileWorkIsClaudeCardinalityIndependent(t *testing.T) {
 
 		deleted, err := database.GetSessionFull(t.Context(), cowork[2].id)
 		require.NoError(t, err)
-		assertSourceMissingState(t, deleted)
+		syncfixture.AssertSourceMissingState(t, deleted)
 		for _, id := range claudeIDs {
 			active, err := database.GetSession(t.Context(), id)
 			require.NoError(t, err)

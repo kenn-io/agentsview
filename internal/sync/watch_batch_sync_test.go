@@ -312,7 +312,7 @@ func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testin
 					assert.NotNil(t, stored)
 					full, fullErr := database.GetSessionFull(t.Context(), "deleted")
 					require.NoError(t, fullErr)
-					assertSourceMissingState(t, full)
+					syncfixture.AssertSourceMissingState(t, full)
 					return nil
 				},
 			)

@@ -1103,7 +1103,7 @@ func TestCompareUsageEvents(t *testing.T) {
 // path, so this parity is the design's top risk.
 func TestFingerprintTwinMatchesDB(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
@@ -1209,7 +1209,7 @@ func TestFingerprintTwinMatchesDB(t *testing.T) {
 // covering the session row, message metadata, and usage events.
 func TestCompareStoredSessionRoundTrip(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
@@ -1291,7 +1291,7 @@ func TestCompareStoredSessionRoundTrip(t *testing.T) {
 // expects the comparator to attribute it through the database path.
 func TestCompareStoredSessionDetectsDrift(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
@@ -1351,7 +1351,7 @@ func pdWriteSingleMessageSession(
 	t *testing.T, id string, msg parser.ParsedMessage,
 ) (*comparer, *db.DB, sessionwrite.PendingWrite) {
 	t.Helper()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	pw := sessionwrite.PendingWrite{
@@ -1486,7 +1486,7 @@ func pdWriteToolSession(
 	t *testing.T, id string,
 ) (*comparer, *db.DB, sessionwrite.PendingWrite) {
 	t.Helper()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 	pw := pdToolSession(id)
 	written, _, failed, _ := e.writer.WriteBatch(
@@ -2680,7 +2680,7 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			d := openTestDB(t)
+			d := dbtest.OpenTestDB(t)
 			e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 			pw := pdToolSession("pd-pr-links")
 			pw.Msgs[1].ToolCalls[1].InputJSON = `{"command":"` + tc.command + `"}`
@@ -2714,7 +2714,7 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 
 func TestCompareStoredSessionSpawnLinkedInformational(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 
 	parent := pdToolSession("piebald-parent")

@@ -69,7 +69,7 @@ func TestWatcherFullSyncLogsCauseWithoutPendingOverflow(t *testing.T) {
 			require.NoError(t, err)
 			watcher.Start()
 			t.Cleanup(watcher.Stop)
-			backend.sendBackendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: tc.reasons})
+			backend.SendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: tc.reasons})
 			assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true, Reasons: tc.wantReasons}, receiveWatchBatch(t, calls))
 			var fullSyncLogs []string
 			for line := range strings.SplitSeq(logs.take(), "\n") {
@@ -148,7 +148,7 @@ func TestWatchReasonsSurviveNarrowedRetry(t *testing.T) {
 	require.NoError(t, err)
 	watcher.Start()
 	t.Cleanup(watcher.Stop)
-	backend.sendBackendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: watchReasonNativeRecovery})
+	backend.SendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: watchReasonNativeRecovery})
 	assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true, Reasons: watchReasonNativeRecovery}, receiveWatchBatch(t, calls))
 	assert.Equal(t, WatchBatch{
 		Paths: []string{}, Renames: []WatchRename{}, ReconcileRoots: []string{"/sessions"}, LostEvents: true,

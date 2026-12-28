@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -26,7 +27,7 @@ func TestWriteBatchRelabelRecoversUnavailableSourceProject(t *testing.T) {
 		configuredLabel = "renamed-machine"
 		idPrefix        = "remote~"
 	)
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := filepath.Join(t.TempDir(), "missing-checkout")
 	cwd := filepath.Join(root, "nested")
 	path := filepath.Join(t.TempDir(), "session.jsonl")
@@ -75,7 +76,7 @@ func TestWriteBatchLegacyLocalRecoversUnavailableSourceProject(t *testing.T) {
 		fallbackProject = "parser-fallback"
 		currentMachine  = "current-machine"
 	)
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := filepath.Join(t.TempDir(), "missing-checkout")
 	cwd := filepath.Join(root, "nested")
 	path := filepath.Join(t.TempDir(), "session.jsonl")
@@ -116,7 +117,7 @@ func TestWriteBatchLegacyLocalRecoversUnavailableSourceProject(t *testing.T) {
 func TestWriteBatchDuplicateNewSessionIDKeepsFirstMachine(t *testing.T) {
 	t.Parallel()
 	const sessionID = "copied-session"
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	writer := newTestWriter(t, database, &Writer{Machine: "local-machine"})
 	startedAt := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 	writes := []PendingWrite{
@@ -146,7 +147,7 @@ func TestWriteBatchDuplicateNewSessionIDKeepsFirstMachine(t *testing.T) {
 func TestWriteBatchUnverifiedCopyKeepsStoredIdentitySnapshot(t *testing.T) {
 	t.Parallel()
 	const sessionID = "shared-native-id"
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	writer := newTestWriter(t, database, &Writer{Machine: "local-machine"})
 	startedAt := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 	write := func(machine, project, path, hash, content string) PendingWrite {
@@ -198,8 +199,8 @@ func TestWriteBatchUnverifiedCopyKeepsStoredIdentitySnapshot(t *testing.T) {
 func TestWriteBatchResyncDuplicateIDKeepsFirstReplacementMachine(t *testing.T) {
 	t.Parallel()
 	const sessionID = "copied-across-resync-batches"
-	original := openTestDB(t)
-	replacement := openTestDB(t)
+	original := dbtest.OpenTestDB(t)
+	replacement := dbtest.OpenTestDB(t)
 	writer := newTestWriter(t, replacement, &Writer{Machine: "local-machine"})
 	writer.ArchiveStore = original
 	startedAt := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
@@ -232,7 +233,7 @@ func TestWriteBatchResyncDuplicateIDKeepsFirstReplacementMachine(t *testing.T) {
 func TestWriteBatchExistingEmptyMachineRemainsEmpty(t *testing.T) {
 	t.Parallel()
 	const sessionID = "legacy-empty-machine"
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: sessionID, Project: "legacy", Machine: "",
 		Agent: string(parser.AgentCopilot), FilePath: StrPtr("/sources/session.jsonl"),
@@ -259,8 +260,8 @@ func TestWriteBatchExistingEmptyMachineRemainsEmpty(t *testing.T) {
 func TestWriteBatchResyncReplacementEmptyMachineRemainsEmpty(t *testing.T) {
 	t.Parallel()
 	const sessionID = "replacement-empty-machine"
-	original := openTestDB(t)
-	replacement := openTestDB(t)
+	original := dbtest.OpenTestDB(t)
+	replacement := dbtest.OpenTestDB(t)
 	require.NoError(t, replacement.UpsertSession(t.Context(), db.Session{
 		ID: sessionID, Project: "legacy", Machine: "",
 		Agent: string(parser.AgentCopilot), FilePath: StrPtr("/sources/session.jsonl"),
@@ -1208,7 +1209,7 @@ func TestToDBUsageEventsPreservesSessionSummaryTokenUpperBounds(t *testing.T) {
 
 func TestWriteBatchRemoteIDPrefixUsageEvents(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	e := &Writer{DB: database, IDPrefix: "host~"}
 
 	ts := time.Unix(1700000000, 0).UTC()
@@ -1293,7 +1294,7 @@ func TestDisabledSignalRecomputationSkipsEveryFullWritePath(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			writer := newTestWriter(t, database, &Writer{
 				Machine: "capture", DisableSignalRecompute: true,
 			})
@@ -1325,7 +1326,7 @@ func TestDisabledSignalRecomputationSkipsEveryFullWritePath(t *testing.T) {
 
 func TestSessionWithoutIdentityStillUsesOrdinaryUpsert(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	e := newTestWriter(t, database, &Writer{Machine: "laptop"})
 
 	written, _, failed, _ := e.WriteBatch(
@@ -1362,7 +1363,7 @@ func TestCountNormalizedRemoteCandidatesDeduplicatesAliases(t *testing.T) {
 // dropped by the append-only write path.
 func TestWriteBatchAntigravityReplacesMessages(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	e := &Writer{DB: database}
 
 	ts := time.Unix(1700000000, 0).UTC()
@@ -1425,7 +1426,7 @@ func TestWriteBatchAntigravityReplacesMessages(t *testing.T) {
 // applied as a delete+insert, not an ordinal-greater-than append.
 func TestWriteBatchQwenPawReplacesMessages(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	e := &Writer{DB: database}
 
 	ts := time.Unix(1700000000, 0).UTC()
@@ -1479,7 +1480,7 @@ func TestWriteBatchQwenPawReplacesMessages(t *testing.T) {
 // large sum over many messages (above the per-message bound) is preserved.
 func TestPrepareSessionWriteReclampsMessageDerivedTokenTotals(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestWriter(t, d, &Writer{Machine: "test-machine"})
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 
@@ -1574,7 +1575,7 @@ func TestPrepareSessionWriteReclampsMessageDerivedTokenTotals(t *testing.T) {
 // inflated value.
 func TestPrepareSessionWriteReclampsEventDerivedTokenTotals(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestWriter(t, d, &Writer{Machine: "test-machine"})
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 
@@ -1623,7 +1624,7 @@ func TestPrepareSessionWriteReclampsEventDerivedTokenTotals(t *testing.T) {
 
 func TestPrepareSessionWritePreservesSummaryUsageEventTokenTotals(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestWriter(t, d, &Writer{Machine: "test-machine"})
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 
@@ -1675,7 +1676,7 @@ func TestPrepareSessionWritePreservesSummaryUsageEventTokenTotals(t *testing.T) 
 // clamped components rather than left at the raw inflated value.
 func TestPrepareSessionWriteReclampsEventDerivedCacheContext(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestWriter(t, d, &Writer{Machine: "test-machine"})
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 
@@ -1735,7 +1736,7 @@ func TestPrepareSessionWriteReclampsEventDerivedCacheContext(t *testing.T) {
 // recognized as event-derived and re-derived from the clamped rows.
 func TestPrepareSessionWriteReclampsEventDerivedMixedSignTokens(t *testing.T) {
 	t.Parallel()
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	e := newTestWriter(t, d, &Writer{Machine: "test-machine"})
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 
@@ -1865,7 +1866,7 @@ func TestWriteIncrementalBlanksImplausibleEndedAt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			// WriteIncremental needs the signal scheduler, so build
 			// via NewEngine rather than a bare struct literal.
 			e := newTestWriter(t, database, &Writer{})
@@ -1938,7 +1939,7 @@ func TestWriteIncrementalBlanksImplausibleEndedAt(t *testing.T) {
 // ended_at must still update the column.
 func TestWriteIncrementalKeepsPlausibleEndedAt(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	// WriteIncremental needs the signal scheduler, so build via
 	// NewEngine rather than a bare struct literal.
 	e := newTestWriter(t, database, &Writer{})

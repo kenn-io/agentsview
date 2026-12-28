@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 const gooseSyncTestSchema = `
@@ -166,7 +167,7 @@ func TestSyncGooseTranscriptAndChangedDatabase(t *testing.T) {
 	assert.NotNil(t, active)
 	archived, err := database.GetSessionFull(t.Context(), "goose:session-001")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 func TestReconcileProviderRootsGooseSkipsUnchangedSession(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -32,7 +33,7 @@ func TestCodexUserTextUpgradeReparsesUnchangedSource(t *testing.T) {
 				`{"type":"response_item","timestamp":"2026-09-01T10:00:02Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Keep the public API"},{"type":"input_text","text":"<environment_context>Runtime context</environment_context>"}]}}`,
 			)
 			require.NoError(t, os.WriteFile(filepath.Join(day, "rollout-2026-09-01T10-00-00-"+id+".jsonl"), []byte(content), 0o600))
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
 			engine := sync.NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)

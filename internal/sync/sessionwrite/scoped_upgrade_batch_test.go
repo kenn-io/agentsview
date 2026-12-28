@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -16,7 +17,7 @@ func TestWriteBatchBulkIsolatesPrepareErrorsAndCommitsPriorWrites(t *testing.T) 
 	t.Parallel()
 	ctx := t.Context()
 
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
 	prov := db.ArchiveSourceProvenance{
@@ -89,7 +90,7 @@ func TestQwenUsageWriteFailurePreservesMessageBilling(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			d := openTestDB(t)
+			d := dbtest.OpenTestDB(t)
 			writer := newTestWriter(t, d, &Writer{Machine: "local"})
 			const usage = `{"input_tokens":100}`
 			pw := PendingWrite{

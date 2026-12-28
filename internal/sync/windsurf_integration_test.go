@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/kit/stacktest"
 )
 
@@ -125,7 +126,7 @@ func TestReconcileWatchRootsWindsurfTombstonesDeletedVirtualMember(t *testing.T)
 	assert.NotNil(t, active)
 	archived, err := database.GetSessionFull(t.Context(), "windsurf:deleted-member")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	surviving, err := database.GetSession(t.Context(), "windsurf:surviving-member")
 	require.NoError(t, err)
 	assert.NotNil(t, surviving)
@@ -163,7 +164,7 @@ func TestSyncPathsWindsurfTombstonesRemovedVirtualMember(t *testing.T) {
 	assert.NotNil(t, active, "removed member must remain browsable")
 	archived, err := database.GetSessionFull(t.Context(), "windsurf:removed-member")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	surviving, err := database.GetSession(t.Context(), "windsurf:surviving-member")
 	require.NoError(t, err)
 	assert.NotNil(t, surviving)

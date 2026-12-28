@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -39,7 +40,7 @@ func (s *providerHistoryReadSpy) GetAllMessages(
 func TestReconcileProviderHistorySkipsPriorReadForNonemptyICodeMateCLI(t *testing.T) {
 	t.Parallel()
 	archive := &providerHistoryReadSpy{}
-	writer := &Writer{DB: openTestDB(t), ArchiveStore: archive}
+	writer := &Writer{DB: dbtest.OpenTestDB(t), ArchiveStore: archive}
 	candidate := ingest.Candidate{
 		Session: db.Session{
 			ID: "icodemate:session-1", Agent: string(parser.AgentIcodemate),
@@ -70,7 +71,7 @@ func TestReconcileProviderHistoryPropagatesTransientArchiveReadError(t *testing.
 	archive := &providerHistoryReadSpy{
 		session: &db.Session{ID: "claude:session-1"}, err: readErr,
 	}
-	writer := &Writer{DB: openTestDB(t), ArchiveStore: archive}
+	writer := &Writer{DB: dbtest.OpenTestDB(t), ArchiveStore: archive}
 	candidate := ingest.Candidate{
 		Session: db.Session{ID: "claude:session-1", Agent: string(parser.AgentClaude)},
 		Parsed: parser.ParseResult{
@@ -129,7 +130,7 @@ func TestReconcileProviderHistoryStopsWhenSavedMessagesCannotBeRead(t *testing.T
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			writer := &Writer{DB: openTestDB(t), ArchiveStore: tt.archive}
+			writer := &Writer{DB: dbtest.OpenTestDB(t), ArchiveStore: tt.archive}
 			_, err := writer.reconcileProviderHistoryContext(t.Context(), ingest.Candidate{
 				Session: db.Session{ID: tt.id, Agent: string(tt.agent)},
 				Parsed: parser.ParseResult{Session: parser.ParsedSession{
