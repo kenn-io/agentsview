@@ -1,4 +1,4 @@
-package main
+package exportcmd
 
 import (
 	"database/sql"
@@ -31,7 +31,7 @@ func TestExportConversationsMaintenanceAdvice(t *testing.T) {
 	}}))
 	path := database.Path()
 	require.NoError(t, database.Close())
-	markArchiveStale(t, path)
+	clitest.MarkArchiveStale(t, path)
 	database = dbtest.OpenTestDBAt(t, path)
 	// Let the CLI read the archive while the daemon still reports a rebuild.
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -81,7 +81,7 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 			stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--format", "json")
 			require.NoError(t, err)
 			assert.Empty(t, stderr)
-			document := decodeExportSessionsDocument(t, stdout)
+			document := clitest.DecodeExportSessionsDocument(t, stdout)
 			require.Len(t, document.Sessions, 2)
 			assert.Equal(t, "alpha-new", document.Sessions[0].ID)
 			assert.Equal(t, "alpha-old", document.Sessions[1].ID)

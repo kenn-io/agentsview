@@ -1,4 +1,4 @@
-package main
+package exportcmd
 
 import (
 	"github.com/spf13/cobra"

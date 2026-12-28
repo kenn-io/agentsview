@@ -1,4 +1,4 @@
-package main
+package exportcmd
 
 import (
 	"bufio"
@@ -44,7 +44,7 @@ func (f *exportSessionsFormat) Set(v string) error {
 
 func (*exportSessionsFormat) Type() string { return "json|ndjson" }
 
-type exportSessionsConfig struct {
+type ExportSessionsConfig struct {
 	StartFolderFilter  []string
 	Project            string
 	ExcludeProject     string
@@ -109,7 +109,7 @@ type exportSessionsCursorResetError struct {
 	DatabaseID string `json:"database_id"`
 }
 
-func newExportCommand() *cobra.Command {
+func NewExportCommand() *cobra.Command {
 	return newExportCommandWithDeps(defaultExportReportingDeps())
 }
 
@@ -155,7 +155,7 @@ func newExportStatusCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
-			database, err := openExportReadOnlyDB(cmd.Context(), appCfg)
+			database, err := OpenExportReadOnlyDB(cmd.Context(), appCfg)
 			if err != nil {
 				return err
 			}
@@ -181,7 +181,7 @@ func newExportStatusCommand() *cobra.Command {
 	}
 }
 
-func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, error) {
+func OpenExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, error) {
 	database, err := daemonctl.OpenReadOnlyDBAllowScoped(ctx, appCfg)
 	if err == nil {
 		return database, nil
@@ -217,7 +217,7 @@ func upgradeExportSchemaOwned(ctx context.Context, cfg config.Config, cause erro
 
 func newExportSessionsCommand() *cobra.Command {
 	var profile *syncutil.Config
-	cfg := exportSessionsConfig{
+	cfg := ExportSessionsConfig{
 		Limit:  db.MaxSessionLimit,
 		Format: exportSessionsFormat("json"),
 	}
@@ -329,7 +329,7 @@ func exportDaemonCompatibilityError(ctx context.Context, cfg *config.Config, cau
 	return fmt.Errorf("%w; run `agentsview daemon restart`, then check `agentsview export status` and rerun `agentsview export sessions --wait`", cause)
 }
 
-func startExportDaemon(ctx context.Context, cfg *config.Config) (*runtimestate.DaemonRuntime, error) {
+func StartExportDaemon(ctx context.Context, cfg *config.Config) (*runtimestate.DaemonRuntime, error) {
 	tr, err := daemonctl.EnsureTransport(ctx, cfg, daemonctl.IntentLongLived, daemonctl.StartupWaitTimeout)
 	if err != nil {
 		if incompatible, ok := errors.AsType[*daemonctl.LongLivedCompatibilityError](err); ok {
@@ -349,7 +349,7 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*runtimestate.D
 	return nil, errors.New("start a writable daemon with `agentsview daemon start`, then retry")
 }
 
-func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+func runExportSessions(cmd *cobra.Command, cfg ExportSessionsConfig) error {
 	if err := query.ValidateSessionFilters(cfg.Date, cfg.DateFrom, cfg.DateTo, cfg.ActiveSince, cfg.Outcome, cfg.HealthGrade); err != nil {
 		return err
 	}
@@ -385,7 +385,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	database, err := openExportReadOnlyDB(cmd.Context(), appCfg)
+	database, err := OpenExportReadOnlyDB(cmd.Context(), appCfg)
 	if err != nil {
 		return err
 	}
@@ -426,7 +426,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		if err := waitForExportBackfill(ctx, progress, &appCfg); err != nil {
 			return err
 		}
-		reopened, err := openExportReadOnlyDB(ctx, appCfg)
+		reopened, err := OpenExportReadOnlyDB(ctx, appCfg)
 		if err != nil {
 			return err
 		}
@@ -444,7 +444,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		}
 		return err
 	}
-	pages, err := collectExportSessionPages(ctx, database, cfg)
+	pages, err := CollectExportSessionPages(ctx, database, cfg)
 	if err != nil {
 		if isExportSessionsCursorReset(err) {
 			return writeExportSessionsCursorReset(cmd, databaseID)
@@ -500,7 +500,7 @@ func encodeExportSessionRow(enc *jsontext.Encoder, row *db.SessionSummaryRow) er
 // and projects metadata describe model_usage and project, so they appear only
 // when those fields are requested.
 func writeExportSessionsFields(
-	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult, cfg exportSessionsConfig,
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult, cfg ExportSessionsConfig,
 ) error {
 	meta, err := json.Marshal(buildExportSessionsMeta(pages))
 	if err != nil {
@@ -760,12 +760,12 @@ func exportDaemonUnavailable(status db.BackgroundMigrationStatus) error {
 const exportDaemonUnavailableGrace = 5 * time.Second
 
 func waitForExportBackfill(ctx context.Context, progress io.Writer, cfg *config.Config) error {
-	if _, err := startExportDaemon(ctx, cfg); err != nil {
+	if _, err := StartExportDaemon(ctx, cfg); err != nil {
 		return err
 	}
 	unavailableSince := time.Time{}
 	for {
-		database, err := openExportReadOnlyDB(ctx, *cfg)
+		database, err := OpenExportReadOnlyDB(ctx, *cfg)
 		if err != nil {
 			return err
 		}
@@ -841,8 +841,8 @@ func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 	return nil
 }
 
-func collectExportSessionPages(
-	ctx context.Context, database *db.DB, cfg exportSessionsConfig,
+func CollectExportSessionPages(
+	ctx context.Context, database *db.DB, cfg ExportSessionsConfig,
 ) ([]db.SessionExportResult, error) {
 	opts := db.SessionExportOptions{
 		SchemaVersion:   cfg.SchemaVersion,
@@ -873,7 +873,7 @@ func collectExportSessionPages(
 	return pages, nil
 }
 
-func exportSessionsFilter(cfg exportSessionsConfig) db.SessionFilter {
+func exportSessionsFilter(cfg ExportSessionsConfig) db.SessionFilter {
 	filter := db.SessionFilter{
 		StartFolders:     cfg.StartFolderFilter,
 		Project:          cfg.Project,

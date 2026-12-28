@@ -1,4 +1,4 @@
-package main
+package exportcmd
 
 import (
 	"bytes"
@@ -15,7 +15,7 @@ import (
 func assertGoldenBytes(t *testing.T, name string, got []byte) {
 	t.Helper()
 
-	path := filepath.Join("..", "..", "testdata", "golden", name)
+	path := filepath.Join("..", "..", "..", "testdata", "golden", name)
 	if *clitest.UpdateGolden {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755),
 			"mkdir golden dir")

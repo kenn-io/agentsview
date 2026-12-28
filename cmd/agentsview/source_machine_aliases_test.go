@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/exportcmd"
 	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -43,7 +44,7 @@ func TestDirectArchiveReportsResolveMachineAliases(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 500, activity.Totals.OutputTokens)
-	pages, err := collectExportSessionPages(t.Context(), database, exportSessionsConfig{
+	pages, err := exportcmd.CollectExportSessionPages(t.Context(), database, exportcmd.ExportSessionsConfig{
 		Machine: "old-host", Limit: 10, Format: "json", IncludeOneShot: true,
 	})
 	require.NoError(t, err)

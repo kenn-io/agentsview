@@ -1,4 +1,4 @@
-package main
+package exportcmd
 
 import (
 	"encoding/json/jsontext"
@@ -173,7 +173,7 @@ func exportConversationMessage(command *cobra.Command, options db.ConversationMe
 	if !errors.Is(err, db.ErrConversationInitializationRequired) {
 		return result, err
 	}
-	if err := initializeConversationExport(command); err != nil {
+	if err := InitializeConversationExport(command); err != nil {
 		return db.ConversationMessage{}, fmt.Errorf("initializing conversation export: %w", err)
 	}
 	database, err = openConversationExportDB(command)
@@ -196,7 +196,7 @@ func exportConversationSession(command *cobra.Command, options db.ConversationSe
 	if !errors.Is(err, db.ErrConversationInitializationRequired) {
 		return err
 	}
-	if err := initializeConversationExport(command); err != nil {
+	if err := InitializeConversationExport(command); err != nil {
 		return fmt.Errorf("initializing conversation export: %w", err)
 	}
 	database, err = openConversationExportDB(command)
@@ -220,7 +220,7 @@ func exportConversationChanges(command *cobra.Command, options db.ConversationEx
 	if !errors.Is(err, db.ErrConversationInitializationRequired) {
 		return result, err
 	}
-	if err := initializeConversationExport(command); err != nil {
+	if err := InitializeConversationExport(command); err != nil {
 		return db.ConversationExportResult{}, fmt.Errorf("initializing conversation export: %w", err)
 	}
 	database, err = openConversationExportDB(command)
@@ -231,10 +231,10 @@ func exportConversationChanges(command *cobra.Command, options db.ConversationEx
 	return database.ExportConversationChanges(command.Context(), options)
 }
 
-// initializeConversationExport asks the daemon that owns the archive to build
+// InitializeConversationExport asks the daemon that owns the archive to build
 // the projection, or builds it directly when no daemon does. It never starts a
 // daemon, whose startup sync would change what the export reads.
-func initializeConversationExport(command *cobra.Command) error {
+func InitializeConversationExport(command *cobra.Command) error {
 	ctx := command.Context()
 	cfg, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
 	if err != nil {

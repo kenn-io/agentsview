@@ -372,7 +372,7 @@ func TestServeSkipInitialSyncStillReparsesStaleArchive(t *testing.T) {
 			}
 			require.NoError(t, database.Close())
 			if kind == "data version" || kind == "archive only" {
-				markArchiveStale(t, cfg.DBPath)
+				clitest.MarkArchiveStale(t, cfg.DBPath)
 			} else {
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
 				require.NoError(t, err)
@@ -1766,7 +1766,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 	engine1.Close()
 	require.NoError(t, database.Close())
 	database = nil
-	markArchiveStale(t, collectorCfg.DBPath)
+	clitest.MarkArchiveStale(t, collectorCfg.DBPath)
 
 	database, err = db.Open(t.Context(), collectorCfg.DBPath)
 	require.NoError(t, err)
@@ -3271,7 +3271,7 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 }
 
 func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
-	_, path := staleExportArchive(t)
+	_, path := clitest.StaleExportArchive(t)
 	recovery, err := db.OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
 	assert.True(t, recovery.NeedsResync())
@@ -3324,7 +3324,7 @@ func TestOpenReadOnlyDBUpgradeAdvice(t *testing.T) {
 	for _, schema := range []bool{false, true} {
 		for _, state := range []string{"no daemon", "external startup", "own startup"} {
 			t.Run(fmt.Sprintf("schema=%t/%s", schema, state), func(t *testing.T) {
-				dataDir, path := staleExportArchive(t)
+				dataDir, path := clitest.StaleExportArchive(t)
 				if schema {
 					raw, err := sql.Open("sqlite3", path)
 					require.NoError(t, err)
@@ -3360,21 +3360,6 @@ func TestOpenReadOnlyDBUpgradeAdvice(t *testing.T) {
 	}
 }
 
-// staleExportArchive seeds an archive in the test data dir whose data version
-// is older than this binary, so read-only opens refuse it as needing resync.
-func staleExportArchive(t *testing.T) (dataDir, path string) {
-	t.Helper()
-	dataDir = clitest.DataDir(t)
-	path = filepath.Join(dataDir, "sessions.db")
-	require.NoError(t, clitest.SeedExportSessionsArchiveAt(t, path).Close())
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 129")
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	return dataDir, path
-}
-
 var staleArchiveExportCommands = [][]string{
 	{"export", "day", "2026-06-01"},
 	{"export", "conversations", "changes"},
@@ -3403,7 +3388,7 @@ func TestConversationExportStaleArchiveAdvice(t *testing.T) {
 		{name: "older daemon", daemon: runtimetest.NewPingDaemon, opts: []clitest.RuntimeRecordOption{runtimetest.WithRuntimeAPIVersion(14)}, want: "daemon restart"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir, _ := staleExportArchive(t)
+			dataDir, _ := clitest.StaleExportArchive(t)
 			if tc.daemon != nil {
 				clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dataDir))
 				runtimetest.WriteRuntimeRecordFixture(t, dataDir, runtimetest.RuntimeRecordForEndpoint(tc.daemon(t), tc.opts...))
@@ -3423,7 +3408,7 @@ func TestConversationExportStaleArchiveAdvice(t *testing.T) {
 }
 
 func TestExportDuringDaemonStartingSaysToWait(t *testing.T) {
-	dataDir, _ := staleExportArchive(t)
+	dataDir, _ := clitest.StaleExportArchive(t)
 	runtimetest.HoldExternalDaemonStartLock(t, dataDir)
 	for _, args := range staleArchiveExportCommands {
 		stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)

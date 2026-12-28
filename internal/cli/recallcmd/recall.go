@@ -1,4 +1,4 @@
-package main
+package recallcmd
 
 import (
 	"context"
@@ -26,7 +26,7 @@ import (
 	"go.kenn.io/kit/consolewindow"
 )
 
-func newRecallCommand() *cobra.Command {
+func NewRecallCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "recall",
 		Short: "Build and inspect recalled knowledge from past sessions",

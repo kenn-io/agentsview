@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/recallcmd"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/cli/vectors"
@@ -378,7 +379,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	emitter := vectors.WrapEmbeddingSyncEmitter(broadcaster, vectorServe.Notify)
 
-	extractSched, err := setupRecallExtraction(ctx, cfg, database, idleTracker)
+	extractSched, err := recallcmd.SetupRecallExtraction(ctx, cfg, database, idleTracker)
 	if err != nil {
 		cli.Fatal("setting up recall extraction: %v", err)
 	}

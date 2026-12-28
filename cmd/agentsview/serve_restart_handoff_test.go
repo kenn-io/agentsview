@@ -267,7 +267,7 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 	database, err := db.Open(t.Context(), dbPath)
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
-	markArchiveStale(t, dbPath)
+	clitest.MarkArchiveStale(t, dbPath)
 	needsResync, _, _, err := db.ArchiveResyncState(t.Context(), dbPath)
 	require.NoError(t, err)
 	require.True(t, needsResync)

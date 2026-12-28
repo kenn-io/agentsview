@@ -1,6 +1,6 @@
 //go:build !windows
 
-package main
+package exportcmd
 
 import (
 	"os"
@@ -28,7 +28,7 @@ func TestReadOnlyStartupProbePreservesDirectoryPermissions(t *testing.T) {
 }
 
 func TestConversationExportPreservesDaemonState(t *testing.T) {
-	dir, _ := staleExportArchive(t)
+	dir, _ := clitest.StaleExportArchive(t)
 	clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dir))
 	path := runtimetest.WriteRuntimeRecordFixture(t, dir, runtimetest.DaemonRuntimeRecord("127.0.0.1", 1, clitest.WithRuntimePID(clitest.DeadPID(t))))
 	require.NoError(t, os.Chmod(dir, 0o750))

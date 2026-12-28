@@ -1,4 +1,4 @@
-package main
+package exportcmd
 
 import (
 	"encoding/json/v2"
@@ -59,7 +59,7 @@ func TestExportConversationsVisibleDialogue(t *testing.T) {
 
 func TestExportConversationsVisibleAntigravity(t *testing.T) {
 	const id = "ffffffff-0000-1111-2222-333333333333"
-	corpus := filepath.Join("..", "..", "internal", "parser", "testdata", "data-version-corpus", "antigravity-cli")
+	corpus := filepath.Join("..", "..", "parser", "testdata", "data-version-corpus", "antigravity-cli")
 	dbBytes, err := os.ReadFile(filepath.Join(corpus, "conversations", id+".db"))
 	require.NoError(t, err)
 	transcriptRel := filepath.Join("brain", id, ".system_generated", "logs", "transcript.jsonl")

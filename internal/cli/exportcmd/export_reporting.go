@@ -1,4 +1,4 @@
-package main
+package exportcmd
 
 import (
 	"errors"
@@ -245,7 +245,7 @@ func openReportingExportDB(
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("loading config: %w", err)
 	}
-	database, err := openExportReadOnlyDB(cmd.Context(), appConfig)
+	database, err := OpenExportReadOnlyDB(cmd.Context(), appConfig)
 	if err != nil {
 		return nil, func() {}, err
 	}

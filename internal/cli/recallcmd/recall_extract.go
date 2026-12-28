@@ -1,6 +1,6 @@
 // ABOUTME: recall extract CLI (run/status/activate/retire/doctor/preview)
 // ABOUTME: and the config-to-manager wiring shared with the daemon.
-package main
+package recallcmd
 
 import (
 	"context"
@@ -135,10 +135,10 @@ func buildExtractManager(
 	})
 }
 
-// setupRecallExtraction wires the daemon's extraction scheduler. When the
+// SetupRecallExtraction wires the daemon's extraction scheduler. When the
 // section is disabled it returns a reconcile-only scheduler if a generation
 // exists, and nil when none does.
-func setupRecallExtraction(
+func SetupRecallExtraction(
 	ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker,
 ) (*vectors.ExtractScheduler, error) {
 	if cfg.HostedRawMode() {
@@ -203,13 +203,13 @@ func setupExtractReconcileOnly(
 // pass retracts soon after launch.
 const extractReconcileDebounce = 2 * time.Second
 
-// openWritableExtractDB opens the archive read-write for manual extraction
+// OpenWritableExtractDB opens the archive read-write for manual extraction
 // commands, refusing while a daemon owns it: there is no extraction HTTP
 // seam yet, and a daemon with Recall on runs passes itself.
 // The returned lock is the offline writer lock; the caller holds it for the
 // command's lifetime so a multi-step extraction pass cannot overlap another
 // direct writer or a resync swapping the database underneath it.
-func openWritableExtractDB(
+func OpenWritableExtractDB(
 	ctx context.Context, cfg config.Config, extractionRun bool,
 ) (*db.DB, *runtimestate.WriteOwnerLock, error) {
 	if cfg.HostedRawMode() {
@@ -322,7 +322,7 @@ func newRecallExtractRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWritableExtractDB(cmd.Context(), cfg, true)
+			database, lock, err := OpenWritableExtractDB(cmd.Context(), cfg, true)
 			if err != nil {
 				return err
 			}
@@ -448,7 +448,7 @@ func newRecallExtractActivateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWritableExtractDB(cmd.Context(), cfg, false)
+			database, lock, err := OpenWritableExtractDB(cmd.Context(), cfg, false)
 			if err != nil {
 				return err
 			}
@@ -481,7 +481,7 @@ func newRecallExtractRetireCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWritableExtractDB(cmd.Context(), cfg, false)
+			database, lock, err := OpenWritableExtractDB(cmd.Context(), cfg, false)
 			if err != nil {
 				return err
 			}
