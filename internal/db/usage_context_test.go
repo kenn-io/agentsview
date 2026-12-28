@@ -14,13 +14,13 @@ import (
 type usageCountdownContext struct {
 	context.Context
 	remaining atomic.Int64
-	done      chan struct{}
+	finished  chan struct{}
 	cancel    sync.Once
 }
 
 func newUsageCountdownContext(checks int64) *usageCountdownContext {
 	ctx := &usageCountdownContext{
-		Context: context.Background(), done: make(chan struct{}),
+		Context: context.Background(), finished: make(chan struct{}),
 	}
 	ctx.remaining.Store(checks)
 	return ctx
@@ -28,13 +28,13 @@ func newUsageCountdownContext(checks int64) *usageCountdownContext {
 
 func (c *usageCountdownContext) Err() error {
 	if c.remaining.Add(-1) < 0 {
-		c.cancel.Do(func() { close(c.done) })
+		c.cancel.Do(func() { close(c.finished) })
 		return context.Canceled
 	}
 	return nil
 }
 
-func (c *usageCountdownContext) Done() <-chan struct{} { return c.done }
+func (c *usageCountdownContext) Done() <-chan struct{} { return c.finished }
 
 func TestGetSessionUsageStopsDuringInMemoryAggregation(t *testing.T) {
 	database := testDB(t)
