@@ -3416,6 +3416,19 @@ func TestSaveVectorSetupPreservesSettings(t *testing.T) {
 			_, err = toml.DecodeFile(path, &saved)
 			require.NoError(t, err)
 			assert.Equal(t, expected, saved)
+			for _, disabled := range []bool{true, false} {
+				require.NoError(t, cfg.SetVectorDisabled(disabled))
+				section := expected["vector"].(map[string]any)
+				if disabled {
+					section["enabled"] = false
+				} else {
+					delete(section, "enabled")
+				}
+				saved = nil
+				_, err = toml.DecodeFile(path, &saved)
+				require.NoError(t, err)
+				assert.Equal(t, expected, saved)
+			}
 		})
 	}
 }
