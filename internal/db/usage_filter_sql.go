@@ -48,7 +48,7 @@ func BuildUsageSessionFilter(f UsageFilter, b *QueryBuilder, sessionID string) [
 		preds = append(preds, "s.user_message_count >= "+b.Add(f.MinUserMessages))
 	}
 	scope := NormalizeAutomatedScope(f.AutomatedScope, f.ExcludeAutomated)
-	falseLiteral := b.Dialect.falseLiteral
+	falseLiteral := b.Dialect.FalseLiteral()
 	automated := "COALESCE(s.is_automated, " + falseLiteral + ")"
 	if f.ExcludeOneShot {
 		pred := "s.user_message_count > 1"
