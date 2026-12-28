@@ -236,16 +236,20 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		assert.Equal(t, "1:0:2", cursor)
 	})
 	t.Run("large rows packed byte bound", func(t *testing.T) {
+		origPacked := toolSubstringPackedBatchBytes
+		toolSubstringPackedBatchBytes = 128 << 10
+		t.Cleanup(func() { toolSubstringPackedBatchBytes = origPacked })
+
 		d := testDB(t)
 		ctx := t.Context()
 		seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
 		// Random text over 64 symbols has almost no repeated trigrams, so
-		// packing keeps each 8 KiB row as is. 128 rows reach the 1 MiB packed
-		// budget; the 64 MiB raw bound alone would take all 160.
+		// packing keeps each 8 KiB row as is. 16 rows reach the 128 KiB packed
+		// budget; the 64 MiB raw bound alone would take all 20.
 		const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
 		rng := rand.New(rand.NewPCG(1, 2))
 		body := make([]byte, 8192)
-		for range 160 {
+		for range 20 {
 			for i := range body {
 				body[i] = alphabet[rng.IntN(len(alphabet))]
 			}
@@ -259,7 +263,7 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		require.True(t, pending)
 		builder := NewToolSubstringBuilder()
 		var cursor string
-		for _, want := range []string{"1:0:128", "1:0:160"} {
+		for _, want := range []string{"1:0:16", "1:0:20"} {
 			done, err := BuildToolSubstringBatch(ctx, d.Writer(), builder)
 			require.NoError(t, err)
 			require.False(t, done)

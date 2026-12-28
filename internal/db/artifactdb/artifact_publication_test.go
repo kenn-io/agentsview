@@ -1295,7 +1295,7 @@ func TestOpenBackfillsCheckpointFloorFromLegacyHeadWhenStoreIsEmpty(t *testing.T
 }
 
 func TestArtifactPublicationExportCardinalityIsQueueBounded(t *testing.T) {
-	for _, unrelated := range []int{20, 2000} {
+	for _, unrelated := range []int{2, 20} {
 		t.Run(strconv.Itoa(unrelated), func(t *testing.T) {
 			database := testDB(t)
 			coretest.SeedArtifactOrigin(t, database.DB)
@@ -1314,6 +1314,15 @@ func TestArtifactPublicationExportCardinalityIsQueueBounded(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, pending, 1)
 			assert.Equal(t, "dirty", pending[0].SessionID)
+
+			rows, err := database.Reader().QueryContext(t.Context(),
+				"EXPLAIN QUERY PLAN "+pendingArtifactExportsSQL, 1)
+			require.NoError(t, err)
+			defer rows.Close()
+			plan := coretest.ExplainQueryPlanDetails(t, rows)
+			require.Len(t, plan, 1, "only the export queue may be read, already in order")
+			assert.Contains(t, plan[0], "SEARCH artifact_export_queue")
+			assert.Contains(t, plan[0], "idx_artifact_export_queue_pending (pending=?)")
 		})
 	}
 }

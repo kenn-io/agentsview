@@ -57,7 +57,7 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
 	_, err := conversationdb.New(d.DB).EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
-	const hostSessions = db.MaxSessionLimit + 7
+	hostSessions := conversationdb.ChangeStreamPageSize + 7
 	for i := range hostSessions {
 		require.NoError(t, d.UpsertSession(ctx, db.Session{
 			ID: fmt.Sprintf("devbox~%04d", i), Project: "project", Machine: "devbox", Agent: "claude",

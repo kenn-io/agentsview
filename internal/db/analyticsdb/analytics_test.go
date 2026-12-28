@@ -3503,8 +3503,8 @@ func TestGetAnalyticsTopSessions(t *testing.T) {
 	})
 
 	t.Run("ByDurationRanksByActiveDurationInGoFallback", func(t *testing.T) {
-		writes := make([]db.SessionBatchWrite, 0, 202)
-		for i := range 201 {
+		writes := make([]db.SessionBatchWrite, 0, 22)
+		for i := range 21 {
 			id := fmt.Sprintf("dst-wall-%03d", i)
 			writes = append(writes, db.SessionBatchWrite{
 				Session: db.Session{

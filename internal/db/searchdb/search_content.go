@@ -1607,8 +1607,9 @@ const SemanticOverfetchMin = 200
 // double its fetch. Starting from
 // SemanticOverfetchMin, the cap allows at most six fetches. It equals
 // sqlite-vec's KNN ceiling, and it also bounds the KNN and hydration work
-// that PostgreSQL and ClickHouse would otherwise do for large limits.
-const maxActivityExpansionCandidates = 4096
+// that PostgreSQL and ClickHouse would otherwise do for large limits. It is a
+// variable so tests can reach the cap with a few hits.
+var maxActivityExpansionCandidates = 4096
 
 // SelectSurvivingVectorHits returns the ranked vector hits that pass the
 // filter's session scope. When an activity cutoff rejects hits and leaves

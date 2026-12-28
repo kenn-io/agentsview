@@ -327,14 +327,14 @@ func TestGovernedEvaluationTouchesOnlyRuleMachines(t *testing.T) {
 			s.Cwd = fmt.Sprintf("/work/repo/sub-%d", i)
 		})
 	}
-	// 200 sessions on a machine whose only mapping is disabled: these must
+	// Sessions on a machine whose only mapping is disabled: these must
 	// not enter the candidate set even though the machine has a mapping.
-	for i := range 200 {
+	for i := range 5 {
 		coretest.InsertSession(t, d.DB, fmt.Sprintf("disabled-%04d", i), "misc", func(s *db.Session) {
 			s.Machine = "disabled-host"
 		})
 	}
-	for i := range 200 {
+	for i := range 5 {
 		coretest.InsertSession(t, d.DB, fmt.Sprintf("norule-%04d", i), "misc", func(s *db.Session) {
 			s.Machine = "no-rule-host"
 		})

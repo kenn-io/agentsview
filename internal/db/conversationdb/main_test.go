@@ -7,7 +7,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	// Keep the limit that tests cross with real rows small.
+	// Keep the limits that tests cross with real rows small.
+	ChangeStreamPageSize = 20
 	conversationPruneRowidBatch = 40
 	coretest.Main(m)
 }

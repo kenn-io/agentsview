@@ -177,7 +177,7 @@ func TestListStoredSourcePathHintsBatchesRootsWithoutTruncating(t *testing.T) {
 			want = append(want, path)
 		}
 	}
-	for i := range 250 {
+	for i := range 20 {
 		path := filepath.Join(base, "unrelated", fmt.Sprintf("%03d.jsonl", i))
 		seeds = append(seeds, storedSourcePathSeed{
 			id:    fmt.Sprintf("claude:unrelated-%03d", i),

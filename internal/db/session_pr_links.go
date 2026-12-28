@@ -418,13 +418,16 @@ const (
 	prLinksBackfillVersion    = "1"
 	PRLinksBackfillScopeAll   = "all"
 	PRLinksBackfillScopeTools = "tools"
-	prLinksBackfillBatchSize  = 256
 
 	// This versions derived links independently of provider parser output.
 	// Increment it to queue a refresh from retained prompts and tool calls.
 	PRLinksDerivationVersionKey = "pr_links_derivation_version"
 	prLinksDerivationVersion    = 2
 )
+
+// prLinksBackfillBatchSize bounds the sessions one backfill transaction
+// rewrites. It is a variable so tests can cross a batch with a few sessions.
+var prLinksBackfillBatchSize = 256
 
 func FormatPRLinksBackfillState(scope, cursor string) string {
 	return prLinksBackfillVersion + ":" + scope + ":" + cursor

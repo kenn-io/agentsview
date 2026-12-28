@@ -29,6 +29,10 @@ const (
 	changeStreamPositionKind    = "changes"
 )
 
+// ChangeStreamPageSize bounds the changes of each kind in one change stream
+// batch. It is a variable so tests can span several pages with a few rows.
+var ChangeStreamPageSize = db.MaxSessionLimit
+
 type changeStreamPosition struct {
 	Version      int    `json:"version"`
 	Kind         string `json:"kind"`
@@ -213,8 +217,8 @@ type changeStreamMessageRow struct {
 }
 
 // ReadChangeStream returns the changes published after cursor in one read
-// snapshot: at most MaxSessionLimit message and session-state changes, at most
-// MaxSessionLimit session usage changes, and at most MaxSessionLimit messages
+// snapshot: at most ChangeStreamPageSize message and session-state changes, at most
+// ChangeStreamPageSize session usage changes, and at most ChangeStreamPageSize messages
 // whose own usage changed without a conversation revision. An empty cursor, one from another
 // database generation, or one this archive did not issue restarts from the
 // beginning. Every session a change touches is reported with its current
@@ -358,7 +362,7 @@ func readChangeStreamConversationTx(
 		 WHERE c.revision > ?
 		UNION ALL SELECT 'session',session_id,'',revision,'',NULL,deleted,0,''
 		 FROM conversation_session_changes WHERE revision > ?
-		ORDER BY 4 LIMIT ?`, after, after, db.MaxSessionLimit+1)
+		ORDER BY 4 LIMIT ?`, after, after, ChangeStreamPageSize+1)
 	if err != nil {
 		return page, false, fmt.Errorf("reading conversation changes: %w", err)
 	}
@@ -366,7 +370,7 @@ func readChangeStreamConversationTx(
 	count := 0
 	more := false
 	for rows.Next() {
-		if count == db.MaxSessionLimit {
+		if count == ChangeStreamPageSize {
 			more = true
 			break
 		}
@@ -398,7 +402,7 @@ func readChangeStreamMessageUsageTx(
 		 COALESCE(m.model,''),c.usage_revision
 		 FROM conversation_messages c LEFT JOIN messages m ON m.session_id=c.session_id AND m.ordinal=c.ordinal
 		 WHERE c.usage_revision > ? AND c.removed=0 AND c.revision <= ?
-		 ORDER BY c.usage_revision LIMIT ?`, after, conversationAfter, db.MaxSessionLimit+1)
+		 ORDER BY c.usage_revision LIMIT ?`, after, conversationAfter, ChangeStreamPageSize+1)
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("reading message usage changes: %w", err)
 	}
@@ -407,7 +411,7 @@ func readChangeStreamMessageUsageTx(
 	var last int64
 	more := false
 	for rows.Next() {
-		if len(out) == db.MaxSessionLimit {
+		if len(out) == ChangeStreamPageSize {
 			more = true
 			break
 		}
@@ -430,7 +434,7 @@ func readChangeStreamUsageTx(
 	ctx context.Context, tx *sql.Tx, after int64, sessionIDs map[string]struct{},
 ) (int64, bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT session_id,revision FROM usage_session_changes
-		WHERE revision > ? AND session_id != '' ORDER BY revision LIMIT ?`, after, db.MaxSessionLimit+1)
+		WHERE revision > ? AND session_id != '' ORDER BY revision LIMIT ?`, after, ChangeStreamPageSize+1)
 	if err != nil {
 		return 0, false, fmt.Errorf("reading usage changes: %w", err)
 	}
@@ -439,7 +443,7 @@ func readChangeStreamUsageTx(
 	count := 0
 	more := false
 	for rows.Next() {
-		if count == db.MaxSessionLimit {
+		if count == ChangeStreamPageSize {
 			more = true
 			break
 		}
@@ -616,8 +620,8 @@ func (store *Conversation) computeChangeStreamUsageTx(
 		return fmt.Errorf("loading pricing: %w", err)
 	}
 	resolver := export.NewPricingResolver(pricing)
-	for start := 0; start < len(ids); start += db.MaxSessionLimit {
-		chunk := ids[start:min(start+db.MaxSessionLimit, len(ids))]
+	for start := 0; start < len(ids); start += ChangeStreamPageSize {
+		chunk := ids[start:min(start+ChangeStreamPageSize, len(ids))]
 		accum := make(map[string]*usagedb.SessionExportUsageAccum, len(chunk))
 		for _, id := range chunk {
 			accum[id] = usagedb.NewSessionExportUsageAccum()

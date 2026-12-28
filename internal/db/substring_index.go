@@ -114,7 +114,6 @@ const (
 	toolSubstringVersion          = "1"
 	toolSubstringReady            = toolSubstringVersion + ":ready"
 	toolSubstringSmallBatchBytes  = 1 << 20
-	toolSubstringPackedBatchBytes = toolSubstringSmallBatchBytes
 	toolSubstringPackMinBytes     = 8 << 10
 	toolSubstringLargeHashTrigger = 64 << 10
 	toolSubstringBuildHashSize    = 12 << 20
@@ -128,8 +127,9 @@ const (
 // once it has queued toolSubstringPackedBatchBytes for SQLite. Serial unit
 // tests shrink them and must not call t.Parallel().
 var (
-	ToolSubstringBatchRows             = 1024
-	toolSubstringLargeBatchBytes int64 = 64 << 20
+	ToolSubstringBatchRows              = 1024
+	toolSubstringLargeBatchBytes  int64 = 64 << 20
+	toolSubstringPackedBatchBytes       = toolSubstringSmallBatchBytes
 )
 
 // SetToolSubstringBatchRowsForTest overrides ToolSubstringBatchRows so tests

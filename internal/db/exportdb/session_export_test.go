@@ -1375,23 +1375,17 @@ func TestSessionSummaryExportDoesNotFallbackWorktreeWithoutPathMatch(t *testing.
 func TestSessionSummaryExportDefaultLimitIsMaxSessionLimit(t *testing.T) {
 	t.Parallel()
 	d := New(analyticsdb.New(usagedb.New(coretest.TestSessionExportDB(t))))
-	for i := range db.MaxSessionLimit + 1 {
-		coretest.InsertExportSession(t, d.DB, db.Session{
-			ID:               "default-limit-" + sortableInt(i),
-			Project:          "limit",
-			Machine:          "local",
-			Agent:            "claude",
-			StartedAt:        coretest.Ptr("2026-05-01T00:00:00Z"),
-			EndedAt:          coretest.Ptr("2026-05-01T00:00:00Z"),
-			MessageCount:     1,
-			UserMessageCount: 1,
-		})
+	for _, tc := range []struct{ limit, want int }{
+		{-1, db.MaxSessionLimit},
+		{0, db.MaxSessionLimit},
+		{2, 2},
+		{db.MaxSessionLimit, db.MaxSessionLimit},
+		{db.MaxSessionLimit + 1, db.MaxSessionLimit},
+	} {
+		opts, _, _, _, err := d.normalizeSessionExportRequest(SessionExportOptions{Limit: tc.limit}, false)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, opts.Limit, "limit %d", tc.limit)
 	}
-
-	result, err := d.ExportSessionSummaries(t.Context(), SessionExportOptions{})
-	require.NoError(t, err, "ExportSessionSummaries")
-	assert.Len(t, result.Rows, db.MaxSessionLimit)
-	assert.NotEmpty(t, result.NextCursor)
 }
 
 func TestSessionExportCursorEmbedsSnapshotAndPaginatesStably(t *testing.T) {

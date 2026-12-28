@@ -471,14 +471,14 @@ func TestUsageRollupInstallsInBoundedBatches(t *testing.T) {
 				require.NotNil(t, cancelledCall)
 				<-cancelledCall.done
 				require.NoError(t, cancelledCall.err)
-				assert.Equal(t, []int{256}, sizes)
-				assert.Equal(t, 256, usageCacheCount(t, cache, "usage_rollup_installs"))
+				assert.Equal(t, []int{usageFillInstallBatchSize}, sizes)
+				assert.Equal(t, usageFillInstallBatchSize, usageCacheCount(t, cache, "usage_rollup_installs"))
 				_, _, err = cache.Rollup.Ensure(t.Context(), snapshot, fills,
 					export.NewPricingResolver(snapshot.PricingRows))
 			}
 			require.NoError(t, err)
-			assert.Equal(t, []int{256, 1}, sizes)
-			assert.Equal(t, 257, usageCacheCount(t, cache, "usage_rollup_installs"))
+			assert.Equal(t, []int{usageFillInstallBatchSize, 1}, sizes)
+			assert.Equal(t, usageFillInstallBatchSize+1, usageCacheCount(t, cache, "usage_rollup_installs"))
 			result, err := database.GetDailyUsage(t.Context(), UsageFilter{
 				From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 			})
@@ -487,7 +487,7 @@ func TestUsageRollupInstallsInBoundedBatches(t *testing.T) {
 			for _, day := range result.Daily {
 				total += day.InputTokens
 			}
-			assert.Equal(t, 257, total)
+			assert.Equal(t, usageFillInstallBatchSize+1, total)
 		})
 	}
 }

@@ -283,8 +283,9 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	// Keep the limit that tests cross with real bytes small.
+	// Keep the limits that tests cross with real data small.
 	walJournalSizeLimitBytes = 4 << 20
+	prLinksBackfillBatchSize = 8
 	var err error
 	testDBFixtureTempDir, err = os.MkdirTemp("", "agentsview-db-fixtures-*")
 	if err != nil {

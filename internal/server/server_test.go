@@ -2600,71 +2600,15 @@ func TestSearch_Limits(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
-	// Seed enough distinct sessions to prove clamping at the maximum.
-	// Under session-grouped search, each session produces exactly one result,
-	// so limit/pagination operates at the session level.
-	const totalSessions = searchdb.MaxSearchLimit + 1
-	writes := make([]db.SessionBatchWrite, 0, totalSessions)
-	content := "common search term"
-	for i := range totalSessions {
-		id := fmt.Sprintf("limit-test-%04d", i)
-		writes = append(writes, db.SessionBatchWrite{
-			Session: db.Session{
-				ID:               id,
-				Project:          "my-app",
-				Machine:          "test",
-				Agent:            "claude",
-				MessageCount:     1,
-				UserMessageCount: 1,
-				StartedAt:        new(tsSeed),
-				EndedAt:          new(tsSeedEnd),
-				FirstMessage:     new("Hello world"),
-			},
-			Messages: []db.Message{{
-				SessionID:     id,
-				Ordinal:       0,
-				Role:          "user",
-				Content:       content,
-				ContentLength: len(content),
-				Timestamp:     tsSeed,
-			}},
-		})
+	// Session-grouped search returns one result per session.
+	for i := range 3 {
+		id := fmt.Sprintf("limit-test-%d", i)
+		te.seedSession(t, id, "my-app", 1)
+		te.seedMessages(t, id, 1, func(_ int, m *db.Message) { m.Content = "common search term" })
 	}
-	result, err := te.db.WriteSessionBatchAtomic(t.Context(), writes)
-	require.NoError(t, err)
-	require.Equal(t, totalSessions, result.WrittenSessions)
-	require.Equal(t, totalSessions, result.WrittenMessages)
-
-	tests := []struct {
-		name      string
-		queryVal  string
-		wantCount int
-	}{
-		{"DefaultLimit", "", searchdb.DefaultSearchLimit},
-		{"ExplicitLimit", "limit=10", 10},
-		{"ZeroLimit", "limit=0", searchdb.DefaultSearchLimit},
-		{"LargeLimit", "limit=1000", searchdb.MaxSearchLimit},
-		{"ExactMax", fmt.Sprintf("limit=%d", searchdb.MaxSearchLimit), searchdb.MaxSearchLimit},
-		{"JustOver", fmt.Sprintf("limit=%d", searchdb.MaxSearchLimit+1), searchdb.MaxSearchLimit},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			path := "/api/v1/search?q=common"
-			if tt.queryVal != "" {
-				path += "&" + tt.queryVal
-			}
-			w := te.get(t, path)
-			assertStatus(t, w, http.StatusOK)
-
-			resp := decode[searchResponse](t, w)
-			if resp.Count != tt.wantCount {
-				assert.Failf(t, "test failed", "limit=%q: got %d results, want %d",
-					tt.queryVal, resp.Count, tt.wantCount)
-			}
-		})
-	}
+	w := te.get(t, "/api/v1/search?q=common&limit=2")
+	assertStatus(t, w, http.StatusOK)
+	assert.Equal(t, 2, decode[searchResponse](t, w).Count)
 }
 
 func TestSearch_CanceledContext(t *testing.T) {

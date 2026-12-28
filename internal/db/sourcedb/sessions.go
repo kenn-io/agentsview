@@ -891,7 +891,9 @@ func (store *Source) ListActiveDescendantSessionSourcePaths(
 	return paths, nil
 }
 
-const storedSourcePathHintRootBatchSize = 100
+// storedSourcePathHintRootBatchSize bounds the roots in one hint query. It is
+// a variable so tests can cross a batch with a few roots.
+var storedSourcePathHintRootBatchSize = 100
 
 // WatchReconcileSourcePageSize bounds each watcher reconciliation ownership
 // page. The engine releases every page before requesting the next one, so its
@@ -1476,7 +1478,7 @@ func deleteSessionSourceBaselinesAcrossMachinesTx(
 // statements keeps the unchanged path from allocating one prepared-statement
 // exec per archived source. The chunk keeps the bind-variable count well under
 // SQLite's default limit regardless of the caller's page size.
-const baselinePairChunk = 200
+var baselinePairChunk = 200
 
 // buildSourcePairFilter renders a row-value IN clause matching each non-empty
 // (agent, file_path) pair and returns the SQL fragment plus its bind arguments

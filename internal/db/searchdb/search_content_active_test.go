@@ -173,13 +173,16 @@ func (s *activityVectorSearcher) PrepareSemanticSearch(context.Context, string) 
 }
 
 func TestSearchContentActivityCandidateExpansion(t *testing.T) {
+	origMax := maxActivityExpansionCandidates
+	maxActivityExpansionCandidates = 900
+	t.Cleanup(func() { maxActivityExpansionCandidates = origMax })
 	d := testDB(t)
 	for _, fixture := range []struct {
 		id, content string
 		count       int
 	}{
-		{"active", "unrelated", 6400},
-		{"idle", "older text", 6403},
+		{"active", "unrelated", 1000},
+		{"idle", "older text", 1003},
 	} {
 		messages := make([]db.Message, 0, fixture.count)
 		for i := range fixture.count {
@@ -204,9 +207,9 @@ func TestSearchContentActivityCandidateExpansion(t *testing.T) {
 	}{
 		{"boundary", db.VectorHit{SessionID: "active"}, 200, 1, activityCutoff, "", []int{0, 1, 2}, []int{200, 400}},
 		{"collapsed chunks", db.VectorHit{SessionID: "active"}, 1, 200, activityCutoff, "", []int{0, 1, 2}, []int{200, 400, 800}},
-		{"fetch budget exhausted", db.VectorHit{SessionID: "active"}, 6400, 1, activityCutoff, "", nil, []int{200, 400, 800, 1600, 3200, 4096}},
+		{"fetch budget exhausted", db.VectorHit{SessionID: "active"}, 1000, 1, activityCutoff, "", nil, []int{200, 400, 800, 900}},
 		{"all active", db.VectorHit{SessionID: "active"}, 200, 1, epochCutoff, "", nil, []int{200, 400}},
-		{"sparse project without activity rejection", db.VectorHit{SessionID: "idle", Ordinal: 3}, 6400, 1, activityCutoff, "project-b", nil, []int{200}},
+		{"sparse project without activity rejection", db.VectorHit{SessionID: "idle", Ordinal: 3}, 1000, 1, activityCutoff, "project-b", nil, []int{200}},
 	} {
 		modes := []string{"semantic"}
 		if tc.name == "boundary" {

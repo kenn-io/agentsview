@@ -647,7 +647,7 @@ func TestUsageNotificationRefreshChunks(t *testing.T) {
 }
 
 func TestUsageNotificationLargeBurstBoundsOverflow(t *testing.T) {
-	for _, count := range []int{4096, 20000} {
+	for _, count := range []int{4 * usageFillNotificationCapacity, 20 * usageFillNotificationCapacity} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			database := testDB(t)
 			seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
@@ -679,7 +679,7 @@ func TestUsageNotificationLargeBurstBoundsOverflow(t *testing.T) {
 			database.UsageCache.NotifySessions(ids)
 			appendLiveWriteMessage(t, database, "session", "2026-08-10T10:00:00Z", 1, 7)
 			cache.Fill.mu.Lock()
-			assert.Len(t, cache.Fill.Overflow, 1024, "burst retained an unbounded overflow")
+			assert.Len(t, cache.Fill.Overflow, usageFillNotificationCapacity, "burst retained an unbounded overflow")
 			cache.Fill.mu.Unlock()
 			assert.EqualValues(t, 1, leases.Load(), "overflow acquired a second lease while a batch was in flight")
 			release <- struct{}{}

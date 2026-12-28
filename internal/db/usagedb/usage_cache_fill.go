@@ -20,15 +20,21 @@ import (
 
 const (
 	usageFillMaxAttempts          = 3
-	usageFillInstallBatchSize     = 256
 	UsageFillShardMinSessions     = 1024
 	usageCursorCopyBatchSize      = 1_000
 	usageFillNotificationDebounce = 100 * time.Millisecond
-	usageFillNotificationCapacity = 1024
 	// Readers use only relative order within a session. Separate ranges keep
 	// appends to one fact kind from moving facts of another kind.
 	usageActivityFactBase = 1 << 29
 	usageEventFactBase    = 1 << 30
+)
+
+// Batch and queue limits. They are variables so tests can cross them with a
+// few rows.
+var (
+	usageFillInstallBatchSize     = 256
+	usageFillNotificationCapacity = 1024
+	usageFactSpoolBatchSize       = 1_000
 )
 
 var errUsageCacheSourceChanged = errors.New("usage cache source archive changed")
@@ -823,8 +829,6 @@ func extractUsageEventFacts(
 	}
 	return rows.Err()
 }
-
-const usageFactSpoolBatchSize = 1_000
 
 type usageFactSpoolRow struct {
 	sessionID string

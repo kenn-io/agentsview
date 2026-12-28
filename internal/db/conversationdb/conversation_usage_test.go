@@ -153,7 +153,7 @@ func TestChangeStreamSendsEditedMessageOnceBehindUsageBacklog(t *testing.T) {
 	_, err := d.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := make([]db.Message, db.MaxSessionLimit+2)
+	msgs := make([]db.Message, ChangeStreamPageSize+2)
 	for i := range msgs {
 		msgs[i] = db.Message{
 			SessionID: "chat", Ordinal: i, Role: "assistant", Content: "reply " + strconv.Itoa(i),
@@ -164,7 +164,7 @@ func TestChangeStreamSendsEditedMessageOnceBehindUsageBacklog(t *testing.T) {
 	head, err := d.ReadChangeStreamHead(t.Context())
 	require.NoError(t, err)
 
-	// Ordinals 1 through 501 change usage only, then ordinal 0 changes both
+	// Every ordinal after 0 changes usage only, then ordinal 0 changes both
 	// text and usage.
 	for i := 1; i < len(msgs); i++ {
 		msgs[i].TokenUsage = []byte(`{"input_tokens":10,"output_tokens":1}`)
@@ -215,7 +215,7 @@ func TestChangeStreamReplaysSessionsThatPredateUsageJournal(t *testing.T) {
 	d := New(dCore)
 	_, err = d.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
-	want := make([]string, db.MaxSessionLimit+1)
+	want := make([]string, ChangeStreamPageSize+1)
 	for i := range want {
 		want[i] = "empty-" + strconv.Itoa(i)
 		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: want[i], Project: "sample", Machine: "local", Agent: "codex"}))

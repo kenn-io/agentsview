@@ -20,7 +20,7 @@ import (
 )
 
 func TestFrictionPendingDatesSeeksActivityWindow(t *testing.T) {
-	for _, history := range []int{1, 1024} {
+	for _, history := range []int{1, 8} {
 		t.Run(strconv.Itoa(history), func(t *testing.T) {
 			d := testDB(t)
 			for i := range history {
@@ -576,7 +576,7 @@ func TestFrictionSubjectsAcrossMissingMidnight(t *testing.T) {
 }
 
 func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
-	for _, history := range []int{1, 1024} {
+	for _, history := range []int{1, 8} {
 		t.Run(strconv.Itoa(history), func(t *testing.T) {
 			d := testDB(t)
 			for i := range history {

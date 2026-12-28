@@ -93,6 +93,13 @@ func (store *Artifact) CountPendingArtifactExports(ctx context.Context) (int, er
 	return count, nil
 }
 
+const pendingArtifactExportsSQL = `
+	SELECT session_id, enqueued_at, generation
+	FROM artifact_export_queue
+	WHERE pending = 1
+	ORDER BY enqueued_at, session_id
+	LIMIT ?`
+
 // PendingArtifactExports returns the oldest bounded page of dirty local
 // sessions. Reading work never acknowledges it.
 func (store *Artifact) PendingArtifactExports(
@@ -101,12 +108,7 @@ func (store *Artifact) PendingArtifactExports(
 	if err := validateArtifactQueueLimit(limit); err != nil {
 		return nil, err
 	}
-	rows, err := store.Reader().QueryContext(ctx, `
-		SELECT session_id, enqueued_at, generation
-		FROM artifact_export_queue
-		WHERE pending = 1
-		ORDER BY enqueued_at, session_id
-		LIMIT ?`, limit)
+	rows, err := store.Reader().QueryContext(ctx, pendingArtifactExportsSQL, limit)
 	if err != nil {
 		return nil, fmt.Errorf("reading artifact export queue: %w", err)
 	}

@@ -744,7 +744,7 @@ func TestUsageJournaledRefreshDiagnostics(t *testing.T) {
 func TestUsageJournaledPartialRefresh(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	for i := range 260 {
+	for i := range usageFillInstallBatchSize + 4 {
 		seedJournaledUsage(t, database, fmt.Sprintf("session-%03d", i))
 	}
 	filter := UsageFilter{Timezone: "UTC"}

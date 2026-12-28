@@ -19,7 +19,7 @@ func TestChangeStreamUsageCacheServesLongSessionAcrossPages(t *testing.T) {
 	_, err := d.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "long", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := make([]db.Message, 2*db.MaxSessionLimit+1)
+	msgs := make([]db.Message, 2*ChangeStreamPageSize+1)
 	for i := range msgs {
 		msgs[i] = db.Message{
 			SessionID: "long", Ordinal: i, Role: "assistant", Content: "reply " + strconv.Itoa(i),
@@ -38,8 +38,8 @@ func TestChangeStreamUsageCacheServesLongSessionAcrossPages(t *testing.T) {
 		pages++
 		require.Len(t, batch.Sessions, 1)
 		require.NotNil(t, batch.Sessions[0].Usage)
-		assert.Equal(t, 1001, batch.Sessions[0].Usage.InputTokens, "page %d", pages)
-		assert.Equal(t, 2002, batch.Sessions[0].Usage.OutputTokens, "page %d", pages)
+		assert.Equal(t, len(msgs), batch.Sessions[0].Usage.InputTokens, "page %d", pages)
+		assert.Equal(t, 2*len(msgs), batch.Sessions[0].Usage.OutputTokens, "page %d", pages)
 		for _, message := range batch.Messages {
 			require.NotNil(t, message.Usage, "page %d message %s", pages, message.MessageID)
 			assert.Equal(t, 1, message.Usage.InputTokens)

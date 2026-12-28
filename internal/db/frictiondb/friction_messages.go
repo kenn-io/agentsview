@@ -8,7 +8,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-const (
+// The friction review budget. Variables so tests can cross it with little data.
+var (
 	frictionMaxRows  = 2000
 	frictionMaxBytes = 4 << 20
 )

@@ -7,8 +7,11 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	// Backfill tests seed a few batches of sessions, so keep batches small.
-	usageCacheBackfillBatchSize = 16
+	// Keep the limits that tests cross with real rows small.
+	usageFillInstallBatchSize = 16
+	usageCacheBackfillBatchSize = 8
+	usageFillNotificationCapacity = 64
+	usageFactSpoolBatchSize = 20
 	coretest.Main(m)
 }
 

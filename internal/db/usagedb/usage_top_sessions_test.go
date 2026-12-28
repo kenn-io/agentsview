@@ -57,11 +57,11 @@ func TestUsageTopSessionsConcurrentRefreshLoadsOnlyReturnedMetadata(t *testing.T
 
 func TestUsageTopSessionsLoadsOnlyReturnedMetadata(t *testing.T) {
 	database := testDB(t)
-	for i := range 128 {
+	for i := range 12 {
 		id := fmt.Sprintf("owner-%03d", i)
 		seedJournaledUsage(t, database, id)
 		groupKey := ""
-		if i >= 126 {
+		if i >= 10 {
 			groupKey = "daily:job"
 		}
 		_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET display_name=?, session_name=?, group_key=? WHERE id=?`, fmt.Sprintf("Owner %03d", i), fmt.Sprintf("Report %03d · run", i), groupKey, id)
@@ -83,9 +83,9 @@ func TestUsageTopSessionsLoadsOnlyReturnedMetadata(t *testing.T) {
 		limit   int
 		loaded  []string
 	}{
-		{"individual", false, 1, []string{"Owner 127"}},
+		{"individual", false, 1, []string{"Owner 011"}},
 		{"group", true, 1, nil},
-		{"group and individual", true, 2, []string{"Owner 125"}},
+		{"group and individual", true, 2, []string{"Owner 009"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			loaded = nil
@@ -95,20 +95,20 @@ func TestUsageTopSessionsLoadsOnlyReturnedMetadata(t *testing.T) {
 			assert.Equal(t, tc.loaded, loaded)
 			if tc.grouped {
 				require.Len(t, got, tc.limit+1)
-				assert.Equal(t, "Report 127", got[0].GroupLabel)
-				assert.Equal(t, "Report 127", got[0].DisplayName)
-				assert.Equal(t, int64(255000), got[0].Cost.Microdollars)
+				assert.Equal(t, "Report 011", got[0].GroupLabel)
+				assert.Equal(t, "Report 011", got[0].DisplayName)
+				assert.Equal(t, int64(23000), got[0].Cost.Microdollars)
 				if tc.limit == 2 {
-					assert.Equal(t, "owner-125", got[1].SessionID)
-					assert.Equal(t, "Owner 125", got[1].DisplayName)
-					assert.Equal(t, "Report 125 · run", got[1].SessionName)
+					assert.Equal(t, "owner-009", got[1].SessionID)
+					assert.Equal(t, "Owner 009", got[1].DisplayName)
+					assert.Equal(t, "Report 009 · run", got[1].SessionName)
 					assert.Empty(t, got[1].GroupLabel)
 				}
 			} else {
 				require.Len(t, got, 1)
-				assert.Equal(t, "owner-127", got[0].SessionID)
-				assert.Equal(t, "Owner 127", got[0].DisplayName)
-				assert.Equal(t, "Report 127 · run", got[0].SessionName)
+				assert.Equal(t, "owner-011", got[0].SessionID)
+				assert.Equal(t, "Owner 011", got[0].DisplayName)
+				assert.Equal(t, "Report 011 · run", got[0].SessionName)
 				assert.Empty(t, got[0].GroupLabel)
 			}
 		})

@@ -5084,6 +5084,10 @@ func (store *Analytics) GetAnalyticsTopSessions(
 	return resp, nil
 }
 
+// topSessionsCandidateLimit bounds the rows SQL returns when it can rank them
+// itself. It is a variable so tests can exceed it with a few sessions.
+var topSessionsCandidateLimit = 200
+
 func (store *Analytics) getAnalyticsTopSessionsGo(
 	ctx context.Context, f db.AnalyticsFilter, metric string,
 ) (TopSessionsResponse, error) {
@@ -5120,7 +5124,7 @@ func (store *Analytics) getAnalyticsTopSessionsGo(
 		orderExpr = "message_count DESC, id ASC"
 	}
 
-	limitClause := " LIMIT 200"
+	limitClause := fmt.Sprintf(" LIMIT %d", topSessionsCandidateLimit)
 	if f.HasTimeFilter() || needsGoSort || scoped {
 		limitClause = ""
 	}

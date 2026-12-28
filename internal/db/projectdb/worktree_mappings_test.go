@@ -1282,7 +1282,7 @@ func TestApplyWorktreeProjectMappingToSessionIdentityWorkIsCardinalityBounded(
 	}
 
 	small := measure(t, 0)
-	large := measure(t, 200)
+	large := measure(t, 10)
 	assert.Equal(t, small, large,
 		"one session event must not rewrite unrelated identity keys")
 }

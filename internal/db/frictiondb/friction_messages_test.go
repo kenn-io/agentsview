@@ -43,10 +43,12 @@ func TestGetFrictionMessagesBoundsCompleteHistory(t *testing.T) {
 				}
 			}
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "bounded", msgs))
+			loads := d.MessagesLoads.Load()
 			got, ok, err = d.GetFrictionMessages(t.Context(), "bounded")
 			require.NoError(t, err)
 			assert.False(t, ok, "reject oversized input before hydrating it")
 			assert.Nil(t, got, "never return partial evidence")
+			assert.Equal(t, loads, d.MessagesLoads.Load(), "the transcript was loaded")
 			assert.False(t, FrictionInputFits(msgs), "in-memory rows fail the same budget")
 		})
 	}
@@ -56,7 +58,7 @@ func TestFrictionBudgetCountsDeduplicatedResultOnce(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "dedup", Agent: "codex", Project: "test", Machine: "local"}))
-	output := strings.Repeat("x", 3<<20)
+	output := strings.Repeat("x", frictionMaxBytes*3/4)
 	msgs := []db.Message{{SessionID: "dedup", Role: "assistant", Content: "running", ToolCalls: []db.ToolCall{{ToolName: "Bash", ToolUseID: "call", InputJSON: "{}", ResultContent: output, ResultEvents: []db.ToolResultEvent{{Source: "tool", Status: "errored", Content: output}}}}}}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "dedup", msgs))
 	got, ok, err := d.GetFrictionMessages(t.Context(), "dedup")
@@ -70,7 +72,7 @@ func TestGetFrictionMessagesOmitsDialogueProjection(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	coretest.InsertSession(t, d.DB, "bounded", "test")
-	dialogue := strings.Repeat("x", 3<<20)
+	dialogue := strings.Repeat("x", frictionMaxBytes*3/4)
 	content := dialogue + " [Thinking] ponder"
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "bounded", []db.Message{{
 		SessionID: "bounded", Role: "assistant", Content: content, DialogueText: new(dialogue),

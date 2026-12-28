@@ -470,7 +470,7 @@ func usageSpoolFactValues(t *testing.T, database *sql.DB, query string, args ...
 }
 
 func TestUsageSpoolRetainsOnlyChangedFacts(t *testing.T) {
-	for _, count := range []int{8, 2048} {
+	for _, count := range []int{8, 2*usageFactSpoolBatchSize + 8} {
 		t.Run(fmt.Sprintf("messages=%d", count), func(t *testing.T) {
 			database, cache := usageSpoolExtractionFixture(t, count)
 			activities := make([]db.Message, 3)
@@ -590,17 +590,19 @@ func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
 	})
 
 	t.Run("separate statements", func(t *testing.T) {
-		database, cache := usageSpoolExtractionFixture(t, 1001)
+		// One row more than a full batch in each session.
+		perSession := usageFactSpoolBatchSize + 1
+		database, cache := usageSpoolExtractionFixture(t, perSession)
 		// The extraction orders by session ID, preparing the direct statement first.
 		for _, id := range []string{"a-uncached", "z-uncached"} {
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: id, Project: "project", Machine: coretest.DefaultMachine, Agent: coretest.DefaultAgent}))
-			messages := make([]db.Message, 1001)
+			messages := make([]db.Message, perSession)
 			for i := range messages {
 				messages[i] = db.Message{SessionID: id, Ordinal: i, Role: "assistant", Model: "model", Timestamp: "2026-08-10T09:00:00Z", SourceUUID: fmt.Sprintf("%s-%d", id, i), TokenUsage: json.RawMessage(`{"input_tokens":10}`)}
 			}
 			require.NoError(t, database.InsertMessages(t.Context(), messages))
 		}
-		_, err := database.Writer().Exec(t.Context(), `UPDATE messages SET token_usage='{"input_tokens":99}' WHERE session_id='session' AND ordinal BETWEEN 1 AND 1000`)
+		_, err := database.Writer().Exec(t.Context(), `UPDATE messages SET token_usage='{"input_tokens":99}' WHERE session_id='session' AND ordinal BETWEEN 1 AND ?`, usageFactSpoolBatchSize)
 		require.NoError(t, err)
 		versions := []usageSourceVersion{{SessionID: "a-uncached"}, {SessionID: "session"}, {SessionID: "z-uncached"}}
 		expected, err := cache.Fill.captureFillInstallExpectations(t.Context(), versions)
@@ -610,9 +612,9 @@ func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
 		defer spool.Close()
 		var count int
 		require.NoError(t, spool.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM facts`).Scan(&count))
-		assert.Equal(t, 3002, count)
+		assert.Equal(t, 2*perSession+usageFactSpoolBatchSize, count)
 		require.NoError(t, spool.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM facts WHERE session_id='session'`).Scan(&count))
-		assert.Equal(t, 1000, count)
+		assert.Equal(t, usageFactSpoolBatchSize, count)
 		for i := range versions {
 			versions[i] = extracted[versions[i].SessionID]
 		}
@@ -622,7 +624,7 @@ func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
 		filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
 		got := getDailyUsageRollupForTest(t, database, filter)
 		require.Len(t, got.Daily, 1)
-		assert.Equal(t, 119030, got.Daily[0].InputTokens)
+		assert.Equal(t, 10*(2*perSession+1)+99*usageFactSpoolBatchSize, got.Daily[0].InputTokens)
 		assert.Equal(t, getDailyUsageLegacyForRollupTest(t, database, filter), got)
 	})
 }
@@ -1599,7 +1601,7 @@ func dumpCachedFacts(t *testing.T, cache *UsageCache, sessionID string) [][]any 
 }
 
 func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
-	for _, count := range []int{8, 2048} {
+	for _, count := range []int{8, 2*usageFactSpoolBatchSize + 8} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			database, cache := usageSpoolExtractionFixture(t, count)
 			read := 0
