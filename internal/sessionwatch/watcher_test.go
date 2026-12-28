@@ -3,6 +3,7 @@ package sessionwatch
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -20,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -750,4 +752,59 @@ func TestWatchSourcePersistentError(t *testing.T) {
 		assert.Fail(t, "unexpected update")
 	}
 	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("watch sync error:")), logs.String())
+}
+
+func TestCheckDBForChangesOpenCode(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const id = "opencode:ses_watch"
+	const start = 1700000000000
+	path, seed, writer := opencodefixture.NewDB(t)
+	_, err := writer.ExecContext(ctx, "PRAGMA journal_mode=WAL")
+	require.NoError(t, err)
+	seed.AddProject("proj", "/work/project")
+	seed.AddSession("ses_watch", "proj", "", "Watch", start, start)
+	seed.AddMessage("m1", "ses_watch", start, start, `{"role":"user"}`)
+	seed.AddPart("p1", "m1", "ses_watch", start, start, `{"type":"text","text":"Hello"}`)
+
+	archive := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, archive, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {filepath.Dir(path)}},
+		Machine:   "local", Ephemeral: true, DisableFilesystemProjectDiscovery: true,
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	require.NoError(t, writer.Close())
+	w := New(archive, engine)
+	count, version, ok := archive.GetSessionVersion(ctx, id)
+	require.True(t, ok)
+	require.Equal(t, 1, count)
+	source := engine.FindSourceFile(ctx, id)
+	mtime := engine.SourceMtime(ctx, id)
+	require.NotZero(t, mtime)
+	var pending time.Time
+	poll := func() bool {
+		return w.checkDBForChanges(ctx, id, &count, &version, &source, &mtime, &pending, false, nil)
+	}
+	require.False(t, poll())
+	old := time.Unix(start/1000, 0)
+	require.NoError(t, os.Chtimes(path+"-shm", old, old))
+	require.False(t, poll())
+	info, err := os.Stat(path + "-shm")
+	require.NoError(t, err)
+	assert.True(t, info.ModTime().Equal(old), "idle poll rewrote shared memory")
+	require.True(t, pending.IsZero())
+
+	// No file event reaches the watcher. Polling must still import the reply.
+	writer, err = sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	seed.DB = writer
+	seed.AddMessage("m2", "ses_watch", start+1000, start+1000, `{"role":"assistant"}`)
+	seed.AddPart("p2", "m2", "ses_watch", start+1000, start+1000, `{"type":"text","text":"Reply"}`)
+	require.False(t, poll())
+	require.False(t, pending.IsZero())
+	pending = time.Now().Add(-SyncFallbackDelay)
+	require.True(t, poll())
+	require.Equal(t, 2, count)
 }
