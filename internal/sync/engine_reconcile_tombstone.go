@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // tombstoneMissingWatchSourcesLocked adapts a raw changed-path root list to
@@ -29,12 +30,12 @@ func (e *Engine) tombstoneMissingWatchSourcesLocked(
 			)
 		}
 		var provider parser.Provider
-		if factory := e.sources().providerFactories[plan.agent]; factory != nil {
+		if factory := e.writer.Sources().ProviderFactories[plan.agent]; factory != nil {
 			provider = factory.NewProvider(parser.ProviderConfig{
-				Roots:          e.sources().agentDirs[plan.agent],
-				Machine:        e.machine,
-				SourceMachines: e.sources().sourceMachines[plan.agent],
-				PathRewriter:   e.pathRewriter,
+				Roots:          e.writer.Sources().AgentDirs[plan.agent],
+				Machine:        e.writer.Machine,
+				SourceMachines: e.writer.Sources().SourceMachines[plan.agent],
+				PathRewriter:   e.writer.PathRewriter,
 			})
 		}
 		for _, scope := range plan.plan.Scopes {
@@ -119,7 +120,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 	scopes []reconciliationProviderScope,
 	spool reconciliationSpoolStore,
 ) (deleted int, withheldRoots []string, retErr error) {
-	if e.pathRewriter != nil {
+	if e.writer.PathRewriter != nil {
 		// Remote imports rewrite extraction paths to canonical stored paths in
 		// one direction only. Without a stored-to-local inverse, stat and
 		// provider lookup cannot authoritatively prove source loss.
@@ -137,7 +138,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 	}
 	// Read once per pass, not per scope: the list is bounded by how many
 	// machines the archive holds, which is independent of its session count.
-	archiveMachines, err := e.db.GetMachines(ctx, false, false)
+	archiveMachines, err := e.writer.DB.GetMachines(ctx, false, false)
 	if err != nil {
 		return 0, nil, fmt.Errorf("list archive machines for watch reconciliation: %w", err)
 	}
@@ -162,11 +163,11 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 			}
 		}
 		allProviderRootsCovered := reconciliationCoverageComplete(agentScopes)
-		if factory := e.sources().providerFactories[agent]; factory != nil {
+		if factory := e.writer.Sources().ProviderFactories[agent]; factory != nil {
 			provider = factory.NewProvider(parser.ProviderConfig{
-				Roots: e.sources().agentDirs[agent], Machine: e.machine,
-				SourceMachines: e.sources().sourceMachines[agent],
-				PathRewriter:   e.pathRewriter,
+				Roots: e.writer.Sources().AgentDirs[agent], Machine: e.writer.Machine,
+				SourceMachines: e.writer.Sources().SourceMachines[agent],
+				PathRewriter:   e.writer.PathRewriter,
 			})
 		}
 		if provider != nil &&
@@ -218,7 +219,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 					if err := ctx.Err(); err != nil {
 						return deleted, withheldRoots, err
 					}
-					page, err := e.db.ListActiveSessionSourceOwnershipScopesPage(
+					page, err := e.writer.DB.ListActiveSessionSourceOwnershipScopesPage(
 						ctx, ownershipMachine, agentStr,
 						ownershipScopes, cursor,
 					)
@@ -362,7 +363,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 									// configured scope so a replacement beyond the
 									// narrowed pass stays resolvable.
 									replacementIndex, err = e.buildReconciliationReplacementIndex(
-										ctx, provider, e.sources().agentDirs[agent],
+										ctx, provider, e.writer.Sources().AgentDirs[agent],
 									)
 									if err != nil {
 										return deleted, withheldRoots, fmt.Errorf(
@@ -370,8 +371,8 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 										)
 									}
 									if agent == parser.AgentCodex {
-										reconciliationRuntimeMetricsFor(ctx).
-											codexReplacementIndexBuild()
+										sessionwrite.ReconciliationRuntimeMetricsFor(ctx).
+											CodexReplacementIndexBuild()
 									}
 									ownedReplacementIndex = replacementIndex
 								}
@@ -384,7 +385,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 									"lookup %s reconciliation replacement: %w", agent, lookupErr,
 								)
 							}
-							if found && !sameReconciliationSourcePath(
+							if found && !sessionwrite.SameReconciliationSourcePath(
 								replacement.Path, ownership.FilePath,
 							) {
 								continue
@@ -420,7 +421,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 									}
 									present, lookupErr := spool.ContainsSource(
 										ctx, agent,
-										canonicalReconciliationSourceIdentity(ownership.FilePath),
+										sessionwrite.CanonicalReconciliationSourceIdentity(ownership.FilePath),
 									)
 									if lookupErr != nil {
 										return deleted, withheldRoots, fmt.Errorf(
@@ -438,7 +439,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 										// already tombstoned it.
 										present, lookupErr = spool.ContainsSource(
 											ctx, agent,
-											canonicalReconciliationSourceIdentity(physicalPath),
+											sessionwrite.CanonicalReconciliationSourceIdentity(physicalPath),
 										)
 										if lookupErr != nil {
 											return deleted, withheldRoots, fmt.Errorf(
@@ -494,7 +495,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 								}
 								present, lookupErr := spool.ContainsSourceIdentity(
 									ctx, agent,
-									canonicalReconciliationSourceIdentity(ownership.FilePath),
+									sessionwrite.CanonicalReconciliationSourceIdentity(ownership.FilePath),
 									identity,
 								)
 								if lookupErr != nil {
@@ -569,8 +570,8 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 
 // canonicalProviderStatHashAgent maps an AgentType key to the canonical
 // agent used by the provider_freshness side-table. The side-table is
-// only ever written by recordProviderStatHash via the
-// pendingProviderStatHash.agent field, which is set at the staging site
+// only ever written by RecordProviderStatHash via the
+// PendingProviderStatHash.agent field, which is set at the staging site
 // from the discovered source's AgentType — always AgentCodebuff in the
 // current registry because the Codebuff provider is the sole provider
 // registered with MultiFileStatHash (Freebuff sessions surface with
@@ -602,7 +603,7 @@ func (e *Engine) markSessionSourceMissing(
 	if _, err := e.clearSkipPersistent(ctx, filePath); err != nil {
 		return false, fmt.Errorf("clear source skip cache: %w", err)
 	}
-	if _, err := e.clearSkipPersistent(ctx, providerAgentSkipCacheKey(
+	if _, err := e.clearSkipPersistent(ctx, sessionwrite.ProviderAgentSkipCacheKey(
 		filePath, parser.AgentType(agent),
 	)); err != nil {
 		return false, fmt.Errorf("clear agent source skip cache: %w", err)
@@ -618,12 +619,12 @@ func (e *Engine) markSessionSourceMissing(
 	// digest would short-circuit providerSourceFreshBeforeFingerprint on
 	// the next warm pass and silently skip the source, preventing the
 	// source-missing row from returning to sync eligibility.
-	if err := e.db.DeleteProviderStatHash(
+	if err := e.writer.DB.DeleteProviderStatHash(
 		ctx, canonicalProviderStatHashAgent(agent), filePath,
 	); err != nil {
 		return false, fmt.Errorf("clear provider_freshness: %w", err)
 	}
-	changed, err := e.db.MarkSessionSourceMissing(
+	changed, err := e.writer.DB.MarkSessionSourceMissing(
 		ctx, machine, agent, id, filePath,
 	)
 	if err != nil || !changed {
@@ -642,14 +643,14 @@ func (e *Engine) markSessionSourceMissing(
 // caller persists those records at the correct point in its write ordering.
 func (e *Engine) reconcileSourceMissingMembers(
 	ctx context.Context,
-	members []sourceMissingMember,
+	members []sessionwrite.SourceMissingMember,
 	baseline func(db.SessionSourceOwnership),
 	reject func(db.SessionSourceOwnership),
-) (int, []sourceMissingMember, error) {
+) (int, []sessionwrite.SourceMissingMember, error) {
 	admitted := make([]bool, len(members))
 	for i, member := range members {
 		allowed, err := e.missingMemberTombstoneAllowed(
-			ctx, member.sessionID,
+			ctx, member.SessionID,
 		)
 		if err != nil {
 			return 0, nil, err
@@ -660,32 +661,32 @@ func (e *Engine) reconcileSourceMissingMembers(
 		}
 		if reject != nil {
 			reject(db.SessionSourceOwnership{
-				Machine:  member.machine,
-				Agent:    string(member.agent),
-				ID:       member.sessionID,
-				FilePath: member.filePath,
+				Machine:  member.Machine,
+				Agent:    string(member.Agent),
+				ID:       member.SessionID,
+				FilePath: member.FilePath,
 			})
 		}
 	}
 
 	tombstoned := 0
-	var deferred []sourceMissingMember
+	var deferred []sessionwrite.SourceMissingMember
 	for i, member := range members {
 		if !admitted[i] {
 			continue
 		}
 		ownership := db.SessionSourceOwnership{
-			Machine:  member.machine,
-			Agent:    string(member.agent),
-			ID:       member.sessionID,
-			FilePath: member.filePath,
+			Machine:  member.Machine,
+			Agent:    string(member.Agent),
+			ID:       member.SessionID,
+			FilePath: member.FilePath,
 		}
-		if e.archiveStore != nil {
-			replacement, err := e.db.GetSession(ctx, member.sessionID)
+		if e.writer.ArchiveStore != nil {
+			replacement, err := e.writer.DB.GetSession(ctx, member.SessionID)
 			if err != nil {
 				return tombstoned, deferred, fmt.Errorf(
 					"read replacement source-missing member %s: %w",
-					member.sessionID, err,
+					member.SessionID, err,
 				)
 			}
 			if replacement == nil {
@@ -694,8 +695,8 @@ func (e *Engine) reconcileSourceMissingMembers(
 			}
 		}
 		changed, err := e.markSessionSourceMissing(
-			ctx, member.machine, string(member.agent),
-			member.sessionID, member.filePath,
+			ctx, member.Machine, string(member.Agent),
+			member.SessionID, member.FilePath,
 		)
 		if err != nil {
 			return tombstoned, deferred, err
@@ -721,16 +722,16 @@ func (e *Engine) reconcileCopiedSourceMissingMembers(
 	ctx context.Context,
 	target *db.DB,
 	archivePath string,
-	members []sourceMissingMember,
+	members []sessionwrite.SourceMissingMember,
 ) (int, error) {
 	tombstoned := 0
 	ownerships := make([]db.SessionSourceOwnership, 0, len(members))
 	for _, member := range members {
 		ownerships = append(ownerships, db.SessionSourceOwnership{
-			ID:       member.sessionID,
-			Machine:  member.machine,
-			Agent:    string(member.agent),
-			FilePath: member.filePath,
+			ID:       member.SessionID,
+			Machine:  member.Machine,
+			Agent:    string(member.Agent),
+			FilePath: member.FilePath,
 		})
 	}
 	if err := target.CopySessionSourceOwnershipBaselinesFrom(
@@ -742,31 +743,31 @@ func (e *Engine) reconcileCopiedSourceMissingMembers(
 	}
 	var needsBaseline []db.SessionSourceOwnership
 	for i, member := range members {
-		e.clearSkipInMemory(member.filePath)
-		e.clearSkipInMemory(providerAgentSkipCacheKey(
-			member.filePath, member.agent,
+		e.clearSkipInMemory(member.FilePath)
+		e.clearSkipInMemory(sessionwrite.ProviderAgentSkipCacheKey(
+			member.FilePath, member.Agent,
 		))
 		if err := target.DeleteProviderStatHash(
-			ctx, member.agent, member.filePath,
+			ctx, member.Agent, member.FilePath,
 		); err != nil {
 			return tombstoned, fmt.Errorf(
 				"clear copied source freshness for %s: %w",
-				member.sessionID, err,
+				member.SessionID, err,
 			)
 		}
 		changed, err := target.MarkSessionSourceMissing(
-			ctx, member.machine, string(member.agent),
-			member.sessionID, member.filePath,
+			ctx, member.Machine, string(member.Agent),
+			member.SessionID, member.FilePath,
 		)
 		if err != nil {
 			return tombstoned, fmt.Errorf(
 				"mark copied member %s source-missing: %w",
-				member.sessionID, err,
+				member.SessionID, err,
 			)
 		}
 		if changed {
 			tombstoned++
-			e.invalidateVerifiedSource(member.agent, member.filePath)
+			e.invalidateVerifiedSource(member.Agent, member.FilePath)
 			continue
 		}
 		needsBaseline = append(needsBaseline, ownerships[i])
@@ -792,7 +793,7 @@ func (e *Engine) buildReconciliationReplacementIndex(
 	if err != nil {
 		return nil, err
 	}
-	spool, err := e.reconciliationSpoolFactory(ctx, e.db.Path())
+	spool, err := e.reconciliationSpoolFactory(ctx, e.writer.DB.Path())
 	if err != nil {
 		return nil, err
 	}

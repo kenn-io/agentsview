@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -120,8 +121,8 @@ func TestSyncChangedPathPlanReportsOnlyMtimeCacheSuppression(t *testing.T) {
 		},
 	})
 	t.Cleanup(engine.Close)
-	cacheKey := providerAgentSkipCacheKey(path, parser.AgentCowork)
-	engine.skipCache[cacheKey] = fingerprint.MTimeNS
+	cacheKey := sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentCowork)
+	engine.writer.SkipCache[cacheKey] = fingerprint.MTimeNS
 	file := parser.DiscoveredFile{
 		Path: path, Agent: parser.AgentCowork,
 		ProviderSource: &source, ProviderProcess: true,
@@ -234,7 +235,7 @@ func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) 
 			})
 			t.Cleanup(engine.Close)
 			if tc.cached {
-				engine.skipCache[providerAgentSkipCacheKey(path, parser.AgentCowork)] = fingerprint.MTimeNS
+				engine.writer.SkipCache[sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentCowork)] = fingerprint.MTimeNS
 			}
 			file := parser.DiscoveredFile{
 				Path: path, Agent: parser.AgentCowork,
@@ -378,14 +379,14 @@ func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
 			},
 		})
 		t.Cleanup(engine.Close)
-		engine.skipCache[providerAgentSkipCacheKey(path, parser.AgentCowork)] = fingerprint.MTimeNS
+		engine.writer.SkipCache[sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentCowork)] = fingerprint.MTimeNS
 		file := parser.DiscoveredFile{
 			Path: path, Agent: parser.AgentCowork,
 			ProviderSource: &source, ProviderProcess: true,
 		}
-		metrics := &reconciliationRuntimeMetrics{}
+		metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
 		ctx := context.WithValue(
-			t.Context(), reconciliationMetricsContextKey{}, metrics,
+			t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics,
 		)
 		result, err := engine.SyncChangedPathPlanContext(ctx, ChangedPathPlan{
 			Files: []parser.DiscoveredFile{file},
@@ -393,7 +394,7 @@ func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, result.FilesProcessed)
 		return len(provider.calls), unrelatedDiscoveries,
-			metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses
+			metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses
 	}
 
 	var baselineCalls int

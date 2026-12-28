@@ -354,7 +354,7 @@ func TestLinkSubagentSessionsRefreshesHierarchyDependentFriction(t *testing.T) {
 			require.Len(t, frictionKinds(t, fx.db, "child"), 1)
 
 			if mode == "global" {
-				linked, err := fx.engine.linkSubagentSessions(ctx)
+				linked, err := fx.engine.writer.LinkSubagentSessions(ctx)
 				require.NoError(t, err)
 				assert.Equal(t, 1, linked)
 			} else {

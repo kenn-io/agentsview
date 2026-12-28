@@ -193,7 +193,7 @@ func TestSourceHashSkipMutationWorkIsArchiveCardinalityIndependent(t *testing.T)
 			engine.InjectSkipCache(entries)
 
 			const base = "/archive/session-00000.jsonl?source_hash="
-			insertWork := engine.cacheSkip(base+"new", 2)
+			insertWork := engine.writer.CacheSkip(base+"new", 2)
 			removeWork := engine.clearSkip(t.Context(), base+"new")
 
 			assert.Len(t, engine.SnapshotSkipCache(), cacheSize-1)

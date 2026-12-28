@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -40,13 +40,13 @@ func storedRepositoryTouches(t *testing.T, database *db.DB, sessionID string) ma
 	return result
 }
 
-func rewriteRepositoryTouch(t *testing.T, engine *Engine, write pendingWrite, ordinal int) {
+func rewriteRepositoryTouch(t *testing.T, engine *Engine, write sessionwrite.PendingWrite, ordinal int) {
 	t.Helper()
-	engine.projectIdentityCache = nil
-	write.msgs[ordinal].Content += " rewritten"
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Equal(t, 1, outcome.writtenSessions)
-	require.Zero(t, outcome.failedSessions)
+	engine.writer.ProjectIdentityCache = nil
+	write.Msgs[ordinal].Content += " rewritten"
+	outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+	require.Equal(t, 1, outcome.WrittenSessions)
+	require.Zero(t, outcome.FailedSessions)
 }
 
 func TestRepositoryTouchesRetainDeletedCheckouts(t *testing.T) {
@@ -54,121 +54,6 @@ func TestRepositoryTouchesRetainDeletedCheckouts(t *testing.T) {
 	t.Run("linked worktree", checkLinkedWorktreeTouch)
 	t.Run("local child", checkLocalChildTouch)
 	t.Run("nested checkout", checkNestedCheckoutTouch)
-}
-
-func TestNativeParserRepositoryTouches(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			for _, name := range []string{"app", "lib"} {
-				require.NoError(t, os.MkdirAll(filepath.Join(root, name, ".git"), 0o755))
-				require.NoError(t, os.WriteFile(filepath.Join(root, name, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
-			}
-			const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
-			const start = "2026-07-28T12:00:00Z"
-			const end = "2026-07-28T12:01:00Z"
-			sourceRoot := filepath.Join(root, "sources")
-			var path, content string
-			if agent == parser.AgentClaude {
-				path = filepath.Join(sourceRoot, "project", uuid+".jsonl")
-				content = testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", start, root), testjsonl.ClaudeAssistantJSON([]map[string]any{
-					{"type": "tool_use", "id": "a", "name": "Read", "input": map[string]any{"file_path": filepath.Join(root, "app", "file")}},
-					{"type": "tool_use", "id": "b", "name": "Read", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
-				}, end))
-			} else {
-				path = filepath.Join(sourceRoot, "2026", "07", "28", "rollout-2026-07-28T12-00-00-"+uuid+".jsonl")
-				patch := "*** Begin Patch\n*** Update File: app/file\n@@\n-old\n+new\n*** Update File: lib/file\n@@\n-old\n+new\n*** End Patch"
-				content = testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(uuid, root, "codex_cli_rs", start), testjsonl.CodexMsgJSON("user", "work", start), testjsonl.CodexFunctionCallArgsJSON("apply_patch", map[string]any{"patch": patch}, end))
-			}
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-			provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
-			require.True(t, ok)
-			sources, err := provider.Discover(t.Context())
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-			require.NoError(t, err)
-			require.Len(t, parsed.Results, 1)
-			database := openTestDB(t)
-			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-			t.Cleanup(engine.Close)
-			result := parsed.Results[0].Result
-			outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
-			require.Equal(t, 1, outcome.writtenSessions)
-			require.Zero(t, outcome.failedSessions)
-			rows, err := database.Reader().QueryContext(t.Context(), `SELECT repository_touches FROM tool_calls WHERE session_id=? ORDER BY call_index`, result.Session.ID)
-			require.NoError(t, err)
-			defer rows.Close()
-			var touches []string
-			for rows.Next() {
-				var raw string
-				require.NoError(t, rows.Scan(&raw))
-				touches = append(touches, raw)
-			}
-			require.NoError(t, rows.Err())
-			require.Len(t, touches, 2)
-			assert.Contains(t, touches[0], "example.com/app")
-			assert.Contains(t, touches[1], "example.com/lib")
-		})
-	}
-}
-
-func TestConversationExportRepositoryTouches(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	for _, name := range []string{"app", "lib"} {
-		dir := filepath.Join(root, name, ".git")
-		require.NoError(t, os.MkdirAll(dir, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
-	}
-	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
-	sourceRoot := filepath.Join(root, "sources")
-	path := filepath.Join(sourceRoot, "project", uuid+".jsonl")
-	content := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", "2026-07-28T12:00:00Z", root), testjsonl.ClaudeAssistantJSON([]map[string]any{
-		{"type": "tool_use", "id": "a", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
-		{"type": "tool_use", "id": "b", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(root, "app", "file")}},
-		{"type": "tool_use", "id": "c", "name": "Read", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
-	}, "2026-07-28T12:01:00Z"))
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-	require.NoError(t, err)
-	require.Len(t, parsed.Results, 1)
-	database := openTestDB(t)
-	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	result := parsed.Results[0].Result
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
-	require.Equal(t, 1, outcome.writtenSessions)
-	require.Zero(t, outcome.failedSessions)
-	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
-	require.NoError(t, err)
-	var refs []export.ProjectReference
-	for _, change := range page.Changes {
-		if change.Type == "tool_summary" {
-			refs = change.Repositories
-		}
-	}
-	require.Len(t, refs, 2)
-	assert.Equal(t, "lib", refs[0].DisplayLabel)
-	assert.Equal(t, "app", refs[1].DisplayLabel)
-	var streamed []export.ProjectReference
-	err = database.ExportConversationSession(t.Context(), db.ConversationSessionOptions{SessionID: result.Session.ID, ToolSummaries: true, Repositories: true}, func(record any) error {
-		if change, ok := record.(db.ConversationSessionChange); ok && change.Type == "tool_summary" {
-			streamed = change.Repositories
-		}
-		return nil
-	})
-	require.NoError(t, err)
-	assert.Equal(t, refs, streamed)
 }
 
 func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
@@ -187,13 +72,13 @@ func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start}, msgs: []parser.ParsedMessage{
+	write := sessionwrite.PendingWrite{Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start}, Msgs: []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleUser, Content: "work", Timestamp: start},
 		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start, ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, repo, filepath.Join(worktree, "file"))}}},
 	}}
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Equal(t, 1, outcome.writtenSessions)
-	require.Zero(t, outcome.failedSessions)
+	outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+	require.Equal(t, 1, outcome.WrittenSessions)
+	require.Zero(t, outcome.FailedSessions)
 	var refs []export.ProjectReference
 	require.NoError(t, json.Unmarshal([]byte(storedRepositoryTouches(t, database, "s")[1]), &refs))
 	require.Len(t, refs, 2)
@@ -222,19 +107,19 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	defer e.Close()
 	msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}}}}
-	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: "codex", Machine: "local", Cwd: root}, msgs))
+	require.NoError(t, e.writer.ObserveRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: "codex", Machine: "local", Cwd: root}, msgs))
 	assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[0]))
 	assert.True(t, msgs[0].ToolCalls[0].RepositoryTouches[0].PathExact)
 	assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
 	assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
 	assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
 	foreign := []db.Message{{ToolCalls: []db.ToolCall{{InputJSON: `{"path":"app"}`}}}}
-	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "foreign", Cwd: root}, foreign))
+	require.NoError(t, e.writer.ObserveRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "foreign", Cwd: root}, foreign))
 	assert.Empty(t, foreign[0].ToolCalls[0].RepositoryTouches)
 	if runtime.GOOS != "windows" {
 		for _, path := range []string{`C:\workspace\file`, "C:/workspace/file"} {
 			msgs := []db.Message{{ToolCalls: []db.ToolCall{{FilePath: path}}}}
-			require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "local", Cwd: filepath.Join(root, "app")}, msgs))
+			require.NoError(t, e.writer.ObserveRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "local", Cwd: filepath.Join(root, "app")}, msgs))
 			assert.Empty(t, msgs[0].ToolCalls[0].RepositoryTouches)
 		}
 	}
@@ -253,12 +138,12 @@ func TestRepositoryTouchesKeepSeparateRootsForSameRemote(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute)}, msgs: []parser.ParsedMessage{
+	write := sessionwrite.PendingWrite{Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute)}, Msgs: []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleUser, Content: "work", Timestamp: start},
 		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, filepath.Join(root, "work"), filepath.Join(root, "target", "file"))}}},
 	}}
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
+	outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+	require.Zero(t, outcome.FailedSessions)
 	var before []export.ProjectReference
 	require.NoError(t, json.Unmarshal([]byte(storedRepositoryTouches(t, database, "s")[1]), &before))
 	require.Len(t, before, 2)
@@ -279,60 +164,6 @@ func TestRepositoryTouchesKeepSeparateRootsForSameRemote(t *testing.T) {
 	entry := day.Hours[12].Joint.Projects[day.Hours[12].Usage.ByProject[0].ProjectKey]
 	require.NotNil(t, entry.Identity)
 	assert.Equal(t, "example.com/shared", entry.Identity.NormalizedRemote)
-}
-
-func TestRepositoryTouchWorkingDirectoryPrecedence(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		input string
-		want  string
-	}{
-		{`{"workdir":"dir a","cwd":"dir b","file_path":"file"}`, "dir a"},
-		{`{"workdir":" ","cwd":"dir b","file_path":"file"}`, "dir b"},
-		{`{"working_directory":"dir c","file_path":"file"}`, ""},
-		{`{"workdir":" dir ","file_path":"file"}`, " dir "},
-		{`{"workdir":"dir a","workdir":"dir b","file_path":"file"}`, "dir a"},
-	} {
-		locations := repositoryTouchLocations("root", db.ToolCall{InputJSON: tc.input})
-		if tc.want == "" {
-			assert.Equal(t, []string{filepath.Join("root", "file")}, locations)
-		} else {
-			assert.Equal(t, []string{filepath.Join("root", tc.want), filepath.Join("root", tc.want, "file")}, locations)
-		}
-	}
-}
-
-func TestRepositoryTouchScopeFailureRetriesSessionWrite(t *testing.T) {
-	for _, bulk := range []bool{false, true} {
-		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
-			ctx := t.Context()
-			database := openTestDB(t)
-			raw, err := sql.Open("sqlite3", database.Path())
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = raw.Close() })
-			var salt string
-			require.NoError(t, raw.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='archive_salt'`).Scan(&salt))
-			_, err = raw.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key='archive_salt'`)
-			require.NoError(t, err)
-			engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
-			t.Cleanup(engine.Close)
-			write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "app"}, msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "work"}}}
-			run := func() writeBatchOutcome {
-				if bulk {
-					return engine.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{write}, false)
-				}
-				return engine.writeBatchWithOutcomeContext(ctx, []pendingWrite{write}, syncWriteDefault, true)
-			}
-			result := run()
-			require.ErrorIs(t, result.err, db.ErrArchiveSaltMissing)
-			require.Equal(t, 1, result.failedSessions)
-			_, err = raw.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES('archive_salt',?)`, salt)
-			require.NoError(t, err)
-			result = run()
-			require.NoError(t, result.err)
-			assert.Equal(t, 1, result.writtenSessions)
-		})
-	}
 }
 
 func touchLabels(call db.ToolCall) []string {
@@ -363,15 +194,15 @@ func checkLinkedWorktreeTouch(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute), MessageCount: 2, UserMessageCount: 1}, msgs: []parser.ParsedMessage{
+	write := sessionwrite.PendingWrite{Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute), MessageCount: 2, UserMessageCount: 1}, Msgs: []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleUser, Content: "start", Timestamp: start},
 		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
 			{ToolUseID: "a", ToolName: "read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, filepath.Join(root, "app"), filepath.Join(root, "lib-worktree", "file"))},
 		}},
 	}}
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Equal(t, 1, outcome.writtenSessions)
-	require.Zero(t, outcome.failedSessions)
+	outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+	require.Equal(t, 1, outcome.WrittenSessions)
+	require.Zero(t, outcome.FailedSessions)
 	require.NoError(t, os.Remove(filepath.Join(root, "app", ".git", "config")))
 	require.NoError(t, os.Remove(filepath.Join(root, "app", ".git")))
 	require.NoError(t, os.Remove(filepath.Join(root, "app")))
@@ -384,26 +215,6 @@ func checkLinkedWorktreeTouch(t *testing.T) {
 	assert.Contains(t, touches[1], "example.com/lib")
 }
 
-func TestRepositoryTouchesTranscriptPolicyWorkdir(t *testing.T) {
-	t.Parallel()
-	database := openTestDB(t)
-	database.SetArchiveContent(config.ArchiveContentTranscripts)
-	root := t.TempDir()
-	checkout := filepath.Join(root, "app")
-	require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root}, msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleAssistant, Content: "done", ToolCalls: []parser.ParsedToolCall{{ToolUseID: "call", ToolName: "read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":"file"}`, checkout)}}}}}
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
-	var input, raw sql.NullString
-	require.NoError(t, database.Reader().QueryRowContext(t.Context(), `SELECT input_json,repository_touches FROM tool_calls WHERE session_id='s' AND tool_use_id='call'`).Scan(&input, &raw))
-	assert.False(t, input.Valid)
-	require.True(t, raw.Valid)
-	assert.Contains(t, raw.String, "example.com/app")
-}
-
 func TestRepositoryTouchesAcquireRemote(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
@@ -413,22 +224,22 @@ func TestRepositoryTouchesAcquireRemote(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(3 * time.Minute)}, msgs: []parser.ParsedMessage{
+	write := sessionwrite.PendingWrite{Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(3 * time.Minute)}, Msgs: []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleUser, Content: "first", Timestamp: start},
 		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "file"))}}},
 	}}
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
-	require.Equal(t, 1, outcome.writtenSessions)
+	outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+	require.Zero(t, outcome.FailedSessions)
+	require.Equal(t, 1, outcome.WrittenSessions)
 	configPath := filepath.Join(root, ".git", "config")
 	require.NoError(t, os.WriteFile(configPath, []byte("[remote \"origin\"]\nurl = https://example.com/team/app.git\n"), 0o644))
-	engine.projectIdentityCache = nil
-	write.msgs = append(write.msgs,
+	engine.writer.ProjectIdentityCache = nil
+	write.Msgs = append(write.Msgs,
 		parser.ParsedMessage{Ordinal: 2, Role: parser.RoleUser, Content: "second", Timestamp: start.Add(2 * time.Minute)},
 		parser.ParsedMessage{Ordinal: 3, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(3 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "b", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "other"))}}},
 	)
-	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
+	outcome = engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+	require.Zero(t, outcome.FailedSessions)
 	touches := storedRepositoryTouches(t, database, "s")
 	require.Len(t, touches, 2)
 	assert.Contains(t, touches[1], "example.com/team/app")
@@ -449,9 +260,9 @@ func checkNestedCheckoutTouch(t *testing.T) {
 			require.NoError(t, os.Mkdir(nested, 0o755))
 			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ArchiveContent: policy})
 			t.Cleanup(engine.Close)
-			write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentClaude, Machine: "local", Project: "app", Cwd: root}, msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleAssistant, ToolCalls: []parser.ParsedToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(nested, "file"))}}}}}
-			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-			require.Zero(t, outcome.failedSessions)
+			write := sessionwrite.PendingWrite{Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentClaude, Machine: "local", Project: "app", Cwd: root}, Msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleAssistant, ToolCalls: []parser.ParsedToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(nested, "file"))}}}}}
+			outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+			require.Zero(t, outcome.FailedSessions)
 			require.Contains(t, storedRepositoryTouches(t, database, "s")[0], "example.com/app")
 			require.NoError(t, os.Mkdir(filepath.Join(nested, ".git"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(nested, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/lib.git\n"), 0o644))
@@ -522,7 +333,7 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 					stats := engine.ResyncAll(t.Context(), nil)
 					require.True(t, stats.ArchiveRebuilt)
 				} else {
-					engine.projectIdentityCache = nil
+					engine.writer.ProjectIdentityCache = nil
 					require.NoError(t, engine.ReparsePathsContext(t.Context(), []string{source}))
 				}
 				if checkpoint != "" {
@@ -576,12 +387,12 @@ func checkLocalChildTouch(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute)}, msgs: []parser.ParsedMessage{
+	write := sessionwrite.PendingWrite{Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute)}, Msgs: []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleUser, Content: "work", Timestamp: start},
 		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(child, "file"))}}},
 	}}
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
+	outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+	require.Zero(t, outcome.FailedSessions)
 	require.NoError(t, os.Remove(filepath.Join(child, ".git")))
 	rewriteRepositoryTouch(t, engine, write, 1)
 	touches := storedRepositoryTouches(t, database, "s")
@@ -621,7 +432,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			{ToolName: "run_command", Category: "Bash", InputJSON: `{"CommandLine":"cd lib && ls"}`},
 			{ToolName: "run_command", Category: "Bash", InputJSON: fmt.Sprintf(`{"CommandLine":"go test ./...","Cwd":%q}`, filepath.Join(root, "lib"))},
 		}}}
-		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "ag", Agent: string(parser.AgentAntigravityCLI), Machine: "local", Cwd: filepath.Join(root, "app")}, msgs))
+		require.NoError(t, e.writer.ObserveRepositoryTouches(t.Context(), db.Session{ID: "ag", Agent: string(parser.AgentAntigravityCLI), Machine: "local", Cwd: filepath.Join(root, "app")}, msgs))
 		assert.Equal(t, []string{"docs"}, touchLabels(msgs[0].ToolCalls[0]))
 		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
 		assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[2]))
@@ -644,13 +455,13 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 			appDir := filepath.Join(root, "app")
 			ord1, ord3 := 1, 3
-			write := pendingWrite{
-				sess: parser.ParsedSession{
+			write := sessionwrite.PendingWrite{
+				Sess: parser.ParsedSession{
 					ID: "antigravity-cli:s1", Agent: parser.AgentAntigravityCLI, Machine: "local",
 					Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
 					MessageCount: 4, UserMessageCount: 2,
 				},
-				msgs: []parser.ParsedMessage{
+				Msgs: []parser.ParsedMessage{
 					// Reply 1: read_file in docs does not steal a reply from resolved app.
 					{Ordinal: 0, Role: parser.RoleUser, Content: "check docs", Timestamp: start},
 					{Ordinal: 1, Role: parser.RoleAssistant, Content: "checked", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", ToolCalls: []parser.ParsedToolCall{
@@ -664,15 +475,15 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 					}},
 				},
 				// Native Antigravity CLI emits usage_events (leaving msg.TokenUsage empty).
-				usageEvents: []parser.ParsedUsageEvent{
+				UsageEvents: []parser.ParsedUsageEvent{
 					{SessionID: "antigravity-cli:s1", MessageOrdinal: &ord1, Source: "generation", Model: "model-a", OutputTokens: 10, OccurredAt: start.Add(time.Minute).Format(time.RFC3339Nano)},
 					{SessionID: "antigravity-cli:s1", MessageOrdinal: &ord3, Source: "generation", Model: "model-a", OutputTokens: 20, OccurredAt: start.Add(3 * time.Minute).Format(time.RFC3339Nano)},
 				},
 			}
-			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-			require.Zero(t, outcome.failedSessions)
-			require.Equal(t, 1, outcome.writtenSessions)
-			resolvedSession(t, database, write.sess.ID)
+			outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+			require.Zero(t, outcome.FailedSessions)
+			require.Equal(t, 1, outcome.WrittenSessions)
+			resolvedSession(t, database, write.Sess.ID)
 
 			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
 				Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
@@ -827,7 +638,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			calls[i] = db.ToolCall{ToolName: "exec", Category: "Bash", InputJSON: tc.script}
 		}
 		msgs := []db.Message{{ToolCalls: calls}}
-		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
+		require.NoError(t, e.writer.ObserveRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
 		for i, tc := range cases {
 			if len(tc.want) == 0 {
 				assert.Empty(t, msgs[0].ToolCalls[i].RepositoryTouches, "case %q must not produce a touch", tc.name)
@@ -853,7 +664,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 					msgs = append(msgs, db.Message{ToolCalls: []db.ToolCall{{ToolName: "wait"}}})
 				}
 				msgs = append(msgs, db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "app/main.go"}}})
-				require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
+				require.NoError(t, e.writer.ObserveRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
 				assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[0]))
 				assert.Empty(t, msgs[len(msgs)-1].ToolCalls[0].RepositoryTouches)
 			})
@@ -869,13 +680,13 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		appDir := filepath.Join(root, "app")
 		libDir := filepath.Join(root, "lib")
 		docsDir := filepath.Join(root, "docs")
-		write := pendingWrite{
-			sess: parser.ParsedSession{
+		write := sessionwrite.PendingWrite{
+			Sess: parser.ParsedSession{
 				ID: "codex-cm", Agent: parser.AgentCodex, Machine: "local",
 				Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(9 * time.Minute),
 				MessageCount: 13, UserMessageCount: 5,
 			},
-			msgs: []parser.ParsedMessage{
+			Msgs: []parser.ParsedMessage{
 				// Reply 1: tools.view_image in docs is read-only -> stays on resolved app.
 				{Ordinal: 0, Role: parser.RoleUser, Content: "inspect image", Timestamp: start},
 				{Ordinal: 1, Role: parser.RoleAssistant, Content: "viewed", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
@@ -904,9 +715,9 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 				{Ordinal: 12, Role: parser.RoleAssistant, SourceSubtype: parser.SourceSubtypeCodexPatchEvent, HasToolUse: true, Timestamp: start.Add(9 * time.Minute), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "patch5", ToolName: "apply_patch", Category: "Edit", FilePath: "main.go"}}},
 			},
 		}
-		outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-		require.Zero(t, outcome.failedSessions)
-		require.Equal(t, 1, outcome.writtenSessions)
+		outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+		require.Zero(t, outcome.FailedSessions)
+		require.Equal(t, 1, outcome.WrittenSessions)
 
 		day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
 			Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
@@ -937,47 +748,47 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	t.Cleanup(engine.Close)
 
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	codexWrite := pendingWrite{
-		sess: parser.ParsedSession{
+	codexWrite := sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{
 			ID: "codex-usage-ro", Agent: parser.AgentCodex, Machine: "local",
 			Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
-		msgs: []parser.ParsedMessage{
+		Msgs: []parser.ParsedMessage{
 			{Ordinal: 0, Role: parser.RoleUser, Content: "inspect image", Timestamp: start},
 			{Ordinal: 1, Role: parser.RoleAssistant, Content: "viewed", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":15}`), ToolCalls: []parser.ParsedToolCall{
 				{ToolUseID: "cx-ro", ToolName: "view_image", Category: "Other", InputJSON: fmt.Sprintf(`{"path":%q}`, filepath.Join(libDir, "img.png"))},
 			}},
 		},
 	}
-	claudeWrite := pendingWrite{
-		sess: parser.ParsedSession{
+	claudeWrite := sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{
 			ID: "claude-usage-ro", Agent: parser.AgentClaude, Machine: "local",
 			Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
-		msgs: []parser.ParsedMessage{
+		Msgs: []parser.ParsedMessage{
 			{Ordinal: 0, Role: parser.RoleUser, Content: "read file", Timestamp: start},
 			{Ordinal: 1, Role: parser.RoleAssistant, Content: "read", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":25}`), ToolCalls: []parser.ParsedToolCall{
 				{ToolUseID: "cl-ro", ToolName: "Read", Category: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(libDir, "file.go"))},
 			}},
 		},
 	}
-	codeModeWrite := pendingWrite{
-		sess: parser.ParsedSession{
+	codeModeWrite := sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{
 			ID: "codex-cm-usage-ro", Agent: parser.AgentCodex, Machine: "local",
 			Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
-		msgs: []parser.ParsedMessage{
+		Msgs: []parser.ParsedMessage{
 			{Ordinal: 0, Role: parser.RoleUser, Content: "view image via exec", Timestamp: start},
 			{Ordinal: 1, Role: parser.RoleAssistant, Content: "viewed", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
 				{ToolUseID: "cm-ro", ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`await tools.view_image({ path: %q });`, filepath.Join(libDir, "img.png"))},
 			}},
 		},
 	}
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{codexWrite, claudeWrite, codeModeWrite}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
+	outcome := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{codexWrite, claudeWrite, codeModeWrite}, sessionwrite.ModeDefault, true)
+	require.Zero(t, outcome.FailedSessions)
 
 	// Simulate pre-v213 usage-only rows that persisted repository_touches without read_only.
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -1095,12 +906,12 @@ func TestRenamedRepositoryRemoteKeepsStoredTouchUnknown(t *testing.T) {
 	t.Cleanup(engine.Close)
 
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	write := pendingWrite{
-		sess: parser.ParsedSession{
+	write := sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{
 			ID: "rename-sess", Agent: parser.AgentClaude, Machine: "local",
 			Project: "repo", Cwd: repo, StartCwd: repo, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
 		},
-		msgs: []parser.ParsedMessage{
+		Msgs: []parser.ParsedMessage{
 			{Ordinal: 0, Role: parser.RoleUser, Content: "first", Timestamp: start},
 			{
 				Ordinal: 1, Role: parser.RoleAssistant, Content: "read", Timestamp: start.Add(time.Minute),
@@ -1112,10 +923,10 @@ func TestRenamedRepositoryRemoteKeepsStoredTouchUnknown(t *testing.T) {
 		},
 	}
 
-	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
+	require.Zero(t, engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true).FailedSessions)
 	require.NoError(t, os.WriteFile(configPath, []byte("[remote \"origin\"]\nurl = https://example.com/org/new-name.git\n"), 0o644))
 	engine.clearResyncDiscoveryCaches()
-	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
+	require.Zero(t, engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true).FailedSessions)
 
 	// The live checkout's new remote updates the session. The file the
 	// session read keeps that remote as unknown, since the transcript never

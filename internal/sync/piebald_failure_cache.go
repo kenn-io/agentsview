@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/piebald"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 type piebaldFailureIdentity struct {
@@ -40,18 +41,18 @@ type piebaldFailureLookup struct {
 func (e *Engine) preparePiebaldFailure(
 	ctx context.Context, source parser.SourceRef, force bool,
 ) (piebaldFailureLookup, bool) {
-	if e.forceParse {
+	if e.writer.ForceParse {
 		return piebaldFailureLookup{}, false // Report-only parse-diff leaves caches untouched.
 	}
 	key, dbPath, ok := piebaldFailureSourcePaths(source)
 	if !ok {
 		return piebaldFailureLookup{}, false
 	}
-	failureKey := providerAgentSkipCacheKey(key, parser.AgentPiebald)
+	failureKey := sessionwrite.ProviderAgentSkipCacheKey(key, parser.AgentPiebald)
 	_, durable := e.failures.Lookup(failureKey)
-	e.skipMu.RLock()
+	e.writer.SkipMu.RLock()
 	_, remembered := e.piebaldFailureMemo[key]
-	e.skipMu.RUnlock()
+	e.writer.SkipMu.RUnlock()
 	retry := durable
 	if force || (durable || remembered) && e.pathNeedsCachedSkipBypass(ctx, parser.AgentPiebald, key) {
 		retry = durable || remembered
@@ -62,7 +63,7 @@ func (e *Engine) preparePiebaldFailure(
 		// A persisted failure must reach the fingerprint check before archive
 		// freshness shortcuts, including after a restart. Keep retry intent if
 		// stat, fingerprinting, or a transient parse fails along the way.
-		e.skipMu.Lock()
+		e.writer.SkipMu.Lock()
 		if e.piebaldFailureMemo == nil {
 			e.piebaldFailureMemo = make(map[string]piebaldFailureMemoEntry)
 		}
@@ -70,18 +71,18 @@ func (e *Engine) preparePiebaldFailure(
 		entry.err = nil
 		entry.retryNeeded = true
 		e.piebaldFailureMemo[key] = entry
-		e.skipMu.Unlock()
+		e.writer.SkipMu.Unlock()
 	}
 	identity, err := e.capturePiebaldFailureIdentity(dbPath)
 	if err != nil {
-		e.skipMu.Lock()
+		e.writer.SkipMu.Lock()
 		entry, found := e.piebaldFailureMemo[key]
 		if found {
 			entry.err = nil
 			entry.retryNeeded = true
 			e.piebaldFailureMemo[key] = entry
 		}
-		e.skipMu.Unlock()
+		e.writer.SkipMu.Unlock()
 		return piebaldFailureLookup{key: key, retry: found}, found
 	}
 	lookup := piebaldFailureLookup{
@@ -90,7 +91,7 @@ func (e *Engine) preparePiebaldFailure(
 		identityOK: true,
 	}
 
-	e.skipMu.Lock()
+	e.writer.SkipMu.Lock()
 	entry, found := e.piebaldFailureMemo[key]
 	if found && entry.identity != identity {
 		e.piebaldFailureMemo[key] = piebaldFailureMemoEntry{
@@ -102,7 +103,7 @@ func (e *Engine) preparePiebaldFailure(
 		lookup.err = entry.err
 		lookup.retry = entry.retryNeeded
 	}
-	e.skipMu.Unlock()
+	e.writer.SkipMu.Unlock()
 	return lookup, true
 }
 
@@ -110,8 +111,8 @@ func (e *Engine) capturePiebaldFailureIdentity(
 	dbPath string,
 ) (piebaldFailureIdentity, error) {
 	stat := os.Stat
-	if e != nil && e.stat != nil {
-		stat = e.stat
+	if e != nil && e.writer.Stat != nil {
+		stat = e.writer.Stat
 	}
 	dbInfo, err := stat(dbPath)
 	if err != nil {
@@ -183,7 +184,7 @@ func (e *Engine) rememberPiebaldParseFailure(
 		return
 	}
 
-	e.skipMu.Lock()
+	e.writer.SkipMu.Lock()
 	if e.piebaldFailureMemo == nil {
 		e.piebaldFailureMemo = make(map[string]piebaldFailureMemoEntry)
 	}
@@ -191,13 +192,13 @@ func (e *Engine) rememberPiebaldParseFailure(
 		identity: post,
 		err:      parseErr,
 	}
-	e.skipMu.Unlock()
+	e.writer.SkipMu.Unlock()
 }
 
 func (e *Engine) setPiebaldRetry(
 	key string, identity piebaldFailureIdentity,
 ) {
-	e.skipMu.Lock()
+	e.writer.SkipMu.Lock()
 	if e.piebaldFailureMemo == nil {
 		e.piebaldFailureMemo = make(map[string]piebaldFailureMemoEntry)
 	}
@@ -205,7 +206,7 @@ func (e *Engine) setPiebaldRetry(
 		identity:    identity,
 		retryNeeded: true,
 	}
-	e.skipMu.Unlock()
+	e.writer.SkipMu.Unlock()
 }
 
 func (e *Engine) clearPiebaldFailure(source parser.SourceRef) {
@@ -213,22 +214,22 @@ func (e *Engine) clearPiebaldFailure(source parser.SourceRef) {
 	if !ok {
 		return
 	}
-	e.skipMu.Lock()
+	e.writer.SkipMu.Lock()
 	delete(e.piebaldFailureMemo, key)
-	e.skipMu.Unlock()
+	e.writer.SkipMu.Unlock()
 }
 
 func (e *Engine) clearPiebaldFailureMemo() {
-	e.skipMu.Lock()
+	e.writer.SkipMu.Lock()
 	e.piebaldFailureMemo = make(map[string]piebaldFailureMemoEntry)
-	e.skipMu.Unlock()
+	e.writer.SkipMu.Unlock()
 }
 
 func (e *Engine) prunePiebaldFailures(
 	roots []string, discovered map[string]struct{},
 ) {
-	e.skipMu.Lock()
-	defer e.skipMu.Unlock()
+	e.writer.SkipMu.Lock()
+	defer e.writer.SkipMu.Unlock()
 	for key := range e.piebaldFailureMemo {
 		dbPath, _, ok := parser.ParseVirtualSourcePathForBase(
 			key, piebald.PiebaldDBFilename,

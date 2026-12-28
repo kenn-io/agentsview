@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func (e *Engine) providerSourceSessionIDsForForceReplace(
@@ -28,7 +29,7 @@ func (e *Engine) providerSourceSessionIDsForForceReplace(
 	}
 	ids := make([]string, 0, len(members))
 	for _, member := range members {
-		ids = append(ids, member.sessionID)
+		ids = append(ids, member.SessionID)
 	}
 	return ids, nil
 }
@@ -55,7 +56,7 @@ func (e *Engine) providerSourceSessionOwnershipsForForceReplace(
 	ctx context.Context,
 	provider parser.Provider,
 	source parser.SourceRef,
-) ([]sourceMissingMember, error) {
+) ([]sessionwrite.SourceMissingMember, error) {
 	agent := provider.Definition().Type
 	root := ""
 	for _, candidate := range []string{source.DisplayPath, source.FingerprintKey, source.Key} {
@@ -73,12 +74,12 @@ func (e *Engine) providerSourceSessionOwnershipsForForceReplace(
 			scopes = resolved
 		}
 	}
-	if e.pathRewriter != nil {
+	if e.writer.PathRewriter != nil {
 		for i := range scopes {
-			scopes[i].Path = e.pathRewriter(scopes[i].Path)
+			scopes[i].Path = e.writer.PathRewriter(scopes[i].Path)
 		}
 	}
-	sourcePaths, err := e.db.ListStoredSourcePathHintsContext(ctx,
+	sourcePaths, err := e.writer.DB.ListStoredSourcePathHintsContext(ctx,
 		string(agent), storedSourceDBHintScopes(scopes),
 	)
 	if err != nil {
@@ -87,10 +88,10 @@ func (e *Engine) providerSourceSessionOwnershipsForForceReplace(
 		)
 	}
 	seen := make(map[string]struct{})
-	var members []sourceMissingMember
+	var members []sessionwrite.SourceMissingMember
 	var sessionIDs []string
 	for _, sourcePath := range sourcePaths {
-		pathIDs, err := e.db.ListSessionIDsByFilePath(ctx, sourcePath, string(agent))
+		pathIDs, err := e.writer.DB.ListSessionIDsByFilePath(ctx, sourcePath, string(agent))
 		if err != nil {
 			return nil, fmt.Errorf(
 				"list provider force-replace sessions for %s: %w",
@@ -102,26 +103,26 @@ func (e *Engine) providerSourceSessionOwnershipsForForceReplace(
 				continue
 			}
 			seen[id] = struct{}{}
-			members = append(members, sourceMissingMember{
-				sessionID: id,
-				filePath:  sourcePath,
-				agent:     agent,
-				machine: e.machineForProviderSource(
+			members = append(members, sessionwrite.SourceMissingMember{
+				SessionID: id,
+				FilePath:  sourcePath,
+				Agent:     agent,
+				Machine: e.machineForProviderSource(
 					agent, source, sourcePath,
 				),
 			})
 			sessionIDs = append(sessionIDs, id)
 		}
 	}
-	storedMachines, err := e.db.ListSessionMachinesByID(ctx, sessionIDs)
+	storedMachines, err := e.writer.DB.ListSessionMachinesByID(ctx, sessionIDs)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"list provider force-replace session machines: %w", err,
 		)
 	}
 	for i := range members {
-		if machine, exists := storedMachines[members[i].sessionID]; exists {
-			members[i].machine = machine
+		if machine, exists := storedMachines[members[i].SessionID]; exists {
+			members[i].Machine = machine
 		}
 	}
 	return members, nil
@@ -133,16 +134,16 @@ func (e *Engine) providerSourceMissingSessionOwnershipsForCompleteResultWithPres
 	source parser.SourceRef,
 	preservedSessionIDs []string,
 	results []parser.ParseResult,
-) ([]sourceMissingMember, error) {
+) ([]sessionwrite.SourceMissingMember, error) {
 	emitted := make(map[string]struct{}, len(results))
 	for _, result := range results {
-		id := applyIDPrefixToID(e.idPrefix, result.Session.ID)
+		id := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID)
 		if id != "" {
 			emitted[id] = struct{}{}
 		}
 	}
 	for _, id := range preservedSessionIDs {
-		if id := applyIDPrefixToID(e.idPrefix, id); id != "" {
+		if id := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, id); id != "" {
 			emitted[id] = struct{}{}
 		}
 	}
@@ -152,9 +153,9 @@ func (e *Engine) providerSourceMissingSessionOwnershipsForCompleteResultWithPres
 	if err != nil {
 		return nil, err
 	}
-	missing := make([]sourceMissingMember, 0, len(stored))
+	missing := make([]sessionwrite.SourceMissingMember, 0, len(stored))
 	for _, member := range stored {
-		if _, present := emitted[member.sessionID]; present {
+		if _, present := emitted[member.SessionID]; present {
 			continue
 		}
 		missing = append(missing, member)
@@ -172,7 +173,7 @@ func (e *Engine) completeMultiSessionSourceMissingMembers(
 	sourcePath string,
 	excludedSessionIDs []string,
 	results []parser.ParseResult,
-) ([]sourceMissingMember, error) {
+) ([]sessionwrite.SourceMissingMember, error) {
 	type membershipReader interface {
 		ListSessionWriteIdentitiesByID(
 			context.Context, []string,
@@ -182,13 +183,13 @@ func (e *Engine) completeMultiSessionSourceMissingMembers(
 			context.Context, []string,
 		) (map[string]string, error)
 	}
-	reader := membershipReader(e.db)
-	if e.archiveStore != nil {
-		archived, ok := e.archiveStore.(membershipReader)
+	reader := membershipReader(e.writer.DB)
+	if e.writer.ArchiveStore != nil {
+		archived, ok := e.writer.ArchiveStore.(membershipReader)
 		if !ok {
 			return nil, fmt.Errorf(
 				"archive %T does not support %s source membership lookup",
-				e.archiveStore, agent,
+				e.writer.ArchiveStore, agent,
 			)
 		}
 		reader = archived
@@ -197,7 +198,7 @@ func (e *Engine) completeMultiSessionSourceMissingMembers(
 	paths := make(map[string]struct{}, 1)
 	emittedIDs := make([]string, 0, len(results))
 	for _, result := range results {
-		if id := applyIDPrefixToID(e.idPrefix, result.Session.ID); id != "" {
+		if id := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID); id != "" {
 			present[id] = struct{}{}
 			emittedIDs = append(emittedIDs, id)
 		}
@@ -205,13 +206,13 @@ func (e *Engine) completeMultiSessionSourceMissingMembers(
 		if path == "" {
 			continue
 		}
-		if e.pathRewriter != nil {
-			path = e.pathRewriter(path)
+		if e.writer.PathRewriter != nil {
+			path = e.writer.PathRewriter(path)
 		}
 		paths[path] = struct{}{}
 	}
 	if len(paths) == 0 && sourcePath != "" {
-		paths[e.effectiveSourcePath(sourcePath)] = struct{}{}
+		paths[e.writer.EffectiveSourcePath(sourcePath)] = struct{}{}
 	}
 	storedIdentities, err := reader.ListSessionWriteIdentitiesByID(ctx, emittedIDs)
 	if err != nil {
@@ -224,11 +225,11 @@ func (e *Engine) completeMultiSessionSourceMissingMembers(
 			paths[identity.FilePath] = struct{}{}
 		}
 	}
-	for _, id := range e.applyIDPrefixToSessionIDs(excludedSessionIDs) {
+	for _, id := range e.writer.ApplyIDPrefixToSessionIDs(excludedSessionIDs) {
 		present[id] = struct{}{}
 	}
 
-	var members []sourceMissingMember
+	var members []sessionwrite.SourceMissingMember
 	var sessionIDs []string
 	for path := range paths {
 		storedIDs, err := reader.ListSessionIDsByFilePath(ctx, path, string(agent))
@@ -242,10 +243,10 @@ func (e *Engine) completeMultiSessionSourceMissingMembers(
 			if _, ok := present[id]; ok {
 				continue
 			}
-			members = append(members, sourceMissingMember{
-				sessionID: id,
-				filePath:  path,
-				agent:     agent,
+			members = append(members, sessionwrite.SourceMissingMember{
+				SessionID: id,
+				FilePath:  path,
+				Agent:     agent,
 			})
 			sessionIDs = append(sessionIDs, id)
 		}
@@ -260,7 +261,7 @@ func (e *Engine) completeMultiSessionSourceMissingMembers(
 		)
 	}
 	for i := range members {
-		members[i].machine = storedMachines[members[i].sessionID]
+		members[i].Machine = storedMachines[members[i].SessionID]
 	}
 	return members, nil
 }
@@ -276,14 +277,14 @@ func (e *Engine) codebuffSourceMissingMembers(
 	sourcePath string,
 	excludedSessionIDs []string,
 	results []parser.ParseResult,
-) ([]sourceMissingMember, error) {
+) ([]sessionwrite.SourceMissingMember, error) {
 	emitted := make(map[string]struct{}, len(results))
 	for _, result := range results {
-		if id := applyIDPrefixToID(e.idPrefix, result.Session.ID); id != "" {
+		if id := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID); id != "" {
 			emitted[id] = struct{}{}
 		}
 	}
-	var missing []sourceMissingMember
+	var missing []sessionwrite.SourceMissingMember
 	for _, agent := range []parser.AgentType{
 		parser.AgentCodebuff, parser.AgentFreebuff,
 	} {
@@ -294,7 +295,7 @@ func (e *Engine) codebuffSourceMissingMembers(
 			return nil, err
 		}
 		for _, member := range members {
-			counterpart, ok := e.codebuffCounterpartID(member.sessionID)
+			counterpart, ok := e.codebuffCounterpartID(member.SessionID)
 			if ok {
 				if _, reclassified := emitted[counterpart]; reclassified {
 					continue
@@ -311,14 +312,14 @@ func (e *Engine) codebuffSourceMissingMembers(
 // freebuff: twin and back. Subagent IDs embed the parent's full ID, so the
 // swap covers them too.
 func (e *Engine) codebuffCounterpartID(storedID string) (string, bool) {
-	id := strings.TrimPrefix(storedID, e.idPrefix)
+	id := strings.TrimPrefix(storedID, e.writer.IDPrefix)
 	codebuffPrefix := string(parser.AgentCodebuff) + ":"
 	freebuffPrefix := string(parser.AgentFreebuff) + ":"
 	if rest, ok := strings.CutPrefix(id, codebuffPrefix); ok {
-		return applyIDPrefixToID(e.idPrefix, freebuffPrefix+rest), true
+		return sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, freebuffPrefix+rest), true
 	}
 	if rest, ok := strings.CutPrefix(id, freebuffPrefix); ok {
-		return applyIDPrefixToID(e.idPrefix, codebuffPrefix+rest), true
+		return sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, codebuffPrefix+rest), true
 	}
 	return "", false
 }
@@ -332,18 +333,18 @@ func (e *Engine) applyCodebuffClassificationPolicies(
 	ctx context.Context, filePath string, res *processResult,
 ) {
 	lookupPath := filePath
-	if e.pathRewriter != nil {
-		lookupPath = e.pathRewriter(filePath)
+	if e.writer.PathRewriter != nil {
+		lookupPath = e.writer.PathRewriter(filePath)
 	}
 	live := make(map[string]struct{})
 	var failed []error
 	for _, agent := range []parser.AgentType{
 		parser.AgentCodebuff, parser.AgentFreebuff,
 	} {
-		ids, err := e.db.ListSessionIDsByFilePath(ctx, lookupPath, string(agent))
+		ids, err := e.writer.DB.ListSessionIDsByFilePath(ctx, lookupPath, string(agent))
 		if err != nil {
 			// One retry absorbs a transient read failure.
-			ids, err = e.db.ListSessionIDsByFilePath(ctx, lookupPath, string(agent))
+			ids, err = e.writer.DB.ListSessionIDsByFilePath(ctx, lookupPath, string(agent))
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", agent, err))
@@ -366,7 +367,7 @@ func (e *Engine) applyCodebuffClassificationPolicies(
 	}
 
 	excluded := make(map[string]struct{}, len(res.excludedSessionIDs))
-	for _, id := range e.applyIDPrefixToSessionIDs(res.excludedSessionIDs) {
+	for _, id := range e.writer.ApplyIDPrefixToSessionIDs(res.excludedSessionIDs) {
 		excluded[id] = struct{}{}
 	}
 	addExclusion := func(id string) {
@@ -378,17 +379,17 @@ func (e *Engine) applyCodebuffClassificationPolicies(
 	}
 	kept := res.results[:0]
 	for _, result := range res.results {
-		currentID := applyIDPrefixToID(e.idPrefix, result.Session.ID)
+		currentID := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID)
 		counterpart, ok := e.codebuffCounterpartID(currentID)
 		if !ok {
 			kept = append(kept, result)
 			continue
 		}
-		if e.db.IsSessionExcluded(ctx, counterpart) ||
-			e.db.IsSessionTrashed(ctx, counterpart) {
+		if e.writer.DB.IsSessionExcluded(ctx, counterpart) ||
+			e.writer.DB.IsSessionTrashed(ctx, counterpart) {
 			// Keep a trashed current ID trashed rather than converting it to
 			// a parser deletion; the upsert's trash guard already hides it.
-			if !e.db.IsSessionTrashed(ctx, currentID) {
+			if !e.writer.DB.IsSessionTrashed(ctx, currentID) {
 				addExclusion(currentID)
 			}
 			continue
@@ -418,7 +419,7 @@ func (e *Engine) claudeSourceMissingSessionOwnershipsForCompleteResult(
 	sourcePath string,
 	excludedSessionIDs []string,
 	results []parser.ParseResult,
-) ([]sourceMissingMember, error) {
+) ([]sessionwrite.SourceMissingMember, error) {
 	present := make(map[string]struct{}, len(results))
 	paths := make(map[string]struct{}, 1)
 	for _, result := range results {
@@ -427,32 +428,32 @@ func (e *Engine) claudeSourceMissingSessionOwnershipsForCompleteResult(
 		if result.Session.IsTruncated {
 			return nil, nil
 		}
-		if id := applyIDPrefixToID(e.idPrefix, result.Session.ID); id != "" {
+		if id := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID); id != "" {
 			present[id] = struct{}{}
 		}
 		path := result.Session.File.Path
 		if path == "" {
 			continue
 		}
-		if e.pathRewriter != nil {
-			path = e.pathRewriter(path)
+		if e.writer.PathRewriter != nil {
+			path = e.writer.PathRewriter(path)
 		}
 		paths[path] = struct{}{}
 	}
 	if len(paths) == 0 && sourcePath != "" {
-		paths[e.effectiveSourcePath(sourcePath)] = struct{}{}
+		paths[e.writer.EffectiveSourcePath(sourcePath)] = struct{}{}
 	}
 	// Excluded IDs are owned by the parser-exclusion deletion path.
-	for _, id := range e.applyIDPrefixToSessionIDs(excludedSessionIDs) {
+	for _, id := range e.writer.ApplyIDPrefixToSessionIDs(excludedSessionIDs) {
 		present[id] = struct{}{}
 	}
-	if index := e.archiveRebuildIndex; index != nil {
-		return index.missingMembers(paths, present), nil
+	if index := e.writer.ArchiveRebuildIndex; index != nil {
+		return index.MissingMembers(paths, present), nil
 	}
-	var members []sourceMissingMember
+	var members []sessionwrite.SourceMissingMember
 	var sessionIDs []string
 	for path := range paths {
-		storedIDs, err := e.db.ListStaleForkSessionIDsByFilePath(ctx,
+		storedIDs, err := e.writer.DB.ListStaleForkSessionIDsByFilePath(ctx,
 			path, string(parser.AgentClaude),
 		)
 		if err != nil {
@@ -464,10 +465,10 @@ func (e *Engine) claudeSourceMissingSessionOwnershipsForCompleteResult(
 			if _, ok := present[id]; ok {
 				continue
 			}
-			members = append(members, sourceMissingMember{
-				sessionID: id,
-				filePath:  path,
-				agent:     parser.AgentClaude,
+			members = append(members, sessionwrite.SourceMissingMember{
+				SessionID: id,
+				FilePath:  path,
+				Agent:     parser.AgentClaude,
 			})
 			sessionIDs = append(sessionIDs, id)
 		}
@@ -475,32 +476,21 @@ func (e *Engine) claudeSourceMissingSessionOwnershipsForCompleteResult(
 	if len(members) == 0 {
 		return nil, nil
 	}
-	storedMachines, err := e.db.ListSessionMachinesByID(ctx, sessionIDs)
+	storedMachines, err := e.writer.DB.ListSessionMachinesByID(ctx, sessionIDs)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"list stored claude session machines: %w", err,
 		)
 	}
 	for i := range members {
-		members[i].machine = storedMachines[members[i].sessionID]
+		members[i].Machine = storedMachines[members[i].SessionID]
 	}
 	return members, nil
 }
 
-// archiveRebuildIndex snapshots stale Claude forks and shared-session source
-// ownership from the original archive. The archive takes no writes during a
-// rebuild, so the snapshot stays exact.
-type archiveRebuildIndex struct {
-	byPath map[string][]db.SessionSourceOwnership
-	// pathRecords holds the archive's session path records for the agents
-	// sourceCollisionID covers, keyed by base id, so a rebuild sees the same
-	// ownership an ordinary sync reads from the live archive.
-	pathRecords map[string][]db.SessionPathRecord
-}
-
 func loadArchiveRebuildIndex(ctx context.Context,
 	archive *db.DB, collisionAgents []string,
-) (*archiveRebuildIndex, error) {
+) (*sessionwrite.ArchiveRebuildIndex, error) {
 	ownerships, err := archive.ListStaleForkSessionOwnerships(ctx,
 		string(parser.AgentClaude),
 	)
@@ -511,49 +501,20 @@ func loadArchiveRebuildIndex(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	index := &archiveRebuildIndex{
-		byPath:      make(map[string][]db.SessionSourceOwnership),
-		pathRecords: make(map[string][]db.SessionPathRecord),
+	index := &sessionwrite.ArchiveRebuildIndex{
+		ByPath:      make(map[string][]db.SessionSourceOwnership),
+		PathRecords: make(map[string][]db.SessionPathRecord),
 	}
 	for _, record := range records {
 		base := parser.BaseSessionID(record.ID)
-		index.pathRecords[base] = append(index.pathRecords[base], record)
+		index.PathRecords[base] = append(index.PathRecords[base], record)
 	}
 	for _, ownership := range ownerships {
-		index.byPath[ownership.FilePath] = append(
-			index.byPath[ownership.FilePath], ownership,
+		index.ByPath[ownership.FilePath] = append(
+			index.ByPath[ownership.FilePath], ownership,
 		)
 	}
 	return index, nil
-}
-
-// missingMembers returns the snapshotted stale forks under paths that a
-// complete parse did not re-emit, in a stable path-then-ID order.
-func (index *archiveRebuildIndex) missingMembers(
-	paths map[string]struct{},
-	present map[string]struct{},
-) []sourceMissingMember {
-	var members []sourceMissingMember
-	for path := range paths {
-		for _, ownership := range index.byPath[path] {
-			if _, ok := present[ownership.ID]; ok {
-				continue
-			}
-			members = append(members, sourceMissingMember{
-				sessionID: ownership.ID,
-				filePath:  path,
-				machine:   ownership.Machine,
-				agent:     parser.AgentClaude,
-			})
-		}
-	}
-	slices.SortFunc(members, func(a, b sourceMissingMember) int {
-		if c := strings.Compare(a.filePath, b.filePath); c != 0 {
-			return c
-		}
-		return strings.Compare(a.sessionID, b.sessionID)
-	})
-	return members
 }
 
 // claudeSourceNeedsStaleForkReconciliation reports whether a freshness skip
@@ -564,7 +525,7 @@ func (index *archiveRebuildIndex) missingMembers(
 func (e *Engine) claudeSourceNeedsStaleForkReconciliation(
 	ctx context.Context, path string,
 ) bool {
-	storedIDs, err := e.db.ListStaleForkSessionIDsByFilePath(ctx,
+	storedIDs, err := e.writer.DB.ListStaleForkSessionIDsByFilePath(ctx,
 		path, string(parser.AgentClaude),
 	)
 	if err != nil {
@@ -597,13 +558,13 @@ func (e *Engine) claudeSourceHasOnlyPreservedStaleForks(
 func (e *Engine) claudeSourceStaleRowsArePreservedForks(
 	ctx context.Context, path string, allowCurrentRows bool,
 ) bool {
-	staleIDs, err := e.db.ListStaleForkSessionIDsByFilePath(ctx,
+	staleIDs, err := e.writer.DB.ListStaleForkSessionIDsByFilePath(ctx,
 		path, string(parser.AgentClaude),
 	)
 	if err != nil || len(staleIDs) == 0 {
 		return false
 	}
-	activeIDs, err := e.db.ListSessionIDsByFilePath(ctx,
+	activeIDs, err := e.writer.DB.ListSessionIDsByFilePath(ctx,
 		path, string(parser.AgentClaude),
 	)
 	if err != nil || len(activeIDs) < len(staleIDs) {
@@ -618,7 +579,7 @@ func (e *Engine) claudeSourceStaleRowsArePreservedForks(
 			if !allowCurrentRows {
 				return false
 			}
-			session, err := e.db.GetSession(ctx, id)
+			session, err := e.writer.DB.GetSession(ctx, id)
 			if err != nil || session == nil ||
 				session.DataVersion < db.CurrentDataVersion() {
 				return false
@@ -649,7 +610,7 @@ func (e *Engine) claudeSourceFreshWithoutPrimary(
 	if !e.claudeSourceHasOnlyPreservedStaleForks(ctx, lookupPath) {
 		return false, false
 	}
-	project, ok := e.db.GetProjectByAgentPath(ctx,
+	project, ok := e.writer.DB.GetProjectByAgentPath(ctx,
 		lookupPath, string(parser.AgentClaude),
 	)
 	if !ok || project == "" || parser.NeedsProjectReparse(project) {
@@ -677,11 +638,11 @@ func (e *Engine) claudeRowlessFreshnessCacheKey(
 	if path == "" || contentHash == "" {
 		return ""
 	}
-	prefixes := append([]string(nil), e.cwdFilter.prefixes...)
+	prefixes := append([]string(nil), e.writer.CwdFilter.Prefixes...)
 	slices.Sort(prefixes)
 	filterHash := sha256.Sum256([]byte(strings.Join(prefixes, "\x00")))
-	return providerAgentSkipCacheKey(path, parser.AgentClaude) +
-		sourceHashSkipMarker + contentHash +
+	return sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentClaude) +
+		sessionwrite.SourceHashSkipMarker + contentHash +
 		"&data_version=" + strconv.Itoa(db.AgentCacheDataVersion(parser.AgentClaude)) +
 		"&cwd_filter=" + hex.EncodeToString(filterHash[:])
 }
@@ -694,11 +655,11 @@ func (e *Engine) cacheClaudeRowlessFreshness(
 		return false
 	}
 	if !e.claudeSourceHasOnlyPreservedStaleForks(
-		ctx, e.effectiveSourcePath(job.path),
+		ctx, e.writer.EffectiveSourcePath(job.path),
 	) {
 		return false
 	}
-	e.cacheSkip(
+	e.writer.CacheSkip(
 		job.claudeRowlessFreshnessKey, job.mtime, job.sourceFingerprint,
 	)
 	return true
@@ -712,11 +673,11 @@ func (e *Engine) claudeRowlessFreshnessMarked(
 	if physicalPath != lookupPath {
 		paths = append(paths, physicalPath)
 	}
-	e.skipMu.RLock()
-	defer e.skipMu.RUnlock()
+	e.writer.SkipMu.RLock()
+	defer e.writer.SkipMu.RUnlock()
 	for _, path := range paths {
 		key := e.claudeRowlessFreshnessCacheKey(path, contentHash)
-		cachedMtime, cached := e.skipCache[key]
+		cachedMtime, cached := e.writer.SkipCache[key]
 		if key != "" && cached && cachedMtime == mtime {
 			return true
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestReconcileJunieRefreshesMetadataWithoutChangedPathEvent(t *testing.T) {
@@ -410,7 +411,7 @@ func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, plan.Files, 1, "one index-row change must select one session regardless of archive size")
 			assert.Empty(t, plan.FallbackProviders)
-			engine.writeBatchOverride = func(batch []pendingWrite, _ syncWriteMode, _ bool) (int, int, int, int) {
+			engine.writeBatchOverride = func(batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool) (int, int, int, int) {
 				return 0, 0, len(batch), 0
 			}
 			failed, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)

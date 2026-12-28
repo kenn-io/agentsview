@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,57 +13,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
-
-type cwdFilterCase struct {
-	name     string
-	prefixes []string
-	cwd      string
-	want     bool
-}
-
-func TestCwdPrefixFilterAllows(t *testing.T) {
-	t.Parallel()
-	tests := []cwdFilterCase{
-		{"empty filter allows anything", nil, "/anywhere", true},
-		{"empty filter allows empty cwd", nil, "", true},
-		{"exact match", []string{"/a/b"}, "/a/b", true},
-		{"child path", []string{"/a/b"}, "/a/b/c/d", true},
-		{"sibling with shared prefix", []string{"/a/b"}, "/a/bc", false},
-		{"outside prefix", []string{"/a/b"}, "/x", false},
-		{"empty cwd rejected when filter set", []string{"/a/b"}, "", false},
-		{"second prefix matches", []string{"/a/b", "/x/y"}, "/x/y/z", true},
-		{"trailing separator normalized", []string{"/a/b/"}, "/a/b/c", true},
-		{"prefix longer than cwd", []string{"/a/b/c"}, "/a/b", false},
-		{"blank entries ignored", []string{"  ", ""}, "/anywhere", true},
-		{"root prefix allows any cwd", []string{"/"}, "/anywhere", true},
-		{"dot-dot escaping the prefix rejected", []string{"/a/b"}, "/a/b/../c", false},
-		{"dot-dot staying inside allowed", []string{"/a/b"}, "/a/b/c/../d", true},
-		{"dot-dot in prefix cleaned", []string{"/a/b/../c"}, "/a/c/d", true},
-	}
-	if runtime.GOOS == "windows" {
-		tests = append(tests,
-			cwdFilterCase{"backslash boundary", []string{`C:\work`}, `C:\work\repo`, true},
-			cwdFilterCase{"case insensitive", []string{`C:\Work`}, `c:\work\repo`, true},
-			cwdFilterCase{"drive sibling", []string{`C:\Work`}, `c:\workspace`, false},
-			cwdFilterCase{"mixed separators normalized", []string{`C:/work`}, `C:\work\repo`, true},
-		)
-	} else {
-		tests = append(tests, cwdFilterCase{"case sensitive", []string{"/a/B"}, "/a/b/c", false})
-		// On POSIX a backslash is an ordinary filename character:
-		// "b\evil" is a sibling of "b" under /a, not a child of /a/b.
-		tests = append(tests, cwdFilterCase{
-			"backslash is not a separator", []string{"/a/b"}, `/a/b\evil`, false,
-		})
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			f := newCwdPrefixFilter(tt.prefixes)
-			assert.Equal(t, tt.want, f.allows(tt.cwd))
-		})
-	}
-}
 
 // exclusionGateJob builds a syncJob whose parse supersedes the
 // archived "stale" row (via excludedSessionIDs) with a replacement
@@ -106,7 +56,7 @@ func TestCollectAndBatchGatesParserExclusionsByCwdFilter(t *testing.T) {
 		results <- exclusionGateJob("/outside/repo")
 		close(results)
 		stats := e.collectAndBatch(
-			ctx, results, 1, 1, nil, syncWriteDefault,
+			ctx, results, 1, 1, nil, sessionwrite.ModeDefault,
 		)
 
 		gotStale, err := database.GetSession(ctx, "stale")
@@ -137,7 +87,7 @@ func TestCollectAndBatchGatesParserExclusionsByCwdFilter(t *testing.T) {
 		results <- exclusionGateJob("/allowed/repo")
 		close(results)
 		stats := e.collectAndBatch(
-			ctx, results, 1, 1, nil, syncWriteDefault,
+			ctx, results, 1, 1, nil, sessionwrite.ModeDefault,
 		)
 
 		gotStale, err := database.GetSession(ctx, "stale")
@@ -180,7 +130,7 @@ func TestCollectAndBatchKeepsAllowedSourceSiblingCurrent(t *testing.T) {
 	close(results)
 
 	stats := engine.collectAndBatch(
-		t.Context(), results, 1, 1, nil, syncWriteDefault,
+		t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 
 	assert.Equal(t, 1, stats.Synced)
@@ -229,16 +179,16 @@ func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 					File: parser.FileInfo{Path: path},
 				}},
 			},
-			sourceMissingMembers: []sourceMissingMember{{
-				sessionID: "stale-allowed",
-				filePath:  path,
-				machine:   "local",
-				agent:     parser.AgentClaude,
+			sourceMissingMembers: []sessionwrite.SourceMissingMember{{
+				SessionID: "stale-allowed",
+				FilePath:  path,
+				Machine:   "local",
+				Agent:     parser.AgentClaude,
 			}},
 		}
 		close(results)
 		return engine.collectAndBatch(
-			ctx, results, 1, 1, nil, syncWriteDefault,
+			ctx, results, 1, 1, nil, sessionwrite.ModeDefault,
 		)
 	}
 
@@ -293,9 +243,9 @@ func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
 	results := make(chan syncJob, 2)
 	results <- syncJob{
 		agent: parser.AgentClaude, path: path, machine: "local",
-		sourceMissingMembers: []sourceMissingMember{
-			{sessionID: allowedID, machine: "local", filePath: path, agent: parser.AgentClaude},
-			{sessionID: rejectedID, machine: "local", filePath: path, agent: parser.AgentClaude},
+		sourceMissingMembers: []sessionwrite.SourceMissingMember{
+			{SessionID: allowedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
+			{SessionID: rejectedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 		},
 	}
 	results <- syncJob{err: context.Canceled}
@@ -308,7 +258,7 @@ func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
 				cancel()
 			}
 		},
-		syncWriteDefault,
+		sessionwrite.ModeDefault,
 	)
 
 	assert.True(t, stats.Aborted)
@@ -371,15 +321,15 @@ func TestCollectAndBatchFailureRevokesOnlyRejectedMissingMemberBaseline(
 	results := make(chan syncJob, 1)
 	results <- syncJob{
 		agent: parser.AgentClaude, path: path, machine: "local",
-		sourceMissingMembers: []sourceMissingMember{
-			{sessionID: failingID, machine: "local", filePath: path, agent: parser.AgentClaude},
-			{sessionID: rejectedID, machine: "local", filePath: path, agent: parser.AgentClaude},
+		sourceMissingMembers: []sessionwrite.SourceMissingMember{
+			{SessionID: failingID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
+			{SessionID: rejectedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 		},
 	}
 	close(results)
 
 	stats := engine.collectAndBatch(
-		t.Context(), results, 1, 1, nil, syncWriteDefault,
+		t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 
 	assert.Equal(t, 1, stats.Failed)

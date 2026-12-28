@@ -297,15 +297,15 @@ func (e *Engine) pollScanPlan(
 	if agent == "" || isRemoteReconciliationRoot(root) {
 		return nil, false
 	}
-	factory := e.sources().providerFactories[agent]
+	factory := e.writer.Sources().ProviderFactories[agent]
 	if factory == nil ||
 		factory.Capabilities().Source.PollMetadataScan != parser.CapabilitySupported {
 		return nil, false
 	}
 	provider := factory.NewProvider(parser.ProviderConfig{
-		Roots: []string{root}, Machine: e.machine,
-		SourceMachines: e.sources().sourceMachines[agent],
-		PathRewriter:   e.pathRewriter,
+		Roots: []string{root}, Machine: e.writer.Machine,
+		SourceMachines: e.writer.Sources().SourceMachines[agent],
+		PathRewriter:   e.writer.PathRewriter,
 	})
 	plan, err := provider.WatchPlan(ctx)
 	if err != nil || len(plan.Roots) == 0 {

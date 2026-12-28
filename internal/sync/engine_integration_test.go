@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/docbank/document/ocr"
 
@@ -5795,7 +5796,7 @@ func TestSyncEngineSkipCache(t *testing.T) {
 
 	// The deliberately malformed content yields one parser malformed
 	// line, which the sync summary now surfaces per agent.
-	malformed := sync.AnomalyStats{
+	malformed := sessionwrite.AnomalyStats{
 		MalformedLinesByAgent: map[string]int{"claude": 1},
 		MalformedLinesTotal:   1,
 	}
@@ -10862,7 +10863,7 @@ func TestSyncEngineConcurrentSerialization(t *testing.T) {
 	wg.Wait()
 }
 
-// TestSyncEnginePostFilterCounts verifies that writeBatch
+// TestSyncEnginePostFilterCounts verifies that WriteBatch
 // stores post-filter message counts (after pairAndFilter
 // removes empty user+tool_result messages), not the raw
 // parser counts.
@@ -14751,7 +14752,7 @@ func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
 	// Append a tool_result with toolUseResult.agentId pointing at
 	// the existing subagent session. Incremental parse will return
 	// ErrClaudeIncrementalNeedsFullParse so the engine must full-
-	// parse with forceReplace to update the stored tool_call row.
+	// parse with ForceReplace to update the stored tool_call row.
 	toolResult := `{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"r1","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_late","content":"done\u0000\u0001"}]},"toolUseResult":{"status":"completed","agentId":"childlate"}}`
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err, "open for append")

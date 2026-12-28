@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -38,8 +39,11 @@ func TestProcessFileS3ProviderDiscoveredRoutesToS3Path(t *testing.T) {
 
 	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
 	e := &Engine{
-		db:      database,
-		machine: "central",
+		writer: sessionwrite.Writer{
+			DB:      database,
+			Machine: "central",
+		},
+
 		providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentClaude: parser.ProviderMigrationProviderAuthoritative,
 		},
@@ -71,10 +75,10 @@ func TestProcessFileS3ProviderDiscoveredRoutesToS3Path(t *testing.T) {
 	require.NoError(t, res.err)
 	require.Len(t, res.results, 1)
 
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: res.results[0].Session,
-		msgs: res.results[0].Messages,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: res.results[0].Session,
+		Msgs: res.results[0].Messages,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -82,7 +86,7 @@ func TestProcessFileS3ProviderDiscoveredRoutesToS3Path(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Equal(t, "laptop", sess.Machine)
-	assert.Equal(t, path, derefString(sess.FilePath))
+	assert.Equal(t, path, sessionwrite.DerefString(sess.FilePath))
 }
 
 func TestDiscoverProviderSourcesThreadsS3TranscriptMetadata(t *testing.T) {

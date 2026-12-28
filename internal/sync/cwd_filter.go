@@ -3,68 +3,12 @@ package sync
 import (
 	"context"
 	"fmt"
-	"path/filepath"
-	"strings"
 	gosync "sync"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
-
-// cwdPrefixFilter gates session ingestion on the session working
-// directory. An empty filter allows everything. A non-empty filter
-// allows only sessions whose cwd equals a configured prefix or lives
-// underneath one; sessions without a recorded cwd are rejected
-// because they cannot be attributed to any workspace.
-//
-// Prefixes and cwds are lexically cleaned before matching and the
-// path boundary is the local OS separator. The filter only ever sees
-// local paths (remote sync does not apply it), so local filesystem
-// semantics are the correct ones: on POSIX a backslash is an ordinary
-// filename character, not a boundary, and a cwd like "/a/b/../c" is
-// resolved to "/a/c" rather than prefix-matching "/a/b".
-type cwdPrefixFilter struct {
-	prefixes []string
-}
-
-// newCwdPrefixFilter normalizes the configured prefixes: entries are
-// trimmed, blank entries are dropped, and each remaining entry is
-// cleaned with filepath.Clean so "/a/b/" and "/a/b" behave
-// identically and ".." components cannot linger in a prefix.
-func newCwdPrefixFilter(prefixes []string) cwdPrefixFilter {
-	normalized := make([]string, 0, len(prefixes))
-	for _, p := range prefixes {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		normalized = append(normalized, filepath.Clean(p))
-	}
-	return cwdPrefixFilter{prefixes: normalized}
-}
-
-func (f cwdPrefixFilter) empty() bool {
-	return len(f.prefixes) == 0
-}
-
-// allows reports whether a session with the given cwd may be
-// ingested. Matching is path-boundary aware: prefix "/a/b" matches
-// "/a/b" and "/a/b/c" but not "/a/bc".
-func (f cwdPrefixFilter) allows(cwd string) bool {
-	if f.empty() {
-		return true
-	}
-	if cwd == "" {
-		return false
-	}
-	for _, prefix := range f.prefixes {
-		rel, err := filepath.Rel(prefix, cwd)
-		if err == nil && filepath.IsLocal(rel) {
-			return true
-		}
-	}
-	return false
-}
 
 // sourceAllowsParserExclusions reports whether a source's parser
 // exclusions (including engine stale-row cleanup) may delete archived
@@ -76,14 +20,14 @@ func (f cwdPrefixFilter) allows(cwd string) bool {
 // Zero-result exclusion carriers (e.g. a file that parses to no live
 // session) have no cwd to judge, so they are frozen too.
 func (e *Engine) sourceAllowsParserExclusions(res processResult) bool {
-	if e.cwdFilter.empty() {
+	if e.writer.CwdFilter.Empty() {
 		return true
 	}
-	if res.incremental != nil && e.cwdFilter.allows(res.incremental.cwd) {
+	if res.incremental != nil && e.writer.CwdFilter.Allows(res.incremental.Cwd) {
 		return true
 	}
 	for _, pr := range res.results {
-		if e.cwdFilter.allows(pr.Session.Cwd) {
+		if e.writer.CwdFilter.Allows(pr.Session.Cwd) {
 			return true
 		}
 	}
@@ -103,12 +47,12 @@ func (e *Engine) sourceAllowsParserExclusions(res processResult) bool {
 func (e *Engine) missingMemberTombstoneAllowed(
 	ctx context.Context, sessionID string,
 ) (bool, error) {
-	if e.cwdFilter.empty() {
+	if e.writer.CwdFilter.Empty() {
 		return true, nil
 	}
-	store := db.Store(e.db)
-	if e.archiveStore != nil {
-		store = e.archiveStore
+	store := db.Store(e.writer.DB)
+	if e.writer.ArchiveStore != nil {
+		store = e.writer.ArchiveStore
 	}
 	sess, err := store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -119,7 +63,7 @@ func (e *Engine) missingMemberTombstoneAllowed(
 	if sess == nil {
 		return false, nil
 	}
-	return e.cwdFilter.allows(sess.Cwd), nil
+	return e.writer.CwdFilter.Allows(sess.Cwd), nil
 }
 
 // splitResultsByCwdFilter returns the parsed sessions the cwd
@@ -128,12 +72,12 @@ func (e *Engine) missingMemberTombstoneAllowed(
 func (e *Engine) splitResultsByCwdFilter(
 	results []parser.ParseResult, sourceCwd sourceCwdDecision,
 ) ([]parser.ParseResult, int) {
-	if e.cwdFilter.empty() || len(results) == 0 {
+	if e.writer.CwdFilter.Empty() || len(results) == 0 {
 		return results, 0
 	}
 	allowed := make([]parser.ParseResult, 0, len(results))
 	for _, pr := range results {
-		if e.cwdFilter.allows(sourceCwdForFilter(
+		if e.writer.CwdFilter.Allows(sourceCwdForFilter(
 			pr.Session.Cwd, sourceCwd,
 		)) {
 			allowed = append(allowed, pr)
@@ -184,13 +128,13 @@ func (e *Engine) sourceCwdDecision(ctx context.Context,
 ) sourceCwdDecision {
 	resolution := source.CwdResolution
 	decision := sourceCwdDecision{resolution: resolution}
-	if resolution.State == parser.SourceCwdUnspecified || e.db == nil {
+	if resolution.State == parser.SourceCwdUnspecified || e.writer.DB == nil {
 		return decision
 	}
 	path := e.sourceCwdLookupPath(source)
-	reader := sourceCwdReader(e.db)
-	if e.archiveStore != nil {
-		if archived, ok := e.archiveStore.(sourceCwdReader); ok {
+	reader := sourceCwdReader(e.writer.DB)
+	if e.writer.ArchiveStore != nil {
+		if archived, ok := e.writer.ArchiveStore.(sourceCwdReader); ok {
 			reader = archived
 		}
 	}
@@ -215,8 +159,8 @@ func (e *Engine) sourceCwdLookupPath(source parser.SourceRef) string {
 	if path == "" {
 		path = source.FingerprintKey
 	}
-	if e.pathRewriter != nil {
-		path = e.pathRewriter(path)
+	if e.writer.PathRewriter != nil {
+		path = e.writer.PathRewriter(path)
 	}
 	return path
 }
@@ -245,20 +189,20 @@ func sourceCwdForFilter(parsed string, decision sourceCwdDecision) string {
 func (e *Engine) reconcileFilteredSourceCwd(ctx context.Context,
 	results []parser.ParseResult, decision sourceCwdDecision,
 ) (bool, error) {
-	if e.cwdFilter.empty() || !sourceCwdParticipates(decision.resolution) {
+	if e.writer.CwdFilter.Empty() || !sourceCwdParticipates(decision.resolution) {
 		return false, nil
 	}
 	target := sourceCwdForFilter("", decision)
 	changed := false
 	for _, result := range results {
-		if e.cwdFilter.allows(sourceCwdForFilter(
+		if e.writer.CwdFilter.Allows(sourceCwdForFilter(
 			result.Session.Cwd, decision,
 		)) {
 			continue
 		}
-		id := applyIDPrefixToID(e.idPrefix, result.Session.ID)
+		id := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID)
 		agent := string(result.Session.Agent)
-		path := e.effectiveSourcePath(result.Session.File.Path)
+		path := e.writer.EffectiveSourcePath(result.Session.File.Path)
 		if id == "" || agent == "" || path == "" {
 			continue
 		}
@@ -268,7 +212,7 @@ func (e *Engine) reconcileFilteredSourceCwd(ctx context.Context,
 			e.deferredSourceCwd.sessions[key] = target
 			e.deferredSourceCwd.mu.Unlock()
 		} else {
-			updated, err := e.db.UpdateSessionCwdByIdentity(ctx,
+			updated, err := e.writer.DB.UpdateSessionCwdByIdentity(ctx,
 				id, path, agent, target,
 			)
 			if err != nil {
@@ -293,7 +237,7 @@ func (e *Engine) reconcileSourceCwdAtPath(ctx context.Context,
 	path string, agent parser.AgentType, decision sourceCwdDecision,
 ) (bool, error) {
 	if !sourceCwdParticipates(decision.resolution) ||
-		path == "" || e.db == nil {
+		path == "" || e.writer.DB == nil {
 		return false, nil
 	}
 	target := sourceCwdForFilter("", decision)
@@ -309,7 +253,7 @@ func (e *Engine) reconcileSourceCwdAtPath(ctx context.Context,
 		}] = target
 		e.deferredSourceCwd.mu.Unlock()
 	} else {
-		updated, err := e.db.UpdateCwdByAgentPathCount(ctx,
+		updated, err := e.writer.DB.UpdateCwdByAgentPathCount(ctx,
 			path, string(agent), target,
 		)
 		if err != nil {
@@ -365,23 +309,4 @@ func (e *Engine) applyDeferredSourceCwd(ctx context.Context,
 		updated += count
 	}
 	return updated, nil
-}
-
-func applySourceCwdResolution(
-	s *db.Session, resolution parser.SourceCwdResolution,
-	storedCwd string, storedOK bool,
-) {
-	switch resolution.State {
-	case parser.SourceCwdResolved:
-		s.Cwd = resolution.Path
-	case parser.SourceCwdNone, parser.SourceCwdAmbiguous,
-		parser.SourceCwdRemote:
-		s.Cwd = ""
-	case parser.SourceCwdUnavailable:
-		if storedOK && storedCwd != "" {
-			s.Cwd = storedCwd
-		}
-	case parser.SourceCwdUnspecified:
-		// This source does not override the parsed working directory.
-	}
 }

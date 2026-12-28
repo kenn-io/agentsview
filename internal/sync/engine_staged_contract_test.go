@@ -61,7 +61,7 @@ func TestClaudeImportDoesNotBuildCodexSignalState(t *testing.T) {
 	_, exists, err := database.GetSessionSignalState(t.Context(), sessionID)
 	require.NoError(t, err)
 	assert.False(t, exists, "only checkpoint-backed Codex appends consume compact state")
-	_, err = engine.recomputeSignalsFromDB(t.Context(), sessionID)
+	_, err = engine.writer.RecomputeSignalsFromDB(t.Context(), sessionID)
 	require.NoError(t, err)
 	_, exists, err = database.GetSessionSignalState(t.Context(), sessionID)
 	require.NoError(t, err)

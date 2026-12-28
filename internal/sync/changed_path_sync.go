@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // ChangedPathSyncResult describes bounded, non-destructive processing of a
@@ -146,7 +147,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	defer e.syncMu.Unlock()
 	defer e.clearCurrentProgress()
 	e.resetS3CodexIndexCache()
-	e.anomalies.reset()
+	e.writer.Anomalies.Reset()
 	processErr := errors.Join(fallback.incomplete...)
 
 	physicalPaths := make([]string, 0, len(files))
@@ -174,7 +175,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	processingCtx = claude.WithClaudeSubagentIndex(processingCtx, claude.NewLazyClaudeSubagentIndex())
 	processingCtx = parser.WithProjectRootMemo(processingCtx)
 	processingCtx = codex.WithCodexParentInventoryBatch(processingCtx)
-	processingCtx = e.withPassGate(processingCtx, syncWriteDefault)
+	processingCtx = e.withPassGate(processingCtx, sessionwrite.ModeDefault)
 	results := e.startWorkers(processingCtx, files)
 	affectedSessionIDs := make(changedSessionLinks)
 	stats = e.collectAndBatchWithOptions(
@@ -184,11 +185,11 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			if onProgress != nil {
 				onProgress(progress)
 			}
-		}, syncWriteDefault, collectAndBatchOptions{
+		}, sessionwrite.ModeDefault, collectAndBatchOptions{
 			skipVanishedSources: true,
 			observeResult: func(job syncJob) {
 				result.FilesProcessed++
-				affectedSessionIDs.observe(job, e.idPrefix)
+				affectedSessionIDs.observe(job, e.writer.IDPrefix)
 				if !job.cachedSkip {
 					return
 				}
@@ -224,7 +225,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		result.Stats = stats
 		return result, processErr
 	}
-	e.anomalies.applyTo(&stats)
+	e.writer.Anomalies.MergeInto(&stats.Anomalies)
 	// Pass-level failures cannot be attributed to one container, so they
 	// poison the whole capture; a clean plan subset keeps its verification
 	// age and, being partial, never promotes.

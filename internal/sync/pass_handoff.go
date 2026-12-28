@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 type handoffPassKey struct{}
@@ -65,7 +66,7 @@ func (e *Engine) passTurnAfter(handoff time.Duration) time.Duration {
 type suspendedPass struct {
 	pass      *sqliteContainerPass
 	claims    map[string]string
-	anomalies anomalySnapshot
+	anomalies sessionwrite.AnomalySnapshot
 }
 
 // suspendPass clears pass-owned state for live work. The caller holds syncMu.
@@ -78,7 +79,7 @@ func (e *Engine) suspendPass() suspendedPass {
 	e.containerPass = nil
 	e.containerMu.Unlock()
 	s.claims = e.swapSourceClaims(nil)
-	s.anomalies = e.anomalies.swap(anomalySnapshot{})
+	s.anomalies = e.writer.Anomalies.Swap(sessionwrite.AnomalySnapshot{})
 	e.clearCurrentProgress()
 	return s
 }
@@ -88,7 +89,7 @@ func (e *Engine) resumePass(s suspendedPass) {
 	e.containerPass = s.pass
 	e.containerMu.Unlock()
 	e.swapSourceClaims(s.claims)
-	e.anomalies.swap(s.anomalies)
+	e.writer.Anomalies.Swap(s.anomalies)
 }
 
 // handoffLive suspends pass-owned state while queued live syncs run, or while

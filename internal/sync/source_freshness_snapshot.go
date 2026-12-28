@@ -71,7 +71,7 @@ func (e *Engine) loadSourceFreshnessSnapshot(
 		if file.ProviderSource != nil {
 			path = providerDiscoveredPath(*file.ProviderSource)
 		}
-		paths = append(paths, e.effectiveSourcePath(path))
+		paths = append(paths, e.writer.EffectiveSourcePath(path))
 		if !seen[file.Agent] {
 			seen[file.Agent] = true
 			agents = append(agents, file.Agent)
@@ -80,7 +80,7 @@ func (e *Engine) loadSourceFreshnessSnapshot(
 	if len(agents) == 0 {
 		return nil, nil
 	}
-	return e.db.LoadSourceFreshnessSnapshot(ctx, agents, paths)
+	return e.writer.DB.LoadSourceFreshnessSnapshot(ctx, agents, paths)
 }
 
 func sourceFreshnessSnapshotFrom(ctx context.Context) *db.SourceFreshnessSnapshot {

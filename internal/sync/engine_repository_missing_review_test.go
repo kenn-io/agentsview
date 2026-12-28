@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func checkRepositoryTouchesWithoutCallID(t *testing.T) {
@@ -35,9 +36,9 @@ func checkRepositoryTouchesWithoutCallID(t *testing.T) {
 				{Ordinal: 2, Role: parser.RoleUser, Content: "second", Timestamp: start.Add(2 * time.Minute)},
 				{Ordinal: 3, Role: parser.RoleAssistant, Content: "second reply", Timestamp: start.Add(3 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "lib", "file"))}}},
 			}
-			write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(3 * time.Minute)}, msgs: messages}
-			result := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-			require.Zero(t, result.failedSessions)
+			write := sessionwrite.PendingWrite{Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(3 * time.Minute)}, Msgs: messages}
+			result := engine.writer.WriteBatchWithOutcome([]sessionwrite.PendingWrite{write}, sessionwrite.ModeDefault, true)
+			require.Zero(t, result.FailedSessions)
 			touches := storedRepositoryTouches(t, database, "s")
 			require.Contains(t, touches[1], "example.com/app")
 			require.Contains(t, touches[3], "example.com/lib")

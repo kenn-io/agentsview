@@ -24,7 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/publish"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/kit/fsname"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -483,7 +483,7 @@ func (s *Server) applyIngestionSettings(
 			s.onDemandReconfigureMu.Lock()
 			defer s.onDemandReconfigureMu.Unlock()
 			cfg := s.ingestionConfig()
-			onDemand.ReconfigureSources(syncpkg.SourceConfig{
+			onDemand.ReconfigureSources(sessionwrite.SourceConfig{
 				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
 				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
 				SourceIdentities: cfg.SourceIdentities,

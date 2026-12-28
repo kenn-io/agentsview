@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 type reconciliationAuthority struct {
@@ -88,7 +89,7 @@ func localisedReconciliationFailures(
 	var retryRoots []string
 	for _, failure := range failures {
 		if !slices.ContainsFunc(group.roots, func(root string) bool {
-			return sameReconciliationSourcePath(root, failure.Root)
+			return sessionwrite.SameReconciliationSourcePath(root, failure.Root)
 		}) {
 			return nil, nil, false
 		}

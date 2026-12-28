@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/kiro"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parser/zed"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 type hintRecordingFactory struct {
@@ -92,7 +93,7 @@ func TestClassifyProviderChangedPathSchedulesStoredSourceHintsByCapability(t *te
 			database := dbtest.OpenTestDB(t)
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: "hint-agent:stored", Agent: "hint-agent", Project: "fixture",
-				Machine: "local", FilePath: strPtr(persistedPath),
+				Machine: "local", FilePath: sessionwrite.StrPtr(persistedPath),
 			}))
 
 			var seen [][]string
@@ -102,13 +103,16 @@ func TestClassifyProviderChangedPathSchedulesStoredSourceHintsByCapability(t *te
 			}}
 			factory := hintRecordingFactory{agent: "hint-agent", caps: caps, seen: &seen}
 			engine := withTestSources(&Engine{
-				db: database, machine: "local",
+				writer: sessionwrite.Writer{
+					DB:      database,
+					Machine: "local",
+				},
 				providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 					"hint-agent": parser.ProviderMigrationProviderAuthoritative,
 				},
-			}, &engineSources{
-				agentDirs:         map[parser.AgentType][]string{"hint-agent": {root}},
-				providerFactories: map[parser.AgentType]parser.ProviderFactory{"hint-agent": factory},
+			}, &sessionwrite.SourceSet{
+				AgentDirs:         map[parser.AgentType][]string{"hint-agent": {root}},
+				ProviderFactories: map[parser.AgentType]parser.ProviderFactory{"hint-agent": factory},
 			})
 
 			files := requireClassifyProviderChangedPath(t, engine, changedPath)
@@ -135,17 +139,20 @@ func setupStoredHintWindsurfFixture(tb testing.TB, hintCount int) (*Engine, stri
 		hint := fmt.Sprintf("%s-archive-%04d#archived", path, i)
 		require.NoError(tb, database.UpsertSession(tb.Context(), db.Session{
 			ID: fmt.Sprintf("windsurf:hint-%04d", i), Agent: string(parser.AgentWindsurf),
-			Project: "archive", Machine: "local", FilePath: strPtr(hint),
+			Project: "archive", Machine: "local", FilePath: sessionwrite.StrPtr(hint),
 		}))
 	}
 	engine := withTestSources(&Engine{
-		db: database, machine: "local",
+		writer: sessionwrite.Writer{
+			DB:      database,
+			Machine: "local",
+		},
 		providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentWindsurf: parser.ProviderMigrationProviderAuthoritative,
 		},
-	}, &engineSources{
-		agentDirs:         map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
-		providerFactories: providerFactoryMap(providers.Factories()),
+	}, &sessionwrite.SourceSet{
+		AgentDirs:         map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
+		ProviderFactories: sessionwrite.ProviderFactoryMap(providers.Factories()),
 	})
 	return engine, path
 }
@@ -314,16 +321,20 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 			database := dbtest.OpenTestDB(t)
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: string(tc.agent) + ":deleted", Agent: string(tc.agent),
-				Project: "fixture", Machine: "local", FilePath: strPtr(deletedPath),
+				Project: "fixture", Machine: "local", FilePath: sessionwrite.StrPtr(deletedPath),
 			}))
 			engine := withTestSources(&Engine{
-				db: database, machine: "local", skipCache: make(map[string]int64),
+				writer: sessionwrite.Writer{
+					DB:        database,
+					Machine:   "local",
+					SkipCache: make(map[string]int64),
+				},
 				providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 					tc.agent: parser.ProviderMigrationProviderAuthoritative,
 				},
-			}, &engineSources{
-				agentDirs:         map[parser.AgentType][]string{tc.agent: {root}},
-				providerFactories: providerFactoryMap(providers.Factories()),
+			}, &sessionwrite.SourceSet{
+				AgentDirs:         map[parser.AgentType][]string{tc.agent: {root}},
+				ProviderFactories: sessionwrite.ProviderFactoryMap(providers.Factories()),
 			})
 
 			files := requireClassifyProviderChangedPath(t, engine, changedPath)

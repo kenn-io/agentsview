@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/icodemate"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func (e *Engine) expandClaudeDuplicateCandidates(
@@ -39,7 +40,7 @@ func (e *Engine) expandClaudeDuplicateCandidates(
 
 	out := files
 	for agent, ids := range sessionIDs {
-		for _, root := range e.sources().agentDirs[agent] {
+		for _, root := range e.writer.Sources().AgentDirs[agent] {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -127,7 +128,7 @@ func claudeDiscoveredFileKey(
 
 // isClaudeFormatAgent reports whether an agent stores sessions as Claude
 // projects-layout JSONL transcripts parsed by the shared Claude DAG pipeline.
-// Like isCodexFormatAgent for TraeX, it gates the format-shaped branches
+// Like IsCodexFormatAgent for TraeX, it gates the format-shaped branches
 // (duplicate expansion and dedup, reconciliation identity, atomic
 // multi-session DAG completion, S3 transcript stat and hydration) so the
 // ICodeMate terminal CLI gets the same handling as Claude. Branches tied to
@@ -188,17 +189,17 @@ func (e *Engine) pickPreferredClaudeDiscoveredFile(ctx context.Context,
 		return candidates[0]
 	}
 
-	idPrefix := e.idPrefix
-	if isS3SourcePath(candidates[0].Path) {
+	idPrefix := e.writer.IDPrefix
+	if sessionwrite.IsS3SourcePath(candidates[0].Path) {
 		idPrefix = s3SessionIDPrefix(candidates[0].Machine)
 	}
-	fullID := applyIDPrefixToID(
+	fullID := sessionwrite.ApplyIDPrefixToID(
 		idPrefix, claudeFormatArchiveSessionID(candidates[0].Agent, sessionID),
 	)
-	storedPath := e.db.GetSessionFilePath(ctx, fullID)
+	storedPath := e.writer.DB.GetSessionFilePath(ctx, fullID)
 	if storedPath != "" {
 		for _, candidate := range candidates {
-			if e.effectiveSourcePath(candidate.Path) != storedPath {
+			if e.writer.EffectiveSourcePath(candidate.Path) != storedPath {
 				continue
 			}
 			// Per the claudeFormatTranscriptPreference policy: ICodeMate's
@@ -210,7 +211,7 @@ func (e *Engine) pickPreferredClaudeDiscoveredFile(ctx context.Context,
 				e.claudeSourceMatchesStored(ctx, fullID, candidate) {
 				best := candidate
 				for _, competing := range candidates {
-					if e.effectiveSourcePath(competing.Path) == storedPath ||
+					if e.writer.EffectiveSourcePath(competing.Path) == storedPath ||
 						!claudeCandidateHasAppendProgress(competing, candidate) {
 						continue
 					}
@@ -239,7 +240,7 @@ func (e *Engine) claudeSourceMatchesStored(ctx context.Context,
 	if !ok {
 		return false
 	}
-	storedSize, storedMtime, ok := e.db.GetSessionFileInfo(ctx, sessionID)
+	storedSize, storedMtime, ok := e.writer.DB.GetSessionFileInfo(ctx, sessionID)
 	if !ok {
 		return false
 	}
@@ -247,12 +248,12 @@ func (e *Engine) claudeSourceMatchesStored(ctx context.Context,
 		return false
 	}
 	if file.SourceFingerprint != "" {
-		storedHash, ok := e.db.GetSessionFileHash(ctx, sessionID)
+		storedHash, ok := e.writer.DB.GetSessionFileHash(ctx, sessionID)
 		if !ok || storedHash != file.SourceFingerprint {
 			return false
 		}
 	}
-	return e.db.GetSessionDataVersion(ctx, sessionID) >= db.CurrentDataVersion()
+	return e.writer.DB.GetSessionDataVersion(ctx, sessionID) >= db.CurrentDataVersion()
 }
 
 func claudeCandidateHasAppendProgress(
@@ -321,7 +322,7 @@ func claudeFormatTranscriptPreference(
 func claudeTranscriptFileSourceInfo(
 	file parser.DiscoveredFile,
 ) (size, mtime int64, ok bool) {
-	if isS3SourcePath(file.Path) {
+	if sessionwrite.IsS3SourcePath(file.Path) {
 		if file.TranscriptMtime != 0 {
 			return file.TranscriptSize, file.TranscriptMtime, true
 		}
@@ -341,7 +342,7 @@ func claudeTranscriptFileSourceInfo(
 func claudeFormatFileSourceInfo(
 	file parser.DiscoveredFile,
 ) (size, mtime int64, ok bool) {
-	if isS3SourcePath(file.Path) {
+	if sessionwrite.IsS3SourcePath(file.Path) {
 		if file.SourceMtime != 0 {
 			return file.SourceSize, file.SourceMtime, true
 		}

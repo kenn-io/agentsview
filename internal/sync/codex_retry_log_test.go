@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -153,13 +154,13 @@ func TestCodexRetryLogDisabledProvider(t *testing.T) {
 	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
 	assert.Empty(t, list(), "an initially disabled provider must not collect warnings")
 
-	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs})
+	engine.ReconfigureSources(sessionwrite.SourceConfig{AgentDirs: dirs})
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	history := list()
 	require.Len(t, history, 1)
 	assert.Equal(t, "historical warning", history[0].Reason)
 
-	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs, DisabledAgents: disabled})
+	engine.ReconfigureSources(sessionwrite.SourceConfig{AgentDirs: dirs, DisabledAgents: disabled})
 	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before timed read")
 	require.NoError(t, engine.SyncCodexRetryLogs(ctx))
 	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on a timed read")

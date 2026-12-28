@@ -14,10 +14,10 @@ import (
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const (
-	codexCheckpointVersion    = 1
 	codexCheckpointAnchorSize = 128 << 10
 )
 
@@ -90,8 +90,8 @@ func (e *Engine) codexCheckpointFingerprint(
 		return res, nil
 	}
 	lookupPath := path
-	if e.pathRewriter != nil {
-		lookupPath = e.pathRewriter(path)
+	if e.writer.PathRewriter != nil {
+		lookupPath = e.writer.PathRewriter(path)
 	}
 	// Resolve the session through the DB so codex-format forks (TraeX)
 	// use their real session id prefix, and use the same row to validate
@@ -100,32 +100,32 @@ func (e *Engine) codexCheckpointFingerprint(
 	// replacement committed but before its checkpoint upsert) must never
 	// seed a resume: mark it invalid so the caller rebuilds
 	// authoritatively.
-	inc, ok := e.db.GetSessionForIncremental(ctx,
+	inc, ok := e.writer.DB.GetSessionForIncremental(ctx,
 		lookupPath, string(file.Agent),
 	)
 	if !ok {
 		return res, nil
 	}
-	cp, _, err := e.db.GetParserCheckpoint(ctx, inc.ID)
+	cp, _, err := e.writer.DB.GetParserCheckpoint(ctx, inc.ID)
 	if err != nil {
 		return res, fmt.Errorf("loading checkpoint %s: %w", inc.ID, err)
 	}
-	if cp == nil || cp.Version != codexCheckpointVersion {
+	if cp == nil || cp.Version != sessionwrite.CodexCheckpointVersion {
 		res.decision = codexCheckpointMissing
 		return res, nil
 	}
-	if e.pathRewriter != nil {
+	if e.writer.PathRewriter != nil {
 		// Remote materializations have no trustworthy local identity:
 		// the checkpoint gate cannot stat-trust a rewritten path, so the
 		// caller deep-verifies on every pass.
 		return res, nil
 	}
 	if cp.SessionID != inc.ID ||
-		cp.FilePath != e.effectiveSourcePath(path) ||
+		cp.FilePath != e.writer.EffectiveSourcePath(path) ||
 		cp.Agent != string(file.Agent) {
 		return res, nil
 	}
-	storedHash, hasStoredHash := e.db.GetFileHashByAgentPath(ctx,
+	storedHash, hasStoredHash := e.writer.DB.GetFileHashByAgentPath(ctx,
 		lookupPath, string(file.Agent),
 	)
 	if !hasStoredHash || storedHash != cp.Hash ||
@@ -137,7 +137,7 @@ func (e *Engine) codexCheckpointFingerprint(
 		res.decision = codexCheckpointInvalid
 		return res, nil
 	}
-	if e.db.GetDataVersionByAgentPath(ctx, lookupPath, string(file.Agent)) <
+	if e.writer.DB.GetDataVersionByAgentPath(ctx, lookupPath, string(file.Agent)) <
 		db.CurrentDataVersion() {
 		return res, nil
 	}
@@ -212,7 +212,7 @@ func (e *Engine) codexCheckpointFingerprint(
 	}
 	// The append branch loads the lazy payload (cursor + hash state); the
 	// unchanged branch above never touches it.
-	blobs, hasBlobs, err := e.db.GetParserCheckpointBlobs(ctx, inc.ID)
+	blobs, hasBlobs, err := e.writer.DB.GetParserCheckpointBlobs(ctx, inc.ID)
 	if err != nil {
 		return res, fmt.Errorf("loading checkpoint blobs %s: %w", inc.ID, err)
 	}
@@ -351,9 +351,9 @@ func codexResumeHash(
 // checkpoints, and transcript archives also keep Codex cursors, which hold
 // only metadata those archives already store.
 func (e *Engine) checkpointKept(agent parser.AgentType) bool {
-	content := e.db.ArchiveContent()
+	content := e.writer.DB.ArchiveContent()
 	return !content.OmitsToolContent() || agent == parser.AgentClaude ||
-		(isCodexFormatAgent(agent) && !content.UsageOnly())
+		(sessionwrite.IsCodexFormatAgent(agent) && !content.UsageOnly())
 }
 
 // resumeHashDigests restores state at stateOffset and reads the file once,
@@ -381,59 +381,6 @@ func resumeHashDigests(
 		return "", "", fmt.Errorf("hashing %s to %d: %w", path, size, err)
 	}
 	return prefix, hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// codexHashStateDigest finalizes a resumable SHA-256 state into its digest.
-func codexHashStateDigest(state []byte) (string, error) {
-	h := sha256.New()
-	unmarshaler, ok := h.(encoding.BinaryUnmarshaler)
-	if !ok {
-		return "", errors.New("sha256 does not support state restore")
-	}
-	if err := unmarshaler.UnmarshalBinary(state); err != nil {
-		return "", fmt.Errorf("restoring hash state: %w", err)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// buildCodexFullParseCheckpoint assembles the checkpoint row and blob
-// payload for a just-parsed full snapshot from the pending write's
-// captured state. It returns nil when the write carries no usable resume
-// payload (the parse did not end at a safe boundary).
-func (e *Engine) buildCodexFullParseCheckpoint(
-	path string, pw pendingWrite,
-) (*db.ParserCheckpoint, *db.ParserCheckpointBlobs, error) {
-	if len(pw.checkpoint) == 0 || len(pw.checkpointHashState) == 0 ||
-		pw.checkpointAnchorDigest == "" {
-		return nil, nil, nil
-	}
-	hash, err := codexHashStateDigest(pw.checkpointHashState)
-	if err != nil {
-		return nil, nil, err
-	}
-	// Identity comes from the parse snapshot, never from a later path
-	// stat: the cursor, hash state, and anchor describe the bytes the
-	// parser read, and pairing them with a fresher stat could bless a
-	// concurrent rewrite as the parsed content.
-	cp := &db.ParserCheckpoint{
-		SessionID:        pw.sess.ID,
-		Agent:            string(pw.sess.Agent),
-		FilePath:         e.effectiveSourcePath(path),
-		FileInode:        uint64(pw.sess.File.Inode),
-		FileDevice:       uint64(pw.sess.File.Device),
-		FileMTime:        pw.sess.File.Mtime,
-		FileChangeTime:   pw.sess.File.ChangeTime,
-		Offset:           pw.sess.File.Size,
-		TailAnchorDigest: pw.checkpointAnchorDigest,
-		Hash:             hash,
-		NextOrdinal:      pw.sess.MessageCount,
-		Version:          codexCheckpointVersion,
-	}
-	return cp, &db.ParserCheckpointBlobs{
-		SessionID: pw.sess.ID,
-		Cursor:    pw.checkpoint,
-		HashState: pw.checkpointHashState,
-	}, nil
 }
 
 // buildCodexCheckpoint assembles the checkpoint metadata row and the lazy
@@ -464,7 +411,7 @@ func buildCodexCheckpoint(
 		TailAnchorDigest: anchorDigest,
 		Hash:             hash,
 		NextOrdinal:      nextOrdinal,
-		Version:          codexCheckpointVersion,
+		Version:          sessionwrite.CodexCheckpointVersion,
 	}
 	return checkpoint, db.ParserCheckpointBlobs{
 		SessionID: sessionID,

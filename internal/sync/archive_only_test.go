@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	sessionsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestArchiveOnlyRefusesReceivingHostSources(t *testing.T) {
@@ -32,7 +33,7 @@ func TestArchiveOnlyRefusesReceivingHostSources(t *testing.T) {
 	path := filepath.Join(root, "tmp", "project", "chats", "session-receiving-host.json")
 	require.ErrorContains(t, engine.SyncPathsContext(t.Context(), []string{path}), "archive-only")
 	require.ErrorContains(t, engine.SyncSingleSessionContext(t.Context(), "gemini:archived"), "archive-only")
-	engine.ReconfigureSources(sessionsync.SourceConfig{AgentDirs: cfg.AgentDirs})
+	engine.ReconfigureSources(sessionwrite.SourceConfig{AgentDirs: cfg.AgentDirs})
 	require.ErrorContains(t, engine.ReconcileProviderRootsGrouped(t.Context(), []sessionsync.ProviderRootsGroup{{Agent: parser.AgentGemini, Roots: []string{root}}}), "archive-only")
 	stats, err := engine.ResyncAllWithOptions(t.Context(), nil, sessionsync.RebuildOptions{})
 	require.NoError(t, err)

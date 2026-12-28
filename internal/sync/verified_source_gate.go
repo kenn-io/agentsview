@@ -14,51 +14,17 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
-
-// verifiedSourceSignature is the complete local filesystem identity trusted
-// by the gate. Sidecar fields are zero for providers without an auxiliary
-// source and carry the raw Codex index identity when that provider opts in.
-type verifiedSourceSignature struct {
-	size              int64
-	mtime             int64
-	inode             int64
-	device            int64
-	changeTime        int64
-	sidecarSize       int64
-	sidecarMtime      int64
-	sidecarInode      int64
-	sidecarDevice     int64
-	sidecarChangeTime int64
-	// sidecarAliases digests the stat signatures of every alias-home
-	// session_index.jsonl that title lookups merge with the primary index.
-	// Zero when no alias index exists.
-	sidecarAliases uint64
-}
 
 // verifiedSourceRecord deliberately combines trust, invalidation, and pass
 // bookkeeping in one map value. Unknown-path invalidations also live here so a
 // concurrent stale promotion cannot recreate trust after the event.
 type verifiedSourceRecord struct {
-	signature       verifiedSourceSignature
+	signature       sessionwrite.VerifiedSourceSignature
 	invalidationGen uint64
 	lastSeenPass    uint64
 	trusted         bool
-}
-
-type verifiedSourceKey struct {
-	agent parser.AgentType
-	path  string
-}
-
-// verifiedSourceCapture binds a pre-verification signature to the path's
-// invalidation coordinates. Promotion succeeds only if neither coordinate
-// changed while content verification was in flight.
-type verifiedSourceCapture struct {
-	key          verifiedSourceKey
-	signature    verifiedSourceSignature
-	epoch        uint64
-	invalidation uint64
 }
 
 // captureVerifiedSource records that a full pass saw path, snapshots its
@@ -67,16 +33,16 @@ type verifiedSourceCapture struct {
 func (e *Engine) captureVerifiedSource(
 	agent parser.AgentType,
 	path string,
-	signature verifiedSourceSignature,
-) (verifiedSourceCapture, bool) {
+	signature sessionwrite.VerifiedSourceSignature,
+) (sessionwrite.VerifiedSourceCapture, bool) {
 	if agent == "" || path == "" {
-		return verifiedSourceCapture{}, false
+		return sessionwrite.VerifiedSourceCapture{}, false
 	}
-	key := verifiedSourceKey{agent: agent, path: path}
+	key := sessionwrite.VerifiedSourceKey{Agent: agent, Path: path}
 	e.verifiedSourceMu.Lock()
 	defer e.verifiedSourceMu.Unlock()
 	if e.verifiedSources == nil {
-		e.verifiedSources = make(map[verifiedSourceKey]verifiedSourceRecord)
+		e.verifiedSources = make(map[sessionwrite.VerifiedSourceKey]verifiedSourceRecord)
 	}
 	record := e.verifiedSources[key]
 	if e.verifiedSourceActivePass != 0 {
@@ -90,31 +56,31 @@ func (e *Engine) captureVerifiedSource(
 		record.trusted = false
 	}
 	e.verifiedSources[key] = record
-	return verifiedSourceCapture{
-		key:          key,
-		signature:    signature,
-		epoch:        e.verifiedSourceEpoch,
-		invalidation: record.invalidationGen,
+	return sessionwrite.VerifiedSourceCapture{
+		Key:          key,
+		Signature:    signature,
+		Epoch:        e.verifiedSourceEpoch,
+		Invalidation: record.invalidationGen,
 	}, matched
 }
 
 // promoteVerifiedSource trusts a capture only when no path invalidation,
 // global clear, or completed-pass pruning landed after capture.
-func (e *Engine) promoteVerifiedSource(capture verifiedSourceCapture) {
-	if capture.key.agent == "" || capture.key.path == "" {
+func (e *Engine) promoteVerifiedSource(capture sessionwrite.VerifiedSourceCapture) {
+	if capture.Key.Agent == "" || capture.Key.Path == "" {
 		return
 	}
 	e.verifiedSourceMu.Lock()
 	defer e.verifiedSourceMu.Unlock()
-	record, ok := e.verifiedSources[capture.key]
+	record, ok := e.verifiedSources[capture.Key]
 	if !ok ||
-		capture.epoch != e.verifiedSourceEpoch ||
-		capture.invalidation != record.invalidationGen {
+		capture.Epoch != e.verifiedSourceEpoch ||
+		capture.Invalidation != record.invalidationGen {
 		return
 	}
-	record.signature = capture.signature
+	record.signature = capture.Signature
 	record.trusted = true
-	e.verifiedSources[capture.key] = record
+	e.verifiedSources[capture.Key] = record
 }
 
 // invalidateVerifiedSource drops one path's trust and advances its generation.
@@ -124,11 +90,11 @@ func (e *Engine) invalidateVerifiedSource(agent parser.AgentType, path string) {
 	if agent == "" || path == "" {
 		return
 	}
-	key := verifiedSourceKey{agent: agent, path: path}
+	key := sessionwrite.VerifiedSourceKey{Agent: agent, Path: path}
 	e.verifiedSourceMu.Lock()
 	defer e.verifiedSourceMu.Unlock()
 	if e.verifiedSources == nil {
-		e.verifiedSources = make(map[verifiedSourceKey]verifiedSourceRecord)
+		e.verifiedSources = make(map[sessionwrite.VerifiedSourceKey]verifiedSourceRecord)
 	}
 	record := e.verifiedSources[key]
 	record.trusted = false
@@ -191,57 +157,57 @@ func (e *Engine) verifiedProviderSourceState(
 	provider parser.Provider,
 	source parser.SourceRef,
 	file parser.DiscoveredFile,
-) (verifiedSourceCapture, int64, bool, bool) {
-	if e.forceParseRequested(file) || e.pathRewriter != nil ||
+) (sessionwrite.VerifiedSourceCapture, int64, bool, bool) {
+	if e.forceParseRequested(file) || e.writer.PathRewriter != nil ||
 		provider.Capabilities().Source.VerifiedLocalStat !=
 			parser.CapabilitySupported {
-		return verifiedSourceCapture{}, 0, false, false
+		return sessionwrite.VerifiedSourceCapture{}, 0, false, false
 	}
 	path := providerDiscoveredPath(source)
 	if path == "" || strings.HasPrefix(path, "s3://") {
-		return verifiedSourceCapture{}, 0, false, false
+		return sessionwrite.VerifiedSourceCapture{}, 0, false, false
 	}
 	path = filepath.Clean(path)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return verifiedSourceCapture{}, 0, false, false
+		return sessionwrite.VerifiedSourceCapture{}, 0, false, false
 	}
 	changeTime, ok := filestat.ChangeTime(path, info)
 	if !ok {
-		return verifiedSourceCapture{}, 0, false, false
+		return sessionwrite.VerifiedSourceCapture{}, 0, false, false
 	}
 	inode, device := filestat.Identity(path, info)
 	mtime := info.ModTime().UnixNano()
-	sidecar := verifiedSourceSignature{}
+	sidecar := sessionwrite.VerifiedSourceSignature{}
 	latestIndexMtime := int64(0)
 	switch provider.Definition().Type {
 	case parser.AgentCodex:
 		var ok bool
-		sidecar, latestIndexMtime, ok = codexSidecarSignature(path, e.codexMetadata())
+		sidecar, latestIndexMtime, ok = codexSidecarSignature(path, e.writer.CodexMetadata())
 		if !ok {
-			return verifiedSourceCapture{}, 0, false, false
+			return sessionwrite.VerifiedSourceCapture{}, 0, false, false
 		}
 	case parser.AgentClaude:
 		var ok bool
 		sidecar, ok = claudeSubagentMetaSidecarSignature(ctx, path)
 		if !ok {
-			return verifiedSourceCapture{}, 0, false, false
+			return sessionwrite.VerifiedSourceCapture{}, 0, false, false
 		}
 	default:
 	}
 	agent := provider.Definition().Type
-	capture, fresh := e.captureVerifiedSource(agent, path, verifiedSourceSignature{
-		size:              info.Size(),
-		mtime:             mtime,
-		inode:             inode,
-		device:            device,
-		changeTime:        changeTime,
-		sidecarSize:       sidecar.sidecarSize,
-		sidecarMtime:      sidecar.sidecarMtime,
-		sidecarInode:      sidecar.sidecarInode,
-		sidecarDevice:     sidecar.sidecarDevice,
-		sidecarChangeTime: sidecar.sidecarChangeTime,
-		sidecarAliases:    sidecar.sidecarAliases,
+	capture, fresh := e.captureVerifiedSource(agent, path, sessionwrite.VerifiedSourceSignature{
+		Size:              info.Size(),
+		Mtime:             mtime,
+		Inode:             inode,
+		Device:            device,
+		ChangeTime:        changeTime,
+		SidecarSize:       sidecar.SidecarSize,
+		SidecarMtime:      sidecar.SidecarMtime,
+		SidecarInode:      sidecar.SidecarInode,
+		SidecarDevice:     sidecar.SidecarDevice,
+		SidecarChangeTime: sidecar.SidecarChangeTime,
+		SidecarAliases:    sidecar.SidecarAliases,
 	})
 	// Stored rows carry CodexEffectiveMtime, the newest of the transcript
 	// and every index it reads, so the trusted mtime must use the same
@@ -266,7 +232,7 @@ func (e *Engine) verifiedProviderSourceFreshInDB(ctx context.Context,
 	if path == "" {
 		return false
 	}
-	project, dataVersion, storedSize, storedMtime, ok := e.db.GetSourceRepairStateByAgentPath(ctx, path, string(agent))
+	project, dataVersion, storedSize, storedMtime, ok := e.writer.DB.GetSourceRepairStateByAgentPath(ctx, path, string(agent))
 	if !ok || parser.NeedsProjectReparse(project) {
 		return false
 	}
@@ -276,7 +242,7 @@ func (e *Engine) verifiedProviderSourceFreshInDB(ctx context.Context,
 }
 
 func (e *Engine) verifiedLocalStatSupported(agent parser.AgentType) bool {
-	factory, ok := e.sources().providerFactories[agent]
+	factory, ok := e.writer.Sources().ProviderFactories[agent]
 	return ok && factory != nil &&
 		factory.Capabilities().Source.VerifiedLocalStat ==
 			parser.CapabilitySupported
@@ -287,7 +253,7 @@ func (e *Engine) markVerifiedSourceSeen(agent parser.AgentType, path string) {
 		return
 	}
 	path = filepath.Clean(path)
-	key := verifiedSourceKey{agent: agent, path: path}
+	key := sessionwrite.VerifiedSourceKey{Agent: agent, Path: path}
 	e.verifiedSourceMu.Lock()
 	defer e.verifiedSourceMu.Unlock()
 	if e.verifiedSourceActivePass == 0 {
@@ -305,7 +271,7 @@ func (e *Engine) markVerifiedSourceSeen(agent parser.AgentType, path string) {
 // present in the full pre-filter discovery set, including files omitted later
 // by a quick-sync cutoff.
 func (e *Engine) markVerifiedDiscoveredSources(files []parser.DiscoveredFile) {
-	if e.pathRewriter != nil {
+	if e.writer.PathRewriter != nil {
 		return
 	}
 	for _, file := range files {
@@ -319,7 +285,7 @@ func (e *Engine) markVerifiedDiscoveredSources(files []parser.DiscoveredFile) {
 // over a matching stat signature. Only opted-in local providers allocate
 // invalidation records.
 func (e *Engine) invalidateVerifiedDiscoveredSource(file parser.DiscoveredFile) {
-	if e.pathRewriter != nil || !e.verifiedLocalStatSupported(file.Agent) {
+	if e.writer.PathRewriter != nil || !e.verifiedLocalStatSupported(file.Agent) {
 		return
 	}
 	e.invalidateVerifiedSource(file.Agent, filepath.Clean(file.Path))
@@ -333,8 +299,8 @@ func (e *Engine) invalidateVerifiedDiscoveredSource(file parser.DiscoveredFile) 
 // not a regular file or has no reliable change time fails closed. The
 // second result is the newest mtime across every index, matching
 // parser.CodexEffectiveMtime.
-func codexSidecarSignature(path string, metadata codex.CodexMetadata) (verifiedSourceSignature, int64, bool) {
-	sig := verifiedSourceSignature{}
+func codexSidecarSignature(path string, metadata codex.CodexMetadata) (sessionwrite.VerifiedSourceSignature, int64, bool) {
+	sig := sessionwrite.VerifiedSourceSignature{}
 	indexPaths := metadata.IndexPaths(path)
 	if len(indexPaths) == 0 {
 		return sig, 0, true
@@ -348,20 +314,20 @@ func codexSidecarSignature(path string, metadata codex.CodexMetadata) (verifiedS
 			continue
 		}
 		if err != nil || !info.Mode().IsRegular() {
-			return verifiedSourceSignature{}, 0, false
+			return sessionwrite.VerifiedSourceSignature{}, 0, false
 		}
 		changeTime, reliable := filestat.ChangeTime(indexPath, info)
 		if !reliable {
-			return verifiedSourceSignature{}, 0, false
+			return sessionwrite.VerifiedSourceSignature{}, 0, false
 		}
 		inode, device := filestat.Identity(indexPath, info)
 		latest = max(latest, info.ModTime().UnixNano())
 		if i == 0 {
-			sig.sidecarSize = info.Size()
-			sig.sidecarMtime = info.ModTime().UnixNano()
-			sig.sidecarInode = inode
-			sig.sidecarDevice = device
-			sig.sidecarChangeTime = changeTime
+			sig.SidecarSize = info.Size()
+			sig.SidecarMtime = info.ModTime().UnixNano()
+			sig.SidecarInode = inode
+			sig.SidecarDevice = device
+			sig.SidecarChangeTime = changeTime
 			continue
 		}
 		aliasSeen = true
@@ -375,55 +341,55 @@ func codexSidecarSignature(path string, metadata codex.CodexMetadata) (verifiedS
 		_, _ = aliasDigest.Write(buf[:])
 	}
 	if aliasSeen {
-		sig.sidecarAliases = aliasDigest.Sum64()
+		sig.SidecarAliases = aliasDigest.Sum64()
 	}
 	return sig, latest, true
 }
 
 // claudeSubagentMetaSidecarSignature stats a Claude subagent transcript's
 // sibling agent-*.meta.json sidecar and, when continuation siblings exist,
-// folds the combined parser.ClaudeSubagentMetaStatHash into sidecarAliases so
+// folds the combined parser.ClaudeSubagentMetaStatHash into SidecarAliases so
 // a late-arriving, edited, or deleted sidecar invalidates in-memory
 // verified-source trust without changing the transcript's own mtime or content
 // hash. Non-regular files or unreliable change times fail closed.
-func claudeSubagentMetaSidecarSignature(ctx context.Context, path string) (verifiedSourceSignature, bool) {
+func claudeSubagentMetaSidecarSignature(ctx context.Context, path string) (sessionwrite.VerifiedSourceSignature, bool) {
 	metaPaths, err := claude.ClaudeSubagentMetaPaths(ctx, path)
 	if err != nil {
-		return verifiedSourceSignature{}, false
+		return sessionwrite.VerifiedSourceSignature{}, false
 	}
 	if len(metaPaths) == 0 {
-		return verifiedSourceSignature{}, true
+		return sessionwrite.VerifiedSourceSignature{}, true
 	}
-	sig := verifiedSourceSignature{}
+	sig := sessionwrite.VerifiedSourceSignature{}
 	if info, err := os.Stat(metaPaths[0]); err == nil {
 		if !info.Mode().IsRegular() {
-			return verifiedSourceSignature{}, false
+			return sessionwrite.VerifiedSourceSignature{}, false
 		}
 		changeTime, reliable := filestat.ChangeTime(metaPaths[0], info)
 		if !reliable {
-			return verifiedSourceSignature{}, false
+			return sessionwrite.VerifiedSourceSignature{}, false
 		}
 		inode, device := filestat.Identity(metaPaths[0], info)
-		sig = verifiedSourceSignature{
-			sidecarSize:       info.Size(),
-			sidecarMtime:      info.ModTime().UnixNano(),
-			sidecarInode:      inode,
-			sidecarDevice:     device,
-			sidecarChangeTime: changeTime,
-			sidecarAliases:    1,
+		sig = sessionwrite.VerifiedSourceSignature{
+			SidecarSize:       info.Size(),
+			SidecarMtime:      info.ModTime().UnixNano(),
+			SidecarInode:      inode,
+			SidecarDevice:     device,
+			SidecarChangeTime: changeTime,
+			SidecarAliases:    1,
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return verifiedSourceSignature{}, false
+		return sessionwrite.VerifiedSourceSignature{}, false
 	}
 	if len(metaPaths) > 1 {
 		digest := claude.ClaudeSubagentMetaStatHash(ctx, path)
 		if digest == 0 {
-			return verifiedSourceSignature{}, false
+			return sessionwrite.VerifiedSourceSignature{}, false
 		}
 		if digest <= 1 {
 			digest += 2
 		}
-		sig.sidecarAliases = digest
+		sig.SidecarAliases = digest
 	}
 	return sig, true
 }

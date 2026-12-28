@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -80,7 +81,7 @@ func TestCodexStagedParityPerturbations(t *testing.T) {
 // failingStagedResults wraps a real staging sink and fails a chosen
 // publish operation, simulating a mid-publish abort.
 type failingStagedResults struct {
-	*codexStagingSink
+	*sessionwrite.CodexStagingSink
 	failResolve  bool
 	failEvents   bool
 	resolveCalls int
@@ -94,7 +95,7 @@ func (f *failingStagedResults) ResolveSummary(
 	if f.failResolve {
 		return "", 0, errors.New("injected summary resolution failure")
 	}
-	return f.codexStagingSink.ResolveSummary(ctx, toolUseID)
+	return f.CodexStagingSink.ResolveSummary(ctx, toolUseID)
 }
 
 func (f *failingStagedResults) InsertEventsTx(
@@ -105,7 +106,7 @@ func (f *failingStagedResults) InsertEventsTx(
 	if f.failEvents {
 		return errors.New("injected event insert failure")
 	}
-	return f.codexStagingSink.InsertEventsTx(
+	return f.CodexStagingSink.InsertEventsTx(
 		ctx, tx, sessionID, positions,
 	)
 }
@@ -151,10 +152,10 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 		UserMessageCount: legacySess.UserMessageCount,
 	}
 	require.NoError(t, database.UpsertSession(t.Context(), row))
-	dbMsgs := toDBMessages(pendingWrite{
-		sess: *legacySess, msgs: legacyMsgs,
+	dbMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+		Sess: *legacySess, Msgs: legacyMsgs,
 	}, nil)
-	update, findings := computeSignalsAndSecrets(row, dbMsgs)
+	update, findings := sessionwrite.ComputeSignalsAndSecrets(row, dbMsgs)
 	require.NoError(t, database.ReplaceSessionContent(t.Context(),
 		row.ID, dbMsgs, update, findings,
 	))
@@ -176,10 +177,10 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 		{name: "event insert failure", events: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
+			staged, err := sessionwrite.NewCodexStagingSink(t.Context(), "", map[string]bool{})
 			require.NoError(t, err)
 			failing := &failingStagedResults{
-				codexStagingSink: staged,
+				CodexStagingSink: staged,
 				failResolve:      tc.resolve,
 				failEvents:       tc.events,
 			}
@@ -187,24 +188,24 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 			stagedSess, stagedMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, failing)
 			require.NoError(t, err)
 			require.NotNil(t, stagedSess)
-			stagedDBMsgs := toDBMessages(pendingWrite{
-				sess: *stagedSess, msgs: stagedMsgs,
+			stagedDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+				Sess: *stagedSess, Msgs: stagedMsgs,
 			}, nil)
-			positions := stagedToolCallPositions(stagedDBMsgs)
+			positions := sessionwrite.StagedToolCallPositions(stagedDBMsgs)
 			err = database.ReplaceSessionContentStaged(
 				t.Context(), row.ID, stagedDBMsgs, failing,
 				map[string]bool{},
 				func(verdicts map[string]db.StagedToolVerdict) (
 					db.SessionSignalUpdate, []db.SecretFinding, error,
 				) {
-					update, findings := computeSignalsAndSecretsWithContentFailures(
+					update, findings := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
 						row, stagedDBMsgs, verdicts,
 					)
 					combined := append(
 						append([]db.SecretFinding(nil), findings...),
 						failing.Findings(row.ID, positions)...,
 					)
-					update.SecretLeakCount = definiteFindingCount(combined)
+					update.SecretLeakCount = sessionwrite.DefiniteFindingCount(combined)
 					return update, combined, nil
 				},
 			)
@@ -223,30 +224,30 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 	// pool, a successful staged publish must still work: the ATTACH is
 	// torn down after every transaction, so no stale codex_staging schema
 	// can collide with the next publish.
-	staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
+	staged, err := sessionwrite.NewCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, staged.Close()) })
 	stagedSess, stagedMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
-	stagedDBMsgs := toDBMessages(pendingWrite{
-		sess: *stagedSess, msgs: stagedMsgs,
+	stagedDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+		Sess: *stagedSess, Msgs: stagedMsgs,
 	}, nil)
-	positions := stagedToolCallPositions(stagedDBMsgs)
+	positions := sessionwrite.StagedToolCallPositions(stagedDBMsgs)
 	require.NoError(t, database.ReplaceSessionContentStaged(
 		t.Context(), row.ID, stagedDBMsgs, staged,
 		map[string]bool{},
 		func(verdicts map[string]db.StagedToolVerdict) (
 			db.SessionSignalUpdate, []db.SecretFinding, error,
 		) {
-			update, findings := computeSignalsAndSecretsWithContentFailures(
+			update, findings := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
 				row, stagedDBMsgs, verdicts,
 			)
 			combined := append(
 				append([]db.SecretFinding(nil), findings...),
 				staged.Findings(row.ID, positions)...,
 			)
-			update.SecretLeakCount = definiteFindingCount(combined)
+			update.SecretLeakCount = sessionwrite.DefiniteFindingCount(combined)
 			return update, combined, nil
 		},
 	))
@@ -288,11 +289,11 @@ func TestCodexStagedScratchFailureIsSticky(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 
-	staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
+	staged, err := sessionwrite.NewCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = staged.Close() })
 	// Poison the scratch so every staged write fails.
-	require.NoError(t, staged.scratch.Close())
+	require.NoError(t, staged.Scratch.Close())
 
 	_, _, _, _, _, _, err = codex.ParseCodexSessionStreaming(
 		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged,
@@ -302,7 +303,7 @@ func TestCodexStagedScratchFailureIsSticky(t *testing.T) {
 
 	// The outcome wrapper must surface the sticky error so the engine
 	// treats the parse as failed and keeps prior archive content.
-	_, err = stagedCodexParseOutcome(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged)
+	_, err = sessionwrite.StagedCodexParseOutcome(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "codex staging")
 }
@@ -361,7 +362,7 @@ func FuzzCodexStagedParityWithCollecting(f *testing.F) {
 
 		legacy := codex.NewCodexCollectingSink(0)
 		sessL, msgsL, curL, hashL, anchorL, retryL, errL := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacy)
-		staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
+		staged, err := sessionwrite.NewCodexStagingSink(t.Context(), "", map[string]bool{})
 		require.NoError(t, err)
 		sessS, msgsS, curS, hashS, anchorS, retryS, errS := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, staged)
 		require.NoError(t, staged.Close())

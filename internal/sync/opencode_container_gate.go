@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const sqliteContainerSyncStatePrefix = "sqlite-container:"
@@ -107,13 +108,13 @@ type sqliteContainerPass struct {
 func (e *Engine) captureSQLiteContainerStates(
 	changedPaths []string,
 ) map[string]parser.SQLiteContainerState {
-	if e.forceParse {
+	if e.writer.ForceParse {
 		return nil
 	}
 	states := make(map[string]parser.SQLiteContainerState)
 	if len(changedPaths) == 0 {
 		for _, agent := range openCodeFamilySQLiteAgents {
-			captureAgentSQLiteContainerStates(agent, e.sources().agentDirs[agent], nil, states)
+			captureAgentSQLiteContainerStates(agent, e.writer.Sources().AgentDirs[agent], nil, states)
 		}
 		return states
 	}
@@ -123,7 +124,7 @@ func (e *Engine) captureSQLiteContainerStates(
 			path = container
 		}
 		for _, agent := range openCodeFamilySQLiteAgents {
-			for _, dir := range e.sources().agentDirs[agent] {
+			for _, dir := range e.writer.Sources().AgentDirs[agent] {
 				if dir == "" || strings.HasPrefix(dir, "s3://") {
 					continue
 				}
@@ -150,7 +151,7 @@ func (e *Engine) capturePlannedSQLiteContainerStates(
 	if fullCoverage {
 		return e.captureSQLiteContainerStates(nil)
 	}
-	if e.forceParse {
+	if e.writer.ForceParse {
 		return nil
 	}
 	states := make(map[string]parser.SQLiteContainerState)
@@ -166,7 +167,7 @@ func (e *Engine) capturePlannedSQLiteContainerStates(
 		if len(roots) == 0 {
 			continue
 		}
-		captureAgentSQLiteContainerStates(plan.agent, e.sources().agentDirs[plan.agent], roots, states)
+		captureAgentSQLiteContainerStates(plan.agent, e.writer.Sources().AgentDirs[plan.agent], roots, states)
 	}
 	return states
 }
@@ -291,7 +292,7 @@ func (e *Engine) storedMemberFreshnessPager(
 		// exhaustion to the merge cursor, silently un-covering every stored
 		// member past the first all-stale page.
 		for {
-			page, done, err := e.db.ListVirtualContainerMemberFreshnessPage(
+			page, done, err := e.writer.DB.ListVirtualContainerMemberFreshnessPage(
 				ctx, container, idPrefix, afterPath, limit,
 			)
 			if err != nil {
@@ -355,7 +356,7 @@ func storedSessionRowWatermarkNS(
 func (e *Engine) sqliteContainerListsWatermarkOnly(
 	preStates map[string]parser.SQLiteContainerState,
 ) func(string) bool {
-	if len(preStates) == 0 || e.forceParse || e.forceFullParse {
+	if len(preStates) == 0 || e.writer.ForceParse || e.forceFullParse {
 		return nil
 	}
 	return func(dbPath string) bool {
@@ -387,14 +388,14 @@ type sqliteContainerVerification struct {
 // pass leaves the record revoked. Reads use the reader; a write transaction
 // opens only when some record still holds authority to consume.
 func (e *Engine) prepareSQLiteContainerVerification(ctx context.Context, states map[string]parser.SQLiteContainerState) error {
-	if len(states) == 0 || e.db == nil || e.ephemeral || e.db.ReadOnly() || e.pathRewriter != nil {
+	if len(states) == 0 || e.writer.DB == nil || e.ephemeral || e.writer.DB.ReadOnly() || e.writer.PathRewriter != nil {
 		return nil
 	}
 	records, consumable, err := loadSQLiteContainerVerifications(states, func(key string) (string, error) {
-		return e.db.GetSyncState(ctx, key)
+		return e.writer.DB.GetSyncState(ctx, key)
 	})
 	if err == nil && consumable {
-		err = e.db.Update(ctx, func(tx *sql.Tx) error {
+		err = e.writer.DB.Update(ctx, func(tx *sql.Tx) error {
 			var loadErr error
 			records, _, loadErr = loadSQLiteContainerVerifications(states, func(key string) (string, error) {
 				return db.GetSyncStateTx(ctx, tx, key)
@@ -555,7 +556,7 @@ func (e *Engine) filterQuickSyncFiles(
 		f, dbPath := candidate.file, candidate.container
 		if cursor == nil || container != dbPath || agent != f.Agent {
 			agent, container, pageFailed = f.Agent, dbPath, false
-			cursor = opencode.NewStoredMemberFreshnessCursor(e.storedMemberFreshnessPager(dbPath, e.idPrefix+string(f.Agent)+":", func(row db.VirtualContainerMemberFreshness) (int64, bool) {
+			cursor = opencode.NewStoredMemberFreshnessCursor(e.storedMemberFreshnessPager(dbPath, e.writer.IDPrefix+string(f.Agent)+":", func(row db.VirtualContainerMemberFreshness) (int64, bool) {
 				return row.MTimeNS, row.Agent == string(f.Agent) && providerSourceMetadataFresh(row)
 			}))
 		}
@@ -570,7 +571,7 @@ func (e *Engine) filterQuickSyncFiles(
 			}
 		}
 		if found && !pageFailed && f.ProviderSource != nil &&
-			!e.forceParseRequested(f) && e.pathRewriter == nil && e.sqliteContainerPassCaptureValid(dbPath) {
+			!e.forceParseRequested(f) && e.writer.PathRewriter == nil && e.sqliteContainerPassCaptureValid(dbPath) {
 			fingerprint, complete := opencode.OpenCodeCompositeFingerprint(*f.ProviderSource)
 			if row.Suppressed || (complete && fingerprint.MTimeNS != 0 && providerFingerprintMatchesStored(f.Agent, fingerprint, 0, row.CoveredThroughNS, row.FingerprintHash, true)) {
 				e.noteSQLiteContainerResult(f.Path, true)
@@ -680,7 +681,7 @@ func (e *Engine) beginSQLiteContainerPass(
 	files []parser.DiscoveredFile,
 	preStates map[string]parser.SQLiteContainerState,
 ) {
-	if e.forceParse {
+	if e.writer.ForceParse {
 		e.containerMu.Lock()
 		e.containerPass = nil
 		e.containerMu.Unlock()
@@ -696,7 +697,7 @@ func (e *Engine) beginSQLiteContainerPass(
 func (e *Engine) beginStreamingSQLiteContainerPass(
 	preStates map[string]parser.SQLiteContainerState,
 ) {
-	if e.forceParse {
+	if e.writer.ForceParse {
 		e.containerMu.Lock()
 		e.containerPass = nil
 		e.containerMu.Unlock()
@@ -839,9 +840,9 @@ func (e *Engine) sqliteContainerSourceFresh(ctx context.Context, file parser.Dis
 	if !ok || current != trusted.state {
 		return false
 	}
-	fullID := applyIDPrefixToID(e.idPrefix, string(file.Agent)+":"+sessionID)
-	return e.db.GetSessionDataVersion(ctx, fullID) >= db.CurrentDataVersion() &&
-		e.db.GetSessionFilePath(ctx, fullID) == e.effectiveSourcePath(file.Path)
+	fullID := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, string(file.Agent)+":"+sessionID)
+	return e.writer.DB.GetSessionDataVersion(ctx, fullID) >= db.CurrentDataVersion() &&
+		e.writer.DB.GetSessionFilePath(ctx, fullID) == e.writer.EffectiveSourcePath(file.Path)
 }
 
 // watermarkOnlySQLiteSourceFresh reports whether a shared-container session
@@ -882,15 +883,15 @@ func (e *Engine) watermarkOnlySQLiteSourceFresh(ctx context.Context,
 	if lookupPath == "" {
 		return 0, false
 	}
-	if e.pathRewriter != nil {
-		lookupPath = e.pathRewriter(lookupPath)
+	if e.writer.PathRewriter != nil {
+		lookupPath = e.writer.PathRewriter(lookupPath)
 	}
-	_, storedMtime, found := e.db.GetFileInfoByPath(ctx, lookupPath)
+	_, storedMtime, found := e.writer.DB.GetFileInfoByPath(ctx, lookupPath)
 	if !found {
 		return 0, false
 	}
 	limit := storedMtime
-	if hash, ok := e.db.GetFileHashByPath(ctx, lookupPath); ok {
+	if hash, ok := e.writer.DB.GetFileHashByPath(ctx, lookupPath); ok {
 		if metadata, parsed := opencode.OpenCodeChildDigestMetadataWatermarkNS(
 			hash,
 		); parsed {
@@ -900,7 +901,7 @@ func (e *Engine) watermarkOnlySQLiteSourceFresh(ctx context.Context,
 	if limit < watermark {
 		return 0, false
 	}
-	if e.db.GetDataVersionByPath(ctx, lookupPath) < db.CurrentDataVersion() {
+	if e.writer.DB.GetDataVersionByPath(ctx, lookupPath) < db.CurrentDataVersion() {
 		return 0, false
 	}
 	return storedMtime, true
@@ -1008,10 +1009,10 @@ func (e *Engine) finishSQLiteContainerPass(ctx context.Context, incomplete, full
 	verifiedAt := openCodeContainerDigestVerifyNow()
 	var discovered map[string]int
 	defer func() {
-		if (len(records) == 0 && discovered == nil) || e.db == nil || e.ephemeral || e.db.ReadOnly() || e.pathRewriter != nil {
+		if (len(records) == 0 && discovered == nil) || e.writer.DB == nil || e.ephemeral || e.writer.DB.ReadOnly() || e.writer.PathRewriter != nil {
 			return
 		}
-		err := e.db.Update(ctx, func(tx *sql.Tx) error {
+		err := e.writer.DB.Update(ctx, func(tx *sql.Tx) error {
 			mayWrite := func(key string) (bool, error) {
 				raw, err := db.GetSyncStateTx(ctx, tx, key)
 				if err != nil {

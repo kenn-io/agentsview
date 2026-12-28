@@ -63,10 +63,10 @@ func TestReconcileWatchRootsWindsurfManyMembersUsesOneExactBoundedScan(t *testin
 		AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
 		Machine:   "local",
 	})
-	engine.workerCountOverride = 2
+	engine.writer.WorkerCountOverride = 2
 	t.Cleanup(engine.Close)
 
-	overlapTarget := min(4, engine.workerCount())
+	overlapTarget := min(4, engine.writer.WorkerCount())
 	require.Equal(t, 2, overlapTarget)
 	probe := newRetainedOverlapProbe(parser.AgentWindsurf, overlapTarget)
 	ctx := parser.WithReconciliationRetainedMemberObserver(t.Context(), probe.observe)
@@ -386,7 +386,7 @@ func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
 				"test must keep size stable so hash is the only freshness signal")
 
 			if tt.seedCache {
-				engine.cacheSkip(
+				engine.writer.CacheSkip(
 					providerProcessCacheKeyWithHash(
 						virtualPath,
 						parser.SourceFingerprint{Hash: initialHash},
@@ -460,7 +460,7 @@ func syncInitialWindsurfSession(
 
 	stats := engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.Synced)
-	sess, err := engine.db.GetSessionFull(
+	sess, err := engine.writer.DB.GetSessionFull(
 		t.Context(), "windsurf:"+sessionID,
 	)
 	require.NoError(t, err)

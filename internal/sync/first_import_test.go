@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -106,7 +107,7 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 					}),
 				})
 				t.Cleanup(engine.Close)
-				engine.workerCountOverride = 1
+				engine.writer.WorkerCountOverride = 1
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				done := make(chan error, 1)
@@ -508,7 +509,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
 	})
 	t.Cleanup(engine.Close)
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
 	require.Equal(t, count+forgeCount, initial.Synced)
@@ -548,7 +549,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		}),
 	})
 	t.Cleanup(engine.Close)
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	paused := make(chan struct{})
@@ -606,7 +607,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	stats := <-done
 	finished = true
 	assert.True(t, stats.Aborted)
-	engine.workerCountOverride = 4
+	engine.writer.WorkerCountOverride = 4
 	var finalProgress Progress
 	retry := engine.SyncAll(t.Context(), func(p Progress) {
 		if p.Phase == PhaseDone {
@@ -642,7 +643,7 @@ func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
 	archive := openTestDB(t)
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentForge: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{firstImportBrokenFactory{countingDBFactory{ProviderFactory: factory, discovered: &discovered}, &broken}}})
 	t.Cleanup(engine.Close)
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
 	discovered.Store(0)
@@ -771,7 +772,7 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	archive := openTestDB(t)
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentForge: {root}, parser.AgentZCode: {zcodeRoot}}, Machine: "local", DeferStartupMaintenance: true}
 	engine := NewEngine(t.Context(), archive, cfg)
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
 	require.Equal(t, 26, initial.Synced)
@@ -818,7 +819,7 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	})
 	engine = NewEngine(t.Context(), archive, cfg)
 	defer engine.Close()
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	result := engine.SyncAll(ctx, func(p Progress) {
@@ -879,7 +880,7 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	close(results)
 	seen := 0
 	var commits []int
-	engine.collectAndBatchWithOptions(t.Context(), results, total, total, nil, syncWriteDefault, collectAndBatchOptions{
+	engine.collectAndBatchWithOptions(t.Context(), results, total, total, nil, sessionwrite.ModeDefault, collectAndBatchOptions{
 		flushOnNoWrite: true,
 		observeResult:  func(syncJob) { seen++ },
 		afterWrite:     func() { commits = append(commits, seen) },
@@ -931,7 +932,7 @@ func TestFirstImportTextIndexes(t *testing.T) {
 			run := func(c context.Context, progress ProgressFunc) error {
 				engine := NewEngine(c, archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true})
 				defer engine.Close()
-				engine.workerCountOverride = 1
+				engine.writer.WorkerCountOverride = 1
 				_, _, err := engine.RunFirstImport(c, progress)
 				return err
 			}

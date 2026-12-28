@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // File-backed OpenCode-format sessions fan one session JSON plus its
@@ -40,7 +41,7 @@ import (
 // included). The root-mode walk mirrors shouldCacheSkip, which excludes
 // these same paths from the mtime skip cache.
 func (e *Engine) openCodeStorageSessionPath(file parser.DiscoveredFile) string {
-	if !isOpenCodeFormatStorageAgent(file.Agent) {
+	if !sessionwrite.IsOpenCodeFormatStorageAgent(file.Agent) {
 		return ""
 	}
 	if filepath.Base(file.Path) == openCodeFormatDBName(file.Agent) {
@@ -49,7 +50,7 @@ func (e *Engine) openCodeStorageSessionPath(file parser.DiscoveredFile) string {
 	if isOpenCodeFormatSQLiteVirtualPath(file.Agent, file.Path) {
 		return ""
 	}
-	for _, dir := range e.sources().agentDirs[file.Agent] {
+	for _, dir := range e.writer.Sources().AgentDirs[file.Agent] {
 		if dir == "" {
 			continue
 		}
@@ -71,28 +72,17 @@ func (e *Engine) openCodeStorageSessionPath(file parser.DiscoveredFile) string {
 	return ""
 }
 
-// storageTrustSnapshot marks a point in a session's invalidation history:
-// the trust epoch and the session's invalidation generation at capture
-// time. A promotion carries the snapshot taken before its parse; if either
-// counter has moved by promotion time, an invalidation landed after the
-// capture and the promotion is discarded rather than resurrecting trust
-// the invalidation just revoked.
-type storageTrustSnapshot struct {
-	epoch uint64
-	gen   uint64
-}
-
 // storageTrustSnapshotFor records the session's current invalidation
 // coordinates. It must be taken before the stat signature is captured:
 // an invalidation arriving after the snapshot then reliably blocks the
 // promotion, even when the change it signals is invisible to the stat
 // signature (a same-size, same-mtime child rewrite).
-func (e *Engine) storageTrustSnapshotFor(path string) storageTrustSnapshot {
+func (e *Engine) storageTrustSnapshotFor(path string) sessionwrite.StorageTrustSnapshot {
 	e.storageTrustMu.Lock()
 	defer e.storageTrustMu.Unlock()
-	return storageTrustSnapshot{
-		epoch: e.storageTrustEpoch,
-		gen:   e.storageTrustGens[path],
+	return sessionwrite.StorageTrustSnapshot{
+		Epoch: e.storageTrustEpoch,
+		Gen:   e.storageTrustGens[path],
 	}
 }
 
@@ -104,18 +94,18 @@ func (e *Engine) storageTrustSnapshotFor(path string) storageTrustSnapshot {
 // promote.
 func (e *Engine) openCodeStorageSessionGateState(
 	file parser.DiscoveredFile,
-) (string, storageTrustSnapshot, bool) {
+) (string, sessionwrite.StorageTrustSnapshot, bool) {
 	if e.forceParseRequested(file) {
-		return "", storageTrustSnapshot{}, false
+		return "", sessionwrite.StorageTrustSnapshot{}, false
 	}
 	sessionPath := e.openCodeStorageSessionPath(file)
 	if sessionPath == "" {
-		return "", storageTrustSnapshot{}, false
+		return "", sessionwrite.StorageTrustSnapshot{}, false
 	}
 	snap := e.storageTrustSnapshotFor(sessionPath)
 	state, ok := opencode.StatOpenCodeStorageSessionState(sessionPath)
 	if !ok {
-		return "", storageTrustSnapshot{}, false
+		return "", sessionwrite.StorageTrustSnapshot{}, false
 	}
 	return state, snap, true
 }
@@ -136,7 +126,7 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 // promoteOpenCodeStorageSession records the stat signature only for
 // sessions whose fingerprint IDs cover the directories the signature walks.
 func (e *Engine) promoteOpenCodeStorageSession(
-	path, state, hash string, snap storageTrustSnapshot,
+	path, state, hash string, snap sessionwrite.StorageTrustSnapshot,
 ) {
 	if path == "" || !opencode.OpenCodeStorageFingerprintMatchesNames(path, hash) {
 		return
@@ -155,14 +145,14 @@ func (e *Engine) promoteOpenCodeStorageSession(
 // a full sync was mid-pass) bumps the session's generation, so the stale
 // promotion is dropped and the next pass re-verifies by content.
 func (e *Engine) trustOpenCodeStorageSession(
-	path, state string, snap storageTrustSnapshot,
+	path, state string, snap sessionwrite.StorageTrustSnapshot,
 ) {
 	if path == "" || state == "" {
 		return
 	}
 	e.storageTrustMu.Lock()
 	defer e.storageTrustMu.Unlock()
-	if snap.epoch != e.storageTrustEpoch || snap.gen != e.storageTrustGens[path] {
+	if snap.Epoch != e.storageTrustEpoch || snap.Gen != e.storageTrustGens[path] {
 		return
 	}
 	if e.trustedStorageSessions == nil {
@@ -182,7 +172,7 @@ func (e *Engine) trustOpenCodeStorageSession(
 func (e *Engine) stageOpenCodeStorageTrust(
 	res *processResult,
 	path, state, hash string,
-	snap storageTrustSnapshot,
+	snap sessionwrite.StorageTrustSnapshot,
 	parsedCount int,
 	resultSetComplete bool,
 ) {
@@ -208,7 +198,7 @@ func (e *Engine) stageOpenCodeStorageTrust(
 // the whole batch unpromoted (write failures are not attributable to
 // individual sessions), so those sessions re-verify on the next pass.
 func (e *Engine) promoteOpenCodeStorageTrustAfterWrite(
-	batch []pendingWrite,
+	batch []sessionwrite.PendingWrite,
 	writtenSessions, failedWrites, cwdFiltered int,
 ) {
 	if failedWrites > 0 || cwdFiltered > 0 ||
@@ -217,7 +207,7 @@ func (e *Engine) promoteOpenCodeStorageTrustAfterWrite(
 	}
 	for _, pw := range batch {
 		e.trustOpenCodeStorageSession(
-			pw.storageTrustPath, pw.storageTrustState, pw.storageTrustSnap,
+			pw.StorageTrustPath, pw.StorageTrustState, pw.StorageTrustSnap,
 		)
 	}
 }

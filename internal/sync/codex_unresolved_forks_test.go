@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -415,9 +416,9 @@ func TestUnresolvedCodexForkScalingAndDeletionCleanup(t *testing.T) {
 			)
 			require.NoError(t, delErr)
 
-			waiters := engine.unresolvedCodexForks.waitersForParent(t.Context(), database, parent)
+			waiters := engine.writer.UnresolvedCodexForks.WaitersForParent(t.Context(), database, parent)
 			for _, w := range waiters {
-				assert.NotEqual(t, filepath.Clean(deletedPath), w.path,
+				assert.NotEqual(t, filepath.Clean(deletedPath), w.Path,
 					"deleted fork must be removed from unresolved waiter index")
 			}
 			assert.Len(t, waiters, count-1)
@@ -574,7 +575,7 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 	})
 	t.Cleanup(engine.Close)
 
-	// A defer-only retry for a path not tracked in unresolvedCodexForks (for
+	// A defer-only retry for a path not tracked in UnresolvedCodexForks (for
 	// example, a fork invalidated by finishCodexParentInventoryBatch after a
 	// parent revert page appeared, or a non-Codex deferred source) must NOT
 	// keep poll snapshots.
@@ -588,10 +589,10 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 
 	// Overflowed defer-only retries must also avoid keeping snapshots on pass 1.
 	const trackedPath = "/tmp/tracked-orphan-fork.jsonl"
-	engine.unresolvedCodexForks.record(
-		verifiedSourceKey{agent: parser.AgentCodex, path: trackedPath},
-		verifiedSourceSignature{size: 10, mtime: 100},
-		engine.unresolvedCodexForks.currentEpoch(),
+	engine.writer.UnresolvedCodexForks.Record(
+		sessionwrite.VerifiedSourceKey{Agent: parser.AgentCodex, Path: trackedPath},
+		sessionwrite.VerifiedSourceSignature{Size: 10, Mtime: 100},
+		engine.writer.UnresolvedCodexForks.CurrentEpoch(),
 		"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 		"codex:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
 		100,
@@ -613,7 +614,7 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 
 	// Invalidating the fork (as finishCodexParentInventoryBatch does when a
 	// parent revert page appears mid-batch) immediately rejects snapshot reuse.
-	engine.unresolvedCodexForks.invalidate(verifiedSourceKey{agent: parser.AgentCodex, path: trackedPath})
+	engine.writer.UnresolvedCodexForks.Invalidate(sessionwrite.VerifiedSourceKey{Agent: parser.AgentCodex, Path: trackedPath})
 	assert.False(t, engine.isSettledUnresolvedCodexForkOnlyError(trackedErr))
 }
 

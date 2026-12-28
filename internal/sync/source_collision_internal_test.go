@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // A result moved to a derived id keeps its retry flag, so an incomplete
@@ -50,7 +51,7 @@ func TestSourceCollisionKeepsRetryFlag(t *testing.T) {
 		}}},
 		retrySessionIDs: map[string]bool{id: true},
 	}
-	e.applyProviderFilePathPolicies(t.Context(), provider, parser.AgentGemini, other, &res, e.idPrefix)
+	e.applyProviderFilePathPolicies(t.Context(), provider, parser.AgentGemini, other, &res, e.writer.IDPrefix)
 
 	require.Len(t, res.results, 1)
 	altID := parser.AltSessionID(id, other)
@@ -80,7 +81,7 @@ func TestSourceCollisionLookupErrorSkipsSource(t *testing.T) {
 	res := processResult{results: []parser.ParseResult{{Session: parser.ParsedSession{
 		ID: "gemini:shared", Agent: parser.AgentGemini, File: parser.FileInfo{Path: path},
 	}}}}
-	e.applyProviderFilePathPolicies(ctx, provider, parser.AgentGemini, path, &res, e.idPrefix)
+	e.applyProviderFilePathPolicies(ctx, provider, parser.AgentGemini, path, &res, e.writer.IDPrefix)
 
 	require.Error(t, res.err)
 	assert.Contains(t, res.err.Error(), "session path records")
@@ -191,7 +192,7 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 					DisableFilesystemProjectDiscovery: true, ProviderFactories: []parser.ProviderFactory{processFixtureFactory{provider: provider}},
 				})
 				t.Cleanup(engine.Close)
-				engine.workerCountOverride = 2
+				engine.writer.WorkerCountOverride = 2
 				return engine
 			}
 			engine := newEngine(roots)
@@ -234,7 +235,7 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 				}))
 				if tt.cachedLost {
 					// Main cached the first object before the second overwrote its row.
-					engine.cacheSkip(paths[0], mtime.UnixNano(), "s3-meta:stable")
+					engine.writer.CacheSkip(paths[0], mtime.UnixNano(), "s3-meta:stable")
 				}
 			}
 			provider.discovered = []parser.SourceRef{source(0), source(1)}
@@ -307,9 +308,9 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 					require.NoError(t, err)
 					require.NotNil(t, session)
 					assert.Equal(t, "host-a", session.Machine)
-					assert.Equal(t, uri, derefString(session.FilePath))
+					assert.Equal(t, uri, sessionwrite.DerefString(session.FilePath))
 					if ids[i] != baseID {
-						assert.Equal(t, baseID, derefString(session.ParentSessionID))
+						assert.Equal(t, baseID, sessionwrite.DerefString(session.ParentSessionID))
 						assert.Equal(t, "continuation", session.RelationshipType)
 					}
 					messages, err := database.GetAllMessages(t.Context(), ids[i])

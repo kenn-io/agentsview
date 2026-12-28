@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/shelley"
 	"go.kenn.io/agentsview/internal/parser/zed"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // pdBaseSession returns a stored/prepared session pair that compares
@@ -1103,8 +1104,8 @@ func TestFingerprintTwinMatchesDB(t *testing.T) {
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
-	pw := pendingWrite{
-		sess: parser.ParsedSession{
+	pw := sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{
 			ID:           "pd-twin-session",
 			Project:      "proj",
 			Machine:      "test-machine",
@@ -1119,7 +1120,7 @@ func TestFingerprintTwinMatchesDB(t *testing.T) {
 				Mtime: ts.UnixNano(),
 			},
 		},
-		msgs: []parser.ParsedMessage{
+		Msgs: []parser.ParsedMessage{
 			{
 				Ordinal:       0,
 				Role:          parser.RoleUser,
@@ -1162,14 +1163,14 @@ func TestFingerprintTwinMatchesDB(t *testing.T) {
 		},
 	}
 
-	written, _, failed, _ := e.writeBatch(
-		[]pendingWrite{pw}, syncWriteBulk, false,
+	written, _, failed, _ := e.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{pw}, sessionwrite.ModeBulk, false,
 	)
 	require.Equal(t, 1, written, "session must be written")
 	require.Zero(t, failed)
 
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
 	require.NotEmpty(t, msgs)
 
 	storedFP, err := d.MessageTokenFingerprint(t.Context(), prepared.ID)
@@ -1209,8 +1210,8 @@ func TestCompareStoredSessionRoundTrip(t *testing.T) {
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
-	pw := pendingWrite{
-		sess: parser.ParsedSession{
+	pw := sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{
 			ID:                "pd-roundtrip",
 			Project:           "proj",
 			Machine:           "test-machine",
@@ -1228,7 +1229,7 @@ func TestCompareStoredSessionRoundTrip(t *testing.T) {
 				Mtime: ts.UnixNano(),
 			},
 		},
-		msgs: []parser.ParsedMessage{
+		Msgs: []parser.ParsedMessage{
 			{
 				Ordinal:       0,
 				Role:          parser.RoleUser,
@@ -1252,7 +1253,7 @@ func TestCompareStoredSessionRoundTrip(t *testing.T) {
 				HasOutputTokens:  true,
 			},
 		},
-		usageEvents: []parser.ParsedUsageEvent{
+		UsageEvents: []parser.ParsedUsageEvent{
 			{
 				MessageOrdinal: new(1),
 				Source:         "transcript",
@@ -1265,15 +1266,15 @@ func TestCompareStoredSessionRoundTrip(t *testing.T) {
 		},
 	}
 
-	written, _, failed, _ := e.writeBatch(
-		[]pendingWrite{pw}, syncWriteBulk, false,
+	written, _, failed, _ := e.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{pw}, sessionwrite.ModeBulk, false,
 	)
 	require.Equal(t, 1, written)
 	require.Zero(t, failed)
 
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
-	events, _ := toDBUsageEvents(prepared.ID, pw.usageEvents)
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
+	events, _ := sessionwrite.ToDBUsageEvents(prepared.ID, pw.UsageEvents)
 
 	stored := pdFetchStored(t, d, prepared.ID)
 	diffs, err := e.compareStoredSession(
@@ -1291,8 +1292,8 @@ func TestCompareStoredSessionDetectsDrift(t *testing.T) {
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
-	pw := pendingWrite{
-		sess: parser.ParsedSession{
+	pw := sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{
 			ID:           "pd-drift",
 			Project:      "proj",
 			Machine:      "test-machine",
@@ -1306,7 +1307,7 @@ func TestCompareStoredSessionDetectsDrift(t *testing.T) {
 				Mtime: ts.UnixNano(),
 			},
 		},
-		msgs: []parser.ParsedMessage{
+		Msgs: []parser.ParsedMessage{
 			{
 				Ordinal:       0,
 				Role:          parser.RoleAssistant,
@@ -1318,16 +1319,16 @@ func TestCompareStoredSessionDetectsDrift(t *testing.T) {
 			},
 		},
 	}
-	written, _, failed, _ := e.writeBatch(
-		[]pendingWrite{pw}, syncWriteBulk, false,
+	written, _, failed, _ := e.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{pw}, sessionwrite.ModeBulk, false,
 	)
 	require.Equal(t, 1, written)
 	require.Zero(t, failed)
 
 	// Simulate parser drift: the new parse reports a different model.
-	pw.msgs[0].Model = "claude-haiku"
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
+	pw.Msgs[0].Model = "claude-haiku"
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
 
 	stored := pdFetchStored(t, d, prepared.ID)
 	diffs, err := e.compareStoredSession(
@@ -1345,13 +1346,13 @@ func TestCompareStoredSessionDetectsDrift(t *testing.T) {
 // real pipeline and returns the engine plus DB for re-parse comparison.
 func pdWriteSingleMessageSession(
 	t *testing.T, id string, msg parser.ParsedMessage,
-) (*Engine, *db.DB, pendingWrite) {
+) (*Engine, *db.DB, sessionwrite.PendingWrite) {
 	t.Helper()
 	d := openTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
-	pw := pendingWrite{
-		sess: parser.ParsedSession{
+	pw := sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{
 			ID: id, Project: "proj", Machine: "test-machine",
 			Agent: parser.AgentClaude, FirstMessage: "x",
 			StartedAt: ts, MessageCount: 1,
@@ -1359,10 +1360,10 @@ func pdWriteSingleMessageSession(
 				Path: "/tmp/" + id + ".jsonl", Size: 32, Mtime: ts.UnixNano(),
 			},
 		},
-		msgs: []parser.ParsedMessage{msg},
+		Msgs: []parser.ParsedMessage{msg},
 	}
-	written, _, failed, _ := e.writeBatch(
-		[]pendingWrite{pw}, syncWriteBulk, false,
+	written, _, failed, _ := e.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{pw}, sessionwrite.ModeBulk, false,
 	)
 	require.Equal(t, 1, written)
 	require.Zero(t, failed)
@@ -1382,10 +1383,10 @@ func TestCompareStoredSessionDetectsContentDrift(t *testing.T) {
 	})
 
 	// New parse: same model and tokens, longer body.
-	pw.msgs[0].Content = "a much longer reply body"
-	pw.msgs[0].ContentLength = len(pw.msgs[0].Content)
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
+	pw.Msgs[0].Content = "a much longer reply body"
+	pw.Msgs[0].ContentLength = len(pw.Msgs[0].Content)
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
 
 	stored := pdFetchStored(t, d, prepared.ID)
 	diffs, err := e.compareStoredSession(
@@ -1410,9 +1411,9 @@ func TestCompareStoredSessionDetectsMetadataDrift(t *testing.T) {
 	})
 
 	// New parse flips only is_sidechain: same model, tokens, content.
-	pw.msgs[0].IsSidechain = true
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
+	pw.Msgs[0].IsSidechain = true
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
 
 	stored := pdFetchStored(t, d, prepared.ID)
 	diffs, err := e.compareStoredSession(
@@ -1424,13 +1425,13 @@ func TestCompareStoredSessionDetectsMetadataDrift(t *testing.T) {
 	assert.Contains(t, diffs[0].Detail, "is_sidechain")
 }
 
-// pdToolSession builds a Claude pendingWrite that exercises the
+// pdToolSession builds a Claude PendingWrite that exercises the
 // flags and tool-call comparison paths: a thinking block, two tool calls
 // (one with a paired result), and a system message.
-func pdToolSession(id string) pendingWrite {
+func pdToolSession(id string) sessionwrite.PendingWrite {
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
-	return pendingWrite{
-		sess: parser.ParsedSession{
+	return sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{
 			ID: id, Project: "proj", Machine: "test-machine",
 			Agent: parser.AgentClaude, FirstMessage: "do a thing",
 			StartedAt: ts, MessageCount: 3,
@@ -1438,7 +1439,7 @@ func pdToolSession(id string) pendingWrite {
 				Path: "/tmp/" + id + ".jsonl", Size: 128, Mtime: ts.UnixNano(),
 			},
 		},
-		msgs: []parser.ParsedMessage{
+		Msgs: []parser.ParsedMessage{
 			{
 				Ordinal: 0, Role: parser.RoleUser,
 				Content: "do a thing", ContentLength: 10, Timestamp: ts,
@@ -1480,13 +1481,13 @@ func pdToolSession(id string) pendingWrite {
 // pdWriteToolSession writes pdToolSession through the real pipeline.
 func pdWriteToolSession(
 	t *testing.T, id string,
-) (*Engine, *db.DB, pendingWrite) {
+) (*Engine, *db.DB, sessionwrite.PendingWrite) {
 	t.Helper()
 	d := openTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 	pw := pdToolSession(id)
-	written, _, failed, _ := e.writeBatch(
-		[]pendingWrite{pw}, syncWriteBulk, false,
+	written, _, failed, _ := e.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{pw}, sessionwrite.ModeBulk, false,
 	)
 	require.Equal(t, 1, written)
 	require.Zero(t, failed)
@@ -1499,8 +1500,8 @@ func pdWriteToolSession(
 func TestToolCallAndFlagsFingerprintTwinsMatchDB(t *testing.T) {
 	t.Parallel()
 	e, d, pw := pdWriteToolSession(t, "pd-tool-twin")
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
 
 	storedFlagsFP, err := d.MessageFlagsFingerprint(t.Context(), prepared.ID)
 	require.NoError(t, err)
@@ -1535,8 +1536,8 @@ func TestToolCallDiffDetectsFilePath(t *testing.T) {
 func TestCompareStoredSessionRoundTripToolCalls(t *testing.T) {
 	t.Parallel()
 	e, d, pw := pdWriteToolSession(t, "pd-tool-rt")
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
 
 	stored := pdFetchStored(t, d, prepared.ID)
 	diffs, err := e.compareStoredSession(
@@ -1554,9 +1555,9 @@ func TestCompareStoredSessionRoundTripToolCalls(t *testing.T) {
 func TestCompareStoredSessionDetectsToolCallDrift(t *testing.T) {
 	t.Parallel()
 	e, d, pw := pdWriteToolSession(t, "pd-tool-drift")
-	pw.msgs[1].ToolCalls[0].ToolName = "Grep"
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
+	pw.Msgs[1].ToolCalls[0].ToolName = "Grep"
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
 
 	stored := pdFetchStored(t, d, prepared.ID)
 	diffs, err := e.compareStoredSession(
@@ -1574,9 +1575,9 @@ func TestCompareStoredSessionDetectsToolCallDrift(t *testing.T) {
 func TestCompareStoredSessionDetectsFlagDrift(t *testing.T) {
 	t.Parallel()
 	e, d, pw := pdWriteToolSession(t, "pd-flag-drift")
-	pw.msgs[1].HasThinking = false
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
+	pw.Msgs[1].HasThinking = false
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
 
 	stored := pdFetchStored(t, d, prepared.ID)
 	diffs, err := e.compareStoredSession(
@@ -2063,7 +2064,7 @@ func TestParseDiffPresenceSweepKeepsMixedProviderRetryCoverage(t *testing.T) {
 			retry.ID: true,
 		},
 	}
-	engine := &Engine{db: dbtest.OpenTestDB(t)}
+	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
@@ -2077,7 +2078,7 @@ func TestParseDiffPresenceSweepKeepsMixedProviderRetryCoverage(t *testing.T) {
 		storedByPath,
 		nil,
 		visited,
-		engine.loadWorktreeProjectResolver(),
+		engine.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
@@ -2119,7 +2120,7 @@ func TestParseDiffPresenceSweepSkipsIncompleteProviderResults(t *testing.T) {
 		path:                  sourcePath,
 		suppressPresenceSweep: true,
 	}
-	engine := &Engine{db: dbtest.OpenTestDB(t)}
+	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
@@ -2133,7 +2134,7 @@ func TestParseDiffPresenceSweepSkipsIncompleteProviderResults(t *testing.T) {
 		storedByPath,
 		nil,
 		visited,
-		engine.loadWorktreeProjectResolver(),
+		engine.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
@@ -2177,7 +2178,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
 		path: firstPath,
 		err:  errors.New("bad virtual session"),
 	}
-	engine := &Engine{db: dbtest.OpenTestDB(t)}
+	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
@@ -2194,7 +2195,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
 		storedByPath,
 		nil,
 		visited,
-		engine.loadWorktreeProjectResolver(),
+		engine.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
@@ -2239,7 +2240,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 		path: firstPath,
 		err:  errors.New("bad OpenClaw virtual session"),
 	}
-	engine := &Engine{db: dbtest.OpenTestDB(t)}
+	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
@@ -2256,7 +2257,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 		storedByPath,
 		nil,
 		visited,
-		engine.loadWorktreeProjectResolver(),
+		engine.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
@@ -2296,7 +2297,7 @@ func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 		parseDiffSourceKey(parser.AgentOpenCode, secondPath): {second},
 	}
 	job := syncJob{path: firstPath}
-	engine := &Engine{db: dbtest.OpenTestDB(t)}
+	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
@@ -2313,7 +2314,7 @@ func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 		storedByPath,
 		nil,
 		visited,
-		engine.loadWorktreeProjectResolver(),
+		engine.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
@@ -2674,25 +2675,25 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 			d := openTestDB(t)
 			e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 			pw := pdToolSession("pd-pr-links")
-			pw.msgs[1].ToolCalls[1].InputJSON = `{"command":"` + tc.command + `"}`
+			pw.Msgs[1].ToolCalls[1].InputJSON = `{"command":"` + tc.command + `"}`
 			if tc.push {
-				pw.msgs[2].ToolResults = append(pw.msgs[2].ToolResults, parser.ParsedToolResult{ToolUseID: "tu2", ContentRaw: `"To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678"`})
+				pw.Msgs[2].ToolResults = append(pw.Msgs[2].ToolResults, parser.ParsedToolResult{ToolUseID: "tu2", ContentRaw: `"To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678"`})
 			} else {
-				pw.msgs[2].IsSystem = false
-				pw.msgs[2].Content = tc.prompt
-				pw.msgs[2].ContentLength = len(tc.prompt)
+				pw.Msgs[2].IsSystem = false
+				pw.Msgs[2].Content = tc.prompt
+				pw.Msgs[2].ContentLength = len(tc.prompt)
 			}
-			written, _, failed, _ := e.writeBatch([]pendingWrite{pw}, syncWriteBulk, false)
+			written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{pw}, sessionwrite.ModeBulk, false)
 			require.Equal(t, 1, written)
 			require.Zero(t, failed)
 			if tc.push {
 				dbtest.ResolvePushPRSession(t, d)
-				links, err := d.SessionBranchPushPRLinks(t.Context(), pw.sess.ID)
+				links, err := d.SessionBranchPushPRLinks(t.Context(), pw.Sess.ID)
 				require.NoError(t, err)
 				require.Len(t, links, 1)
 			}
-			prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-			require.Equal(t, sessionWriteOK, verdict)
+			prepared, msgs, verdict := e.writer.PrepareSessionWrite(pw, nil)
+			require.Equal(t, sessionwrite.OK, verdict)
 			stored := pdFetchStored(t, d, prepared.ID)
 			diffs, err := e.compareStoredSession(t.Context(), stored, prepared, msgs, nil)
 			require.NoError(t, err)
@@ -2709,23 +2710,23 @@ func TestCompareStoredSessionSpawnLinkedInformational(t *testing.T) {
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 
 	parent := pdToolSession("piebald-parent")
-	parent.sess.Agent = parser.AgentPiebald
-	parent.msgs[1].ToolCalls[0].SubagentSessionID = "piebald-child"
+	parent.Sess.Agent = parser.AgentPiebald
+	parent.Msgs[1].ToolCalls[0].SubagentSessionID = "piebald-child"
 
 	child := pdToolSession("piebald-child")
-	child.sess.Agent = parser.AgentPiebald
+	child.Sess.Agent = parser.AgentPiebald
 
-	written, _, failed, _ := e.writeBatch([]pendingWrite{parent, child}, syncWriteBulk, false)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{parent, child}, sessionwrite.ModeBulk, false)
 	require.Equal(t, 2, written)
 	require.Zero(t, failed)
 	require.NoError(t, d.LinkSubagentSessions())
 
-	prepared, msgs, verdict := e.prepareSessionWrite(child, nil)
-	require.Equal(t, sessionWriteOK, verdict)
+	prepared, msgs, verdict := e.writer.PrepareSessionWrite(child, nil)
+	require.Equal(t, sessionwrite.OK, verdict)
 	stored := pdFetchStored(t, d, prepared.ID)
 	require.True(t, stored.SpawnLinked(), "linker must mark stored row spawn_linked")
 	require.Equal(t, "subagent", stored.RelationshipType)
-	require.Equal(t, "piebald-parent", derefString(stored.ParentSessionID))
+	require.Equal(t, "piebald-parent", sessionwrite.DerefString(stored.ParentSessionID))
 
 	diffs, err := e.compareStoredSession(t.Context(), stored, prepared, msgs, nil)
 	require.NoError(t, err)

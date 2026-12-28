@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestClassifyOnePath_Cortex(t *testing.T) {
@@ -22,15 +23,17 @@ func TestClassifyOnePath_Cortex(t *testing.T) {
 	require.NoError(t, os.WriteFile(jsonlPath, []byte("{}"), 0o644))
 
 	eng := withTestSources(&Engine{
-		db: openTestDB(t),
+		writer: sessionwrite.Writer{
+			DB: openTestDB(t),
+		},
 		providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentCortex: parser.ProviderMigrationProviderAuthoritative,
 		},
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+	}, &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCortex: {dir},
 		},
-		providerFactories: providerFactoryMap(providers.Factories()),
+		ProviderFactories: sessionwrite.ProviderFactoryMap(providers.Factories()),
 	})
 
 	tests := []struct {

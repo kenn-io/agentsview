@@ -301,7 +301,7 @@ func TestPollProviderRootsGroupedReleasesSnapshots(t *testing.T) {
 	assert.EqualValues(t, 3, f.reconciled.Load())
 	assert.Equal(t, synced, f.engine.LastSync(), "an authoritative pass records the snapshot it reconciled")
 
-	f.engine.subagentLinkPending = true
+	f.engine.writer.SubagentLinkPending = true
 	f.poll(t, group)
 	assert.EqualValues(t, 4, f.reconciled.Load(), "pending subagent linking needs a reconciliation epilogue")
 }

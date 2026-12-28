@@ -32,6 +32,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -165,7 +166,7 @@ func TestS3DiscoverySyncAgainstContainer(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, claudeSess, "claude s3 session persisted")
 	assert.Equal(t, s3TestMachine, claudeSess.Machine)
-	assert.Equal(t, "s3://"+s3TestBucket+"/"+claudeKey, derefString(claudeSess.FilePath))
+	assert.Equal(t, "s3://"+s3TestBucket+"/"+claudeKey, sessionwrite.DerefString(claudeSess.FilePath))
 
 	// Codex namespaces its ID differently (machine~codex:<id>); assert via the
 	// persisted set so the exact format is not hard-coded.

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -299,9 +300,9 @@ func benchSyncPathsIncrementalAppend(b *testing.B, withUsage bool) {
 	// candidate's worst -count run, and one timer-driven O(history)
 	// recompute landing mid-loop would flake the gate. Engine.Close
 	// drains the deferred recompute during cleanup.
-	engine.signalSched.mu.Lock()
-	engine.signalSched.interval = time.Hour
-	engine.signalSched.mu.Unlock()
+	engine.writer.SignalSched.Mu.Lock()
+	engine.writer.SignalSched.Interval = time.Hour
+	engine.writer.SignalSched.Mu.Unlock()
 
 	// Pre-build the appended lines: constructing Claude JSONL via
 	// testjsonl allocates (map + json.Marshal), and inside the timed
@@ -382,9 +383,9 @@ func benchColdArchive(
 	writeArchive(b, dir, sessions, perSession)
 	dbDir := b.TempDir()
 	if mib := benchIntFromEnv("AGENTSVIEW_BENCH_SYNC_PENDING_MIB", 0); mib > 0 {
-		prev := bulkPendingRetentionBytes
-		bulkPendingRetentionBytes = int64(mib) << 20
-		b.Cleanup(func() { bulkPendingRetentionBytes = prev })
+		prev := sessionwrite.BulkPendingRetentionBytes
+		sessionwrite.BulkPendingRetentionBytes = int64(mib) << 20
+		b.Cleanup(func() { sessionwrite.BulkPendingRetentionBytes = prev })
 	}
 
 	b.ReportAllocs()
@@ -462,7 +463,7 @@ func benchSyncAllColdArchive(b *testing.B, withUsage bool) {
 }
 
 // BenchmarkResyncBulkIngest measures the bulk-write ingest path a
-// full resync uses: syncWriteBulk routes every parsed session
+// full resync uses: ModeBulk routes every parsed session
 // through writeBatchBulk and DB.WriteSessionBatch — the #411
 // regression class. This is a different write path from the default
 // per-session writes BenchmarkSyncAllColdArchive covers, and it
@@ -487,7 +488,7 @@ func benchResyncBulkIngest(b *testing.B, withUsage bool) {
 			engine.syncMu.Lock()
 			defer engine.syncMu.Unlock()
 			return engine.syncAllLocked(
-				ctx, nil, time.Time{}, nil, syncWriteBulk, true, false,
+				ctx, nil, time.Time{}, nil, sessionwrite.ModeBulk, true, false,
 			)
 		},
 		func(engine *Engine, stats SyncStats, sessions int) {
@@ -527,8 +528,8 @@ func benchResyncBulkContributorIngest(b *testing.B, withUsage bool) {
 	ctx := b.Context()
 	benchColdArchive(b, withUsage,
 		func(engine *Engine) SyncStats {
-			dir := engine.sources().agentDirs[parser.AgentClaude][0]
-			engine.sources().agentDirs = nil
+			dir := engine.writer.Sources().AgentDirs[parser.AgentClaude][0]
+			engine.writer.Sources().AgentDirs = nil
 			stats, err := engine.ResyncAllWithOptions(ctx, nil, RebuildOptions{
 				Contributors: []RebuildContributor{{
 					Name: "benchmark-contributor",

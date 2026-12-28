@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 type verifiedSourceCountingProvider struct {
@@ -200,7 +201,7 @@ func seedVerifiedSourceCheckpoint(
 	require.NoError(t, database.UpsertParserCheckpoint(t.Context(), db.ParserCheckpoint{
 		SessionID:        sessionID,
 		Agent:            string(agent),
-		FilePath:         engine.effectiveSourcePath(path),
+		FilePath:         engine.writer.EffectiveSourcePath(path),
 		FileInode:        uint64(inode),
 		FileDevice:       uint64(device),
 		FileMTime:        mtime,
@@ -209,7 +210,7 @@ func seedVerifiedSourceCheckpoint(
 		TailAnchorDigest: "seed",
 		Hash:             fileHash,
 		NextOrdinal:      0,
-		Version:          codexCheckpointVersion,
+		Version:          sessionwrite.CodexCheckpointVersion,
 	}, db.ParserCheckpointBlobs{
 		Cursor:    []byte("seed"),
 		HashState: []byte("seed"),
@@ -318,7 +319,7 @@ func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
 			require.Zero(t, provider.fingerprintCalls,
 				"checkpointed sources skip both passes")
 
-			tt.mutate(t, engine.db)
+			tt.mutate(t, engine.writer.DB)
 			res := engine.processFile(t.Context(), files[0])
 
 			require.ErrorContains(t, res.err,
@@ -560,8 +561,8 @@ func TestVerifiedSourceGateLegacyClaudeRowMustEstablishFingerprint(t *testing.T)
 		"unexpected parse after seeding stored source state")
 	assert.Equal(t, 1, provider.fingerprintCalls,
 		"a legacy row without file_hash must not keep taking the stat-only skip")
-	record, ok := engine.verifiedSources[verifiedSourceKey{
-		agent: parser.AgentClaude, path: path,
+	record, ok := engine.verifiedSources[sessionwrite.VerifiedSourceKey{
+		Agent: parser.AgentClaude, Path: path,
 	}]
 	require.True(t, ok)
 	assert.False(t, record.trusted,

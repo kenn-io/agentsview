@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // ChangedPathPlan is the bounded import projection for a set of physical
@@ -78,11 +79,11 @@ func (e *Engine) planOneChangedPath(
 	claimed := false
 	agents := e.sortedAuthoritativeProviderAgents()
 	for _, agent := range agents {
-		roots := e.sources().agentDirs[agent]
+		roots := e.writer.Sources().AgentDirs[agent]
 		if len(roots) == 0 {
 			continue
 		}
-		factory := e.sources().providerFactories[agent]
+		factory := e.writer.Sources().ProviderFactories[agent]
 		if factory == nil {
 			continue
 		}
@@ -92,8 +93,8 @@ func (e *Engine) planOneChangedPath(
 			)
 		}
 		provider := factory.NewProvider(parser.ProviderConfig{
-			Roots: roots, Machine: e.machine,
-			SourceMachines: e.sources().sourceMachines[agent], PathRewriter: e.pathRewriter,
+			Roots: roots, Machine: e.writer.Machine,
+			SourceMachines: e.writer.Sources().SourceMachines[agent], PathRewriter: e.writer.PathRewriter,
 		})
 		watchRoots, err := e.providerChangedPathWatchRoots(ctx, agent, provider, roots)
 		if err != nil {
@@ -298,15 +299,15 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 ) ([]parser.DiscoveredFile, error) {
 	providers := make(map[parser.AgentType]parser.Provider)
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentIcodemate} {
-		factory := e.sources().providerFactories[agent]
-		roots := e.sources().agentDirs[agent]
+		factory := e.writer.Sources().ProviderFactories[agent]
+		roots := e.writer.Sources().AgentDirs[agent]
 		if factory == nil || len(roots) == 0 {
 			continue
 		}
 		providers[agent] = factory.NewProvider(parser.ProviderConfig{
-			Roots: roots, Machine: e.machine,
-			SourceMachines: e.sources().sourceMachines[agent],
-			PathRewriter:   e.pathRewriter,
+			Roots: roots, Machine: e.writer.Machine,
+			SourceMachines: e.writer.Sources().SourceMachines[agent],
+			PathRewriter:   e.writer.PathRewriter,
 		})
 	}
 	if len(providers) == 0 {
@@ -333,11 +334,11 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 		if sessionID == "" {
 			continue
 		}
-		idPrefix := e.idPrefix
-		if isS3SourcePath(file.Path) {
+		idPrefix := e.writer.IDPrefix
+		if sessionwrite.IsS3SourcePath(file.Path) {
 			idPrefix = s3SessionIDPrefix(file.Machine)
 		}
-		fullID := applyIDPrefixToID(
+		fullID := sessionwrite.ApplyIDPrefixToID(
 			idPrefix, claudeFormatArchiveSessionID(file.Agent, sessionID),
 		)
 		sessionKey := discoveredFileIDPrefix(file) + "\x00" + fullID
@@ -346,12 +347,12 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 		}
 		seenSessions[sessionKey] = struct{}{}
 
-		storedPath := e.db.GetSessionFilePath(ctx, fullID)
+		storedPath := e.writer.DB.GetSessionFilePath(ctx, fullID)
 		if storedPath == "" {
 			continue
 		}
 		physicalStoredPath := storedPath
-		if e.pathRewriter != nil {
+		if e.writer.PathRewriter != nil {
 			if e.storedPathResolver == nil {
 				continue
 			}
@@ -391,8 +392,8 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 }
 
 func (e *Engine) sortedAuthoritativeProviderAgents() []parser.AgentType {
-	agents := make([]parser.AgentType, 0, len(e.sources().providerFactories))
-	for agent := range e.sources().providerFactories {
+	agents := make([]parser.AgentType, 0, len(e.writer.Sources().ProviderFactories))
+	for agent := range e.writer.Sources().ProviderFactories {
 		if e.providerMigrationModes[agent] == parser.ProviderMigrationProviderAuthoritative {
 			agents = append(agents, agent)
 		}
@@ -429,12 +430,12 @@ func (e *Engine) addPhysicalStoredSourceHints(
 	if len(scopes) == 0 {
 		return true, nil
 	}
-	if e.pathRewriter != nil {
+	if e.writer.PathRewriter != nil {
 		for i := range scopes {
-			scopes[i].Path = e.pathRewriter(scopes[i].Path)
+			scopes[i].Path = e.writer.PathRewriter(scopes[i].Path)
 		}
 	}
-	stored, err := e.db.ListStoredSourcePathHintsContext(
+	stored, err := e.writer.DB.ListStoredSourcePathHintsContext(
 		ctx, string(provider.Definition().Type), scopes,
 	)
 	if err != nil {
@@ -476,7 +477,7 @@ func (e *Engine) changedPathDiscoveredFile(
 		Path: path, Project: source.ProjectHint, Agent: agent,
 		ProviderSource: &sourceCopy, ProviderProcess: true,
 	}
-	if !isS3SourcePath(path) {
+	if !sessionwrite.IsS3SourcePath(path) {
 		file.Machine = e.machineForProviderSource(agent, source, path)
 	}
 	return file, true
@@ -645,14 +646,14 @@ func (e *Engine) discoverChangedPathFallbackProviders(
 		if e.providerMigrationModes[agent] != parser.ProviderMigrationProviderAuthoritative {
 			return changedPathFallbackDiscovery{}, fmt.Errorf("fallback provider %s is not authoritative", agent)
 		}
-		factory := e.sources().providerFactories[agent]
-		roots := e.sources().agentDirs[agent]
+		factory := e.writer.Sources().ProviderFactories[agent]
+		roots := e.writer.Sources().AgentDirs[agent]
 		if factory == nil || len(roots) == 0 {
 			return changedPathFallbackDiscovery{}, fmt.Errorf("fallback provider %s is not configured", agent)
 		}
 		provider := factory.NewProvider(parser.ProviderConfig{
-			Roots: roots, Machine: e.machine, PathRewriter: e.pathRewriter,
-			SourceMachines: e.sources().sourceMachines[agent],
+			Roots: roots, Machine: e.writer.Machine, PathRewriter: e.writer.PathRewriter,
+			SourceMachines: e.writer.Sources().SourceMachines[agent],
 		})
 		sources, err := provider.Discover(ctx)
 		if err != nil {

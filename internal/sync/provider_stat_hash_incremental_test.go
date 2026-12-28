@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -27,9 +28,9 @@ func TestProviderSourceFreshBeforeFingerprintRejectsUnverifiedStatDigest(
 		Agent:     string(parser.AgentClaude),
 		Project:   "project-a",
 		Machine:   "local",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(info.Size()),
-		FileMtime: int64Ptr(info.ModTime().UnixNano()),
+		FilePath:  sessionwrite.StrPtr(path),
+		FileSize:  sessionwrite.Int64Ptr(info.Size()),
+		FileMtime: sessionwrite.Int64Ptr(info.ModTime().UnixNano()),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"session", db.CurrentDataVersion(),
@@ -38,16 +39,16 @@ func TestProviderSourceFreshBeforeFingerprintRejectsUnverifiedStatDigest(
 		t.Context(), parser.AgentClaude, path, 0,
 	))
 
-	engine := &Engine{db: database}
+	engine := &Engine{writer: sessionwrite.Writer{DB: database}}
 	_, fresh := engine.providerSourceFreshBeforeFingerprint(
 		t.Context(),
 		parser.SourceRef{Provider: parser.AgentClaude, DisplayPath: path},
 		parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
-		&pendingProviderStatHash{
-			agent:        parser.AgentClaude,
-			physicalPath: path,
-			targetKey:    path,
-			digest:       0,
+		&sessionwrite.PendingProviderStatHash{
+			Agent:        parser.AgentClaude,
+			PhysicalPath: path,
+			TargetKey:    path,
+			Digest:       0,
 		},
 	)
 
@@ -81,7 +82,7 @@ func TestClaudeIncrementalWritePersistsCompleteSourceStatHash(t *testing.T) {
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, initial.Synced)
 	require.Zero(t, initial.Failed)
-	hasher := engine.sources().providerStatHashers[parser.AgentClaude]
+	hasher := engine.writer.Sources().ProviderStatHashers[parser.AgentClaude]
 	require.NotNil(t, hasher)
 	initialDigest, ok, err := database.GetProviderStatHash(
 		t.Context(), parser.AgentClaude, path,

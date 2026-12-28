@@ -12,7 +12,7 @@ import (
 
 // TestSyncPersistsSecretFindings verifies that SyncAll scans session
 // content and persists secret findings + secret_leak_count after a sync.
-// The session takes the APPEND branch of writeBatch (fresh Claude session),
+// The session takes the APPEND branch of WriteBatch (fresh Claude session),
 // validating Edit A's append path end-to-end.
 func TestSyncPersistsSecretFindings(t *testing.T) {
 	t.Parallel()

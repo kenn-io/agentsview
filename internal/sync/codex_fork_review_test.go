@@ -58,7 +58,7 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 				checkout := filepath.Join(t.TempDir(), "app")
 				if tc.tracked {
 					require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-					e.disableProjectDiscovery = false
+					e.writer.DisableProjectDiscovery = false
 					require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
 					require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
 				}
@@ -123,7 +123,7 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				d.SetArchiveContent(config.ArchiveContentUsage)
 				require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-				e.disableProjectDiscovery = false
+				e.writer.DisableProjectDiscovery = false
 				checkout := filepath.Join(t.TempDir(), "app")
 				require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
 				require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
@@ -307,7 +307,7 @@ func TestCodexForkReviewBlockedRetainedResults(t *testing.T) {
 			call := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))
 			require.NoError(t, os.WriteFile(cp, []byte(meta+call+testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("call_test", "saved output", forkReviewTime))), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-			e.blockedResultCategories = map[string]bool{"Bash": true}
+			e.writer.BlockedResultCategories = map[string]bool{"Bash": true}
 			for _, remaining := range []string{call, ""} {
 				require.NoError(t, os.WriteFile(cp, []byte(meta+remaining), 0o600))
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
@@ -471,17 +471,6 @@ func TestCodexForkReviewCopiedProjection(t *testing.T) {
 			assert.Equal(t, 5, u.TotalOutputTokens, "copied provenance must still restore the saved child usage")
 		})
 	}
-}
-
-func TestCodexForkReviewStagedFindingsOnlyPublishedCalls(t *testing.T) {
-	t.Parallel()
-	s, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, s.Close()) })
-	s.AppendMessage(parser.ParsedMessage{ToolCalls: []parser.ParsedToolCall{{ToolUseID: "discarded", ToolName: "exec_command", Category: "Bash"}}})
-	s.AppendToolResultEvent(t.Context(), "discarded", nil, parser.ParsedToolResultEvent{ToolUseID: "discarded", Source: "function_call_output", Content: "AKIA7QHWN2DKR4FYPLJM"})
-	require.NoError(t, s.Err())
-	assert.Empty(t, s.Findings("child", map[string]db.StagedToolCallPosition{}))
 }
 
 func TestCodexForkReviewRetainedTranscriptLength(t *testing.T) {
