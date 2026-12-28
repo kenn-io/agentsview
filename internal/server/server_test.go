@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -321,7 +322,7 @@ func setupHostOnly(t *testing.T, opts ...setupOption) *testEnv {
 
 func tempDirWithRetryCleanup(t *testing.T) string {
 	t.Helper()
-	return dbtest.MkdirTempWithCleanup(t)
+	return coretest.MkdirTempWithCleanup(t)
 }
 
 func (te *testEnv) writeProjectFile(

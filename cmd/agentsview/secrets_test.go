@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -154,7 +154,7 @@ func setupSecretsScanFixture(t *testing.T, seeds ...secretsScanSeed) {
 		})
 	}
 	seedSessionArchiveRows(t, dataDir, sessionSeeds...)
-	dbtest.EnsureTestDBAt(t, sessionsDBPath(dataDir))
+	coretest.EnsureAt(t, sessionsDBPath(dataDir))
 	d, err := archivedb.Wrap(db.Open(t.Context(), sessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	require.NoError(t, d.InsertMessages(t.Context(), messages))

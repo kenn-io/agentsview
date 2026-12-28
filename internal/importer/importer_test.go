@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
@@ -1714,7 +1715,7 @@ func TestImportChatGPTPolicyChangeBetweenImports(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			dbPath := filepath.Join(t.TempDir(), "test.db")
-			dbtest.EnsureTestDBAt(t, dbPath)
+			coretest.EnsureAt(t, dbPath)
 			toolAssets := t.TempDir()
 			dir := t.TempDir()
 			path := filepath.Join(dir, "conversations-000.json")

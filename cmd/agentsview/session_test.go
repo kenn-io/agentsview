@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
@@ -303,7 +304,7 @@ type sessionSeed struct {
 
 func seedEmptyArchive(t *testing.T, dataDir string) {
 	t.Helper()
-	dbtest.EnsureTestDBAt(t, sessionsDBPath(dataDir))
+	coretest.EnsureAt(t, sessionsDBPath(dataDir))
 	registerSQLiteDaemonRuntime(t, dataDir)
 }
 
@@ -334,7 +335,7 @@ func seedSessionArchiveRows(t *testing.T, dataDir string, seeds ...sessionSeed) 
 	t.Helper()
 
 	dbPath := sessionsDBPath(dataDir)
-	dbtest.EnsureTestDBAt(t, dbPath)
+	coretest.EnsureAt(t, dbPath)
 	d, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	closed := false

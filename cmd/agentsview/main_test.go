@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/remotesync"
@@ -210,7 +211,7 @@ func TestServeStartsUsageCacheBackfillWithoutIdleTracker(t *testing.T) {
 }
 
 func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
-	path := filepath.Join(dbtest.MkdirTempWithCleanup(t), "archive.db")
+	path := filepath.Join(coretest.MkdirTempWithCleanup(t), "archive.db")
 	database := dbtest.OpenTestDBAt(t, path)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "session", Agent: "claude", Project: "project"}))
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{

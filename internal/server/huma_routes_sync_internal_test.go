@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -148,7 +149,7 @@ func newSyncRouteFixture(
 	}
 
 	if cfg.stale {
-		dbtest.EnsureTestDBAt(t, dbPath)
+		coretest.EnsureAt(t, dbPath)
 		markDBStale(t, dbPath)
 	}
 

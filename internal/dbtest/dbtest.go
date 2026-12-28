@@ -5,19 +5,16 @@ package dbtest
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -44,33 +41,11 @@ func WriteTestFile(
 	require.NoError(t, os.WriteFile(path, content, 0o644), "WriteFile %s", path)
 }
 
-// MkdirTempWithCleanup creates a temporary directory and registers
-// a cleanup that retries os.RemoveAll on Windows where SQLite WAL
-// and mmap'd database files can remain briefly locked after the
-// owning *sql.DB has been closed. When the first removal fails, a
-// runtime.GC() runs so any finalizer-driven stmt cleanup in
-// mattn/go-sqlite3 releases its file handles before the retries.
-func MkdirTempWithCleanup(tb testing.TB) string {
-	tb.Helper()
-	dir := tb.TempDir()
-	tb.Cleanup(func() {
-		if os.RemoveAll(dir) == nil {
-			return
-		}
-		runtime.GC()
-		assert.EventuallyWithT(tb, func(collect *assert.CollectT) {
-			assert.NoError(collect, os.RemoveAll(dir))
-		}, 10*time.Second, 25*time.Millisecond, "removing temp dir %s", dir)
-	})
-	return dir
-}
-
 // OpenTestDB creates a temporary SQLite database for testing.
 // The database is automatically closed when the test completes.
 func OpenTestDB(tb testing.TB) *archivedb.DB {
 	tb.Helper()
-	dir := MkdirTempWithCleanup(tb)
-	return OpenTestDBAt(tb, filepath.Join(dir, "test.db"))
+	return archiveOf(tb, coretest.Open(tb))
 }
 
 // OpenTestDBAt opens a temporary SQLite database at path for testing, creating
@@ -78,131 +53,14 @@ func OpenTestDB(tb testing.TB) *archivedb.DB {
 // database is automatically closed when the test completes.
 func OpenTestDBAt(tb testing.TB, path string) *archivedb.DB {
 	tb.Helper()
-	var d *archivedb.DB
-	var err error
-	if ensureTestDBAt(tb, path) {
-		d, err = archivedb.Wrap(db.OpenPreparedTestDB(path))
-	} else {
-		d, err = archivedb.Wrap(db.Open(tb.Context(), path))
-	}
-	require.NoError(tb, err, "opening test db")
-	tb.Cleanup(func() { d.Close() })
+	return archiveOf(tb, coretest.OpenAt(tb, path))
+}
+
+func archiveOf(tb testing.TB, core *db.DB) *archivedb.DB {
+	tb.Helper()
+	d, err := archivedb.Wrap(core, nil)
+	require.NoError(tb, err, "opening test archive")
 	return d
-}
-
-// EnsureTestDBAt creates a current-schema SQLite test database at path when it
-// does not already exist. Existing files are left intact so callers can reopen
-// and add more fixture rows without losing earlier writes.
-func EnsureTestDBAt(tb testing.TB, path string) {
-	tb.Helper()
-	ensureTestDBAt(tb, path)
-}
-
-// Only a fresh template copy can skip migrations on its first open.
-func ensureTestDBAt(tb testing.TB, path string) bool {
-	tb.Helper()
-	return ensureTestDBAtWith(tb, path, func(path string) error {
-		return copyTestDBTemplate(tb.Context(), path)
-	})
-}
-
-func ensureTestDBAtWith(
-	tb testing.TB, path string, copyTemplate func(string) error,
-) bool {
-	tb.Helper()
-	_, err := os.Stat(path)
-	if err == nil {
-		return false
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		require.NoError(tb, err, "checking test db %s", path)
-	}
-	if err := copyTemplate(path); err != nil {
-		// The shared template is only a setup-cost optimization.
-		// Never let a template failure poison every test in the
-		// binary; build this database from scratch instead.
-		tb.Logf("test db template unavailable, creating %s from scratch: %v",
-			path, err)
-		for _, suffix := range []string{"", "-wal", "-shm"} {
-			_ = os.Remove(path + suffix)
-		}
-		d, openErr := archivedb.Wrap(db.Open(tb.Context(), path))
-		require.NoError(tb, openErr, "creating test db from scratch")
-		if closeErr := d.Close(); closeErr != nil {
-			require.NoError(tb, closeErr, "closing scratch test db")
-		}
-		return false
-	}
-	return true
-}
-
-var (
-	testDBTemplateOnce  sync.Once
-	testDBTemplateFiles map[string][]byte
-	errTestDBTemplate   error
-)
-
-func copyTestDBTemplate(ctx context.Context, dst string) error {
-	testDBTemplateOnce.Do(func() {
-		testDBTemplateFiles, errTestDBTemplate = buildTestDBTemplate(ctx)
-	})
-	if errTestDBTemplate != nil {
-		return errTestDBTemplate
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return fmt.Errorf("creating test db dir: %w", err)
-	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		data, ok := testDBTemplateFiles[suffix]
-		if !ok {
-			continue
-		}
-		if err := os.WriteFile(dst+suffix, data, 0o600); err != nil {
-			return fmt.Errorf("writing test db copy %s: %w", dst+suffix, err)
-		}
-	}
-	return nil
-}
-
-func buildTestDBTemplate(ctx context.Context) (map[string][]byte, error) {
-	dir, err := os.MkdirTemp("", "agentsview-dbtest-template-*")
-	if err != nil {
-		return nil, fmt.Errorf("creating db template dir: %w", err)
-	}
-	defer os.RemoveAll(dir)
-
-	path := filepath.Join(dir, "test.db")
-	template, err := archivedb.Wrap(db.Open(ctx, path))
-	if err != nil {
-		return nil, fmt.Errorf("opening db template: %w", err)
-	}
-	// Checkpointing keeps the copied template compact, but it is best-effort:
-	// the copy below carries the -wal/-shm files along, so a checkpoint that
-	// cannot finish in time must not fail the build. The generous deadline only
-	// guards against a hung checkpoint on slow Windows CI disks.
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if err := template.CheckpointWALTruncate(ctx); err != nil {
-		fmt.Fprintf(os.Stderr,
-			"dbtest: template wal checkpoint failed, copying wal as-is: %v\n",
-			err)
-	}
-	if err := template.Close(); err != nil {
-		return nil, fmt.Errorf("closing db template: %w", err)
-	}
-
-	files := make(map[string][]byte, 3)
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		data, err := os.ReadFile(path + suffix)
-		if err != nil {
-			if suffix != "" && errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return nil, fmt.Errorf("reading db template %s: %w", path+suffix, err)
-		}
-		files[suffix] = data
-	}
-	return files, nil
 }
 
 // SeedMessages inserts messages into the database, failing the

@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/service"
@@ -792,7 +793,7 @@ func TestDirectBackend_ListRecallEntriesRejectsWhitespaceTimeBounds(t *testing.T
 func TestDirectBackend_ListRecallEntriesWithoutQueryUsesUpdatedOrder(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(
-		dbtest.MkdirTempWithCleanup(t),
+		coretest.MkdirTempWithCleanup(t),
 		"test.db",
 	)
 	d, err := archivedb.Wrap(db.Open(t.Context(), dbPath))

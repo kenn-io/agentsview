@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -273,7 +274,7 @@ func buildAnalyticsDBFixture(
 	}
 
 	path := filepath.Join(dir, "test.db")
-	dbtest.EnsureTestDBAt(t, path)
+	coretest.EnsureAt(t, path)
 	database, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		return analyticsDBFixture{}, fmt.Errorf(
