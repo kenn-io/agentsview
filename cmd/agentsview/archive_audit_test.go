@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -78,7 +80,7 @@ func TestArchiveAuditRetriesRequiredRebuild(t *testing.T) {
 		{name: "worker cannot start", spawnFails: true, wantErrIs: errWorkerSpawn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 			if tc.missingSrc {
 				cfg.AgentDirs[parser.AgentClaude] = []string{t.TempDir()}
@@ -88,7 +90,7 @@ func TestArchiveAuditRetriesRequiredRebuild(t *testing.T) {
 				})
 			}
 			require.NoError(t, seed.Close())
-			markArchiveStale(t, cfg.DBPath)
+			clitest.MarkArchiveStale(t, cfg.DBPath)
 			database, lock := openTestWriteDB(t, cfg)
 			engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 			t.Cleanup(engine.Close)
@@ -136,7 +138,7 @@ func TestArchiveAuditRetriesRequiredRebuild(t *testing.T) {
 
 func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 	t.Run("deferred file and failed missing source check", func(t *testing.T) {
-		cfg := testConfigWithClaudeFixture(t)
+		cfg := clitest.ConfigWithClaudeFixture(t)
 		database, lock := openTestWriteDB(t, cfg)
 		var batches []filewatch.WatchBatch
 		engineCfg := workerEngineConfig(cfg)
@@ -174,7 +176,7 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 		{name: "failed handoff after report", result: workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true}, workerErr: errors.Join(&workerReportedError{detail: "worker failed"}, errors.New("reload failed"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
 			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
@@ -227,7 +229,7 @@ func TestArchiveAuditRetryHandoff(t *testing.T) {
 		{name: "routine audit rejected", startupReady: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
 			var batches []filewatch.WatchBatch
 			engineCfg := workerEngineConfig(cfg)
@@ -260,7 +262,7 @@ func TestArchiveAuditRetryHandoff(t *testing.T) {
 }
 
 func TestArchiveAuditRecoveryMarksMissedSourcesMissing(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	seedEngine := sync.NewEngine(t.Context(), seed, workerEngineConfig(cfg))
 	require.Equal(t, 3, seedEngine.SyncAll(t.Context(), nil).Synced)
@@ -295,7 +297,7 @@ func TestArchiveAuditRecoveryMarksMissedSourcesMissing(t *testing.T) {
 }
 
 func TestArchiveAuditPublishesAndClearsWorkerProgress(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		ProgressStallAfter: time.Nanosecond,
@@ -379,12 +381,12 @@ func TestArchiveAuditPublishesAndClearsWorkerProgress(t *testing.T) {
 // TestArchiveAuditEmitsOnDataChange asserts a successful audit that changed data
 // emits the sessions scope so connected clients refresh.
 func TestArchiveAuditEmitsOnDataChange(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
-	em := &scopedEmitter{scopes: make(chan string, 1)}
+	em := &clitest.ScopedEmitter{Scopes: make(chan string, 1)}
 
 	restore := stubLaunchSyncWorker(t, func(
 		_ context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine),
@@ -397,7 +399,7 @@ func TestArchiveAuditEmitsOnDataChange(t *testing.T) {
 		t.Context(), cfg, engine, database, lock, em, nil,
 	))
 	select {
-	case scope := <-em.scopes:
+	case scope := <-em.Scopes:
 		assert.Equal(t, "sessions", scope)
 	default:
 		require.FailNow(t, "an audit with Synced>0 must emit the sessions scope")
@@ -405,7 +407,7 @@ func TestArchiveAuditEmitsOnDataChange(t *testing.T) {
 }
 
 func TestArchiveAuditReloadsParentSkipCacheAfterWorkerTombstones(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	hashKey := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "project", "session.jsonl") +
 		"?source_hash=unchanged"
@@ -443,7 +445,7 @@ func TestArchiveAuditReloadsParentSkipCacheAfterWorkerTombstones(t *testing.T) {
 // line reaches the parent, so a zero-value result with a protocol error must
 // still refresh the daemon's in-memory skip cache.
 func TestArchiveAuditReloadsSkipCacheOnLostTerminalResult(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	hashKey := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "project", "session.jsonl") +
 		"?source_hash=unchanged"
@@ -477,12 +479,12 @@ func TestArchiveAuditReloadsSkipCacheOnLostTerminalResult(t *testing.T) {
 // synchronized and would never re-emit, so the emit must not be gated on a nil
 // error. The error still propagates so the retry obligation is retained.
 func TestArchiveAuditEmitsOnPartialSuccess(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
-	em := &scopedEmitter{scopes: make(chan string, 1)}
+	em := &clitest.ScopedEmitter{Scopes: make(chan string, 1)}
 
 	restore := stubLaunchSyncWorker(t, func(
 		_ context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine),
@@ -495,7 +497,7 @@ func TestArchiveAuditEmitsOnPartialSuccess(t *testing.T) {
 	err := runArchiveAudit(t.Context(), cfg, engine, database, lock, em, nil)
 	require.Error(t, err, "the partial failure must still surface for retry")
 	select {
-	case scope := <-em.scopes:
+	case scope := <-em.Scopes:
 		assert.Equal(t, "sessions", scope)
 	default:
 		require.FailNow(t, "an audit that committed sessions must emit even on failure")
@@ -506,13 +508,13 @@ func TestArchiveAuditEmitsOnPartialSuccess(t *testing.T) {
 // rule: a failed worker audit returns an error (so the caller retries), runs no
 // in-process sync, and emits nothing.
 func TestArchiveAuditSurfacesWorkerFailureWithoutFallback(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
 	lastSync := engine.LastSync()
-	em := &scopedEmitter{scopes: make(chan string, 1)}
+	em := &clitest.ScopedEmitter{Scopes: make(chan string, 1)}
 
 	restore := stubLaunchSyncWorker(t, func(
 		_ context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine),
@@ -526,7 +528,7 @@ func TestArchiveAuditSurfacesWorkerFailureWithoutFallback(t *testing.T) {
 	assert.Equal(t, lastSync, engine.LastSync(),
 		"a failed audit must not fall back to an in-process sync")
 	select {
-	case <-em.scopes:
+	case <-em.Scopes:
 		require.FailNow(t, "a failed audit must not emit")
 	default:
 	}
@@ -535,7 +537,7 @@ func TestArchiveAuditSurfacesWorkerFailureWithoutFallback(t *testing.T) {
 // TestArchiveAuditAttemptLogsWorkerError proves the worker's terminal Error is
 // no longer swallowed: a failed attempt logs the actual error and reports false.
 func TestArchiveAuditAttemptLogsWorkerError(t *testing.T) {
-	logs := captureLogOutput(t)
+	logs := clitest.CaptureLogOutput(t)
 	ok := runArchiveAuditAttempt(
 		t.Context(), nil,
 		func(context.Context) error { return errors.New("audit boom") },
@@ -548,7 +550,7 @@ func TestArchiveAuditAttemptLogsWorkerError(t *testing.T) {
 // TestArchiveAuditAttemptSilentOnCancel proves a failure during shutdown does not
 // log: the cancelled context suppresses the spurious failure line.
 func TestArchiveAuditAttemptSilentOnCancel(t *testing.T) {
-	logs := captureLogOutput(t)
+	logs := clitest.CaptureLogOutput(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	ok := runArchiveAuditAttempt(
@@ -563,7 +565,7 @@ func TestArchiveAuditAttemptSilentOnCancel(t *testing.T) {
 // TestArchiveAuditLoopSuppressesBackoffLogOnShutdown proves the loop stays quiet
 // once the context is cancelled: the "next attempt" backoff line is suppressed.
 func TestArchiveAuditLoopSuppressesBackoffLogOnShutdown(t *testing.T) {
-	logs := captureLogOutput(t)
+	logs := clitest.CaptureLogOutput(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	wait := func(ctx context.Context, _ time.Duration) bool {
 		return ctx.Err() == nil
@@ -580,7 +582,7 @@ func TestArchiveAuditLoopSuppressesBackoffLogOnShutdown(t *testing.T) {
 // TestArchiveAuditLoopLogsBackoffWhileRunning proves the backoff line is still
 // logged for a genuine mid-run failure, so suppression is scoped to shutdown.
 func TestArchiveAuditLoopLogsBackoffWhileRunning(t *testing.T) {
-	logs := captureLogOutput(t)
+	logs := clitest.CaptureLogOutput(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	attempts := 0
 	wait := func(ctx context.Context, _ time.Duration) bool {
@@ -616,19 +618,19 @@ func TestStartArchiveAuditSelectsFirstDelay(t *testing.T) {
 		want                attempt
 	}{
 		{name: "current", want: attempt{archiveAuditInterval, "audit"}},
-		{name: "battery after startup", pending: true, battery: true, batteryAfterStartup: true, want: attempt{archiveAuditRetryInitial + 3*batteryRecheckInterval, "audit"}},
-		{name: "battery", battery: true, want: attempt{archiveAuditInterval + 3*batteryRecheckInterval, "audit"}},
+		{name: "battery after startup", pending: true, battery: true, batteryAfterStartup: true, want: attempt{archiveAuditRetryInitial + 3*vectors.BatteryRecheckInterval, "audit"}},
+		{name: "battery", battery: true, want: attempt{archiveAuditInterval + 3*vectors.BatteryRecheckInterval, "audit"}},
 		{name: "required on battery", battery: true, stale: true, want: attempt{archiveAuditRetryInitial, "resync-build"}},
-		{name: "required while idle", idle: true, stale: true, want: attempt{archiveAuditRetryInitial + batteryRecheckInterval, "resync-build"}},
-		{name: "idle", idle: true, want: attempt{archiveAuditInterval + batteryRecheckInterval, "audit"}},
+		{name: "required while idle", idle: true, stale: true, want: attempt{archiveAuditRetryInitial + vectors.BatteryRecheckInterval, "resync-build"}},
+		{name: "idle", idle: true, want: attempt{archiveAuditInterval + vectors.BatteryRecheckInterval, "audit"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				cfg := testConfigWithClaudeFixture(t)
+				cfg := clitest.ConfigWithClaudeFixture(t)
 				seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 				require.NoError(t, seed.Close())
 				if tc.stale {
-					markArchiveStale(t, cfg.DBPath)
+					clitest.MarkArchiveStale(t, cfg.DBPath)
 				}
 				database, lock := openTestWriteDB(t, cfg)
 				ctx, cancel := context.WithCancel(t.Context())
@@ -673,7 +675,7 @@ func TestStartArchiveAuditSelectsFirstDelay(t *testing.T) {
 					if tc.batteryAfterStartup {
 						first = archiveAuditRetryInitial
 					}
-					synctest.Sleep(first + 2*batteryRecheckInterval)
+					synctest.Sleep(first + 2*vectors.BatteryRecheckInterval)
 					synctest.Wait()
 					assert.Empty(t, attempts, "routine audit must wait on battery")
 					if tc.batteryAfterStartup {
@@ -694,7 +696,7 @@ func TestStartArchiveAuditSelectsFirstDelay(t *testing.T) {
 
 func TestStartArchiveAuditPendingSyncBacksOffToDaily(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cfg := testConfigWithClaudeFixture(t)
+		cfg := clitest.ConfigWithClaudeFixture(t)
 		database, lock := openTestWriteDB(t, cfg)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -742,7 +744,7 @@ func TestArchiveAuditLoopStopsOnContextCancel(t *testing.T) {
 // full authoritative pass over the archive and emits an ok terminal result.
 func TestSyncWorkerAuditModeRunsSyncPass(t *testing.T) {
 	t.Parallel()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "audit"}, &out))
 	result := decodeSingleResult(t, &out)
@@ -756,7 +758,7 @@ func TestSyncWorkerAuditModeRunsSyncPass(t *testing.T) {
 // marked missing by the daily audit, with the session left browsable in the
 // persistent archive.
 func TestSyncWorkerAuditMarksMissedSourceMissing(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -816,7 +818,7 @@ func TestWorkerResultHasSessionChangesSeesMetadataOnlyStats(t *testing.T) {
 }
 
 func TestArchiveAuditRecoveryWaitsForMissingSourceCheck(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
@@ -837,7 +839,7 @@ func TestArchiveAuditRecoveryWaitsForMissingSourceCheck(t *testing.T) {
 }
 
 func TestArchiveAuditQueuesFailedSourceRetry(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	var batches []filewatch.WatchBatch
 	engineCfg := workerEngineConfig(cfg)

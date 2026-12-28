@@ -12,18 +12,15 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/sync"
 )
-
-// syncWorkerChildEnvVar marks a process spawned as a sync-worker child by the
-// daemon's writer handoff. The daemon closes its writer and releases the write
-// lock before spawning, so the child skips the live-writable-daemon rejection
-// (the daemon is knowingly yielding); the write-owner flock remains the real
-// guard.
-const syncWorkerChildEnvVar = "AGENTSVIEW_SYNC_WORKER"
 
 const syncWorkerPrivacyEnvVar = "AGENTSVIEW_SYNC_WORKER_PRIVACY"
 
@@ -33,12 +30,6 @@ type syncWorkerPrivacy struct {
 	Blocked          []string
 	ToolResultImages config.ToolResultImages
 	NoTrailerScan    bool
-}
-
-// runningAsSyncWorker reports whether this process is a sync-worker child
-// spawned by a daemon that has yielded write ownership for the pass.
-func runningAsSyncWorker() bool {
-	return os.Getenv(syncWorkerChildEnvVar) == "1"
 }
 
 // workerLine is one NDJSON record on the sync-worker's stdout. Every stdout
@@ -147,7 +138,7 @@ func runSyncWorkerContext(
 	ctx context.Context, cfg config.Config, request syncWorkerRequest, out io.Writer,
 ) error {
 	mode := request.Mode
-	stopProfile := startSyncWorkerProfile(mode)
+	stopProfile := syncutil.StartSyncWorkerProfile(mode)
 	defer stopProfile()
 
 	enc := jsontext.NewEncoder(out)
@@ -262,7 +253,7 @@ func runSyncWorkerStartup(
 	if err != nil {
 		return err
 	}
-	defer closeWriteDB(database, writeLock)
+	defer daemonctl.CloseWriteDB(database, writeLock)
 	onProgress(sync.Progress{
 		Phase: sync.PhaseDiscovering, Detail: "Preparing session sync",
 		Resync: mode == "startup" && database.NeedsResync(),
@@ -387,8 +378,8 @@ func runSyncWorkerResyncBuild(
 	// built-in patterns until config is applied. The build classifies every
 	// session in the replacement archive (insert-time plus the forced
 	// is_automated backfill), so user patterns must be installed first. The
-	// other worker modes inherit this through openWorkerWriteDB -> openDB.
-	applyClassifierConfig(cfg)
+	// other worker modes inherit this through openWorkerWriteDB -> OpenDB.
+	cli.ApplyClassifierConfig(cfg)
 
 	origRO, err := db.OpenReadOnly(ctx, cfg.DBPath)
 	if err != nil {
@@ -519,12 +510,12 @@ func workerResultFromStats(
 
 // openWorkerWriteDB reuses the daemon's direct-write open path — including the
 // db.write.lock acquisition — but returns errors instead of exiting. Callers
-// must tear down through closeWriteDB so a failed database close (undrained
+// must tear down through CloseWriteDB so a failed database close (undrained
 // connections) retains the write-owner flock instead of letting another
 // process acquire writer ownership alongside a surviving SQLite connection.
-func openWorkerWriteDB(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*db.DB, *writeOwnerLock, error) {
-	return openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-		return openDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, progress,
+func openWorkerWriteDB(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*db.DB, *runtimestate.WriteOwnerLock, error) {
+	return daemonctl.OpenWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+		return daemonctl.OpenDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, progress,
 			db.WithEagerRepositoryProjectRepair(),
 		)
 	})
