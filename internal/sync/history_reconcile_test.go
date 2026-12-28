@@ -21,6 +21,7 @@ type providerHistoryReadSpy struct {
 	getSessionCalls int
 	getMessageCalls int
 	session         *db.Session
+	sessionErr      error
 	err             error
 }
 
@@ -28,7 +29,7 @@ func (s *providerHistoryReadSpy) GetSessionFull(
 	context.Context, string,
 ) (*db.Session, error) {
 	s.getSessionCalls++
-	return s.session, nil
+	return s.session, s.sessionErr
 }
 
 func (s *providerHistoryReadSpy) GetAllMessages(
@@ -92,6 +93,64 @@ func TestReconcileProviderHistoryPropagatesTransientArchiveReadError(t *testing.
 	_, err := engine.reconcileProviderHistoryContext(t.Context(), candidate)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, readErr)
+}
+
+// TestReconcileProviderHistoryStopsWhenSavedMessagesCannotBeRead covers agents
+// whose source can hold less than the archive. If the saved copy cannot be
+// read, the sync must fail for that session instead of replacing the archived
+// conversation with the shorter one.
+func TestReconcileProviderHistoryStopsWhenSavedMessagesCannotBeRead(t *testing.T) {
+	t.Parallel()
+	readErr := errors.New("transient read failure")
+	messagesUnreadable := func(id string) *providerHistoryReadSpy {
+		return &providerHistoryReadSpy{session: &db.Session{ID: id}, err: readErr}
+	}
+	tests := []struct {
+		name    string
+		agent   parser.AgentType
+		id      string
+		path    string
+		archive *providerHistoryReadSpy
+	}{
+		{
+			name: "RooCode messages", agent: parser.AgentRooCode,
+			id: "roocode:task-1", path: "/synthetic/tasks/task-1/ui_messages.json",
+			archive: messagesUnreadable("roocode:task-1"),
+		},
+		{
+			name: "legacy Kilo messages", agent: parser.AgentKiloLegacy,
+			id: "kilo-legacy:task-1", path: "/synthetic/tasks/task-1/ui_messages.json",
+			archive: messagesUnreadable("kilo-legacy:task-1"),
+		},
+		{
+			name: "Cline messages", agent: parser.AgentCline,
+			id: "cline:task-1", path: "/synthetic/tasks/task-1/ui_messages.json",
+			archive: messagesUnreadable("cline:task-1"),
+		},
+		{
+			name: "OpenCode messages", agent: parser.AgentOpenCode,
+			id: "opencode:ses_1", path: "/synthetic/storage/session/global/ses_1.json",
+			archive: messagesUnreadable("opencode:ses_1"),
+		},
+		{
+			name: "OpenCode session", agent: parser.AgentOpenCode,
+			id: "opencode:ses_1", path: "/synthetic/storage/session/global/ses_1.json",
+			archive: &providerHistoryReadSpy{sessionErr: readErr},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			engine := &Engine{db: openTestDB(t), archiveStore: tt.archive}
+			_, err := engine.reconcileProviderHistoryContext(t.Context(), ingest.Candidate{
+				Session: db.Session{ID: tt.id, Agent: string(tt.agent)},
+				Parsed: parser.ParseResult{Session: parser.ParsedSession{
+					ID: tt.id, Agent: tt.agent, File: parser.FileInfo{Path: tt.path},
+				}},
+			})
+			assert.ErrorIs(t, err, readErr)
+		})
+	}
 }
 
 // TestClaudeForcedReparseKeepsArchivedToolResultAfterSidecarDeleted covers a
