@@ -194,7 +194,7 @@ func TestReplaceSessionSignalsIfInputsMatchFrictionInputs(t *testing.T) {
 				Text: "current findings", Title: "current findings",
 				Fingerprint: "current-findings",
 			}}
-			require.NoError(t, d.replaceSessionFriction(t.Context(), id,
+			require.NoError(t, replaceSessionFriction(t.Context(), d, id,
 				baseline, "friction-v1",
 				FrictionHash(baseline, "friction-v1"),
 			))

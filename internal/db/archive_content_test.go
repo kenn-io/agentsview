@@ -987,7 +987,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 			1, "rules-v1",
 		))
 		frictionRows := frictionFixture("archived")
-		require.NoError(t, source.replaceSessionFriction(t.Context(), "archived",
+		require.NoError(t, replaceSessionFriction(t.Context(), source, "archived",
 			frictionRows, friction.RulesVersion,
 			FrictionHash(frictionRows, friction.RulesVersion)))
 		archivedRows, err := source.GetAllMessages(t.Context(), "archived")

@@ -23,14 +23,14 @@ func seedFrictionListFixture(t *testing.T, d *DB) {
 			RulesVersion: "friction-v1",
 		}
 	}
-	require.NoError(t, d.replaceSessionFriction(ctx, "claude:s1", []FrictionFinding{
+	require.NoError(t, replaceSessionFriction(ctx, d, "claude:s1", []FrictionFinding{
 		finding("claude:s1", "correction", "correction.coding", "fl1:aaa", 0, new(3)),
 		finding("claude:s1", "error", "error", "fl1:bbb", 1, new(5)),
 	}, "friction-v1", "hash-s1"))
-	require.NoError(t, d.replaceSessionFriction(ctx, "claude:s2", []FrictionFinding{
+	require.NoError(t, replaceSessionFriction(ctx, d, "claude:s2", []FrictionFinding{
 		finding("claude:s2", "pattern", "pattern.retry_loop", "fl1:ccc", 0, nil),
 	}, "friction-v1", "hash-s2"))
-	require.NoError(t, d.replaceSessionFriction(ctx, "claude:gone", []FrictionFinding{
+	require.NoError(t, replaceSessionFriction(ctx, d, "claude:gone", []FrictionFinding{
 		finding("claude:gone", "error", "error", "fl1:bbb", 0, new(1)),
 	}, "friction-v1", "hash-gone"))
 	require.NoError(t, d.SoftDeleteSession(ctx, "claude:gone"))

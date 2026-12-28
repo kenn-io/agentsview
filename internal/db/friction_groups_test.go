@@ -37,7 +37,7 @@ func TestFrictionErrorGroupsLatestPosition(t *testing.T) {
 					findings = append(findings, FrictionFinding{SessionID: "s1", Kind: "error", Detector: "error", MessageOrdinal: new(ordinal), CallIndex: new(call), ToolName: "Bash", Title: "build error", Fingerprint: "fl1:build", ErrorGroupKey: &key, OccurredAt: tc.times[len(findings)], Seq: len(findings)})
 				}
 			}
-			require.NoError(t, archive.replaceSessionFriction(t.Context(), "s1", findings, friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
+			require.NoError(t, replaceSessionFriction(t.Context(), archive, "s1", findings, friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
 			for _, filter := range []string{"", "s1"} {
 				got, err := archive.FrictionErrorGroups(t.Context(), filter, 100)
 				require.NoError(t, err)
@@ -61,7 +61,7 @@ func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
 	insertMessages(t, archive, userMsg("old", 0, "run the build"))
 	findings := frictionFixture("old")
 	const oldVersion = "friction-v2"
-	require.NoError(t, archive.replaceSessionFriction(ctx, "old", findings, oldVersion, FrictionHash(findings, oldVersion)))
+	require.NoError(t, replaceSessionFriction(ctx, archive, "old", findings, oldVersion, FrictionHash(findings, oldVersion)))
 	require.NoError(t, archive.Close())
 	execRawSQLite(t, path, "ALTER TABLE friction_findings DROP COLUMN error_group_key")
 
@@ -114,7 +114,7 @@ func TestFrictionErrorGroupsCountOnlyLiveCallCoordinates(t *testing.T) {
 	duplicate.Seq, missing.Seq = 1, 2
 	missing.CallIndex = new(1)
 	findings := []FrictionFinding{valid, duplicate, missing}
-	require.NoError(t, archive.replaceSessionFriction(ctx, "s1", findings,
+	require.NoError(t, replaceSessionFriction(ctx, archive, "s1", findings,
 		friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
 
 	// An unchanged orphan copy preserves the versioned grouping key as well as

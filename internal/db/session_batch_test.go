@@ -697,8 +697,8 @@ func TestUsageOnlyBatchWritesClearExistingFriction(t *testing.T) {
 			require.NoError(t, err)
 
 			findings := frictionFixture("session")
-			require.NoError(t, d.replaceSessionFriction(
-				t.Context(), "session", findings,
+			require.NoError(t, replaceSessionFriction(
+				t.Context(), d, "session", findings,
 				friction.RulesVersion,
 				FrictionHash(findings, friction.RulesVersion),
 			))

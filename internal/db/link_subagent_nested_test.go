@@ -80,7 +80,7 @@ func TestLinkSubagentSessionsReParentsNestedGrandchild(t *testing.T) {
 		},
 	)
 
-	require.NoError(t, d.replaceSessionFriction(t.Context(), grandchildID,
+	require.NoError(t, replaceSessionFriction(t.Context(), d, grandchildID,
 		nil, friction.RulesVersion,
 		FrictionHash(nil, friction.RulesVersion)))
 

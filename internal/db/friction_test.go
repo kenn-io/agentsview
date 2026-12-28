@@ -14,8 +14,8 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 )
 
-func (d *DB) replaceSessionFriction(
-	ctx context.Context, sessionID string,
+func replaceSessionFriction(
+	ctx context.Context, d *DB, sessionID string,
 	findings []FrictionFinding, rulesVersion, hash string,
 ) error {
 	return d.UpdateSessionSignals(ctx, sessionID, SessionSignalUpdate{
@@ -131,7 +131,7 @@ func TestReplaceSessionFrictionRoundTrip(t *testing.T) {
 	findings := frictionFixture("s1")
 	hash := FrictionHash(findings, friction.RulesVersion)
 
-	require.NoError(t, d.replaceSessionFriction(ctx, "s1", findings,
+	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
 		friction.RulesVersion, hash))
 
 	got, err := d.SessionFrictionFindings(ctx, "s1")
@@ -149,7 +149,7 @@ func TestReplaceSessionFrictionRoundTrip(t *testing.T) {
 
 	// Replace with nothing: rows go away, version stays current.
 	emptyHash := FrictionHash(nil, friction.RulesVersion)
-	require.NoError(t, d.replaceSessionFriction(ctx, "s1", nil,
+	require.NoError(t, replaceSessionFriction(ctx, d, "s1", nil,
 		friction.RulesVersion, emptyHash))
 	got, err = d.SessionFrictionFindings(ctx, "s1")
 	require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestReplaceSessionFrictionAtRevisionUnchangedPreservesModification(t *testi
 		Findings: findings, RulesVersion: friction.RulesVersion,
 		Hash: FrictionHash(findings, friction.RulesVersion),
 	}
-	require.NoError(t, d.replaceSessionFriction(ctx, "s1", findings,
+	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
 		u.RulesVersion, u.Hash))
 	expected, err := d.GetSessionFull(ctx, "s1")
 	require.NoError(t, err)
@@ -274,7 +274,7 @@ func TestReplaceSessionFrictionLargeSet(t *testing.T) {
 		findings[i].Seq = i
 		findings[i].RulesVersion = "rules-a"
 	}
-	require.NoError(t, d.replaceSessionFriction(ctx, "s1", findings,
+	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
 		"rules-a", FrictionHash(findings, "rules-a")))
 	got, err := d.SessionFrictionFindings(ctx, "s1")
 	require.NoError(t, err)
@@ -290,7 +290,7 @@ func TestUpdateSessionSignalsPersistsFriction(t *testing.T) {
 	hash := FrictionHash(findings, friction.RulesVersion)
 
 	// Friction nil leaves stored friction alone.
-	require.NoError(t, d.replaceSessionFriction(ctx, "s1", findings,
+	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
 		friction.RulesVersion, hash))
 	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", SessionSignalUpdate{}))
 	got, err := d.SessionFrictionFindings(ctx, "s1")
@@ -317,7 +317,7 @@ func TestReplaceSessionFrictionUsageOnlySettlesEmpty(t *testing.T) {
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	findings := frictionFixture("s1")
 
-	require.NoError(t, d.replaceSessionFriction(ctx, "s1", findings,
+	require.NoError(t, replaceSessionFriction(ctx, d, "s1", findings,
 		friction.RulesVersion, "ignored"))
 
 	got, err := d.SessionFrictionFindings(ctx, "s1")
@@ -405,7 +405,7 @@ func TestReplaceSessionFrictionAtRevisionRejectsDerivedInputChanges(t *testing.T
 			require.NotNil(t, expected)
 
 			baseline := frictionFixture(id)
-			require.NoError(t, d.replaceSessionFriction(ctx, id, baseline,
+			require.NoError(t, replaceSessionFriction(ctx, d, id, baseline,
 				"friction-v1", FrictionHash(baseline, "friction-v1"),
 			))
 			_, err = d.Writer().ExecContext(ctx, tc.query, id)
@@ -445,7 +445,7 @@ func TestUpsertSessionHierarchyChangeInvalidatesFriction(t *testing.T) {
 		ID: "child", Project: "proj", Machine: "local", Agent: "claude",
 	}
 	require.NoError(t, d.UpsertSession(ctx, session))
-	require.NoError(t, d.replaceSessionFriction(ctx, session.ID, nil,
+	require.NoError(t, replaceSessionFriction(ctx, d, session.ID, nil,
 		friction.RulesVersion,
 		FrictionHash(nil, friction.RulesVersion)))
 
@@ -481,7 +481,7 @@ func TestUpsertSessionFrictionFreshness(t *testing.T) {
 				Agent: "claude", Cwd: "/workspace",
 			}
 			require.NoError(t, d.UpsertSession(ctx, session))
-			require.NoError(t, d.replaceSessionFriction(ctx, session.ID,
+			require.NoError(t, replaceSessionFriction(ctx, d, session.ID,
 				nil, friction.RulesVersion,
 				FrictionHash(nil, friction.RulesVersion)))
 			stored, err := d.GetSessionFull(ctx, session.ID)
@@ -521,15 +521,15 @@ func TestStaleFrictionSessions(t *testing.T) {
 	}
 	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET message_count = 0 WHERE id = 'empty'`)
 	require.NoError(t, err)
-	require.NoError(t, d.replaceSessionFriction(ctx, "b", nil,
+	require.NoError(t, replaceSessionFriction(ctx, d, "b", nil,
 		friction.RulesVersion, FrictionHash(nil, friction.RulesVersion)))
-	require.NoError(t, d.replaceSessionFriction(ctx, "c", nil,
+	require.NoError(t, replaceSessionFriction(ctx, d, "c", nil,
 		"friction-v1", FrictionHash(nil, "friction-v1")))
-	require.NoError(t, d.replaceSessionFriction(ctx, "c-skipped", nil,
+	require.NoError(t, replaceSessionFriction(ctx, d, "c-skipped", nil,
 		"friction-v1:skipped", FrictionHash(nil, "friction-v1:skipped")))
 	insertSession(t, d, "skipped", "proj")
 	skipped := SkippedFriction()
-	require.NoError(t, d.replaceSessionFriction(ctx, "skipped", nil,
+	require.NoError(t, replaceSessionFriction(ctx, d, "skipped", nil,
 		skipped.RulesVersion, skipped.Hash))
 
 	current, err := strconv.Atoi(strings.TrimPrefix(friction.RulesVersion, "friction-v"))
@@ -538,7 +538,7 @@ func TestStaleFrictionSessions(t *testing.T) {
 	// Text order puts friction-v10 below friction-v7; newer rules still win.
 	for _, newer := range []string{"friction-v10", "friction-v10:skipped", next} {
 		insertSession(t, d, newer, "proj")
-		require.NoError(t, d.replaceSessionFriction(ctx, newer, nil,
+		require.NoError(t, replaceSessionFriction(ctx, d, newer, nil,
 			newer, FrictionHash(nil, newer)))
 	}
 
@@ -621,7 +621,7 @@ func TestOrphanCopyPreservesFriction(t *testing.T) {
 	insertMessages(t, src, userMsg("s1", 0, "hello"), asstMsg("s1", 1, "reply"))
 	findings := frictionFixture("s1")
 	hash := FrictionHash(findings, friction.RulesVersion)
-	require.NoError(t, src.replaceSessionFriction(ctx, "s1", findings,
+	require.NoError(t, replaceSessionFriction(ctx, src, "s1", findings,
 		friction.RulesVersion, hash))
 	_, err = src.Writer().Exec(ctx,
 		"UPDATE friction_findings SET created_at = '2020-01-01T00:00:00.000Z'")
@@ -663,7 +663,7 @@ func TestOrphanCopyOfRemappedCodexPageLeavesFrictionStale(t *testing.T) {
 	})
 	insertMessages(t, src, userMsg(thread, 0, "hello"), asstMsg(thread, 1, "reply"))
 	findings := frictionFixture(thread)
-	require.NoError(t, src.replaceSessionFriction(ctx, thread, findings,
+	require.NoError(t, replaceSessionFriction(ctx, src, thread, findings,
 		friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
 	_, err := src.Writer().Exec(ctx, "PRAGMA user_version=130")
 	require.NoError(t, err)
@@ -719,7 +719,7 @@ func TestTrashedCopyPreservesFriction(t *testing.T) {
 	insertSession(t, src, "s1", "proj")
 	findings := frictionFixture("s1")
 	hash := FrictionHash(findings, friction.RulesVersion)
-	require.NoError(t, src.replaceSessionFriction(t.Context(), "s1", findings,
+	require.NoError(t, replaceSessionFriction(t.Context(), src, "s1", findings,
 		friction.RulesVersion, hash))
 	require.NoError(t, src.SoftDeleteSession(t.Context(), "s1"))
 
@@ -767,7 +767,7 @@ func TestSessionExternalParentInvalidatesFriction(t *testing.T) {
 	insertSession(t, d, "worker", "proj")
 	reviewed := func() {
 		t.Helper()
-		require.NoError(t, d.replaceSessionFriction(ctx, "worker", nil,
+		require.NoError(t, replaceSessionFriction(ctx, d, "worker", nil,
 			friction.RulesVersion, FrictionHash(nil, friction.RulesVersion)))
 		assertFrictionRulesVersion(t, d, "worker", friction.RulesVersion)
 	}
@@ -800,7 +800,7 @@ func TestOrphanCopyOfRetiredCodexSourceLeavesFrictionStale(t *testing.T) {
 		s.FilePath = legacyPageFile(legacyRoll1)
 	})
 	findings := frictionFixture(sourceID)
-	require.NoError(t, src.replaceSessionFriction(ctx, sourceID, findings,
+	require.NoError(t, replaceSessionFriction(ctx, src, sourceID, findings,
 		friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
 	_, err := src.Writer().Exec(ctx, `PRAGMA user_version = 133`)
 	require.NoError(t, err)

@@ -72,14 +72,36 @@ func routeBenchmarkLogs(tb testing.TB) {
 // template when it does not exist. It closes the archive when the test completes.
 func OpenAt(tb testing.TB, path string) *db.DB {
 	tb.Helper()
+	d := OpenUnmanaged(tb, path, "test db")
+	tb.Cleanup(func() { require.NoError(tb, d.Close()) })
+	return d
+}
+
+// OpenUnmanaged opens the archive at path like OpenAt and leaves closing it to
+// the caller. label names the archive in a failure.
+func OpenUnmanaged(tb testing.TB, path, label string) *db.DB {
+	tb.Helper()
 	open := func() (*db.DB, error) { return db.Open(tb.Context(), path) }
 	if ensureAt(tb, path) {
 		open = func() (*db.DB, error) { return db.OpenPreparedTestDB(path) }
 	}
 	d, err := open()
-	require.NoError(tb, err, "opening test db")
-	tb.Cleanup(func() { require.NoError(tb, d.Close()) })
+	require.NoError(tb, err, "opening %s", label)
 	return d
+}
+
+// Main runs a package's tests with the usage cache in a directory of their own.
+func Main(m *testing.M) {
+	dir, err := os.MkdirTemp("", "agentsview-db-fixtures-*")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("CACHE_DIRECTORY", filepath.Join(dir, "cache")); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // EnsureAt creates a current-schema SQLite test database at path when it

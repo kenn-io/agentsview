@@ -64,7 +64,7 @@ func seedFrictionSession(
 		mutate(&s)
 	}
 	require.NoError(t, d.UpsertSession(t.Context(), s))
-	require.NoError(t, d.replaceSessionFriction(t.Context(), id, nil, "friction-v1", "h-"+id))
+	require.NoError(t, replaceSessionFriction(t.Context(), d, id, nil, "friction-v1", "h-"+id))
 }
 
 func subjectIDs(subjects []FrictionSubject) []string {
@@ -166,7 +166,7 @@ func TestFrictionSubjectsForDate(t *testing.T) {
 			seed: func(t *testing.T, d *DB) {
 				t.Helper()
 				seedFrictionSession(t, d, "excluded", "", "2026-09-15T01:00:00Z", nil)
-				require.NoError(t, d.replaceSessionFriction(t.Context(), "excluded", nil, friction.SkippedRulesVersion, "h2"))
+				require.NoError(t, replaceSessionFriction(t.Context(), d, "excluded", nil, friction.SkippedRulesVersion, "h2"))
 			},
 			want: []string{"excluded"},
 		},
@@ -193,7 +193,7 @@ func TestFrictionSubjectsCarryPathAndRole(t *testing.T) {
 		fp := "archive/profiles/seat-02/projects/x.jsonl"
 		s.FilePath = &fp
 	})
-	require.NoError(t, d.replaceSessionFriction(t.Context(), "child", nil, "friction-v1", "h2"))
+	require.NoError(t, replaceSessionFriction(t.Context(), d, "child", nil, "friction-v1", "h2"))
 	got, err := d.FrictionSubjectsForDate(t.Context(), "2026-09-15", time.UTC, false)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
@@ -407,8 +407,8 @@ func TestFrictionFindingsForSubjects(t *testing.T) {
 			Fingerprint: "fl1:x", OccurredAt: &occurred, Seq: seq, RulesVersion: "friction-v1",
 		}
 	}
-	require.NoError(t, d.replaceSessionFriction(t.Context(), "s1", []FrictionFinding{mk("s1", 1), mk("s1", 0)}, "friction-v1", "h1"))
-	require.NoError(t, d.replaceSessionFriction(t.Context(), "s2", []FrictionFinding{mk("s2", 0)}, "friction-v1", "h2"))
+	require.NoError(t, replaceSessionFriction(t.Context(), d, "s1", []FrictionFinding{mk("s1", 1), mk("s1", 0)}, "friction-v1", "h1"))
+	require.NoError(t, replaceSessionFriction(t.Context(), d, "s2", []FrictionFinding{mk("s2", 0)}, "friction-v1", "h2"))
 	got, err := d.FrictionFindingsForSubjects(t.Context(), []string{"s2", "s1", "missing"})
 	require.NoError(t, err)
 	require.Len(t, got, 3)
