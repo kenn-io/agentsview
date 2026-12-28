@@ -633,6 +633,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		default:
 			rawSyncRunner = newDaemonRawSync(cfg, rawSyncBoard, idleTracker)
 			defer rawSyncRunner.Stop()
+			if ingestion != nil {
+				ingestion.rawSync = rawSyncRunner
+			}
 		}
 	}
 
