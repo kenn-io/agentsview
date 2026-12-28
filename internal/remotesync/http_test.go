@@ -136,7 +136,7 @@ func TestHTTPSyncRejectsRemoteWithoutProtocolHandshake(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 
-	_, err := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL}}.Prepare(t.Context())
+	_, err := RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL}}.Prepare(t.Context())
 
 	require.ErrorContains(t, err, "remote sync protocol")
 	assert.False(t, archiveRequested)
@@ -353,6 +353,7 @@ func TestHTTPSyncReportsCompressedTransferThenExtraction(t *testing.T) {
 
 	var progress []syncpkg.Progress
 	hs := RemoteSync{
+		DB:     dbtest.OpenTestDB(t),
 		Host:   "devbox",
 		Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 		Progress: func(p syncpkg.Progress) {
@@ -400,6 +401,7 @@ func TestHTTPSyncZstdArchivePreservesContentAndWireProgress(t *testing.T) {
 			t.Cleanup(ts.Close)
 			var progress []syncpkg.Progress
 			hs := RemoteSync{
+				DB:     dbtest.OpenTestDB(t),
 				Host:   "host-a",
 				Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 				Progress: func(p syncpkg.Progress) {
@@ -440,7 +442,7 @@ func TestHTTPSyncFullArchiveExtractsOnlyManifestFetchSet(t *testing.T) {
 	t.Cleanup(ts.Close)
 	mirrorRoot := filepath.Join(t.TempDir(), "mirrors", "devbox")
 
-	err = (RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}}).downloadIntoMirror(
+	err = (RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}}).downloadIntoMirror(
 		t.Context(), TargetSet{}, []string{wanted}, true, mirrorRoot,
 	)
 	require.NoError(t, err)
@@ -514,6 +516,7 @@ func TestHTTPSyncLegacyCompressedTransferPreservesWireProgress(t *testing.T) {
 
 	var progress []syncpkg.Progress
 	hs := RemoteSync{
+		DB:     dbtest.OpenTestDB(t),
 		Host:   "devbox",
 		Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 		Progress: func(p syncpkg.Progress) {
@@ -589,7 +592,7 @@ func TestHTTPSyncRemovesSpooledArchive(t *testing.T) {
 			parent := filepath.Join(t.TempDir(), "remote-mirrors")
 			mirrorRoot := filepath.Join(parent, "devbox")
 
-			err := (RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}}).downloadIntoMirror(
+			err := (RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}}).downloadIntoMirror(
 				t.Context(), TargetSet{}, []string{"session.jsonl"},
 				false, mirrorRoot,
 			)
@@ -626,7 +629,7 @@ func TestHTTPSyncMirrorRetainsPostExtractionSpoolCleanup(t *testing.T) {
 	t.Cleanup(ts.Close)
 	removeErr := errors.New("spool removal failed")
 	removeCalls := 0
-	hs := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}, removeArchiveSpool: func(path string) error {
+	hs := RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}, removeArchiveSpool: func(path string) error {
 		removeCalls++
 		if removeCalls == 1 {
 			return removeErr
@@ -661,7 +664,7 @@ func TestHTTPSyncLegacyRetainsCleanupWithoutLeakingExtractedRoot(t *testing.T) {
 	setPortableTempDir(t, tempParent)
 	removeErr := errors.New("spool removal failed")
 	removeCalls := 0
-	hs := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}, removeArchiveSpool: func(path string) error {
+	hs := RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}, removeArchiveSpool: func(path string) error {
 		removeCalls++
 		if removeCalls == 1 {
 			return removeErr
@@ -701,6 +704,7 @@ func TestHTTPSyncLegacyRetainsSpoolWhenExtractionRootCreationFails(t *testing.T)
 	removeErr := errors.New("spool cleanup failed")
 	removeCalls := 0
 	hs := RemoteSync{
+		DB:     dbtest.OpenTestDB(t),
 		Host:   "devbox",
 		Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 		Progress: func(p syncpkg.Progress) {
@@ -947,6 +951,7 @@ func TestHTTPSyncLegacyCancellationCleansOwnedRoots(t *testing.T) {
 	setPortableTempDir(t, tempParent)
 	ctx, cancel := context.WithCancel(t.Context())
 	hs := RemoteSync{
+		DB:     dbtest.OpenTestDB(t),
 		Host:   "devbox",
 		Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 		Progress: func(p syncpkg.Progress) {
@@ -4113,10 +4118,10 @@ func TestPrepareHTTPSyncRecordsLockPathFailure(t *testing.T) {
 func TestPrepareAvailableHTTPSyncsOmitsOfflineHost(t *testing.T) {
 	var progress []string
 	syncs := []RemoteSync{
-		{Host: "reachable", Progress: func(p syncpkg.Progress) {
+		{Host: "reachable", DB: dbtest.OpenTestDB(t), Progress: func(p syncpkg.Progress) {
 			progress = append(progress, p.Detail)
 		}},
-		{Host: "offline", Progress: func(p syncpkg.Progress) {
+		{Host: "offline", DB: dbtest.OpenTestDB(t), Progress: func(p syncpkg.Progress) {
 			progress = append(progress, p.Detail)
 		}},
 	}
@@ -4159,9 +4164,11 @@ func TestPrepareHTTPSyncsLegacySourcesDoNotCreateWorkingDirectoryLocks(t *testin
 	setPortableTempDir(t, t.TempDir())
 
 	syncA := RemoteSync{
+		DB:   dbtest.OpenTestDB(t),
 		Host: "host-a", Source: HTTPSource{URL: remoteA.ts.URL, Client: remoteA.ts.Client()},
 	}
 	syncB := RemoteSync{
+		DB:   dbtest.OpenTestDB(t),
 		Host: "host-b", Source: HTTPSource{URL: remoteB.ts.URL, Client: remoteB.ts.Client()},
 	}
 	syncs := []RemoteSync{syncB, syncA}
@@ -4478,7 +4485,7 @@ func TestPreparedHTTPSyncsHoldAllLocksUntilClose(t *testing.T) {
 
 func TestPreparedHTTPSyncsBorrowAndCloseAreRaceSafe(t *testing.T) {
 	prepared := &PreparedRemoteSyncs{sources: []*PreparedRemote{{
-		sync:        RemoteSync{Host: "race-host"},
+		sync:        RemoteSync{DB: dbtest.OpenTestDB(t), Host: "race-host"},
 		lock:        &MirrorLockHandle{},
 		releaseLock: func(*MirrorLockHandle) error { return nil },
 	}}}

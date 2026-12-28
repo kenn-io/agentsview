@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -686,7 +687,7 @@ func TestPushSessionRechecksExclusionAfterSuccessfulUpsert(t *testing.T) {
 	tx, err := pg.BeginTx(t.Context(), nil)
 	require.NoError(t, err, "BeginTx")
 
-	syncer := &Sync{machine: "push-machine"}
+	syncer := &Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}
 	err = syncer.pushSession(
 		t.Context(), tx,
 		db.Session{
@@ -746,7 +747,7 @@ func TestPushSessionRejectsInvalidTimestamps(t *testing.T) {
 				Agent: "claude", CreatedAt: "2026-01-01T00:00:00Z",
 			}
 			tt.set(&sess)
-			err = (&Sync{machine: "machine"}).pushSession(
+			err = (&Sync{machine: "machine", local: dbtest.OpenTestDB(t)}).pushSession(
 				t.Context(), tx, sess, "marker", nil,
 			)
 
@@ -765,7 +766,7 @@ func TestPushSessionCarriesDeletionCauseInStableParameterOrder(t *testing.T) {
 	deletedAt := "2026-07-14T12:34:56Z"
 	cause := "source_missing"
 
-	err = (&Sync{machine: "push-machine"}).pushSession(
+	err = (&Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}).pushSession(
 		t.Context(), tx,
 		db.Session{
 			ID: "session", Project: "project", Machine: "push-machine",
@@ -817,7 +818,7 @@ func TestPushSessionStoresVibeFallbackAlias(t *testing.T) {
 		"session_20260616_083518_abc123",
 	)
 	filePath := filepath.Join(sessionDir, "messages.jsonl")
-	syncer := &Sync{machine: "push-machine"}
+	syncer := &Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}
 	err = syncer.pushSession(
 		t.Context(), tx,
 		db.Session{
@@ -855,7 +856,7 @@ func TestPushSessionExcludesVibeFallbackAliasWhenCanonicalExcluded(t *testing.T)
 		"session_20260616_083518_def456",
 	)
 	filePath := filepath.Join(sessionDir, "messages.jsonl")
-	syncer := &Sync{machine: "push-machine"}
+	syncer := &Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}
 	err = syncer.pushSession(
 		t.Context(), tx,
 		db.Session{
@@ -893,7 +894,7 @@ func TestPushSessionSkipsVibeCanonicalWhenFallbackAliasExcluded(t *testing.T) {
 		"session_20260616_083518_ghi789",
 	)
 	filePath := filepath.Join(sessionDir, "messages.jsonl")
-	syncer := &Sync{machine: "push-machine"}
+	syncer := &Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}
 	err = syncer.pushSession(
 		t.Context(), tx,
 		db.Session{
