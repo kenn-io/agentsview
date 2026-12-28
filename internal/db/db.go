@@ -452,29 +452,14 @@ func (db *DB) MessagesLoadCount() int64 {
 	return db.messagesLoadCount.Load()
 }
 
-// Reader exposes guarded read-only query operations. It intentionally does
-// not expose the underlying *sql.DB so callers cannot retain a raw pool across
-// Reopen.
-type Reader interface {
-	Exec(ctx context.Context, query string, args ...any) (sql.Result, error)
-	Query(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryContext(
-		ctx context.Context, query string, args ...any,
-	) (*sql.Rows, error)
-	QueryRow(ctx context.Context, query string, args ...any) *sql.Row
-	QueryRowContext(
-		ctx context.Context, query string, args ...any,
-	) *sql.Row
-}
-
 // BeginReadTx borrows a guarded reader connection for a coherent read.
 // The caller must close the transaction before the database is reopened.
 func (db *DB) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
 	return db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
-// ReadHandle runs queries on the current read-only pool, so it stays valid
-// across Reopen.
+// ReadHandle runs queries on the current read-only pool. It does not expose the
+// underlying *sql.DB, so callers cannot retain a raw pool across Reopen.
 type ReadHandle struct {
 	owner *DB
 }
