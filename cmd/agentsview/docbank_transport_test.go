@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -22,23 +24,23 @@ func TestReadCommandsIgnoreInvalidDocbankConfig(t *testing.T) {
 		{"stats", "/api/v1/session-stats", `{"schema_version":2,"totals":{"sessions_all":5}}`, []string{"report", "stats", "--format", "json"}},
 	} {
 		t.Run(command.name, func(t *testing.T) {
-			seedScopedConfigArchive(t)
+			clitest.SeedScopedConfigArchive(t)
 			dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
 			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
 				[]byte("[integrations.docbank]\nurl = 'https://example.com'\n"), 0o600))
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 			var called bool
-			ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+			ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 				command.route: func(w http.ResponseWriter, r *http.Request) {
 					called = true
-					writeJSONResponse(w, command.response)
+					clitest.WriteJSONResponse(w, command.response)
 				},
 				"/api/v1/machines": func(w http.ResponseWriter, r *http.Request) {
-					writeJSONResponse(w, `{"machine_labels":{}}`)
+					clitest.WriteJSONResponse(w, `{"machine_labels":{}}`)
 				},
 			})
-			registerSyncRouteTestRuntime(t, dataDir, ts.URL)
-			out, err := executeCommand(newRootCommand(), command.args...)
+			runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
+			out, err := clitest.ExecuteCommand(newRootCommand(), command.args...)
 			require.NoError(t, err, "command output:\n%s", out)
 			assert.True(t, called, "read commands must reach the discovered daemon")
 			if command.name == "session" {

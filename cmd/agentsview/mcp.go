@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -144,7 +145,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 				opts.DiscoveryDirectory = filepath.Join(cfg.DataDir, "mcp")
 				opts.BackendURL, _ = cmd.Flags().GetString("server")
 				if opts.BackendURL == "" && !pgReadRequested(cmd) {
-					if runtime := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); runtime != nil {
+					if runtime := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); runtime != nil {
 						opts.BackendURL = urlFromDaemonRuntime(runtime)
 					}
 				}
@@ -306,7 +307,7 @@ func (s *mcpDaemonService) SupportsFileReferences() bool {
 // servingDocbankEnabled answers from the daemon that serves MCP calls. Without
 // one, the daemon MCP will start reads the same config.
 func servingDocbankEnabled(cfg config.Config) bool {
-	runtime := FindDaemonRuntime(context.Background(), cfg.DataDir, cfg.AuthToken)
+	runtime := runtimestate.FindDaemonRuntime(context.Background(), cfg.DataDir, cfg.AuthToken)
 	if runtime == nil {
 		return cfg.Integrations.Docbank.Enabled()
 	}
@@ -319,7 +320,7 @@ func (s *mcpDaemonService) SupportsRecallQueries() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	runtime := FindDaemonRuntime(context.Background(), s.cfg.DataDir, s.cfg.AuthToken)
+	runtime := runtimestate.FindDaemonRuntime(context.Background(), s.cfg.DataDir, s.cfg.AuthToken)
 	return runtime == nil || !runtime.ReadOnly
 }
 
@@ -330,7 +331,7 @@ func (s *mcpDaemonService) SupportsFriction() bool {
 	s.mu.Lock()
 	cfg := s.cfg
 	s.mu.Unlock()
-	runtime := FindDaemonRuntime(context.Background(), cfg.DataDir, cfg.AuthToken)
+	runtime := runtimestate.FindDaemonRuntime(context.Background(), cfg.DataDir, cfg.AuthToken)
 	if runtime == nil || !runtime.ReadOnly {
 		return true
 	}
@@ -437,18 +438,18 @@ func verifiedWritableDaemonRecord(tr transport) (daemon.RuntimeRecord, bool) {
 		return daemon.RuntimeRecord{}, false
 	}
 	rec := tr.Runtime.Record
-	return rec, runtimeRecordIdentityState(rec) == processCreateTimeMatch
+	return rec, runtimestate.RuntimeRecordIdentityState(rec) == runtimestate.ProcessCreateTimeMatch
 }
 
 // daemonUnchanged requires unchanged evidence before reusing cached credentials.
 func (sel *mcpDaemonSelection) daemonUnchanged(dataDir string) bool {
-	store := runtimeStore(dataDir)
+	store := runtimestate.RuntimeStore(dataDir)
 	rec, err := store.Read(sel.runtime.SourcePath)
 	if err != nil {
 		return false
 	}
 	return reflect.DeepEqual(rec, sel.runtime) &&
-		runtimeRecordIdentityState(rec) == processCreateTimeMatch
+		runtimestate.RuntimeRecordIdentityState(rec) == runtimestate.ProcessCreateTimeMatch
 }
 
 // mcpDaemonCall runs one operation on the selected daemon. A failure clears

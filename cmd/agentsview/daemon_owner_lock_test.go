@@ -1,16 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json/v2"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -18,80 +14,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/daemon"
 )
-
-func startExternalLockHolderForHardKill(t *testing.T, lockPath string) func() {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(lockPath), 0o700))
-
-	cmd := exec.CommandContext(t.Context(),
-		os.Args[0],
-		"-test.run=^TestHoldExternalDaemonStartLockHelperProcess$",
-	)
-	cmd.Env = append(
-		os.Environ(),
-		"AGENTSVIEW_TEST_REAL_CLI=",
-		"AGENTSVIEW_HOLD_EXTERNAL_START_LOCK_HELPER=1",
-		"AGENTSVIEW_HOLD_EXTERNAL_START_LOCK_PATH="+lockPath,
-	)
-	stdin, err := cmd.StdinPipe()
-	require.NoError(t, err)
-	stdout, err := cmd.StdoutPipe()
-	require.NoError(t, err)
-	cmd.Stderr = os.Stderr
-	require.NoError(t, cmd.Start())
-
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-
-	var killOnce sync.Once
-	killAndWait := func() {
-		killOnce.Do(func() {
-			_ = cmd.Process.Kill()
-			_ = stdin.Close()
-			select {
-			case <-done:
-			case <-time.After(10 * time.Second):
-				require.FailNow(t, "external lock holder did not exit after kill")
-			}
-		})
-	}
-	t.Cleanup(killAndWait)
-
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil {
-		killAndWait()
-		require.NoError(t, err)
-	}
-	if strings.TrimSpace(line) != "ready" {
-		killAndWait()
-		require.Equal(t, "ready", strings.TrimSpace(line))
-	}
-	return killAndWait
-}
-
-func writeUnjudgedOwnerLockedRecord(
-	t *testing.T,
-	dir string,
-	pid int,
-	opts ...runtimeRecordOption,
-) (daemon.RuntimeRecord, string) {
-	t.Helper()
-	allOpts := append([]runtimeRecordOption{
-		withRuntimePID(pid),
-		withRuntimeMetadata(runtimeOwnerLock, "true"),
-	}, opts...)
-	rec := daemonRuntimeRecord("127.0.0.1", 1, allOpts...)
-	// Unjudged process identity mirrors a same-boot foreign Linux PID namespace
-	// when the caller is also in a nested namespace (container restart).
-	rec.ProcessIdentityV2 = "future-v1:unavailable"
-	path := writeRuntimeRecordFixture(t, dir, rec)
-	rec.SourcePath = path
-	return rec, path
-}
 
 func TestWriteDaemonRuntimeStampsOwnerLockOnlyForOwnedWritableDaemon(t *testing.T) {
 	tests := []struct {
@@ -122,24 +51,24 @@ func TestWriteDaemonRuntimeStampsOwnerLockOnlyForOwnedWritableDaemon(t *testing.
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := runtimeTestDir(t)
+			dir := runtimetest.RuntimeTestDir(t)
 			if tt.holdLock {
-				release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+				release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(t.Context(), dir)
 				require.NoError(t, err)
 				require.True(t, acquired)
 				t.Cleanup(release)
 			}
 
-			path, err := WriteDaemonRuntime(dir, "127.0.0.1", 8080, "test", tt.readOnly)
+			path, err := runtimestate.WriteDaemonRuntime(dir, "127.0.0.1", 8080, "test", tt.readOnly)
 			require.NoError(t, err)
-			t.Cleanup(func() { RemoveDaemonRuntime(dir) })
+			t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dir) })
 
-			rec := readRuntimeRecord(t, path)
-			assert.Equal(t, tt.wantStamp, runtimeRecordHasOwnerLock(rec))
+			rec := clitest.ReadRuntimeRecord(t, path)
+			assert.Equal(t, tt.wantStamp, runtimestate.RuntimeRecordHasOwnerLock(rec))
 			if tt.wantStamp {
-				assert.Equal(t, "true", rec.Metadata[runtimeOwnerLock])
+				assert.Equal(t, "true", rec.Metadata[runtimestate.RuntimeOwnerLock])
 			} else {
-				_, exists := rec.Metadata[runtimeOwnerLock]
+				_, exists := rec.Metadata[runtimestate.RuntimeOwnerLock]
 				assert.False(t, exists)
 			}
 		})
@@ -152,21 +81,21 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 	// (container PID 1), every discovery and lifecycle path must preserve the
 	// record and refuse a second writer or stop signal.
 	t.Run("held owner lock preserves cross-namespace record even with write lock free", func(t *testing.T) {
-		dir := runtimeTestDir(t)
+		dir := runtimetest.RuntimeTestDir(t)
 		cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
-		_ = startExternalLockHolderForHardKill(t, daemonOwnerLockPath(dir))
-		_, path := writeUnjudgedOwnerLockedRecord(
+		_ = clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dir))
+		_, path := runtimetest.WriteUnjudgedOwnerLockedRecord(
 			t, dir, os.Getpid(),
-			withRuntimeMetadata(runtimeNoSync, "true"),
+			clitest.WithRuntimeMetadata(runtimestate.RuntimeNoSync, "true"),
 		)
 
-		assert.True(t, hasLiveWritableDaemonRuntime(t.Context(), dir))
-		assert.True(t, hasLiveDaemonRuntime(t.Context(), dir))
-		assert.True(t, IsLocalDaemonActive(t.Context(), dir))
-		assert.Len(t, liveDaemonRecords(t.Context(), dir), 1)
+		assert.True(t, runtimestate.HasLiveWritableDaemonRuntime(t.Context(), dir))
+		assert.True(t, runtimestate.HasLiveDaemonRuntime(t.Context(), dir))
+		assert.True(t, runtimestate.IsLocalDaemonActive(t.Context(), dir))
+		assert.Len(t, runtimestate.LiveDaemonRecords(t.Context(), dir), 1)
 		assert.Equal(t, apiclient.NotCollectingWarning, exportCollectionWarning(t.Context(), cfg))
 
-		writers, err := writableDaemonRecords(t.Context(), dir, "")
+		writers, err := runtimestate.WritableDaemonRecords(t.Context(), dir, "")
 		require.NoError(t, err)
 		assert.Len(t, writers, 1)
 
@@ -241,7 +170,7 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 			name: "FindDaemonRuntime clears stale record",
 			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
 				t.Helper()
-				assert.Nil(t, FindDaemonRuntime(t.Context(), dir))
+				assert.Nil(t, runtimestate.FindDaemonRuntime(t.Context(), dir))
 				assert.NoFileExists(t, recordPath)
 			},
 		},
@@ -249,7 +178,7 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 			name: "FindIncompatibleDaemonRuntime clears stale record",
 			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
 				t.Helper()
-				rt, err := FindIncompatibleDaemonRuntime(t.Context(), dir)
+				rt, err := runtimestate.FindIncompatibleDaemonRuntime(t.Context(), dir)
 				require.NoError(t, err)
 				assert.Nil(t, rt)
 				assert.NoFileExists(t, recordPath)
@@ -259,7 +188,7 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 			name: "liveDaemonRecords clears stale record",
 			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
 				t.Helper()
-				assert.Empty(t, liveDaemonRecords(t.Context(), dir))
+				assert.Empty(t, runtimestate.LiveDaemonRecords(t.Context(), dir))
 				assert.NoFileExists(t, recordPath)
 			},
 		},
@@ -267,7 +196,7 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 			name: "IsLocalDaemonActive clears stale record",
 			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
 				t.Helper()
-				assert.False(t, IsLocalDaemonActive(t.Context(), dir))
+				assert.False(t, runtimestate.IsLocalDaemonActive(t.Context(), dir))
 				assert.NoFileExists(t, recordPath)
 			},
 		},
@@ -275,7 +204,7 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 			name: "IsDaemonActive clears stale record",
 			run: func(t *testing.T, dir string, _ config.Config, recordPath string) {
 				t.Helper()
-				assert.False(t, IsDaemonActive(t.Context(), dir))
+				assert.False(t, runtimestate.IsDaemonActive(t.Context(), dir))
 				assert.NoFileExists(t, recordPath)
 			},
 		},
@@ -291,16 +220,16 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 
 	for _, tc := range recoveryCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := runtimeTestDir(t)
+			dir := runtimetest.RuntimeTestDir(t)
 			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
-			killHolder := startExternalLockHolderForHardKill(t, daemonOwnerLockPath(dir))
-			_, path := writeUnjudgedOwnerLockedRecord(
+			killHolder := clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dir))
+			_, path := runtimetest.WriteUnjudgedOwnerLockedRecord(
 				t, dir, os.Getpid(),
-				withRuntimeMetadata(runtimeNoSync, "true"),
+				clitest.WithRuntimeMetadata(runtimestate.RuntimeNoSync, "true"),
 			)
 
 			killHolder()
-			require.FileExists(t, daemonOwnerLockPath(dir))
+			require.FileExists(t, runtimestate.DaemonOwnerLockPath(dir))
 			require.FileExists(t, path)
 
 			tc.run(t, dir, cfg, path)
@@ -310,20 +239,20 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 
 func TestForeignRecordWithoutOwnerLockOrMissingLockFileFailsClosed(t *testing.T) {
 	t.Run("legacy record without owner_lock stays protected when owner lock is free", func(t *testing.T) {
-		dir := runtimeTestDir(t)
+		dir := runtimetest.RuntimeTestDir(t)
 		cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
-		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(t.Context(), dir)
 		require.NoError(t, err)
 		require.True(t, acquired)
 		release()
-		require.FileExists(t, daemonOwnerLockPath(dir))
+		require.FileExists(t, runtimestate.DaemonOwnerLockPath(dir))
 
-		rec := daemonRuntimeRecord("127.0.0.1", 1, withRuntimePID(os.Getpid()))
+		rec := runtimetest.DaemonRuntimeRecord("127.0.0.1", 1, clitest.WithRuntimePID(os.Getpid()))
 		rec.ProcessIdentityV2 = "future-v1:unavailable"
-		path := writeRuntimeRecordFixture(t, dir, rec)
+		path := runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
 
-		assert.True(t, hasLiveWritableDaemonRuntime(t.Context(), dir))
-		writers, err := writableDaemonRecords(t.Context(), dir, "")
+		assert.True(t, runtimestate.HasLiveWritableDaemonRuntime(t.Context(), dir))
+		writers, err := runtimestate.WritableDaemonRecords(t.Context(), dir, "")
 		require.NoError(t, err)
 		assert.Len(t, writers, 1)
 		assertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
@@ -331,51 +260,51 @@ func TestForeignRecordWithoutOwnerLockOrMissingLockFileFailsClosed(t *testing.T)
 	})
 
 	t.Run("owner_lock record fails closed when daemon.lock.owner file is missing", func(t *testing.T) {
-		dir := runtimeTestDir(t)
+		dir := runtimetest.RuntimeTestDir(t)
 		cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
-		_, path := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
-		require.NoFileExists(t, daemonOwnerLockPath(dir))
+		_, path := runtimetest.WriteUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+		require.NoFileExists(t, runtimestate.DaemonOwnerLockPath(dir))
 
-		assert.True(t, hasLiveWritableDaemonRuntime(t.Context(), dir))
+		assert.True(t, runtimestate.HasLiveWritableDaemonRuntime(t.Context(), dir))
 		assertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
 		assert.FileExists(t, path)
-		assert.NoFileExists(t, daemonOwnerLockPath(dir),
+		assert.NoFileExists(t, runtimestate.DaemonOwnerLockPath(dir),
 			"probing a missing owner lock must not create a fresh lock inode")
 	})
 
 	t.Run("read-only record is never reclaimed by daemon.lock.owner", func(t *testing.T) {
-		dir := runtimeTestDir(t)
-		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		dir := runtimetest.RuntimeTestDir(t)
+		release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(t.Context(), dir)
 		require.NoError(t, err)
 		require.True(t, acquired)
 		release()
 
-		_, path := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid(), withRuntimeReadOnly(true))
+		_, path := runtimetest.WriteUnjudgedOwnerLockedRecord(t, dir, os.Getpid(), runtimetest.WithRuntimeReadOnly(true))
 
-		assert.True(t, hasLiveDaemonRuntime(t.Context(), dir))
-		assert.Len(t, liveDaemonRecords(t.Context(), dir), 1)
+		assert.True(t, runtimestate.HasLiveDaemonRuntime(t.Context(), dir))
+		assert.Len(t, runtimestate.LiveDaemonRecords(t.Context(), dir), 1)
 		assert.FileExists(t, path)
 	})
 
 	t.Run("locally confirmed record is never reclaimed even when owner lock is free", func(t *testing.T) {
-		dir := runtimeTestDir(t)
-		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		dir := runtimetest.RuntimeTestDir(t)
+		release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(t.Context(), dir)
 		require.NoError(t, err)
 		require.True(t, acquired)
 		release()
 
-		rec := daemonRuntimeRecord(
+		rec := runtimetest.DaemonRuntimeRecord(
 			"127.0.0.1", 1,
-			withRuntimePID(os.Getpid()),
-			withRuntimeMetadata(runtimeOwnerLock, "true"),
+			clitest.WithRuntimePID(os.Getpid()),
+			clitest.WithRuntimeMetadata(runtimestate.RuntimeOwnerLock, "true"),
 		)
 		identity, ok := daemon.ReadProcessIdentity(os.Getpid())
 		require.True(t, ok)
 		rec.ProcessIdentityV2 = identity
-		path := writeRuntimeRecordFixture(t, dir, rec)
-		require.Equal(t, processCreateTimeMatch, runtimeRecordIdentityState(rec))
+		path := runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
+		require.Equal(t, runtimestate.ProcessCreateTimeMatch, runtimestate.RuntimeRecordIdentityState(rec))
 
-		assert.True(t, hasLiveWritableDaemonRuntime(t.Context(), dir))
+		assert.True(t, runtimestate.HasLiveWritableDaemonRuntime(t.Context(), dir))
 		assert.FileExists(t, path)
 	})
 }
@@ -385,7 +314,7 @@ func TestStartupWithMissingOwnerLockRejectsUnresolvedRecordWithoutCreatingLock(t
 		t.Helper()
 		require.NoFileExists(t, lockPath)
 
-		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(t.Context(), dir)
 		require.NoError(t, err)
 		assert.False(t, acquired)
 		assert.Nil(t, release)
@@ -412,10 +341,10 @@ func TestStartupWithMissingOwnerLockRejectsUnresolvedRecordWithoutCreatingLock(t
 	}
 
 	t.Run("missing owner lock file with unresolved record blocks sibling startup", func(t *testing.T) {
-		dir := runtimeTestDir(t)
+		dir := runtimetest.RuntimeTestDir(t)
 		cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
-		lockPath := daemonOwnerLockPath(dir)
-		_, recordPath := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+		lockPath := runtimestate.DaemonOwnerLockPath(dir)
+		_, recordPath := runtimetest.WriteUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
 
 		assertMissingLockRejected(t, dir, cfg, lockPath, recordPath)
 	})
@@ -424,11 +353,11 @@ func TestStartupWithMissingOwnerLockRejectsUnresolvedRecordWithoutCreatingLock(t
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows refuses unlinking an open lock file")
 		}
-		dir := runtimeTestDir(t)
+		dir := runtimetest.RuntimeTestDir(t)
 		cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
-		lockPath := daemonOwnerLockPath(dir)
-		_ = startExternalLockHolderForHardKill(t, lockPath)
-		_, recordPath := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+		lockPath := runtimestate.DaemonOwnerLockPath(dir)
+		_ = clitest.StartExternalLockHolderForHardKill(t, lockPath)
+		_, recordPath := runtimetest.WriteUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
 
 		// Deleting daemon.lock.owner while the holder still runs unlinks the
 		// original inode; a sibling starting up must not create a fresh inode
@@ -438,27 +367,27 @@ func TestStartupWithMissingOwnerLockRejectsUnresolvedRecordWithoutCreatingLock(t
 	})
 
 	t.Run("freshly created owner lock does not authorize reclaiming an unresolved record", func(t *testing.T) {
-		dir := runtimeTestDir(t)
-		lockPath := daemonOwnerLockPath(dir)
+		dir := runtimetest.RuntimeTestDir(t)
+		lockPath := runtimestate.DaemonOwnerLockPath(dir)
 		require.NoFileExists(t, lockPath)
 
-		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(t.Context(), dir)
 		require.NoError(t, err)
 		require.True(t, acquired)
 		defer release()
 
-		rec, recordPath := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+		rec, recordPath := runtimetest.WriteUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
 
-		reclaimed, err := reclaimStaleOwnerLockedRecord(runtimeStore(dir), rec, true)
+		reclaimed, err := runtimestate.ReclaimStaleOwnerLockedRecord(runtimestate.RuntimeStore(dir), rec, true)
 		require.NoError(t, err)
 		assert.False(t, reclaimed)
-		assert.True(t, hasLiveWritableDaemonRuntime(t.Context(), dir))
+		assert.True(t, runtimestate.HasLiveWritableDaemonRuntime(t.Context(), dir))
 		assert.FileExists(t, recordPath)
 	})
 
 	t.Run("clean first startup creates owner lock when no unresolved records exist", func(t *testing.T) {
-		dir, cfg := writeDBConfigForTest(t)
-		lockPath := daemonOwnerLockPath(dir)
+		dir, cfg := clitest.WriteDBConfig(t)
+		lockPath := runtimestate.DaemonOwnerLockPath(dir)
 		require.NoFileExists(t, lockPath)
 
 		release, err := acquireServeDaemonOwnerLock(t.Context(), cfg)
@@ -473,74 +402,74 @@ func TestStartupWithMissingOwnerLockRejectsUnresolvedRecordWithoutCreatingLock(t
 
 func TestReclaimStaleOwnerLockedRecordChecksFileUnderLock(t *testing.T) {
 	t.Run("replaces with non-owner-locked record before lock acquire", func(t *testing.T) {
-		dir := runtimeTestDir(t)
-		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		dir := runtimetest.RuntimeTestDir(t)
+		release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(t.Context(), dir)
 		require.NoError(t, err)
 		require.True(t, acquired)
 		release()
 
-		staleRec, path := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+		staleRec, path := runtimetest.WriteUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
 
 		// Simulate an older binary overwriting daemon.<pid>.json without
 		// owner_lock before reclaim acquires daemon.lock.owner.
-		replacement := daemonRuntimeRecord("127.0.0.1", 2, withRuntimePID(os.Getpid()))
+		replacement := runtimetest.DaemonRuntimeRecord("127.0.0.1", 2, clitest.WithRuntimePID(os.Getpid()))
 		replacement.ProcessIdentityV2 = "future-v1:older"
-		writeRuntimeRecordFixture(t, dir, replacement)
+		runtimetest.WriteRuntimeRecordFixture(t, dir, replacement)
 
-		reclaimed, err := reclaimStaleOwnerLockedRecord(runtimeStore(dir), staleRec, true)
+		reclaimed, err := runtimestate.ReclaimStaleOwnerLockedRecord(runtimestate.RuntimeStore(dir), staleRec, true)
 		require.NoError(t, err)
 		assert.False(t, reclaimed)
 		assert.FileExists(t, path)
-		assert.Equal(t, replacement.ProcessIdentityV2, readRuntimeRecord(t, path).ProcessIdentityV2)
+		assert.Equal(t, replacement.ProcessIdentityV2, clitest.ReadRuntimeRecord(t, path).ProcessIdentityV2)
 	})
 
 	t.Run("replaces with different identity before lock acquire", func(t *testing.T) {
-		dir := runtimeTestDir(t)
-		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		dir := runtimetest.RuntimeTestDir(t)
+		release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(t.Context(), dir)
 		require.NoError(t, err)
 		require.True(t, acquired)
 		release()
 
-		staleRec, path := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+		staleRec, path := runtimetest.WriteUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
 
-		replacement := daemonRuntimeRecord(
+		replacement := runtimetest.DaemonRuntimeRecord(
 			"127.0.0.1", 2,
-			withRuntimePID(os.Getpid()),
-			withRuntimeMetadata(runtimeOwnerLock, "true"),
+			clitest.WithRuntimePID(os.Getpid()),
+			clitest.WithRuntimeMetadata(runtimestate.RuntimeOwnerLock, "true"),
 		)
 		replacement.ProcessIdentityV2 = "future-v1:newer"
-		writeRuntimeRecordFixture(t, dir, replacement)
+		runtimetest.WriteRuntimeRecordFixture(t, dir, replacement)
 
-		reclaimed, err := reclaimStaleOwnerLockedRecord(runtimeStore(dir), staleRec, true)
+		reclaimed, err := runtimestate.ReclaimStaleOwnerLockedRecord(runtimestate.RuntimeStore(dir), staleRec, true)
 		require.NoError(t, err)
 		assert.False(t, reclaimed)
 		assert.FileExists(t, path)
-		assert.Equal(t, replacement.ProcessIdentityV2, readRuntimeRecord(t, path).ProcessIdentityV2)
+		assert.Equal(t, replacement.ProcessIdentityV2, clitest.ReadRuntimeRecord(t, path).ProcessIdentityV2)
 	})
 
 	t.Run("already deleted record reports reclaimed", func(t *testing.T) {
-		dir := runtimeTestDir(t)
-		release, acquired, err := tryAcquireDaemonOwnerLock(t.Context(), dir)
+		dir := runtimetest.RuntimeTestDir(t)
+		release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(t.Context(), dir)
 		require.NoError(t, err)
 		require.True(t, acquired)
 		release()
 
-		staleRec, path := writeUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
+		staleRec, path := runtimetest.WriteUnjudgedOwnerLockedRecord(t, dir, os.Getpid())
 		require.NoError(t, os.Remove(path))
 
-		reclaimed, err := reclaimStaleOwnerLockedRecord(runtimeStore(dir), staleRec, true)
+		reclaimed, err := runtimestate.ReclaimStaleOwnerLockedRecord(runtimestate.RuntimeStore(dir), staleRec, true)
 		require.NoError(t, err)
 		assert.True(t, reclaimed)
 	})
 }
 
 func TestExternalDaemonOwnerLockWithoutRecordBlocksDirectWriteButAllowsSyncWorker(t *testing.T) {
-	dir := runtimeTestDir(t)
+	dir := runtimetest.RuntimeTestDir(t)
 	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
-	killHolder := startExternalLockHolderForHardKill(t, daemonOwnerLockPath(dir))
+	killHolder := clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dir))
 
-	assert.True(t, IsLocalDaemonActive(t.Context(), dir))
-	assert.True(t, IsDaemonActive(t.Context(), dir))
+	assert.True(t, runtimestate.IsLocalDaemonActive(t.Context(), dir))
+	assert.True(t, runtimestate.IsDaemonActive(t.Context(), dir))
 	assertOpenWriteDBRefused(t, cfg, "local daemon owns the SQLite archive")
 
 	// A sync-worker child spawned by the daemon that holds daemon.lock.owner
@@ -553,7 +482,7 @@ func TestExternalDaemonOwnerLockWithoutRecordBlocksDirectWriteButAllowsSyncWorke
 	})
 
 	killHolder()
-	assert.False(t, IsLocalDaemonActive(t.Context(), dir))
+	assert.False(t, runtimestate.IsLocalDaemonActive(t.Context(), dir))
 	database, writeLock := requireOpenWriteDBForTest(t, cfg)
 	closeWriteDB(database, writeLock)
 }
@@ -562,16 +491,16 @@ func TestFinishServeWriteOwnershipKeepsOwnerLockOnCloseFailureAndOrdersCleanup(t
 	restore := db.SetCloseDrainTimeoutForTest(100 * time.Millisecond)
 	defer restore()
 
-	dir, cfg := writeDBConfigForTest(t)
+	dir, cfg := clitest.WriteDBConfig(t)
 	releaseOwner, err := acquireServeDaemonOwnerLock(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(releaseOwner)
 
 	database, writeLock := requireOpenWriteDBForTest(t, cfg)
-	recordPath, err := WriteDaemonRuntime(dir, "127.0.0.1", 9, "test", false)
+	recordPath, err := runtimestate.WriteDaemonRuntime(dir, "127.0.0.1", 9, "test", false)
 	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
-	require.True(t, runtimeRecordHasOwnerLock(readRuntimeRecord(t, recordPath)))
+	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dir) })
+	require.True(t, runtimestate.RuntimeRecordHasOwnerLock(clitest.ReadRuntimeRecord(t, recordPath)))
 
 	rows, err := database.Reader().Query(t.Context(), "SELECT 1")
 	require.NoError(t, err, "pin a reader connection so database.Close fails to drain")
@@ -583,8 +512,8 @@ func TestFinishServeWriteOwnershipKeepsOwnerLockOnCloseFailureAndOrdersCleanup(t
 		releaseOwner()
 	})
 	assert.False(t, releasedCalled, "failed database close must not release daemon.lock.owner")
-	assert.True(t, ownsDaemonOwnerLock(dir))
-	assertWriteOwnerLockHeld(t, dir, "failed database close must keep db.write.lock")
+	assert.True(t, runtimestate.OwnsDaemonOwnerLock(dir))
+	runtimetest.AssertWriteOwnerLockHeld(t, dir, "failed database close must keep db.write.lock")
 	assert.FileExists(t, recordPath, "failed database close must keep runtime record")
 
 	require.NoError(t, rows.Err())
@@ -598,25 +527,25 @@ func TestFinishServeWriteOwnershipKeepsOwnerLockOnCloseFailureAndOrdersCleanup(t
 	})
 	assert.True(t, recordRemovedBeforeOwnerRelease,
 		"RemoveDaemonRuntime must finish before daemon.lock.owner is released")
-	assert.False(t, ownsDaemonOwnerLock(dir))
+	assert.False(t, runtimestate.OwnsDaemonOwnerLock(dir))
 	assert.NoFileExists(t, recordPath)
-	requireWriteOwnerLockReleased(t, dir, "successful close releases db.write.lock")
+	runtimetest.RequireWriteOwnerLockReleased(t, dir, "successful close releases db.write.lock")
 }
 
 func TestWaitForStoppedDaemonWriterWaitsForDaemonOwnerLock(t *testing.T) {
 	t.Run("missing owner lock does not block or create file", func(t *testing.T) {
-		dir, cfg := writeDBConfigForTest(t)
-		require.NoError(t, waitForStoppedDaemonWriter(t.Context(), cfg))
-		assert.NoFileExists(t, daemonOwnerLockPath(dir))
+		dir, cfg := clitest.WriteDBConfig(t)
+		require.NoError(t, runtimestate.WaitForStoppedDaemonWriter(t.Context(), cfg))
+		assert.NoFileExists(t, runtimestate.DaemonOwnerLockPath(dir))
 	})
 
 	t.Run("waits until external owner lock is released", func(t *testing.T) {
-		dir, cfg := writeDBConfigForTest(t)
-		killHolder := startExternalLockHolderForHardKill(t, daemonOwnerLockPath(dir))
+		dir, cfg := clitest.WriteDBConfig(t)
+		killHolder := clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dir))
 
 		done := make(chan error, 1)
 		go func() {
-			done <- waitForStoppedDaemonWriter(t.Context(), cfg)
+			done <- runtimestate.WaitForStoppedDaemonWriter(t.Context(), cfg)
 		}()
 
 		select {
@@ -635,29 +564,29 @@ func TestWaitForStoppedDaemonWriterWaitsForDaemonOwnerLock(t *testing.T) {
 	})
 
 	t.Run("canceled context reports daemon owner lock", func(t *testing.T) {
-		dir, cfg := writeDBConfigForTest(t)
-		_ = startExternalLockHolderForHardKill(t, daemonOwnerLockPath(dir))
+		dir, cfg := clitest.WriteDBConfig(t)
+		_ = clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dir))
 
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond) //nolint:kennlint // deadlinetest: deadline expiration is the expected result while daemon.lock.owner stays held
 		defer cancel()
-		err := waitForStoppedDaemonWriter(ctx, cfg)
+		err := runtimestate.WaitForStoppedDaemonWriter(ctx, cfg)
 		require.ErrorContains(t, err, "daemon owner lock")
 	})
 }
 
 func TestServeEndToEndRecoversFromHardKilledForeignOwnerRecord(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	cfg, err := config.Load(nil)
 	require.NoError(t, err)
 	cfg.Host, cfg.Port, cfg.NoSync = "127.0.0.1", 0, true
 
 	// Simulate a hard-killed container that left daemon.lock.owner unlocked and
 	// a foreign-namespace runtime record for our own PID on the shared volume.
-	killOld := startExternalLockHolderForHardKill(t, daemonOwnerLockPath(dataDir))
-	staleRec, stalePath := writeUnjudgedOwnerLockedRecord(t, dataDir, os.Getpid())
+	killOld := clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dataDir))
+	staleRec, stalePath := runtimetest.WriteUnjudgedOwnerLockedRecord(t, dataDir, os.Getpid())
 	killOld()
 	require.FileExists(t, stalePath)
-	require.FileExists(t, daemonOwnerLockPath(dataDir))
+	require.FileExists(t, runtimestate.DaemonOwnerLockPath(dataDir))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -696,7 +625,7 @@ func TestServeEndToEndRecoversFromHardKilledForeignOwnerRecord(t *testing.T) {
 	}, 30*time.Second, 100*time.Millisecond, "serve should reclaim stale foreign record and publish a replacement record")
 	require.False(t, exited, "serve exited before replacing stale foreign record: %v", serveErr)
 
-	var ping runtimePing
+	var ping runtimestate.RuntimePing
 	require.Eventually(t, func() bool {
 		select {
 		case err := <-done:
@@ -706,9 +635,9 @@ func TestServeEndToEndRecoversFromHardKilledForeignOwnerRecord(t *testing.T) {
 		default:
 		}
 		var err error
-		ping, err = probeRuntime(t.Context(), liveRec, cfg.AuthToken, daemon.ProbeOptions{
-			ExpectedService: daemonService,
-			Timeout:         runtimeProbeTimeout(),
+		ping, err = runtimestate.ProbeRuntime(t.Context(), liveRec, cfg.AuthToken, daemon.ProbeOptions{
+			ExpectedService: runtimestate.DaemonService,
+			Timeout:         runtimestate.RuntimeProbeTimeout(),
 		})
 		return err == nil && ping.PID == os.Getpid()
 	}, 30*time.Second, 100*time.Millisecond, "replaced runtime record should answer readiness probe")
@@ -717,11 +646,11 @@ func TestServeEndToEndRecoversFromHardKilledForeignOwnerRecord(t *testing.T) {
 	assert.Equal(t, os.Getpid(), liveRec.PID)
 	assert.Equal(t, os.Getpid(), ping.PID)
 	assert.NotEqual(t, staleRec.ProcessIdentityV2, liveRec.ProcessIdentityV2)
-	assert.False(t, daemonRuntimeFromRecord(liveRec).ReadOnly)
-	assert.True(t, runtimeRecordHasOwnerLock(liveRec))
-	assert.True(t, ownsDaemonOwnerLock(dataDir))
+	assert.False(t, runtimestate.DaemonRuntimeFromRecord(liveRec).ReadOnly)
+	assert.True(t, runtimestate.RuntimeRecordHasOwnerLock(liveRec))
+	assert.True(t, runtimestate.OwnsDaemonOwnerLock(dataDir))
 
-	probe := flock.New(daemonOwnerLockPath(dataDir), flock.SetFlag(ownerLockOpenFlag()))
+	probe := flock.New(runtimestate.DaemonOwnerLockPath(dataDir), flock.SetFlag(runtimestate.OwnerLockOpenFlag()))
 	locked, err := probe.TryLock()
 	require.NoError(t, err)
 	assert.False(t, locked, "running serve must hold OS flock on daemon.lock.owner")
@@ -736,9 +665,9 @@ func TestServeEndToEndRecoversFromHardKilledForeignOwnerRecord(t *testing.T) {
 	}
 
 	assert.NoFileExists(t, stalePath)
-	assert.False(t, ownsDaemonOwnerLock(dataDir))
+	assert.False(t, runtimestate.OwnsDaemonOwnerLock(dataDir))
 
-	probe = flock.New(daemonOwnerLockPath(dataDir), flock.SetFlag(ownerLockOpenFlag()))
+	probe = flock.New(runtimestate.DaemonOwnerLockPath(dataDir), flock.SetFlag(runtimestate.OwnerLockOpenFlag()))
 	locked, err = probe.TryLock()
 	require.NoError(t, err)
 	assert.True(t, locked, "shutdown must release OS flock on daemon.lock.owner")

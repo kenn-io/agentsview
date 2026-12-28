@@ -5,20 +5,21 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
 func TestRawSyncRegistersCleanUploads(t *testing.T) {
 	t.Parallel()
-	help, err := executeCommand(newRootCommand(), "source", "raw", "--help")
+	help, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "--help")
 
 	require.NoError(t, err)
 	assert.Contains(t, help, "clean-uploads")
 }
 
 func TestRawSyncCleanUploadsRejectsArguments(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "clean-uploads", "unexpected",
 	)
 
@@ -28,10 +29,10 @@ func TestRawSyncCleanUploadsRejectsArguments(t *testing.T) {
 }
 
 func TestRawSyncCleanUploadsRequiresPostgreSQL(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "")
 
-	output, err := executeCommand(newRootCommand(), "source", "raw", "clean-uploads")
+	output, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "clean-uploads")
 
 	require.Error(t, err)
 	assert.Empty(t, output)

@@ -9,37 +9,40 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/kit/daemon"
 )
 
 func TestStopDaemonProcessHandlesUnknownIdentityAfterForceKill(
 	t *testing.T,
 ) {
-	requirePOSIXSignals(t, "requires POSIX signals and signal-zero zombie liveness")
-	setStartProbeTickForTest(t, 10*time.Millisecond)
-	dir := runtimeTestDir(t)
+	clitest.RequirePOSIXSignals(t, "requires POSIX signals and signal-zero zombie liveness")
+	runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
+	dir := runtimetest.RuntimeTestDir(t)
 	pid := startTERMIgnoringProcess(t)
-	createTime, ok := processCreateTimeMillis(pid)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(pid)
 	require.True(t, ok)
 	recorded := strconv.FormatInt(createTime, 10)
-	path, err := writeRuntimeRecordForTest(dir, daemon.RuntimeRecord{
+	path, err := runtimetest.WriteRuntimeRecord(dir, daemon.RuntimeRecord{
 		PID:      pid,
 		Network:  daemon.NetworkTCP,
 		Address:  "127.0.0.1:1",
-		Metadata: map[string]string{runtimeCreateTime: recorded},
+		Metadata: map[string]string{runtimestate.RuntimeCreateTime: recorded},
 	})
 	require.NoError(t, err)
-	rec := onlyLiveRuntimeRecord(t, dir)
+	rec := runtimetest.OnlyLiveRuntimeRecord(t, dir)
 
 	identityCalls := 0
-	identityState := func(got daemon.RuntimeRecord) processCreateTimeState {
+	identityState := func(got daemon.RuntimeRecord) runtimestate.ProcessCreateTimeState {
 		assert.Equal(t, pid, got.PID)
-		assert.Equal(t, recorded, got.Metadata[runtimeCreateTime])
+		assert.Equal(t, recorded, got.Metadata[runtimestate.RuntimeCreateTime])
 		identityCalls++
 		if identityCalls <= 2 {
-			return processCreateTimeMatch
+			return runtimestate.ProcessCreateTimeMatch
 		}
-		return processCreateTimeUnknown
+		return runtimestate.ProcessCreateTimeUnknown
 	}
 
 	err = stopDaemonProcessWithIdentity(
@@ -56,28 +59,28 @@ func TestStopDaemonProcessHandlesUnknownIdentityAfterForceKill(
 func TestStopDaemonProcessHandlesMatchedIdentityAfterForceKill(
 	t *testing.T,
 ) {
-	requirePOSIXSignals(t, "requires POSIX signals and signal-zero zombie liveness")
-	setStartProbeTickForTest(t, 10*time.Millisecond)
-	dir := runtimeTestDir(t)
+	clitest.RequirePOSIXSignals(t, "requires POSIX signals and signal-zero zombie liveness")
+	runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
+	dir := runtimetest.RuntimeTestDir(t)
 	pid := startTERMIgnoringProcess(t)
-	createTime, ok := processCreateTimeMillis(pid)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(pid)
 	require.True(t, ok)
 	recorded := strconv.FormatInt(createTime, 10)
-	path, err := writeRuntimeRecordForTest(dir, daemon.RuntimeRecord{
+	path, err := runtimetest.WriteRuntimeRecord(dir, daemon.RuntimeRecord{
 		PID:      pid,
 		Network:  daemon.NetworkTCP,
 		Address:  "127.0.0.1:1",
-		Metadata: map[string]string{runtimeCreateTime: recorded},
+		Metadata: map[string]string{runtimestate.RuntimeCreateTime: recorded},
 	})
 	require.NoError(t, err)
-	rec := onlyLiveRuntimeRecord(t, dir)
+	rec := runtimetest.OnlyLiveRuntimeRecord(t, dir)
 
 	identityCalls := 0
-	identityState := func(got daemon.RuntimeRecord) processCreateTimeState {
+	identityState := func(got daemon.RuntimeRecord) runtimestate.ProcessCreateTimeState {
 		assert.Equal(t, pid, got.PID)
-		assert.Equal(t, recorded, got.Metadata[runtimeCreateTime])
+		assert.Equal(t, recorded, got.Metadata[runtimestate.RuntimeCreateTime])
 		identityCalls++
-		return processCreateTimeMatch
+		return runtimestate.ProcessCreateTimeMatch
 	}
 
 	err = stopDaemonProcessWithIdentity(

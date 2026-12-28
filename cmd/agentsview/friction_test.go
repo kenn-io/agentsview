@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -94,7 +95,7 @@ func TestNewFrictionCommand_RegistersSubcommands(t *testing.T) {
 func TestFrictionDigestJSONMatchesGolden(t *testing.T) {
 	golden := readFrictionGolden(t, "summary.json")
 	goldenMD := readFrictionGolden(t, "friction-log.md")
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	ts := localServerProxy(t, seedGoldenDigest(t, dataDir), dataDir)
 	args := []string{"friction", "digest", "--server", ts.URL, "--date", "2026-09-16"}
@@ -120,7 +121,7 @@ func TestFrictionDigestJSONMatchesGolden(t *testing.T) {
 }
 
 func TestFrictionDigestErrors(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	ts := localServerProxy(t, dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db")), dataDir)
 	tests := []struct {
@@ -144,7 +145,7 @@ func TestFrictionDigestErrors(t *testing.T) {
 }
 
 func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	require.NoError(t, dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db")).Close())
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
@@ -196,7 +197,7 @@ func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
 	const note = "2026-09-14: incomplete preview, leaves out 1 session(s) waiting for review\n"
 
 	t.Run("local", func(t *testing.T) {
-		dataDir := testDataDir(t)
+		dataDir := clitest.DataDir(t)
 		t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 		seedPendingFrictionSession(t, d)
@@ -216,7 +217,7 @@ func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
 		assert.Equal(t, note, stderr)
 	})
 	t.Run("server", func(t *testing.T) {
-		dataDir := testDataDir(t)
+		dataDir := clitest.DataDir(t)
 		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 		seedPendingFrictionSession(t, d)
 		fixed := time.Date(2026, 9, 16, 2, 0, 0, 0, time.UTC)
@@ -245,7 +246,7 @@ func TestFrictionRunDryRunRejectsServerWithoutPendingCount(t *testing.T) {
 }
 
 func TestFrictionRunIgnoresUnrelatedInvalidSettings(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	require.NoError(t, dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db")).Close())
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
@@ -255,7 +256,7 @@ func TestFrictionRunIgnoresUnrelatedInvalidSettings(t *testing.T) {
 }
 
 func TestFrictionRunThroughDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	fixed := time.Date(2026, 9, 16, 2, 0, 0, 0, time.UTC)
 	runner := &review.Runner{Store: d, Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
@@ -297,7 +298,7 @@ func TestFrictionFindingsRetryColumn(t *testing.T) {
 }
 
 func TestFrictionFindingsAndPatterns(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, d, "claude:s1", "proj")

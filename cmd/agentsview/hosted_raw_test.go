@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +21,9 @@ import (
 
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -32,61 +34,14 @@ import (
 	"go.kenn.io/kit/embedlocal"
 )
 
-func seedHostedArchive(t *testing.T, dbPath string) {
-	t.Helper()
-	ctx := t.Context()
-	w, err := db.Open(ctx, dbPath)
-	require.NoError(t, err)
-	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
-	require.NoError(t, w.UpsertSession(ctx, db.Session{
-		ID:                   "claude:hosted-seed-1",
-		Agent:                "claude",
-		Project:              "demo",
-		FirstMessage:         new("hello hosted archive"),
-		StartedAt:            new(now),
-		EndedAt:              new(now),
-		MessageCount:         3,
-		UserMessageCount:     2,
-		TotalOutputTokens:    100,
-		HasTotalOutputTokens: true,
-	}))
-	require.NoError(t, w.InsertMessages(ctx, []db.Message{
-		{
-			SessionID: "claude:hosted-seed-1",
-			Ordinal:   0,
-			Role:      "user",
-			Content:   "hello hosted archive",
-			Timestamp: now,
-		},
-		{
-			SessionID:    "claude:hosted-seed-1",
-			Ordinal:      1,
-			Role:         "assistant",
-			Content:      "hosted archive message",
-			Model:        "claude-sonnet-4-5-20250929",
-			TokenUsage:   jsontext.Value(`{"input_tokens":50,"output_tokens":100}`),
-			OutputTokens: 100,
-			Timestamp:    now,
-		},
-		{
-			SessionID: "claude:hosted-seed-1",
-			Ordinal:   2,
-			Role:      "user",
-			Content:   "follow up",
-			Timestamp: now,
-		},
-	}))
-	require.NoError(t, w.Close())
-}
-
 func TestHostedServeReadinessPreservesImageTextSkipsSharedEmbeddingServerAndGuardsRoutes(t *testing.T) {
-	isolateServeTestHome(t)
+	runtimetest.IsolateServeTestHome(t)
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 
 	dbPath := filepath.Join(dir, "sessions.db")
-	seedHostedArchive(t, dbPath)
+	clitest.SeedHostedArchive(t, dbPath)
 
 	// Insert image text rows so a broken ClearImageText background task would
 	// either delete them or retry-fail against the read-only archive.
@@ -202,7 +157,7 @@ func TestHostedServeReadinessPreservesImageTextSkipsSharedEmbeddingServerAndGuar
 
 func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *testing.T) {
 	t.Run("missing archive opens empty read-only without creating sessions.db", func(t *testing.T) {
-		isolateServeTestHome(t)
+		runtimetest.IsolateServeTestHome(t)
 		dir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
@@ -234,13 +189,13 @@ func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *
 	})
 
 	t.Run("archive_only needing resync serves without launching rebuild", func(t *testing.T) {
-		isolateServeTestHome(t)
+		runtimetest.IsolateServeTestHome(t)
 		dir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 
 		dbPath := filepath.Join(dir, "sessions.db")
-		seedHostedArchive(t, dbPath)
+		clitest.SeedHostedArchive(t, dbPath)
 		conn, err := sql.Open("agentsview_archive_sqlite3", dbPath)
 		require.NoError(t, err)
 		_, err = conn.ExecContext(t.Context(), `PRAGMA user_version = 1`)
@@ -273,13 +228,13 @@ func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *
 	})
 
 	t.Run("pending compaction refuses hosted startup without mutating manifest", func(t *testing.T) {
-		isolateServeTestHome(t)
+		runtimetest.IsolateServeTestHome(t)
 		dir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 
 		dbPath := filepath.Join(dir, "sessions.db")
-		seedHostedArchive(t, dbPath)
+		clitest.SeedHostedArchive(t, dbPath)
 		manifestPath := filepath.Join(dir, "compact-recovery.json")
 		require.NoError(t, os.WriteFile(manifestPath, []byte(`{"stage":"pending"}`), 0o600))
 
@@ -345,7 +300,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 	t.Run("export refuses older archive schema without in-place upgrade", func(t *testing.T) {
 		dir := t.TempDir()
 		dbPath := filepath.Join(dir, "sessions.db")
-		seedHostedArchive(t, dbPath)
+		clitest.SeedHostedArchive(t, dbPath)
 
 		// Drop an export-upgradeable column so openExportReadOnlyDB would
 		// upgrade the archive in place if the hosted guard were missing.
@@ -389,7 +344,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 
 	t.Run("shouldReplaceForLookup keeps temporary no-sync hosted daemon", func(t *testing.T) {
 		idle := 5 * time.Minute
-		rt := &DaemonRuntime{
+		rt := &runtimestate.DaemonRuntime{
 			Record:      daemon.RuntimeRecord{Version: buildinfo.Version},
 			NoSync:      true,
 			IdleTimeout: &idle,
@@ -452,7 +407,7 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 	t.Run("offline hosted usage applies bundled pricing when model_pricing is empty", func(t *testing.T) {
 		dir := t.TempDir()
 		dbPath := filepath.Join(dir, "sessions.db")
-		seedHostedArchive(t, dbPath)
+		clitest.SeedHostedArchive(t, dbPath)
 
 		// Empty model_pricing to confirm hosted reads use bundled pricing in memory
 		// without writing to model_pricing.
@@ -488,12 +443,12 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 
 func TestHostedRawSyncStatusCoverageWarningsAndBackfillConfigErrors(t *testing.T) {
 	t.Run("status lists S3 and active unsupported providers only", func(t *testing.T) {
-		clearConfiguredAgentEnvVars(t)
+		clitest.ClearConfiguredAgentEnvVars(t)
 		t.Setenv("CODEBUDDY_CONFIG_DIR", "")
 		dir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
-		isolateDefaultAgentDirs(t, t.TempDir())
+		clitest.IsolateDefaultAgentDirs(t, t.TempDir())
 		t.Setenv("T3CODE_HOME", t.TempDir())
 
 		// Configure an S3 root on claude (which normally supports raw capture).

@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -37,15 +38,15 @@ func TestHostedProvisionVectorGenerationFollowsArchiveContent(t *testing.T) {
 	t.Setenv("AGENTSVIEW_PG_URL", "")
 	t.Setenv("AGENTSVIEW_PG_SCHEMA", "")
 	configText := fmt.Sprintf("archive_content = \"usage\"\n[pg.owner]\nurl = %q\nschema = %q\nraw_tenant = %q\n[vector]\nenabled = true\n", os.Getenv("TEST_PG_URL"), cfg.PG.Schema, cfg.PG.RawTenant)
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(configText), 0600))
-	output, err := executeCommand(newPGHostedProvisionCommand(), "owner")
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(configText), 0o600))
+	output, err := clitest.ExecuteCommand(newPGHostedProvisionCommand(), "owner")
 	require.NoError(t, err, output)
 	var count int
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_generations`).Scan(&count))
 	assert.Zero(t, count)
 	configText = fmt.Sprintf("archive_content = \"full\"\n[pg.owner]\nurl = %q\nschema = %q\nraw_tenant = %q\n[vector]\nenabled = true\n", os.Getenv("TEST_PG_URL"), cfg.PG.Schema, cfg.PG.RawTenant)
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(configText), 0600))
-	output, err = executeCommand(newPGHostedProvisionCommand(), "owner")
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(configText), 0o600))
+	output, err = clitest.ExecuteCommand(newPGHostedProvisionCommand(), "owner")
 	require.NoError(t, err, output)
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_generations`).Scan(&count))
 	assert.Equal(t, 1, count)
@@ -86,7 +87,7 @@ func hostedRuntimeConfig(t *testing.T) (config.Config, *sql.DB) {
 func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 	cfg, _ := hostedRuntimeConfig(t)
 	// An occupied custody path makes any eager repository open fail decisively.
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, pgRawSyncDataDirectory), []byte("occupied"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, pgRawSyncDataDirectory), []byte("occupied"), 0o600))
 	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
 	startup.cleanup()
@@ -106,7 +107,7 @@ func TestHostedPricingWorkerReadinessAndShutdown(t *testing.T) {
 	canceled := make(chan error, 1)
 	release := make(chan struct{})
 	var enteredOnce, canceledOnce, releaseOnce sync.Once
-	withPricingCatalogTransport(t, pricingCatalogTransport{before: func(req *http.Request) {
+	clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{Before: func(req *http.Request) {
 		enteredOnce.Do(func() { close(entered) })
 		<-req.Context().Done()
 		canceledOnce.Do(func() { canceled <- req.Context().Err() })
@@ -197,7 +198,7 @@ func TestHostedRuntimeHealthRequiresStatusToken(t *testing.T) {
 }
 
 func TestHostedRuntimePreparationSandboxAndIdle(t *testing.T) {
-	withPricingCatalogTransport(t, pricingCatalogTransport{})
+	clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{})
 	cfg, _ := hostedRuntimeConfig(t)
 	cfg.PG.RawDerivation = true
 	p, err := rawderive.NewSubprocessParser(5 * time.Second)
@@ -206,7 +207,7 @@ func TestHostedRuntimePreparationSandboxAndIdle(t *testing.T) {
 	if !supported && os.Getenv("RAW_SANDBOX_REQUIRED") == "1" {
 		t.Fatal("mandatory sandbox unavailable")
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, pgRawSyncDataDirectory), []byte("occupied"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, pgRawSyncDataDirectory), []byte("occupied"), 0o600))
 	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	if !supported {
 		require.ErrorIs(t, err, rawderive.ErrSandboxUnavailable)
@@ -326,8 +327,17 @@ func TestHostedRuntimeRejectsMissingPublicationPrivilegesBeforeReadiness(t *test
 	control.cleanup()
 	cfg.PG.RawDerivation = true
 	for _, tc := range []struct{ object, privilege, kind string }{
-		{"session_sources", "DELETE", "TABLE"}, {"raw_session_links", "DELETE", "TABLE"}, {"tool_result_events", "INSERT", "TABLE"}, {"usage_events", "INSERT", "TABLE"}, {"secret_findings", "INSERT", "TABLE"}, {"starred_sessions", "INSERT", "TABLE"}, {"pinned_messages", "UPDATE", "TABLE"},
-		{"tool_calls_id_seq", "USAGE", "SEQUENCE"}, {"tool_result_events_id_seq", "USAGE", "SEQUENCE"}, {"usage_events_id_seq", "USAGE", "SEQUENCE"}, {"pinned_messages_id_seq", "USAGE", "SEQUENCE"},
+		{"session_sources", "DELETE", "TABLE"},
+		{"raw_session_links", "DELETE", "TABLE"},
+		{"tool_result_events", "INSERT", "TABLE"},
+		{"usage_events", "INSERT", "TABLE"},
+		{"secret_findings", "INSERT", "TABLE"},
+		{"starred_sessions", "INSERT", "TABLE"},
+		{"pinned_messages", "UPDATE", "TABLE"},
+		{"tool_calls_id_seq", "USAGE", "SEQUENCE"},
+		{"tool_result_events_id_seq", "USAGE", "SEQUENCE"},
+		{"usage_events_id_seq", "USAGE", "SEQUENCE"},
+		{"pinned_messages_id_seq", "USAGE", "SEQUENCE"},
 	} {
 		t.Run(tc.object+"_"+tc.privilege, func(t *testing.T) {
 			_, err := admin.ExecContext(t.Context(), `REVOKE `+tc.privilege+` ON `+tc.kind+` "`+tc.object+`" FROM "`+role+`"`)

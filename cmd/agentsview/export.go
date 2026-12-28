@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -200,7 +201,7 @@ func upgradeExportSchemaOwned(ctx context.Context, cfg config.Config, cause erro
 	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
 		return err
 	}
-	lock, err := acquireWriteOwnerLock(ctx, writeLockDataDir(cfg))
+	lock, err := runtimestate.AcquireWriteOwnerLock(ctx, runtimestate.WriteLockDataDir(cfg))
 	if err != nil {
 		return err
 	}
@@ -318,14 +319,14 @@ func newExportSessionsCommand() *cobra.Command {
 }
 
 func exportDaemonCompatibilityError(ctx context.Context, cfg *config.Config, cause error) error {
-	rt, _ := findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+	rt, _ := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 	if rt == nil || daemonRuntimeAhead(rt) {
 		return errors.New(staleClientUpgradeHint())
 	}
 	return fmt.Errorf("%w; run `agentsview daemon restart`, then check `agentsview export status` and rerun `agentsview export sessions --wait`", cause)
 }
 
-func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime, error) {
+func startExportDaemon(ctx context.Context, cfg *config.Config) (*runtimestate.DaemonRuntime, error) {
 	tr, err := ensureTransportContext(ctx, cfg, transportIntentLongLived, startupWaitTimeout)
 	if err != nil {
 		if incompatible, ok := errors.AsType[*longLivedCompatibilityError](err); ok {
@@ -417,7 +418,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		if cfg.Cursor != "" {
 			// A cursor reset must be the only object on stderr.
 			progress = io.Discard
-			ctx = context.WithValue(ctx, daemonProgressContextKey{}, progress)
+			ctx = context.WithValue(ctx, runtimestate.DaemonProgressContextKey{}, progress)
 		}
 		if err := waitForExportBackfill(ctx, progress, &appCfg); err != nil {
 			return err
@@ -707,7 +708,7 @@ func exportBackfillFailure(status db.BackgroundMigrationStatus) error {
 
 func exportStatusWithLiveFailure(ctx context.Context, cfg *config.Config, status db.BackgroundMigrationStatus) db.BackgroundMigrationStatus {
 	if status.State != "completed" && status.State != "not_needed" && cfg.ApplyDeploymentAuth() == nil {
-		if rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil {
+		if rt := runtimestate.FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil {
 			status = exportStatusWithDaemon(status, rt)
 		}
 	}
@@ -715,7 +716,7 @@ func exportStatusWithLiveFailure(ctx context.Context, cfg *config.Config, status
 }
 
 // A failure recorded before the live daemon started is pending: that daemon retries it, and a retry that fails again is recorded later.
-func exportStatusWithDaemon(status db.BackgroundMigrationStatus, rt *DaemonRuntime) db.BackgroundMigrationStatus {
+func exportStatusWithDaemon(status db.BackgroundMigrationStatus, rt *runtimestate.DaemonRuntime) db.BackgroundMigrationStatus {
 	if rt.BackfillError != "" && (status.State == "pending" || status.State == "running" || status.State == "failed") {
 		status.State, status.LastError = "failed", rt.BackfillError
 	} else if status.State == "failed" && rt.BackfillError == "" && status.UpdatedAt != nil {
@@ -777,7 +778,7 @@ func waitForExportBackfill(ctx context.Context, progress io.Writer, cfg *config.
 		default:
 			return unknownExportBackfillState(status.State)
 		}
-		rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+		rt := runtimestate.FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 		if rt == nil {
 			if unavailableSince.IsZero() {
 				unavailableSince = time.Now()

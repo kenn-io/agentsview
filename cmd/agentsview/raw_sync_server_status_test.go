@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/rawclient"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
@@ -54,7 +55,7 @@ func TestRawSyncServerStatusJSON(t *testing.T) {
 	server := newRawSyncStatusTestServer(t, status)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "server-status",
 		"--server", server.URL, "--device-id", "device-a", "--allow-insecure-http",
 	)
@@ -153,7 +154,7 @@ func TestRawSyncServerStatusLocalIndependence(t *testing.T) {
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
 	server := newRawSyncStatusTestServer(t, rawsync.Status{})
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "server-status", "--server", server.URL,
 		"--device-id", "device-a", "--allow-insecure-http",
 	)
@@ -165,7 +166,7 @@ func TestRawSyncServerStatusLocalIndependence(t *testing.T) {
 
 	missingDataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", missingDataDir)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "server-status", "--server", server.URL,
 		"--device-id", "device-a", "--allow-insecure-http",
 	)
@@ -199,7 +200,7 @@ func TestRawSyncServerStatusErrors(t *testing.T) {
 				))
 				t.Cleanup(server.Close)
 
-				output, err := executeCommand(
+				output, err := clitest.ExecuteCommand(
 					newRootCommand(), "source", "raw", "server-status", "--server", server.URL,
 					"--device-id", "device-a", "--allow-insecure-http",
 				)
@@ -233,7 +234,7 @@ func TestRawSyncServerStatusErrors(t *testing.T) {
 			))
 			t.Cleanup(server.Close)
 
-			output, err := executeCommand(
+			output, err := clitest.ExecuteCommand(
 				newRootCommand(), "source", "raw", "server-status", "--server", server.URL,
 				"--device-id", "device-a", "--allow-insecure-http",
 			)
@@ -249,7 +250,7 @@ func TestRawSyncServerStatusErrors(t *testing.T) {
 		server := newRawSyncStatusTestServer(t, rawsync.Status{})
 		server.Close()
 		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
-		output, err := executeCommand(
+		output, err := clitest.ExecuteCommand(
 			newRootCommand(), "source", "raw", "server-status", "--server", server.URL,
 			"--device-id", "device-a", "--allow-insecure-http",
 		)
@@ -269,7 +270,7 @@ func TestRawSyncServerStatusErrors(t *testing.T) {
 			_, _ = io.WriteString(w, "{")
 		})
 		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
-		output, err := executeCommand(
+		output, err := clitest.ExecuteCommand(
 			newRootCommand(), "source", "raw", "server-status", "--server", server.URL,
 			"--device-id", "device-a", "--allow-insecure-http",
 		)
@@ -293,7 +294,7 @@ func TestRawSyncServerStatusErrors(t *testing.T) {
 		t.Cleanup(server.Close)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
 
-		output, err := executeCommand(
+		output, err := clitest.ExecuteCommand(
 			newRootCommand(), "source", "raw", "server-status", "--server", server.URL,
 			"--device-id", "device-a", "--allow-insecure-http",
 		)
@@ -320,7 +321,7 @@ func TestRawSyncServerStatusConfig(t *testing.T) {
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "env-device")
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "server-status", "--server", server.URL,
 		"--device-id", "flag-device", "--allow-insecure-http",
 	)
@@ -331,7 +332,7 @@ func TestRawSyncServerStatusConfig(t *testing.T) {
 
 	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", server.URL)
 	requests.Store(0)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "server-status", "--server", "   ",
 		"--device-id", "\t", "--allow-insecure-http",
 	)
@@ -343,14 +344,14 @@ func TestRawSyncServerStatusConfig(t *testing.T) {
 	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "")
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "")
 	requests.Store(0)
-	_, err = executeCommand(newRootCommand(), "source", "raw", "server-status")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "source", "raw", "server-status")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--server or AGENTSVIEW_RAW_SYNC_URL is required")
 	assert.Zero(t, requests.Load())
 
 	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", server.URL)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "env-device")
-	_, err = executeCommand(newRootCommand(), "source", "raw", "server-status", "extra")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "source", "raw", "server-status", "extra")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown command")
 }
@@ -364,7 +365,7 @@ func TestValidateRawSyncConnection(t *testing.T) {
 
 func TestRawSyncServerStatusHelp(t *testing.T) {
 	t.Parallel()
-	help, err := executeCommand(newRootCommand(), "source", "raw", "server-status", "--help")
+	help, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "server-status", "--help")
 	require.NoError(t, err)
 	for _, want := range []string{
 		"server-status", "--server", "--device-id", "--allow-insecure-http",
@@ -378,18 +379,12 @@ func TestRawSyncServerStatusHelp(t *testing.T) {
 func TestWriteRawSyncStatusWriterError(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("writer failed")
-	writer := failingRawSyncWriter{err: sentinel}
+	writer := clitest.FailingRawSyncWriter{Err: sentinel}
 	err := writeRawSyncStatus(&writer, rawsync.Status{})
 	require.ErrorIs(t, err, sentinel)
-	writer = failingRawSyncWriter{err: sentinel}
+	writer = clitest.FailingRawSyncWriter{Err: sentinel}
 	err = writeRawSyncStatus(&writer, rawSyncServerStatus{LastParseLatencySeconds: new(2.0)})
 	require.ErrorIs(t, err, sentinel)
-}
-
-type failingRawSyncWriter struct{ err error }
-
-func (w *failingRawSyncWriter) Write([]byte) (int, error) {
-	return 0, w.err
 }
 
 func newRawSyncStatusTestServer(t *testing.T, status rawsync.Status) *httptest.Server {
@@ -505,7 +500,7 @@ func TestRawSyncServerStatusUnauthorized(t *testing.T) {
 			t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", tc.credential)
 			server := httptest.NewServer(rawSyncStatusErrorHandler([]int{http.StatusUnauthorized}, []int{http.StatusOK}, tc.body))
 			t.Cleanup(server.Close)
-			_, err := executeCommand(newRootCommand(), "source", "raw", "server-status", "--server", server.URL, "--device-id", "device-a", "--allow-insecure-http")
+			_, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "server-status", "--server", server.URL, "--device-id", "device-a", "--allow-insecure-http")
 			require.ErrorContains(t, err, tc.want)
 			assert.Contains(t, err.Error(), "HTTP 401")
 			if tc.name == "plain" {

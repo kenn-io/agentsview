@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/kata"
@@ -131,13 +132,13 @@ func resolveKataStatus(cmd *cobra.Command) (kata.Status, error) {
 // status too: probing locally instead would report not_hub with exit 0.
 // A reachable compatible daemon already returned an HTTP transport.
 func unavailableReadOnlyDaemonError(ctx context.Context, dataDir, token string) error {
-	if rt, err := FindIncompatibleDaemonRuntime(ctx, dataDir, token); rt != nil && rt.ReadOnly && err != nil {
+	if rt, err := runtimestate.FindIncompatibleDaemonRuntime(ctx, dataDir, token); rt != nil && rt.ReadOnly && err != nil {
 		if daemonRuntimeAhead(rt) {
 			return fmt.Errorf("%w\n\n%s", err, staleClientUpgradeHint())
 		}
 		return fmt.Errorf("%w\n\n%s", err, readOnlyServerUpgradeHint)
 	}
-	if hasLiveDaemonRuntime(ctx, dataDir, token) {
+	if runtimestate.HasLiveDaemonRuntime(ctx, dataDir, token) {
 		return cli.ErrLocalDaemonUnreachable
 	}
 	return nil

@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -399,10 +401,10 @@ func TestResolveHealthSessionIDPartialMatchCanBeOutsideHealthList(t *testing.T) 
 
 func TestResolveHealthSessionIDUsesDaemonPartialLookup(t *testing.T) {
 	var gotQuery string
-	ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+	ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 		"/api/v1/session-ids/resolve": func(w http.ResponseWriter, r *http.Request) {
 			gotQuery = r.URL.Query().Get("partial")
-			writeJSONResponse(w, `{"ids":["old-partial-target"]}`)
+			clitest.WriteJSONResponse(w, `{"ids":["old-partial-target"]}`)
 		},
 	})
 

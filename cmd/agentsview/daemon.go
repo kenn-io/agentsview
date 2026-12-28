@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -34,7 +35,7 @@ type daemonLaunchLock interface {
 type daemonLaunchObservation struct {
 	LockHeld           bool
 	Starting           bool
-	Snapshot           *startupState
+	Snapshot           *runtimestate.StartupState
 	Records            []daemon.RuntimeRecord
 	UnconfirmedRecords []daemon.RuntimeRecord
 	Err                error
@@ -47,7 +48,7 @@ type daemonLaunchWaitDeps struct {
 	confirmed          func(daemon.RuntimeRecord, string) bool
 	probe              func(daemon.RuntimeRecord, string) bool
 	isStarting         func(context.Context, string) bool
-	readStartupState   func(string) *startupState
+	readStartupState   func(string) *runtimestate.StartupState
 	now                func() time.Time
 	sleep              func(time.Duration)
 	timeout            time.Duration
@@ -59,24 +60,24 @@ func defaultDaemonLaunchWaitDeps() daemonLaunchWaitDeps {
 	return daemonLaunchWaitDeps{
 		acquireLaunchLock:  acquireBackgroundLaunchLockWithError,
 		loadReadOnlyConfig: config.LoadReadOnly,
-		writableRecords:    writableDaemonRecords,
+		writableRecords:    runtimestate.WritableDaemonRecords,
 		// Discovery may reuse a reachable daemon in another PID namespace.
 		// Only signaling requires a confirmed local process identity.
 		confirmed: func(rec daemon.RuntimeRecord, authToken string) bool {
 			return daemonRecordPingConfirmed(rec, authToken) || processIdentityConfirmed(rec)
 		},
 		probe:            daemonRecordPingConfirmed,
-		isStarting:       IsDaemonStarting,
-		readStartupState: readStartupState,
+		isStarting:       runtimestate.IsDaemonStarting,
+		readStartupState: runtimestate.ReadStartupState,
 		now:              time.Now,
 		sleep:            time.Sleep,
 		timeout:          backgroundServeReadyTimeout,
-		tick:             startProbeTick(),
+		tick:             runtimestate.StartProbeTick(),
 	}
 }
 
 type daemonCommandDeps struct {
-	persistRuntime             func(context.Context, config.Config, *DaemonRuntime) error
+	persistRuntime             func(context.Context, config.Config, *runtimestate.DaemonRuntime) error
 	resolveDataDir             func() (string, error)
 	mkdirAll                   func(string, os.FileMode) error
 	loadConfig                 func() (config.Config, error)
@@ -86,7 +87,7 @@ type daemonCommandDeps struct {
 	writableRecords            func(context.Context, string, string) ([]daemon.RuntimeRecord, error)
 	statusRecords              func(context.Context, string, string) ([]daemon.RuntimeRecord, error)
 	isStarting                 func(context.Context, string) bool
-	readStartupState           func(string) *startupState
+	readStartupState           func(string) *runtimestate.StartupState
 	startBackground            func(context.Context, config.Config, []string, serveReplacementOptions, backgroundLaunchPolicy) (backgroundLaunchResult, error)
 	stopTargetConfirmed        func(daemon.RuntimeRecord, string) bool
 	stopProcess                func(daemon.RuntimeRecord, time.Duration) error
@@ -95,7 +96,7 @@ type daemonCommandDeps struct {
 	checkDataVersion           func(context.Context, string) error
 	probeRecord                func(daemon.RuntimeRecord, string) (daemon.PingInfo, bool)
 	rawSyncStatusLines         func(context.Context, string, string, bool) []string
-	writableRuntime            func(context.Context, string, string) *DaemonRuntime
+	writableRuntime            func(context.Context, string, string) *runtimestate.DaemonRuntime
 	now                        func() time.Time
 }
 
@@ -110,10 +111,10 @@ func defaultDaemonCommandDeps() daemonCommandDeps {
 			return acquireBackgroundLaunchLockWithError(dataDir)
 		},
 		waitContendedLaunch: waitForDaemonLaunchContention,
-		writableRecords:     writableDaemonRecords,
+		writableRecords:     runtimestate.WritableDaemonRecords,
 		statusRecords:       daemonStatusRecords,
-		isStarting:          IsDaemonStarting,
-		readStartupState:    readStartupState,
+		isStarting:          runtimestate.IsDaemonStarting,
+		readStartupState:    runtimestate.ReadStartupState,
 		startBackground:     startServeBackground,
 		stopTargetConfirmed: stopTargetConfirmed,
 		stopProcess:         stopDaemonProcess,
@@ -122,8 +123,8 @@ func defaultDaemonCommandDeps() daemonCommandDeps {
 		checkDataVersion:    db.CheckDataVersion,
 		probeRecord:         probeDaemonRecord,
 		rawSyncStatusLines:  rawSyncStatusLines,
-		writableRuntime: func(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
-			return FindWritableDaemonRuntime(ctx, dataDir, authToken)
+		writableRuntime: func(ctx context.Context, dataDir, authToken string) *runtimestate.DaemonRuntime {
+			return runtimestate.FindWritableDaemonRuntime(ctx, dataDir, authToken)
 		},
 		now: time.Now,
 	}
@@ -237,7 +238,7 @@ func prepareDaemonMutation(deps daemonCommandDeps) (string, error) {
 	return dataDir, nil
 }
 
-func writableRuntimeFallbackForCommand(ctx context.Context, cfg config.Config, deps daemonCommandDeps) *DaemonRuntime {
+func writableRuntimeFallbackForCommand(ctx context.Context, cfg config.Config, deps daemonCommandDeps) *runtimestate.DaemonRuntime {
 	if deps.writableRuntime == nil {
 		return nil
 	}
@@ -299,13 +300,13 @@ func runDaemonStart(ctx context.Context, w io.Writer, deps daemonCommandDeps) er
 		return daemonPersistentStartupError("daemon start", cfg.DataDir, deps.readStartupState(cfg.DataDir), deps.now())
 	}
 
-	progress := &daemonLaunchProgressWriter{w: w}
+	progress := &runtimestate.DaemonLaunchProgressWriter{W: w}
 	result, err := deps.startBackground(ctx,
 		cfg, []string{"serve"}, serveReplacementOptions{},
 		backgroundLaunchPolicy{
 			ConfigOnly: true, Persistent: true, Operation: "daemon start",
 			Attached: true,
-			OnLaunch: progress.launch, OnProgress: progress.progress,
+			OnLaunch: progress.Launch, OnProgress: progress.Progress,
 		},
 	)
 	if err != nil {
@@ -358,7 +359,7 @@ func reportDaemonLaunchContention(
 		)
 	}
 	if len(observation.Records) > 0 {
-		rt := daemonRuntimeFromRecord(observation.Records[0])
+		rt := runtimestate.DaemonRuntimeFromRecord(observation.Records[0])
 		fmt.Fprintf(w, "agentsview already running at %s (pid %d)\n", urlFromDaemonRuntime(rt), rt.Record.PID)
 		return nil
 	}
@@ -415,8 +416,8 @@ func waitForDaemonLaunchContentionWithDeps(
 							rec.PID,
 						)}
 					}
-					if compatibilityErr := daemonRuntimeCompatibilityError(
-						daemonRuntimeFromRecord(rec),
+					if compatibilityErr := runtimestate.DaemonRuntimeCompatibilityError(
+						runtimestate.DaemonRuntimeFromRecord(rec),
 					); compatibilityErr != nil {
 						_ = lock.Unlock()
 						return daemonLaunchObservation{Err: fmt.Errorf(
@@ -427,7 +428,7 @@ func waitForDaemonLaunchContentionWithDeps(
 				}
 			}
 			starting := deps.isStarting(ctx, dataDir)
-			var snapshot *startupState
+			var snapshot *runtimestate.StartupState
 			if starting {
 				snapshot = deps.readStartupState(dataDir)
 			}
@@ -441,7 +442,7 @@ func waitForDaemonLaunchContentionWithDeps(
 		}
 		if deps.now().After(deadline) {
 			starting := deps.isStarting(ctx, dataDir)
-			var snapshot *startupState
+			var snapshot *runtimestate.StartupState
 			if starting {
 				snapshot = deps.readStartupState(dataDir)
 			}
@@ -471,7 +472,7 @@ func unconfirmedWritableDaemonError(
 }
 
 func daemonPersistentStartupError(
-	operation, dataDir string, st *startupState, now time.Time,
+	operation, dataDir string, st *runtimestate.StartupState, now time.Time,
 ) error {
 	var details []string
 	if st != nil {
@@ -494,7 +495,7 @@ func daemonPersistentStartupError(
 	}
 	return fmt.Errorf(
 		"%s: startup is still in progress%s; runtime publication may have failed; verify the process and terminate it manually before retrying (startup state: %s)",
-		operation, detail, startupStatePath(dataDir),
+		operation, detail, runtimestate.StartupStatePath(dataDir),
 	)
 }
 
@@ -502,25 +503,25 @@ func daemonPersistentStartupError(
 // identity-bearing record used by daemon stop and restart. Older snapshots
 // without an OS process create time remain deliberately un-stoppable: a PID
 // alone is not enough evidence to signal a process safely.
-func startupStateStopRecord(st *startupState) (daemon.RuntimeRecord, bool) {
+func startupStateStopRecord(st *runtimestate.StartupState) (daemon.RuntimeRecord, bool) {
 	if st == nil || st.PID <= 0 || st.CreateTime == "" {
 		return daemon.RuntimeRecord{}, false
 	}
 	rec := daemon.RuntimeRecord{
 		PID:       st.PID,
-		Service:   daemonService,
+		Service:   runtimestate.DaemonService,
 		Version:   st.Version,
 		StartedAt: st.StartedAt,
 		Metadata: map[string]string{
-			runtimeCreateTime: st.CreateTime,
-			runtimePersistent: strconv.FormatBool(st.Persistent),
+			runtimestate.RuntimeCreateTime: st.CreateTime,
+			runtimestate.RuntimePersistent: strconv.FormatBool(st.Persistent),
 		},
 	}
 	if st.CaddyPID > 0 {
-		rec.Metadata[runtimeCaddyPID] = strconv.Itoa(st.CaddyPID)
+		rec.Metadata[runtimestate.RuntimeCaddyPID] = strconv.Itoa(st.CaddyPID)
 	}
 	if st.CaddyCreateTime != "" {
-		rec.Metadata[runtimeCaddyCreateTime] = st.CaddyCreateTime
+		rec.Metadata[runtimestate.RuntimeCaddyCreateTime] = st.CaddyCreateTime
 	}
 	return rec, true
 }
@@ -564,44 +565,6 @@ func daemonSlowStartupError(
 	)
 }
 
-const daemonLaunchProgressHeartbeat = 5 * time.Second
-
-type daemonLaunchProgressWriter struct {
-	w                  io.Writer
-	phase              string
-	detail             string
-	lastPrintedAt      time.Duration
-	printedAnyProgress bool
-}
-
-func (p *daemonLaunchProgressWriter) launch(pid int, logPath string) {
-	fmt.Fprintf(p.w, "Starting agentsview (pid %d)...\n", pid)
-	if logPath != "" {
-		fmt.Fprintf(p.w, "  log: %s\n", logPath)
-	}
-}
-
-func (p *daemonLaunchProgressWriter) progress(
-	st *startupState, elapsed time.Duration,
-) {
-	if st == nil || st.Phase == "" {
-		return
-	}
-	changed := !p.printedAnyProgress || st.Phase != p.phase || st.Detail != p.detail
-	if !changed && elapsed-p.lastPrintedAt < daemonLaunchProgressHeartbeat {
-		return
-	}
-	line := st.Phase
-	if st.Detail != "" {
-		line += ": " + st.Detail
-	}
-	fmt.Fprintf(p.w, "  %s (%s)\n", line, elapsed.Round(time.Second))
-	p.phase = st.Phase
-	p.detail = st.Detail
-	p.lastPrintedAt = elapsed
-	p.printedAnyProgress = true
-}
-
 func validateLockedDataDir(locked, loaded string) error {
 	if filepath.Clean(locked) == filepath.Clean(loaded) {
 		return nil
@@ -630,7 +593,7 @@ func runDaemonStatus(ctx context.Context, w io.Writer, deps daemonCommandDeps) e
 
 	var writable []daemon.RuntimeRecord
 	for _, rec := range records {
-		if !daemonRuntimeFromRecord(rec).ReadOnly {
+		if !runtimestate.DaemonRuntimeFromRecord(rec).ReadOnly {
 			writable = append(writable, rec)
 		}
 	}
@@ -668,8 +631,8 @@ func runDaemonStatus(ctx context.Context, w io.Writer, deps daemonCommandDeps) e
 func writeDaemonRecordStatus(
 	ctx context.Context, w io.Writer, cfg config.Config, rec daemon.RuntimeRecord, deps daemonCommandDeps,
 ) {
-	rt := daemonRuntimeFromRecord(rec)
-	compatErr := daemonRuntimeCompatibilityError(rt)
+	rt := runtimestate.DaemonRuntimeFromRecord(rec)
+	compatErr := runtimestate.DaemonRuntimeCompatibilityError(rt)
 	info, responding := deps.probeRecord(rec, cfg.AuthToken)
 	if responding && info.Version != "" {
 		rt.Record.Version = info.Version
@@ -745,7 +708,7 @@ func runDaemonStop(ctx context.Context, w io.Writer, deps daemonCommandDeps) err
 		}
 	} else {
 		var fallback bool
-		records, fallback = writableDaemonRecordsWithFallback(records, func() *DaemonRuntime {
+		records, fallback = runtimestate.WritableDaemonRecordsWithFallback(records, func() *runtimestate.DaemonRuntime {
 			return writableRuntimeFallbackForCommand(ctx, cfg, deps)
 		})
 		if !fallback && starting {
@@ -832,7 +795,7 @@ func runDaemonRestartWithPolicy(
 		records = []daemon.RuntimeRecord{*startupRecord}
 	}
 	for _, rec := range records {
-		policy.Persistent = policy.Persistent || daemonRuntimeFromRecord(rec).Persistent
+		policy.Persistent = policy.Persistent || runtimestate.DaemonRuntimeFromRecord(rec).Persistent
 	}
 	wasRunning := len(records) > 0
 	if wasRunning {
@@ -845,16 +808,16 @@ func runDaemonRestartWithPolicy(
 		}
 	}
 	if wasRunning {
-		if err := waitForStoppedDaemonWriter(ctx, cfg); err != nil {
+		if err := runtimestate.WaitForStoppedDaemonWriter(ctx, cfg); err != nil {
 			return fmt.Errorf("daemon restart: %w", err)
 		}
 	}
 	policy.ConfigOnly = true
 	policy.Operation = "daemon restart"
 	if policy.Attached {
-		progress := &daemonLaunchProgressWriter{w: w}
-		policy.OnLaunch = progress.launch
-		policy.OnProgress = progress.progress
+		progress := &runtimestate.DaemonLaunchProgressWriter{W: w}
+		policy.OnLaunch = progress.Launch
+		policy.OnProgress = progress.Progress
 	}
 	result, err := deps.startBackground(ctx,
 		cfg, []string{"serve"}, serveReplacementOptions{},
@@ -909,8 +872,8 @@ func daemonWaitCanceledError(operation string, result backgroundLaunchResult) er
 func daemonStatusRecords(
 	ctx context.Context, dataDir string, authToken string,
 ) ([]daemon.RuntimeRecord, error) {
-	migrateLegacyDaemonRuntimes(ctx, dataDir, authToken)
-	store := runtimeStore(dataDir)
+	runtimestate.MigrateLegacyDaemonRuntimes(ctx, dataDir, authToken)
+	store := runtimestate.RuntimeStore(dataDir)
 	if _, err := store.CleanupDead(); err != nil {
 		return nil, fmt.Errorf("clean dead daemon runtime records: %w", err)
 	}
@@ -920,14 +883,14 @@ func daemonStatusRecords(
 	}
 	alive := make([]daemon.RuntimeRecord, 0, len(records))
 	for _, rec := range records {
-		if rec.Service != "" && rec.Service != daemonService {
+		if rec.Service != "" && rec.Service != runtimestate.DaemonService {
 			continue
 		}
 		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
-		state := runtimeRecordIdentityState(rec)
-		if state == processCreateTimeMismatch {
+		state := runtimestate.RuntimeRecordIdentityState(rec)
+		if state == runtimestate.ProcessCreateTimeMismatch {
 			if rec.SourcePath != "" {
 				if err := os.Remove(rec.SourcePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return nil, fmt.Errorf("remove mismatched daemon runtime record %s: %w", rec.SourcePath, err)
@@ -935,7 +898,7 @@ func daemonStatusRecords(
 			}
 			continue
 		}
-		stale, err := reclaimStaleOwnerLockedRecord(store, rec, true)
+		stale, err := runtimestate.ReclaimStaleOwnerLockedRecord(store, rec, true)
 		if err != nil {
 			return nil, err
 		}
@@ -947,7 +910,7 @@ func daemonStatusRecords(
 	return alive, nil
 }
 
-func persistDaemonRuntime(ctx context.Context, cfg config.Config, rt *DaemonRuntime) error {
+func persistDaemonRuntime(ctx context.Context, cfg config.Config, rt *runtimestate.DaemonRuntime) error {
 	tr := transportFromRuntime(rt)
 	client, err := apiclient.NewHTTPClient(tr.URL, cfg.AuthToken, &http.Client{Timeout: 10 * time.Second})
 	if err != nil {

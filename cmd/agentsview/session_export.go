@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -30,21 +31,21 @@ import (
 )
 
 func exportCollectionWarning(ctx context.Context, cfg config.Config) string {
-	store := runtimeStore(cfg.DataDir)
+	store := runtimestate.RuntimeStore(cfg.DataDir)
 	records, _ := store.List()
 	writable := false
 	var warning string
 	for _, record := range records {
-		if (record.Service != "" && record.Service != daemonService) || !daemon.RuntimeProcessAlive(record) || runtimeRecordIdentityState(record) == processCreateTimeMismatch {
+		if (record.Service != "" && record.Service != runtimestate.DaemonService) || !daemon.RuntimeProcessAlive(record) || runtimestate.RuntimeRecordIdentityState(record) == runtimestate.ProcessCreateTimeMismatch {
 			continue
 		}
-		if stale, _ := reclaimStaleOwnerLockedRecord(store, record, false); stale {
+		if stale, _ := runtimestate.ReclaimStaleOwnerLockedRecord(store, record, false); stale {
 			continue
 		}
-		rt := daemonRuntimeFromRecord(record)
+		rt := runtimestate.DaemonRuntimeFromRecord(record)
 		if !rt.ReadOnly {
 			writable = true
-			if rt.collectionOff() {
+			if rt.CollectionOff() {
 				warning = apiclient.NotCollectingWarning
 			}
 		}
@@ -52,8 +53,8 @@ func exportCollectionWarning(ctx context.Context, cfg config.Config) string {
 	if writable {
 		return warning
 	}
-	st := validatedStartupFallback(ctx, cfg.DataDir)
-	if st != nil && st.APIVersion <= daemonAPIVersion && st.NoSyncKnown && st.NoSync {
+	st := runtimestate.ValidatedStartupFallback(ctx, cfg.DataDir)
+	if st != nil && st.APIVersion <= runtimestate.DaemonAPIVersion && st.NoSyncKnown && st.NoSync {
 		return apiclient.NotCollectingWarning
 	}
 	return ""

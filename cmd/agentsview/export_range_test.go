@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -21,21 +22,21 @@ func TestExportRangeCanonicalMetadata(t *testing.T) {
 	}{
 		{
 			name: "empty",
-			seed: seedExportReportingArchive,
+			seed: clitest.SeedExportReportingArchive,
 			want: "{\"closed_through\":\"2026-07-29T14:00:00Z\",\"earliest_date\":null,\"schema_version\":1}\n",
 		},
 		{
 			name: "dated archive",
 			seed: func(t *testing.T) {
 				t.Helper()
-				seedExportSessionsArchive(t)
+				clitest.SeedExportSessionsArchive(t)
 			},
 			want: "{\"closed_through\":\"2026-07-29T14:00:00Z\",\"earliest_date\":\"2026-06-01\",\"schema_version\":1}\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.seed(t)
-			stdout, stderr, err := executeExportSessionsCommand(newExportReportingTestRoot(
+			stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(
 				time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)), "export", "range")
 			require.NoError(t, err)
 			assert.Empty(t, stderr)
@@ -45,7 +46,7 @@ func TestExportRangeCanonicalMetadata(t *testing.T) {
 }
 
 func TestExportRangeDoesNotUpgradeArchive(t *testing.T) {
-	path := filepath.Join(testDataDir(t), "sessions.db")
+	path := filepath.Join(clitest.DataDir(t), "sessions.db")
 	database := dbtest.OpenTestDBAt(t, path)
 	require.NoError(t, database.Close())
 	raw, err := sql.Open("sqlite3", path)
@@ -56,7 +57,7 @@ func TestExportRangeDoesNotUpgradeArchive(t *testing.T) {
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 
-	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "range")
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "range")
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Empty(t, stderr)

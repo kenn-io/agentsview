@@ -15,13 +15,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/kit/daemon"
 )
 
 func TestDaemonWaitForLaunchContentionDoesNotAcceptRecordWhileLockHeld(t *testing.T) {
-	setStartProbeTickForTest(t, 10*time.Millisecond)
-	dir := runtimeTestDir(t)
+	runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
+	dir := runtimetest.RuntimeTestDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	lock, ok := acquireBackgroundLaunchLock(dir)
 	require.True(t, ok)
@@ -32,8 +35,8 @@ func TestDaemonWaitForLaunchContentionDoesNotAcceptRecordWhileLockHeld(t *testin
 		}
 	})
 
-	path, err := writeRuntimeRecordForTest(
-		dir, testWritableRecord(os.Getpid(), ""),
+	path, err := runtimetest.WriteRuntimeRecord(
+		dir, runtimetest.WritableRecord(os.Getpid(), ""),
 	)
 	require.NoError(t, err)
 
@@ -74,8 +77,8 @@ func TestDaemonWaitForLaunchContentionDoesNotAcceptRecordWhileLockHeld(t *testin
 }
 
 func TestDaemonWaitForLaunchContentionRejectsUnconfirmedLiveWriter(t *testing.T) {
-	setStartProbeTickForTest(t, 10*time.Millisecond)
-	dir := runtimeTestDir(t)
+	runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
+	dir := runtimetest.RuntimeTestDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	lock, ok := acquireBackgroundLaunchLock(dir)
 	require.True(t, ok)
@@ -86,11 +89,11 @@ func TestDaemonWaitForLaunchContentionRejectsUnconfirmedLiveWriter(t *testing.T)
 		}
 	})
 
-	pid := startSleepProcess(t)
-	rec := testWritableRecord(pid, "")
+	pid := clitest.StartSleepProcess(t)
+	rec := runtimetest.WritableRecord(pid, "")
 	rec.Address = "127.0.0.1:1"
-	rec.Metadata[runtimePort] = "1"
-	path, err := writeRuntimeRecordForTest(dir, rec)
+	rec.Metadata[runtimestate.RuntimePort] = "1"
+	path, err := runtimetest.WriteRuntimeRecord(dir, rec)
 	require.NoError(t, err)
 
 	attempted := make(chan struct{})
@@ -131,13 +134,13 @@ func TestDaemonWaitForLaunchContentionRejectsUnconfirmedLiveWriter(t *testing.T)
 }
 
 func TestDaemonWaitForLaunchContentionRejectsIncompatibleResponsiveWriter(t *testing.T) {
-	dir := runtimeTestDir(t)
-	endpoint, probed := newPingDaemonWithProbeSignal(t)
-	rec := testWritableRecord(os.Getpid(), "/runtime/incompatible.json")
+	dir := runtimetest.RuntimeTestDir(t)
+	endpoint, probed := runtimetest.NewPingDaemonWithProbeSignal(t)
+	rec := runtimetest.WritableRecord(os.Getpid(), "/runtime/incompatible.json")
 	rec.Address = endpoint.Addr
-	rec.Metadata[runtimeHost] = endpoint.Host
-	rec.Metadata[runtimePort] = strconv.Itoa(endpoint.Port)
-	rec.Metadata[runtimeAPIVersion] = strconv.Itoa(daemonAPIVersion + 1)
+	rec.Metadata[runtimestate.RuntimeHost] = endpoint.Host
+	rec.Metadata[runtimestate.RuntimePort] = strconv.Itoa(endpoint.Port)
+	rec.Metadata[runtimestate.RuntimeAPIVersion] = strconv.Itoa(runtimestate.DaemonAPIVersion + 1)
 
 	waitDeps := defaultDaemonLaunchWaitDeps()
 	waitDeps.loadReadOnlyConfig = func() (config.Config, error) {
@@ -163,13 +166,13 @@ func TestDaemonWaitForLaunchContentionRejectsIncompatibleResponsiveWriter(t *tes
 }
 
 func TestDaemonWaitForLaunchContentionRejectsCompatibleUnresponsiveWriter(t *testing.T) {
-	dir := runtimeTestDir(t)
-	rec := testWritableRecord(os.Getpid(), "/runtime/unresponsive.json")
+	dir := runtimetest.RuntimeTestDir(t)
+	rec := runtimetest.WritableRecord(os.Getpid(), "/runtime/unresponsive.json")
 	rec.Address = "127.0.0.1:1"
-	rec.Metadata[runtimePort] = "1"
-	createTime, ok := processCreateTimeMillis(rec.PID)
+	rec.Metadata[runtimestate.RuntimePort] = "1"
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(rec.PID)
 	require.True(t, ok)
-	rec.Metadata[runtimeCreateTime] = strconv.FormatInt(createTime, 10)
+	rec.Metadata[runtimestate.RuntimeCreateTime] = strconv.FormatInt(createTime, 10)
 
 	waitDeps := defaultDaemonLaunchWaitDeps()
 	waitDeps.loadReadOnlyConfig = func() (config.Config, error) {
@@ -190,7 +193,7 @@ func TestDaemonWaitForLaunchContentionRejectsCompatibleUnresponsiveWriter(t *tes
 }
 
 func TestDaemonWaitForLaunchContentionSurfacesReadOnlyConfigError(t *testing.T) {
-	dir := runtimeTestDir(t)
+	dir := runtimetest.RuntimeTestDir(t)
 	waitDeps := defaultDaemonLaunchWaitDeps()
 	waitDeps.loadReadOnlyConfig = func() (config.Config, error) {
 		return config.Config{}, errors.New("read-only config failed")
@@ -208,9 +211,9 @@ func TestDaemonWaitForLaunchContentionSurfacesReadOnlyConfigError(t *testing.T) 
 func TestDaemonStopRevalidatesIdentityBeforeEverySignal(t *testing.T) {
 	deps, out := daemonCommandTestDeps(t)
 	records := []daemon.RuntimeRecord{
-		testWritableRecord(201, "/runtime/201.json"),
-		testWritableRecord(202, "/runtime/202.json"),
-		testWritableRecord(203, "/runtime/203.json"),
+		runtimetest.WritableRecord(201, "/runtime/201.json"),
+		runtimetest.WritableRecord(202, "/runtime/202.json"),
+		runtimetest.WritableRecord(203, "/runtime/203.json"),
 	}
 	deps.writableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) { return records, nil }
 	identityChanged := false
@@ -237,12 +240,12 @@ func TestDaemonStopRevalidatesIdentityBeforeEverySignal(t *testing.T) {
 }
 
 func TestDaemonStopRequiresLocalIdentityDespiteMatchingPing(t *testing.T) {
-	requirePOSIXSignals(t, "uses disposable processes to observe SIGTERM")
+	clitest.RequirePOSIXSignals(t, "uses disposable processes to observe SIGTERM")
 	for _, knownIdentity := range []bool{false, true} {
 		t.Run(fmt.Sprintf("known_identity_%t", knownIdentity), func(t *testing.T) {
-			dir := runtimeTestDir(t)
-			pid, reaped := startReapedSleepProcess(t)
-			rec := runtimeRecordForEndpoint(newPingDaemonWithPID(t, pid), withRuntimePID(pid))
+			dir := runtimetest.RuntimeTestDir(t)
+			pid, reaped := clitest.StartReapedSleepProcess(t)
+			rec := runtimetest.RuntimeRecordForEndpoint(runtimetest.NewPingDaemonWithPID(t, pid), clitest.WithRuntimePID(pid))
 			identity, ok := daemon.ReadProcessIdentity(pid)
 			require.True(t, ok)
 			rec.ProcessIdentityV2 = identity
@@ -251,8 +254,8 @@ func TestDaemonStopRequiresLocalIdentityDespiteMatchingPing(t *testing.T) {
 				// endpoint's PID here collides with an unrelated local child.
 				rec.ProcessIdentityV2 = "future-v1:unavailable"
 			}
-			path := writeRuntimeRecordFixture(t, dir, rec)
-			require.NotNil(t, FindDaemonRuntime(t.Context(), dir), "both identities remain discoverable")
+			path := runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
+			require.NotNil(t, runtimestate.FindDaemonRuntime(t.Context(), dir), "both identities remain discoverable")
 			deps := defaultDaemonCommandDeps()
 			deps.resolveDataDir = func() (string, error) { return dir, nil }
 			deps.loadConfig = func() (config.Config, error) {
@@ -270,10 +273,10 @@ func TestDaemonStopRequiresLocalIdentityDespiteMatchingPing(t *testing.T) {
 			require.ErrorContains(t, err, "cannot confirm")
 			assert.True(t, daemon.ProcessAlive(pid), "a ping must not authorize signaling this child")
 			assert.FileExists(t, path)
-			assert.True(t, hasLiveWritableDaemonRuntime(t.Context(), dir), "the record must still exclude another writer")
+			assert.True(t, runtimestate.HasLiveWritableDaemonRuntime(t.Context(), dir), "the record must still exclude another writer")
 			assert.True(t, daemonRecordPingConfirmed(rec, ""))
 
-			rt := FindDaemonRuntime(t.Context(), dir)
+			rt := runtimestate.FindDaemonRuntime(t.Context(), dir)
 			require.NotNil(t, rt)
 			err = stopDaemonRuntimeForUpgradeImpl(t.Context(), config.Config{DataDir: dir}, rt)
 			require.ErrorContains(t, err, "cannot confirm")
@@ -285,7 +288,7 @@ func TestDaemonStopRequiresLocalIdentityDespiteMatchingPing(t *testing.T) {
 
 func TestDaemonStopRevalidationFailureBeforeFirstSignalSaysAborted(t *testing.T) {
 	deps, out := daemonCommandTestDeps(t)
-	rec := testWritableRecord(204, "/runtime/204.json")
+	rec := runtimetest.WritableRecord(204, "/runtime/204.json")
 	deps.writableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{rec}, nil
 	}
@@ -331,7 +334,7 @@ func TestDaemonRestartSlowReadinessIsNotReportedSuccessful(t *testing.T) {
 			deps, out := daemonCommandTestDeps(t)
 			if wasRunning {
 				deps.writableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
-					return []daemon.RuntimeRecord{testWritableRecord(302, "/runtime/302.json")}, nil
+					return []daemon.RuntimeRecord{runtimetest.WritableRecord(302, "/runtime/302.json")}, nil
 				}
 			}
 			deps.startBackground = func(context.Context, config.Config, []string, serveReplacementOptions, backgroundLaunchPolicy) (backgroundLaunchResult, error) {
@@ -356,7 +359,7 @@ func TestDaemonCanonicalCleanupFailureStopsRestart(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			deps, out := daemonCommandTestDeps(t)
 			deps.writableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
-				return []daemon.RuntimeRecord{testWritableRecord(401, "/runtime/401.json")}, nil
+				return []daemon.RuntimeRecord{runtimetest.WritableRecord(401, "/runtime/401.json")}, nil
 			}
 			deps.stopCaddy = func(w io.Writer, rec daemon.RuntimeRecord) error {
 				fmt.Fprintf(w, "managed caddy cleanup failed for owner %d\n", rec.PID)
@@ -382,8 +385,8 @@ func TestDaemonStatusReportsIncompatibleAndNotResponding(t *testing.T) {
 	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.statusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
-		rec := testWritableRecord(501, "/runtime/501.json")
-		rec.Metadata[runtimeAPIVersion] = "0"
+		rec := runtimetest.WritableRecord(501, "/runtime/501.json")
+		rec.Metadata[runtimestate.RuntimeAPIVersion] = "0"
 		return []daemon.RuntimeRecord{rec}, nil
 	}
 	deps.probeRecord = func(daemon.RuntimeRecord, string) (daemon.PingInfo, bool) {
@@ -459,13 +462,13 @@ func TestDaemonMutationRejectsLoadedDataDirMismatch(t *testing.T) {
 
 func TestStopOrphanedCaddyChildWithWriterReportsCanonicalOutput(t *testing.T) {
 	t.Parallel()
-	requirePOSIXSignals(t, "graceful SIGTERM termination is POSIX-specific")
-	pid, reaped := startReapedSleepProcess(t)
-	created, ok := processCreateTimeMillis(pid)
+	clitest.RequirePOSIXSignals(t, "graceful SIGTERM termination is POSIX-specific")
+	pid, reaped := clitest.StartReapedSleepProcess(t)
+	created, ok := runtimestate.ProcessCreateTimeMillis(pid)
 	require.True(t, ok)
 	rec := daemon.RuntimeRecord{Metadata: map[string]string{
-		runtimeCaddyPID:        strconv.Itoa(pid),
-		runtimeCaddyCreateTime: strconv.FormatInt(created, 10),
+		runtimestate.RuntimeCaddyPID:        strconv.Itoa(pid),
+		runtimestate.RuntimeCaddyCreateTime: strconv.FormatInt(created, 10),
 	}}
 	var out bytes.Buffer
 
@@ -475,9 +478,9 @@ func TestStopOrphanedCaddyChildWithWriterReportsCanonicalOutput(t *testing.T) {
 }
 
 func TestStopOrphanedCaddyChildWithWriterRejectsUnknownIdentity(t *testing.T) {
-	pid := startSleepProcess(t)
+	pid := clitest.StartSleepProcess(t)
 	rec := daemon.RuntimeRecord{Metadata: map[string]string{
-		runtimeCaddyPID: strconv.Itoa(pid),
+		runtimestate.RuntimeCaddyPID: strconv.Itoa(pid),
 	}}
 	var out bytes.Buffer
 
@@ -490,12 +493,12 @@ func TestStopOrphanedCaddyChildWithWriterRejectsUnknownIdentity(t *testing.T) {
 }
 
 func TestStopOrphanedCaddyChildLegacyWarnsOnUnknownIdentity(t *testing.T) {
-	pid := startSleepProcess(t)
+	pid := clitest.StartSleepProcess(t)
 	rec := daemon.RuntimeRecord{Metadata: map[string]string{
-		runtimeCaddyPID: strconv.Itoa(pid),
+		runtimestate.RuntimeCaddyPID: strconv.Itoa(pid),
 	}}
 
-	out := captureStdout(t, func() { stopOrphanedCaddyChild(rec) })
+	out := clitest.CaptureStdout(t, func() { stopOrphanedCaddyChild(rec) })
 	assert.Contains(t, out, "warning: could not stop managed caddy")
 	assert.Contains(t, out, fmt.Sprintf("pid %d", pid))
 	assert.Contains(t, out, "identity could not be confirmed")

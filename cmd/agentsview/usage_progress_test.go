@@ -17,6 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -28,21 +31,21 @@ import (
 func TestUsageCommandsDeferStartupSync(t *testing.T) {
 	for _, command := range []string{"daily", "statusline", "session usage", "token-use"} {
 		t.Run(command, func(t *testing.T) {
-			newAgentDataDir(t)
+			clitest.NewAgentDataDir(t)
 			var ts *httptest.Server
 			if command == "daily" || command == "statusline" {
-				ts = sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+				ts = runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 					if command == "daily" {
-						writeUsageStreamResponse(t, w, r, sampleDailyUsageJSON)
+						clitest.WriteUsageStreamResponse(t, w, r, clitest.SampleDailyUsageJSON)
 					} else {
-						writeJSONResponse(w, sampleDailyUsageJSON)
+						clitest.WriteJSONResponse(w, clitest.SampleDailyUsageJSON)
 					}
 				})
 			} else {
-				ts, _ = newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:session-a"})
+				ts, _ = clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "codex:session-a"})
 			}
 			started := false
-			stubStartBackgroundServeForTransport(t, func(ctx context.Context, cfg *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
+			stubStartBackgroundServeForTransport(t, func(ctx context.Context, cfg *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
 				started = true
 				if command == "statusline" {
 					_, ok := ctx.Deadline()
@@ -50,9 +53,9 @@ func TestUsageCommandsDeferStartupSync(t *testing.T) {
 				}
 				assert.True(t, cfg.SkipInitialSync)
 				assert.False(t, cfg.NoSync)
-				return daemonRuntimeFromTestURL(t, ts.URL), nil
+				return runtimetest.DaemonRuntimeFromTestURL(t, ts.URL), nil
 			})
-			captureStdout(t, func() {
+			clitest.CaptureStdout(t, func() {
 				switch command {
 				case "daily":
 					runUsageDaily(t.Context(), UsageDailyConfig{JSON: true, Timezone: "UTC"})
@@ -73,7 +76,7 @@ func TestUsageCommandsDeferStartupSync(t *testing.T) {
 }
 
 func TestStatuslineReturnsSavedTotalsDuringStartupSync(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
@@ -81,9 +84,9 @@ func TestStatuslineReturnsSavedTotalsDuringStartupSync(t *testing.T) {
 	require.NoError(t, err)
 	today := time.Now().In(loc)
 	noon := time.Date(today.Year(), today.Month(), today.Day(), 12, 0, 0, 0, loc).UTC().Format(time.RFC3339)
-	seedGoldenExportSession(t, database, goldenExportSessionSpec{
-		id: "saved", project: "project-a", agent: "claude", model: "model-a",
-		startedAt: noon, endedAt: noon, costUSD: dbtest.Ptr(money.MustParseDollars("0.42")),
+	clitest.SeedGoldenExportSession(t, database, clitest.GoldenExportSessionSpec{
+		ID: "saved", Project: "project-a", Agent: "claude", Model: "model-a",
+		StartedAt: noon, EndedAt: noon, CostUSD: dbtest.Ptr(money.MustParseDollars("0.42")),
 	})
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{DeferStartupMaintenance: true})
 	t.Cleanup(engine.Close)
@@ -97,8 +100,8 @@ func TestStatuslineReturnsSavedTotalsDuringStartupSync(t *testing.T) {
 	}()
 	<-held
 	defer func() { close(release); <-finished }()
-	stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
-		return daemonRuntimeFromTestURL(t, ts.URL), nil
+	stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
+		return runtimetest.DaemonRuntimeFromTestURL(t, ts.URL), nil
 	})
 	var output bytes.Buffer
 	err = runUsageStatusline(t.Context(), UsageStatuslineConfig{JSON: true, OutputWriter: &output})
@@ -110,7 +113,7 @@ func TestStatuslineReturnsSavedTotalsDuringStartupSync(t *testing.T) {
 }
 
 func TestDailyUsageDefersReconciliationUntilFreshQuery(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
 		AgentDirs: cfg.AgentDirs, Machine: cfg.InstallationID,
@@ -123,9 +126,9 @@ func TestDailyUsageDefersReconciliationUntilFreshQuery(t *testing.T) {
 	ts.Config.Handler = srv.Handler()
 	ts.Start()
 	t.Cleanup(ts.Close)
-	stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
-		registerTestRuntime(t, cfg.DataDir, ts.URL, false)
-		return daemonRuntimeFromTestURL(t, ts.URL), nil
+	stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
+		runtimetest.RegisterTestRuntime(t, cfg.DataDir, ts.URL, false)
+		return runtimetest.DaemonRuntimeFromTestURL(t, ts.URL), nil
 	})
 	policy := archiveQueryPolicy{AutoStart: true, SkipInitialSync: true}
 	daily, closeDaily, err := resolveArchiveQueryBackendWithConfig(t.Context(), cfg, policy)
@@ -153,17 +156,10 @@ func TestDailyUsageDefersReconciliationUntilFreshQuery(t *testing.T) {
 
 func TestUsageProgressRejectsDaemonWithoutStreamEndpoint(t *testing.T) {
 	t.Parallel()
-	err := daemonRuntimeCompatibilityError(&DaemonRuntime{
+	err := runtimestate.DaemonRuntimeCompatibilityError(&runtimestate.DaemonRuntime{
 		API: 8, Data: db.CurrentDataVersion(),
 	})
 	require.ErrorContains(t, err, "restart the daemon")
-}
-
-func writeUsageStreamResponse(t *testing.T, w http.ResponseWriter, r *http.Request, body string) {
-	t.Helper()
-	assert.Equal(t, "/api/v1/usage/summary/stream", r.URL.Path)
-	w.Header().Set("Content-Type", "text/event-stream")
-	fmt.Fprint(w, "event: done\ndata: ", strings.ReplaceAll(body, "\n", ""), "\n\n")
 }
 
 func TestFetchHTTPDailyUsageStreamsProgressAndResult(t *testing.T) {
@@ -174,7 +170,7 @@ func TestFetchHTTPDailyUsageStreamsProgressAndResult(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "event: progress\ndata: {\"detail\":\"Preparing usage data for 2 sessions in this report\"}\n\n")
 		http.NewResponseController(w).Flush()
-		fmt.Fprint(w, "event: done\ndata: ", strings.ReplaceAll(sampleDailyUsageJSON, "\n", ""), "\n\n")
+		fmt.Fprint(w, "event: done\ndata: ", strings.ReplaceAll(clitest.SampleDailyUsageJSON, "\n", ""), "\n\n")
 	}))
 	t.Cleanup(ts.Close)
 	var phases []string
@@ -211,7 +207,7 @@ func TestFetchHTTPDailyUsageReportsStreamFailures(t *testing.T) {
 func TestUsageProgressPrintsSlowWorkToStderr(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		var output syncBuffer
+		var output clitest.SyncBuffer
 		writeProgress, finish := newUsageProgressPrinter(&output)
 		defer finish()
 		writeProgress("Reading archived sessions for this report")

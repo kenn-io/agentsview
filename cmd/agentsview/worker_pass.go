@@ -15,6 +15,7 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
@@ -133,7 +134,7 @@ func runWorkerWritePass(
 	cfg config.Config,
 	engine *sync.Engine,
 	database *db.DB,
-	lock *writeOwnerLock,
+	lock *runtimestate.WriteOwnerLock,
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
@@ -146,7 +147,7 @@ func runWorkerWritePassExclusive(
 	cfg config.Config,
 	engine *sync.Engine,
 	database *db.DB,
-	lock *writeOwnerLock,
+	lock *runtimestate.WriteOwnerLock,
 	mode string,
 	onLine func(workerLine),
 	runExclusive func(func() error) error,
@@ -192,7 +193,7 @@ func runWorkerSyncPass(
 	cfg config.Config,
 	engine *sync.Engine,
 	database *db.DB,
-	lock *writeOwnerLock,
+	lock *runtimestate.WriteOwnerLock,
 	skipIfReconciled bool,
 	onLine func(workerLine),
 ) (stats sync.SyncStats, ran bool, err error) {
@@ -211,7 +212,7 @@ func runForegroundWorkerSyncPass(
 	cfg config.Config,
 	engine *sync.Engine,
 	database *db.DB,
-	lock *writeOwnerLock,
+	lock *runtimestate.WriteOwnerLock,
 	onLine func(workerLine),
 ) (stats sync.SyncStats, ran bool, err error) {
 	return runWorkerSyncPassExclusive(
@@ -226,7 +227,7 @@ func runWorkerSyncPassExclusive(
 	cfg config.Config,
 	engine *sync.Engine,
 	database *db.DB,
-	lock *writeOwnerLock,
+	lock *runtimestate.WriteOwnerLock,
 	skipIfReconciled bool,
 	onLine func(workerLine),
 	runExclusive func(func() error) error,
@@ -297,7 +298,7 @@ func workerWritePassLocked(
 	cfg config.Config,
 	engine *sync.Engine,
 	database *db.DB,
-	lock *writeOwnerLock,
+	lock *runtimestate.WriteOwnerLock,
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
@@ -412,7 +413,7 @@ func restoreArchiveAccess(
 // daemon restarts, so the loop keeps trying and logs each failure loudly. It
 // returns an error only when ctx is cancelled, since the writer stays closed.
 func reacquireWriteOwnerLock(
-	ctx context.Context, lock *writeOwnerLock, mode string,
+	ctx context.Context, lock *runtimestate.WriteOwnerLock, mode string,
 ) error {
 	policy := backoff.NewExponentialBackOff()
 	policy.InitialInterval = reacquireBackoffInitial

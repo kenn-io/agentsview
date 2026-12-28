@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -24,6 +23,9 @@ import (
 	"github.com/thlib/go-timezone-local/tzlocal"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
@@ -36,19 +38,6 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
-
-var goldenFixtureNow = time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
-
-const (
-	goldenDatabaseID       = "00000000-0000-4000-8000-000000000001"
-	goldenArchiveID        = "00000000-0000-4000-8000-000000000002"
-	goldenArchiveSalt      = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-	goldenPricingUpdatedAt = "2026-07-03T12:00:00Z"
-	goldenComputedModel    = "fixture-model-computed"
-	goldenReportedModel    = "fixture-model-reported"
-)
-
-var goldenCursorSecret = []byte("agentsview-export-golden-secret-v1")
 
 func TestFmtCost(t *testing.T) {
 	tests := []struct {
@@ -123,7 +112,7 @@ func TestPrintUsageStatuslineJSON(t *testing.T) {
 					TotalCost: money.MustParseDollars(tc.cost),
 				},
 			}
-			out := captureStdout(t, func() {
+			out := clitest.CaptureStdout(t, func() {
 				require.NoError(t, printUsageStatuslineJSON(result, tc.agent, "2026-08-04"))
 			})
 
@@ -144,7 +133,7 @@ func TestPrintUsageStatuslineJSONKeepsExactMicrodollars(t *testing.T) {
 		},
 	}
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		require.NoError(t, printUsageStatuslineJSON(result, "", "2026-08-04"))
 	})
 
@@ -153,7 +142,7 @@ func TestPrintUsageStatuslineJSONKeepsExactMicrodollars(t *testing.T) {
 }
 
 func TestUsageDailyGolden(t *testing.T) {
-	setupExportGoldenDataDir(t)
+	clitest.SetupExportGoldenDataDir(t)
 
 	cmd := newRootCommand()
 	cmd.SetArgs([]string{
@@ -166,7 +155,7 @@ func TestUsageDailyGolden(t *testing.T) {
 		"--no-sync",
 	})
 	var err error
-	stdout := captureStdout(t, func() {
+	stdout := clitest.CaptureStdout(t, func() {
 		_, err = cmd.ExecuteC()
 	})
 	require.NoError(t, err, "usage daily json golden command")
@@ -182,7 +171,7 @@ func TestUsageDailyGolden(t *testing.T) {
 }
 
 func TestUsageDailyBreakdownGolden(t *testing.T) {
-	setupExportGoldenDataDir(t)
+	clitest.SetupExportGoldenDataDir(t)
 
 	cmd := newRootCommand()
 	cmd.SetArgs([]string{
@@ -196,7 +185,7 @@ func TestUsageDailyBreakdownGolden(t *testing.T) {
 		"--no-sync",
 	})
 	var err error
-	stdout := captureStdout(t, func() {
+	stdout := clitest.CaptureStdout(t, func() {
 		_, err = cmd.ExecuteC()
 	})
 	require.NoError(t, err, "usage daily json breakdown golden command")
@@ -212,252 +201,11 @@ func TestUsageDailyBreakdownGolden(t *testing.T) {
 	assertCatalogGolden(t, "usage_daily_breakdown_v6.json", []byte(stdout))
 }
 
-func setupExportGoldenDataDir(t *testing.T) string {
-	t.Helper()
-	dataDir := testDataDir(t)
-	t.Setenv("TZ", "UTC")
-	t.Setenv("AGENTSVIEW_CURSOR_ATTRIBUTION_DB",
-		filepath.Join(dataDir, "missing-cursor-attribution.db"))
-	writeGoldenCursorSecretConfig(t, dataDir)
-
-	dbPath := sessionsDBPath(dataDir)
-	database := dbtest.OpenTestDBAt(t, dbPath)
-	seedExportGoldenArchive(t, database)
-	require.NoError(t, database.Close(), "close golden database")
-	setGoldenExportTimestamps(t, dbPath)
-	return dataDir
-}
-
-func writeGoldenCursorSecretConfig(t *testing.T, dataDir string) {
-	t.Helper()
-	encoded := base64.StdEncoding.EncodeToString(goldenCursorSecret)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(dataDir, "config.toml"),
-		[]byte("cursor_secret = \""+encoded+"\"\n"),
-		0o600,
-	), "write golden config")
-}
-
-func seedExportGoldenArchive(t *testing.T, database *db.DB) {
-	t.Helper()
-
-	ctx := t.Context()
-	database.SetCursorSecret(goldenCursorSecret)
-	require.NoError(t, database.SetDatabaseIDForTest(ctx, goldenDatabaseID))
-	require.NoError(t, database.SetArchiveIdentityForTest(
-		ctx, goldenArchiveID, goldenArchiveSalt,
-	))
-	require.NoError(t, database.SetSyncState(ctx,
-		db.MachineLabelKeyPrefix+"golden-host", "Golden Host",
-	))
-	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{
-		{
-			ModelPattern:         goldenComputedModel,
-			InputPerMTok:         money.MustParseDollars("2"),
-			OutputPerMTok:        money.MustParseDollars("8"),
-			CacheCreationPerMTok: money.MustParseDollars("3"),
-			CacheReadPerMTok:     money.MustParseDollars("0.5"),
-		},
-		{
-			ModelPattern:         goldenReportedModel,
-			InputPerMTok:         money.MustParseDollars("1"),
-			OutputPerMTok:        money.MustParseDollars("4"),
-			CacheCreationPerMTok: money.MustParseDollars("2"),
-			CacheReadPerMTok:     money.MustParseDollars("0.25"),
-		},
-	}), "seed golden pricing")
-	seedGoldenExportSession(t, database, goldenExportSessionSpec{
-		id: "path-current", project: "path-project", agent: "grok",
-		startedAt: "2026-07-03T11:00:00Z",
-		endedAt:   "2026-07-03T11:10:00Z",
-		model:     goldenReportedModel,
-		costUSD:   dbtest.Ptr(money.MustParseDollars("0.0125")),
-		cwd:       "/fixtures/path-project/pkg",
-	})
-	seedGoldenExportSession(t, database, goldenExportSessionSpec{
-		id: "remote-current", project: "remote-project", agent: "codex",
-		startedAt: "2026-07-03T10:00:00Z",
-		endedAt:   "2026-07-03T10:30:00Z",
-		model:     goldenComputedModel,
-		tokenJSON: jsontext.Value(`{"input_tokens":1200,"output_tokens":240,` +
-			`"cache_creation_input_tokens":80,"cache_read_input_tokens":400}`),
-		outputTokens: 240,
-		cwd:          "/fixtures/remote-project/worktrees/feature/app",
-		gitBranch:    "feature/golden",
-	})
-	seedGoldenExportSession(t, database, goldenExportSessionSpec{
-		id: "remote-yesterday", project: "remote-project", agent: "codex",
-		startedAt:    "2026-07-02T09:00:00Z",
-		endedAt:      "2026-07-02T09:20:00Z",
-		model:        goldenComputedModel,
-		tokenJSON:    jsontext.Value(`{"input_tokens":800,"output_tokens":160}`),
-		outputTokens: 160,
-		cwd:          "/fixtures/remote-project/worktrees/feature/cli",
-		gitBranch:    "feature/golden",
-	})
-	seedGoldenExportSession(t, database, goldenExportSessionSpec{
-		id: "unknown-older", project: "unknown-project", agent: "cursor",
-		startedAt: "2026-07-01T08:00:00Z",
-		endedAt:   "2026-07-01T08:05:00Z",
-		model:     goldenReportedModel,
-		costUSD:   dbtest.Ptr(money.MustParseDollars("0.0042")),
-	})
-	seedGoldenProjectIdentities(t, database)
-}
-
-func seedGoldenProjectIdentities(t *testing.T, database *db.DB) {
-	t.Helper()
-
-	ctx := t.Context()
-	for _, session := range []struct{ id, cwd string }{
-		{"remote-current", "/fixtures/remote-project/worktrees/feature/app"},
-		{"remote-yesterday", "/fixtures/remote-project/worktrees/feature/cli"},
-	} {
-		require.NoError(t, database.UpsertProjectIdentityObservation(ctx,
-			export.ProjectIdentityObservation{
-				SessionID:            session.id,
-				Project:              "remote-project",
-				Machine:              "golden-host",
-				RootPath:             session.cwd,
-				GitRemote:            "https://github.com/acme/remote-project.git",
-				SourceRecorded:       true,
-				WorktreeRelationship: export.WorktreeUnknown,
-				CheckoutState:        export.CheckoutBranch,
-				GitBranch:            "feature/golden",
-				PathExact:            true,
-				ObservedAt:           goldenFixtureNow,
-			}), "seed remote project identity")
-	}
-	require.NoError(t, database.UpsertProjectIdentityObservation(ctx,
-		export.ProjectIdentityObservation{
-			SessionID:            "path-current",
-			Project:              "path-project",
-			Machine:              "golden-host",
-			RootPath:             "/fixtures/path-project",
-			RepositoryPath:       "/fixtures/path-project",
-			WorktreeRelationship: export.WorktreeUnknown,
-			CheckoutState:        export.CheckoutUnknown,
-			PathExact:            true,
-			ObservedAt:           goldenFixtureNow,
-		}), "seed path project identity")
-	require.NoError(t, database.UpsertProjectIdentityObservation(ctx,
-		export.ProjectIdentityObservation{
-			SessionID:  "unknown-older",
-			Project:    "unknown-project",
-			Machine:    "golden-host",
-			ObservedAt: goldenFixtureNow,
-		}), "seed unknown project identity")
-}
-
-type goldenExportSessionSpec struct {
-	id           string
-	project      string
-	agent        string
-	startedAt    string
-	endedAt      string
-	model        string
-	tokenJSON    jsontext.Value
-	outputTokens int
-	costUSD      *money.Money
-	cwd          string
-	gitBranch    string
-}
-
-func seedGoldenExportSession(
-	t *testing.T, database *db.DB, spec goldenExportSessionSpec,
-) {
-	t.Helper()
-
-	session := db.Session{
-		ID:               spec.id,
-		Project:          spec.project,
-		Machine:          "golden-host",
-		Agent:            spec.agent,
-		StartedAt:        &spec.startedAt,
-		EndedAt:          &spec.endedAt,
-		CreatedAt:        spec.startedAt,
-		MessageCount:     4,
-		UserMessageCount: 2,
-		RelationshipType: "root",
-		DataVersion:      db.CurrentDataVersion(),
-		Cwd:              spec.cwd,
-		GitBranch:        spec.gitBranch,
-	}
-	if spec.outputTokens > 0 {
-		session.TotalOutputTokens = spec.outputTokens
-		session.HasTotalOutputTokens = true
-	}
-	require.NoError(t, database.UpsertSession(t.Context(), session),
-		"upsert golden session %s", spec.id)
-
-	msgs := []db.Message{
-		{
-			SessionID: spec.id, Ordinal: 0, Role: "user",
-			Content: "golden request", ContentLength: len("golden request"),
-			Timestamp: spec.startedAt,
-		},
-		{
-			SessionID: spec.id, Ordinal: 1, Role: "assistant",
-			Content: "golden response", ContentLength: len("golden response"),
-			Timestamp: addSeconds(spec.startedAt, 30), Model: spec.model,
-		},
-		{
-			SessionID: spec.id, Ordinal: 2, Role: "user",
-			Content: "follow up", ContentLength: len("follow up"),
-			Timestamp: addMinutes(spec.startedAt, 2),
-		},
-		{
-			SessionID: spec.id, Ordinal: 3, Role: "assistant",
-			Content: "done", ContentLength: len("done"),
-			Timestamp: addMinutes(spec.startedAt, 3), Model: spec.model,
-		},
-	}
-	if len(spec.tokenJSON) > 0 {
-		msgs[1].TokenUsage = spec.tokenJSON
-		msgs[1].OutputTokens = spec.outputTokens
-		msgs[1].HasOutputTokens = true
-	}
-	require.NoError(t, database.InsertMessages(t.Context(), msgs),
-		"insert golden messages %s", spec.id)
-
-	if spec.costUSD != nil {
-		ordinal := 1
-		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(),
-			spec.id, []db.UsageEvent{{
-				SessionID:      spec.id,
-				MessageOrdinal: &ordinal,
-				Source:         "provider",
-				Model:          spec.model,
-				InputTokens:    300,
-				OutputTokens:   60,
-				Cost:           spec.costUSD,
-				OccurredAt:     addMinutes(spec.startedAt, 1),
-				DedupKey:       spec.id + ":provider-usage",
-			}},
-		), "seed golden usage event %s", spec.id)
-	}
-}
-
-func setGoldenExportTimestamps(t *testing.T, dbPath string) {
-	t.Helper()
-	conn, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err, "open golden db for pricing timestamp")
-	defer func() {
-		require.NoError(t, conn.Close(), "close pricing timestamp db")
-	}()
-	_, err = conn.ExecContext(t.Context(), `
-		UPDATE model_pricing SET updated_at = ?;
-		UPDATE genai_pricing SET updated_at = ?;
-		UPDATE sessions SET local_modified_at = ?`,
-		goldenPricingUpdatedAt, goldenPricingUpdatedAt, "2026-07-03T12:00:00.123Z")
-	require.NoError(t, err, "set deterministic export timestamps")
-}
-
 func assertGoldenBytes(t *testing.T, name string, got []byte) {
 	t.Helper()
 
 	path := filepath.Join("..", "..", "testdata", "golden", name)
-	if *updateGolden {
+	if *clitest.UpdateGolden {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755),
 			"mkdir golden dir")
 		require.NoError(t, os.WriteFile(path, got, 0o644),
@@ -500,7 +248,7 @@ func assertCatalogGolden(t *testing.T, name string, got []byte) {
 		"pricing catalog row count for %s", name)
 
 	path := filepath.Join("..", "..", "testdata", "golden", name)
-	if *updateGolden {
+	if *clitest.UpdateGolden {
 		require.NoError(t, os.WriteFile(path, got, 0o644),
 			"write golden %s", name)
 		t.Logf("rewrote %s (%d bytes)", path, len(got))
@@ -603,7 +351,7 @@ func TestFetchHTTPDailyUsage(t *testing.T) {
 		assert.Equal(t, "true", r.URL.Query().Get("include_one_shot"))
 		assert.Equal(t, "true", r.URL.Query().Get("include_automated"))
 		gotAuth = r.Header.Get("Authorization")
-		writeJSONResponse(w, sampleDailyUsageJSON)
+		clitest.WriteJSONResponse(w, clitest.SampleDailyUsageJSON)
 	}))
 	defer ts.Close()
 
@@ -656,15 +404,15 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 		gotTimezones = append(gotTimezones, tz)
 		if tz == "Eastern Standard Time" {
 			w.WriteHeader(http.StatusBadRequest)
-			writeJSONResponse(w, `{"error":"invalid timezone: Eastern Standard Time"}`)
+			clitest.WriteJSONResponse(w, `{"error":"invalid timezone: Eastern Standard Time"}`)
 			return
 		}
 		if tz != expected {
 			w.WriteHeader(http.StatusBadRequest)
-			writeJSONResponse(w, `{"error":"invalid timezone: `+tz+`"}`)
+			clitest.WriteJSONResponse(w, `{"error":"invalid timezone: `+tz+`"}`)
 			return
 		}
-		writeJSONResponse(w, sampleDailyUsageJSON)
+		clitest.WriteJSONResponse(w, clitest.SampleDailyUsageJSON)
 	}))
 	t.Cleanup(ts.Close)
 
@@ -697,15 +445,15 @@ func TestUsageDateForTimezoneFallsBackToUTC(t *testing.T) {
 
 func TestRunUsageDailyDefaultsToTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	var gotTimezone string
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotTimezone = r.URL.Query().Get("timezone")
-		writeUsageStreamResponse(t, w, r, sampleDailyUsageJSON)
+		clitest.WriteUsageStreamResponse(t, w, r, clitest.SampleDailyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	captureStdout(t, func() {
+	clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{JSON: true, Offline: false})
 	})
 	assert.Equal(t, "America/New_York", gotTimezone)
@@ -713,15 +461,15 @@ func TestRunUsageDailyDefaultsToTimezoneFromTZ(t *testing.T) {
 
 func TestRunUsageStatuslineDefaultsToTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	var gotTimezone string
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotTimezone = r.URL.Query().Get("timezone")
-		writeJSONResponse(w, sampleDailyUsageJSON)
+		clitest.WriteJSONResponse(w, clitest.SampleDailyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	captureStdout(t, func() {
+	clitest.CaptureStdout(t, func() {
 		runUsageStatusline(t.Context(), UsageStatuslineConfig{JSON: true})
 	})
 	assert.Equal(t, "America/New_York", gotTimezone)
@@ -745,7 +493,7 @@ func TestFetchHTTPDailyUsageMissingProjectsDefaultsEmptyMap(t *testing.T) {
 		w http.ResponseWriter,
 		r *http.Request,
 	) {
-		writeJSONResponse(w, `{
+		clitest.WriteJSONResponse(w, `{
 			"schema_version": 1,
 			"totals": {},
 			"daily": [],
@@ -772,7 +520,7 @@ func TestFetchHTTPDailyUsagePreservesExcludedSessionFilters(t *testing.T) {
 		r *http.Request,
 	) {
 		gotQuery = r.URL.Query()
-		writeJSONResponse(w, emptyDailyUsageJSON)
+		clitest.WriteJSONResponse(w, emptyDailyUsageJSON)
 	}))
 	defer ts.Close()
 
@@ -801,7 +549,7 @@ func TestFetchHTTPDailyUsagePreservesOpenEndedRange(t *testing.T) {
 		r *http.Request,
 	) {
 		gotQuery = r.URL.RawQuery
-		writeJSONResponse(w, emptyDailyUsageJSON)
+		clitest.WriteJSONResponse(w, emptyDailyUsageJSON)
 	}))
 	defer ts.Close()
 
@@ -827,7 +575,7 @@ func TestFetchHTTPDailyUsageAllowsDefaultRangeWhenRangeEmpty(t *testing.T) {
 		r *http.Request,
 	) {
 		gotQuery = r.URL.Query()
-		writeJSONResponse(w, emptyDailyUsageJSON)
+		clitest.WriteJSONResponse(w, emptyDailyUsageJSON)
 	}))
 	defer ts.Close()
 
@@ -847,21 +595,21 @@ func TestFetchHTTPDailyUsageAllowsDefaultRangeWhenRangeEmpty(t *testing.T) {
 }
 
 func TestRunUsageDailyUsesDiscoveredDaemon(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	var gotPath string
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		assert.Equal(t, "2026-06-01", r.URL.Query().Get("from"))
 		assert.Equal(t, "2026-06-02", r.URL.Query().Get("to"))
 		assert.Equal(t, "true", r.URL.Query().Get("no_default_range"))
 		assert.Equal(t, "false", r.URL.Query().Get("breakdowns"))
 		assert.Equal(t, "true", r.URL.Query().Get("session_counts"))
-		writeUsageStreamResponse(t, w, r, sampleDailyUsageJSON)
+		clitest.WriteUsageStreamResponse(t, w, r, clitest.SampleDailyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON:     true,
 			Since:    "2026-06-01",
@@ -872,24 +620,24 @@ func TestRunUsageDailyUsesDiscoveredDaemon(t *testing.T) {
 
 	assert.Equal(t, "/api/v1/usage/summary/stream", gotPath)
 	assert.Contains(t, out, `"microdollars": 420000`)
-	assertNoLocalSessionsDB(t, dataDir)
+	clitest.AssertNoLocalSessionsDB(t, dataDir)
 }
 
 // TestRunUsageDailyResolvesDurationSince proves a duration --since (e.g.
 // "14d") is resolved to a concrete YYYY-MM-DD before it reaches the query
 // layer, not forwarded verbatim.
 func TestRunUsageDailyResolvesDurationSince(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	var gotFrom string
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotFrom = r.URL.Query().Get("from")
 		assert.Equal(t, "true", r.URL.Query().Get("no_default_range"))
-		writeUsageStreamResponse(t, w, r, sampleDailyUsageJSON)
+		clitest.WriteUsageStreamResponse(t, w, r, clitest.SampleDailyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	_ = captureStdout(t, func() {
+	_ = clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON:     true,
 			Since:    "14d",
@@ -903,7 +651,7 @@ func TestRunUsageDailyResolvesDurationSince(t *testing.T) {
 	assert.NotEqual(t, "14d", gotFrom, "duration should be resolved, not forwarded")
 	assert.Regexp(t, `^\d{4}-\d{2}-\d{2}$`, gotFrom,
 		"duration --since should resolve to a concrete YYYY-MM-DD date")
-	assertNoLocalSessionsDB(t, dataDir)
+	clitest.AssertNoLocalSessionsDB(t, dataDir)
 }
 
 // Without a daemon, a usage query syncs sessions itself. Tool output that
@@ -941,7 +689,7 @@ func TestEnsureFreshDataLeavesOutBlockedToolOutput(t *testing.T) {
 			require.Equal(t, tc.rebuild, database.NeedsResync())
 
 			ensureFreshData(t.Context(), config.Config{
-				DataDir:                        runtimeTestDir(t),
+				DataDir:                        runtimetest.RuntimeTestDir(t),
 				AgentDirs:                      map[parser.AgentType][]string{parser.AgentClaude: {root}},
 				ResultContentBlockedCategories: []string{"Read"},
 			}, database, false)
@@ -1049,35 +797,35 @@ func TestResolveUsageWindowUsesReportTimezone(t *testing.T) {
 }
 
 func TestRunUsageDailyTableSkipsDaemonSessionCounts(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	var gotSessionCounts string
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotSessionCounts = r.URL.Query().Get("session_counts")
-		writeUsageStreamResponse(t, w, r, sampleDailyUsageJSON)
+		clitest.WriteUsageStreamResponse(t, w, r, clitest.SampleDailyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{Timezone: "UTC"})
 	})
 
 	assert.Equal(t, "false", gotSessionCounts)
 	assert.Contains(t, out, "TOTAL")
-	assertNoLocalSessionsDB(t, dataDir)
+	clitest.AssertNoLocalSessionsDB(t, dataDir)
 }
 
 func TestRunUsageDailyBreakdownUsesDaemonBreakdowns(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	var gotBreakdowns string
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotBreakdowns = r.URL.Query().Get("breakdowns")
-		writeUsageStreamResponse(t, w, r, sampleDailyUsageJSON)
+		clitest.WriteUsageStreamResponse(t, w, r, clitest.SampleDailyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	_ = captureStdout(t, func() {
+	_ = clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON:      true,
 			Breakdown: true,
@@ -1086,20 +834,20 @@ func TestRunUsageDailyBreakdownUsesDaemonBreakdowns(t *testing.T) {
 	})
 
 	assert.Equal(t, "true", gotBreakdowns)
-	assertNoLocalSessionsDB(t, dataDir)
+	clitest.AssertNoLocalSessionsDB(t, dataDir)
 }
 
 func TestRunUsageDailyDefaultRangeUsesDaemonDefaults(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	var gotQuery url.Values
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.Query()
-		writeUsageStreamResponse(t, w, r, sampleDailyUsageJSON)
+		clitest.WriteUsageStreamResponse(t, w, r, clitest.SampleDailyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON:     true,
 			Timezone: "UTC",
@@ -1110,20 +858,20 @@ func TestRunUsageDailyDefaultRangeUsesDaemonDefaults(t *testing.T) {
 	assert.NotContains(t, gotQuery, "from")
 	assert.NotContains(t, gotQuery, "to")
 	assert.Contains(t, out, `"microdollars": 420000`)
-	assertNoLocalSessionsDB(t, dataDir)
+	clitest.AssertNoLocalSessionsDB(t, dataDir)
 }
 
 func TestRunUsageDailyAllPreservesEmptyRangeWithDiscoveredDaemon(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	var gotQuery url.Values
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.Query()
-		writeUsageStreamResponse(t, w, r, totalCostOnlyUsageJSON)
+		clitest.WriteUsageStreamResponse(t, w, r, totalCostOnlyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON:     true,
 			All:      true,
@@ -1135,20 +883,20 @@ func TestRunUsageDailyAllPreservesEmptyRangeWithDiscoveredDaemon(t *testing.T) {
 	assert.NotContains(t, gotQuery, "from")
 	assert.NotContains(t, gotQuery, "to")
 	assert.Contains(t, out, `"microdollars": 420000`)
-	assertNoLocalSessionsDB(t, dataDir)
+	clitest.AssertNoLocalSessionsDB(t, dataDir)
 }
 
 func TestRunUsageDailyNoSyncUsesDiscoveredDaemon(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	var gotPath string
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
-		writeUsageStreamResponse(t, w, r, totalCostOnlyUsageJSON)
+		clitest.WriteUsageStreamResponse(t, w, r, totalCostOnlyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON:     true,
 			NoSync:   true,
@@ -1160,18 +908,18 @@ func TestRunUsageDailyNoSyncUsesDiscoveredDaemon(t *testing.T) {
 
 	assert.Equal(t, "/api/v1/usage/summary/stream", gotPath)
 	assert.Contains(t, out, `"microdollars": 420000`)
-	assertNoLocalSessionsDB(t, dataDir)
+	clitest.AssertNoLocalSessionsDB(t, dataDir)
 }
 
 func TestRunUsageDailyOfflineUsesReadOnlyDBWhenWriteLockHeld(t *testing.T) {
-	dataDir := setupGoldenStatsDataDir(t)
-	writeCustomModelPricingConfig(t, dataDir)
+	dataDir := clitest.SetupGoldenStatsDataDir(t)
+	clitest.WriteCustomModelPricingConfig(t, dataDir)
 
-	lock, err := acquireWriteOwnerLock(t.Context(), dataDir)
+	lock, err := runtimestate.AcquireWriteOwnerLock(t.Context(), dataDir)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lock.Close()) }()
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON:     true,
 			Offline:  true,
@@ -1222,15 +970,15 @@ func TestApplyFallbackPricingPreservesReadOnlyLongContextBands(t *testing.T) {
 }
 
 func TestArchiveQueryBackendOfflineSkipsDaemonForDailyUsage(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	copyGoldenFixtureDB(t, sessionsDBPath(dataDir))
+	dataDir := clitest.NewAgentDataDir(t)
+	clitest.CopyGoldenFixtureDB(t, clitest.SessionsDBPath(dataDir))
 
 	var called bool
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		w.WriteHeader(http.StatusInternalServerError)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
 	backend := resolveTestArchiveQueryBackend(t, defaultArchiveQueryPolicy(
 		func(p *archiveQueryPolicy) {
@@ -1244,7 +992,7 @@ func TestArchiveQueryBackendOfflineSkipsDaemonForDailyUsage(t *testing.T) {
 
 func TestLocalArchiveQueryDailyUsageAppliesDefaultRange(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  "test-model",
 		InputPerMTok:  money.MustParseDollars("1"),
@@ -1315,14 +1063,14 @@ func TestLocalArchiveQueryDailyUsageAppliesDefaultRange(t *testing.T) {
 }
 
 func TestUsageDailyJSONIncludesExportMetadata(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	fallbackModel := fallbackPricedModel(t)
+	fallbackModel := clitest.FallbackPricedModel(t)
 	require.NoError(t, pricingrefresh.SeedFallback(database))
-	seedUsageDailyExportMetadataFixture(t, database, fallbackModel)
+	clitest.SeedUsageDailyExportMetadataFixture(t, database, fallbackModel)
 	require.NoError(t, database.Close())
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON: true, Since: "2026-06-01", Until: "2026-06-01",
 			Timezone: "UTC", Offline: true, NoSync: true,
@@ -1362,7 +1110,7 @@ func TestUsageDailyJSONIncludesExportMetadata(t *testing.T) {
 }
 
 func TestUsageDailyJSONPricesCodexAutoReviewAsLuna(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, pricingrefresh.SeedFallback(database))
 	started := "2026-10-01T12:00:00Z"
@@ -1379,7 +1127,7 @@ func TestUsageDailyJSONPricesCodexAutoReviewAsLuna(t *testing.T) {
 	}}))
 	require.NoError(t, database.Close())
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON: true, Breakdown: true, Since: "2026-10-01",
 			Until: "2026-10-01", Timezone: "UTC", Offline: true, NoSync: true,
@@ -1400,45 +1148,6 @@ func TestUsageDailyJSONPricesCodexAutoReviewAsLuna(t *testing.T) {
 	require.Len(t, resolutions, 1)
 	assert.Equal(t, "gpt-5.6-luna", resolutions[0].PricedModel)
 	assert.NotNil(t, resolutions[0].MatchedPattern)
-}
-
-func seedUsageDailyExportMetadataFixture(
-	t *testing.T, database *db.DB, fallbackModel string,
-) {
-	t.Helper()
-
-	started := "2026-06-01T10:00:00Z"
-	ended := "2026-06-01T10:05:00Z"
-	for _, id := range []string{"reported-cost", "fallback-cost"} {
-		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-			ID: "usage-meta-" + id, Project: "shared-project",
-			Machine: "test", Agent: "codex", StartedAt: &started,
-			EndedAt: &ended, CreatedAt: started, MessageCount: 2,
-			UserMessageCount: 1, RelationshipType: "root", DataVersion: 1,
-		}))
-	}
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
-		{
-			SessionID: "usage-meta-reported-cost", Ordinal: 0,
-			Role: "assistant", Timestamp: started, Model: "gpt-5.1",
-		},
-		{
-			SessionID: "usage-meta-fallback-cost", Ordinal: 0,
-			Role: "assistant", Timestamp: started, Model: fallbackModel,
-			TokenUsage: jsontext.Value(`{"input_tokens":200,"output_tokens":100}`),
-		},
-	}))
-	cost := money.MustParseDollars("0.25")
-	ordinal := 1
-	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(),
-		"usage-meta-reported-cost", []db.UsageEvent{{
-			SessionID: "usage-meta-reported-cost", MessageOrdinal: &ordinal,
-			Source: "session", Model: "gpt-5.1", InputTokens: 100,
-			OutputTokens: 50, Cost: &cost,
-			OccurredAt: "2026-06-01T10:01:00Z",
-			DedupKey:   "usage-meta-reported-cost:event",
-		}},
-	))
 }
 
 func TestFormatDailyUsageJSON(t *testing.T) {
@@ -1617,7 +1326,7 @@ func TestNewUsageCursorCommandUsesConfigFallbacksAndSharedPagination(t *testing.
 		"--until", "2026-05-14",
 		"--page-size", "1",
 	})
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		require.NoError(t, cmd.Execute(), "Execute")
 	})
 	assert.Contains(t, out, "Fetched 2 Cursor usage events into the archive")
@@ -1695,7 +1404,7 @@ func TestNewUsageCursorCommandUsesConfigFallbacksAndSharedPagination(t *testing.
 
 func cursorUsageTestDataDir(t *testing.T) string {
 	t.Helper()
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("cursor_admin_api_key = 'key'\n"), 0o600))
 	return dataDir
 }
@@ -1799,7 +1508,7 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			}))
 			defer server.Close()
 			var syncErr error
-			stdout := captureStdout(t, func() {
+			stdout := clitest.CaptureStdout(t, func() {
 				syncErr = syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28")
 			})
 			if tc.secondFails || tc.rosterFails {
@@ -2140,93 +1849,12 @@ func TestNewUsageCursorCommandExplicitMemberFilterDoesNotReuseConfigSibling(t *t
 	}
 }
 
-// sampleDailyUsageJSON is a full usage summary body with a single day and
-// non-zero totals, shared by the HTTP and daemon usage tests.
-const sampleDailyUsageJSON = `{
-	"unpricedModels": ["gpt-5.1"],
-	"schema_version": 6,
-	"from": "2026-06-01",
-	"to": "2026-06-02",
-	"pricing": {
-		"source": "embedded",
-		"table_version": "test",
-		"latest_row_updated_at": null,
-		"custom_override_count": 0,
-		"effective_row_count": 1,
-		"digest": "test-digest",
-		"cost_source": "reported",
-		"fallback": {"used": false, "models": []},
-		"models": {
-			"gpt-5.1": {
-				"cost_source": "reported",
-				"resolutions": [{
-					"priced_model": "gpt-5.1",
-					"matched_pattern": "gpt-5.1",
-					"input_cost_per_mtok": {"microdollars": 1000000},
-					"output_cost_per_mtok": {"microdollars": 2000000},
-					"cache_write_cost_per_mtok": {"microdollars": 3000000},
-					"cache_read_cost_per_mtok": {"microdollars": 4000000},
-					"cost_source": "reported"
-				}]
-			}
-		}
-	},
-	"projects": {
-		"pl1:fixture": {
-			"display_label": "proj",
-			"resolution": "unknown"
-		}
-	},
-	"totals": {
-		"inputTokens": 10,
-		"outputTokens": 20,
-		"totalCost": {"microdollars": 420000}
-	},
-	"daily": [{
-		"date": "2026-06-01",
-		"inputTokens": 10,
-		"outputTokens": 20,
-		"totalCost": {"microdollars": 420000},
-		"modelsUsed": ["gpt-5.1"]
-	}],
-	"sessionCounts": {
-		"total": 1,
-		"byProject": {"proj": 1},
-		"byAgent": {"codex": 1}
-	}
-}`
-
 // emptyDailyUsageJSON is an empty usage summary used when the test only
 // inspects the outbound request.
 const emptyDailyUsageJSON = `{"totals":{},"daily":[]}`
 
 // totalCostOnlyUsageJSON carries a non-zero total cost but no daily rows.
 const totalCostOnlyUsageJSON = `{"totals":{"totalCost":{"microdollars":420000}},"daily":[]}`
-
-// newAgentDataDir creates a temp data dir and points AGENTSVIEW_DATA_DIR at it.
-func newAgentDataDir(t *testing.T) string {
-	t.Helper()
-	dir := testDataDir(t)
-	return dir
-}
-
-// sessionsDBPath returns the canonical sessions.db path under dataDir.
-func sessionsDBPath(dataDir string) string {
-	return filepath.Join(dataDir, "sessions.db")
-}
-
-// assertNoLocalSessionsDB fails if a local sessions.db was created, which would
-// mean a remote/daemon path unexpectedly opened a local database.
-func assertNoLocalSessionsDB(t *testing.T, dataDir string) {
-	t.Helper()
-	assert.NoFileExists(t, sessionsDBPath(dataDir))
-}
-
-// writeJSONResponse writes body as a JSON HTTP response.
-func writeJSONResponse(w http.ResponseWriter, body string) {
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(body))
-}
 
 // zeroTotalsCopilotUsageJSON is a daily-usage summary with sessions present
 // but zero token/cost totals — the "no token data" case.
@@ -2237,13 +1865,13 @@ const zeroTotalsCopilotUsageJSON = `{
 }`
 
 func TestRunUsageDailyHintsNoTokenDataForCopilot(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
-		writeUsageStreamResponse(t, w, r, zeroTotalsCopilotUsageJSON)
+	dataDir := clitest.NewAgentDataDir(t)
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		clitest.WriteUsageStreamResponse(t, w, r, zeroTotalsCopilotUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	stderr := captureStderr(t, func() {
+	stderr := clitest.CaptureStderr(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{Agent: "copilot", Timezone: "UTC"})
 	})
 
@@ -2252,13 +1880,13 @@ func TestRunUsageDailyHintsNoTokenDataForCopilot(t *testing.T) {
 }
 
 func TestRunUsageDailyNoHintWithoutAgentFilter(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
-		writeUsageStreamResponse(t, w, r, zeroTotalsCopilotUsageJSON)
+	dataDir := clitest.NewAgentDataDir(t)
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		clitest.WriteUsageStreamResponse(t, w, r, zeroTotalsCopilotUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	stderr := captureStderr(t, func() {
+	stderr := clitest.CaptureStderr(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{Timezone: "UTC"})
 	})
 
@@ -2266,13 +1894,13 @@ func TestRunUsageDailyNoHintWithoutAgentFilter(t *testing.T) {
 }
 
 func TestRunUsageDailyNoHintWhenDataPresent(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
-		writeUsageStreamResponse(t, w, r, sampleDailyUsageJSON)
+	dataDir := clitest.NewAgentDataDir(t)
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		clitest.WriteUsageStreamResponse(t, w, r, clitest.SampleDailyUsageJSON)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	stderr := captureStderr(t, func() {
+	stderr := clitest.CaptureStderr(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{Agent: "codex", Timezone: "UTC"})
 	})
 

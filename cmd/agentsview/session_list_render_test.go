@@ -8,17 +8,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
-// renderNow is the reference clock the table tests render against.
-var renderNow = time.Date(2026, 6, 19, 23, 18, 0, 0, time.UTC)
-
 func TestHumanizeSessionAge(t *testing.T) {
 	t.Parallel()
 	mk := func(d time.Duration) db.Session {
-		return db.Session{EndedAt: new(renderNow.Add(-d).Format(time.RFC3339))}
+		return db.Session{EndedAt: new(clitest.RenderNow.Add(-d).Format(time.RFC3339))}
 	}
 	tests := []struct {
 		name string
@@ -42,19 +40,19 @@ func TestHumanizeSessionAge(t *testing.T) {
 		},
 		{
 			"future clock skew reads as now",
-			db.Session{EndedAt: new(renderNow.Add(5 * time.Second).Format(time.RFC3339))},
+			db.Session{EndedAt: new(clitest.RenderNow.Add(5 * time.Second).Format(time.RFC3339))},
 			"now",
 		},
 		{
 			"RFC3339Nano timestamp parses",
-			db.Session{EndedAt: new(renderNow.Add(-time.Hour).Format(time.RFC3339Nano))},
+			db.Session{EndedAt: new(clitest.RenderNow.Add(-time.Hour).Format(time.RFC3339Nano))},
 			"1h",
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, humanizeSessionAge(tc.sess, renderNow))
+			assert.Equal(t, tc.want, humanizeSessionAge(tc.sess, clitest.RenderNow))
 		})
 	}
 }
@@ -67,18 +65,18 @@ func TestHumanizeAgeRelative(t *testing.T) {
 		wantStr string
 		wantOK  bool
 	}{
-		{"future skew reads as now", renderNow.Add(5 * time.Second), "now", true},
-		{"seconds", renderNow.Add(-30 * time.Second), "30s", true},
-		{"minutes", renderNow.Add(-5 * time.Minute), "5m", true},
-		{"hours", renderNow.Add(-3 * time.Hour), "3h", true},
-		{"days", renderNow.Add(-2 * 24 * time.Hour), "2d", true},
-		{"a week or more returns not-ok", renderNow.Add(-7 * 24 * time.Hour), "", false},
-		{"long past returns not-ok", renderNow.Add(-90 * 24 * time.Hour), "", false},
+		{"future skew reads as now", clitest.RenderNow.Add(5 * time.Second), "now", true},
+		{"seconds", clitest.RenderNow.Add(-30 * time.Second), "30s", true},
+		{"minutes", clitest.RenderNow.Add(-5 * time.Minute), "5m", true},
+		{"hours", clitest.RenderNow.Add(-3 * time.Hour), "3h", true},
+		{"days", clitest.RenderNow.Add(-2 * 24 * time.Hour), "2d", true},
+		{"a week or more returns not-ok", clitest.RenderNow.Add(-7 * 24 * time.Hour), "", false},
+		{"long past returns not-ok", clitest.RenderNow.Add(-90 * 24 * time.Hour), "", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, ok := humanizeAgeRelative(tc.t, renderNow)
+			got, ok := humanizeAgeRelative(tc.t, clitest.RenderNow)
 			assert.Equal(t, tc.wantOK, ok)
 			assert.Equal(t, tc.wantStr, got)
 		})
@@ -94,17 +92,17 @@ func TestIsSessionRecentlyActive(t *testing.T) {
 	}{
 		{
 			"just now",
-			db.Session{EndedAt: new(renderNow.Add(-time.Minute).Format(time.RFC3339))},
+			db.Session{EndedAt: new(clitest.RenderNow.Add(-time.Minute).Format(time.RFC3339))},
 			true,
 		},
 		{
 			"future clock skew counts as active",
-			db.Session{EndedAt: new(renderNow.Add(5 * time.Second).Format(time.RFC3339))},
+			db.Session{EndedAt: new(clitest.RenderNow.Add(5 * time.Second).Format(time.RFC3339))},
 			true,
 		},
 		{
 			"beyond the window",
-			db.Session{EndedAt: new(renderNow.Add(-30 * time.Minute).Format(time.RFC3339))},
+			db.Session{EndedAt: new(clitest.RenderNow.Add(-30 * time.Minute).Format(time.RFC3339))},
 			false,
 		},
 		{"no timestamp", db.Session{}, false},
@@ -112,7 +110,7 @@ func TestIsSessionRecentlyActive(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, isSessionRecentlyActive(tc.sess, renderNow))
+			assert.Equal(t, tc.want, isSessionRecentlyActive(tc.sess, clitest.RenderNow))
 		})
 	}
 }
@@ -122,19 +120,19 @@ func TestSessionActivityTimeCreatedAtFallback(t *testing.T) {
 	// A session with only created_at (no ended_at/started_at) can be
 	// returned by --resume because the backend active_since filter falls
 	// back to created_at; AGE/the marker must agree by using it too.
-	created := renderNow.Add(-2 * time.Minute)
+	created := clitest.RenderNow.Add(-2 * time.Minute)
 	s := db.Session{CreatedAt: created.Format(time.RFC3339)}
 	got := sessionActivityTime(s)
 	assert.False(t, got.IsZero(), "created_at must be the final fallback")
 	assert.WithinDuration(t, created, got, time.Second)
-	assert.True(t, isSessionRecentlyActive(s, renderNow),
+	assert.True(t, isSessionRecentlyActive(s, clitest.RenderNow),
 		"a recently-created session must render as active for --resume")
 
 	// ended_at still takes precedence over created_at.
-	ended := renderNow.Add(-time.Minute)
+	ended := clitest.RenderNow.Add(-time.Minute)
 	s2 := db.Session{
 		EndedAt:   new(ended.Format(time.RFC3339)),
-		CreatedAt: renderNow.Add(-time.Hour).Format(time.RFC3339),
+		CreatedAt: clitest.RenderNow.Add(-time.Hour).Format(time.RFC3339),
 	}
 	assert.WithinDuration(t, ended, sessionActivityTime(s2), time.Second)
 }
@@ -243,7 +241,7 @@ func TestPrintSessionListHuman(t *testing.T) {
 	const home = "/home/u"
 	var out bytes.Buffer
 	require.NoError(t, printSessionListHuman(
-		&out, listFixture(home), renderNow, home))
+		&out, listFixture(home), clitest.RenderNow, home))
 	s := out.String()
 
 	// Header carries the enriched columns, with ID restored as the first
@@ -282,7 +280,7 @@ func TestPrintSessionListHumanNextCursor(t *testing.T) {
 	list := listFixture("/home/u")
 	list.NextCursor = "opaque-token"
 	var out bytes.Buffer
-	require.NoError(t, printSessionListHuman(&out, list, renderNow, "/home/u"))
+	require.NoError(t, printSessionListHuman(&out, list, clitest.RenderNow, "/home/u"))
 	assert.Contains(t, out.String(), "More results: --cursor opaque-token")
 }
 
@@ -290,7 +288,7 @@ func TestPrintSessionListHumanEmpty(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
 	require.NoError(t, printSessionListHuman(
-		&out, &service.SessionList{}, renderNow, "/home/u"))
+		&out, &service.SessionList{}, clitest.RenderNow, "/home/u"))
 	assert.Equal(t, "(no sessions)\n", out.String())
 }
 
@@ -305,7 +303,7 @@ func TestPrintSessionListHumanSanitizesUntrustedFields(t *testing.T) {
 		}},
 	}
 	var out bytes.Buffer
-	require.NoError(t, printSessionListHuman(&out, list, renderNow, "/home/u"))
+	require.NoError(t, printSessionListHuman(&out, list, clitest.RenderNow, "/home/u"))
 	s := out.String()
 	assert.NotContains(t, s, "\x1b")
 	assert.NotContains(t, s, "\x07")

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 )
 
@@ -54,7 +55,7 @@ func pushRuntimeServer(
 	pushHandler http.HandlerFunc,
 ) *httptest.Server {
 	t.Helper()
-	return daemonRouteTestServer(t, map[string]http.HandlerFunc{
+	return runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 		pushPath: pushHandler,
 	})
 }

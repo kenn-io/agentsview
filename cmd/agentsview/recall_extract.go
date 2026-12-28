@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -208,7 +209,7 @@ const extractReconcileDebounce = 2 * time.Second
 // direct writer or a resync swapping the database underneath it.
 func openWritableExtractDB(
 	ctx context.Context, cfg config.Config, extractionRun bool,
-) (*db.DB, *writeOwnerLock, error) {
+) (*db.DB, *runtimestate.WriteOwnerLock, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
 	}

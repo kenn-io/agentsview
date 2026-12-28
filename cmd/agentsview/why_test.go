@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -21,14 +22,14 @@ import (
 )
 
 func TestWhyRemoteArchive(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("remote-token\n"), 0o600))
 	const fullSHA = "abc1234567890123456789012345678901234567"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer remote-token", r.Header.Get("Authorization"))
 		if r.URL.Path == "/api/v1/version" {
-			writeJSONResponse(w, `{"version":"test","api_version":35}`)
+			clitest.WriteJSONResponse(w, `{"version":"test","api_version":35}`)
 			return
 		}
 		var body struct {
@@ -38,10 +39,10 @@ func TestWhyRemoteArchive(t *testing.T) {
 		assert.NoError(t, json.UnmarshalRead(r.Body, &body))
 		assert.Equal(t, []string{"abc1234"}, body.SHAs)
 		assert.Equal(t, "https://github.com/example/app.git", body.Origin)
-		writeJSONResponse(w, `{"commits":[{"sha":"abc1234","links":[{"session_id":"remote-session","sha":"`+fullSHA+`","branch":"main","subject":"Remote change","repository":"/work/example","origin":"github.com/example/app","message_ordinal":1,"call_index":0,"tool_use_id":"remote-commit","committed_at":"2026-01-02T03:04:05Z","source":"transcript","missing":false,"ambiguous":false,"turn":{"ordinal":0,"text":"Make the remote change"}}]}]}`)
+		clitest.WriteJSONResponse(w, `{"commits":[{"sha":"abc1234","links":[{"session_id":"remote-session","sha":"`+fullSHA+`","branch":"main","subject":"Remote change","repository":"/work/example","origin":"github.com/example/app","message_ordinal":1,"call_index":0,"tool_use_id":"remote-commit","committed_at":"2026-01-02T03:04:05Z","source":"transcript","missing":false,"ambiguous":false,"turn":{"ordinal":0,"text":"Make the remote change"}}]}]}`)
 	}))
 	t.Cleanup(server.Close)
-	out, err := executeCommand(newRootCommand(), "why", "--commit", "abc1234", "--origin", "https://github.com/example/app.git", "--server", server.URL, "--server-token-file", tokenFile, "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", "abc1234", "--origin", "https://github.com/example/app.git", "--server", server.URL, "--server-token-file", tokenFile, "--json")
 	require.NoError(t, err)
 	got := decodeCLIJSON[whyResult](t, out)
 	require.Len(t, got.Commits, 1)
@@ -50,15 +51,15 @@ func TestWhyRemoteArchive(t *testing.T) {
 	assert.Equal(t, fullSHA, got.Commits[0].Links[0].SHA)
 	assert.Equal(t, "github.com/example/app", got.Commits[0].Links[0].Origin)
 	assert.True(t, strings.HasSuffix(out, "\n"), "JSON output must end with a newline")
-	assertNoLocalSessionsDB(t, dataDir)
+	clitest.AssertNoLocalSessionsDB(t, dataDir)
 }
 
 func TestWhyPGArchive(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 	pgDB := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "pg.db"))
 	stub := stubPGReadStore(t, pgDB)
-	out, err := executeCommand(newRootCommand(), "why", "--commit", "abc1234", "--pg", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", "abc1234", "--pg", "--json")
 	require.NoError(t, err)
 	got := decodeCLIJSON[whyResult](t, out)
 	require.Len(t, got.Commits, 1)
@@ -66,17 +67,17 @@ func TestWhyPGArchive(t *testing.T) {
 	assert.True(t, stub.Opened)
 	assert.Equal(t, "postgres://example.test/agentsview", stub.PG.URL)
 	assert.True(t, stub.CleanupCalled)
-	assertNoLocalSessionsDB(t, dataDir)
+	clitest.AssertNoLocalSessionsDB(t, dataDir)
 }
 
 func TestWhyWriteFailure(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSession(t, dataDir, "claude:writer", "project-a")
 	for _, format := range []string{"human", "json"} {
 		t.Run(format, func(t *testing.T) {
 			sentinel := errors.New("output unavailable")
 			root := newRootCommand()
-			root.SetOut(&failingRawSyncWriter{err: sentinel})
+			root.SetOut(&clitest.FailingRawSyncWriter{Err: sentinel})
 			root.SetArgs([]string{"why", "--commit", "abcdef1234", "--format", format})
 			require.ErrorIs(t, root.Execute(), sentinel)
 		})
@@ -86,9 +87,9 @@ func TestWhyWriteFailure(t *testing.T) {
 func TestWhyHumanCommitEvidence(t *testing.T) {
 	for _, state := range []string{"active", "trashed", "deleted"} {
 		t.Run(state, func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			seedSession(t, dataDir, "s-commit", "project-a")
-			d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+			d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = d.Close() })
 			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
@@ -106,7 +107,7 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 				require.NoError(t, d.DeleteSession(t.Context(), "s-commit"))
 			}
 			require.NoError(t, d.Close())
-			out, err := executeCommand(newRootCommand(), "why", "--commit", "abc1234")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", "abc1234")
 			require.NoError(t, err)
 			assert.Contains(t, out, "commit message  s-commit  /work/example  Fix parser")
 			assert.Contains(t, out, "feature/parser")
@@ -127,9 +128,9 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 }
 
 func TestWhyHumanCommitMessageEvidence(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSession(t, dataDir, "s-commit", "project-a")
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
@@ -143,14 +144,14 @@ func TestWhyHumanCommitMessageEvidence(t *testing.T) {
 	require.NoError(t, d.Close())
 
 	t.Run("nearby message is an estimated prompt", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(), "why", "--commit", strings.Repeat("e", 12))
+		out, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", strings.Repeat("e", 12))
 		require.NoError(t, err)
 		assert.Contains(t, out, "  commit message  s-commit  repo  Editor commit")
 		assert.Contains(t, out, "2026-10-30T10:10:00Z  message 0\n")
 		assert.Contains(t, out, "    Fix the parser (estimated)\n")
 	})
 	t.Run("no nearby message omits unknown positions", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(), "why", "--commit", strings.Repeat("f", 12))
+		out, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", strings.Repeat("f", 12))
 		require.NoError(t, err)
 		assert.Contains(t, out, "  commit message  s-commit  repo  Idle commit")
 		assert.Contains(t, out, "2026-10-30T12:00:00Z\n")
@@ -212,11 +213,11 @@ func TestWhyRecordedPrompts(t *testing.T) {
 	require.NoError(t, err)
 	secondSHA := strings.TrimSpace(string(out))
 
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSession(t, dataDir, "recorded", "project-a")
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
-	recordFixtureInstallation(t, d)
+	clitest.RecordFixtureInstallation(t, d)
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "recorded", Ordinal: 0, Role: "user", Content: "Change the second line", Timestamp: "2026-01-02T03:00:00Z"},
 		{SessionID: "recorded", Ordinal: 1, Role: "user", Content: "Indent the third line", Timestamp: "2026-01-02T03:10:00Z"},
@@ -229,7 +230,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 	require.NoError(t, d.Close())
 	t.Chdir(repo)
 	t.Run("JSON links match commits", func(t *testing.T) {
-		outText, err := executeCommand(newRootCommand(), "why", "file.go:2-3", "--format", "json")
+		outText, err := clitest.ExecuteCommand(newRootCommand(), "why", "file.go:2-3", "--format", "json")
 		require.NoError(t, err)
 		got := decodeCLIJSON[whyResult](t, outText)
 		require.Len(t, got.Commits, 2)
@@ -246,7 +247,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(path, []byte("first\nchanged\n    third\nuncommitted\n"), 0o600))
 	t.Run("JSON uncommitted lines", func(t *testing.T) {
-		outText, err := executeCommand(newRootCommand(), "why", "file.go", "--json")
+		outText, err := clitest.ExecuteCommand(newRootCommand(), "why", "file.go", "--json")
 		require.NoError(t, err)
 		got := decodeCLIJSON[whyResult](t, outText)
 		require.NotNil(t, got.Uncommitted)
@@ -254,12 +255,12 @@ func TestWhyRecordedPrompts(t *testing.T) {
 	})
 
 	t.Run("human output uses stdout", func(t *testing.T) {
-		outText, err := executeCommand(newRootCommand(), "why", "file.go:2")
+		outText, err := clitest.ExecuteCommand(newRootCommand(), "why", "file.go:2")
 		require.NoError(t, err)
 		assert.Contains(t, outText, "Change second line  (1 line)")
 		var stdout string
-		stderr := captureStderr(t, func() {
-			stdout = captureStdout(t, func() {
+		stderr := clitest.CaptureStderr(t, func() {
+			stdout = clitest.CaptureStdout(t, func() {
 				// Leave Cobra's output unset to exercise the CLI's default streams.
 				root := newRootCommand()
 				root.SetArgs([]string{"why", "file.go"})
@@ -276,7 +277,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 
 	t.Chdir(t.TempDir())
 	t.Run("commit JSON shape", func(t *testing.T) {
-		outText, err := executeCommand(newRootCommand(), "why", "--commit", firstSHA[:7], "--json")
+		outText, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", firstSHA[:7], "--json")
 		require.NoError(t, err)
 		got := decodeCLIJSON[whyResult](t, outText)
 		require.Len(t, got.Commits, 1)
@@ -291,7 +292,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 		assert.NotContains(t, shape.Commits[0], "subject")
 	})
 	t.Run("absolute path outside checkout", func(t *testing.T) {
-		outText, err := executeCommand(newRootCommand(), "why", path+":2-3", "--json")
+		outText, err := clitest.ExecuteCommand(newRootCommand(), "why", path+":2-3", "--json")
 		require.NoError(t, err)
 		got := decodeCLIJSON[whyResult](t, outText)
 		assert.Len(t, got.Commits, 2)
@@ -309,11 +310,11 @@ func TestWhyRecordedPrompts(t *testing.T) {
 		runGit(t, otherRepo, "commit", "-qm", "Unrelated file")
 		subdir := filepath.Join(repo, "subdir")
 		require.NoError(t, os.Mkdir(subdir, 0o700))
-		requireSymlinkOrSkip(t, subdir, filepath.Join(otherRepo, "link"))
+		clitest.RequireSymlinkOrSkip(t, subdir, filepath.Join(otherRepo, "link"))
 		t.Chdir(otherRepo)
 
 		// Keep .. intact so the filesystem traverses the symlink first.
-		outText, err := executeCommand(newRootCommand(), "why", "link/../file.go:2-3", "--json")
+		outText, err := clitest.ExecuteCommand(newRootCommand(), "why", "link/../file.go:2-3", "--json")
 		require.NoError(t, err)
 		got := decodeCLIJSON[whyResult](t, outText)
 		require.Len(t, got.Commits, 2)
@@ -321,10 +322,10 @@ func TestWhyRecordedPrompts(t *testing.T) {
 		assert.Equal(t, secondSHA, got.Commits[1].SHA)
 	})
 	t.Run("argument validation", func(t *testing.T) {
-		_, err := executeCommand(newRootCommand(), "why", "--commit", "invalid")
+		_, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", "invalid")
 		require.ErrorContains(t, err, db.ErrInvalidCommitSHA.Error())
 		for _, args := range [][]string{{"why"}, {"why", "file.go", "--commit", firstSHA}} {
-			_, err := executeCommand(newRootCommand(), args...)
+			_, err := clitest.ExecuteCommand(newRootCommand(), args...)
 			require.ErrorContains(t, err, "exactly one")
 		}
 	})
@@ -332,10 +333,10 @@ func TestWhyRecordedPrompts(t *testing.T) {
 
 func TestWhyOriginScoping(t *testing.T) {
 	const sha = "cecb2d36b4af8f708cf5e67437bb182b4fb66f50"
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSession(t, dataDir, "sess-a", "repo-a")
 	seedSession(t, dataDir, "sess-b", "repo-b")
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/repo-a", "https://github.com/example/repo-a.git", []gitlog.TrailerCommit{{
@@ -348,7 +349,7 @@ func TestWhyOriginScoping(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	outText, err := executeCommand(newRootCommand(), "why", "--commit", sha, "--origin", "git@github.com:example/repo-b.git", "--json")
+	outText, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", sha, "--origin", "git@github.com:example/repo-b.git", "--json")
 	require.NoError(t, err)
 	got := decodeCLIJSON[whyResult](t, outText)
 	require.Len(t, got.Commits, 1)
@@ -356,6 +357,6 @@ func TestWhyOriginScoping(t *testing.T) {
 	assert.Equal(t, "sess-b", got.Commits[0].Links[0].SessionID)
 	assert.Equal(t, "github.com/example/repo-b", got.Commits[0].Links[0].Origin)
 
-	_, err = executeCommand(newRootCommand(), "why", "--commit", sha, "--origin", "/local/path")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "why", "--commit", sha, "--origin", "/local/path")
 	require.ErrorContains(t, err, db.ErrInvalidCommitOrigin.Error())
 }

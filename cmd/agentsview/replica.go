@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -819,7 +820,7 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 	// daemon. ReadOnly=true marks it as a replica serve (read-only)
 	// so clients can select an appropriate transport.
 	if writeReplicaServeRuntimeRecord(name, rt) {
-		defer RemoveDaemonRuntime(rt.Cfg.DataDir)
+		defer runtimestate.RemoveDaemonRuntime(rt.Cfg.DataDir)
 	}
 
 	if rt.Cfg.RequireAuth && rt.Cfg.AuthToken != "" {

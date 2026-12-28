@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -462,9 +463,9 @@ func ensureFreshData(
 	}
 
 	// A writable daemon owns ingestion even while starting or incompatible.
-	if IsLocalDaemonActive(ctx, appCfg.DataDir, appCfg.AuthToken) {
+	if runtimestate.IsLocalDaemonActive(ctx, appCfg.DataDir, appCfg.AuthToken) {
 		stale := true
-		if rt := FindWritableDaemonRuntime(ctx, appCfg.DataDir, appCfg.AuthToken); rt != nil {
+		if rt := runtimestate.FindWritableDaemonRuntime(ctx, appCfg.DataDir, appCfg.AuthToken); rt != nil {
 			api, err := apiclient.NewHTTPClient(transportFromRuntime(rt).URL, appCfg.AuthToken, &http.Client{Timeout: 30 * time.Second})
 			if err == nil {
 				ctx, archiveStale := apiclient.TrackArchiveFreshness(ctx, nil)

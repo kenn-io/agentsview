@@ -160,15 +160,15 @@ func writeDBImageReport(
 	fmt.Fprintf(out, "  Sessions: %d\n", report.Sessions)
 	fmt.Fprintf(out, "  Changed: %d\n", report.Changed)
 	fmt.Fprintf(out, "  Image payloads: %d\n", report.Payloads)
-	fmt.Fprintf(out, "  Stored content bytes: %s\n", formatBytes(report.StoredBytes))
-	fmt.Fprintf(out, "  Decoded image bytes: %s\n", formatBytes(report.DecodedBytes))
+	fmt.Fprintf(out, "  Stored content bytes: %s\n", cli.FormatBytes(report.StoredBytes))
+	fmt.Fprintf(out, "  Decoded image bytes: %s\n", cli.FormatBytes(report.DecodedBytes))
 	if len(report.Projects) > 0 {
 		fmt.Fprintln(out, "By project:")
 		for _, project := range report.Projects {
 			fmt.Fprintf(out,
 				"  %s: %d sessions, %d changed, %d payloads, %s stored, %s decoded\n",
 				project.Project, project.Sessions, project.Changed, project.Payloads,
-				formatBytes(project.StoredBytes), formatBytes(project.DecodedBytes))
+				cli.FormatBytes(project.StoredBytes), cli.FormatBytes(project.DecodedBytes))
 		}
 	}
 	return nil

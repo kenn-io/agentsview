@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -19,7 +20,7 @@ func TestExportJointProjectScopeAgreesAcrossHourDayAndDigest(t *testing.T) {
 	version := export.ReportingJointSchemaVersion
 	seedExportReportingGoldenArchive(t)
 	now := time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC)
-	out, stderr, err := executeExportSessionsCommand(newExportReportingTestRoot(now),
+	out, stderr, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now),
 		"export", "day", "--schema-version", strconv.Itoa(version), "2026-07-28")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
@@ -41,7 +42,7 @@ func TestExportJointProjectScopeAgreesAcrossHourDayAndDigest(t *testing.T) {
 	}
 	require.True(t, foundStandalone, "standalone cost must remain visible without invented attribution")
 	require.NotEmpty(t, key)
-	out, stderr, err = executeExportSessionsCommand(newExportReportingTestRoot(now),
+	out, stderr, err = clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now),
 		"export", "day", "--schema-version", strconv.Itoa(version), "--project-key", key, "2026-07-28")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
@@ -55,13 +56,13 @@ func TestExportJointProjectScopeAgreesAcrossHourDayAndDigest(t *testing.T) {
 		assert.Equal(t, key, cell.ProjectKey)
 	}
 
-	hourOut, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now),
+	hourOut, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now),
 		"export", "hour", "--schema-version", strconv.Itoa(version), "--project-key", key, "2026-07-28-11")
 	require.NoError(t, err)
 	var hour export.ReportingHour
 	require.NoError(t, json.Unmarshal([]byte(hourOut), &hour))
 	assert.Equal(t, day.Hours[11], hour)
-	digestOut, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now),
+	digestOut, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now),
 		"export", "digest", "--schema-version", strconv.Itoa(version), "--project-key", key,
 		"--from", "2026-07-28", "--to", "2026-07-28")
 	require.NoError(t, err)
@@ -87,7 +88,7 @@ func TestExportJointRejectsScopeOnOldVersionBeforeOpening(t *testing.T) {
 					return nil, nil, errors.New("archive must not be opened")
 				},
 			}
-			out, _, err := executeExportSessionsCommand(newExportReportingTestRootWithDeps(deps),
+			out, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRootWithDeps(deps),
 				append(args, "--schema-version", "3", "--project-key", "synthetic-key")...)
 			require.ErrorContains(t, err, "project scope requires reporting schema 5")
 			assert.False(t, opened)
@@ -114,7 +115,7 @@ func TestExportJointBucketResolutionAcrossCommands(t *testing.T) {
 	} {
 		t.Run(tc.bucket, func(t *testing.T) {
 			flags := []string{"--schema-version", "5", "--bucket", tc.bucket}
-			out, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now),
+			out, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now),
 				append([]string{"export", "day", "2026-07-28"}, flags...)...)
 			require.NoError(t, err)
 			var day export.ReportingDay
@@ -137,13 +138,13 @@ func TestExportJointBucketResolutionAcrossCommands(t *testing.T) {
 			}
 			require.True(t, found)
 			quietDigests[tc.bucket] = day.Hours[0].Digest
-			hourOut, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now),
+			hourOut, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now),
 				append([]string{"export", "hour", "2026-07-28-11"}, flags...)...)
 			require.NoError(t, err)
 			var hour export.ReportingHour
 			require.NoError(t, json.Unmarshal([]byte(hourOut), &hour))
 			assert.Equal(t, day.Hours[11], hour)
-			digestOut, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now),
+			digestOut, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now),
 				append([]string{"export", "digest", "--from", "2026-07-28", "--to", "2026-07-28"}, flags...)...)
 			require.NoError(t, err)
 			var digest export.ReportingDigest
@@ -185,7 +186,7 @@ func TestExportJointRejectsInvalidBucketBeforeOpening(t *testing.T) {
 						return nil, nil, errors.New("archive must not be opened")
 					},
 				}
-				out, _, err := executeExportSessionsCommand(newExportReportingTestRootWithDeps(deps),
+				out, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRootWithDeps(deps),
 					append(append([]string(nil), args...), "--schema-version", tc.version, "--bucket", tc.bucket)...)
 				require.ErrorContains(t, err, tc.message)
 				assert.False(t, opened)

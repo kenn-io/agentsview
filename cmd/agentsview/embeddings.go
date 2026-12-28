@@ -29,6 +29,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/vector"
@@ -264,7 +265,7 @@ func runEmbeddingsSwitch(
 func pauseEmbeddingsSwitchBuilds(
 	ctx context.Context, out io.Writer, cfg config.Config,
 	client embeddingsDaemonClient, daemonErr error, waiting *bool,
-) (*writeOwnerLock, func(), error) {
+) (*runtimestate.WriteOwnerLock, func(), error) {
 	if daemonErr != nil {
 		waitCtx, stop := context.WithCancel(ctx)
 		defer stop()
@@ -290,7 +291,7 @@ func pauseEmbeddingsSwitchBuilds(
 
 func waitForEmbeddingsWriteLock(
 	ctx context.Context, out io.Writer, dataDir string, waiting *bool,
-) (*writeOwnerLock, error) {
+) (*runtimestate.WriteOwnerLock, error) {
 	return waitForEmbeddingsWriteLockWithWait(ctx, dataDir, func() {
 		if waiting != nil && !*waiting {
 			fmt.Fprintln(out, "Waiting for the current embedding build or setup to finish…")
@@ -301,18 +302,18 @@ func waitForEmbeddingsWriteLock(
 
 func waitForEmbeddingsWriteLockWithWait(
 	ctx context.Context, dataDir string, onWait func(),
-) (*writeOwnerLock, error) {
+) (*runtimestate.WriteOwnerLock, error) {
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		default:
 		}
-		lock, err := tryAcquireNamedLock(dataDir, vectorsWriteLockFile)
+		lock, err := runtimestate.TryAcquireNamedLock(dataDir, runtimestate.VectorsWriteLockFile)
 		if err == nil {
 			return lock, nil
 		}
-		if _, held := errors.AsType[writeOwnerLockHeldError](err); !held {
+		if _, held := errors.AsType[runtimestate.WriteOwnerLockHeldError](err); !held {
 			return nil, err
 		}
 		if onWait != nil {
@@ -843,7 +844,7 @@ func runEmbeddingsBuild(
 		activeClient.store = daemonEmbeddingStore(spec.Name)
 		return buildViaDaemon(ctx, out, activeClient, req)
 	}
-	if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+	if runtimestate.IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		err := runEmbeddingsBuildDaemon(ctx, out, cfg, req)
 		if apiErr, ok := errors.AsType[*daemonAPIError](err); ok && apiErr.status == http.StatusNotImplemented && flag == "" {
 			if client, pending := daemonSetupClient(ctx, cfg); pending {
@@ -908,7 +909,7 @@ func countEmbeddingStoreUnits(
 func runEmbeddingsBuildDirect(
 	ctx context.Context, out io.Writer, cfg config.Config, req vector.BuildRequest,
 ) error {
-	lock, err := tryAcquireNamedLock(cfg.DataDir, vectorsWriteLockFile)
+	lock, err := runtimestate.TryAcquireNamedLock(cfg.DataDir, runtimestate.VectorsWriteLockFile)
 	if err != nil {
 		return err
 	}
@@ -1247,7 +1248,7 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 	}
 
 	var gens []vector.GenerationInfo
-	if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+	if runtimestate.IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		client, err := resolveEmbeddingsDaemonClient(ctx, cfg)
 		if err != nil {
 			return err
@@ -1365,7 +1366,7 @@ func runEmbeddingsGenerationAction(
 		return err
 	}
 
-	if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+	if runtimestate.IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		client, err := resolveEmbeddingsDaemonClient(ctx, cfg)
 		if err != nil {
 			return err
@@ -1397,7 +1398,7 @@ func runEmbeddingsGenerationAction(
 func directGenerationAction(
 	ctx context.Context, cfg config.Config, spec vector.IndexSpec, id int64, force, retire bool,
 ) error {
-	lock, err := tryAcquireNamedLock(cfg.DataDir, vectorsWriteLockFile)
+	lock, err := runtimestate.TryAcquireNamedLock(cfg.DataDir, runtimestate.VectorsWriteLockFile)
 	if err != nil {
 		return err
 	}
@@ -1426,9 +1427,9 @@ func resolveEmbeddingsDaemonClient(ctx context.Context, cfg config.Config) (embe
 	if err := cfg.ApplyDeploymentAuth(); err != nil {
 		return embeddingsDaemonClient{}, fmt.Errorf("loading daemon auth: %w", err)
 	}
-	rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+	rt := runtimestate.FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 	if rt == nil {
-		if _, err := findIncompatibleWritableDaemonRuntime(ctx,
+		if _, err := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx,
 			cfg.DataDir, cfg.AuthToken,
 		); err != nil {
 			return embeddingsDaemonClient{}, err
@@ -1597,7 +1598,7 @@ func joinActiveSetup(ctx context.Context, out io.Writer, cfg config.Config, clie
 }
 
 func activeEmbeddingsDaemon(ctx context.Context, cfg config.Config) (embeddingsDaemonClient, bool) {
-	if cfg.Vector.Enabled || cfg.ArchiveContent.UsageOnly() || !IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+	if cfg.Vector.Enabled || cfg.ArchiveContent.UsageOnly() || !runtimestate.IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		return embeddingsDaemonClient{}, false
 	}
 	disabled, err := cfg.VectorExplicitlyDisabled()

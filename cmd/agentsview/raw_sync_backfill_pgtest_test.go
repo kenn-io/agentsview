@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -90,7 +91,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", enrolled.Identity.DeviceID)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", enrolled.Credential)
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--batch-size", "1", "--format", "json",
 		"--allow-insecure-http",
@@ -138,13 +139,13 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 		for _, name := range providers {
 			args = append(args, "--provider", name)
 		}
-		output, err = executeCommand(newRootCommand(), args...)
+		output, err = clitest.ExecuteCommand(newRootCommand(), args...)
 		require.NoError(t, err, output)
 		assert.JSONEq(t, `{"run_id":"migration-a","discovery":"sealed","captured":1,"acknowledged":1,"pending":0,"watermark":1,"failures":{},"complete":true}`, output)
 	}
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Equal(t, 1, manifests)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
@@ -154,7 +155,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 
 	otherHTTPServer := httptest.NewServer(rawHandler)
 	t.Cleanup(otherHTTPServer.Close)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--format", "json",
 		"--server", otherHTTPServer.URL, "--allow-insecure-http",
@@ -163,7 +164,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	assert.Empty(t, output)
 	assert.Contains(t, err.Error(), "server does not match")
 
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--format", "json",
 		"--device-id", "different-device", "--allow-insecure-http",
@@ -178,7 +179,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 		filepath.Join(dataDir, "config.toml"),
 		rawSyncBackfillPGConfig(changedRoot, codexRoot, unselectedRoot), 0o600,
 	))
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--format", "json",
 		"--allow-insecure-http",
@@ -189,7 +190,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), configBody, 0o600))
 
 	interruptManifestResponse.Store(true)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "receipt-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
@@ -216,7 +217,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	require.NoError(t, checkpoint.Close())
 	makeRawSyncBackfillRetryDue(t, rawSyncCheckpointPath(dataDir))
 
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "receipt-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
@@ -240,7 +241,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	revoked, err := auth.RevokeDevice(t.Context(), enrolled.Identity)
 	require.NoError(t, err)
 	require.True(t, revoked)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "revoked-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
@@ -251,7 +252,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	assert.Equal(t, 2, manifests, "revocation must not acknowledge or commit another generation")
 
 	require.NoError(t, os.RemoveAll(claudeRoot))
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--format", "json", "--allow-insecure-http",
 	)
@@ -304,7 +305,7 @@ func TestRawSyncBackfillCommandRefusesChecksumFailure(t *testing.T) {
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", enrolled.Identity.DeviceID)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", enrolled.Credential)
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "checksum-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -58,7 +59,7 @@ func countingHub(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *ato
 
 func TestSavedRemoteReadRouting(t *testing.T) {
 	t.Run("session list and get", func(t *testing.T) {
-		dir := newAgentDataDir(t)
+		dir := clitest.NewAgentDataDir(t)
 		seedSession(t, dir, "local-session", "local")
 		clearSavedRemoteEnv(t)
 		hub, hits := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
@@ -74,13 +75,13 @@ func TestSavedRemoteReadRouting(t *testing.T) {
 				http.NotFound(w, r)
 			}
 		})
-		writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-		out, err := executeCommand(newRootCommand(), "session", "list", "--json")
+		clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+		out, err := clitest.ExecuteCommand(newRootCommand(), "session", "list", "--json")
 		require.NoError(t, err)
 		got := decodeCLIJSON[cliSessionList](t, out)
 		require.Len(t, got.Sessions, 1)
 		assert.Equal(t, "remote-session", got.Sessions[0]["id"])
-		out, err = executeCommand(newRootCommand(), "session", "get", "remote-session", "--json")
+		out, err = clitest.ExecuteCommand(newRootCommand(), "session", "get", "remote-session", "--json")
 		require.NoError(t, err)
 		assert.Contains(t, out, "remote-session")
 		assert.GreaterOrEqual(t, hits.Load(), int64(2))
@@ -89,20 +90,20 @@ func TestSavedRemoteReadRouting(t *testing.T) {
 	// The key resolve prints must come from the archive that session list and
 	// search will read, or those filters reject it as unknown.
 	t.Run("project resolve", func(t *testing.T) {
-		dir := newAgentDataDir(t)
+		dir := clitest.NewAgentDataDir(t)
 		clearSavedRemoteEnv(t)
 		hub, hits := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/v1/version":
-				writeJSONResponse(w, fmt.Sprintf(`{"api_version":%d}`, service.ProjectKeyAPIVersion))
+				clitest.WriteJSONResponse(w, fmt.Sprintf(`{"api_version":%d}`, service.ProjectKeyAPIVersion))
 			case "/api/v1/projects/resolve":
-				writeJSONResponse(w, `{"cwd":"/work/remote","project":"remote-project","project_key":"pl1:sha256:remote","source":"inferred","has_sessions":true,"resolution":"unknown"}`)
+				clitest.WriteJSONResponse(w, `{"cwd":"/work/remote","project":"remote-project","project_key":"pl1:sha256:remote","source":"inferred","has_sessions":true,"resolution":"unknown"}`)
 			default:
 				http.NotFound(w, r)
 			}
 		})
-		writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-		out, err := executeCommand(newRootCommand(), "project", "resolve", t.TempDir(), "--json")
+		clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+		out, err := clitest.ExecuteCommand(newRootCommand(), "project", "resolve", t.TempDir(), "--json")
 		require.NoError(t, err)
 		assert.Contains(t, out, `"project_key": "pl1:sha256:remote"`)
 		assert.Equal(t, int64(2), hits.Load())
@@ -116,27 +117,27 @@ func TestSavedRemoteReadRouting(t *testing.T) {
 			{"session", "search", "deploy", "--project-key", "pl1:sha256:remote", "--branch", "main", "--json"},
 		} {
 			t.Run(args[1], func(t *testing.T) {
-				dir := newAgentDataDir(t)
+				dir := clitest.NewAgentDataDir(t)
 				clearSavedRemoteEnv(t)
 				var query url.Values
 				hub, _ := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/api/v1/version":
-						writeJSONResponse(w, fmt.Sprintf(`{"api_version":%d}`, service.ProjectKeyAPIVersion))
+						clitest.WriteJSONResponse(w, fmt.Sprintf(`{"api_version":%d}`, service.ProjectKeyAPIVersion))
 					case "/api/v1/sessions":
 						query = r.URL.Query()
-						writeJSONResponse(w, `{"sessions":[],"total":0}`)
+						clitest.WriteJSONResponse(w, `{"sessions":[],"total":0}`)
 					case "/api/v1/search/content":
 						query = r.URL.Query()
-						writeJSONResponse(w, `{"matches":[],"revision_bound":false,"active_filter_applied":false,"coverage":{}}`)
+						clitest.WriteJSONResponse(w, `{"matches":[],"revision_bound":false,"active_filter_applied":false,"coverage":{}}`)
 					case "/api/v1/machines":
-						writeJSONResponse(w, `{"machines":[]}`)
+						clitest.WriteJSONResponse(w, `{"machines":[]}`)
 					default:
 						http.NotFound(w, r)
 					}
 				})
-				writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-				_, err := executeCommand(newRootCommand(), args...)
+				clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+				_, err := clitest.ExecuteCommand(newRootCommand(), args...)
 				require.NoError(t, err)
 				assert.Equal(t, "pl1:sha256:remote", query.Get("project_key"))
 				assert.Equal(t, "main", query.Get("git_branch"))
@@ -145,40 +146,40 @@ func TestSavedRemoteReadRouting(t *testing.T) {
 	})
 
 	t.Run("recall list and insight list", func(t *testing.T) {
-		dir := newAgentDataDir(t)
+		dir := clitest.NewAgentDataDir(t)
 		clearSavedRemoteEnv(t)
 		hub, hits := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/v1/recall/entries":
-				writeJSONResponse(w, `{"entries":[],"trusted_only":false}`)
+				clitest.WriteJSONResponse(w, `{"entries":[],"trusted_only":false}`)
 			case "/api/v1/insights":
-				writeJSONResponse(w, `{"insights":[]}`)
+				clitest.WriteJSONResponse(w, `{"insights":[]}`)
 			default:
 				http.NotFound(w, r)
 			}
 		})
-		writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-		_, err := executeCommand(newRootCommand(), "recall", "list", "--json")
+		clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+		_, err := clitest.ExecuteCommand(newRootCommand(), "recall", "list", "--json")
 		require.NoError(t, err)
-		_, err = executeCommand(newRootCommand(), "insight", "list", "--json")
+		_, err = clitest.ExecuteCommand(newRootCommand(), "insight", "list", "--json")
 		require.NoError(t, err)
 		assert.Equal(t, int64(2), hits.Load())
 	})
 
 	t.Run("mcp resolves saved remote and accepts newer hub API", func(t *testing.T) {
-		dir := newAgentDataDir(t)
+		dir := clitest.NewAgentDataDir(t)
 		clearSavedRemoteEnv(t)
 		hub, hits := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/v1/version":
-				writeJSONResponse(w, `{"api_version":999}`)
+				clitest.WriteJSONResponse(w, `{"api_version":999}`)
 			case "/api/v1/sessions":
-				writeJSONResponse(w, `{"sessions":[{"id":"remote-session","agent":"claude"}],"total":1}`)
+				clitest.WriteJSONResponse(w, `{"sessions":[{"id":"remote-session","agent":"claude"}],"total":1}`)
 			default:
 				http.NotFound(w, r)
 			}
 		})
-		writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+		clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
 		cmd := newMCPCommand()
 		cmd.SetContext(t.Context())
 		svc, cleanup, err := resolveMCPService(cmd)
@@ -194,11 +195,11 @@ func TestSavedRemoteReadRouting(t *testing.T) {
 
 func TestSavedRemoteCredentialAndURLValidation(t *testing.T) {
 	t.Run("rejects URL with credentials", func(t *testing.T) {
-		dir := newAgentDataDir(t)
+		dir := clitest.NewAgentDataDir(t)
 		clearSavedRemoteEnv(t)
 		endpoint := url.URL{Scheme: "http", Host: "127.0.0.1:1", User: url.UserPassword("user", "password")}
-		writeTestConfig(t, dir, "[remote]\nurl = '"+endpoint.String()+"'\n")
-		_, err := executeCommand(newRootCommand(), "session", "list", "--json")
+		clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+endpoint.String()+"'\n")
+		_, err := clitest.ExecuteCommand(newRootCommand(), "session", "list", "--json")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "credentials")
 	})
@@ -207,7 +208,7 @@ func TestSavedRemoteCredentialAndURLValidation(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("fixture relies on POSIX permission bits Windows does not enforce")
 		}
-		dir := newAgentDataDir(t)
+		dir := clitest.NewAgentDataDir(t)
 		require.NoError(t, os.Chmod(dir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "token"), []byte("remote-secret\n"), 0o600))
 		clearSavedRemoteEnv(t)
@@ -215,10 +216,10 @@ func TestSavedRemoteCredentialAndURLValidation(t *testing.T) {
 		var authorization string
 		hub, _ := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
 			authorization = r.Header.Get("Authorization")
-			writeJSONResponse(w, `{"sessions":[],"total":0}`)
+			clitest.WriteJSONResponse(w, `{"sessions":[],"total":0}`)
 		})
-		writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\ntoken_file = 'token'\n")
-		_, err := executeCommand(newRootCommand(), "session", "list", "--json")
+		clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\ntoken_file = 'token'\n")
+		_, err := clitest.ExecuteCommand(newRootCommand(), "session", "list", "--json")
 		require.NoError(t, err)
 		assert.Equal(t, "Bearer remote-secret", authorization)
 	})
@@ -226,10 +227,10 @@ func TestSavedRemoteCredentialAndURLValidation(t *testing.T) {
 
 func TestSavedRemoteSelectorConflictRefusedBeforeDispatch(t *testing.T) {
 	isolateDirectCLISources(t)
-	dir := newAgentDataDir(t)
+	dir := clitest.NewAgentDataDir(t)
 	clearSavedRemoteEnv(t)
 	hub, hits := countingHub(t, nil)
-	writeTestConfig(t, dir, "[remote\nurl = '"+hub.URL+"'\n")
+	clitest.WriteTestConfig(t, dir, "[remote\nurl = '"+hub.URL+"'\n")
 	missingToken := filepath.Join(dir, "missing-token")
 	for _, args := range [][]string{
 		{"session", "list", "--local", "--server", hub.URL, "--server-token-file", missingToken},
@@ -265,13 +266,13 @@ func TestSavedRemoteOrphanTokenFile(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateDirectCLISources(t)
-			dir := newAgentDataDir(t)
+			dir := clitest.NewAgentDataDir(t)
 			seedSession(t, dir, "local-session", "local")
 			clearSavedRemoteEnv(t)
 			t.Setenv("AGENTSVIEW_PG_URL", "")
 			hub, hits := countingHub(t, nil)
 			if tc.saved {
-				writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\ntoken_file = 'also-missing'\n")
+				clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\ntoken_file = 'also-missing'\n")
 			}
 			stdout, stderr, code := runSavedRemoteCLI(t, tc.args...)
 			assert.Zero(t, hits.Load())
@@ -303,24 +304,24 @@ func TestSavedRemoteRecallReadsDoNotRecord(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateDirectCLISources(t)
-			dir := newAgentDataDir(t)
+			dir := clitest.NewAgentDataDir(t)
 			clearSavedRemoteEnv(t)
 			var bodies []map[string]any
 			hub, _ := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/version" {
-					writeJSONResponse(w, `{"api_version":4}`)
+					clitest.WriteJSONResponse(w, `{"api_version":4}`)
 					return
 				}
 				var body map[string]any
 				assert.NoError(t, json.UnmarshalRead(r.Body, &body))
 				bodies = append(bodies, body)
-				writeJSONResponse(w, `{"query_id":"q","entries":[],"trusted_only":true}`)
+				clitest.WriteJSONResponse(w, `{"query_id":"q","entries":[],"trusted_only":true}`)
 			})
 			args := slices.Clone(tc.args)
 			if tc.explicit {
 				args = append(args, "--server", hub.URL)
 			} else {
-				writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+				clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
 			}
 			_, stderr, code := runSavedRemoteCLI(t, args...)
 			require.Zero(t, code, stderr)
@@ -332,18 +333,18 @@ func TestSavedRemoteRecallReadsDoNotRecord(t *testing.T) {
 
 func TestSavedRemoteRecallRefusesServerThatWouldRecord(t *testing.T) {
 	isolateDirectCLISources(t)
-	dir := newAgentDataDir(t)
+	dir := clitest.NewAgentDataDir(t)
 	clearSavedRemoteEnv(t)
 	queries := 0
 	hub, _ := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/version" {
-			writeJSONResponse(w, `{"api_version":3}`)
+			clitest.WriteJSONResponse(w, `{"api_version":3}`)
 			return
 		}
 		queries++
-		writeJSONResponse(w, `{"query_id":"q","entries":[],"trusted_only":true}`)
+		clitest.WriteJSONResponse(w, `{"query_id":"q","entries":[],"trusted_only":true}`)
 	})
-	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+	clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
 	stdout, stderr, code := runSavedRemoteCLI(t, "recall", "query", "needle", "--json")
 	assert.NotZero(t, code)
 	assert.Empty(t, stdout)
@@ -369,17 +370,17 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 		{name: "explicit contributor ignores memory target env", args: []string{"--mode", "hosted-contributor"}, env: map[string]string{"AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedContributor},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := newAgentDataDir(t)
+			dir := clitest.NewAgentDataDir(t)
 			clearSavedRemoteEnv(t)
 			for name, value := range tc.env {
 				t.Setenv(name, value)
 			}
-			writeTestConfig(t, dir, "[remote]\nurl = 'https://hub.example'\n")
+			clitest.WriteTestConfig(t, dir, "[remote]\nurl = 'https://hub.example'\n")
 			original := runMemorySessionStart
 			t.Cleanup(func() { runMemorySessionStart = original })
 			var got memorySessionStartRequest
 			runMemorySessionStart = func(_ context.Context, req memorySessionStartRequest) error { got = req; return nil }
-			_, err := executeCommand(newRootCommand(), append([]string{"memory", "session-start"}, tc.args...)...)
+			_, err := clitest.ExecuteCommand(newRootCommand(), append([]string{"memory", "session-start"}, tc.args...)...)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantMode, got.Mode)
 			assert.Equal(t, tc.wantServer, got.Server)
@@ -406,9 +407,9 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				dir := newAgentDataDir(t)
+				dir := clitest.NewAgentDataDir(t)
 				clearSavedRemoteEnv(t)
-				writeTestConfig(t, dir, tc.config)
+				clitest.WriteTestConfig(t, dir, tc.config)
 				stdout, stderr, code := runSavedRemoteCLI(t, tc.args...)
 				assert.NotZero(t, code)
 				assert.Empty(t, stdout)
@@ -425,28 +426,28 @@ func TestRemoteReadSessionUsageDoesNotSync(t *testing.T) {
 	}{{"plain", false, false}, {"wait", true, false}, {"wait rejects newer API", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateDirectCLISources(t)
-			dir := newAgentDataDir(t)
+			dir := clitest.NewAgentDataDir(t)
 			clearSavedRemoteEnv(t)
-			spec := remoteUsageSpec{canonicalID: "remote-session"}
+			spec := clitest.RemoteUsageSpec{CanonicalID: "remote-session"}
 			if tc.newer {
-				spec.apiVersion = server.APIVersion + 1
+				spec.APIVersion = server.APIVersion + 1
 			}
-			handler, requests := newRemoteUsageHandler(t, spec)
+			handler, requests := clitest.NewRemoteUsageHandler(t, spec)
 			statusCalls := 0
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/sync/status" {
 					statusCalls++
 					if statusCalls == 1 {
-						writeJSONResponse(w, `{"startup_pending":true}`)
+						clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
 					} else {
-						writeJSONResponse(w, `{"startup_pending":false}`)
+						clitest.WriteJSONResponse(w, `{"startup_pending":false}`)
 					}
 					return
 				}
 				handler.ServeHTTP(w, r)
 			}))
 			t.Cleanup(hub.Close)
-			writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+			clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
 			args := []string{"session", "usage", "remote-session"}
 			if tc.wait {
 				args = append(args, "--wait")

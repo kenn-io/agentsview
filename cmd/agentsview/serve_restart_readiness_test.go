@@ -14,11 +14,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 )
 
 func TestRestartDuringRuntimePublication(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	cmd := newServeCommand()
 	require.NoError(t, cmd.Flags().Parse([]string{"--host=127.0.0.1", "--port=0", "--no-sync", "--require-auth=false"}))
 	cfg, err := config.LoadPFlags(cmd.Flags())
@@ -29,7 +31,7 @@ func TestRestartDuringRuntimePublication(t *testing.T) {
 	entered, unblock := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })
 	var writes atomic.Int32
-	writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *daemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
+	writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
 		if writes.Add(1) == 2 {
 			close(entered)
 			<-unblock

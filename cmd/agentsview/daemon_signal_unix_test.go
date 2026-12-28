@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/kit/daemon"
 )
@@ -36,7 +37,7 @@ func TestDaemonRestartSIGTERMHelperProcess(t *testing.T) {
 
 	deps, out := daemonCommandTestDeps(t)
 	deps.writableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
-		return []daemon.RuntimeRecord{testWritableRecord(91, "/runtime/91.json")}, nil
+		return []daemon.RuntimeRecord{runtimetest.WritableRecord(91, "/runtime/91.json")}, nil
 	}
 	deps.startBackground = func(ctx context.Context,
 		_ config.Config, _ []string, _ serveReplacementOptions,

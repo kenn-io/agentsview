@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -49,7 +51,7 @@ func TestMachineLabelCatalogNilSuccessReturnsEmpty(t *testing.T) {
 }
 
 func TestSessionListJSONDegradesWhenMachineCatalogUnavailable(t *testing.T) {
-	_ = newAgentDataDir(t)
+	_ = clitest.NewAgentDataDir(t)
 	server := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
 	) {
@@ -58,7 +60,7 @@ func TestSessionListJSONDegradesWhenMachineCatalogUnavailable(t *testing.T) {
 			_, _ = io.WriteString(w, `{"error":"catalog unavailable"}`)
 			return
 		}
-		writeJSONResponse(w, `{"sessions":[{"id":"remote-session","machine":"machine-key"}],"total":1}`)
+		clitest.WriteJSONResponse(w, `{"sessions":[{"id":"remote-session","machine":"machine-key"}],"total":1}`)
 	}))
 	t.Cleanup(server.Close)
 	root := newRootCommand()
@@ -105,7 +107,7 @@ func TestMachineLabelCatalogHTTPNullBodyReturnsEmpty(t *testing.T) {
 }
 
 func TestSessionListHumanSkipsMachineCatalog(t *testing.T) {
-	_ = newAgentDataDir(t)
+	_ = clitest.NewAgentDataDir(t)
 	var machineRequests int
 	server := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
@@ -114,11 +116,11 @@ func TestSessionListHumanSkipsMachineCatalog(t *testing.T) {
 			machineRequests++
 			return
 		}
-		writeJSONResponse(w, `{"sessions":[],"total":0}`)
+		clitest.WriteJSONResponse(w, `{"sessions":[],"total":0}`)
 	}))
 	t.Cleanup(server.Close)
 
-	out, err := executeCommand(
+	out, err := clitest.ExecuteCommand(
 		newRootCommand(), "session", "list", "--server", server.URL,
 	)
 
@@ -128,16 +130,16 @@ func TestSessionListHumanSkipsMachineCatalog(t *testing.T) {
 }
 
 func TestSessionListJSONIncludesMachineLabelCatalog(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	const machineKey = "machine-key"
-	seedSessionsWithOpts(t, dataDir, sessionSeed{
-		id:      "session-with-machine-label",
-		project: "machine-label-project",
-		mut: func(s *db.Session) {
+	seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{
+		ID:      "session-with-machine-label",
+		Project: "machine-label-project",
+		Mut: func(s *db.Session) {
 			s.Machine = machineKey
 		},
 	})
-	database, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	database, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	require.NoError(t, database.SetSyncState(t.Context(),
 		db.MachineLabelKeyPrefix+machineKey, "Build Host",
@@ -147,7 +149,7 @@ func TestSessionListJSONIncludesMachineLabelCatalog(t *testing.T) {
 	))
 	require.NoError(t, database.Close())
 
-	out, err := executeCommand(
+	out, err := clitest.ExecuteCommand(
 		newRootCommand(), "session", "list", "--format", "json",
 	)
 
@@ -164,12 +166,12 @@ func TestSessionListJSONIncludesMachineLabelCatalog(t *testing.T) {
 }
 
 func TestRunUsageDailyBreakdownJSONMachineLabelsFromDaemon(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	const machineKey = "machine-key"
-	ts := sessionUsageRuntimeServerWithMachines(t,
+	ts := runtimetest.SessionUsageRuntimeServerWithMachines(t,
 		`{"machines":["machine-key","unrelated-machine"],"machine_labels":{"machine-key":"Build Host","unrelated-machine":"Other Host"},"machine_aliases":{}}`,
 		func(w http.ResponseWriter, r *http.Request) {
-			writeUsageStreamResponse(t, w, r, `{
+			clitest.WriteUsageStreamResponse(t, w, r, `{
 				"schema_version":6,
 				"projects":{},
 				"daily":[{"date":"2026-06-01","machineBreakdowns":[{"machineName":"machine-key"}]}],
@@ -177,9 +179,9 @@ func TestRunUsageDailyBreakdownJSONMachineLabelsFromDaemon(t *testing.T) {
 			}`)
 		},
 	)
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON:      true,
 			Breakdown: true,
@@ -200,11 +202,11 @@ func TestRunUsageDailyBreakdownJSONMachineLabelsFromDaemon(t *testing.T) {
 }
 
 func TestRunUsageDailyBreakdownJSONEmitsEmptyMachineLabels(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	ts := sessionUsageRuntimeServerWithMachines(t,
+	dataDir := clitest.NewAgentDataDir(t)
+	ts := runtimetest.SessionUsageRuntimeServerWithMachines(t,
 		`{"machines":[],"machine_labels":{},"machine_aliases":{}}`,
 		func(w http.ResponseWriter, r *http.Request) {
-			writeUsageStreamResponse(t, w, r, `{
+			clitest.WriteUsageStreamResponse(t, w, r, `{
 				"schema_version":6,
 				"projects":{},
 				"daily":[{"date":"2026-06-01","machineBreakdowns":[]}],
@@ -212,9 +214,9 @@ func TestRunUsageDailyBreakdownJSONEmitsEmptyMachineLabels(t *testing.T) {
 			}`)
 		},
 	)
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runUsageDaily(t.Context(), UsageDailyConfig{
 			JSON: true, Breakdown: true, NoSync: true,
 			Since: "2026-06-01", Until: "2026-06-01", Timezone: "UTC",
@@ -234,21 +236,21 @@ func TestRunUsageDailySkipsMachineLabelsWithoutJSONBreakdown(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			machineRequests := 0
-			ts := sessionUsageRuntimeServerWithMachines(t,
+			ts := runtimetest.SessionUsageRuntimeServerWithMachines(t,
 				`{"machines":[],"machine_labels":{},"machine_aliases":{}}`,
 				func(w http.ResponseWriter, r *http.Request) {
-					writeUsageStreamResponse(t, w, r, sampleDailyUsageJSON)
+					clitest.WriteUsageStreamResponse(t, w, r, clitest.SampleDailyUsageJSON)
 				},
 				func() { machineRequests++ },
 			)
-			registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+			runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 			cfg := tt.cfg
 			cfg.NoSync = true
 			cfg.Timezone = "UTC"
 
-			captureStdout(t, func() { runUsageDaily(t.Context(), cfg) })
+			clitest.CaptureStdout(t, func() { runUsageDaily(t.Context(), cfg) })
 
 			assert.Zero(t, machineRequests)
 		})

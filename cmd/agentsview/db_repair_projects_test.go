@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -30,7 +31,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		{"pending_all", true, "", 2, "sample"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testDataDir(t)
+			clitest.DataDir(t)
 			ctx := t.Context()
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
@@ -109,7 +110,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		for _, args := range [][]string{{"--format", "json"}, {"--format", "json", "--apply"}} {
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(ctx)
-			output, err := executeCommand(cmd, args...)
+			output, err := clitest.ExecuteCommand(cmd, args...)
 			require.NoError(t, err)
 			var report db.RepositoryProjectRepair
 			require.NoError(t, json.Unmarshal([]byte(output), &report))
@@ -179,7 +180,7 @@ func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing
 
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(ctx)
-			output, err := executeCommand(cmd, append([]string{"--format", "json"}, tc.args...)...)
+			output, err := clitest.ExecuteCommand(cmd, append([]string{"--format", "json"}, tc.args...)...)
 			if tc.problem != "" {
 				require.ErrorContains(t, err, tc.problem)
 			} else {
@@ -276,7 +277,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 			ctx := t.Context()
 			cmd := newDBAdoptMachineCommand()
 			cmd.SetContext(ctx)
-			_, err := executeCommand(cmd, "former-machine", "unknown-machine")
+			_, err := clitest.ExecuteCommand(cmd, "former-machine", "unknown-machine")
 			require.ErrorContains(t, err, "not recorded")
 			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
 			require.NoError(t, err)
@@ -287,14 +288,14 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 
 			cmd = newDBAdoptMachineCommand()
 			cmd.SetContext(ctx)
-			_, err = executeCommand(cmd, "former-machine")
+			_, err = clitest.ExecuteCommand(cmd, "former-machine")
 			require.NoError(t, err)
 		}},
 		{"repair_projects_apply", true, true, func(t *testing.T, cfg config.Config) {
 			t.Helper()
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(t.Context())
-			_, err := executeCommand(cmd, "--apply")
+			_, err := clitest.ExecuteCommand(cmd, "--apply")
 			require.NoError(t, err)
 		}},
 	} {
@@ -354,7 +355,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 
 func loadRepositoryProjectRepairConfig(t *testing.T) config.Config {
 	t.Helper()
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(`
 [[worktree_mappings]]
 path_prefix = "/workspace"

@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -313,8 +315,8 @@ func TestReplicaWatchRecordsStartupFailures(t *testing.T) {
 				daemon := pushRuntimeServer(t, "/api/v1/push/pg", func(http.ResponseWriter, *http.Request) {
 					assert.Fail(t, "a watcher that failed to start must not push")
 				})
-				host, port := splitTestServerURL(t, daemon.URL)
-				writeDaemonRuntimeForTest(t, dataDir, host, port, buildinfo.Version, false)
+				host, port := clitest.SplitTestServerURL(t, daemon.URL)
+				runtimetest.WriteDaemonRuntime(t, dataDir, host, port, buildinfo.Version, false)
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "sessions.db"), []byte("not a database"), 0o600))
 				return "reading archive mode"
 			},
@@ -322,7 +324,7 @@ func TestReplicaWatchRecordsStartupFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := testDataDir(t)
+			dir := clitest.DataDir(t)
 			t.Setenv("AGENTSVIEW_PG_URL", "postgres://user@127.0.0.1:1/archive")
 			cfg, _, err := loadPGServeConfigForTest(t)
 			require.NoError(t, err)
@@ -398,10 +400,10 @@ func TestReplicaStatusMaxStaleDoesNotWaitOnReplica(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-			clearConfiguredAgentEnvVars(t)
-			isolateDefaultAgentDirs(t, dataDir)
+			clitest.ClearConfiguredAgentEnvVars(t)
+			clitest.IsolateDefaultAgentDirs(t, dataDir)
 			restoreTestLogOutput(t)
-			writeTestConfig(t, dataDir, `
+			clitest.WriteTestConfig(t, dataDir, `
 default_pg = "archive"
 
 [pg.archive]
@@ -429,7 +431,7 @@ url = "postgres://archive"
 				return ctx.Err()
 			}}
 			var runErr error
-			out := captureStdout(t, func() {
+			out := clitest.CaptureStdout(t, func() {
 				runErr = runReplicaStatus(t.Context(), backend, "archive", ReplicaStatusConfig{MaxStale: 10 * time.Minute})
 			})
 			require.Error(t, runErr)

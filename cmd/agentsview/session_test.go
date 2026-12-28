@@ -26,6 +26,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -83,22 +86,13 @@ func sessionUsageCommand(t *testing.T, args ...string) *cobra.Command {
 	return cmd
 }
 
-// writeTestConfig writes body to config.toml under dataDir. Used to set up
-// auth-token and intentionally-invalid configuration cases.
-func writeTestConfig(t *testing.T, dataDir, body string) {
-	t.Helper()
-	require.NoError(t, os.WriteFile(
-		filepath.Join(dataDir, "config.toml"), []byte(body), 0o600,
-	))
-}
-
 // seedUsageSession upserts a session carrying total-output-token data so
 // the offline `session usage` path has something to report.
 func seedUsageSession(
 	t *testing.T, d *db.DB, id, project, agent string, outputTokens int,
 ) {
 	t.Helper()
-	recordFixtureInstallation(t, d)
+	clitest.RecordFixtureInstallation(t, d)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:                   id,
 		Project:              project,
@@ -111,21 +105,13 @@ func seedUsageSession(
 	}))
 }
 
-// pgReadStoreStub records how the patched openPGReadStore was exercised.
-type pgReadStoreStub struct {
-	Opened        bool
-	OpenCount     int
-	CleanupCalled bool
-	PG            config.PGConfig
-}
-
 // stubPGReadStore replaces openPGReadStore with one that returns store,
 // records the PGConfig it was called with, and restores the original on
 // cleanup. The caller owns the lifecycle of store; the stub's cleanup only
 // flags CleanupCalled so tests can assert the service released the store.
-func stubPGReadStore(t *testing.T, store db.Store) *pgReadStoreStub {
+func stubPGReadStore(t *testing.T, store db.Store) *clitest.PGReadStoreStub {
 	t.Helper()
-	stub := &pgReadStoreStub{}
+	stub := &clitest.PGReadStoreStub{}
 	orig := openPGReadStore
 	openPGReadStore = func(
 		_ context.Context, _ config.Config, pgCfg config.PGConfig,
@@ -152,140 +138,6 @@ func forbidPGReadStore(t *testing.T) {
 	t.Cleanup(func() { openPGReadStore = orig })
 }
 
-// remoteUsageSpec configures newRemoteUsageServer. Zero values fall back to
-// the common defaults (codex agent, remote-project, 42 output tokens).
-type remoteUsageSpec struct {
-	canonicalID   string          // id whose detail and usage routes return 200
-	apiVersion    int             // defaults to the current server API version
-	agent         string          // defaults to "codex"
-	project       string          // defaults to "remote-project"
-	outputTokens  int             // defaults to 42
-	bearer        string          // if set, asserts Authorization: Bearer <bearer>
-	serverRunning bool            // include server_running:true in the usage body
-	usageBlock    <-chan struct{} // optional block before serving /usage
-}
-
-// remoteUsageRequests records what the fake usage server observed.
-type remoteUsageRequests struct {
-	UsagePath   string
-	UsageQuery  string
-	SyncInput   service.SyncInput
-	RequestPath []string
-}
-
-// newRemoteUsageServer stands in for a remote agentsview server answering
-// the session-detail and session-usage routes that `session usage --server`
-// calls. Any unregistered path 404s, which lets bare/raw session ids fall
-// through to the canonical lookup the CLI retries.
-func newRemoteUsageServer(
-	t *testing.T, spec remoteUsageSpec,
-) (*httptest.Server, *remoteUsageRequests) {
-	t.Helper()
-	handler, reqs := newRemoteUsageHandler(t, spec)
-	ts := httptest.NewServer(handler)
-	t.Cleanup(ts.Close)
-	return ts, reqs
-}
-
-// newRemoteUsageHandler shares the usage fixture between socket and in-memory tests.
-func newRemoteUsageHandler(t *testing.T, spec remoteUsageSpec) (http.Handler, *remoteUsageRequests) {
-	t.Helper()
-	if spec.agent == "" {
-		spec.agent = "codex"
-	}
-	if spec.project == "" {
-		spec.project = "remote-project"
-	}
-	if spec.outputTokens == 0 {
-		spec.outputTokens = 42
-	}
-	if spec.apiVersion == 0 {
-		spec.apiVersion = server.APIVersion
-	}
-	reqs := &remoteUsageRequests{}
-	detailPath := "/api/v1/sessions/" + spec.canonicalID
-	usagePath := detailPath + "/usage"
-	detailJSON := fmt.Sprintf(`{"id":%q,"agent":%q,"project":%q}`,
-		spec.canonicalID, spec.agent, spec.project)
-	usageJSON := remoteUsageJSON(spec)
-	handler := http.HandlerFunc(func(
-		w http.ResponseWriter, r *http.Request,
-	) {
-		if spec.bearer != "" {
-			assert.Equal(t, "Bearer "+spec.bearer,
-				r.Header.Get("Authorization"))
-		} else {
-			assert.Empty(t, r.Header.Get("Authorization"))
-		}
-		reqs.RequestPath = append(reqs.RequestPath, r.URL.Path)
-		switch r.URL.Path {
-		case "/api/v1/sync":
-			assert.Equal(t, http.MethodPost, r.Method)
-			assert.Equal(t, "true", r.URL.Query().Get("startup_only"))
-			writeJSONResponse(w, `{}`)
-		case "/api/v1/version":
-			writeJSONResponse(w, fmt.Sprintf(
-				`{"api_version":%d}`, spec.apiVersion))
-		case "/api/v1/session-ids/resolve":
-			raw := r.URL.Query().Get("partial")
-			assert.Equal(t, "true", r.URL.Query().Get("raw_suffix"))
-			ids := []string{}
-			if spec.canonicalID == raw || strings.HasSuffix(spec.canonicalID, ":"+raw) || strings.HasSuffix(spec.canonicalID, "~"+raw) {
-				ids = append(ids, spec.canonicalID)
-			}
-			data, err := json.Marshal(map[string]any{"ids": ids, "raw_suffix": true, "trashed": false})
-			if !assert.NoError(t, err) {
-				return
-			}
-			writeJSONResponse(w, string(data))
-		case detailPath:
-			writeJSONResponse(w, detailJSON)
-		case "/api/v1/sessions/sync":
-			if !assert.Equal(t, http.MethodPost, r.Method) {
-				return
-			}
-			if !assert.Equal(t, "http://"+r.Host, r.Header.Get("Origin")) {
-				return
-			}
-			if !assert.NoError(t, json.UnmarshalRead(r.Body, &reqs.SyncInput)) {
-				return
-			}
-			writeJSONResponse(w, detailJSON)
-		case usagePath:
-			reqs.UsagePath = r.URL.Path
-			reqs.UsageQuery = r.URL.RawQuery
-			if spec.usageBlock != nil {
-				<-spec.usageBlock
-			}
-			writeJSONResponse(w, usageJSON)
-		default:
-			http.NotFound(w, r)
-		}
-	})
-	return handler, reqs
-}
-
-// remoteUsageJSON builds the session-usage response body for a
-// remoteUsageSpec.
-func remoteUsageJSON(spec remoteUsageSpec) string {
-	server := ""
-	if spec.serverRunning {
-		server = `,"server_running":true`
-	}
-	return fmt.Sprintf(`{
-		"session_id": %q,
-		"agent": %q,
-		"project": %q,
-		"total_output_tokens": %d,
-		"peak_context_tokens": 2048,
-		"has_token_data": true,
-		"cost": {"microdollars": 500000},
-		"has_cost": true,
-		"models": ["gpt-5.1"],
-		"unpriced_models": []%s
-	}`, spec.canonicalID, spec.agent, spec.project, spec.outputTokens, server)
-}
-
 // seedSession opens the SQLite DB at dataDir/sessions.db, inserts
 // one session with the given id+project (plus sane defaults), and
 // closes the DB. Each subtest gets its own dataDir so parallel
@@ -295,15 +147,9 @@ func seedSession(t *testing.T, dataDir, id, project string) {
 	seedSessionWithOpts(t, dataDir, id, project, nil)
 }
 
-type sessionSeed struct {
-	id      string
-	project string
-	mut     func(*db.Session)
-}
-
 func seedEmptyArchive(t *testing.T, dataDir string) {
 	t.Helper()
-	dbtest.EnsureTestDBAt(t, sessionsDBPath(dataDir))
+	dbtest.EnsureTestDBAt(t, clitest.SessionsDBPath(dataDir))
 	registerSQLiteDaemonRuntime(t, dataDir)
 }
 
@@ -317,52 +163,17 @@ func seedSessionWithOpts(
 	mut func(*db.Session),
 ) {
 	t.Helper()
-	seedSessionsWithOpts(t, dataDir, sessionSeed{
-		id:      id,
-		project: project,
-		mut:     mut,
+	seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{
+		ID:      id,
+		Project: project,
+		Mut:     mut,
 	})
 }
 
-func seedSessionsWithOpts(t *testing.T, dataDir string, seeds ...sessionSeed) string {
+func seedSessionsWithOpts(t *testing.T, dataDir string, seeds ...clitest.SessionSeed) string {
 	t.Helper()
-	seedSessionArchiveRows(t, dataDir, seeds...)
+	clitest.SeedSessionArchiveRows(t, dataDir, seeds...)
 	return registerSQLiteDaemonRuntime(t, dataDir)
-}
-
-func seedSessionArchiveRows(t *testing.T, dataDir string, seeds ...sessionSeed) {
-	t.Helper()
-
-	dbPath := sessionsDBPath(dataDir)
-	dbtest.EnsureTestDBAt(t, dbPath)
-	d, err := db.Open(t.Context(), dbPath)
-	require.NoError(t, err)
-	closed := false
-	t.Cleanup(func() {
-		if !closed {
-			_ = d.Close()
-		}
-	})
-	for _, seed := range seeds {
-		// UserMessageCount >= 2 so seeded sessions pass the default
-		// ExcludeOneShot filter in `session list` (one-shot means
-		// user_message_count <= 1). See internal/db/analytics.go.
-		s := db.Session{
-			ID:               seed.id,
-			Project:          seed.project,
-			Machine:          "m",
-			Agent:            "claude",
-			MessageCount:     4,
-			UserMessageCount: 2,
-		}
-		if seed.mut != nil {
-			seed.mut(&s)
-		}
-		require.NoError(t, d.UpsertSession(t.Context(), s))
-	}
-	err = d.Close()
-	closed = true
-	require.NoError(t, err)
 }
 
 func registerSQLiteDaemonRuntime(t *testing.T, dataDir string) string {
@@ -384,11 +195,11 @@ func registerSQLiteDaemonRuntimeWithEngine(
 	require.NoError(t, err)
 	if cfg.DataDir != dataDir {
 		cfg.DataDir = dataDir
-		cfg.DBPath = sessionsDBPath(dataDir)
+		cfg.DBPath = clitest.SessionsDBPath(dataDir)
 	}
 	fixture, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
-	recordFixtureInstallation(t, fixture)
+	clitest.RecordFixtureInstallation(t, fixture)
 	require.NoError(t, fixture.Close())
 	database, err := openDB(t.Context(), cfg)
 	require.NoError(t, err)
@@ -411,37 +222,28 @@ func registerSQLiteDaemonRuntimeWithEngine(
 	t.Cleanup(func() {
 		ts.Close()
 		database.Close()
-		RemoveDaemonRuntime(dataDir)
+		runtimestate.RemoveDaemonRuntime(dataDir)
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 	return ts.URL
 }
 
-func recordFixtureInstallation(t *testing.T, database *db.DB) {
-	t.Helper()
-	cfg, err := config.LoadMinimal()
-	require.NoError(t, err)
-	// Named fixture machines are archive inputs; this installation owns none
-	// of those rows, so preserve their labels while recording that decision.
-	require.NoError(t, database.AdoptMachineIdentity(t.Context(), cfg.InstallationID, nil))
-}
-
 func TestSessionGetCodebuffMachineSelectors(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("CODEBUFF_DIR", t.TempDir())
 	id := "host-a~codebuff:proj:2026-07-17T06-58-00.000Z"
-	seedSessionsWithOpts(t, dataDir, sessionSeed{id: id, project: "proj", mut: func(s *db.Session) {
+	seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: id, Project: "proj", Mut: func(s *db.Session) {
 		s.Agent = "codebuff"
 		s.Machine = "id-a"
 	}})
-	database, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	database, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	require.NoError(t, database.SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-a", "Work, Linux"))
 	require.NoError(t, database.SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-b", "Secondary"))
 	require.NoError(t, database.Close())
 	for _, selector := range []string{"id-a,id-b", "Work, Linux"} {
 		t.Run(selector, func(t *testing.T) {
-			out, err := executeCommand(newRootCommand(), "session", "get", "2026-07-17T06-58-00.000Z", "--machine", selector, "--json")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "session", "get", "2026-07-17T06-58-00.000Z", "--machine", selector, "--json")
 			require.NoError(t, err)
 			got := decodeCLIJSON[map[string]any](t, out)
 			assert.Equal(t, id, got["id"])
@@ -450,21 +252,21 @@ func TestSessionGetCodebuffMachineSelectors(t *testing.T) {
 }
 
 func TestSessionGetVariants(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	bareID := "019da6a6-8c67-7c23-b102-ef48502852d0"
 	seedSessionsWithOpts(t, dataDir,
-		sessionSeed{id: "s-1", project: "proj"},
-		sessionSeed{id: "s-json", project: "proj"},
-		sessionSeed{id: "s-2", project: "proj"},
-		sessionSeed{
-			id:      "codex:" + bareID,
-			project: "proj",
-			mut:     func(s *db.Session) { s.Agent = "codex" },
+		clitest.SessionSeed{ID: "s-1", Project: "proj"},
+		clitest.SessionSeed{ID: "s-json", Project: "proj"},
+		clitest.SessionSeed{ID: "s-2", Project: "proj"},
+		clitest.SessionSeed{
+			ID:      "codex:" + bareID,
+			Project: "proj",
+			Mut:     func(s *db.Session) { s.Agent = "codex" },
 		},
 	)
 
 	t.Run("json format", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "get", "s-1", "--format", "json")
 		require.NoError(t, err)
 
@@ -474,7 +276,7 @@ func TestSessionGetVariants(t *testing.T) {
 	})
 
 	t.Run("json alias", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "get", "s-json", "--json")
 		require.NoError(t, err)
 
@@ -484,7 +286,7 @@ func TestSessionGetVariants(t *testing.T) {
 	})
 
 	t.Run("missing", func(t *testing.T) {
-		_, err := executeCommand(newRootCommand(),
+		_, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "get", "missing", "--format", "json")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "missing")
@@ -492,7 +294,7 @@ func TestSessionGetVariants(t *testing.T) {
 	})
 
 	t.Run("human", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "get", "s-2")
 		require.NoError(t, err)
 		assert.Contains(t, out, "s-2",
@@ -505,7 +307,7 @@ func TestSessionGetVariants(t *testing.T) {
 	// Codex session file name) for a session whose stored ID carries an
 	// agent prefix. The CLI retries the lookup with each registered IDPrefix.
 	t.Run("bare id finds prefixed", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "get", bareID, "--format", "json")
 		require.NoError(t, err)
 
@@ -515,43 +317,43 @@ func TestSessionGetVariants(t *testing.T) {
 }
 
 func TestSessionList_ReadOnlyFixture(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionsWithOpts(t, dataDir,
-		sessionSeed{id: "s-a", project: "shape"},
-		sessionSeed{id: "s-b", project: "shape"},
-		sessionSeed{id: "s-c", project: "shape"},
-		sessionSeed{id: "p1-only", project: "p1"},
-		sessionSeed{id: "lo", project: "sort-count", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "s-a", Project: "shape"},
+		clitest.SessionSeed{ID: "s-b", Project: "shape"},
+		clitest.SessionSeed{ID: "s-c", Project: "shape"},
+		clitest.SessionSeed{ID: "p1-only", Project: "p1"},
+		clitest.SessionSeed{ID: "lo", Project: "sort-count", Mut: func(s *db.Session) {
 			s.MessageCount = 2
 		}},
-		sessionSeed{id: "mid", project: "sort-count", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "mid", Project: "sort-count", Mut: func(s *db.Session) {
 			s.MessageCount = 5
 		}},
-		sessionSeed{id: "hi", project: "sort-count", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "hi", Project: "sort-count", Mut: func(s *db.Session) {
 			s.MessageCount = 9
 		}},
-		sessionSeed{id: "a", project: "sort-multi", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "a", Project: "sort-multi", Mut: func(s *db.Session) {
 			s.MessageCount = 1
 			s.StartedAt = new("2024-03-01T00:00:00Z")
 		}},
-		sessionSeed{id: "b", project: "sort-multi", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "b", Project: "sort-multi", Mut: func(s *db.Session) {
 			s.MessageCount = 1
 			s.StartedAt = new("2024-01-01T00:00:00Z")
 		}},
-		sessionSeed{id: "c", project: "sort-multi", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "c", Project: "sort-multi", Mut: func(s *db.Session) {
 			s.MessageCount = 2
 			s.StartedAt = new("2024-02-01T00:00:00Z")
 		}},
-		sessionSeed{id: "old", project: "sort-empty", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "old", Project: "sort-empty", Mut: func(s *db.Session) {
 			s.EndedAt = new("2024-01-01T00:00:00Z")
 		}},
-		sessionSeed{id: "new", project: "sort-empty", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "new", Project: "sort-empty", Mut: func(s *db.Session) {
 			s.EndedAt = new("2024-03-01T00:00:00Z")
 		}},
 	)
 
 	t.Run("json shape", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "shape", "--format", "json")
 		require.NoError(t, err)
 
@@ -563,7 +365,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 	t.Run("cold read-only cursor round trip", func(t *testing.T) {
 		t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "shape",
 			"--format", "json", "--limit", "1")
 		require.NoError(t, err)
@@ -571,7 +373,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 		first := decodeCLIJSON[cliSessionList](t, out)
 		require.NotEmpty(t, first.NextCursor)
 
-		out, err = executeCommand(newRootCommand(),
+		out, err = clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "shape", "--format", "json",
 			"--limit", "1", "--cursor", first.NextCursor)
 		require.NoError(t, err)
@@ -581,7 +383,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 	})
 
 	t.Run("filter by project", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "p1", "--format", "json")
 		require.NoError(t, err)
 
@@ -592,7 +394,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 
 	t.Run("sort and reverse", func(t *testing.T) {
 		// --sort messages defaults to ascending.
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "sort-count",
 			"--sort", "messages", "--format", "json")
 		require.NoError(t, err)
@@ -600,7 +402,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 			sessionListIDs(t, out))
 
 		// --reverse flips it to descending.
-		out, err = executeCommand(newRootCommand(),
+		out, err = clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "sort-count",
 			"--sort", "messages", "--reverse", "--format", "json")
 		require.NoError(t, err)
@@ -608,7 +410,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 			sessionListIDs(t, out))
 
 		// -r is the shorthand for --reverse.
-		out, err = executeCommand(newRootCommand(),
+		out, err = clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "sort-count",
 			"--sort", "messages", "-r", "--format", "json")
 		require.NoError(t, err)
@@ -618,7 +420,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 
 	t.Run("multi-key sort", func(t *testing.T) {
 		// Per-key directions: messages asc, then started desc.
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "sort-multi",
 			"--sort", "messages:asc,started:desc", "--format", "json")
 		require.NoError(t, err)
@@ -627,7 +429,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 
 		// --reverse flips only the unsuffixed key (messages -> desc); the
 		// explicit started:asc is left untouched.
-		out, err = executeCommand(newRootCommand(),
+		out, err = clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "sort-multi",
 			"--sort", "messages,started:asc", "-r", "--format", "json")
 		require.NoError(t, err)
@@ -637,7 +439,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 
 	t.Run("empty sort reverse", func(t *testing.T) {
 		// Default recent is newest-first.
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "sort-empty",
 			"--sort", "", "--format", "json")
 		require.NoError(t, err)
@@ -645,7 +447,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 
 		// --reverse on the empty (default) sort flips recent to
 		// oldest-first.
-		out, err = executeCommand(newRootCommand(),
+		out, err = clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "sort-empty",
 			"--sort", "", "--reverse", "--format", "json")
 		require.NoError(t, err)
@@ -653,7 +455,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 	})
 
 	t.Run("invalid sort", func(t *testing.T) {
-		_, err := executeCommand(newRootCommand(),
+		_, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--project", "sort-count",
 			"--sort", "bogus", "--format", "json")
 		require.Error(t, err)
@@ -662,7 +464,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 }
 
 func TestSessionList_ServerFlagUsesHTTP(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSession(t, dataDir, "local-session", "local")
 
 	var gotPath, gotProject string
@@ -685,7 +487,7 @@ func TestSessionList_ServerFlagUsesHTTP(t *testing.T) {
 		}))
 	defer ts.Close()
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--server", ts.URL, "--project", "remote",
 		"--json")
 	require.NoError(t, err)
@@ -699,39 +501,39 @@ func TestSessionList_ServerFlagUsesHTTP(t *testing.T) {
 }
 
 func TestSessionAnnotationsKeepExactIDs(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	const worker = "11111111-1111-4111-8111-111111111111"
 	const manager = "22222222-2222-4222-8222-222222222222"
 	seedSessionsWithOpts(t, dataDir,
-		sessionSeed{id: "codex:" + worker, project: "proj"},
-		sessionSeed{id: "codex:" + manager, project: "proj"},
+		clitest.SessionSeed{ID: "codex:" + worker, Project: "proj"},
+		clitest.SessionSeed{ID: "codex:" + manager, Project: "proj"},
 	)
-	out, err := executeCommand(newRootCommand(), "session", "label", worker, "role=reviewer", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "label", worker, "role=reviewer", "--json")
 	require.NoError(t, err)
 	labels := decodeCLIJSON[db.SessionLabels](t, out)
 	assert.Equal(t, worker, labels.SessionID)
 	assert.False(t, labels.SessionFound)
 	assert.Equal(t, []string{"role=reviewer"}, labels.Labels)
-	out, err = executeCommand(newRootCommand(), "session", "parent", worker, manager, "--json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "session", "parent", worker, manager, "--json")
 	require.NoError(t, err)
 	link := decodeCLIJSON[db.SessionExternalParent](t, out)
 	assert.Equal(t, worker, link.SessionID)
 	assert.Equal(t, manager, link.ParentSessionID)
 	assert.False(t, link.Applied)
 	seedSessionsWithOpts(t, dataDir,
-		sessionSeed{id: worker, project: "proj"},
-		sessionSeed{id: manager, project: "proj"},
+		clitest.SessionSeed{ID: worker, Project: "proj"},
+		clitest.SessionSeed{ID: manager, Project: "proj"},
 	)
 	// A blank parent is not --clear: it must fail without touching the link.
-	_, err = executeCommand(newRootCommand(), "session", "parent", worker, "  ")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "session", "parent", worker, "  ")
 	require.Error(t, err)
-	out, err = executeCommand(newRootCommand(), "session", "get", worker, "--json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "session", "get", worker, "--json")
 	require.NoError(t, err)
 	detail := decodeCLIJSON[service.SessionDetail](t, out)
 	assert.Equal(t, []string{"role=reviewer"}, detail.Labels)
 	require.NotNil(t, detail.ParentSessionID)
 	assert.Equal(t, manager, *detail.ParentSessionID)
-	out, err = executeCommand(newRootCommand(), "session", "get", "codex:"+worker, "--json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "session", "get", "codex:"+worker, "--json")
 	require.NoError(t, err)
 	detail = decodeCLIJSON[service.SessionDetail](t, out)
 	assert.Nil(t, detail.ParentSessionID)
@@ -749,9 +551,9 @@ func TestPrintSessionParentHumanUnapplied(t *testing.T) {
 }
 
 func TestSessionList_ServerFlagDoesNotSendConfigAuthToken(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
-	writeTestConfig(t, dataDir, `auth_token = "local-secret"`)
+	clitest.WriteTestConfig(t, dataDir, `auth_token = "local-secret"`)
 
 	ts := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
@@ -761,14 +563,14 @@ func TestSessionList_ServerFlagDoesNotSendConfigAuthToken(t *testing.T) {
 		}))
 	defer ts.Close()
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--server", ts.URL, "--json")
 	require.NoError(t, err)
 }
 
 func TestSessionList_ServerFlagDoesNotLoadLocalConfig(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	writeTestConfig(t, dataDir, `not = valid = toml`)
+	dataDir := clitest.NewAgentDataDir(t)
+	clitest.WriteTestConfig(t, dataDir, `not = valid = toml`)
 
 	ts := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
@@ -777,13 +579,13 @@ func TestSessionList_ServerFlagDoesNotLoadLocalConfig(t *testing.T) {
 		}))
 	defer ts.Close()
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--server", ts.URL, "--json")
 	require.NoError(t, err)
 }
 
 func TestSessionList_ServerTokenSendsBearer(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "remote-secret")
 
 	ts := httptest.NewServer(http.HandlerFunc(
@@ -795,26 +597,26 @@ func TestSessionList_ServerTokenSendsBearer(t *testing.T) {
 		}))
 	defer ts.Close()
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--server", ts.URL, "--json")
 	require.NoError(t, err)
 }
 
 func TestSessionList_PGFlagUsesPGReadStore(t *testing.T) {
-	localDir := newAgentDataDir(t)
+	localDir := clitest.NewAgentDataDir(t)
 	remoteDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 	t.Setenv("AGENTSVIEW_PG_SCHEMA", "custom_schema")
 
-	seedSessionArchiveRows(t, localDir,
-		sessionSeed{id: "local-session", project: "local"})
-	seedSessionArchiveRows(t, remoteDir,
-		sessionSeed{id: "pg-session", project: "remote"})
+	clitest.SeedSessionArchiveRows(t, localDir,
+		clitest.SessionSeed{ID: "local-session", Project: "local"})
+	clitest.SeedSessionArchiveRows(t, remoteDir,
+		clitest.SessionSeed{ID: "pg-session", Project: "remote"})
 
-	remoteDB := dbtest.OpenTestDBAt(t, sessionsDBPath(remoteDir))
+	remoteDB := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(remoteDir))
 	stub := stubPGReadStore(t, remoteDB)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--pg", "--format", "json")
 	require.NoError(t, err)
 
@@ -828,14 +630,14 @@ func TestSessionList_PGFlagUsesPGReadStore(t *testing.T) {
 }
 
 func TestSessionList_ConfiguredPGWithoutFlagUsesSQLite(t *testing.T) {
-	localDir := newAgentDataDir(t)
+	localDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/from-env")
 
 	seedSession(t, localDir, "local-session", "local")
 
 	forbidPGReadStore(t)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--format", "json")
 	require.NoError(t, err)
 
@@ -846,10 +648,10 @@ func TestSessionList_ConfiguredPGWithoutFlagUsesSQLite(t *testing.T) {
 }
 
 func TestSessionList_PGFlagRequiresURL(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "")
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--pg")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pg url not configured")
@@ -857,13 +659,13 @@ func TestSessionList_PGFlagRequiresURL(t *testing.T) {
 }
 
 func TestSessionList_DefaultDoesNotOpenPGStore(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "")
 	seedSession(t, dataDir, "local-session", "local")
 
 	forbidPGReadStore(t)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--format", "json")
 	require.NoError(t, err)
 
@@ -901,11 +703,11 @@ func TestPGReadServiceClosesStoreWhenOpenFailsAfterCleanupProvided(t *testing.T)
 // zero value. This exercises the cmd.Flags().Changed() guard
 // that converts the int flag into a *int on ListFilter.
 func TestSessionList_MinToolFailuresZero(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionWithOpts(t, dataDir, "s-a", "proj",
 		func(s *db.Session) { s.ToolFailureSignalCount = 0 })
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--min-tool-failures", "0",
 		"--format", "json")
 	require.NoError(t, err)
@@ -947,12 +749,12 @@ func seedMessages(t *testing.T, dataDir, sessionID string, n int) {
 }
 
 func TestSessionMessagesVariants(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSession(t, dataDir, "s-msgs", "proj")
 	seedMessages(t, dataDir, "s-msgs", 5)
 
 	t.Run("json shape", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "messages", "s-msgs", "--format", "json")
 		require.NoError(t, err)
 
@@ -963,7 +765,7 @@ func TestSessionMessagesVariants(t *testing.T) {
 	})
 
 	t.Run("from and limit", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "messages", "s-msgs",
 			"--from", "3", "--limit", "2", "--format", "json")
 		require.NoError(t, err)
@@ -975,7 +777,7 @@ func TestSessionMessagesVariants(t *testing.T) {
 	})
 
 	t.Run("direction desc", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "messages", "s-msgs",
 			"--direction", "desc", "--format", "json")
 		require.NoError(t, err)
@@ -1028,12 +830,12 @@ func seedMessagesWithToolCalls(
 }
 
 func TestSessionToolCallsVariants(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSession(t, dataDir, "s-tc", "proj")
 	seedMessagesWithToolCalls(t, dataDir, "s-tc", 2)
 
 	t.Run("json shape", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "tool-calls", "s-tc", "--format", "json")
 		require.NoError(t, err)
 
@@ -1045,7 +847,7 @@ func TestSessionToolCallsVariants(t *testing.T) {
 	})
 
 	t.Run("human table", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "tool-calls", "s-tc")
 		require.NoError(t, err)
 
@@ -1059,37 +861,19 @@ func TestSessionToolCallsVariants(t *testing.T) {
 	})
 }
 
-// Version 189 reparses Claude sessions.
-const scopedUpgradeFixtureVersion = 188
-
-func promoteScopedUpgradeForTest(t *testing.T, path string) {
-	t.Helper()
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", scopedUpgradeFixtureVersion))
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	database, err := db.OpenIsolated(t.Context(), path)
-	require.NoError(t, err)
-	pending, err := database.ScopedUpgradePending(t.Context())
-	require.NoError(t, err)
-	require.True(t, pending)
-	require.NoError(t, database.Close())
-}
-
 func TestSessionExport_StreamsFromDisk(t *testing.T) {
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			src := filepath.Join(t.TempDir(), "session.jsonl")
 			body := "{\"type\":\"user\",\"content\":\"hello\"}\n" +
 				"{\"type\":\"assistant\",\"content\":\"hi\"}\n"
 			require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
 			seedSessionWithOpts(t, dataDir, "s-1", "proj", func(s *db.Session) { s.FilePath = &src })
 			if pending {
-				promoteScopedUpgradeForTest(t, filepath.Join(dataDir, "sessions.db"))
+				clitest.PromoteScopedUpgrade(t, filepath.Join(dataDir, "sessions.db"))
 			}
-			out, err := executeCommand(newRootCommand(), "session", "export", "s-1")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-1")
 			require.NoError(t, err)
 			assert.Equal(t, body, out)
 		})
@@ -1097,7 +881,7 @@ func TestSessionExport_StreamsFromDisk(t *testing.T) {
 }
 
 func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	src := filepath.Join(t.TempDir(), "session.jsonl")
 	// The second record's key follows a JSON-escaped newline, which hides
@@ -1109,7 +893,7 @@ func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {
 	seedSessionWithOpts(t, dataDir, "s-secret", "proj",
 		func(s *db.Session) { s.FilePath = &src })
 
-	out, err := executeCommand(newRootCommand(), "session", "export", "s-secret")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-secret")
 	require.NoError(t, err)
 	assert.Equal(t,
 		"{\"type\":\"user\",\"content\":\"use AKIA…PLJM now\"}\n"+
@@ -1117,7 +901,7 @@ func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {
 			"{\"type\":\"assistant\",\"content\":\"done\"}\n",
 		out)
 
-	out, err = executeCommand(newRootCommand(), "session", "export", "s-secret", "--reveal")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-secret", "--reveal")
 	require.NoError(t, err)
 	assert.Equal(t, body, out)
 }
@@ -1136,7 +920,7 @@ func TestSessionExportDecodesCompressedSources(t *testing.T) {
 		parser.AgentDeepSeekHarness: "session.v1.jsonl.zstd",
 	} {
 		t.Run(string(agent), func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			src := filepath.Join(t.TempDir(), name)
 			require.NoError(t, os.WriteFile(src, compressed, 0o600))
 			seedSessionWithOpts(t, dataDir, "s-zstd", "proj", func(s *db.Session) {
@@ -1144,16 +928,16 @@ func TestSessionExportDecodesCompressedSources(t *testing.T) {
 				s.FilePath = &src
 			})
 
-			out, err := executeCommand(newRootCommand(), "session", "export", "s-zstd")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-zstd")
 			require.NoError(t, err)
 			assert.Equal(t, "{\"type\":\"start\"}\n"+masked, out)
 
-			out, err = executeCommand(newRootCommand(), "session", "export", "s-zstd", "--reveal")
+			out, err = clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-zstd", "--reveal")
 			require.NoError(t, err)
 			assert.Equal(t, string(compressed), out)
 
 			require.NoError(t, os.WriteFile(src, compressed[:len(compressed)-4], 0o600))
-			out, err = executeCommand(newRootCommand(), "session", "export", "s-zstd")
+			out, err = clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-zstd")
 			require.ErrorContains(t, err, "read "+src)
 			assert.NotContains(t, out, "start")
 		})
@@ -1178,7 +962,7 @@ func TestSessionExportFindsCurrentCodexRollout(t *testing.T) {
 		{"both exist", compressedName, map[string]string{plainName: "plain\n", compressedName: compressed}, "plain\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			dir := t.TempDir()
 			for name, body := range tt.files {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
@@ -1189,7 +973,7 @@ func TestSessionExportFindsCurrentCodexRollout(t *testing.T) {
 				s.FilePath = &stored
 			})
 
-			out, err := executeCommand(newRootCommand(), "session", "export", "s-rollout")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-rollout")
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, out)
 		})
@@ -1202,16 +986,16 @@ func TestSessionExportRefusesToMaskBinarySource(t *testing.T) {
 		"conversation.pb": "\x9f\xe2 use " + exportFakeAWSKey,
 	} {
 		t.Run(name, func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			src := filepath.Join(t.TempDir(), name)
 			require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
 			seedSessionWithOpts(t, dataDir, "s-binary", "proj", func(s *db.Session) { s.FilePath = &src })
 
-			out, err := executeCommand(newRootCommand(), "session", "export", "s-binary")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-binary")
 			require.ErrorContains(t, err, "pass --reveal to write it unchanged")
 			assert.NotContains(t, out, " use ")
 
-			out, err = executeCommand(newRootCommand(), "session", "export", "s-binary", "--reveal")
+			out, err = clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-binary", "--reveal")
 			require.NoError(t, err)
 			assert.Equal(t, body, out)
 		})
@@ -1219,18 +1003,18 @@ func TestSessionExportRefusesToMaskBinarySource(t *testing.T) {
 }
 
 func TestSessionExportMasksTextWithZeroBytes(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	src := filepath.Join(t.TempDir(), "transcript.txt")
 	require.NoError(t, os.WriteFile(src, []byte("a.txt\x00b.txt\x00 use "+exportFakeAWSKey), 0o600))
 	seedSessionWithOpts(t, dataDir, "s-text", "proj", func(s *db.Session) { s.FilePath = &src })
 
-	out, err := executeCommand(newRootCommand(), "session", "export", "s-text")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-text")
 	require.NoError(t, err)
 	assert.Equal(t, "a.txt\x00b.txt\x00 use AKIA…PLJM", out)
 }
 
 func TestSessionExportRefusesSharedDatabase(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	dbPath := filepath.Join(t.TempDir(), "globalStorage", "state.vscdb")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 	require.NoError(t, os.WriteFile(dbPath, []byte("a chat from another session"), 0o600))
@@ -1241,7 +1025,7 @@ func TestSessionExportRefusesSharedDatabase(t *testing.T) {
 	})
 
 	for _, args := range [][]string{nil, {"--reveal"}} {
-		out, err := executeCommand(newRootCommand(), append([]string{"session", "export", "cursor-ide:composer-1"}, args...)...)
+		out, err := clitest.ExecuteCommand(newRootCommand(), append([]string{"session", "export", "cursor-ide:composer-1"}, args...)...)
 		require.ErrorContains(t, err, "agentsview session messages cursor-ide:composer-1 --local")
 		assert.NotContains(t, out, "a chat from another session")
 	}
@@ -1252,12 +1036,12 @@ func TestSessionExportArchiveContent(t *testing.T) {
 		config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage,
 	} {
 		t.Run(string(policy), func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			t.Setenv("AGENTSVIEW_ARCHIVE_CONTENT", string(policy))
 			src := filepath.Join(t.TempDir(), "session.jsonl")
 			const body = "{\"type\":\"user\",\"content\":\"source transcript\"}\n"
 			require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
-			database, err := db.OpenWithArchiveContent(t.Context(), sessionsDBPath(dataDir), policy)
+			database, err := db.OpenWithArchiveContent(t.Context(), clitest.SessionsDBPath(dataDir), policy)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = database.Close() })
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -1267,7 +1051,7 @@ func TestSessionExportArchiveContent(t *testing.T) {
 				SessionID: "export-policy", Role: "user", Content: "source transcript",
 			}}))
 			require.NoError(t, database.Close())
-			out, err := executeCommand(newRootCommand(), "session", "export", "export-policy")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "export-policy")
 			if policy.UsageOnly() {
 				require.ErrorContains(t, err, "archive_content=usage")
 				assert.Empty(t, out)
@@ -1301,7 +1085,7 @@ func createTraeExportStateDB(t *testing.T, root string) string {
 }
 
 func TestSessionExportTraeStateDB(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	root := t.TempDir()
 	dbPath := createTraeExportStateDB(t, root)
 	virtualPath := dbPath + "#session-1"
@@ -1313,7 +1097,7 @@ func TestSessionExportTraeStateDB(t *testing.T) {
 			s.FilePath = &virtualPath
 		})
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "trae:session-1")
 	require.NoError(t, err)
 	var doc map[string]any
@@ -1391,7 +1175,7 @@ func createHermesExportStateDB(t *testing.T, root string) string {
 }
 
 func TestSessionExportHermesStateDB(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	wrongRoot := t.TempDir()
 	_ = createHermesExportStateDB(t, wrongRoot)
@@ -1407,7 +1191,7 @@ func TestSessionExportHermesStateDB(t *testing.T) {
 			s.FilePath = &dbPath
 		})
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "hermes:child")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "SQLite format 3")
@@ -1418,7 +1202,7 @@ func TestSessionExportHermesStateDB(t *testing.T) {
 }
 
 func TestSessionExportHermesStateDBWithoutSourceVersion(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	root := t.TempDir()
 	dbPath := createHermesExportStateDB(t, root)
@@ -1429,7 +1213,7 @@ func TestSessionExportHermesStateDBWithoutSourceVersion(t *testing.T) {
 			s.FilePath = &dbPath
 		})
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "hermes:child")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "SQLite format 3")
@@ -1439,7 +1223,7 @@ func TestSessionExportHermesStateDBWithoutSourceVersion(t *testing.T) {
 }
 
 func TestSessionExportAugureDesktopStateDB(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	root := t.TempDir()
 	dbPath := createHermesExportStateDB(t, root)
@@ -1452,7 +1236,7 @@ func TestSessionExportAugureDesktopStateDB(t *testing.T) {
 			s.FilePath = &virtualPath
 		})
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "augure-desktop:child")
 	require.NoError(t, err)
 	// The selected session's JSONL must stream, not the SQLite file.
@@ -1463,7 +1247,7 @@ func TestSessionExportAugureDesktopStateDB(t *testing.T) {
 }
 
 func TestSessionExportAugureDesktopStateDBWithoutSourceSessionID(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	root := t.TempDir()
 	dbPath := createHermesExportStateDB(t, root)
@@ -1477,7 +1261,7 @@ func TestSessionExportAugureDesktopStateDBWithoutSourceSessionID(t *testing.T) {
 
 	// SourceSessionID is empty, so the raw ID is derived from the
 	// augure-desktop: prefix.
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "augure-desktop:child")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "SQLite format 3")
@@ -1487,7 +1271,7 @@ func TestSessionExportAugureDesktopStateDBWithoutSourceSessionID(t *testing.T) {
 }
 
 func TestSessionExportAugureDesktopDoesNotFallBackToHermesRoots(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(dataDir, "config.toml"),
 		[]byte("augure_desktop_dirs = []\n"), 0o600,
@@ -1508,7 +1292,7 @@ func TestSessionExportAugureDesktopDoesNotFallBackToHermesRoots(t *testing.T) {
 			s.FilePath = &virtualPath
 		})
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "augure-desktop:child")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "source file not found")
@@ -1516,7 +1300,7 @@ func TestSessionExportAugureDesktopDoesNotFallBackToHermesRoots(t *testing.T) {
 }
 
 func TestSessionExport_AiderVirtualPathStreamsOnlySelectedRun(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	repo := filepath.Join(t.TempDir(), "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -1540,7 +1324,7 @@ func TestSessionExport_AiderVirtualPathStreamsOnlySelectedRun(t *testing.T) {
 			s.FilePath = &vp
 		})
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "aider:"+rawID)
 	require.NoError(t, err)
 	assert.Equal(t, run1, out)
@@ -1549,7 +1333,7 @@ func TestSessionExport_AiderVirtualPathStreamsOnlySelectedRun(t *testing.T) {
 }
 
 func TestSessionExport_AiderStaleIndexReResolvesBySessionID(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	repo := filepath.Join(t.TempDir(), "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -1575,7 +1359,7 @@ func TestSessionExport_AiderStaleIndexReResolvesBySessionID(t *testing.T) {
 		history, []byte(inserted+run0+run1), 0o600,
 	))
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "aider:"+rawID)
 	require.NoError(t, err)
 	assert.Equal(t, run1, out)
@@ -1584,22 +1368,22 @@ func TestSessionExport_AiderStaleIndexReResolvesBySessionID(t *testing.T) {
 }
 
 func TestSessionExport_FailsWhenSourceMissing(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 
 	nonExistent := filepath.Join(t.TempDir(), "gone.jsonl")
 	seedSessionWithOpts(t, dataDir, "s-1", "proj",
 		func(s *db.Session) { s.FilePath = &nonExistent })
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "s-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "source file not found")
 }
 
 func TestSessionExport_FailsWhenNotInLocalArchive(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "unknown-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not in local archive")
@@ -1611,10 +1395,10 @@ func TestSessionExport_FailsWhenNotInLocalArchive(t *testing.T) {
 func TestSessionExport_RejectsFormatFlag(t *testing.T) {
 	for _, flag := range [][]string{{"--format", "json"}, {"--json"}} {
 		t.Run(strings.Join(flag, " "), func(t *testing.T) {
-			newAgentDataDir(t)
+			clitest.NewAgentDataDir(t)
 
 			args := append([]string{"session", "export", "some-id"}, flag...)
-			_, err := executeCommand(newRootCommand(), args...)
+			_, err := clitest.ExecuteCommand(newRootCommand(), args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(),
 				"--format/--json not supported")
@@ -1623,10 +1407,10 @@ func TestSessionExport_RejectsFormatFlag(t *testing.T) {
 }
 
 func TestSessionExport_RejectsPGFlag(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "export", "some-id", "--pg")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "local-only command")
@@ -1634,16 +1418,16 @@ func TestSessionExport_RejectsPGFlag(t *testing.T) {
 }
 
 func TestSessionUsage_MissingReturnsNotFoundWithoutPrinting(t *testing.T) {
-	newAgentDataDir(t)
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	clitest.NewAgentDataDir(t)
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/usage") {
 			http.NotFound(w, r)
 		} else {
-			writeJSONResponse(w, `{"id":"codex:missing","agent":"codex"}`)
+			clitest.WriteJSONResponse(w, `{"id":"codex:missing","agent":"codex"}`)
 		}
 	})
 	cmd := sessionUsageCommand(t, "session", "usage", "codex:missing", "--server", ts.URL, "--own-only")
-	stderr := captureStderr(t, func() {
+	stderr := clitest.CaptureStderr(t, func() {
 		out, code, err := sessionUsageDataForCommand(cmd, "codex:missing")
 		require.NoError(t, err)
 		assert.Nil(t, out)
@@ -1653,11 +1437,11 @@ func TestSessionUsage_MissingReturnsNotFoundWithoutPrinting(t *testing.T) {
 }
 
 func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 
-	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID:   "remote-session",
-		serverRunning: true,
+	ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID:   "remote-session",
+		ServerRunning: true,
 	})
 
 	cmd := sessionUsageCommand(t,
@@ -1686,14 +1470,14 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 }
 
 func TestSessionUsage_NoSyncPreservesAuthenticatedResolution(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	tokenFile := filepath.Join(dataDir, "remote-token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("test-token\n"), 0o600))
 	const rawID = "session-uuid"
 	const canonicalID = "codex:" + rawID
-	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID: canonicalID,
-		bearer:      "test-token",
+	ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID: canonicalID,
+		Bearer:      "test-token",
 	})
 	cmd := sessionUsageCommand(t, "session", "usage", rawID,
 		"--server", ts.URL, "--server-token-file", tokenFile, "--no-sync")
@@ -1710,8 +1494,8 @@ func TestSessionUsage_NoSyncPreservesAuthenticatedResolution(t *testing.T) {
 }
 
 func TestSessionUsage_NoSyncAutostartDefersSourceSync(t *testing.T) {
-	testDataDir(t)
-	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+	clitest.DataDir(t)
+	ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 	u, err := url.Parse(ts.URL)
 	require.NoError(t, err)
 	host, portText, err := net.SplitHostPort(u.Host)
@@ -1721,10 +1505,10 @@ func TestSessionUsage_NoSyncAutostartDefersSourceSync(t *testing.T) {
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
 		assert.False(t, cfg.NoSync)
-		return &DaemonRuntime{Host: host, Port: port}, nil
+		return &runtimestate.DaemonRuntime{Host: host, Port: port}, nil
 	})
 	cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--no-sync")
 	out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
@@ -1758,16 +1542,16 @@ func TestSessionUsage_NoSyncDiscoveredDaemon(t *testing.T) {
 		{"unauthorized", http.StatusUnauthorized, "", cli.TokenUseExitErr, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
-			writeTestConfig(t, dataDir, `auth_token = "test-token"`)
+			dataDir := clitest.NewAgentDataDir(t)
+			clitest.WriteTestConfig(t, dataDir, `auth_token = "test-token"`)
 			var paths []string
-			ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+			ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodGet, r.Method)
 				assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
 				paths = append(paths, r.URL.Path)
 				switch r.URL.Path {
 				case "/api/v1/sessions/codex:parent":
-					writeJSONResponse(w, `{"id":"codex:parent","agent":"codex"}`)
+					clitest.WriteJSONResponse(w, `{"id":"codex:parent","agent":"codex"}`)
 				case "/api/v1/sessions/codex:parent/usage":
 					assert.Equal(t, "breakdown=true&subagents=true", r.URL.RawQuery)
 					w.WriteHeader(tc.status)
@@ -1776,7 +1560,7 @@ func TestSessionUsage_NoSyncDiscoveredDaemon(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			})
-			registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+			runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 			cmd := sessionUsageCommand(t, "session", "usage", "codex:parent", "--no-sync")
 			out, code, err := sessionUsageDataForCommand(cmd, "codex:parent")
 			if tc.wantError {
@@ -1812,11 +1596,11 @@ func TestSessionUsage_NoSyncLocalAttributionAndMissingData(t *testing.T) {
 		{"missing", "claude:missing", false, cli.TokenUseExitNotFound, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
-			localDB := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
-			seedSubagentOnlyUsage(t, localDB, "claude:parent-only", "agent-child", 24)
+			dataDir := clitest.NewAgentDataDir(t)
+			localDB := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
+			clitest.SeedSubagentOnlyUsage(t, localDB, "claude:parent-only", "agent-child", 24)
 			backend := localArchiveQueryBackend{
-				cfg:      config.Config{DBPath: sessionsDBPath(dataDir)},
+				cfg:      config.Config{DBPath: clitest.SessionsDBPath(dataDir)},
 				database: localDB,
 				offline:  true,
 			}
@@ -1861,9 +1645,9 @@ func TestSessionUsageRemoteCombinedAPIVersionRequirements(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			newAgentDataDir(t)
-			ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{
-				canonicalID: "remote-session", apiVersion: tc.version,
+			clitest.NewAgentDataDir(t)
+			ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+				CanonicalID: "remote-session", APIVersion: tc.version,
 			})
 			args := []string{"session", "usage", "remote-session", "--server", ts.URL}
 			if tc.noSync {
@@ -1894,12 +1678,12 @@ func TestSessionUsageRemoteCombinedAPIVersionRequirements(t *testing.T) {
 }
 
 func TestSessionUsage_ServerFlagOwnOnlySkipsSubagents(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 
-	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID:   "remote-session",
-		apiVersion:    4,
-		serverRunning: true,
+	ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID:   "remote-session",
+		APIVersion:    4,
+		ServerRunning: true,
 	})
 
 	cmd := sessionUsageCommand(t,
@@ -1915,35 +1699,6 @@ func TestSessionUsage_ServerFlagOwnOnlySkipsSubagents(t *testing.T) {
 	assert.Equal(t, cli.TokenUseExitOK, code)
 }
 
-// seedSubagentOnlyUsage seeds a parent session with no usage of its own and
-// one subagent transcript that holds all the token data, which is the shape
-// that used to make `session usage <parent>` exit 3 with an empty report.
-func seedSubagentOnlyUsage(
-	t *testing.T, d *db.DB, parentID, childID string, outputTokens int,
-) {
-	t.Helper()
-	recordFixtureInstallation(t, d)
-	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
-		ID:               parentID,
-		Project:          "local-project",
-		Machine:          "usage-host",
-		Agent:            "claude",
-		MessageCount:     2,
-		UserMessageCount: 2,
-	}))
-	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
-		ID:                   childID,
-		Project:              "local-project",
-		Machine:              "usage-host",
-		Agent:                "claude",
-		MessageCount:         2,
-		ParentSessionID:      &parentID,
-		RelationshipType:     "subagent",
-		TotalOutputTokens:    outputTokens,
-		HasTotalOutputTokens: true,
-	}))
-}
-
 func TestSessionUsage_LocalSubagentInclusionToggle(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -1957,11 +1712,11 @@ func TestSessionUsage_LocalSubagentInclusionToggle(t *testing.T) {
 		{"own-only excludes", []string{"--own-only"}, cli.TokenUseExitNoTokenData, 0, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 
-			localDB := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
-			seedSubagentOnlyUsage(t, localDB, "claude:parent-only", "agent-child", 24)
+			localDB := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
+			clitest.SeedSubagentOnlyUsage(t, localDB, "claude:parent-only", "agent-child", 24)
 
 			args := append([]string{"session", "usage", "claude:parent-only"}, tc.args...)
 			cmd := sessionUsageCommand(t, args...)
@@ -1978,11 +1733,11 @@ func TestSessionUsage_LocalSubagentInclusionToggle(t *testing.T) {
 }
 
 func TestSessionUsage_PGFlagIncludesSubagentUsage(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 
 	pgDB := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "pg.db"))
-	seedSubagentOnlyUsage(t, pgDB, "claude:pg-parent", "agent-pg-child", 42)
+	clitest.SeedSubagentOnlyUsage(t, pgDB, "claude:pg-parent", "agent-pg-child", 42)
 
 	stubPGReadStore(t, pgDB)
 
@@ -1997,10 +1752,10 @@ func TestSessionUsage_PGFlagIncludesSubagentUsage(t *testing.T) {
 }
 
 func TestSessionUsageNoSyncUsesReadOnlyDaemonWithMalformedLocalArchive(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "sessions.db"), []byte("not a database"), 0o600))
 	ts, paths := readOnlySessionUsageRuntimeServer(t)
-	registerTestRuntime(t, dataDir, ts.URL, true)
+	runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, true)
 	cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--no-sync")
 	out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
 	require.NoError(t, err)
@@ -2019,20 +1774,20 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 		{name: "archived read-only daemon", readOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			var paths *[]string
 			var ts *httptest.Server
 			if tc.readOnly {
 				ts, paths = readOnlySessionUsageRuntimeServer(t)
-				registerTestRuntime(t, dataDir, ts.URL, true)
+				runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, true)
 			} else {
-				ts = sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+				ts = runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
 					switch r.URL.Path {
 					case "/api/v1/version":
-						writeJSONResponse(w, `{"api_version":45}`)
+						clitest.WriteJSONResponse(w, `{"api_version":45}`)
 					case "/api/v1/session-ids/resolve":
-						writeJSONResponse(w, `{"ids":["remote-session"],"raw_suffix":true}`)
+						clitest.WriteJSONResponse(w, `{"ids":["remote-session"],"raw_suffix":true}`)
 					case "/api/v1/sessions/sync":
 						_, _ = w.Write([]byte(`{"id":"remote-session"}`))
 					case "/api/v1/sessions/remote-session/usage":
@@ -2053,7 +1808,7 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 						http.NotFound(w, r)
 					}
 				})
-				registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+				runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 			}
 
 			cmd := sessionUsageCommand(t, "session", "usage", "remote-session")
@@ -2079,18 +1834,18 @@ func readOnlySessionUsageRuntimeServer(
 ) (*httptest.Server, *[]string) {
 	t.Helper()
 	paths := []string{}
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.Path)
 		switch r.URL.Path {
 		case "/api/v1/version":
-			writeJSONResponse(w, `{"api_version":45}`)
+			clitest.WriteJSONResponse(w, `{"api_version":45}`)
 		case "/api/v1/session-ids/resolve":
-			writeJSONResponse(w, `{"ids":["remote-session"],"raw_suffix":true}`)
+			clitest.WriteJSONResponse(w, `{"ids":["remote-session"],"raw_suffix":true}`)
 		case "/api/v1/sessions/sync":
 			assert.Equal(t, http.MethodPost, r.Method)
 			w.WriteHeader(http.StatusNotImplemented)
 		case "/api/v1/sessions/remote-session/usage":
-			writeJSONResponse(w, `{
+			clitest.WriteJSONResponse(w, `{
 				"session_id":"remote-session",
 				"agent":"codex",
 				"project":"remote-project",
@@ -2104,61 +1859,14 @@ func readOnlySessionUsageRuntimeServer(
 	return ts, &paths
 }
 
-func sessionUsageRuntimeServer(
-	t *testing.T,
-	sessionHandler http.HandlerFunc,
-) *httptest.Server {
-	t.Helper()
-	return sessionUsageRuntimeServerWithMachines(
-		t, `{"machines":[],"machine_labels":{},"machine_aliases":{}}`,
-		sessionHandler,
-	)
-}
-
-func sessionUsageRuntimeServerWithMachines(
-	t *testing.T,
-	machineResponse string,
-	sessionHandler http.HandlerFunc,
-	onMachineRequest ...func(),
-) *httptest.Server {
-	t.Helper()
-	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{
-		Service: daemonService,
-		Version: "test",
-	})
-	ts := httptest.NewServer(http.HandlerFunc(func(
-		w http.ResponseWriter,
-		r *http.Request,
-	) {
-		if r.URL.Path == "/api/ping" {
-			ping.ServeHTTP(w, r)
-			return
-		}
-		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/sync" && r.URL.Query().Get("startup_only") == "true" {
-			writeJSONResponse(w, `{}`)
-			return
-		}
-		if r.URL.Path == "/api/v1/machines" {
-			if len(onMachineRequest) > 0 {
-				onMachineRequest[0]()
-			}
-			writeJSONResponse(w, machineResponse)
-			return
-		}
-		sessionHandler(w, r)
-	}))
-	t.Cleanup(ts.Close)
-	return ts
-}
-
 func TestSessionUsage_ServerFlagResolvesBareID(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	const bareID = "019da6a6-8c67-7c23-b102-ef48502852d0"
 	const canonicalID = "codex:" + bareID
 
-	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID:   canonicalID,
-		serverRunning: true,
+	ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID:   canonicalID,
+		ServerRunning: true,
 	})
 
 	cmd := sessionUsageCommand(t,
@@ -2174,15 +1882,15 @@ func TestSessionUsage_ServerFlagResolvesBareID(t *testing.T) {
 }
 
 func TestSessionUsage_ServerFlagResolvesKimiRawID(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	const rawID = "project-hash:session-uuid"
 	const canonicalID = "kimi:" + rawID
 
-	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID:   canonicalID,
-		agent:         "kimi",
-		outputTokens:  84,
-		serverRunning: true,
+	ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID:   canonicalID,
+		Agent:         "kimi",
+		OutputTokens:  84,
+		ServerRunning: true,
 	})
 
 	cmd := sessionUsageCommand(t,
@@ -2197,13 +1905,13 @@ func TestSessionUsage_ServerFlagResolvesKimiRawID(t *testing.T) {
 }
 
 func TestSessionUsage_ServerFlagDoesNotSendConfigAuthToken(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
-	writeTestConfig(t, dataDir, `auth_token = "local-secret"`)
+	clitest.WriteTestConfig(t, dataDir, `auth_token = "local-secret"`)
 
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID:   "remote-session",
-		serverRunning: true,
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID:   "remote-session",
+		ServerRunning: true,
 	})
 
 	cmd := sessionUsageCommand(t,
@@ -2215,12 +1923,12 @@ func TestSessionUsage_ServerFlagDoesNotSendConfigAuthToken(t *testing.T) {
 }
 
 func TestSessionUsage_ServerFlagDoesNotLoadLocalConfig(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	writeTestConfig(t, dataDir, `not = valid = toml`)
+	dataDir := clitest.NewAgentDataDir(t)
+	clitest.WriteTestConfig(t, dataDir, `not = valid = toml`)
 
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID:   "remote-session",
-		serverRunning: true,
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID:   "remote-session",
+		ServerRunning: true,
 	})
 
 	cmd := sessionUsageCommand(t,
@@ -2232,16 +1940,16 @@ func TestSessionUsage_ServerFlagDoesNotLoadLocalConfig(t *testing.T) {
 }
 
 func TestSessionUsage_ServerTokenSendsBearer(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	tokenFile := filepath.Join(dataDir, "remote-token")
 	require.NoError(t, os.WriteFile(
 		tokenFile, []byte("remote-secret\n"), 0o600,
 	))
 
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID:   "remote-session",
-		bearer:        "remote-secret",
-		serverRunning: true,
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID:   "remote-session",
+		Bearer:        "remote-secret",
+		ServerRunning: true,
 	})
 
 	cmd := sessionUsageCommand(t,
@@ -2263,10 +1971,10 @@ func TestSessionUsage_ServerTokenFileExpandsHome(t *testing.T) {
 		tokenFile, []byte("remote-secret\n"), 0o600,
 	))
 
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID:   "remote-session",
-		bearer:        "remote-secret",
-		serverRunning: true,
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID:   "remote-session",
+		Bearer:        "remote-secret",
+		ServerRunning: true,
 	})
 
 	cmd := sessionUsageCommand(t,
@@ -2284,13 +1992,13 @@ func TestSessionUsage_ServerHTTPClientHasTimeout(t *testing.T) {
 	sessionUsageHTTPClient = &http.Client{Timeout: 20 * time.Millisecond} //nolint:kennlint // deadlinetest: the held usage response ends only when the client deadline expires
 	t.Cleanup(func() { sessionUsageHTTPClient = oldClient })
 
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 
 	usageBlock := make(chan struct{})
 	defer close(usageBlock)
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{
-		canonicalID: "remote-session",
-		usageBlock:  usageBlock,
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+		CanonicalID: "remote-session",
+		UsageBlock:  usageBlock,
 	})
 
 	cmd := sessionUsageCommand(t,
@@ -2307,11 +2015,11 @@ func TestSessionUsage_ServerHTTPClientHasTimeout(t *testing.T) {
 }
 
 func TestSessionUsage_ConfiguredPGWithoutFlagUsesSQLite(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 
-	localDB := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
+	localDB := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
 	seedUsageSession(t, localDB, "local-session", "local-project", "codex", 24)
 
 	forbidPGReadStore(t)
@@ -2329,7 +2037,7 @@ func TestSessionUsage_ConfiguredPGWithoutFlagUsesSQLite(t *testing.T) {
 }
 
 func TestSessionUsage_PGFlagUsesPGStore(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 
 	pgDB := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "pg.db"))
@@ -2352,7 +2060,7 @@ func TestSessionUsage_PGFlagUsesPGStore(t *testing.T) {
 }
 
 func TestSessionUsage_PGFlagResolvesBareSessionID(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 
 	bareID := "019da6a6-8c67-7c23-b102-ef48502852d0"
@@ -2374,7 +2082,7 @@ func TestSessionUsage_PGFlagResolvesBareSessionID(t *testing.T) {
 }
 
 func TestSessionUsage_PGFlagResolvesColonBearingRawSessionID(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 
 	rawID := "project-hash:session-uuid"
@@ -2403,10 +2111,10 @@ func TestSessionUsage_PGFlagResolvesColonBearingRawSessionID(t *testing.T) {
 // was nil, i.e. direct-backend constructed without a real
 // sync.Engine as in the default newService path).
 func TestSessionSync_UnknownID_ReportsNoFilePath(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "sync", "missing-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing-id")
@@ -2417,10 +2125,10 @@ func TestSessionSync_UnknownID_ReportsNoFilePath(t *testing.T) {
 }
 
 func TestSessionSync_PGFlagRefusesWrite(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "sync", "--pg", "some-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--pg is read-only")
@@ -2428,8 +2136,8 @@ func TestSessionSync_PGFlagRefusesWrite(t *testing.T) {
 }
 
 func TestSessionSync_ServerFlagTreatsPathShapedArgAsRemotePath(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	writeTestConfig(t, dataDir, `not = valid = toml`)
+	dataDir := clitest.NewAgentDataDir(t)
+	clitest.WriteTestConfig(t, dataDir, `not = valid = toml`)
 
 	var got struct {
 		ID   string `json:"id"`
@@ -2451,7 +2159,7 @@ func TestSessionSync_ServerFlagTreatsPathShapedArgAsRemotePath(t *testing.T) {
 		}))
 	defer ts.Close()
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "sync", "--server", ts.URL,
 		"/remote/session.jsonl", "--json")
 	require.NoError(t, err)
@@ -2465,13 +2173,13 @@ func TestSessionSync_ServerFlagTreatsPathShapedArgAsRemotePath(t *testing.T) {
 // the runtime record. Discovery uses the shared daemon ping
 // endpoint, so the fixture must answer /api/ping.
 func TestSessionSync_AgainstReadOnlyDaemon_Refuses(t *testing.T) {
-	dataDir := daemonRuntimeDir(t)
+	dataDir := clitest.DaemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 
-	host, port := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dataDir, host, port, "test", true)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dataDir, host, port, "test", true)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "sync", "some-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "read-only",
@@ -2481,21 +2189,21 @@ func TestSessionSync_AgainstReadOnlyDaemon_Refuses(t *testing.T) {
 // TestSessionSync_WhenDaemonRuntimeUnprobeable_Refuses verifies that
 // an unprobeable writable runtime record still suppresses direct writes.
 func TestSessionSync_WhenDaemonRuntimeUnprobeable_Refuses(t *testing.T) {
-	dataDir := daemonRuntimeDir(t)
+	dataDir := clitest.DaemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 
 	// Bind then immediately close so the port is guaranteed
 	// free and no TCP listener is accepting.
-	ln, port := freeTCPListener(t)
+	ln, port := clitest.FreeTCPListener(t)
 	ln.Close()
 
-	_, err := WriteDaemonRuntime(
+	_, err := runtimestate.WriteDaemonRuntime(
 		dataDir, "127.0.0.1", port, "test", false,
 	)
 	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dataDir) })
+	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dataDir) })
 
-	_, err = executeCommand(newRootCommand(),
+	_, err = clitest.ExecuteCommand(newRootCommand(),
 		"session", "sync", "some-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not responding",
@@ -2505,7 +2213,7 @@ func TestSessionSync_WhenDaemonRuntimeUnprobeable_Refuses(t *testing.T) {
 }
 
 func TestSessionSync_ColdArchiveWriteAutoStartsDaemon(t *testing.T) {
-	dataDir := daemonRuntimeDir(t)
+	dataDir := clitest.DaemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 
 	var syncCalled bool
@@ -2524,18 +2232,18 @@ func TestSessionSync_ColdArchiveWriteAutoStartsDaemon(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 
-	rt := daemonRuntimeFromTestURL(t, ts.URL)
+	rt := runtimetest.DaemonRuntimeFromTestURL(t, ts.URL)
 	oldStart := startBackgroundServeForTransport
 	startBackgroundServeForTransport = func(
 		_ context.Context, cfg *config.Config, timeout time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		assert.Equal(t, dataDir, cfg.DataDir)
 		assert.Equal(t, backgroundAutoStartReadyTimeout, timeout)
 		return rt, nil
 	}
 	t.Cleanup(func() { startBackgroundServeForTransport = oldStart })
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "sync", "some-id")
 	require.NoError(t, err)
 	assert.True(t, syncCalled)
@@ -2543,21 +2251,9 @@ func TestSessionSync_ColdArchiveWriteAutoStartsDaemon(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(dataDir, "sessions.db"))
 }
 
-func daemonRuntimeFromTestURL(t *testing.T, rawURL string) *DaemonRuntime {
-	t.Helper()
-
-	u, err := url.Parse(rawURL)
-	require.NoError(t, err)
-	host, portText, err := net.SplitHostPort(u.Host)
-	require.NoError(t, err)
-	port, err := strconv.Atoi(portText)
-	require.NoError(t, err)
-	return &DaemonRuntime{Host: host, Port: port}
-}
-
 // TestSessionWatch_ExitsOnCancel cancels only after the real service subscribes.
 func TestSessionWatch_ExitsOnCancel(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSession(t, dataDir, "s-watch", "proj")
 
 	root := newRootCommand()
@@ -2609,10 +2305,10 @@ func TestSessionWatch_ExitsOnCancel(t *testing.T) {
 // live heartbeat stream. Slow-failure mode would be a contract
 // footgun for automation scripts.
 func TestSessionWatch_UnknownID_FailsFast(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedEmptyArchive(t, dataDir)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "watch", "unknown-id")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "session not found",
@@ -2627,10 +2323,10 @@ func TestSessionWatch_UnknownID_FailsFast(t *testing.T) {
 func TestSessionWatch_RejectsFormatFlag(t *testing.T) {
 	for _, flag := range [][]string{{"--format", "json"}, {"--json"}} {
 		t.Run(strings.Join(flag, " "), func(t *testing.T) {
-			newAgentDataDir(t)
+			clitest.NewAgentDataDir(t)
 
 			args := append([]string{"session", "watch", "some-id"}, flag...)
-			_, err := executeCommand(newRootCommand(), args...)
+			_, err := clitest.ExecuteCommand(newRootCommand(), args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(),
 				"--format/--json not supported")
@@ -2736,9 +2432,9 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			newAgentDataDir(t)
-			ts, requests := newRemoteUsageServer(t, remoteUsageSpec{
-				canonicalID: "remote-session",
+			clitest.NewAgentDataDir(t)
+			ts, requests := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{
+				CanonicalID: "remote-session",
 			})
 			original := ts.Config.Handler
 			resolveLookups := 0
@@ -2749,7 +2445,7 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 					if tc.imported && statusChecks > 0 {
 						original.ServeHTTP(w, r)
 					} else {
-						writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
+						clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 					}
 					return
 				}
@@ -2762,7 +2458,7 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 						_, _ = w.Write([]byte(tc.statusBody))
 						return
 					}
-					writeJSONResponse(w, tc.statusBody)
+					clitest.WriteJSONResponse(w, tc.statusBody)
 					return
 				}
 				original.ServeHTTP(w, r)
@@ -2804,8 +2500,8 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 
 func TestSessionUsageIncompleteRefreshReturnsAvailableUsage(t *testing.T) {
 	const reason = "startup ingestion is incomplete"
-	newAgentDataDir(t)
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+	clitest.NewAgentDataDir(t)
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 	original := ts.Config.Handler
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/sessions/sync" {
@@ -2816,7 +2512,7 @@ func TestSessionUsageIncompleteRefreshReturnsAvailableUsage(t *testing.T) {
 	})
 	var out *sessionUsageOutput
 	var code int
-	stderr := captureStderr(t, func() {
+	stderr := clitest.CaptureStderr(t, func() {
 		cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--server", ts.URL)
 		var err error
 		out, code, err = sessionUsageDataForCommand(cmd, "remote-session")
@@ -2872,16 +2568,16 @@ func TestSessionUsageWait(t *testing.T) {
 					sessionUsageWaitTimeout = 105 * time.Millisecond
 					t.Cleanup(func() { sessionUsageWaitTimeout = previous })
 				}
-				original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "codex:remote-session"})
+				original, _ := clitest.NewRemoteUsageHandler(t, clitest.RemoteUsageSpec{CanonicalID: "codex:remote-session"})
 				statuses, syncs := 0, 0
 				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/api/v1/sync/status":
 						statuses++
 						if statuses == 1 {
-							writeJSONResponse(w, `{"startup_pending":true}`)
+							clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
 						} else {
-							writeJSONResponse(w, `{}`)
+							clitest.WriteJSONResponse(w, `{}`)
 						}
 						return
 					case "/api/v1/sessions/codex:remote-session":
@@ -2936,13 +2632,13 @@ func TestSessionUsageWaitRefreshRetry(t *testing.T) {
 				sessionUsageWaitTimeout = 100 * time.Millisecond
 				t.Cleanup(func() { sessionUsageWaitTimeout = previous })
 			}
-			ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+			ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 			original := ts.Config.Handler
 			syncs := 0
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/sync/status":
-					writeJSONResponse(w, `{}`)
+					clitest.WriteJSONResponse(w, `{}`)
 					return
 				case "/api/v1/sessions/sync":
 					syncs++
@@ -2984,19 +2680,19 @@ func TestSessionUsageWaitUpgradeProgress(t *testing.T) {
 				previous := sessionUsageWaitTimeout
 				sessionUsageWaitTimeout = 105 * time.Millisecond
 				t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-				original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "remote-session"})
+				original, _ := clitest.NewRemoteUsageHandler(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 				started := time.Now()
 				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path == "/api/v1/sync/status" {
 						elapsed := time.Since(started)
 						if tc.progress && elapsed >= 250*time.Millisecond {
-							writeJSONResponse(w, `{}`)
+							clitest.WriteJSONResponse(w, `{}`)
 						} else {
 							updated := started
 							if tc.progress {
 								updated = time.Now()
 							}
-							writeJSONResponse(w, fmt.Sprintf(`{"upgrade_pending":true,"progress":{"phase":"syncing","updated_at":%q}}`, updated.Format(time.RFC3339Nano)))
+							clitest.WriteJSONResponse(w, fmt.Sprintf(`{"upgrade_pending":true,"progress":{"phase":"syncing","updated_at":%q}}`, updated.Format(time.RFC3339Nano)))
 						}
 						return
 					}
@@ -3042,15 +2738,15 @@ func TestSessionUsageWaitPendingFallback(t *testing.T) {
 		{name: "upgrade pending saved", status: `{"upgrade_pending":true}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+			ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 			original := ts.Config.Handler
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/sync/status" {
-					writeJSONResponse(w, tc.status)
+					clitest.WriteJSONResponse(w, tc.status)
 					return
 				}
 				if tc.missing && r.URL.Path == "/api/v1/session-ids/resolve" {
-					writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
+					clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 					return
 				}
 				original.ServeHTTP(w, r)
@@ -3077,18 +2773,18 @@ func TestSessionUsageWaitMissingAfterStatusChanges(t *testing.T) {
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
 	for _, statusFailure := range []bool{false, true} {
 		t.Run(fmt.Sprintf("statusFailure=%v", statusFailure), func(t *testing.T) {
-			ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "unused"})
+			ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "unused"})
 			original := ts.Config.Handler
 			statuses := 0
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/sync/status" {
 					statuses++
 					if statuses == 1 {
-						writeJSONResponse(w, `{}`)
+						clitest.WriteJSONResponse(w, `{}`)
 					} else if statusFailure {
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
 					} else {
-						writeJSONResponse(w, `{"sync_pending":true}`)
+						clitest.WriteJSONResponse(w, `{"sync_pending":true}`)
 					}
 					return
 				}
@@ -3107,13 +2803,13 @@ func TestSessionUsageWaitMissingLookupTimesOut(t *testing.T) {
 	previous := sessionUsageWaitTimeout
 	sessionUsageWaitTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "unused"})
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "unused"})
 	original := ts.Config.Handler
 	lookups := 0
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/sync/status":
-			writeJSONResponse(w, `{}`)
+			clitest.WriteJSONResponse(w, `{}`)
 			return
 		case "/api/v1/sessions/codex:absent":
 			lookups++
@@ -3136,7 +2832,7 @@ func TestSessionUsageWaitRetriesTransientErrors(t *testing.T) {
 	shortenSessionUsagePoll(t)
 	for _, failure := range []string{"initial lookup", "later lookup", "status"} {
 		t.Run(failure, func(t *testing.T) {
-			ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:remote-session"})
+			ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "codex:remote-session"})
 			original := ts.Config.Handler
 			lookups, statuses := 0, 0
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3146,7 +2842,7 @@ func TestSessionUsageWaitRetriesTransientErrors(t *testing.T) {
 						http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 						return
 					}
-					writeJSONResponse(w, `{}`)
+					clitest.WriteJSONResponse(w, `{}`)
 					return
 				}
 				if r.URL.Path == "/api/v1/sessions/codex:remote-session" {
@@ -3177,7 +2873,7 @@ func TestSessionUsageWaitKnownOwnOnlyStartsDeferredIngestion(t *testing.T) {
 	previous := sessionUsageWaitTimeout
 	sessionUsageWaitTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:known"})
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "codex:known"})
 	original := ts.Config.Handler
 	started := make(chan struct{})
 	refreshes := 0
@@ -3186,14 +2882,14 @@ func TestSessionUsageWaitKnownOwnOnlyStartsDeferredIngestion(t *testing.T) {
 		case "/api/v1/sync/status":
 			select {
 			case <-started:
-				writeJSONResponse(w, `{}`)
+				clitest.WriteJSONResponse(w, `{}`)
 			default:
-				writeJSONResponse(w, `{"startup_pending":true}`)
+				clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
 			}
 			return
 		case "/api/v1/sync":
 			close(started)
-			writeJSONResponse(w, `{}`)
+			clitest.WriteJSONResponse(w, `{}`)
 			return
 		case "/api/v1/sessions/sync":
 			refreshes++
@@ -3217,7 +2913,7 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 		{name: "combined"}, {name: "own only", ownOnly: true}, {name: "no sync", noSync: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+			ts, requests := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 			original := ts.Config.Handler
 			statuses, syncs := 0, 0
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3225,14 +2921,14 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 				case "/api/v1/sync/status":
 					statuses++
 					if statuses == 1 {
-						writeJSONResponse(w, `{"sync_pending":true}`)
+						clitest.WriteJSONResponse(w, `{"sync_pending":true}`)
 					} else {
-						writeJSONResponse(w, `{}`)
+						clitest.WriteJSONResponse(w, `{}`)
 					}
 					return
 				case "/api/v1/session-ids/resolve":
 					if statuses < 2 {
-						writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
+						clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 						return
 					}
 				case "/api/v1/sessions/sync", "/api/v1/sync":
@@ -3274,17 +2970,17 @@ func TestSessionUsageWaitRemoteCapability(t *testing.T) {
 		{name: "supported own only", version: server.UsageWaitAPIVersion, ownOnly: true, supported: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			newAgentDataDir(t)
-			ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session", apiVersion: tc.version})
+			clitest.NewAgentDataDir(t)
+			ts, requests := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session", APIVersion: tc.version})
 			original := ts.Config.Handler
 			statuses := 0
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/sync/status" {
 					statuses++
 					if statuses == 1 {
-						writeJSONResponse(w, `{"sync_pending":true}`)
+						clitest.WriteJSONResponse(w, `{"sync_pending":true}`)
 					} else {
-						writeJSONResponse(w, `{}`)
+						clitest.WriteJSONResponse(w, `{}`)
 					}
 					return
 				}
@@ -3320,28 +3016,28 @@ func TestSessionUsageWaitReusesVersion(t *testing.T) {
 	shortenSessionUsagePoll(t)
 	for _, explicit := range []bool{true, false} {
 		t.Run(fmt.Sprintf("explicit=%t", explicit), func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
-			ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:abc"})
+			dataDir := clitest.NewAgentDataDir(t)
+			ts, requests := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "codex:abc"})
 			original := ts.Config.Handler
 			statuses := 0
-			ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: "test"})
+			ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: runtimestate.DaemonService, Version: "test"})
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/ping" {
 					ping.ServeHTTP(w, r)
 					return
 				}
 				if r.URL.Path == "/api/v1/machines" {
-					writeJSONResponse(w, `{"machines":[],"machine_labels":{},"machine_aliases":{}}`)
+					clitest.WriteJSONResponse(w, `{"machines":[],"machine_labels":{},"machine_aliases":{}}`)
 					return
 				}
 				if r.URL.Path == "/api/v1/sync/status" {
 					statuses++
-					writeJSONResponse(w, `{}`)
+					clitest.WriteJSONResponse(w, `{}`)
 					return
 				}
 				if r.URL.Path == "/api/v1/session-ids/resolve" && statuses < 2 {
 					requests.RequestPath = append(requests.RequestPath, r.URL.Path)
-					writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
+					clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 					return
 				}
 				original.ServeHTTP(w, r)
@@ -3350,7 +3046,7 @@ func TestSessionUsageWaitReusesVersion(t *testing.T) {
 			if explicit {
 				args = append(args, "--server", ts.URL)
 			} else {
-				registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+				runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 			}
 			cmd := sessionUsageCommand(t, args...)
 			out, _, err := sessionUsageDataForCommand(cmd, "abc")
@@ -3390,7 +3086,7 @@ func TestSessionUsageWaitStartsDeferredIngestion(t *testing.T) {
 				sessionUsageWaitTimeout = 100 * time.Millisecond
 				t.Cleanup(func() { sessionUsageWaitTimeout = previous })
 			}
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			transcript := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "hello").AddClaudeAssistantUsage("2026-01-01T00:00:01Z", "answer", testjsonl.ClaudeAssistantUsage{MessageID: "m1", RequestID: "r1", Model: "claude-test", OutputTokens: 12}).String()
 			require.NoError(t, os.WriteFile(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", "session0.jsonl"), []byte(transcript), 0o600))
 			cfg.Host = "127.0.0.1"
@@ -3448,18 +3144,18 @@ func TestSessionUsageWaitStartsDeferredIngestion(t *testing.T) {
 func TestSessionUsageWaitCancellation(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("missing=%v", missing), func(t *testing.T) {
-			ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+			ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 			original := ts.Config.Handler
 			statusSeen := make(chan struct{})
 			var statusOnce sync.Once
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if missing && r.URL.Path == "/api/v1/session-ids/resolve" {
-					writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
+					clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 					return
 				}
 				if r.URL.Path == "/api/v1/sync/status" {
 					statusOnce.Do(func() { close(statusSeen) })
-					writeJSONResponse(w, `{"archive_stale":true}`)
+					clitest.WriteJSONResponse(w, `{"archive_stale":true}`)
 					return
 				}
 				original.ServeHTTP(w, r)
@@ -3488,18 +3184,18 @@ func TestSessionUsageArchiveOnlyWaitIncomplete(t *testing.T) {
 		{name: "no sync status error", noSync: true, statusError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stderr := captureStderr(t, func() {
+			stderr := clitest.CaptureStderr(t, func() {
 				synctest.Test(t, func(t *testing.T) {
 					previous := sessionUsageWaitTimeout
 					sessionUsageWaitTimeout = 100 * time.Millisecond
 					t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-					original, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "remote-session"})
+					original, _ := clitest.NewRemoteUsageHandler(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 					handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						if r.URL.Path == "/api/v1/sync/status" {
 							if tc.statusError {
 								http.Error(w, "unavailable", http.StatusServiceUnavailable)
 							} else {
-								writeJSONResponse(w, `{"archive_stale":true}`)
+								clitest.WriteJSONResponse(w, `{"archive_stale":true}`)
 							}
 							return
 						}
@@ -3534,11 +3230,11 @@ func TestSessionUsageArchiveOnlyWaitIncomplete(t *testing.T) {
 }
 
 func TestSessionUsageWaitDoesNotResolveKnownIDTwiceWhenClear(t *testing.T) {
-	ts, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+	ts, requests := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 	original := ts.Config.Handler
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/sync/status" {
-			writeJSONResponse(w, `{}`)
+			clitest.WriteJSONResponse(w, `{}`)
 			return
 		}
 		original.ServeHTTP(w, r)
@@ -3557,11 +3253,11 @@ func TestSessionUsageWaitDoesNotResolveKnownIDTwiceWhenClear(t *testing.T) {
 }
 
 func TestSessionUsageWaitKnownSessionRefreshesDuringCatchup(t *testing.T) {
-	ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+	ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 	original := ts.Config.Handler
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/sync/status" {
-			writeJSONResponse(w, `{"sync_pending":true}`)
+			clitest.WriteJSONResponse(w, `{"sync_pending":true}`)
 			return
 		}
 		original.ServeHTTP(w, r)
@@ -3580,7 +3276,7 @@ func TestSessionUsageWaitContinuesAfterStartupFailure(t *testing.T) {
 	shortenSessionUsagePoll(t)
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("missing=%v", missing), func(t *testing.T) {
-			ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+			ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 			original := ts.Config.Handler
 			startupFailed := make(chan struct{})
 			starts := 0
@@ -3591,9 +3287,9 @@ func TestSessionUsageWaitContinuesAfterStartupFailure(t *testing.T) {
 					// Clearing it on a poll count can cancel that request before it arrives.
 					select {
 					case <-startupFailed:
-						writeJSONResponse(w, `{}`)
+						clitest.WriteJSONResponse(w, `{}`)
 					default:
-						writeJSONResponse(w, `{"startup_pending":true}`)
+						clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
 					}
 					return
 				case "/api/v1/sync":
@@ -3606,7 +3302,7 @@ func TestSessionUsageWaitContinuesAfterStartupFailure(t *testing.T) {
 						select {
 						case <-startupFailed:
 						default:
-							writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
+							clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 							return
 						}
 					}
@@ -3631,13 +3327,13 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("missing=%v", missing), func(t *testing.T) {
-			ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+			ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 			original := ts.Config.Handler
 			starts := 0
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/sync/status":
-					writeJSONResponse(w, `{"startup_pending":true}`)
+					clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
 					return
 				case "/api/v1/sync":
 					starts++
@@ -3645,13 +3341,13 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 					return
 				case "/api/v1/session-ids/resolve":
 					if missing {
-						writeJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
+						clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
 						return
 					}
 				}
 				original.ServeHTTP(w, r)
 			})
-			stderr := captureStderr(t, func() {
+			stderr := clitest.CaptureStderr(t, func() {
 				out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
 				if missing {
 					require.ErrorContains(t, err, "startup failed")
@@ -3675,7 +3371,7 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 
 func TestSessionUsageWaitProceedsWhenStartupCompletesDuringDrain(t *testing.T) {
 	shortenSessionUsagePoll(t)
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 	original := ts.Config.Handler
 	started := make(chan struct{})
 	canceled := make(chan struct{})
@@ -3686,9 +3382,9 @@ func TestSessionUsageWaitProceedsWhenStartupCompletesDuringDrain(t *testing.T) {
 		case "/api/v1/sync/status":
 			select {
 			case <-started:
-				writeJSONResponse(w, `{"sync_pending":true}`)
+				clitest.WriteJSONResponse(w, `{"sync_pending":true}`)
 			default:
-				writeJSONResponse(w, `{"startup_pending":true}`)
+				clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
 			}
 			return
 		case "/api/v1/sync":
@@ -3722,7 +3418,7 @@ func TestSessionUsageWaitCapsStartedRefresh(t *testing.T) {
 	previous := sessionUsageWaitTimeout
 	sessionUsageWaitTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-	ts, _ := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
+	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 	original := ts.Config.Handler
 	canceled := make(chan struct{})
 	release := make(chan struct{})
@@ -3730,7 +3426,7 @@ func TestSessionUsageWaitCapsStartedRefresh(t *testing.T) {
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/sync/status":
-			writeJSONResponse(w, `{}`)
+			clitest.WriteJSONResponse(w, `{}`)
 			return
 		case "/api/v1/sessions/sync":
 			_, _ = io.Copy(io.Discard, r.Body)

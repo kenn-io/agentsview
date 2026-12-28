@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"hegel.dev/go/hegel"
 )
@@ -203,7 +204,7 @@ func TestCLIRecoveryRemoteSentinelsHideURLSecrets(t *testing.T) {
 func TestCLIRecoveryWALCheckpointBusyNamesTheReader(t *testing.T) {
 	cmd, _, err := newRootCommand().Find([]string{"source", "sync"})
 	require.NoError(t, err)
-	_, daemonErr := consumeDaemonSyncEvents(daemonEventStream(strings.NewReader(
+	_, daemonErr := consumeDaemonSyncEvents(clitest.DaemonEventStream(strings.NewReader(
 		"event: error\n" +
 			`data: {"code":"archive_busy","error":"swap resync database: final wal checkpoint: wal checkpoint busy"}` +
 			"\n\n",

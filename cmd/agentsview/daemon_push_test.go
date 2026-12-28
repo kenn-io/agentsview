@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -30,7 +30,7 @@ func TestParseDaemonPushSSE(t *testing.T) {
 
 	t.Run("progress then done", func(t *testing.T) {
 		var progress []storage.PushProgress
-		result, err := consumeDaemonPushEvents[storage.PushResult](daemonEventStream(strings.NewReader(stream(progressEvent, doneEvent))),
+		result, err := consumeDaemonPushEvents[storage.PushResult](clitest.DaemonEventStream(strings.NewReader(stream(progressEvent, doneEvent))),
 			func(p storage.PushProgress) { progress = append(progress, p) },
 		)
 		require.NoError(t, err)
@@ -42,20 +42,20 @@ func TestParseDaemonPushSSE(t *testing.T) {
 	})
 
 	t.Run("nil onProgress is safe", func(t *testing.T) {
-		result, err := consumeDaemonPushEvents[storage.PushResult, storage.PushProgress](daemonEventStream(strings.NewReader(stream(progressEvent, doneEvent))), nil)
+		result, err := consumeDaemonPushEvents[storage.PushResult, storage.PushProgress](clitest.DaemonEventStream(strings.NewReader(stream(progressEvent, doneEvent))), nil)
 		require.NoError(t, err)
 		assert.Equal(t, 10, result.SessionsPushed)
 	})
 
 	t.Run("error event fails the push", func(t *testing.T) {
 		errEvent := "event: error\n" + `data: {"error":"schema: boom"}` + "\n\n"
-		_, err := consumeDaemonPushEvents[storage.PushResult, storage.PushProgress](daemonEventStream(strings.NewReader(stream(progressEvent, errEvent))), nil)
+		_, err := consumeDaemonPushEvents[storage.PushResult, storage.PushProgress](clitest.DaemonEventStream(strings.NewReader(stream(progressEvent, errEvent))), nil)
 		require.Error(t, err)
 		assert.Equal(t, "schema: boom", err.Error())
 	})
 
 	t.Run("stream without done event fails", func(t *testing.T) {
-		_, err := consumeDaemonPushEvents[storage.PushResult, storage.PushProgress](daemonEventStream(strings.NewReader(stream(progressEvent))), nil)
+		_, err := consumeDaemonPushEvents[storage.PushResult, storage.PushProgress](clitest.DaemonEventStream(strings.NewReader(stream(progressEvent))), nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "missing done event")
 	})
@@ -76,7 +76,7 @@ func TestParseDaemonPushSSE(t *testing.T) {
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				_, err := consumeDaemonPushEvents[storage.PushResult, storage.PushProgress](
-					daemonEventStream(strings.NewReader(stream(tt.events...))), nil,
+					clitest.DaemonEventStream(strings.NewReader(stream(tt.events...))), nil,
 				)
 				require.ErrorContains(t, err, "missing done event")
 				_, notStarted := errors.AsType[storage.PushNotStartedError](err)
@@ -93,7 +93,7 @@ func TestParseDaemonPushSSE(t *testing.T) {
 		reportEvent := "event: report\ndata: {\"project_metadata\":\"" +
 			metadata + "\"}\n\n"
 
-		result, err := consumeDaemonPushEvents[largeReport, struct{}](daemonEventStream(strings.NewReader(reportEvent)), nil)
+		result, err := consumeDaemonPushEvents[largeReport, struct{}](clitest.DaemonEventStream(strings.NewReader(reportEvent)), nil)
 		require.NoError(t, err)
 		assert.Equal(t, metadata, result.ProjectMetadata)
 	})
@@ -201,7 +201,7 @@ func TestDaemonPushWatchTransportOmitsScopeForKnownOlderDaemon(t *testing.T) {
 	result, err := postDaemonPush[storage.PushResult, storage.PushProgress](
 		t.Context(), transport{
 			URL: ts.URL,
-			Runtime: &DaemonRuntime{
+			Runtime: &runtimestate.DaemonRuntime{
 				API: server.ScopedWatchPushAPIVersion - 1,
 			},
 		}, "", replicaPushOperations["pg"],
@@ -242,7 +242,7 @@ func TestDaemonArchivePushCompatibility(t *testing.T) {
 			t.Cleanup(daemon.Close)
 
 			result, err := postDaemonPush[storage.PushResult, storage.PushProgress](
-				t.Context(), transport{URL: daemon.URL, Runtime: &DaemonRuntime{API: tt.api}},
+				t.Context(), transport{URL: daemon.URL, Runtime: &runtimestate.DaemonRuntime{API: tt.api}},
 				"", replicaPushOperations["pg"], apiclient.DaemonPushRequest{NoSourceSync: new(true)}, nil,
 			)
 			require.NoError(t, err)
@@ -250,10 +250,6 @@ func TestDaemonArchivePushCompatibility(t *testing.T) {
 			assert.Equal(t, tt.want, requests)
 		})
 	}
-}
-
-func daemonEventStream(body io.Reader) *runtime.Stream[[]byte] {
-	return runtime.NewEventStream[[]byte](&http.Response{Body: io.NopCloser(body)})
 }
 
 // A push the daemon refused, never received, or reports as not started

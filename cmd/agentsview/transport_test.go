@@ -21,6 +21,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -28,61 +31,13 @@ import (
 	"go.kenn.io/kit/daemon"
 )
 
-func daemonRuntimeDir(t *testing.T) string {
-	t.Helper()
-	return filepath.Join(t.TempDir(), "runtime")
-}
-
-// freeTCPListener binds to a free loopback port and returns the
-// listener (caller closes) and the port number.
-func freeTCPListener(t *testing.T) (net.Listener, int) {
-	t.Helper()
-	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { l.Close() })
-	port := l.Addr().(*net.TCPAddr).Port
-	return l, port
-}
-
-// writeDaemonRuntimeForTest writes a runtime record for dir and
-// registers its removal, centralizing the WriteDaemonRuntime plus
-// RemoveDaemonRuntime cleanup pairing the transport tests repeat.
-func writeDaemonRuntimeForTest(
-	t *testing.T, dir, host string, port int, daemonVersion string, readOnly bool,
-) {
-	t.Helper()
-	_, err := WriteDaemonRuntime(dir, host, port, daemonVersion, readOnly)
-	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
-}
-
-// writeUnreachableDaemonRuntime holds a loopback port and closes every
-// accepted connection so daemon probes fail without releasing the port for
-// an unrelated parallel test to claim. The runtime record looks owned (live
-// PID) but no daemon can be reached. Returns the unprobeable port.
-func writeUnreachableDaemonRuntime(t *testing.T, dir string, readOnly bool) int {
-	t.Helper()
-	ln, port := freeTCPListener(t)
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			conn.Close()
-		}
-	}()
-	writeDaemonRuntimeForTest(t, dir, "127.0.0.1", port, "test", readOnly)
-	return port
-}
-
 func TestDetectTransport_UsesStartupStateFallbackWithoutRuntimeRecord(t *testing.T) {
 	t.Parallel()
-	dir := runtimeTestDir(t)
-	host, port := testPingServer(t)
-	createTime, ok := processCreateTimeMillis(os.Getpid())
+	dir := runtimetest.RuntimeTestDir(t)
+	host, port := runtimetest.PingServer(t)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
 	require.True(t, ok)
-	writeStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+	runtimetest.WriteStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
 
 	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
 	require.NoError(t, err)
@@ -92,12 +47,12 @@ func TestDetectTransport_UsesStartupStateFallbackWithoutRuntimeRecord(t *testing
 
 func TestDetectTransport_UsesStartupStateFallbackWhileExternalLockRemainsHeld(t *testing.T) {
 	t.Parallel()
-	dir := runtimeTestDir(t)
+	dir := runtimetest.RuntimeTestDir(t)
 	holdExternalStartupLockForTest(t, dir)
-	host, port := testPingServer(t)
-	createTime, ok := processCreateTimeMillis(os.Getpid())
+	host, port := runtimetest.PingServer(t)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
 	require.True(t, ok)
-	state := startupState{
+	state := runtimestate.StartupState{
 		PID:          os.Getpid(),
 		StartedAt:    time.Now().Add(-time.Minute),
 		Phase:        "starting HTTP server",
@@ -105,13 +60,13 @@ func TestDetectTransport_UsesStartupStateFallbackWhileExternalLockRemainsHeld(t 
 		Port:         port,
 		RuntimeError: "permission denied writing runtime record",
 		CreateTime:   strconv.FormatInt(createTime, 10),
-		APIVersion:   daemonAPIVersion,
+		APIVersion:   runtimestate.DaemonAPIVersion,
 		DataVersion:  db.CurrentDataVersion(),
 		UpdatedAt:    time.Now(),
 	}
 	data, err := json.Marshal(state)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(startupStatePath(dir), data, 0o600))
+	require.NoError(t, os.WriteFile(runtimestate.StartupStatePath(dir), data, 0o600))
 
 	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
 	require.NoError(t, err)
@@ -120,12 +75,12 @@ func TestDetectTransport_UsesStartupStateFallbackWhileExternalLockRemainsHeld(t 
 }
 
 func TestEnsureTransport_SameVersionFallbackDoesNotAutostart(t *testing.T) {
-	dir := runtimeTestDir(t)
-	host, port := testPingServer(t)
-	createTime, ok := processCreateTimeMillis(os.Getpid())
+	dir := runtimetest.RuntimeTestDir(t)
+	host, port := runtimetest.PingServer(t)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
 	require.True(t, ok)
-	writeStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
-	setTestVersion(t, "test")
+	runtimetest.WriteStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+	clitest.SetTestVersion(t, "test")
 	forbidStartBackgroundServeForTransport(t,
 		"same-version fallback daemon must not trigger autostart")
 
@@ -138,90 +93,11 @@ func TestEnsureTransport_SameVersionFallbackDoesNotAutostart(t *testing.T) {
 	assert.Equal(t, "test", tr.Runtime.Record.Version)
 }
 
-// incompatibleRuntimeRecord builds a writable runtime record whose API
-// version metadata is "0", which the compatibility check rejects. It
-// models a daemon from an older release that still owns the archive.
-func incompatibleRuntimeRecord(
-	host string, port int, daemonVersion string, noSync bool,
-) daemon.RuntimeRecord {
-	meta := map[string]string{
-		runtimeHost:        host,
-		runtimePort:        strconv.Itoa(port),
-		runtimeReadOnly:    "false",
-		runtimeAPIVersion:  "0",
-		runtimeDataVersion: strconv.Itoa(db.CurrentDataVersion()),
-	}
-	if noSync {
-		meta[runtimeNoSync] = "true"
-	}
-	return daemon.RuntimeRecord{
-		PID:       os.Getpid(),
-		Network:   daemon.NetworkTCP,
-		Address:   net.JoinHostPort(host, strconv.Itoa(port)),
-		Service:   daemonService,
-		Version:   daemonVersion,
-		StartedAt: time.Now(),
-		Metadata:  meta,
-	}
-}
-
-// writeIncompatibleDaemonRuntime writes an incompatibleRuntimeRecord for
-// dir and registers its removal.
-func writeIncompatibleDaemonRuntime(
-	t *testing.T, dir, host string, port int, daemonVersion string, noSync bool,
-) {
-	t.Helper()
-	_, err := writeRuntimeRecordForTest(
-		dir, incompatibleRuntimeRecord(host, port, daemonVersion, noSync),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
-}
-
-// writeNewerDataVersionDaemonRuntime writes a runtime record for a daemon
-// that matches this client's API version but was already upgraded to a
-// newer data version than this binary knows about, simulating a client
-// (e.g. a long-running pg push --watch process) still running an older
-// binary after the daemon it talks to has been restarted post-upgrade.
-func writeNewerDataVersionDaemonRuntime(
-	t *testing.T, dir, host string, port int, daemonVersion string,
-) {
-	t.Helper()
-	meta := map[string]string{
-		runtimeHost:        host,
-		runtimePort:        strconv.Itoa(port),
-		runtimeReadOnly:    "false",
-		runtimeAPIVersion:  strconv.Itoa(daemonAPIVersion),
-		runtimeDataVersion: strconv.Itoa(db.CurrentDataVersion() + 1),
-	}
-	rec := daemon.RuntimeRecord{
-		PID:       os.Getpid(),
-		Network:   daemon.NetworkTCP,
-		Address:   net.JoinHostPort(host, strconv.Itoa(port)),
-		Service:   daemonService,
-		Version:   daemonVersion,
-		StartedAt: time.Now(),
-		Metadata:  meta,
-	}
-	_, err := writeRuntimeRecordForTest(dir, rec)
-	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
-}
-
-// setTestVersion overrides the package build version for the duration of
-// the test and restores it on cleanup.
-func setTestVersion(t *testing.T, value string) {
-	t.Helper()
-	old := buildinfo.Version
-	buildinfo.Version = value
-	t.Cleanup(func() { buildinfo.Version = old })
-}
-
 // stubStartBackgroundServeForTransport swaps the background-serve hook
 // for the test and restores the original on cleanup.
 func stubStartBackgroundServeForTransport(
 	t *testing.T,
-	fn func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error),
+	fn func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error),
 ) {
 	t.Helper()
 	old := startBackgroundServeForTransport
@@ -235,7 +111,7 @@ func forbidStartBackgroundServeForTransport(t *testing.T, msg string) {
 	t.Helper()
 	stubStartBackgroundServeForTransport(t, func(
 		context.Context, *config.Config, time.Duration, bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		t.Helper()
 		return nil, errors.New(msg)
 	})
@@ -245,7 +121,7 @@ func forbidStartBackgroundServeForTransport(t *testing.T, msg string) {
 // test and restores the original on cleanup.
 func stubStopDaemonRuntimeForUpgrade(
 	t *testing.T,
-	fn func(context.Context, config.Config, *DaemonRuntime) error,
+	fn func(context.Context, config.Config, *runtimestate.DaemonRuntime) error,
 ) {
 	t.Helper()
 	old := stopDaemonRuntimeForUpgrade
@@ -258,7 +134,7 @@ func stubStopDaemonRuntimeForUpgrade(
 func forbidStopDaemonRuntimeForUpgrade(t *testing.T, msg string) {
 	t.Helper()
 	stubStopDaemonRuntimeForUpgrade(t, func(context.Context,
-		config.Config, *DaemonRuntime,
+		config.Config, *runtimestate.DaemonRuntime,
 	) error {
 		t.Helper()
 		return errors.New(msg)
@@ -279,7 +155,7 @@ func stubWaitForDaemonStartupForTransport(
 
 func TestDetectTransport_NoDaemon_ReturnsDirect(t *testing.T) {
 	t.Parallel()
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, transportDirect, tr.Mode)
@@ -289,9 +165,9 @@ func TestDetectTransport_NoDaemon_ReturnsDirect(t *testing.T) {
 
 func TestDetectTransport_LocalServe_ReturnsHTTPWriteCapable(t *testing.T) {
 	t.Parallel()
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, host, port, "test", false)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
 
 	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
 	require.NoError(t, err)
@@ -302,9 +178,9 @@ func TestDetectTransport_LocalServe_ReturnsHTTPWriteCapable(t *testing.T) {
 
 func TestDetectTransport_PGServe_ReturnsReadOnlyHTTP(t *testing.T) {
 	t.Parallel()
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, host, port, "test", true)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", true)
 
 	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
 	require.NoError(t, err)
@@ -315,9 +191,9 @@ func TestDetectTransport_PGServe_ReturnsReadOnlyHTTP(t *testing.T) {
 
 func TestDetectTransport_AuthenticatedDaemonUsesBearerToken(t *testing.T) {
 	t.Parallel()
-	dir := daemonRuntimeDir(t)
-	host, port := testAuthenticatedPingServer(t, "secret")
-	writeDaemonRuntimeForTest(t, dir, host, port, "test", false)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.AuthenticatedPingServer(t, "secret")
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
 
 	tr, err := detectTransportContext(t.Context(), dir, "secret", time.Second)
 	require.NoError(t, err)
@@ -331,8 +207,8 @@ func TestDetectTransport_AuthenticatedDaemonUsesBearerToken(t *testing.T) {
 // ownership, so direct access remains available.
 func TestDetectTransport_PGServeUnreachable_AllowsDirectWrite(t *testing.T) {
 	t.Parallel()
-	dir := daemonRuntimeDir(t)
-	writeUnreachableDaemonRuntime(t, dir, true) // readOnly = pg serve
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimetest.WriteUnreachableDaemonRuntime(t, dir, true) // readOnly = pg serve
 
 	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
 	require.NoError(t, err)
@@ -340,9 +216,9 @@ func TestDetectTransport_PGServeUnreachable_AllowsDirectWrite(t *testing.T) {
 }
 
 func TestDetectTransport_IncompatibleDaemonSetsDirectReason(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeIncompatibleDaemonRuntime(t, dir, host, port, "old", false)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "old", false)
 
 	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
 	require.NoError(t, err)
@@ -354,8 +230,8 @@ func TestDetectTransport_IncompatibleDaemonSetsDirectReason(t *testing.T) {
 
 func TestDetectTransport_LocalDaemonUnreachableDoesNotSetDirectIncompatible(t *testing.T) {
 	t.Parallel()
-	dir := daemonRuntimeDir(t)
-	writeUnreachableDaemonRuntime(t, dir, false)
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimetest.WriteUnreachableDaemonRuntime(t, dir, false)
 
 	tr, err := detectTransportContext(t.Context(), dir, "", time.Second)
 	require.NoError(t, err)
@@ -370,9 +246,9 @@ func TestDetectTransport_LocalDaemonUnreachableDoesNotSetDirectIncompatible(t *t
 // The held kit lock makes IsDaemonStarting return true.
 // The startup-wait hook reports no daemon, then discovery falls back to direct.
 func TestDetectTransport_DaemonStarting_FallsBackToDirect(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	MarkDaemonStarting(t.Context(), dir)
-	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimestate.MarkDaemonStarting(t.Context(), dir)
+	t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
 	waited := false
 	stubWaitForDaemonStartupForTransport(t, func(
 		_ context.Context, dataDir string, wait time.Duration, _ ...string,
@@ -395,17 +271,17 @@ func TestDetectTransport_DaemonStarting_FallsBackToDirect(t *testing.T) {
 func TestDetectTransportRoutesStartupProgress(t *testing.T) {
 	setup := func(t *testing.T) (string, context.Context, *bytes.Buffer) {
 		t.Helper()
-		dir := daemonRuntimeDir(t)
+		dir := clitest.DaemonRuntimeDir(t)
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 		progress := new(bytes.Buffer)
 		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond) //nolint:kennlint // deadlinetest: the held startup must time out after reporting progress
 		t.Cleanup(cancel)
-		return dir, context.WithValue(ctx, daemonProgressContextKey{}, progress), progress
+		return dir, context.WithValue(ctx, runtimestate.DaemonProgressContextKey{}, progress), progress
 	}
 	t.Run("detect", func(t *testing.T) {
 		dir, ctx, progress := setup(t)
-		MarkDaemonStarting(t.Context(), dir)
-		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+		runtimestate.MarkDaemonStarting(t.Context(), dir)
+		t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
 		stubWaitForDaemonStartupForTransport(t, func(context.Context, string, time.Duration, ...string) bool { return false })
 		_, err := detectTransportContext(ctx, dir, "", time.Second)
 		require.NoError(t, err)
@@ -414,29 +290,29 @@ func TestDetectTransportRoutesStartupProgress(t *testing.T) {
 	t.Run("detect external", func(t *testing.T) {
 		dir, ctx, progress := setup(t)
 		holdExternalStartupLockForTest(t, dir)
-		newStartupStateWriter(dir, time.Now).SetPhase("Opening archive")
+		runtimestate.NewStartupStateWriter(dir, time.Now).SetPhase("Opening archive")
 		_, err := detectTransportContext(ctx, dir, "", 50*time.Millisecond) //nolint:kennlint // deadlinetest: the held startup ends at the deadline
 		require.ErrorIs(t, err, errServeStartupInProgress)
 		assert.Contains(t, progress.String(), "server is starting up, waiting")
 	})
 	t.Run("startup wait", func(t *testing.T) {
 		dir, ctx, progress := setup(t)
-		MarkDaemonStarting(t.Context(), dir)
-		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
-		newStartupStateWriter(dir, time.Now).SetPhase("Opening archive")
-		WaitForDaemonStartupContext(ctx, dir, 50*time.Millisecond) //nolint:kennlint // deadlinetest: the held startup ends at the deadline
+		runtimestate.MarkDaemonStarting(t.Context(), dir)
+		t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
+		runtimestate.NewStartupStateWriter(dir, time.Now).SetPhase("Opening archive")
+		runtimestate.WaitForDaemonStartupContext(ctx, dir, 50*time.Millisecond) //nolint:kennlint // deadlinetest: the held startup ends at the deadline
 		assert.Contains(t, progress.String(), "Opening archive")
 	})
 }
 
 func TestEnsureBackgroundServeRoutesLaunchProgress(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	var progress bytes.Buffer
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	ctx = context.WithValue(ctx, daemonProgressContextKey{}, &progress)
+	ctx = context.WithValue(ctx, runtimestate.DaemonProgressContextKey{}, &progress)
 	old := startServeBackgroundProcessForEnsure
 	startServeBackgroundProcessForEnsure = func(ctx context.Context, _ config.Config, _ []string) (*exec.Cmd, string, error) {
 		child := exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
@@ -453,16 +329,16 @@ func TestEnsureBackgroundServeRoutesLaunchProgress(t *testing.T) {
 }
 
 func TestEnsureTransport_ReadIntentStartsDaemon(t *testing.T) {
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	cfg := config.Config{DataDir: dir}
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, gotCfg *config.Config, wait time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
 		assert.Equal(t, dir, gotCfg.DataDir)
 		assert.Equal(t, backgroundAutoStartReadyTimeout, wait)
-		return &DaemonRuntime{
+		return &runtimestate.DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 12345,
 		}, nil
@@ -476,7 +352,7 @@ func TestEnsureTransport_ReadIntentStartsDaemon(t *testing.T) {
 }
 
 func TestEnsureTransport_ReadIntentNoDaemonEnvRefusesDirectRead(t *testing.T) {
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	cfg := config.Config{DataDir: dir}
 	forbidStartBackgroundServeForTransport(t,
@@ -501,23 +377,23 @@ func TestEnsureTransportStalledDaemonRespectsCallerDeadline(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	host, port := splitTestServerURL(t, server.URL)
-	writeDaemonRuntimeForTest(t, dir, host, port, buildinfo.Version, false)
+	host, port := clitest.SplitTestServerURL(t, server.URL)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, buildinfo.Version, false)
 	// Pings and startup waits last an hour, so the call returns within the
 	// hang guard only if it stops at the caller's deadline.
-	lengthenRuntimeProbeForTest(t)
+	runtimetest.LengthenRuntimeProbe(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond) //nolint:kennlint // deadlinetest: a stalled daemon must obey the caller's deadline.
 	defer cancel()
 	var err error
-	requireReturns(t, "transport detection", func() {
+	clitest.RequireReturns(t, "transport detection", func() {
 		_, err = ensureTransportContext(ctx, &cfg, transportIntentRead, time.Hour)
 	})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestEnsureTransport_ReadIntentUnreachableDaemonRefusesDirectRead(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	writeUnreachableDaemonRuntime(t, dir, false)
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimetest.WriteUnreachableDaemonRuntime(t, dir, false)
 	cfg := config.Config{DataDir: dir}
 	forbidStartBackgroundServeForTransport(t,
 		"unreachable live daemon must not trigger a second start")
@@ -527,16 +403,16 @@ func TestEnsureTransport_ReadIntentUnreachableDaemonRefusesDirectRead(t *testing
 }
 
 func TestEnsureTransport_ArchiveWriteStartsDaemon(t *testing.T) {
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	cfg := config.Config{DataDir: dir, AuthToken: "secret"}
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, gotCfg *config.Config, wait time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
 		assert.Equal(t, dir, gotCfg.DataDir)
 		assert.Equal(t, time.Second, wait)
-		return &DaemonRuntime{
+		return &runtimestate.DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 12345,
 		}, nil
@@ -570,21 +446,21 @@ func TestEnsureTransport_ReplacesDifferentDaemonVersion(t *testing.T) {
 	} {
 		for _, intent := range []transportIntent{transportIntentRead, transportIntentArchiveWrite} {
 			t.Run(fmt.Sprintf("%s/intent-%d", tt.name, intent), func(t *testing.T) {
-				dir := daemonRuntimeDir(t)
-				host, port := testPingServer(t)
-				_, err := WriteDaemonRuntimeWithAuthAndNoSync(nil,
+				dir := clitest.DaemonRuntimeDir(t)
+				host, port := runtimetest.PingServer(t)
+				_, err := runtimestate.WriteDaemonRuntimeWithAuthAndNoSync(nil,
 					dir, host, port, tt.daemon, "", false, false, true, nil,
 				)
 				require.NoError(t, err)
-				t.Cleanup(func() { RemoveDaemonRuntime(dir) })
-				setTestVersion(t, tt.client)
+				t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dir) })
+				clitest.SetTestVersion(t, tt.client)
 				var started bool
 				stubStartBackgroundServeForTransport(t, func(
 					_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
-				) (*DaemonRuntime, error) {
+				) (*runtimestate.DaemonRuntime, error) {
 					started = true
 					assert.False(t, gotCfg.NoSync)
-					return &DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
+					return &runtimestate.DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
 				})
 				cfg := config.Config{DataDir: dir}
 				tr, err := ensureTransportContext(t.Context(), &cfg, intent, time.Second)
@@ -604,12 +480,12 @@ func TestEnsureTransport_ReplacesDifferentDaemonVersion(t *testing.T) {
 func TestEnsureTransport_ReadIntentNoDaemonEnvRefusesOlderDaemon(
 	t *testing.T,
 ) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, host, port, "1.0.0", false)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.0.0", false)
 
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 	forbidStartBackgroundServeForTransport(t,
 		"AGENTSVIEW_NO_DAEMON must suppress daemon replacement")
 
@@ -627,23 +503,23 @@ func TestEnsureTransport_ReadIntentNoDaemonEnvRefusesOlderDaemon(
 func TestEnsureTransport_ReadIntentPreservesExplicitNoSyncWhenRestartingOlderDaemon(
 	t *testing.T,
 ) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	_, err := WriteDaemonRuntimeWithAuthAndNoSync(nil,
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	_, err := runtimestate.WriteDaemonRuntimeWithAuthAndNoSync(nil,
 		dir, host, port, "1.0.0", "", false, false, false, nil,
 	)
 	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
+	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dir) })
 
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
 		assert.True(t, gotCfg.NoSync)
-		return &DaemonRuntime{
+		return &runtimestate.DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
 		}, nil
@@ -659,12 +535,12 @@ func TestEnsureTransport_ReadIntentPreservesExplicitNoSyncWhenRestartingOlderDae
 }
 
 func TestEnsureTransport_ArchiveWriteNoDaemonEnvKeepsOlderDaemon(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, host, port, "1.0.0", false)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.0.0", false)
 
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"AGENTSVIEW_NO_DAEMON must not replace an older daemon")
 	forbidStartBackgroundServeForTransport(t,
@@ -682,18 +558,18 @@ func TestEnsureTransport_ArchiveWriteNoDaemonEnvKeepsOlderDaemon(t *testing.T) {
 func TestEnsureTransport_ArchiveWriteStopsOlderDaemonUnderLaunchLock(
 	t *testing.T,
 ) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, host, port, "1.0.0", false)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.0.0", false)
 
 	// This test exercises the real auto-start machinery; bypass the
 	// test-binary guard in autoStartBackgroundServe.
 	stubStartBackgroundServeForTransport(t, ensureBackgroundServe)
 
-	setTestVersion(t, "v1.1.0-3-gabcdef")
+	clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
 	stopErr := errors.New("stop after launch lock")
 	stubStopDaemonRuntimeForUpgrade(t, func(context.Context,
-		config.Config, *DaemonRuntime,
+		config.Config, *runtimestate.DaemonRuntime,
 	) error {
 		launchLock, ok := acquireBackgroundLaunchLock(dir)
 		if ok {
@@ -711,20 +587,20 @@ func TestEnsureTransport_ArchiveWriteStopsOlderDaemonUnderLaunchLock(
 }
 
 func TestEnsureTransport_ArchiveWriteRestartsDifferentDaemonAPI(t *testing.T) {
-	for _, apiVersion := range []int{0, daemonAPIVersion + 1} {
+	for _, apiVersion := range []int{0, runtimestate.DaemonAPIVersion + 1} {
 		t.Run(strconv.Itoa(apiVersion), func(t *testing.T) {
-			dir := daemonRuntimeDir(t)
-			host, port := testPingServer(t)
-			rec := incompatibleRuntimeRecord(host, port, "1.0.0", true)
-			rec.Metadata[runtimeAPIVersion] = strconv.Itoa(apiVersion)
-			writeRuntimeRecordFixture(t, dir, rec)
-			setTestVersion(t, "v1.1.0-3-gabcdef")
+			dir := clitest.DaemonRuntimeDir(t)
+			host, port := runtimetest.PingServer(t)
+			rec := runtimetest.IncompatibleRuntimeRecord(host, port, "1.0.0", true)
+			rec.Metadata[runtimestate.RuntimeAPIVersion] = strconv.Itoa(apiVersion)
+			runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
+			clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
 			var started bool
 			stubStartBackgroundServeForTransport(t, func(
 				_ context.Context, _ *config.Config, _ time.Duration, _ bool,
-			) (*DaemonRuntime, error) {
+			) (*runtimestate.DaemonRuntime, error) {
 				started = true
-				return &DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
+				return &runtimestate.DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
 			})
 			cfg := config.Config{DataDir: dir}
 			tr, err := ensureTransportContext(t.Context(), &cfg, transportIntentArchiveWrite, time.Second)
@@ -739,19 +615,19 @@ func TestEnsureTransport_ArchiveWriteRestartsDifferentDaemonAPI(t *testing.T) {
 func TestEnsureTransport_ReadIntentPreservesExplicitNoSyncWhenRestartingIncompatibleDaemon(
 	t *testing.T,
 ) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeIncompatibleDaemonRuntime(t, dir, host, port, "1.0.0", false)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "1.0.0", false)
 
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
 		assert.True(t, gotCfg.NoSync)
-		return &DaemonRuntime{
+		return &runtimestate.DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
 		}, nil
@@ -767,18 +643,18 @@ func TestEnsureTransport_ReadIntentPreservesExplicitNoSyncWhenRestartingIncompat
 }
 
 func TestEnsureTransport_ReadIntentRestartsIncompatibleOlderDaemon(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeIncompatibleDaemonRuntime(t, dir, host, port, "1.0.0", true)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "1.0.0", true)
 
-	setTestVersion(t, "v1.1.0-3-gabcdef")
+	clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
 
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, _ *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
-		return &DaemonRuntime{
+		return &runtimestate.DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
 		}, nil
@@ -797,23 +673,23 @@ func TestEnsureTransport_ReadIntentRestartsIncompatibleOlderDaemon(t *testing.T)
 func TestEnsureTransport_ArchiveWriteRestartsIncompatibleDaemonAfterExternalStartupAbort(
 	t *testing.T,
 ) {
-	setStartProbeTickForTest(t, 25*time.Millisecond)
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
 
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeIncompatibleDaemonRuntime(t, dir, host, port, "1.0.0", true)
-	unlockStart := holdExternalDaemonStartLock(t, dir)
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "1.0.0", true)
+	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
 
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
 		assert.Equal(t, dir, gotCfg.DataDir)
 		assert.False(t, gotCfg.NoSync)
-		return &DaemonRuntime{
+		return &runtimestate.DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
 		}, nil
@@ -838,13 +714,13 @@ func TestEnsureTransport_ArchiveWriteRestartsIncompatibleDaemonAfterExternalStar
 }
 
 func TestEnsureTransport_ArchiveWriteRejectsUnsafeOlderDaemonRestart(t *testing.T) {
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	writeTestConfig(t, dir, "host='0.0.0.0'\n")
-	host, port := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, host, port, "1.0.0", false)
+	clitest.WriteTestConfig(t, dir, "host='0.0.0.0'\n")
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.0.0", false)
 
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"unsafe restart must be rejected before stopping daemon")
 	forbidStartBackgroundServeForTransport(t,
@@ -867,11 +743,11 @@ func TestEnsureTransport_ArchiveWriteRejectsUnsafeOlderDaemonRestart(t *testing.
 // the same actionable restart guidance the read-intent path already gives,
 // not the bare "data version ... incompatible" message.
 func TestEnsureTransport_ArchiveWriteNewerDaemonDataVersionHintsRestart(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeNewerDataVersionDaemonRuntime(t, dir, host, port, "1.0.0")
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteNewerDataVersionDaemonRuntime(t, dir, host, port, "1.0.0")
 
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"a client with an older compiled data version must not replace a "+
 			"daemon already on a newer one")
@@ -895,11 +771,11 @@ func TestEnsureTransport_ArchiveWriteNewerDaemonDataVersionHintsRestart(t *testi
 // data version. It must not tell the user to restart the daemon, which is
 // the healthy side; it must point at upgrading the client.
 func TestEnsureTransport_ReadNewerDaemonDataVersionHintsClientUpgrade(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeNewerDataVersionDaemonRuntime(t, dir, host, port, "1.0.0")
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteNewerDataVersionDaemonRuntime(t, dir, host, port, "1.0.0")
 
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"a read client must not replace a daemon on a newer data version")
 	forbidStartBackgroundServeForTransport(t,
@@ -936,7 +812,7 @@ func TestAppendDaemonCompatibilityHintPicksDirection(t *testing.T) {
 
 func TestShouldReplaceDaemonRuntimeReplacesMissingDaemonVersion(t *testing.T) {
 	t.Parallel()
-	rt := &DaemonRuntime{}
+	rt := &runtimestate.DaemonRuntime{}
 
 	assert.True(t, shouldReplaceDaemonRuntime(rt, "1.1.0"))
 	assert.True(t, shouldReplaceDaemonRuntime(rt, "dev"))
@@ -945,9 +821,9 @@ func TestShouldReplaceDaemonRuntimeReplacesMissingDaemonVersion(t *testing.T) {
 func TestEnsureTransport_ArchiveWriteRefusesUnauthenticatedNonLoopbackAutoStart(
 	t *testing.T,
 ) {
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	writeTestConfig(t, dir, "host='0.0.0.0'\n")
+	clitest.WriteTestConfig(t, dir, "host='0.0.0.0'\n")
 	cfg := config.Config{DataDir: dir, Host: "0.0.0.0"}
 	forbidStartBackgroundServeForTransport(t,
 		"unsafe auto-start must be rejected before launch")
@@ -963,9 +839,9 @@ func TestEnsureTransport_ArchiveWriteRefusesUnauthenticatedNonLoopbackAutoStart(
 func TestEnsureTransport_ArchiveWriteAllowsAuthenticatedNonLoopbackAutoStart(
 	t *testing.T,
 ) {
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	writeTestConfig(t, dir, "host='0.0.0.0'\nrequire_auth=true\n")
+	clitest.WriteTestConfig(t, dir, "host='0.0.0.0'\nrequire_auth=true\n")
 	cfg := config.Config{
 		DataDir:     dir,
 		Host:        "0.0.0.0",
@@ -974,9 +850,9 @@ func TestEnsureTransport_ArchiveWriteAllowsAuthenticatedNonLoopbackAutoStart(
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		context.Context, *config.Config, time.Duration, bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
-		return &DaemonRuntime{Host: "0.0.0.0", Port: 12345}, nil
+		return &runtimestate.DaemonRuntime{Host: "0.0.0.0", Port: 12345}, nil
 	})
 
 	tr, err := ensureTransportContext(t.Context(),
@@ -990,23 +866,23 @@ func TestEnsureTransport_ArchiveWriteAllowsAuthenticatedNonLoopbackAutoStart(
 func TestEnsureTransport_ArchiveWriteUsesAutoStartWaitForStartingDaemon(
 	t *testing.T,
 ) {
-	dir := daemonRuntimeDir(t)
-	MarkDaemonStarting(t.Context(), dir)
-	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimestate.MarkDaemonStarting(t.Context(), dir)
+	t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
 
 	var gotWait time.Duration
 	stubWaitForDaemonStartupForTransport(t, func(
 		_ context.Context, dataDir string, wait time.Duration, _ ...string,
 	) bool {
 		gotWait = wait
-		UnmarkDaemonStarting(dataDir)
+		runtimestate.UnmarkDaemonStarting(dataDir)
 		return false
 	})
 
 	stubStartBackgroundServeForTransport(t, func(
 		context.Context, *config.Config, time.Duration, bool,
-	) (*DaemonRuntime, error) {
-		return &DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
+	) (*runtimestate.DaemonRuntime, error) {
+		return &runtimestate.DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
 	})
 
 	cfg := config.Config{DataDir: dir}
@@ -1018,18 +894,18 @@ func TestEnsureTransport_ArchiveWriteUsesAutoStartWaitForStartingDaemon(
 func TestDetectTransportWaitsForExternalStartLockBeforeReturningRuntime(
 	t *testing.T,
 ) {
-	setStartProbeTickForTest(t, 25*time.Millisecond)
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
 
-	dir := daemonRuntimeDir(t)
-	oldHost, oldPort := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, oldHost, oldPort, "1.0.0", false)
-	unlockStart := holdExternalDaemonStartLock(t, dir)
+	dir := clitest.DaemonRuntimeDir(t)
+	oldHost, oldPort := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, oldHost, oldPort, "1.0.0", false)
+	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
 
-	newHost, newPort := testPingServer(t)
+	newHost, newPort := runtimetest.PingServer(t)
 	published := make(chan error, 1)
 	runAfterBackgroundProbe(t, func() {
-		RemoveDaemonRuntime(dir)
-		_, err := WriteDaemonRuntime(dir, newHost, newPort, "1.1.0", false)
+		runtimestate.RemoveDaemonRuntime(dir)
+		_, err := runtimestate.WriteDaemonRuntime(dir, newHost, newPort, "1.1.0", false)
 		unlockStart()
 		published <- err
 	})
@@ -1049,20 +925,20 @@ func TestDetectTransportWaitsForExternalStartLockBeforeReturningRuntime(
 func TestEnsureTransportArchiveWriteWaitsForBackgroundReplacementLock(
 	t *testing.T,
 ) {
-	setStartProbeTickForTest(t, 25*time.Millisecond)
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
 
-	dir := daemonRuntimeDir(t)
-	oldHost, oldPort := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, oldHost, oldPort, buildinfo.Version, false)
+	dir := clitest.DaemonRuntimeDir(t)
+	oldHost, oldPort := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, oldHost, oldPort, buildinfo.Version, false)
 	launchLock, ok := acquireBackgroundLaunchLock(dir)
 	require.True(t, ok)
 	t.Cleanup(func() { _ = launchLock.Unlock() })
 
-	newHost, newPort := testPingServer(t)
+	newHost, newPort := runtimetest.PingServer(t)
 	published := make(chan error, 1)
 	runAfterBackgroundProbe(t, func() {
-		RemoveDaemonRuntime(dir)
-		_, err := WriteDaemonRuntime(dir, newHost, newPort, buildinfo.Version, false)
+		runtimestate.RemoveDaemonRuntime(dir)
+		_, err := runtimestate.WriteDaemonRuntime(dir, newHost, newPort, buildinfo.Version, false)
 		if err == nil {
 			err = launchLock.Unlock()
 		}
@@ -1084,15 +960,15 @@ func TestEnsureTransportArchiveWriteWaitsForBackgroundReplacementLock(
 
 func TestBackgroundLaunchWaitReportsProgressAndExtendsWhileWorking(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		setStartProbeTickForTest(t, 10*time.Millisecond)
-		dir := daemonRuntimeDir(t)
+		runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
+		dir := clitest.DaemonRuntimeDir(t)
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 		launchLock, ok := acquireBackgroundLaunchLock(dir)
 		require.True(t, ok)
 		t.Cleanup(func() { _ = launchLock.Unlock() })
-		MarkDaemonStarting(t.Context(), dir)
-		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
-		state := newStartupStateWriter(dir, time.Now)
+		runtimestate.MarkDaemonStarting(t.Context(), dir)
+		t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
+		state := runtimestate.NewStartupStateWriter(dir, time.Now)
 		state.SetPhase("Opening archive")
 		released := make(chan error, 1)
 		go func() {
@@ -1124,18 +1000,18 @@ func TestBackgroundLaunchWaitReportsProgressAndExtendsWhileWorking(t *testing.T)
 func TestEnsureTransportArchiveWriteAdoptsAuthAfterBackgroundLaunchWait(
 	t *testing.T,
 ) {
-	setStartProbeTickForTest(t, 25*time.Millisecond)
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
 
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	oldHost, oldPort := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, oldHost, oldPort, buildinfo.Version, false)
+	oldHost, oldPort := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dir, oldHost, oldPort, buildinfo.Version, false)
 	launchLock, ok := acquireBackgroundLaunchLock(dir)
 	require.True(t, ok)
 	t.Cleanup(func() { _ = launchLock.Unlock() })
 
 	const token = "generated-token"
-	newHost, newPort := testAuthenticatedPingServer(t, token)
+	newHost, newPort := runtimetest.AuthenticatedPingServer(t, token)
 	published := make(chan error, 1)
 	runAfterBackgroundProbe(t, func() {
 		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(`require_auth = true
@@ -1144,8 +1020,8 @@ auth_token = "generated-token"
 			published <- err
 			return
 		}
-		RemoveDaemonRuntime(dir)
-		_, err := WriteDaemonRuntimeWithAuth(
+		runtimestate.RemoveDaemonRuntime(dir)
+		_, err := runtimestate.WriteDaemonRuntimeWithAuth(
 			dir, newHost, newPort, buildinfo.Version, "", false, true,
 		)
 		if err == nil {
@@ -1170,14 +1046,14 @@ auth_token = "generated-token"
 }
 
 func TestEnsureTransportReadAdoptsAuthAfterDaemonStartupWait(t *testing.T) {
-	setStartProbeTickForTest(t, 25*time.Millisecond)
+	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
 
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	unlockStart := holdExternalDaemonStartLock(t, dir)
+	unlockStart := runtimetest.HoldExternalDaemonStartLock(t, dir)
 
 	const token = "generated-token"
-	newHost, newPort := testAuthenticatedPingServer(t, token)
+	newHost, newPort := runtimetest.AuthenticatedPingServer(t, token)
 	published := make(chan error, 1)
 	runAfterBackgroundProbe(t, func() {
 		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(`require_auth = true
@@ -1186,7 +1062,7 @@ auth_token = "generated-token"
 			published <- err
 			return
 		}
-		_, err := WriteDaemonRuntimeWithAuth(
+		_, err := runtimestate.WriteDaemonRuntimeWithAuth(
 			dir, newHost, newPort, buildinfo.Version, "", false, true,
 		)
 		unlockStart()
@@ -1224,9 +1100,9 @@ func TestWaitForBackgroundLaunchBeforeArchiveWriteRejectsFileDataDir(
 }
 
 func TestEnsureTransportContextCancelDuringStartupWait(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	MarkDaemonStarting(t.Context(), dir)
-	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimestate.MarkDaemonStarting(t.Context(), dir)
+	t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
 
 	ctx, cancel := context.WithCancel(t.Context())
 	stubWaitForDaemonStartupForTransport(t, func(
@@ -1238,7 +1114,7 @@ func TestEnsureTransportContextCancelDuringStartupWait(t *testing.T) {
 		assert.Equal(t, dir, dataDir)
 		cancel()
 		<-gotCtx.Done()
-		UnmarkDaemonStarting(dataDir)
+		runtimestate.UnmarkDaemonStarting(dataDir)
 		return false
 	})
 
@@ -1258,12 +1134,12 @@ func TestEnsureTransportContextCancelDuringStartupWait(t *testing.T) {
 // must fail, and the error must name the data-version mismatch rather than
 // claim the daemon is not responding.
 func TestEnsureTransport_ArchiveWriteNoDaemonEnvNamesIncompatibleDaemon(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	host, port := testPingServer(t)
-	writeNewerDataVersionDaemonRuntime(t, dir, host, port, "1.0.0")
+	dir := clitest.DaemonRuntimeDir(t)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteNewerDataVersionDaemonRuntime(t, dir, host, port, "1.0.0")
 
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"AGENTSVIEW_NO_DAEMON must not replace an incompatible daemon")
 	forbidStartBackgroundServeForTransport(t,
@@ -1280,7 +1156,7 @@ func TestEnsureTransport_ArchiveWriteNoDaemonEnvNamesIncompatibleDaemon(t *testi
 }
 
 func TestEnsureTransport_ArchiveWriteNoDaemonEnvUsesDirect(t *testing.T) {
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	cfg := config.Config{DataDir: dir}
 	forbidStartBackgroundServeForTransport(t,
@@ -1292,8 +1168,8 @@ func TestEnsureTransport_ArchiveWriteNoDaemonEnvUsesDirect(t *testing.T) {
 }
 
 func TestEnsureTransport_ArchiveWriteUnreachableDaemonRefuses(t *testing.T) {
-	dir := daemonRuntimeDir(t)
-	writeUnreachableDaemonRuntime(t, dir, false)
+	dir := clitest.DaemonRuntimeDir(t)
+	runtimetest.WriteUnreachableDaemonRuntime(t, dir, false)
 
 	forbidStartBackgroundServeForTransport(t,
 		"unreachable live daemon must not trigger a second start")
@@ -1305,13 +1181,13 @@ func TestEnsureTransport_ArchiveWriteUnreachableDaemonRefuses(t *testing.T) {
 }
 
 func TestEnsureTransport_ArchiveWritePropagatesGeneratedAuthToken(t *testing.T) {
-	dir := daemonRuntimeDir(t)
+	dir := clitest.DaemonRuntimeDir(t)
 	cfg := config.Config{DataDir: dir}
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		gotCfg.AuthToken = "generated"
-		return &DaemonRuntime{
+		return &runtimestate.DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 12345,
 		}, nil
@@ -1409,7 +1285,7 @@ func TestUrlFromDaemonRuntime_BindAllMapsToLoopback(t *testing.T) {
 	} {
 		t.Run(tc.host, func(t *testing.T) {
 			t.Parallel()
-			got := urlFromDaemonRuntime(&DaemonRuntime{
+			got := urlFromDaemonRuntime(&runtimestate.DaemonRuntime{
 				Host: tc.host,
 				Port: 8080,
 			})
@@ -1430,15 +1306,17 @@ func TestServicesUseRunningDaemonBrowserURL(t *testing.T) {
 		fmt.Fprint(w, `{"id":"codex:session:42"}`)
 	}))
 	defer server.Close()
-	host, port := splitTestServerURL(t, server.URL)
+	host, port := clitest.SplitTestServerURL(t, server.URL)
 	dir := t.TempDir()
-	path, err := WriteDaemonRuntimeWithAuthAndNoSync(nil, dir, host, port, "test", "https://viewer.example/base", false, false, false, nil)
+	path, err := runtimestate.WriteDaemonRuntimeWithAuthAndNoSync(nil, dir, host, port, "test", "https://viewer.example/base", false, false, false, nil)
 	require.NoError(t, err)
-	rt := daemonRuntimeFromRecord(readRuntimeRecord(t, path))
+	rt := runtimestate.DaemonRuntimeFromRecord(clitest.ReadRuntimeRecord(t, path))
 	tr := transportFromRuntime(rt)
 	// A separate client's config may predate startup or change after it.
 	cfg := config.Config{DataDir: t.TempDir(), PublicURL: "https://stale.example"}
-	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error) { return rt, nil })
+	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
+		return rt, nil
+	})
 	for _, tc := range []struct {
 		name  string
 		build func(context.Context, config.Config, transport) (service.SessionService, func(), error)
@@ -1527,7 +1405,7 @@ func TestNewServiceDocbankConfigured(t *testing.T) {
 }
 
 func TestShouldReplaceForLookup(t *testing.T) {
-	setTestVersion(t, "1.1.0")
+	clitest.SetTestVersion(t, "1.1.0")
 	idle := time.Minute
 	for _, tc := range []struct {
 		name, daemonVersion                                string
@@ -1542,7 +1420,7 @@ func TestShouldReplaceForLookup(t *testing.T) {
 		{name: "newer daemon", daemonVersion: "1.2.0", collect: true, noSync: true, known: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rt := &DaemonRuntime{Record: daemon.RuntimeRecord{Version: tc.daemonVersion}, NoSync: tc.noSync, Persistent: tc.persistent, ReadOnly: tc.readOnly}
+			rt := &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{Version: tc.daemonVersion}, NoSync: tc.noSync, Persistent: tc.persistent, ReadOnly: tc.readOnly}
 			if tc.known {
 				idleTimeout := idle
 				if tc.persistent {
@@ -1558,7 +1436,7 @@ func TestShouldReplaceForLookup(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())
-	rt := &DaemonRuntime{Record: daemon.RuntimeRecord{Version: "1.1.0"}, NoSync: true, IdleTimeout: &idle}
+	rt := &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{Version: "1.1.0"}, NoSync: true, IdleTimeout: &idle}
 	cfg := &config.Config{CollectOnNoSync: true, DBPath: archivePath}
 	assert.False(t, shouldReplaceForLookup(t.Context(), cfg, rt))
 	cfg.DBPath = filepath.Join(t.TempDir(), "broken.db")

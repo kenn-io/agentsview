@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/kit/tui/termtext"
@@ -73,7 +74,7 @@ func seedSearchMessage(t *testing.T, dataDir, sessionID, content string) {
 func TestHumanizeMatchAge(t *testing.T) {
 	t.Parallel()
 	rfc := func(d time.Duration) string {
-		return renderNow.Add(-d).Format(time.RFC3339)
+		return clitest.RenderNow.Add(-d).Format(time.RFC3339)
 	}
 	tests := []struct {
 		name string
@@ -84,17 +85,17 @@ func TestHumanizeMatchAge(t *testing.T) {
 		{"minutes", rfc(5 * time.Minute), "5m"},
 		{"hours", rfc(3 * time.Hour), "3h"},
 		{"days", rfc(2 * 24 * time.Hour), "2d"},
-		{"future skew reads as now", renderNow.Add(5 * time.Second).Format(time.RFC3339), "now"},
+		{"future skew reads as now", clitest.RenderNow.Add(5 * time.Second).Format(time.RFC3339), "now"},
 		{"current-year absolute", "2026-01-02T08:00:00Z", "Jan 02"},
 		{"prior-year absolute", "2025-01-02T08:00:00Z", "Jan 2025"},
-		{"RFC3339Nano parses", renderNow.Add(-time.Hour).Format(time.RFC3339Nano), "1h"},
+		{"RFC3339Nano parses", clitest.RenderNow.Add(-time.Hour).Format(time.RFC3339Nano), "1h"},
 		{"empty is em dash", "", emDash},
 		{"unparseable is em dash", "not-a-time", emDash},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, humanizeMatchAge(tc.ts, renderNow))
+			assert.Equal(t, tc.want, humanizeMatchAge(tc.ts, clitest.RenderNow))
 		})
 	}
 }
@@ -105,7 +106,7 @@ func TestHumanizeMatchAge(t *testing.T) {
 // threads through to the search filter: a session active within the
 // window survives, one outside it does not.
 func TestSessionSearchSinceFiltersByActivity(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionsWithOpts(t, dataDir,
 		activitySeed("fresh", 2*time.Hour),
 		activitySeed("stale", 20*24*time.Hour),
@@ -113,7 +114,7 @@ func TestSessionSearchSinceFiltersByActivity(t *testing.T) {
 	seedSearchMessage(t, dataDir, "fresh", "needle in fresh session")
 	seedSearchMessage(t, dataDir, "stale", "needle in stale session")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "search", "needle", "--since", "7d", "--format", "json")
 	require.NoError(t, err)
 
@@ -124,10 +125,10 @@ func TestSessionSearchSinceFiltersByActivity(t *testing.T) {
 
 func TestSessionSearchDocumentedIdentifierRecipeFindsToolInput(t *testing.T) {
 	const identifier = "ResolveTrackerIssue1511"
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionWithOpts(t, dataDir, "tool-only", "p", nil)
 
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "tool-only", []db.Message{{
 		SessionID: "tool-only",
@@ -143,7 +144,7 @@ func TestSessionSearchDocumentedIdentifierRecipeFindsToolInput(t *testing.T) {
 	}}))
 	require.NoError(t, d.Close())
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "search", identifier,
 		"--in", "tool_input,tool_result", "--json", "--limit", "8")
 	require.NoError(t, err)
@@ -156,15 +157,15 @@ func TestSessionSearchDocumentedIdentifierRecipeFindsToolInput(t *testing.T) {
 }
 
 func TestSessionSearchExcludeSessionDropsMatches(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionsWithOpts(t, dataDir,
-		sessionSeed{id: "keep", project: "p"},
-		sessionSeed{id: "drop", project: "p"},
+		clitest.SessionSeed{ID: "keep", Project: "p"},
+		clitest.SessionSeed{ID: "drop", Project: "p"},
 	)
 	seedSearchMessage(t, dataDir, "keep", "needle in keep")
 	seedSearchMessage(t, dataDir, "drop", "needle in drop")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "search", "needle",
 		"--exclude-session", "drop", "--format", "json")
 	require.NoError(t, err)
@@ -324,7 +325,7 @@ func TestPrintContentMatchesHumanShowsScoreForScoredMatches(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesHuman(&buf, res, renderNow))
+	require.NoError(t, printContentMatchesHuman(&buf, res, clitest.RenderNow))
 	out := buf.String()
 	assert.Contains(t, out, "score=0.83")
 	lines := bytes.Split(buf.Bytes(), []byte("\n"))
@@ -350,7 +351,7 @@ func TestPrintContentMatchesHumanShowsContext(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesHuman(&buf, res, renderNow))
+	require.NoError(t, printContentMatchesHuman(&buf, res, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 4)
 	assert.Equal(t, "  user: earlier question", lines[0])
@@ -371,7 +372,7 @@ func TestPrintContentMatchesHumanTruncatesContextLine(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesHuman(&buf, res, renderNow))
+	require.NoError(t, printContentMatchesHuman(&buf, res, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.NotEmpty(t, lines)
 	require.True(t, strings.HasPrefix(lines[0], "  user: "))
@@ -402,7 +403,7 @@ func TestPrintContentMatchesHumanRendersUnitRangeAndSubMarker(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesHuman(&buf, res, renderNow))
+	require.NoError(t, printContentMatchesHuman(&buf, res, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 4)
 
@@ -436,7 +437,7 @@ func TestPrintContentMatchesTableBasic(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, 0, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 0, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 3)
 
@@ -486,7 +487,7 @@ func TestPrintContentMatchesTableScoreColumn(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, 0, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 0, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 3)
 	assert.Contains(t, lines[0], "SCORE")
@@ -509,7 +510,7 @@ func TestPrintContentMatchesTableRangeAndSub(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, 0, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 0, clitest.RenderNow))
 	assert.Contains(t, buf.String(), "#12-40 @19 sub")
 }
 
@@ -528,7 +529,7 @@ func TestPrintContentMatchesTableSnippetFillsWidth(t *testing.T) {
 	}
 	const width = 100
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, width, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, width, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 2)
 	row := lines[1]
@@ -553,7 +554,7 @@ func TestPrintContentMatchesTableLocationCap(t *testing.T) {
 	loc := "tool_result:" + strings.Repeat("t", 200)
 
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, 200, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 200, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 2)
 	assert.NotContains(t, lines[1], loc, "location is capped on a TTY")
@@ -561,7 +562,7 @@ func TestPrintContentMatchesTableLocationCap(t *testing.T) {
 	assert.Contains(t, lines[1], "hit", "snippet survives a huge tool name")
 
 	buf.Reset()
-	require.NoError(t, printContentMatchesTable(&buf, res, 0, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 0, clitest.RenderNow))
 	lines = strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 2)
 	assert.Contains(t, lines[1], loc, "piped output keeps the full location")
@@ -573,7 +574,7 @@ func TestPrintContentMatchesTableEmptyAndCursor(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
 	require.NoError(t, printContentMatchesTable(
-		&buf, &service.ContentSearchResult{}, 0, renderNow))
+		&buf, &service.ContentSearchResult{}, 0, clitest.RenderNow))
 	assert.Equal(t, "(no matches)\n", buf.String())
 
 	buf.Reset()
@@ -586,7 +587,7 @@ func TestPrintContentMatchesTableEmptyAndCursor(t *testing.T) {
 		},
 		NextCursor: 7,
 	}
-	require.NoError(t, printContentMatchesTable(&buf, res, 0, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 0, clitest.RenderNow))
 	assert.Contains(t, buf.String(), "More results: --cursor 7")
 }
 
@@ -656,7 +657,7 @@ func TestPrintContentMatchesTableSnippetExactFit(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, width, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, width, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 2)
 	assert.True(t, strings.HasSuffix(lines[1], snippet),
@@ -679,7 +680,7 @@ func TestPrintContentMatchesTableProjectCap(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, 200, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 200, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 2)
 	assert.NotContains(t, lines[1], strings.Repeat("p", 200), "project is capped")
@@ -690,7 +691,7 @@ func TestPrintContentMatchesTableProjectCap(t *testing.T) {
 		"fixed columns stay bounded ahead of the snippet")
 
 	buf.Reset()
-	require.NoError(t, printContentMatchesTable(&buf, res, 0, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 0, clitest.RenderNow))
 	lines = strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 2)
 	assert.Contains(t, lines[1], strings.Repeat("p", 200)+" q",
@@ -716,7 +717,7 @@ func TestPrintContentMatchesTableWideRunesAlign(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, 0, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 0, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 3)
 	col := func(line string) int {
@@ -743,7 +744,7 @@ func TestPrintContentMatchesTableWideSnippetBudget(t *testing.T) {
 	}
 	const width = 100
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, width, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, width, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 2)
 	assert.LessOrEqual(t, termtext.DisplayWidth(lines[1]), width,
@@ -763,7 +764,7 @@ func TestPrintContentMatchesTableAgeColumn(t *testing.T) {
 			{
 				SessionID: "s1", Project: "p", Location: "message",
 				Ordinal: 1, Snippet: "recent hit", Score: &score,
-				Timestamp: renderNow.Add(-3 * time.Hour).Format(time.RFC3339),
+				Timestamp: clitest.RenderNow.Add(-3 * time.Hour).Format(time.RFC3339),
 			},
 			{
 				SessionID: "s2", Project: "p", Location: "message",
@@ -777,7 +778,7 @@ func TestPrintContentMatchesTableAgeColumn(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesTable(&buf, res, 0, renderNow))
+	require.NoError(t, printContentMatchesTable(&buf, res, 0, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 4)
 
@@ -808,7 +809,7 @@ func TestPrintContentMatchesHumanAgeToken(t *testing.T) {
 			{
 				SessionID: "s1", Project: "proj", Location: "message",
 				Ordinal: 14, Snippet: "hit", Score: &score,
-				Timestamp: renderNow.Add(-3 * time.Hour).Format(time.RFC3339),
+				Timestamp: clitest.RenderNow.Add(-3 * time.Hour).Format(time.RFC3339),
 			},
 			{
 				SessionID: "s2", Project: "proj", Location: "message",
@@ -817,7 +818,7 @@ func TestPrintContentMatchesHumanAgeToken(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, printContentMatchesHuman(&buf, res, renderNow))
+	require.NoError(t, printContentMatchesHuman(&buf, res, clitest.RenderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 4)
 	assert.Contains(t, lines[2], emDash,
@@ -836,8 +837,8 @@ func TestPrintContentMatchesHumanAgeToken(t *testing.T) {
 func TestSessionSearchHiddenHints(t *testing.T) {
 	for _, class := range []string{"one-shot", "child"} {
 		t.Run(class, func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
-			seedSessionsWithOpts(t, dataDir, sessionSeed{id: "parent", project: "p"}, sessionSeed{id: "hidden", project: "p", mut: func(s *db.Session) {
+			dataDir := clitest.NewAgentDataDir(t)
+			seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: "parent", Project: "p"}, clitest.SessionSeed{ID: "hidden", Project: "p", Mut: func(s *db.Session) {
 				if class == "child" {
 					s.ParentSessionID = new("parent")
 					s.RelationshipType = "subagent"
@@ -855,7 +856,7 @@ func TestSessionSearchHiddenHints(t *testing.T) {
 			assert.Equal(t, "(no matches)\n", stdout.String())
 			assert.Contains(t, stderr.String(), "Hint: 1 match is")
 
-			out, err := executeCommand(newRootCommand(), "session", "search", "needle with 'quotes'", "--project", "p", "--json", "--exclude-session", "missing-a", "--exclude-session", "missing-b")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "session", "search", "needle with 'quotes'", "--project", "p", "--json", "--exclude-session", "missing-a", "--exclude-session", "missing-b")
 			require.NoError(t, err)
 			got := decodeCLIJSON[struct {
 				Hints []contentSearchCLIHint `json:"hints"`
@@ -875,7 +876,7 @@ func TestSessionSearchHiddenHints(t *testing.T) {
 			words, err := decode.Output()
 			require.NoError(t, err)
 			args := strings.Split(strings.TrimSuffix(string(words), "\x00"), "\x00")
-			out, err = executeCommand(newRootCommand(), args[1:]...)
+			out, err = clitest.ExecuteCommand(newRootCommand(), args[1:]...)
 			require.NoError(t, err)
 			matches := decodeCLIJSON[service.ContentSearchResult](t, out)
 			require.Len(t, matches.Matches, 1)
@@ -885,10 +886,10 @@ func TestSessionSearchHiddenHints(t *testing.T) {
 }
 
 func TestSessionSearchSQLiteQuotedPatternOmitsFTSHint(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionWithOpts(t, dataDir, "visible", "p", nil)
 	seedSearchMessage(t, dataDir, "visible", "decode failure error notes")
-	out, err := executeCommand(newRootCommand(), "session", "search", `"decoding failure"`, "--in", "messages", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "search", `"decoding failure"`, "--in", "messages", "--json")
 	require.NoError(t, err)
 	got := decodeCLIJSON[struct {
 		Matches []db.ContentMatch      `json:"matches"`
@@ -896,13 +897,13 @@ func TestSessionSearchSQLiteQuotedPatternOmitsFTSHint(t *testing.T) {
 	}](t, out)
 	assert.Empty(t, got.Matches)
 	assert.Empty(t, got.Hints)
-	fts, err := executeCommand(newRootCommand(), "session", "search", `"decoding failure"`, "--fts", "--json")
+	fts, err := clitest.ExecuteCommand(newRootCommand(), "session", "search", `"decoding failure"`, "--fts", "--json")
 	require.NoError(t, err)
 	require.Len(t, decodeCLIJSON[service.ContentSearchResult](t, fts).Matches, 1)
 }
 
 func TestSessionSearchRebuilding(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	const rebuilding = "AgentsView is rebuilding its search index, which can take several minutes"
 	const embeddingsHint = "check the embeddings server, or use --fts for keyword search (without --scope)"
 	refused := db.ErrSemanticTransient.Error() + ": dial tcp: connection refused"
@@ -928,7 +929,7 @@ func TestSessionSearchRebuilding(t *testing.T) {
 }
 
 func TestSessionSearchRemoteFTSHints(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("search-token"), 0o600))
 	ftsCalls, backend := 0, ""
@@ -981,7 +982,7 @@ func TestSessionSearchRemoteFTSHints(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			before := ftsCalls
 			backend = tc.backend
-			out, err := executeCommand(newRootCommand(), "session", "--server", ts.URL, "--server-token-file", tokenFile, "search", tc.pattern, "--in", tc.source, "--json", "--regex="+strconv.FormatBool(tc.regex))
+			out, err := clitest.ExecuteCommand(newRootCommand(), "session", "--server", ts.URL, "--server-token-file", tokenFile, "search", tc.pattern, "--in", tc.source, "--json", "--regex="+strconv.FormatBool(tc.regex))
 			require.NoError(t, err)
 			got := decodeCLIJSON[struct {
 				Hints []contentSearchCLIHint `json:"hints"`
@@ -1006,7 +1007,7 @@ func TestSessionSearchRemoteFTSHints(t *testing.T) {
 	ftsHasMatches = false
 	backend = "cockroach"
 	before := ftsCalls
-	out, err := executeCommand(newRootCommand(), "session", "--server", ts.URL, "--server-token-file", tokenFile, "search", "missing words", "--in", "messages", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "--server", ts.URL, "--server-token-file", tokenFile, "search", "missing words", "--in", "messages", "--json")
 	require.NoError(t, err)
 	got := decodeCLIJSON[struct {
 		Hints []contentSearchCLIHint `json:"hints"`
@@ -1074,7 +1075,7 @@ func TestSessionSearchRetryQuotesForPlatform(t *testing.T) {
 }
 
 func TestSessionSearchHybridKeywordFallback(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "true", r.URL.Query().Get("allow_keyword_fallback"))
 		w.Header().Set("Content-Type", "application/json")

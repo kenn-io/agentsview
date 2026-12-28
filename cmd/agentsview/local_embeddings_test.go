@@ -17,6 +17,8 @@ import (
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 )
 
@@ -50,10 +52,10 @@ func TestLocalEmbeddingsBuildDownload(t *testing.T) {
 				continue
 			}
 			t.Run(fmt.Sprintf("daemon=%t/%s", daemon, state), func(t *testing.T) {
-				dir := testDataDir(t)
-				writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+				dir := clitest.DataDir(t)
+				clitest.WriteTestConfig(t, dir, "[vector]\nenabled = true\n")
 				seedEmbeddableArchive(t, dir)
-				stub := newEmbeddingsStubServer(t, 384)
+				stub := clitest.NewEmbeddingsStubServer(t, 384)
 				t.Cleanup(stub.Close)
 				installed, dispatched, starting := state == "running", false, false
 				localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
@@ -86,7 +88,7 @@ func TestLocalEmbeddingsBuildDownload(t *testing.T) {
 					return embedlocal.Installation{DataDir: opts.DataDir, Executable: "kennembed"}, nil
 				}
 				if daemon {
-					startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
+					runtimetest.StartEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
 						"POST /api/v1/embeddings/build": func(w http.ResponseWriter, _ *http.Request) {
 							assert.True(t, installed)
 							dispatched = true
@@ -126,12 +128,12 @@ func TestLocalEmbeddingsBuildDownload(t *testing.T) {
 func TestLocalEmbeddingsResolution(t *testing.T) {
 	oldEndpoint, oldInstall := localEmbeddingEndpoint, installLocalEmbeddings
 	t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings = oldEndpoint, oldInstall })
-	c := enabledVectorConfig(t).Vector.Embeddings
+	c := clitest.EnabledVectorConfig(t).Vector.Embeddings
 	c.Model = "nomic-embed-text"
 	c.RequestDimensions = true
 	c.Servers = map[string]config.VectorEmbeddingsServerConfig{"shared": {Local: true, Timeout: "5s", MaxRetries: 1, BatchSize: 32, Concurrency: 1}}
 	t.Run("report leaves search free to find a restarted server", func(t *testing.T) {
-		restarted := newEmbeddingsStubServer(t, 4)
+		restarted := clitest.NewEmbeddingsStubServer(t, 4)
 		t.Cleanup(restarted.Close)
 		localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
 			assert.True(t, opts.SkipOllama)
@@ -155,8 +157,8 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		require.NoError(t, err)
 	})
 	t.Run("refresh after a server stops and report missing files", func(t *testing.T) {
-		first := newEmbeddingsStubServer(t, 4)
-		second := newEmbeddingsStubServer(t, 4)
+		first := clitest.NewEmbeddingsStubServer(t, 4)
+		second := clitest.NewEmbeddingsStubServer(t, 4)
 		t.Cleanup(first.Close)
 		t.Cleanup(second.Close)
 		discoveries := 0

@@ -8,13 +8,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 func TestExportConversationsToolSummaries(t *testing.T) {
-	database := dbtest.OpenTestDBAt(t, filepath.Join(testDataDir(t), "sessions.db"))
-	insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
+	database := dbtest.OpenTestDBAt(t, filepath.Join(clitest.DataDir(t), "sessions.db"))
+	clitest.InsertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "chat", Ordinal: 0, Role: "assistant", SourceUUID: "reply", Content: "Running the checks.", HasToolUse: true,
 		ToolCalls: []db.ToolCall{
@@ -38,7 +39,7 @@ func TestExportConversationsToolSummaries(t *testing.T) {
 			ToolSummary jsontext.Value `json:"tool_summary"`
 		} `json:"changes"`
 	}
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 	require.NoError(t, err)
 	var plain page
 	require.NoError(t, json.Unmarshal([]byte(stdout), &plain))
@@ -46,7 +47,7 @@ func TestExportConversationsToolSummaries(t *testing.T) {
 	assert.Equal(t, "message", plain.Changes[0].Type)
 
 	// The saved checkpoint never covered summaries, so asking now lists them.
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes",
+	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes",
 		"--tool-summaries", "--checkpoint", plain.Checkpoint)
 	require.NoError(t, err)
 	var summaries page
@@ -70,22 +71,22 @@ func TestExportConversationRepositoriesRequireSummaries(t *testing.T) {
 		{"export", "conversations", "changes", "--repositories"},
 		{"export", "conversations", "session", "chat", "--repositories"},
 	} {
-		_, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		_, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)
 		require.ErrorContains(t, err, "--repositories requires --tool-summaries")
 	}
 }
 
 func TestExportConversationsMachinesAndDisplayNames(t *testing.T) {
-	database := dbtest.OpenTestDBAt(t, filepath.Join(testDataDir(t), "sessions.db"))
-	insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
+	database := dbtest.OpenTestDBAt(t, filepath.Join(clitest.DataDir(t), "sessions.db"))
+	clitest.InsertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
 	require.NoError(t, database.RenameSession(t.Context(), "chat", new("Plan the release")))
-	insertExportSessionsTestSession(t, database, db.Session{ID: "host-b~chat", Project: "sample", Machine: "host-b", Agent: "sample-agent"})
+	clitest.InsertExportSessionsTestSession(t, database, db.Session{ID: "host-b~chat", Project: "sample", Machine: "host-b", Agent: "sample-agent"})
 	for _, id := range []string{"chat", "host-b~chat"} {
 		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", SourceUUID: "prompt", Content: "hello", DialogueText: new("hello")}}))
 	}
 	require.NoError(t, database.Close())
 
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes",
+	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes",
 		"--text-mode", "visible", "--machines", "--display-names")
 	require.NoError(t, err)
 	var page struct {
@@ -111,6 +112,6 @@ func TestExportConversationsMachinesAndDisplayNames(t *testing.T) {
 		"host-b~chat": {"host-b", ""},
 	}, got)
 
-	_, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--machines")
+	_, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--machines")
 	require.ErrorContains(t, err, "visible text mode")
 }

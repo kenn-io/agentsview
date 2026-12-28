@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/vector"
@@ -117,7 +118,7 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 	provider := &recordingEmbeddings{}
 	srv := provider.serve(t)
 
-	cfg := enabledVectorConfig(t)
+	cfg := clitest.EnabledVectorConfig(t)
 	cfg.Vector.Embeddings.Servers = map[string]config.VectorEmbeddingsServerConfig{
 		"local": {
 			Endpoint: srv.URL + "/v1", Timeout: "5s",
@@ -126,12 +127,12 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 	}
 	path := cfg.Vector.ResolvedDBPath(cfg.DataDir)
 	gen := vectorGeneration(cfg.Vector.Embeddings)
-	src := testPushUnitSource()
+	src := clitest.PushUnitSource()
 
 	// The existing index, built before the kit client was adopted.
 	existing, err := vector.Open(ctx, path, false, cfg.Vector.Embeddings.MaxInputChars)
 	require.NoError(t, err)
-	_, err = existing.Build(ctx, src, fakePushEncoder(), gen, vector.BuildOptions{})
+	_, err = existing.Build(ctx, src, clitest.FakePushEncoder(), gen, vector.BuildOptions{})
 	require.NoError(t, err)
 	require.NoError(t, existing.Close())
 
@@ -165,9 +166,9 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 	assert.Len(t, hits, 3)
 	assert.Equal(t, []string{"hello"}, provider.received(), "only the query is embedded")
 
-	edited := testPushUnitSource()
-	edited.units[0].Content = "hello again"
-	edited.units = edited.units[:2] // session-2's document was deleted
+	edited := clitest.PushUnitSource()
+	edited.Units[0].Content = "hello again"
+	edited.Units = edited.Units[:2] // session-2's document was deleted
 	source = edited
 	_, err = manager.TryBuild(ctx, vector.BuildRequest{Backstop: true})
 	require.NoError(t, err)

@@ -21,6 +21,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -35,8 +37,8 @@ import (
 )
 
 func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -179,7 +181,7 @@ func (p startupReadProvider) Parse(ctx context.Context, req parser.ParseRequest)
 }
 
 func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
-	isolateServeTestHome(t)
+	runtimetest.IsolateServeTestHome(t)
 	dataDir := t.TempDir()
 	root := filepath.Join(t.TempDir(), "gemini")
 	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), InstallationID: "0123456789abcdef0123456789abcdef", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
@@ -362,8 +364,8 @@ func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 }
 
 func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -438,8 +440,8 @@ func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.
 }
 
 func TestDeferredLiveVectorServingSetupSucceedsWhenStartupEnablesSearch(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -531,7 +533,7 @@ func TestDeferredLiveVectorServingReplaysEarlyNotifyToScheduler(t *testing.T) {
 	embedDebounceInterval = 10 * time.Millisecond
 	t.Cleanup(func() { embedDebounceInterval = oldDebounce })
 
-	cfg := vectorTestConfig(dataDir)
+	cfg := clitest.VectorTestConfig(dataDir)
 	runAfterSync := true
 	cfg.Vector.Embed.RunAfterSync = &runAfterSync
 	cfg.Vector.Embed.BackstopInterval = "-1s"
@@ -707,8 +709,8 @@ func TestDeferredWatcherInstallCatchesFilesWrittenAfterStartupSync(t *testing.T)
 }
 
 func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -850,7 +852,7 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 func TestReplicaServeReachesReadinessBeforeStartBackgroundCompletes(t *testing.T) {
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	ln, port := listenLoopback(t)
+	ln, port := clitest.ListenLoopback(t)
 	cfg := config.Config{
 		DataDir: dir,
 		Host:    "127.0.0.1",

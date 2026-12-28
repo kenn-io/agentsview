@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -17,7 +18,7 @@ import (
 )
 
 func TestSessionRetries(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	archive, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = archive.Close() })
@@ -36,7 +37,7 @@ func TestSessionRetries(t *testing.T) {
 	}, &parser.CodexRetryLogCursor{ID: 4}, nil)
 	require.NoError(t, err)
 	t.Run("session and turn", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(), "session", "retries", "codex:"+threadA, "--turn", turn, "--json")
+		out, err := clitest.ExecuteCommand(newRootCommand(), "session", "retries", "codex:"+threadA, "--turn", turn, "--json")
 		require.NoError(t, err)
 		events := decodeCLIJSON[[]db.CodexRetryEvent](t, out)
 		require.Len(t, events, 2)
@@ -44,17 +45,17 @@ func TestSessionRetries(t *testing.T) {
 		assert.EqualValues(t, 331995495834, events[1].WaitNS)
 	})
 	t.Run("search is literal and includes session IDs", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(), "session", "retries", "--error", "CAPACITY.", "--json")
+		out, err := clitest.ExecuteCommand(newRootCommand(), "session", "retries", "--error", "CAPACITY.", "--json")
 		require.NoError(t, err)
 		events := decodeCLIJSON[[]db.CodexRetryEvent](t, out)
 		require.Len(t, events, 3)
 		assert.Equal(t, "codex:"+threadB, events[1].SessionID)
-		out, err = executeCommand(newRootCommand(), "session", "retries", "--error", "%", "--json")
+		out, err = clitest.ExecuteCommand(newRootCommand(), "session", "retries", "--error", "%", "--json")
 		require.NoError(t, err)
 		assert.Empty(t, decodeCLIJSON[[]db.CodexRetryEvent](t, out))
 	})
 	t.Run("aggregate in half-open window", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(), "session", "retries", "--group-by-error", "--since", start.Format(time.RFC3339),
+		out, err := clitest.ExecuteCommand(newRootCommand(), "session", "retries", "--group-by-error", "--since", start.Format(time.RFC3339),
 			"--until", start.Add(time.Hour).Format(time.RFC3339), "--json")
 		require.NoError(t, err)
 		groups := decodeCLIJSON[[]db.CodexRetryGroup](t, out)
@@ -65,19 +66,19 @@ func TestSessionRetries(t *testing.T) {
 	})
 	t.Run("hide diagnostics under restricted content policy", func(t *testing.T) {
 		t.Setenv("AGENTSVIEW_ARCHIVE_CONTENT", "usage")
-		out, err := executeCommand(newRootCommand(), "session", "retries", "--json")
+		out, err := clitest.ExecuteCommand(newRootCommand(), "session", "retries", "--json")
 		require.NoError(t, err)
 		assert.Empty(t, decodeCLIJSON[[]db.CodexRetryEvent](t, out))
 	})
 	t.Run("reject remote selection", func(t *testing.T) {
-		_, err := executeCommand(newRootCommand(), "session", "retries", "--server", "https://example.invalid")
+		_, err := clitest.ExecuteCommand(newRootCommand(), "session", "retries", "--server", "https://example.invalid")
 		require.ErrorContains(t, err, "local SQLite archive only")
 	})
 }
 
 func TestSessionRetriesFromRevertPage(t *testing.T) {
 	ctx := t.Context()
-	archive, err := db.Open(ctx, filepath.Join(newAgentDataDir(t), "sessions.db"))
+	archive, err := db.Open(ctx, filepath.Join(clitest.NewAgentDataDir(t), "sessions.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 
@@ -138,7 +139,7 @@ func TestSessionRetriesFromRevertPage(t *testing.T) {
 
 	query := func(id string, flags ...string) string {
 		t.Helper()
-		out, err := executeCommand(newRootCommand(), append([]string{"session", "retries", id, "--turn", turn, "--json"}, flags...)...)
+		out, err := clitest.ExecuteCommand(newRootCommand(), append([]string{"session", "retries", id, "--turn", turn, "--json"}, flags...)...)
 		require.NoError(t, err)
 		return out
 	}
@@ -173,7 +174,7 @@ func TestSessionRetriesFromRevertPageWithoutRoot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			archive, err := db.Open(ctx, filepath.Join(newAgentDataDir(t), "sessions.db"))
+			archive, err := db.Open(ctx, filepath.Join(clitest.NewAgentDataDir(t), "sessions.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, archive.Close()) })
 			home := t.TempDir()
@@ -234,7 +235,7 @@ func TestSessionRetriesFromRevertPageWithoutRoot(t *testing.T) {
 
 			query := func(id string, flags ...string) string {
 				t.Helper()
-				out, err := executeCommand(newRootCommand(), append([]string{"session", "retries", id, "--turn", turn, "--json"}, flags...)...)
+				out, err := clitest.ExecuteCommand(newRootCommand(), append([]string{"session", "retries", id, "--turn", turn, "--json"}, flags...)...)
 				require.NoError(t, err)
 				return out
 			}

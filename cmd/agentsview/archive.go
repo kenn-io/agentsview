@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawarchive"
@@ -29,7 +30,7 @@ func newArchiveCommand() *cobra.Command {
 		if err := rejectLiveWritableDaemonBeforeDirectWrite(cmd.Context(), cfg); err != nil {
 			return err
 		}
-		lock, err := acquireWriteOwnerLock(cmd.Context(), writeLockDataDir(cfg))
+		lock, err := runtimestate.AcquireWriteOwnerLock(cmd.Context(), runtimestate.WriteLockDataDir(cfg))
 		if err != nil {
 			return err
 		}
@@ -303,7 +304,7 @@ func archiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, err
 		return false, err
 	}
 	if pending {
-		lock, err := acquireWriteOwnerLock(ctx, writeLockDataDir(cfg))
+		lock, err := runtimestate.AcquireWriteOwnerLock(ctx, runtimestate.WriteLockDataDir(cfg))
 		if err != nil {
 			return false, err
 		}

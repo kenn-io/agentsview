@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -43,7 +45,7 @@ func TestDaemonArchiveNotificationsReconnectToCurrentOwner(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	})
 	port := second.Listener.Addr().(*net.TCPAddr).Port
-	writeDaemonRuntimeForTest(t, cfg.DataDir, "127.0.0.1", port, buildinfo.Version, false)
+	runtimetest.WriteDaemonRuntime(t, cfg.DataDir, "127.0.0.1", port, buildinfo.Version, false)
 
 	disconnected := make(chan struct{})
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +88,7 @@ func TestDaemonLifecyclePushIngestsSourceChanges(t *testing.T) {
 
 func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	t.Helper()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	cfg.AuthToken = "test-token"
 	cfg.NoSync = lifecycle
@@ -142,7 +144,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	daemon.Config.Handler = srv.Handler()
 	daemon.Start()
 	t.Cleanup(daemon.Close)
-	writeDaemonRuntimeForTest(t, cfg.DataDir, cfg.Host, cfg.Port, buildinfo.Version, false)
+	runtimetest.WriteDaemonRuntime(t, cfg.DataDir, cfg.Host, cfg.Port, buildinfo.Version, false)
 
 	clientCfg := cfg
 	clientCfg.RequireDaemon = true

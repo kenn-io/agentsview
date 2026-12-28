@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -31,7 +32,7 @@ type serveReplacementOptions struct {
 
 type serveReplacementDecision struct {
 	Action           serveReplacementAction
-	Runtime          *DaemonRuntime
+	Runtime          *runtimestate.DaemonRuntime
 	CompatibilityErr error
 	Reason           string
 }
@@ -51,7 +52,7 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		if release, ok := foregroundServeLaunchLocks.Load(backgroundLaunchLockPath(cfg.DataDir)); ok {
 			return true, release.(func()), nil
 		}
-		if runningAsBackgroundChild() {
+		if runtimestate.RunningAsBackgroundChild() {
 			return true, noRelease, nil
 		}
 		// A normal foreground start marks the daemon as starting after this
@@ -92,7 +93,7 @@ func prepareForegroundServeDaemon(ctx context.Context,
 			}
 		}
 
-		ownsStartLock, acquiredStartLock := markDaemonStarting(ctx, cfg.DataDir)
+		ownsStartLock, acquiredStartLock := runtimestate.TryMarkDaemonStarting(ctx, cfg.DataDir)
 		if !ownsStartLock {
 			releaseReplacementLock()
 			return false, noRelease, errors.New("agentsview serve startup is already in progress; " +
@@ -105,7 +106,7 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		}
 		if err := stopDaemonRuntimeForUpgrade(ctx, *cfg, decision.Runtime); err != nil {
 			if acquiredStartLock {
-				UnmarkDaemonStarting(cfg.DataDir)
+				runtimestate.UnmarkDaemonStarting(cfg.DataDir)
 			}
 			releaseReplacementLock()
 			return false, noRelease, err
@@ -185,12 +186,12 @@ func checkForegroundReplacementDataVersion(ctx context.Context,
 func decideServeDaemonReplacement(
 	ctx context.Context, cfg config.Config, opts serveReplacementOptions,
 ) serveReplacementDecision {
-	if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
+	if rt := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 		!rt.ReadOnly {
 		return decideCompatibleServeDaemonReplacement(rt, opts)
 	}
 
-	rt, compatErr := findIncompatibleWritableDaemonRuntime(ctx,
+	rt, compatErr := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx,
 		cfg.DataDir, cfg.AuthToken,
 	)
 	if rt == nil {
@@ -210,9 +211,9 @@ func decideServeDaemonReplacement(
 
 func findConfirmedUnreachableWritableDaemonRuntime(
 	ctx context.Context, cfg config.Config,
-) *DaemonRuntime {
-	for _, rec := range liveDaemonRecords(ctx, cfg.DataDir) {
-		rt := daemonRuntimeFromRecord(rec)
+) *runtimestate.DaemonRuntime {
+	for _, rec := range runtimestate.LiveDaemonRecords(ctx, cfg.DataDir) {
+		rt := runtimestate.DaemonRuntimeFromRecord(rec)
 		if rt.ReadOnly {
 			continue
 		}
@@ -228,7 +229,7 @@ func findConfirmedUnreachableWritableDaemonRuntime(
 }
 
 func decideCompatibleServeDaemonReplacement(
-	rt *DaemonRuntime, opts serveReplacementOptions,
+	rt *runtimestate.DaemonRuntime, opts serveReplacementOptions,
 ) serveReplacementDecision {
 	decision := serveReplacementDecision{Runtime: rt}
 	if opts.Replace {
@@ -242,7 +243,7 @@ func decideCompatibleServeDaemonReplacement(
 		return decision
 	}
 	// A zero timeout keeps the daemon alive, but doesn't make it persistent.
-	if opts.TakeOverBackground && rt.replaceableByForeground() && rt.Record.Version == buildinfo.Version {
+	if opts.TakeOverBackground && rt.ReplaceableByForeground() && rt.Record.Version == buildinfo.Version {
 		decision.Action = serveReplacementAuto
 		decision.Reason = "background daemon; foreground server takes over"
 		return decision
@@ -253,7 +254,7 @@ func decideCompatibleServeDaemonReplacement(
 }
 
 func decideIncompatibleServeDaemonReplacement(
-	rt *DaemonRuntime, compatErr error, opts serveReplacementOptions,
+	rt *runtimestate.DaemonRuntime, compatErr error, opts serveReplacementOptions,
 ) serveReplacementDecision {
 	decision := serveReplacementDecision{
 		Runtime:          rt,
@@ -274,7 +275,7 @@ func decideIncompatibleServeDaemonReplacement(
 	return decision
 }
 
-func serveDaemonVersionMismatchReason(rt *DaemonRuntime) string {
+func serveDaemonVersionMismatchReason(rt *runtimestate.DaemonRuntime) string {
 	daemonVersion := serveDaemonVersion(rt)
 	if rt == nil || rt.Record.Version == "" {
 		return fmt.Sprintf(
@@ -290,14 +291,14 @@ func serveDaemonVersionMismatchReason(rt *DaemonRuntime) string {
 }
 
 func serveDaemonRefusalReason(
-	rt *DaemonRuntime, compatErr error,
+	rt *runtimestate.DaemonRuntime, compatErr error,
 ) string {
-	if rt != nil && (rt.API > daemonAPIVersion ||
+	if rt != nil && (rt.API > runtimestate.DaemonAPIVersion ||
 		rt.Data > db.CurrentDataVersion()) {
 		return fmt.Sprintf(
 			"daemon API/data version is ahead of this binary "+
 				"(daemon API %d, data %d; current API %d, data %d)",
-			rt.API, rt.Data, daemonAPIVersion, db.CurrentDataVersion(),
+			rt.API, rt.Data, runtimestate.DaemonAPIVersion, db.CurrentDataVersion(),
 		)
 	}
 	return fmt.Sprintf(
@@ -361,7 +362,7 @@ func serveDaemonDecisionLines(
 		"  binary version:  " + serveCurrentVersion(),
 		fmt.Sprintf(
 			"  API version:     daemon %d, current %d",
-			rt.API, daemonAPIVersion,
+			rt.API, runtimestate.DaemonAPIVersion,
 		),
 		fmt.Sprintf(
 			"  data version:    daemon %d, current %d",
@@ -379,7 +380,7 @@ func serveDaemonDecisionLines(
 	return lines
 }
 
-func serveDaemonVersion(rt *DaemonRuntime) string {
+func serveDaemonVersion(rt *runtimestate.DaemonRuntime) string {
 	if rt == nil || rt.Record.Version == "" {
 		return "(unknown)"
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivepush"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -234,7 +235,7 @@ func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
 	cfg := config.Config{DataDir: t.TempDir()}
 	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	defer engine.Close()
-	emitter := &scopedEmitter{scopes: make(chan string, 1)}
+	emitter := &clitest.ScopedEmitter{Scopes: make(chan string, 1)}
 	attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, config.RemoteHost{Host: "fixture"}, func(context.Context, config.Config, *db.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
 		return remotesync.SyncStats{ArchiveChanged: true}, errors.New("partial import")
 	})
@@ -242,7 +243,7 @@ func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
 	require.ErrorContains(t, err, "partial import")
 	assert.True(t, changed)
 	select {
-	case scope := <-emitter.scopes:
+	case scope := <-emitter.Scopes:
 		assert.Equal(t, "sessions", scope)
 	default:
 		require.FailNow(t, "partial change did not notify")

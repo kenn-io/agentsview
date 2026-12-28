@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 )
 
 var (
-	writeDaemonRuntimeWithAuthAndNoSync = WriteDaemonRuntimeWithAuthAndNoSync
-	writeDaemonRuntimeWithAuth          = WriteDaemonRuntimeWithAuth
+	writeDaemonRuntimeWithAuthAndNoSync = runtimestate.WriteDaemonRuntimeWithAuthAndNoSync
+	writeDaemonRuntimeWithAuth          = runtimestate.WriteDaemonRuntimeWithAuth
 )
 
 func warnRuntimeRecordWrite(

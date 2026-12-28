@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
@@ -25,15 +26,6 @@ func testBackendReadyConfig(ts *httptest.Server, token string) config.Config {
 		Port:      ts.Listener.Addr().(*net.TCPAddr).Port,
 		AuthToken: token,
 	}
-}
-
-func heldLoopbackPort(t *testing.T) (net.Listener, int) {
-	t.Helper()
-	t.Helper()
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := listener.Addr().(*net.TCPAddr).Port
-	return listener, port
 }
 
 // heldLoopbackPortWithFallback reserves two ports within the server's
@@ -67,9 +59,9 @@ func heldLoopbackPortWithFallback(t *testing.T) (net.Listener, int, net.Listener
 }
 
 func TestPrepareServeRuntimeConfigExplicitPortCollision(t *testing.T) {
-	listener, port := heldLoopbackPort(t)
+	listener, port := clitest.HeldLoopbackPort(t)
 	defer listener.Close()
-	_ = testDataDir(t)
+	_ = clitest.DataDir(t)
 	cmd := newServeCommand()
 	require.NoError(t, cmd.Flags().Parse([]string{
 		"--host", "127.0.0.1", "--port", strconv.Itoa(port),
@@ -81,7 +73,7 @@ func TestPrepareServeRuntimeConfigExplicitPortCollision(t *testing.T) {
 
 	var got config.Config
 	var err error
-	output := captureStdout(t, func() {
+	output := clitest.CaptureStdout(t, func() {
 		got, err = prepareServeRuntimeConfig(cmd.Context(), cfg, serveRuntimeOptions{
 			RequestedPort: port,
 		})
@@ -154,7 +146,7 @@ func TestPrepareServeRuntimeConfigPortPolicy(t *testing.T) {
 			name: "free explicit port stays unchanged",
 			fn: func(t *testing.T) (config.Config, serveRuntimeOptions, func()) {
 				t.Helper()
-				listener, port := heldLoopbackPort(t)
+				listener, port := clitest.HeldLoopbackPort(t)
 				listener.Close()
 				return config.Config{
 					Host:         "127.0.0.1",
@@ -180,7 +172,7 @@ func TestPrepareServeRuntimeConfigPortPolicy(t *testing.T) {
 				after config.Config
 				err   error
 			)
-			output := captureStdout(t, func() {
+			output := clitest.CaptureStdout(t, func() {
 				after, err = prepareServeRuntimeConfig(t.Context(), before, opts)
 			})
 			require.NoError(t, err)
@@ -322,7 +314,7 @@ func TestStartServerServesThePortClaimedAtPrepare(t *testing.T) {
 		listener net.Listener
 		err      error
 	)
-	output := captureStdout(t, func() {
+	output := clitest.CaptureStdout(t, func() {
 		cfg, listener, err = claimServeRuntimeConfig(t.Context(),
 			config.Config{Host: "127.0.0.1", Port: 0}, serveRuntimeOptions{})
 	})

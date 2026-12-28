@@ -22,29 +22,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
-const (
-	claudeLauncherID = "11111111-1111-4111-8111-111111111111"
-	codexLauncherID  = "22222222-2222-4222-8222-222222222222"
-	childSessionID   = "33333333-3333-4333-8333-333333333333"
-)
-
-// fakeProcess is one row of a stand-in process table. The walk starts at
-// this test's parent PID, which plays the hook's shell.
-type fakeProcess struct {
-	name string
-	// args is the command line after the program name. Unset, an agent runs
-	// one-shot (-p or exec); set it to an empty slice for an interactive run.
-	args []string
-	env  []string
-}
-
-func stubLaunchProcesses(t *testing.T, chain ...fakeProcess) {
+func stubLaunchProcesses(t *testing.T, chain ...clitest.FakeProcess) {
 	t.Helper()
 	original := lookupLaunchProcess
 	t.Cleanup(func() { lookupLaunchProcess = original })
@@ -59,22 +44,22 @@ func stubLaunchProcesses(t *testing.T, chain ...fakeProcess) {
 		if i == len(chain)-1 {
 			next = 1
 		}
-		return launchProcess{Name: p.name, PPID: next, Cmdline: func(context.Context) ([]string, error) {
-			if p.args != nil {
-				return append([]string{p.name}, p.args...), nil
+		return launchProcess{Name: p.Name, PPID: next, Cmdline: func(context.Context) ([]string, error) {
+			if p.Args != nil {
+				return append([]string{p.Name}, p.Args...), nil
 			}
-			switch processAgent(p.name) {
+			switch processAgent(p.Name) {
 			case "claude":
-				return []string{p.name, "-p"}, nil
+				return []string{p.Name, "-p"}, nil
 			case "codex":
-				return []string{p.name, "exec"}, nil
+				return []string{p.Name, "exec"}, nil
 			}
-			return []string{p.name}, nil
+			return []string{p.Name}, nil
 		}, Environ: func(context.Context) ([]string, error) {
-			if p.env == nil {
+			if p.Env == nil {
 				return nil, errors.New("environment unavailable")
 			}
-			return p.env, nil
+			return p.Env, nil
 		}}, nil
 	}
 }
@@ -114,37 +99,33 @@ func runLaunchHook(t *testing.T, payload string) (string, error) {
 	return stderr.String(), captureLaunchParent(t.Context(), cmd, time.Now())
 }
 
-func sessionStartPayload(source string) string {
-	return fmt.Sprintf(`{"session_id":%q,"hook_event_name":"SessionStart","source":%q,"cwd":"/tmp","transcript_path":"/tmp/t.jsonl","model":"m","permission_mode":"default"}`, childSessionID, source)
-}
-
 func TestCaptureLaunchParentLinksEachProviderPair(t *testing.T) {
-	chain := func(child, launcher string, env, args []string) []fakeProcess {
-		return []fakeProcess{{name: "sh"}, {name: child, env: env, args: args}, {name: "bash"}, {name: launcher}}
+	chain := func(child, launcher string, env, args []string) []clitest.FakeProcess {
+		return []clitest.FakeProcess{{Name: "sh"}, {Name: child, Env: env, Args: args}, {Name: "bash"}, {Name: launcher}}
 	}
 	for _, tc := range []struct {
 		name, wantChild, wantParent string
-		chain                       []fakeProcess
+		chain                       []clitest.FakeProcess
 	}{
-		{"detached claude", childSessionID, claudeLauncherID, []fakeProcess{{name: "sh"}, {name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}}}},
-		{"detached codex", childSessionID, "codex:" + codexLauncherID, []fakeProcess{{name: "sh"}, {name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}}}},
-		{"claude from claude", childSessionID, claudeLauncherID, chain("claude.exe", "claude", []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}, nil)},
-		{"claude from codex", childSessionID, "codex:" + codexLauncherID, chain("claude", "codex", []string{"CODEX_THREAD_ID=" + codexLauncherID}, nil)},
-		{"codex from claude", "codex:" + childSessionID, claudeLauncherID, chain("codex", "claude.exe", []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}, nil)},
-		{"codex from codex", "codex:" + childSessionID, "codex:" + codexLauncherID, chain("codex.exe", "codex", []string{"CODEX_SESSION_ID=" + codexLauncherID}, nil)},
-		{"closest codex", childSessionID, "codex:" + codexLauncherID, []fakeProcess{
-			{name: "sh"},
-			{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID, "CODEX_THREAD_ID=" + codexLauncherID}},
-			{name: "bash"},
-			{name: "codex"},
-			{name: "bash"},
-			{name: "claude"},
+		{"detached claude", clitest.ChildSessionID, clitest.ClaudeLauncherID, []clitest.FakeProcess{{Name: "sh"}, {Name: "claude", Env: []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID}}}},
+		{"detached codex", clitest.ChildSessionID, "codex:" + clitest.CodexLauncherID, []clitest.FakeProcess{{Name: "sh"}, {Name: "claude", Env: []string{"CODEX_THREAD_ID=" + clitest.CodexLauncherID}}}},
+		{"claude from claude", clitest.ChildSessionID, clitest.ClaudeLauncherID, chain("claude.exe", "claude", []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID}, nil)},
+		{"claude from codex", clitest.ChildSessionID, "codex:" + clitest.CodexLauncherID, chain("claude", "codex", []string{"CODEX_THREAD_ID=" + clitest.CodexLauncherID}, nil)},
+		{"codex from claude", "codex:" + clitest.ChildSessionID, clitest.ClaudeLauncherID, chain("codex", "claude.exe", []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID}, nil)},
+		{"codex from codex", "codex:" + clitest.ChildSessionID, "codex:" + clitest.CodexLauncherID, chain("codex.exe", "codex", []string{"CODEX_SESSION_ID=" + clitest.CodexLauncherID}, nil)},
+		{"closest codex", clitest.ChildSessionID, "codex:" + clitest.CodexLauncherID, []clitest.FakeProcess{
+			{Name: "sh"},
+			{Name: "claude", Env: []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID, "CODEX_THREAD_ID=" + clitest.CodexLauncherID}},
+			{Name: "bash"},
+			{Name: "codex"},
+			{Name: "bash"},
+			{Name: "claude"},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := stubLaunchArchive(t)
 			stubLaunchProcesses(t, tc.chain...)
-			stderr, err := runLaunchHook(t, sessionStartPayload("startup"))
+			stderr, err := runLaunchHook(t, clitest.SessionStartPayload("startup"))
 			require.NoError(t, err, stderr)
 
 			// The link is stored before either transcript syncs.
@@ -159,32 +140,32 @@ func TestCaptureLaunchParentRecordsNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		payload   string
-		chain     []fakeProcess
+		chain     []clitest.FakeProcess
 		wantErr   bool
 		wantChild string
 	}{
-		{"no launcher", sessionStartPayload("startup"), []fakeProcess{
-			{name: "sh"}, {name: "claude", env: []string{}}, {name: "bash"},
-		}, false, childSessionID},
-		{"detached mixed ancestry", sessionStartPayload("startup"), []fakeProcess{
-			{name: "sh"}, {name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID, "CODEX_THREAD_ID=" + codexLauncherID}},
-		}, false, childSessionID},
-		{"no agent ancestor", sessionStartPayload("startup"), []fakeProcess{{name: "sh"}, {name: "bash"}}, false, childSessionID},
-		{"missing launcher variable", sessionStartPayload("startup"), []fakeProcess{
-			{name: "sh"}, {name: "claude", env: []string{"PATH=/bin"}}, {name: "codex"},
-		}, false, childSessionID},
-		{"invalid launcher ID", sessionStartPayload("startup"), []fakeProcess{
-			{name: "sh"}, {name: "claude", env: []string{"CODEX_THREAD_ID=not-a-uuid"}}, {name: "codex"},
-		}, true, childSessionID},
-		{"same agent without readable environment", sessionStartPayload("startup"), []fakeProcess{
-			{name: "sh"}, {name: "claude"}, {name: "claude"},
-		}, false, childSessionID},
-		{"interactive claude with stale ID", sessionStartPayload("startup"), []fakeProcess{{name: "sh"}, {name: "claude", args: []string{}, env: []string{"CODEX_THREAD_ID=" + codexLauncherID}}, {name: "bash"}, {name: "terminal"}}, false, childSessionID},
-		{"interactive codex with stale ID", sessionStartPayload("startup"), []fakeProcess{{name: "sh"}, {name: "codex", args: []string{}, env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}}, {name: "bash"}, {name: "terminal"}}, false, "codex:" + childSessionID},
-		{"resume event", sessionStartPayload("resume"), []fakeProcess{{name: "sh"}, {name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}}, {name: "codex"}}, false, childSessionID},
-		{"clear event", sessionStartPayload("clear"), []fakeProcess{{name: "sh"}, {name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}}, {name: "codex"}}, false, childSessionID},
-		{"compact event", sessionStartPayload("compact"), []fakeProcess{{name: "sh"}, {name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}}, {name: "codex"}}, false, childSessionID},
-		{"unreadable process", sessionStartPayload("startup"), nil, true, childSessionID},
+		{"no launcher", clitest.SessionStartPayload("startup"), []clitest.FakeProcess{
+			{Name: "sh"}, {Name: "claude", Env: []string{}}, {Name: "bash"},
+		}, false, clitest.ChildSessionID},
+		{"detached mixed ancestry", clitest.SessionStartPayload("startup"), []clitest.FakeProcess{
+			{Name: "sh"}, {Name: "claude", Env: []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID, "CODEX_THREAD_ID=" + clitest.CodexLauncherID}},
+		}, false, clitest.ChildSessionID},
+		{"no agent ancestor", clitest.SessionStartPayload("startup"), []clitest.FakeProcess{{Name: "sh"}, {Name: "bash"}}, false, clitest.ChildSessionID},
+		{"missing launcher variable", clitest.SessionStartPayload("startup"), []clitest.FakeProcess{
+			{Name: "sh"}, {Name: "claude", Env: []string{"PATH=/bin"}}, {Name: "codex"},
+		}, false, clitest.ChildSessionID},
+		{"invalid launcher ID", clitest.SessionStartPayload("startup"), []clitest.FakeProcess{
+			{Name: "sh"}, {Name: "claude", Env: []string{"CODEX_THREAD_ID=not-a-uuid"}}, {Name: "codex"},
+		}, true, clitest.ChildSessionID},
+		{"same agent without readable environment", clitest.SessionStartPayload("startup"), []clitest.FakeProcess{
+			{Name: "sh"}, {Name: "claude"}, {Name: "claude"},
+		}, false, clitest.ChildSessionID},
+		{"interactive claude with stale ID", clitest.SessionStartPayload("startup"), []clitest.FakeProcess{{Name: "sh"}, {Name: "claude", Args: []string{}, Env: []string{"CODEX_THREAD_ID=" + clitest.CodexLauncherID}}, {Name: "bash"}, {Name: "terminal"}}, false, clitest.ChildSessionID},
+		{"interactive codex with stale ID", clitest.SessionStartPayload("startup"), []clitest.FakeProcess{{Name: "sh"}, {Name: "codex", Args: []string{}, Env: []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID}}, {Name: "bash"}, {Name: "terminal"}}, false, "codex:" + clitest.ChildSessionID},
+		{"resume event", clitest.SessionStartPayload("resume"), []clitest.FakeProcess{{Name: "sh"}, {Name: "claude", Env: []string{"CODEX_THREAD_ID=" + clitest.CodexLauncherID}}, {Name: "codex"}}, false, clitest.ChildSessionID},
+		{"clear event", clitest.SessionStartPayload("clear"), []clitest.FakeProcess{{Name: "sh"}, {Name: "claude", Env: []string{"CODEX_THREAD_ID=" + clitest.CodexLauncherID}}, {Name: "codex"}}, false, clitest.ChildSessionID},
+		{"compact event", clitest.SessionStartPayload("compact"), []clitest.FakeProcess{{Name: "sh"}, {Name: "claude", Env: []string{"CODEX_THREAD_ID=" + clitest.CodexLauncherID}}, {Name: "codex"}}, false, clitest.ChildSessionID},
+		{"unreadable process", clitest.SessionStartPayload("startup"), nil, true, clitest.ChildSessionID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := stubLaunchArchive(t)
@@ -211,17 +192,17 @@ func TestCaptureLaunchParentWithoutCodexHome(t *testing.T) {
 	for _, tc := range []struct {
 		name, launcher, sessionEnv, wantParent string
 	}{
-		{"codex", "codex", "CODEX_THREAD_ID=" + codexLauncherID, "codex:" + codexLauncherID},
-		{"claude", "claude", "CLAUDE_CODE_SESSION_ID=" + claudeLauncherID, claudeLauncherID},
+		{"codex", "codex", "CODEX_THREAD_ID=" + clitest.CodexLauncherID, "codex:" + clitest.CodexLauncherID},
+		{"claude", "claude", "CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID, clitest.ClaudeLauncherID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := stubLaunchArchive(t)
-			stubLaunchProcesses(t, fakeProcess{name: "sh"},
-				fakeProcess{name: "claude", env: []string{tc.sessionEnv}},
-				fakeProcess{name: tc.launcher, env: []string{"CODEX_HOME=~"}})
-			_, err := runLaunchHook(t, sessionStartPayload("startup"))
+			stubLaunchProcesses(t, clitest.FakeProcess{Name: "sh"},
+				clitest.FakeProcess{Name: "claude", Env: []string{tc.sessionEnv}},
+				clitest.FakeProcess{Name: tc.launcher, Env: []string{"CODEX_HOME=~"}})
+			_, err := runLaunchHook(t, clitest.SessionStartPayload("startup"))
 			require.NoError(t, err)
-			link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+			link, err := database.GetSessionExternalParent(t.Context(), clitest.ChildSessionID)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantParent, link.ParentSessionID)
 		})
@@ -308,21 +289,21 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				annotator := &flakyAnnotator{failures: tc.failures, err: tc.err}
 				stubFlakyLaunchArchive(t, annotator)
 				stubLaunchProcesses(t,
-					fakeProcess{name: "sh"},
-					fakeProcess{name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}},
-					fakeProcess{name: "codex"},
+					clitest.FakeProcess{Name: "sh"},
+					clitest.FakeProcess{Name: "claude", Env: []string{"CODEX_THREAD_ID=" + clitest.CodexLauncherID}},
+					clitest.FakeProcess{Name: "codex"},
 				)
 				ctx, cancel := context.WithTimeout(t.Context(), memorySessionStartTimeout)
 				defer cancel()
 				cmd := &cobra.Command{}
-				cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+				cmd.SetIn(strings.NewReader(clitest.SessionStartPayload("startup")))
 				started := time.Now()
 				err := captureLaunchParent(ctx, cmd, started)
 				switch {
 				case tc.wantCalls == 3:
 					require.NoError(t, err)
-					assert.Equal(t, childSessionID, annotator.child)
-					assert.Equal(t, "codex:"+codexLauncherID, annotator.parent)
+					assert.Equal(t, clitest.ChildSessionID, annotator.child)
+					assert.Equal(t, "codex:"+clitest.CodexLauncherID, annotator.parent)
 					for _, got := range annotator.starts {
 						assert.Equal(t, started, got)
 					}
@@ -336,7 +317,7 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				} else {
 					assert.Equal(t, tc.wantCalls, annotator.calls)
 				}
-				data, err := os.ReadFile(service.PendingLauncherPath(dataDir, childSessionID))
+				data, err := os.ReadFile(service.PendingLauncherPath(dataDir, clitest.ChildSessionID))
 				if !tc.queued {
 					assert.ErrorIs(t, err, os.ErrNotExist)
 					return
@@ -344,8 +325,8 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 				require.NoError(t, err)
 				var pending pendingLaunch
 				require.NoError(t, json.Unmarshal(data, &pending))
-				assert.Equal(t, childSessionID, pending.SessionID)
-				assert.Equal(t, "codex:"+codexLauncherID, pending.ParentSessionID)
+				assert.Equal(t, clitest.ChildSessionID, pending.SessionID)
+				assert.Equal(t, "codex:"+clitest.CodexLauncherID, pending.ParentSessionID)
 				assert.True(t, pending.StartedAt.Equal(started))
 			})
 		})
@@ -358,14 +339,14 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 		t.Cleanup(func() { runMemorySessionStart = original })
 		database := stubLaunchArchive(t)
 		runMemorySessionStart = func(ctx context.Context, _ memorySessionStartRequest) error {
-			_, err := database.GetSessionExternalParent(ctx, childSessionID)
+			_, err := database.GetSessionExternalParent(ctx, clitest.ChildSessionID)
 			require.ErrorIs(t, err, sql.ErrNoRows)
 			<-ctx.Done()
 			return ctx.Err()
 		}
-		stubLaunchProcesses(t, fakeProcess{name: "sh"},
-			fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
-			fakeProcess{name: "claude"})
+		stubLaunchProcesses(t, clitest.FakeProcess{Name: "sh"},
+			clitest.FakeProcess{Name: "claude", Env: []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID}},
+			clitest.FakeProcess{Name: "claude"})
 		// Each process lookup takes a while, and the input lands just
 		// before the deadline, which starts after the refresh: the lookup
 		// has to be done by then.
@@ -378,7 +359,7 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 		defer input.Close()
 		go func() {
 			time.Sleep(memorySessionStartTimeout + memoryHookInputTimeout - 100*time.Millisecond)
-			_, _ = io.WriteString(harness, sessionStartPayload("startup"))
+			_, _ = io.WriteString(harness, clitest.SessionStartPayload("startup"))
 			_ = harness.Close()
 		}()
 		cmd := newRootCommand()
@@ -386,9 +367,9 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 		cmd.SetErr(&bytes.Buffer{})
 		cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 		require.NoError(t, cmd.Execute())
-		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+		link, err := database.GetSessionExternalParent(t.Context(), clitest.ChildSessionID)
 		require.NoError(t, err)
-		assert.Equal(t, claudeLauncherID, link.ParentSessionID)
+		assert.Equal(t, clitest.ClaudeLauncherID, link.ParentSessionID)
 	})
 }
 
@@ -401,20 +382,20 @@ func TestMemorySessionStartKeepsEditDuringRefresh(t *testing.T) {
 		backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
 		runMemorySessionStart = func(ctx context.Context, _ memorySessionStartRequest) error {
 			time.Sleep(time.Millisecond)
-			_, err := backend.SetSessionParent(ctx, childSessionID, "claude:chosen")
+			_, err := backend.SetSessionParent(ctx, clitest.ChildSessionID, "claude:chosen")
 			require.NoError(t, err)
 			time.Sleep(time.Millisecond)
 			return nil
 		}
-		stubLaunchProcesses(t, fakeProcess{name: "sh"},
-			fakeProcess{name: "claude", env: []string{"CODEX_THREAD_ID=" + codexLauncherID}},
-			fakeProcess{name: "codex"})
+		stubLaunchProcesses(t, clitest.FakeProcess{Name: "sh"},
+			clitest.FakeProcess{Name: "claude", Env: []string{"CODEX_THREAD_ID=" + clitest.CodexLauncherID}},
+			clitest.FakeProcess{Name: "codex"})
 		cmd := newRootCommand()
-		cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+		cmd.SetIn(strings.NewReader(clitest.SessionStartPayload("startup")))
 		cmd.SetErr(&bytes.Buffer{})
 		cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 		require.NoError(t, cmd.Execute())
-		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+		link, err := database.GetSessionExternalParent(t.Context(), clitest.ChildSessionID)
 		require.NoError(t, err)
 		assert.Equal(t, "claude:chosen", link.ParentSessionID)
 	})
@@ -422,14 +403,14 @@ func TestMemorySessionStartKeepsEditDuringRefresh(t *testing.T) {
 
 func TestMemorySessionStartInvalidModeDoesNotCapture(t *testing.T) {
 	database := stubLaunchArchive(t)
-	stubLaunchProcesses(t, fakeProcess{name: "sh"},
-		fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
-		fakeProcess{name: "claude"})
+	stubLaunchProcesses(t, clitest.FakeProcess{Name: "sh"},
+		clitest.FakeProcess{Name: "claude", Env: []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID}},
+		clitest.FakeProcess{Name: "claude"})
 	cmd := newRootCommand()
-	cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+	cmd.SetIn(strings.NewReader(clitest.SessionStartPayload("startup")))
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"memory", "session-start", "--hook", "--mode", "invalid"})
 	require.NoError(t, cmd.Execute())
-	_, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+	_, err := database.GetSessionExternalParent(t.Context(), clitest.ChildSessionID)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }

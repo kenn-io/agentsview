@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -14,9 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/poller"
-	"go.kenn.io/agentsview/internal/pricing/catalog"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/stacktest"
@@ -25,72 +23,6 @@ import (
 // Resync may spend up to five seconds draining SQLite connections before a
 // swap, and the surrounding work can take longer on loaded Windows runners.
 const pricingResyncTestTimeout = 30 * time.Second
-
-// pricingCatalogTransport serves fixed catalogs and records fetch attempts.
-type pricingCatalogTransport struct {
-	requests chan *http.Request
-	fail     func(*http.Request) bool
-	before   func(*http.Request)
-}
-
-func (t pricingCatalogTransport) RoundTrip(
-	req *http.Request,
-) (*http.Response, error) {
-	if t.requests != nil {
-		t.requests <- req
-	}
-	if t.before != nil {
-		t.before(req)
-	}
-	if err := req.Context().Err(); err != nil {
-		return nil, err
-	}
-	if t.fail != nil && t.fail(req) {
-		return nil, errors.New("simulated pricing catalog transport failure")
-	}
-	var body string
-	switch req.URL.String() {
-	case "https://raw.githubusercontent.com/pydantic/genai-prices/main/prices/new_data/v2/data.json":
-		// GenAI Prices rejects catalogs without providers.
-		body = `[{
-			"id": "test-provider",
-			"model_match": {"starts_with": "test-model"},
-			"models": [{
-				"id": "test-model",
-				"match": {"equals": "test-model"},
-				"prices": {"input_mtok": 1}
-			}]
-		}]`
-	case "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json":
-		body = `{
-			"scheduled-model": {
-				"input_cost_per_token": 0.000002,
-				"litellm_provider": "test"
-			}
-		}`
-	case "https://openrouter.ai/api/v1/models":
-		body = `{"data": []}`
-	default:
-		return nil, fmt.Errorf("unexpected pricing URL: %s", req.URL)
-	}
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader(body)),
-	}, nil
-}
-
-func withPricingCatalogTransport(t *testing.T, transport http.RoundTripper) {
-	t.Helper()
-	original := http.DefaultTransport
-	originalCatalog := catalog.Transport
-	http.DefaultTransport = transport
-	catalog.Transport = transport
-	t.Cleanup(func() {
-		http.DefaultTransport = original
-		catalog.Transport = originalCatalog
-	})
-}
 
 func TestPricingRefreshStartsDespiteRecentAttemptAndRecovers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -103,9 +35,9 @@ func TestPricingRefreshStartsDespiteRecentAttemptAndRecovers(t *testing.T) {
 		))
 
 		failing := true
-		withPricingCatalogTransport(t, pricingCatalogTransport{
-			requests: make(chan *http.Request, 6),
-			fail:     func(*http.Request) bool { return failing },
+		clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{
+			Requests: make(chan *http.Request, 6),
+			Fail:     func(*http.Request) bool { return failing },
 		})
 
 		ctx, cancel := context.WithCancel(t.Context())
@@ -159,7 +91,7 @@ func TestPricingWritesWaitForResyncSwap(t *testing.T) {
 			awaitPricingResult(t, swapEntered)
 
 			requests := make(chan *http.Request, 3)
-			withPricingCatalogTransport(t, pricingCatalogTransport{requests: requests})
+			clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{Requests: requests})
 			runDone := make(chan error, 1)
 			go func() {
 				if tc.seed {
@@ -257,9 +189,9 @@ func TestPricingRefreshReleasesSyncLockDuringNetworkFetch(t *testing.T) {
 	release := sync.OnceFunc(func() { close(releaseFetch) })
 	t.Cleanup(release)
 
-	withPricingCatalogTransport(t, pricingCatalogTransport{
-		requests: make(chan *http.Request, 3),
-		before: func(req *http.Request) {
+	clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{
+		Requests: make(chan *http.Request, 3),
+		Before: func(req *http.Request) {
 			if strings.Contains(req.URL.String(), "genai-prices") {
 				close(fetchStarted)
 				select {
@@ -305,9 +237,9 @@ func TestPricingRefreshWritesReplacementDatabaseAfterSwapDuringFetch(t *testing.
 	release := sync.OnceFunc(func() { close(releaseFetch) })
 	t.Cleanup(release)
 
-	withPricingCatalogTransport(t, pricingCatalogTransport{
-		requests: make(chan *http.Request, 3),
-		before: func(req *http.Request) {
+	clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{
+		Requests: make(chan *http.Request, 3),
+		Before: func(req *http.Request) {
 			if strings.Contains(req.URL.String(), "genai-prices") {
 				close(fetchStarted)
 				select {

@@ -3,17 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json/v2"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -21,175 +17,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
-	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/safefileio"
 )
 
-type stubRawSyncUpload struct {
-	object rawsync.ObjectRef
-	data   []byte
-}
-
-type stubRawSyncHub struct {
-	mu          sync.Mutex
-	objects     map[string][]byte
-	uploads     map[string]*stubRawSyncUpload
-	manifests   []rawsync.Manifest
-	genBySource map[string]int64
-	committed   chan rawsync.Manifest
-	failUploads atomic.Bool
-}
-
-func newStubRawSyncHub(t *testing.T, expectedDevice, expectedCred string) (*httptest.Server, *stubRawSyncHub) {
-	t.Helper()
-	hub := &stubRawSyncHub{
-		objects:     make(map[string][]byte),
-		uploads:     make(map[string]*stubRawSyncUpload),
-		genBySource: make(map[string]int64),
-		committed:   make(chan rawsync.Manifest, 16),
-	}
-	var uploadSeq atomic.Int64
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/raw-sync/tokens":
-			if r.Header.Get("X-AgentsView-Device-ID") != expectedDevice ||
-				r.Header.Get("Authorization") != "Bearer "+expectedCred {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = io.WriteString(w, `{"code":"unauthorized","error":"bad credential"}`)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"token":"avdt_test","device_id":%q,"scopes":["raw_sync:upload","raw_sync:commit"],"expires_at":%q}`,
-				expectedDevice, time.Now().UTC().Add(time.Hour).Format(time.RFC3339))
-
-		case hub.failUploads.Load():
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = io.WriteString(w, `{"code":"internal_error","error":"temporary outage"}`)
-
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/raw-sync/objects/missing":
-			var req struct {
-				Objects []rawsync.ObjectRef `json:"objects"`
-			}
-			body, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(body, &req)
-			hub.mu.Lock()
-			missing := make([]rawsync.ObjectRef, 0)
-			for _, obj := range req.Objects {
-				if _, ok := hub.objects[obj.SHA256]; !ok {
-					missing = append(missing, obj)
-				}
-			}
-			hub.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			testutil.RespondJSON(t, w, map[string]any{"missing": missing})
-
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/raw-sync/uploads":
-			var req struct {
-				Object rawsync.ObjectRef `json:"object"`
-			}
-			body, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(body, &req)
-			id := fmt.Sprintf("upl_%d", uploadSeq.Add(1))
-			hub.mu.Lock()
-			hub.uploads[id] = &stubRawSyncUpload{object: req.Object}
-			hub.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Location", "/api/v1/raw-sync/uploads/"+id)
-			w.Header().Set("Upload-Offset", "0")
-			_, _ = fmt.Fprintf(w, `{"upload_id":%q,"object":{"sha256":%q,"length":%d},"offset":0,"chunk_bytes":4194304,"complete":false}`,
-				id, req.Object.SHA256, req.Object.Length)
-
-		case r.Method == http.MethodPatch && len(r.URL.Path) > len("/api/v1/raw-sync/uploads/"):
-			id := r.URL.Path[len("/api/v1/raw-sync/uploads/"):]
-			chunk, _ := io.ReadAll(r.Body)
-			hub.mu.Lock()
-			up := hub.uploads[id]
-			var obj rawsync.ObjectRef
-			n := 0
-			if up != nil {
-				obj = up.object
-				up.data = append(up.data, chunk...)
-				n = len(up.data)
-				hub.objects[obj.SHA256] = append([]byte(nil), up.data...)
-			}
-			hub.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Upload-Offset", strconv.Itoa(n))
-			w.Header().Set("Upload-Complete", "true")
-			_, _ = fmt.Fprintf(w, `{"upload_id":%q,"object":{"sha256":%q,"length":%d},"offset":%d,"chunk_bytes":4194304,"complete":true}`,
-				id, obj.SHA256, obj.Length, n)
-
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/raw-sync/manifests":
-			var manifest rawsync.Manifest
-			body, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(body, &manifest)
-			hub.mu.Lock()
-			// A capture sent again gets its first answer, as from a real server.
-			known := slices.IndexFunc(hub.manifests, func(m rawsync.Manifest) bool { return m.CaptureID == manifest.CaptureID })
-			seq := int64(known + 1)
-			if known < 0 {
-				hub.manifests = append(hub.manifests, manifest)
-				seq = int64(len(hub.manifests))
-				hub.genBySource[manifest.SourceKey]++
-			}
-			gen := hub.genBySource[manifest.SourceKey]
-			hub.mu.Unlock()
-			manifestID := fmt.Sprintf("%064x", seq*2)
-			receipt := fmt.Sprintf("%064x", seq*2+1)
-			select {
-			case hub.committed <- manifest:
-			default:
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"manifest_id":%q,"receipt":%q,"generation":%d,"created":%t}`, manifestID, receipt, gen, known < 0)
-
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	t.Cleanup(ts.Close)
-	return ts, hub
-}
-
-func clearRawSyncEnv(t *testing.T) {
-	t.Helper()
-	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "")
-	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "")
-	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "")
-	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
-}
-
-func writePrivateRawSyncCredential(t *testing.T, dir, secret string) string {
-	t.Helper()
-	require.NoError(t, os.Chmod(dir, 0o700))
-	credPath := filepath.Join(dir, "raw-sync.credential")
-	if runtime.GOOS == "windows" {
-		f, err := safefileio.CreatePrivateFile(credPath)
-		require.NoError(t, err)
-		_, err = f.WriteString(secret + "\n")
-		require.NoError(t, err)
-		require.NoError(t, f.Close())
-		return credPath
-	}
-	require.NoError(t, os.WriteFile(credPath, []byte(secret+"\n"), 0o600))
-	return credPath
-}
-
 func TestDaemonRawSyncBackoffRecoversFromLockContentionAndCredentialFileFix(t *testing.T) {
 	t.Run("recovers after competing checkpoint lock closes", func(t *testing.T) {
-		clearRawSyncEnv(t)
+		clitest.ClearRawSyncEnv(t)
 		dataDir := t.TempDir()
-		credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_lock_secret")
+		credPath := clitest.WritePrivateRawSyncCredential(t, dataDir, "avdc_lock_secret")
 		claudeDir := filepath.Join(t.TempDir(), "claude-projects")
 		require.NoError(t, os.MkdirAll(claudeDir, 0o700))
 
@@ -239,7 +83,7 @@ func TestDaemonRawSyncBackoffRecoversFromLockContentionAndCredentialFileFix(t *t
 	})
 
 	t.Run("bad credential file hides path and recovers once created", func(t *testing.T) {
-		clearRawSyncEnv(t)
+		clitest.ClearRawSyncEnv(t)
 		dataDir := t.TempDir()
 		require.NoError(t, os.Chmod(dataDir, 0o700))
 		credPath := filepath.Join(dataDir, "missing-secret-path.credential")
@@ -305,9 +149,9 @@ func TestDaemonRawSyncBackoffRecoversFromLockContentionAndCredentialFileFix(t *t
 
 func TestDaemonRawSyncPermanentConflictsStopImmediately(t *testing.T) {
 	t.Run("checkpoint destination mismatch", func(t *testing.T) {
-		clearRawSyncEnv(t)
+		clitest.ClearRawSyncEnv(t)
 		dataDir := t.TempDir()
-		credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_conflict_secret")
+		credPath := clitest.WritePrivateRawSyncCredential(t, dataDir, "avdc_conflict_secret")
 		claudeDir := filepath.Join(t.TempDir(), "claude-projects")
 		require.NoError(t, os.MkdirAll(claudeDir, 0o700))
 
@@ -341,7 +185,7 @@ func TestDaemonRawSyncPermanentConflictsStopImmediately(t *testing.T) {
 	})
 
 	t.Run("missing server config", func(t *testing.T) {
-		clearRawSyncEnv(t)
+		clitest.ClearRawSyncEnv(t)
 		cfg := config.Config{
 			DataDir: t.TempDir(),
 			RawSync: config.RawSyncConfig{Upload: true},
@@ -361,9 +205,9 @@ func TestDaemonRawSyncPermanentConflictsStopImmediately(t *testing.T) {
 }
 
 func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
-	clearRawSyncEnv(t)
+	clitest.ClearRawSyncEnv(t)
 	dataDir := t.TempDir()
-	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_retry_secret")
+	credPath := clitest.WritePrivateRawSyncCredential(t, dataDir, "avdc_retry_secret")
 	claudeDir := filepath.Join(t.TempDir(), "claude-projects")
 	projDir := filepath.Join(claudeDir, "-tmp-retry")
 	require.NoError(t, os.MkdirAll(projDir, 0o700))
@@ -373,8 +217,8 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 		0o600,
 	))
 
-	hubServer, hub := newStubRawSyncHub(t, "dev-retry", "avdc_retry_secret")
-	hub.failUploads.Store(true)
+	hubServer, hub := clitest.NewStubRawSyncHub(t, "dev-retry", "avdc_retry_secret")
+	hub.FailUploads.Store(true)
 
 	cfg := config.Config{
 		DataDir: dataDir,
@@ -415,7 +259,7 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 
 	// Once the hub recovers, writing a fresh session uploads cleanly and
 	// clears the operational error on the board.
-	hub.failUploads.Store(false)
+	hub.FailUploads.Store(false)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(projDir, "sess-retry-2.jsonl"),
 		[]byte(`{"type":"user","uuid":"u2","timestamp":"2026-12-06T10:01:00Z","message":{"role":"user","content":"recovered"}}`+"\n"),
@@ -423,7 +267,7 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 	))
 	require.NoError(t, worker.AuditAll(t.Context()))
 
-	manifest := <-hub.committed
+	manifest := <-hub.Committed
 	assert.Equal(t, parser.AgentClaude, manifest.Provider)
 	snap = board.Snapshot()
 	assert.Empty(t, snap.LastError)
@@ -459,7 +303,7 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 		// Restoring permissions lets the next audit capture, upload, and clear.
 		require.NoError(t, os.Chmod(blocked, 0o600))
 		require.NoError(t, worker.AuditAll(t.Context()))
-		<-hub.committed
+		<-hub.Committed
 		assert.Empty(t, board.Snapshot().LastError)
 	}
 
@@ -486,12 +330,12 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 }
 
 func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
-	isolateServeTestHome(t)
-	clearRawSyncEnv(t)
+	runtimetest.IsolateServeTestHome(t)
+	clitest.ClearRawSyncEnv(t)
 
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_e2e_secret")
+	credPath := clitest.WritePrivateRawSyncCredential(t, dataDir, "avdc_e2e_secret")
 
 	claudeDir := filepath.Join(t.TempDir(), "claude-projects")
 	projDir := filepath.Join(claudeDir, "-tmp-demo")
@@ -502,7 +346,7 @@ func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 		0o600,
 	))
 
-	hubServer, hub := newStubRawSyncHub(t, "laptop-e2e", "avdc_e2e_secret")
+	hubServer, hub := clitest.NewStubRawSyncHub(t, "laptop-e2e", "avdc_e2e_secret")
 	cfg := config.Config{
 		DataDir:                dataDir,
 		DBPath:                 filepath.Join(dataDir, "sessions.db"),
@@ -525,7 +369,7 @@ func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 	go func() { done <- runServe(ctx, cfg, serveOptions{}, 0) }()
 	base := "http://127.0.0.1:" + strconv.Itoa(waitForRestartRuntime(t, dataDir).Port)
 
-	manifest := <-hub.committed
+	manifest := <-hub.Committed
 	assert.Equal(t, parser.AgentClaude, manifest.Provider)
 
 	var status rawwatch.UploadStatus
@@ -562,11 +406,11 @@ func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 
 func TestDaemonRawSyncFollowsSavedSessionFolders(t *testing.T) {
 	const line = `{"type":"user","uuid":"u1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"hello"}}` + "\n"
-	isolateServeTestHome(t)
-	clearRawSyncEnv(t)
+	runtimetest.IsolateServeTestHome(t)
+	clitest.ClearRawSyncEnv(t)
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_folders_secret")
+	credPath := clitest.WritePrivateRawSyncCredential(t, dataDir, "avdc_folders_secret")
 	write := func(root, id string) {
 		path := filepath.Join(root, "-tmp-project", id+".jsonl")
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -574,7 +418,7 @@ func TestDaemonRawSyncFollowsSavedSessionFolders(t *testing.T) {
 	}
 	removed, kept := filepath.Join(t.TempDir(), "projects"), filepath.Join(t.TempDir(), "projects")
 	write(removed, "removed-1")
-	hubServer, hub := newStubRawSyncHub(t, "laptop-folders", "avdc_folders_secret")
+	hubServer, hub := clitest.NewStubRawSyncHub(t, "laptop-folders", "avdc_folders_secret")
 	startup := config.Config{
 		DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1",
 		ArchiveContent: config.ArchiveContentFull,
@@ -587,7 +431,7 @@ func TestDaemonRawSyncFollowsSavedSessionFolders(t *testing.T) {
 	saved := startup
 	saved.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {kept}}
 	base := startRestartServe(t, startup, serveOptions{ReloadConfig: func() (config.Config, error) { return saved, nil }})
-	first := <-hub.committed
+	first := <-hub.Committed
 
 	write(kept, "kept-1")
 	body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{"claude": {kept}}})
@@ -596,7 +440,7 @@ func TestDaemonRawSyncFollowsSavedSessionFolders(t *testing.T) {
 
 	// Only a capture that watches the saved folder uploads from a new root.
 	for {
-		manifest := <-hub.committed
+		manifest := <-hub.Committed
 		if manifest.ConfiguredRootID != first.ConfiguredRootID {
 			return
 		}
@@ -605,15 +449,15 @@ func TestDaemonRawSyncFollowsSavedSessionFolders(t *testing.T) {
 
 func TestDaemonRawSyncReloadDropsFoldersAndProviders(t *testing.T) {
 	const line = `{"type":"user","uuid":"u1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"hello"}}` + "\n"
-	clearRawSyncEnv(t)
+	clitest.ClearRawSyncEnv(t)
 	dataDir := t.TempDir()
-	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_reload_secret")
+	credPath := clitest.WritePrivateRawSyncCredential(t, dataDir, "avdc_reload_secret")
 	removed, kept := filepath.Join(t.TempDir(), "projects"), filepath.Join(t.TempDir(), "projects")
 	write := func(root, id string) {
 		dbtest.WriteTestFile(t, filepath.Join(root, "-tmp-project", id+".jsonl"), []byte(line))
 	}
 	write(removed, "removed-1")
-	hubServer, hub := newStubRawSyncHub(t, "laptop-reload", "avdc_reload_secret")
+	hubServer, hub := clitest.NewStubRawSyncHub(t, "laptop-reload", "avdc_reload_secret")
 	cfg := config.Config{
 		DataDir:   dataDir,
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {removed}},
@@ -626,7 +470,7 @@ func TestDaemonRawSyncReloadDropsFoldersAndProviders(t *testing.T) {
 	runner := newDaemonRawSync(cfg, board, nil)
 	runner.Start(t.Context())
 	t.Cleanup(runner.Stop)
-	first := <-hub.committed
+	first := <-hub.Committed
 
 	cfg.DisabledAgents = []parser.AgentType{parser.AgentClaude}
 	runner.Reload(cfg)
@@ -639,7 +483,7 @@ func TestDaemonRawSyncReloadDropsFoldersAndProviders(t *testing.T) {
 	cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {kept}}
 	runner.Reload(cfg)
 	// A reload can interrupt the first upload, which is then sent again.
-	for (<-hub.committed).ConfiguredRootID == first.ConfiguredRootID {
+	for (<-hub.Committed).ConfiguredRootID == first.ConfiguredRootID {
 	}
 
 	// A check captures from every folder before it uploads, so the store now
@@ -656,8 +500,8 @@ func TestDaemonRawSyncReloadDropsFoldersAndProviders(t *testing.T) {
 
 func TestDaemonRawSyncNoSyncAndDualMode(t *testing.T) {
 	t.Run("no-sync keeps raw capture off and reports state", func(t *testing.T) {
-		isolateServeTestHome(t)
-		clearRawSyncEnv(t)
+		runtimetest.IsolateServeTestHome(t)
+		clitest.ClearRawSyncEnv(t)
 
 		dataDir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
@@ -687,12 +531,12 @@ func TestDaemonRawSyncNoSyncAndDualMode(t *testing.T) {
 	})
 
 	t.Run("dual mode runs local archive sync and raw capture together", func(t *testing.T) {
-		isolateServeTestHome(t)
-		clearRawSyncEnv(t)
+		runtimetest.IsolateServeTestHome(t)
+		clitest.ClearRawSyncEnv(t)
 
 		dataDir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-		credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_dual_secret")
+		credPath := clitest.WritePrivateRawSyncCredential(t, dataDir, "avdc_dual_secret")
 
 		claudeDir := filepath.Join(t.TempDir(), "claude-projects")
 		projDir := filepath.Join(claudeDir, "-tmp-dual")
@@ -704,7 +548,7 @@ func TestDaemonRawSyncNoSyncAndDualMode(t *testing.T) {
 			0o600,
 		))
 
-		hubServer, hub := newStubRawSyncHub(t, "laptop-dual", "avdc_dual_secret")
+		hubServer, hub := clitest.NewStubRawSyncHub(t, "laptop-dual", "avdc_dual_secret")
 		cfg := config.Config{
 			DataDir:                dataDir,
 			DBPath:                 filepath.Join(dataDir, "sessions.db"),
@@ -737,7 +581,7 @@ func TestDaemonRawSyncNoSyncAndDualMode(t *testing.T) {
 		t.Cleanup(stopServe)
 		base := "http://127.0.0.1:" + strconv.Itoa(waitForRestartRuntime(t, dataDir).Port)
 
-		manifest := <-hub.committed
+		manifest := <-hub.Committed
 		assert.Equal(t, parser.AgentClaude, manifest.Provider)
 
 		syncResp, err := restartTestRequest(t, http.MethodPost, base+"/api/v1/sync", "", "")

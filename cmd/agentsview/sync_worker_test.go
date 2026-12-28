@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -22,34 +24,6 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
-
-// testConfigWithClaudeFixture builds a config pointing at a temp data dir and a
-// Claude projects dir seeded with three parseable sessions.
-func testConfigWithClaudeFixture(t *testing.T) config.Config {
-	t.Helper()
-	dataDir := t.TempDir()
-	claudeDir := t.TempDir()
-	for i := range 3 {
-		projDir := filepath.Join(claudeDir, fmt.Sprintf("-home-proj%d", i))
-		require.NoError(t, os.MkdirAll(projDir, 0o755))
-		content := testjsonl.NewSessionBuilder().
-			AddClaudeUser("2026-01-01T00:00:00Z", "hello").
-			AddClaudeAssistant("2026-01-01T00:00:01Z", "hi").
-			String()
-		require.NoError(t, os.WriteFile(
-			filepath.Join(projDir, fmt.Sprintf("session%d.jsonl", i)),
-			[]byte(content), 0o644,
-		))
-	}
-	return config.Config{
-		DataDir:        dataDir,
-		DBPath:         filepath.Join(dataDir, "sessions.db"),
-		InstallationID: "0123456789abcdef0123456789abcdef",
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {claudeDir},
-		},
-	}
-}
 
 // decodeSingleResult scans NDJSON worker output and returns the sole terminal
 // result, failing the test if the count is not exactly one.
@@ -90,7 +64,7 @@ func (w *vanishOnSyncProgress) Write(p []byte) (int, error) {
 
 func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 	t.Parallel()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out))
 
@@ -123,7 +97,7 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 func TestSyncWorkerStartupRecovery(t *testing.T) {
 	for _, request := range []syncWorkerRequest{{Mode: "startup"}, {Mode: "sync", Startup: true}, {Mode: "resync-build", Startup: true}} {
 		t.Run(request.Mode, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			if request.Mode == "resync-build" {
 				database, err := db.Open(t.Context(), cfg.DBPath)
 				require.NoError(t, err)
@@ -141,7 +115,7 @@ func TestSyncWorkerStartupRecovery(t *testing.T) {
 func TestSyncWorkerLeavesMessageFTSRepairToDaemon(t *testing.T) {
 	for _, mode := range []string{"startup", "sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, err := db.Open(t.Context(), cfg.DBPath)
 			require.NoError(t, err)
 			require.NoError(t, database.DropFTS(t.Context()))
@@ -160,7 +134,7 @@ func TestSyncWorkerLeavesMessageFTSRepairToDaemon(t *testing.T) {
 
 func TestSyncWorkerAuditModeForwardsReconciliationProgress(t *testing.T) {
 	t.Parallel()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "audit"}, &out))
 
@@ -182,7 +156,7 @@ func TestSyncWorkerAuditModeForwardsReconciliationProgress(t *testing.T) {
 }
 
 func TestSyncWorkerStartupUsesConfiguredSourceMachine(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	claudeRoot := cfg.AgentDirs[parser.AgentClaude][0]
 	cfg.SourceMachines = map[parser.AgentType]map[string]string{
 		parser.AgentClaude: {claudeRoot: "archivebox"},
@@ -206,7 +180,7 @@ func TestSyncWorkerStartupUsesConfiguredSourceMachine(t *testing.T) {
 func TestSyncWorkerReportsAbortAsFailure(t *testing.T) {
 	for _, mode := range []string{"startup", "resync-build"} {
 		t.Run(mode, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, err := openDB(t.Context(), cfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
@@ -285,8 +259,8 @@ func TestWorkerResultPreservesPlaceholdersDeletedAcrossProtocol(t *testing.T) {
 }
 
 func TestSyncWorkerFailsWhenWriteLockHeld(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
-	holdWriteOwnerLockForTest(t, cfg.DataDir) // hold db.write.lock like a daemon
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	runtimetest.HoldWriteOwnerLock(t, cfg.DataDir) // hold db.write.lock like a daemon
 	var out bytes.Buffer
 	err := runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out)
 	require.Error(t, err)
@@ -294,7 +268,7 @@ func TestSyncWorkerFailsWhenWriteLockHeld(t *testing.T) {
 }
 
 func TestSyncWorkerRejectsUnknownMode(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	err := runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "bogus"}, &out)
 	require.Error(t, err)
@@ -302,7 +276,7 @@ func TestSyncWorkerRejectsUnknownMode(t *testing.T) {
 }
 
 func TestSyncWorkerResyncBuildModeBuildsReplacement(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	// Seed the archive the worker rebuilds from, then close it so the worker
 	// opens it read-only exactly as it does under the daemon's write barrier.
 	database, err := db.Open(t.Context(), cfg.DBPath)
@@ -333,7 +307,7 @@ func TestSyncWorkerRejectsUnknownPrivacyPolicy(t *testing.T) {
 }
 
 func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -391,7 +365,7 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 }
 
 func TestSyncWorkerResyncBuildReadsPreparedOldArchive(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -416,7 +390,7 @@ func TestSyncWorkerResyncBuildReadsPreparedOldArchive(t *testing.T) {
 }
 
 func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	claudeRoot := cfg.AgentDirs[parser.AgentClaude][0]
 	imageSession := filepath.Join(claudeRoot, "-home-proj0", "session0.jsonl")
 	imageContent := `[ {"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"text","text":"after"} ]`
@@ -474,7 +448,7 @@ func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {
 // archive's forced is_automated backfill classifies every session with only
 // the built-in patterns.
 func TestSyncWorkerResyncBuildAppliesClassifierConfig(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Automated.Prefixes = []string{"hello"}
 	t.Cleanup(func() {
 		db.SetUserAutomationPrefixes(nil)
@@ -524,7 +498,7 @@ func markArchiveStale(t *testing.T, dbPath string) {
 func TestSyncWorkerRefusesResyncForLiveArchiveModes(t *testing.T) {
 	for _, mode := range []string{"sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, err := db.Open(t.Context(), cfg.DBPath)
 			require.NoError(t, err)
 			engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -572,7 +546,7 @@ func (w *failOnResultWriter) Write(p []byte) (int, error) {
 // pass that succeeds but whose terminal result cannot be written must still
 // return a non-nil error so the child exits non-zero.
 func TestSyncWorkerNonZeroWhenTerminalResultWriteFails(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	w := &failOnResultWriter{}
 	err := runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, w)
 	require.Error(t, err, "a dropped terminal result must fail the worker")
@@ -586,7 +560,7 @@ func TestSyncWorkerNonZeroWhenTerminalResultWriteFails(t *testing.T) {
 // with an incremental sync instead of reporting a bare abort, and the original
 // archive must be preserved.
 func TestSyncWorkerStartupAbortedResyncFallsBackIncremental(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -694,7 +668,7 @@ func TestWorkerRebuildHandsDeferredForkToWatcher(t *testing.T) {
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const timestamp = "2026-09-01T10:00:00Z"
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	root := t.TempDir()
 	cfg.AgentDirs[parser.AgentCodex] = []string{root}
 	childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
@@ -745,7 +719,7 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 			const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 			const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 			const timestamp = "2026-09-01T10:00:00Z"
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			root := t.TempDir()
 			cfg.AgentDirs[parser.AgentCodex] = []string{root}
 			childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
@@ -778,7 +752,7 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 
 func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
 	t.Parallel()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
 	result := decodeSingleResult(t, &out)
@@ -789,7 +763,7 @@ func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
 
 func TestSyncWorkerKeepsExistingIndexes(t *testing.T) {
 	t.Parallel()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	require.NoError(t, writeOneSession(t.Context(), seed))
 	require.NoError(t, seed.Close())
@@ -835,7 +809,7 @@ func TestSyncWorkerFailureNamesDeferredFork(t *testing.T) {
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const timestamp = "2026-09-01T10:00:00Z"
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	root := t.TempDir()
 	cfg.AgentDirs[parser.AgentCodex] = []string{root}
 	childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
@@ -883,7 +857,7 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 		{name: "discarded rebuild retains pending links", mode: "resync-build", failLink: true, retryWithWorker: true, discardBuild: true, wantIdlePasses: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			var initial bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &initial))
 			database, lock := openTestWriteDB(t, cfg)
@@ -918,7 +892,7 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 					BEGIN SELECT RAISE(FAIL, 'injected worker link failure'); END`)
 				require.NoError(t, err)
 			}
-			em := &scopedEmitter{scopes: make(chan string, 8)}
+			em := &clitest.ScopedEmitter{Scopes: make(chan string, 8)}
 			engineConfig := workerEngineConfig(cfg)
 			engineConfig.Emitter = em
 			engine := sync.NewEngine(t.Context(), database, engineConfig)
@@ -1023,9 +997,9 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				assert.Equal(t, 1, statsFromWorkerResult(terminal).LinksUpdated)
-				require.Len(t, em.scopes, 2, "a link-only worker repair must refresh clients")
-				assert.Equal(t, "sessions", <-em.scopes)
-				assert.Equal(t, "sync", <-em.scopes)
+				require.Len(t, em.Scopes, 2, "a link-only worker repair must refresh clients")
+				assert.Equal(t, "sessions", <-em.Scopes)
+				assert.Equal(t, "sync", <-em.Scopes)
 			}
 			child, err := database.GetSession(t.Context(), "worker-child")
 			require.NoError(t, err)
@@ -1100,7 +1074,7 @@ func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t
 
 func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
 	t.Parallel()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
 	var refresh, result bool
@@ -1123,7 +1097,7 @@ func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
 
 func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 	ctx := t.Context()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key='tool_substring_index_ready'")
@@ -1148,7 +1122,7 @@ func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 func TestLocalSyncStoresSessionsUnderReportingMachine(t *testing.T) {
 	t.Parallel()
 	const host = "00112233445566778899aabbccddeeff"
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ReportingMachineID = host
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
@@ -1178,7 +1152,7 @@ func TestStartupWorkerQueuesUnreadableFile(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("requires filesystem read permissions")
 	}
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	root := cfg.AgentDirs[parser.AgentClaude][0]
 	for _, i := range []int{1, 2} {
 		require.NoError(t, os.Remove(filepath.Join(root, fmt.Sprintf("-home-proj%d", i), fmt.Sprintf("session%d.jsonl", i))))

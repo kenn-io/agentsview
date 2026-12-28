@@ -16,12 +16,14 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
@@ -60,9 +62,9 @@ func TestResolveCLIActivitySelection(t *testing.T) {
 }
 
 func TestResolveActivityReportPagesSessionsWithDirectCursor(t *testing.T) {
-	dataDir := setupExportGoldenDataDir(t)
-	database := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
-	database.SetCursorSecret(goldenCursorSecret)
+	dataDir := clitest.SetupExportGoldenDataDir(t)
+	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
+	database.SetCursorSecret(clitest.GoldenCursorSecret)
 	base := ActivityReportConfig{
 		Preset: "custom", From: "2026-07-03T10:00:00Z",
 		To: "2026-07-03T13:00:00Z", Timezone: "UTC", Bucket: "1h",
@@ -81,9 +83,9 @@ func TestResolveActivityReportPagesSessionsWithDirectCursor(t *testing.T) {
 }
 
 func TestResolveActivityReportCursorInheritsPagingOptions(t *testing.T) {
-	dataDir := setupExportGoldenDataDir(t)
-	database := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
-	database.SetCursorSecret(goldenCursorSecret)
+	dataDir := clitest.SetupExportGoldenDataDir(t)
+	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
+	database.SetCursorSecret(clitest.GoldenCursorSecret)
 	first, err := resolveActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "custom", From: "2026-07-03T10:00:00Z",
 		To: "2026-07-03T13:00:00Z", Timezone: "UTC", Bucket: "1d",
@@ -103,9 +105,9 @@ func TestResolveActivityReportCursorInheritsPagingOptions(t *testing.T) {
 }
 
 func TestResolveActivityReportCursorRejectsExplicitPagingMismatch(t *testing.T) {
-	dataDir := setupExportGoldenDataDir(t)
-	database := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
-	database.SetCursorSecret(goldenCursorSecret)
+	dataDir := clitest.SetupExportGoldenDataDir(t)
+	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
+	database.SetCursorSecret(clitest.GoldenCursorSecret)
 	first, err := resolveActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "custom", From: "2026-07-03T10:00:00Z",
 		To: "2026-07-03T13:00:00Z", Timezone: "UTC", Bucket: "1d",
@@ -137,11 +139,11 @@ func TestResolveActivityReportCursorRejectsExplicitPagingMismatch(t *testing.T) 
 }
 
 func TestResolveActivityReportCursorPreservesPartialGeneration(t *testing.T) {
-	dataDir := setupExportGoldenDataDir(t)
-	database := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
-	database.SetCursorSecret(goldenCursorSecret)
+	dataDir := clitest.SetupExportGoldenDataDir(t)
+	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
+	database.SetCursorSecret(clitest.GoldenCursorSecret)
 
-	now := goldenFixtureNow
+	now := clitest.GoldenFixtureNow
 	oldNow := activityReportNow
 	activityReportNow = func() time.Time { return now }
 	t.Cleanup(func() { activityReportNow = oldNow })
@@ -165,7 +167,7 @@ func TestResolveActivityReportCursorPreservesPartialGeneration(t *testing.T) {
 }
 
 func TestResolveActivityReport_BadBucket(t *testing.T) {
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	_, err := resolveActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "day", Date: "2026-06-16", Timezone: "UTC", Bucket: "2h",
 	}, d)
@@ -174,7 +176,7 @@ func TestResolveActivityReport_BadBucket(t *testing.T) {
 
 func TestResolveActivityReportRejectsSessionRangePastBucketCount(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	_, err := resolveActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "day", Date: "2026-06-16", Timezone: "UTC",
 		SessionsBucketStart: "287", SessionsBucketEnd: "289",
@@ -184,7 +186,7 @@ func TestResolveActivityReportRejectsSessionRangePastBucketCount(t *testing.T) {
 
 func TestResolveActivityReport_JSONShape(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	r, err := resolveActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "day", Date: "2026-06-16", Timezone: "UTC",
 	}, d)
@@ -194,13 +196,13 @@ func TestResolveActivityReport_JSONShape(t *testing.T) {
 }
 
 func TestActivityReport_UsesDiscoveredDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 
 	var gotQuery url.Values
-	ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+	ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 		"/api/v1/activity/report": func(w http.ResponseWriter, r *http.Request) {
 			gotQuery = r.URL.Query()
-			writeJSONResponse(w, `{
+			clitest.WriteJSONResponse(w, `{
 				"timezone":"UTC",
 				"range_start":"2026-06-16T00:00:00Z",
 				"range_end":"2026-06-17T00:00:00Z",
@@ -220,9 +222,9 @@ func TestActivityReport_UsesDiscoveredDaemon(t *testing.T) {
 			}`)
 		},
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		runActivityReport(t.Context(), ActivityReportConfig{
 			JSON: true, Preset: "day",
 			Date: "2026-06-16", Timezone: "UTC",
@@ -293,7 +295,7 @@ func TestFetchHTTPActivityReportContinuesRequestedGeneration(t *testing.T) {
 }
 
 func TestActivityReportCommandCursorInheritsNonDefaultPagingFlags(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	queries := make(chan url.Values, 2)
 	pageResponse := func(sessionID, nextCursor string) string {
 		report := activity.Report{
@@ -310,7 +312,7 @@ func TestActivityReportCommandCursorInheritsNonDefaultPagingFlags(t *testing.T) 
 	}
 	firstPage := pageResponse("first", "project-ascending-cursor")
 	secondPage := pageResponse("second", "")
-	ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+	ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 		"/api/v1/activity/report/saved-report/sessions": func(
 			w http.ResponseWriter, r *http.Request,
 		) {
@@ -320,10 +322,10 @@ func TestActivityReportCommandCursorInheritsNonDefaultPagingFlags(t *testing.T) 
 			if query.Get("cursor") == "" {
 				response = firstPage
 			}
-			writeJSONResponse(w, response)
+			clitest.WriteJSONResponse(w, response)
 		},
 	})
-	registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
 	firstCommand := newRootCommand()
 	firstCommand.SetArgs([]string{
@@ -332,7 +334,7 @@ func TestActivityReportCommandCursorInheritsNonDefaultPagingFlags(t *testing.T) 
 		"--sessions-bucket-start", "2", "--sessions-bucket-end", "4",
 	})
 	var firstErr error
-	firstOutput := captureStdout(t, func() {
+	firstOutput := clitest.CaptureStdout(t, func() {
 		_, firstErr = firstCommand.ExecuteC()
 	})
 	require.NoError(t, firstErr)
@@ -346,7 +348,7 @@ func TestActivityReportCommandCursorInheritsNonDefaultPagingFlags(t *testing.T) 
 		"--sessions-cursor", first.SessionsNextCursor,
 	})
 	var secondErr error
-	secondOutput := captureStdout(t, func() {
+	secondOutput := clitest.CaptureStdout(t, func() {
 		_, secondErr = secondCommand.ExecuteC()
 	})
 	require.NoError(t, secondErr)
@@ -419,7 +421,7 @@ func TestPrintActivityReport_SanitizesSessionDerivedStrings(t *testing.T) {
 		}},
 	}
 
-	out := captureStdout(t, func() { printActivityReport(r) })
+	out := clitest.CaptureStdout(t, func() { printActivityReport(r) })
 
 	assert.NotContains(t, out, "\x1b", "ESC must be stripped from output")
 	assert.NotContains(t, out, "\x07", "BEL must be stripped from output")
@@ -436,27 +438,14 @@ func TestPrintActivitySessionsNamesUntitledSessionByID(t *testing.T) {
 	assert.Contains(t, out.String(), "codex:portable")
 }
 
-// fallbackPricedModel returns a model pattern from the offline fallback table
-// that carries a non-zero output rate, so seeding it prices output tokens.
-func fallbackPricedModel(t *testing.T) string {
-	t.Helper()
-	for _, p := range pricing.FallbackPricing() {
-		if p.OutputPerMTok.Microdollars > 0 {
-			return p.ModelPattern
-		}
-	}
-	require.FailNow(t, "no fallback model with a non-zero output rate")
-	return ""
-}
-
 // TestResolveActivityReport_PricesFreshDBUsage proves the pricing fix: a fresh
 // DB holding unpriced token usage is priced because resolveActivityReportPriced
 // seeds the fallback rates before resolving, exactly as runActivityReport does,
 // so the report's cost is non-zero.
 func TestResolveActivityReport_PricesFreshDBUsage(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
-	model := fallbackPricedModel(t)
+	d := clitest.NewTestDB(t)
+	model := clitest.FallbackPricedModel(t)
 
 	started := "2026-06-15T10:00:00Z"
 	ended := "2026-06-15T10:05:00Z"
@@ -497,14 +486,14 @@ func TestResolveActivityReport_PricesFreshDBUsage(t *testing.T) {
 }
 
 func TestActivityReportJSONMatchesHTTPExportMetadata(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	dbPath := filepath.Join(dataDir, "sessions.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
-	fallbackModel := fallbackPricedModel(t)
+	fallbackModel := clitest.FallbackPricedModel(t)
 	require.NoError(t, pricingrefresh.SeedFallback(database))
-	seedUsageDailyExportMetadataFixture(t, database, fallbackModel)
+	clitest.SeedUsageDailyExportMetadataFixture(t, database, fallbackModel)
 
-	cliOut := captureStdout(t, func() {
+	cliOut := clitest.CaptureStdout(t, func() {
 		runActivityReport(t.Context(), ActivityReportConfig{
 			JSON: true, Preset: "day", Date: "2026-06-01",
 			Timezone: "UTC", Offline: true, NoSync: true,
@@ -564,17 +553,17 @@ func TestActivityReportJSONMatchesHTTPExportMetadata(t *testing.T) {
 func TestRunActivityReportOfflineUsesReadOnlyDBWhenWriteLockHeld(t *testing.T) {
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
-			dataDir := setupGoldenStatsDataDir(t)
+			dataDir := clitest.SetupGoldenStatsDataDir(t)
 			if pending {
-				promoteScopedUpgradeForTest(t, sessionsDBPath(dataDir))
+				clitest.PromoteScopedUpgrade(t, clitest.SessionsDBPath(dataDir))
 			} else {
-				lock, err := acquireWriteOwnerLock(t.Context(), dataDir)
+				lock, err := runtimestate.AcquireWriteOwnerLock(t.Context(), dataDir)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, lock.Close()) }()
 			}
 			var out string
-			stderr := captureStderr(t, func() {
-				out = captureStdout(t, func() {
+			stderr := clitest.CaptureStderr(t, func() {
+				out = clitest.CaptureStdout(t, func() {
 					runActivityReport(t.Context(), ActivityReportConfig{Preset: "day", Date: "2026-04-04", Timezone: "UTC", Offline: true})
 				})
 			})
@@ -590,9 +579,9 @@ func TestRunActivityReportOfflineUsesReadOnlyDBWhenWriteLockHeld(t *testing.T) {
 }
 
 func TestActivityReportGolden(t *testing.T) {
-	setupExportGoldenDataDir(t)
+	clitest.SetupExportGoldenDataDir(t)
 	oldNow := activityReportNow
-	activityReportNow = func() time.Time { return goldenFixtureNow }
+	activityReportNow = func() time.Time { return clitest.GoldenFixtureNow }
 	t.Cleanup(func() { activityReportNow = oldNow })
 
 	cmd := newRootCommand()
@@ -608,7 +597,7 @@ func TestActivityReportGolden(t *testing.T) {
 		"--no-sync",
 	})
 	var err error
-	stdout := captureStdout(t, func() {
+	stdout := clitest.CaptureStdout(t, func() {
 		_, err = cmd.ExecuteC()
 	})
 	require.NoError(t, err, "activity report json golden command")
@@ -618,7 +607,7 @@ func TestActivityReportGolden(t *testing.T) {
 
 func TestActivityPageClearsPreviousContinuationCursor(t *testing.T) {
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSONResponse(w, `{"report_id":"report-a","sessions":[],"total":0}`)
+		clitest.WriteJSONResponse(w, `{"report_id":"report-a","sessions":[],"total":0}`)
 	}))
 	defer endpoint.Close()
 

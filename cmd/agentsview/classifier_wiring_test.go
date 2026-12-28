@@ -61,6 +61,9 @@ func TestEveryStoreOpenPathIsWired(t *testing.T) {
 	var violations []string
 	for _, dir := range commandDirs {
 		require.NoError(t, filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+			if err == nil && e.IsDir() && strings.HasSuffix(e.Name(), "test") {
+				return filepath.SkipDir // fixtures for tests open stores as they need them
+			}
 			if err != nil || e.IsDir() || !strings.HasSuffix(path, ".go") ||
 				strings.HasSuffix(path, "_test.go") {
 				return err

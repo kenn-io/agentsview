@@ -1,4 +1,4 @@
-package main
+package runtimestate_test
 
 import (
 	"context"
@@ -8,24 +8,26 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 )
 
 func TestDaemonStartupWaitsForReadinessProbe(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		dir := runtimeTestDir(t)
+		dir := runtimetest.RuntimeTestDir(t)
 		// Readiness probes briefly acquire this same lock in the parent
 		// process. Keep one held until the child has tried to mark startup.
-		release, acquired, err := runtimeStore(dir).TryAcquireStartLock(t.Context())
+		release, acquired, err := runtimestate.RuntimeStore(dir).TryAcquireStartLock(t.Context())
 		require.NoError(t, err)
 		require.True(t, acquired)
 		release = sync.OnceFunc(release)
 		defer release()
-		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+		t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
 
 		marked := make(chan error, 1)
 		go func() {
-			marked <- MarkDaemonStarting(t.Context(), dir)
+			marked <- runtimestate.MarkDaemonStarting(t.Context(), dir)
 		}()
 		synctest.Wait()
 		select {
@@ -37,30 +39,30 @@ func TestDaemonStartupWaitsForReadinessProbe(t *testing.T) {
 
 		release()
 		require.NoError(t, <-marked)
-		assert.True(t, IsDaemonStarting(t.Context(), dir))
-		assert.False(t, isExternalDaemonStarting(t.Context(), dir))
+		assert.True(t, runtimestate.IsDaemonStarting(t.Context(), dir))
+		assert.False(t, runtimestate.IsExternalDaemonStarting(t.Context(), dir))
 	})
 }
 
 func TestDaemonStartupLockWaitCancellation(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		dir := runtimeTestDir(t)
-		release, acquired, err := runtimeStore(dir).TryAcquireStartLock(t.Context())
+		dir := runtimetest.RuntimeTestDir(t)
+		release, acquired, err := runtimestate.RuntimeStore(dir).TryAcquireStartLock(t.Context())
 		require.NoError(t, err)
 		require.True(t, acquired)
 		defer release()
-		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+		t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
 
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		marked := make(chan error, 1)
-		go func() { marked <- MarkDaemonStarting(ctx, dir) }()
+		go func() { marked <- runtimestate.MarkDaemonStarting(ctx, dir) }()
 		synctest.Wait()
 		cancel()
 		synctest.Wait()
 		require.ErrorIs(t, <-marked, context.Canceled)
-		assert.True(t, isExternalDaemonStarting(t.Context(), dir),
+		assert.True(t, runtimestate.IsExternalDaemonStarting(t.Context(), dir),
 			"cancelled startup must not claim the readiness probe's lock")
 	})
 }

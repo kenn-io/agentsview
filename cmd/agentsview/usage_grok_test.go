@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -24,14 +25,14 @@ item-a,2026-11-05T00:30:00Z,grok-build,usage,included,user,user-a,"{""Prompt tex
 `
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	for range 2 {
-		_, err := executeCommand(newUsageCommand(), "grok", path)
+		_, err := clitest.ExecuteCommand(newUsageCommand(), "grok", path)
 		require.NoError(t, err)
 	}
 	// A later malformed row must not partially import an otherwise valid file.
 	invalid := strings.Replace(content, "item-a,", "item-b,", 1) +
 		strings.Replace(strings.SplitAfterN(content, "\n", 2)[1], "2026-11-05T00:30:00Z", "invalid", 1)
 	require.NoError(t, os.WriteFile(path, []byte(invalid), 0o600))
-	_, err := executeCommand(newUsageCommand(), "grok", path)
+	_, err := clitest.ExecuteCommand(newUsageCommand(), "grok", path)
 	require.Error(t, err)
 	database, err := db.OpenReadOnly(t.Context(), filepath.Join(dir, "sessions.db"))
 	require.NoError(t, err)

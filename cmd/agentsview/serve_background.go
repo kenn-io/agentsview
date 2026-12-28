@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -34,7 +35,7 @@ var errServeStartupInProgress = errors.New(
 )
 
 var (
-	waitForDaemonStartupForEnsure        = WaitForDaemonStartupContext
+	waitForDaemonStartupForEnsure        = runtimestate.WaitForDaemonStartupContext
 	startServeBackgroundProcessForEnsure = startServeBackgroundProcess
 	startServeBackgroundForRun           = startServeBackground
 	startServeBackgroundProcessForRun    = startServeBackgroundProcess
@@ -49,16 +50,16 @@ type backgroundLaunchPolicy struct {
 	Operation  string
 	Attached   bool
 	OnLaunch   func(pid int, logPath string)
-	OnProgress func(*startupState, time.Duration)
+	OnProgress func(*runtimestate.StartupState, time.Duration)
 }
 
 type backgroundServeReadyWaitPolicy struct {
 	Attached bool
-	Observe  func(*startupState, time.Duration)
+	Observe  func(*runtimestate.StartupState, time.Duration)
 }
 
 type backgroundLaunchResult struct {
-	Runtime              *DaemonRuntime
+	Runtime              *runtimestate.DaemonRuntime
 	Started              bool
 	LogPath              string
 	childPID             int
@@ -72,20 +73,13 @@ func (p backgroundLaunchPolicy) operation() string {
 	return "serve background"
 }
 
-// backgroundChildEnvVar marks the re-exec'd serve process as the child of a
+// BackgroundChildEnvVar marks the re-exec'd serve process as the child of a
 // background launch. The child reads it to keep the auth token out of
 // serve.log; the parent prints the token to the invoking terminal instead.
 const (
-	backgroundChildEnvVar         = "AGENTSVIEW_BACKGROUND_CHILD"
 	persistentDaemonEnvVar        = "AGENTSVIEW_PERSISTENT_DAEMON"
 	updateRestartPersistentEnvVar = "AGENTSVIEW_UPDATE_RESTART_PERSISTENT"
 )
-
-// runningAsBackgroundChild reports whether this process was spawned by
-// runServeBackground.
-func runningAsBackgroundChild() bool {
-	return os.Getenv(backgroundChildEnvVar) == "1"
-}
 
 func serveHandoffPortArgs(port int, explicitPort *int) []string {
 	if explicitPort != nil {
@@ -145,7 +139,7 @@ func reportBackgroundLaunchInProgress(ctx context.Context, dataDir, authToken st
 	waitForBackgroundLaunchOwner(
 		ctx, dataDir, authToken, backgroundServeReadyTimeout,
 	)
-	if rt := FindDaemonRuntime(ctx, dataDir, authToken); rt != nil &&
+	if rt := runtimestate.FindDaemonRuntime(ctx, dataDir, authToken); rt != nil &&
 		!rt.ReadOnly && !shouldReplaceDaemonRuntime(rt, buildinfo.Version) {
 		fmt.Printf(
 			"agentsview already running at %s (pid %d)\n",
@@ -193,11 +187,11 @@ func runServeBackgroundCommand(
 func runServeBackground(ctx context.Context,
 	cfg config.Config, args []string, opts serveReplacementOptions,
 ) {
-	progress := &daemonLaunchProgressWriter{w: os.Stdout}
+	progress := &runtimestate.DaemonLaunchProgressWriter{W: os.Stdout}
 	result, err := startServeBackgroundForRun(ctx,
 		cfg, args, opts, backgroundLaunchPolicy{
 			Persistent: os.Getenv(updateRestartPersistentEnvVar) == "true",
-			OnProgress: progress.progress,
+			OnProgress: progress.Progress,
 		},
 	)
 	if err != nil {
@@ -345,7 +339,7 @@ func startServeBackground(ctx context.Context,
 	// A writable daemon (a foreground `serve` or a prior background launch)
 	// is mid-startup and holds the start lock but has not yet published a
 	// runtime record. Wait for it instead of racing a second server.
-	if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+	if runtimestate.IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		reportBackgroundLaunchInProgress(ctx, cfg.DataDir, cfg.AuthToken)
 		return result, nil
 	}
@@ -399,7 +393,7 @@ func startServeBackground(ctx context.Context,
 }
 
 func validateUniqueWritableDaemonSet(ctx context.Context, dataDir, authToken string) error {
-	records, err := writableDaemonRecords(ctx, dataDir, authToken)
+	records, err := runtimestate.WritableDaemonRecords(ctx, dataDir, authToken)
 	if err != nil {
 		return fmt.Errorf("inspecting writable daemon runtimes: %w", err)
 	}
@@ -413,7 +407,7 @@ func validateUniqueWritableDaemonSet(ctx context.Context, dataDir, authToken str
 }
 
 func prepareBackgroundReplacement(ctx context.Context,
-	cfg *config.Config, rt *DaemonRuntime, adoptRuntimeOptions bool,
+	cfg *config.Config, rt *runtimestate.DaemonRuntime, adoptRuntimeOptions bool,
 ) error {
 	if cfg == nil {
 		return errors.New("nil replacement config")
@@ -446,7 +440,7 @@ func prepareBackgroundReplacement(ctx context.Context,
 // The child reads require_auth from config.toml and the environment. When only
 // the incumbent's --require-auth flag turned it on, childArgs carries that flag.
 func prepareAutoStartReplacement(
-	ctx context.Context, cfg *config.Config, rt *DaemonRuntime,
+	ctx context.Context, cfg *config.Config, rt *runtimestate.DaemonRuntime,
 ) (childArgs []string, err error) {
 	effective, err := config.LoadReadOnlyAt(cfg.DataDir)
 	if err != nil {
@@ -460,7 +454,7 @@ func prepareAutoStartReplacement(
 	// NoSync adoption must reach the child arguments after validation.
 	effective.DBPath = cfg.DBPath
 	effective.AuthToken = cfg.AuthToken
-	effective.NoSync = cfg.NoSync || (rt.NoSync && !rt.temporary())
+	effective.NoSync = cfg.NoSync || (rt.NoSync && !rt.Temporary())
 	effective.PersistentDaemon = cfg.PersistentDaemon
 	if err := prepareBackgroundReplacement(ctx, &effective, rt, true); err != nil {
 		return nil, err
@@ -473,10 +467,10 @@ func prepareAutoStartReplacement(
 // incumbentRequiresAuth reports whether the running daemon asks for a token now.
 // Its runtime record can be out of date, because Settings changes this while the
 // daemon runs. Only a clear answer without a token means that it needs none.
-func incumbentRequiresAuth(ctx context.Context, rt *DaemonRuntime) bool {
-	info, err := probeRuntime(ctx, rt.Record, "", daemon.ProbeOptions{
-		ExpectedService: daemonService,
-		Timeout:         runtimeProbeTimeout(),
+func incumbentRequiresAuth(ctx context.Context, rt *runtimestate.DaemonRuntime) bool {
+	info, err := runtimestate.ProbeRuntime(ctx, rt.Record, "", daemon.ProbeOptions{
+		ExpectedService: runtimestate.DaemonService,
+		Timeout:         runtimestate.RuntimeProbeTimeout(),
 	})
 	return err != nil || info.PID != rt.Record.PID
 }
@@ -486,7 +480,7 @@ func ensureBackgroundServe(
 	cfg *config.Config,
 	waitTimeout time.Duration,
 	allowReplacement bool,
-) (*DaemonRuntime, error) {
+) (*runtimestate.DaemonRuntime, error) {
 	if cfg == nil {
 		return nil, errors.New("nil config")
 	}
@@ -523,14 +517,14 @@ func ensureBackgroundServe(
 			_ = retryLock.Unlock()
 			continue
 		}
-		if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
+		if rt := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 			!rt.ReadOnly {
 			if allowReplacement && shouldReplaceDaemonRuntime(rt, buildinfo.Version) {
 				return nil, errors.New("agentsview serve --background is already in progress")
 			}
 			return rt, nil
 		}
-		if _, err := findIncompatibleWritableDaemonRuntime(ctx,
+		if _, err := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx,
 			cfg.DataDir, cfg.AuthToken,
 		); err != nil {
 			if !allowReplacement {
@@ -542,7 +536,7 @@ func ensureBackgroundServe(
 				err,
 			)
 		}
-		if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+		if runtimestate.IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 			return nil, errors.New("agentsview serve --background is already in progress")
 		}
 		return nil, errors.New("agentsview serve --background did not publish a runtime record")
@@ -557,7 +551,7 @@ func ensureBackgroundServe(
 	}
 
 probeDaemon:
-	if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
+	if rt := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 		!rt.ReadOnly {
 		if allowReplacement && shouldReplaceForLookup(ctx, cfg, rt) {
 			if waited, err := waitForExternalServeStartupBeforeReplacement(
@@ -586,11 +580,11 @@ probeDaemon:
 			return rt, nil
 		}
 	}
-	if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
+	if rt := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 		!rt.ReadOnly {
 		return rt, nil
 	}
-	if rt, err := findIncompatibleWritableDaemonRuntime(ctx,
+	if rt, err := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx,
 		cfg.DataDir, cfg.AuthToken,
 	); err != nil {
 		if !allowReplacement {
@@ -627,19 +621,19 @@ probeDaemon:
 			)
 		}
 	}
-	if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+	if runtimestate.IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		waitForDaemonStartupForEnsure(
 			ctx, cfg.DataDir, waitTimeout, cfg.AuthToken,
 		)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
+		if rt := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 			!rt.ReadOnly {
 			return rt, nil
 		}
 		stoppedUpgradeable := false
-		if rt, err := findIncompatibleWritableDaemonRuntime(ctx,
+		if rt, err := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx,
 			cfg.DataDir, cfg.AuthToken,
 		); err != nil {
 			if !allowReplacement {
@@ -685,7 +679,7 @@ probeDaemon:
 	// With no daemon visible, a held write lock means a server started here
 	// could not open the archive. The launch lock keeps a foreground serve and
 	// direct writers from taking the write lock during this probe.
-	lock, err := tryAcquireWriteOwnerLock(writeLockDataDir(*cfg))
+	lock, err := runtimestate.TryAcquireWriteOwnerLock(runtimestate.WriteLockDataDir(*cfg))
 	if err != nil {
 		return nil, fmt.Errorf(
 			"cannot auto-start the agentsview daemon: %w", err,
@@ -703,8 +697,8 @@ probeDaemon:
 	if err != nil {
 		return nil, err
 	}
-	progress := daemonLaunchProgressWriter{w: daemonProgressWriter(ctx)}
-	progress.launch(child.Process.Pid, logPath)
+	progress := runtimestate.DaemonLaunchProgressWriter{W: runtimestate.DaemonProgressWriter(ctx)}
+	progress.Launch(child.Process.Pid, logPath)
 	waitCh := make(chan error, 1)
 	go func() {
 		waitCh <- child.Wait()
@@ -734,8 +728,8 @@ func waitForExternalServeStartup(
 	dataDir string,
 	authToken string,
 	waitTimeout time.Duration,
-) (*DaemonRuntime, bool, error) {
-	if !isExternalDaemonStarting(ctx, dataDir) {
+) (*runtimestate.DaemonRuntime, bool, error) {
+	if !runtimestate.IsExternalDaemonStarting(ctx, dataDir) {
 		return nil, false, nil
 	}
 	if waitTimeout <= 0 {
@@ -743,30 +737,30 @@ func waitForExternalServeStartup(
 	}
 	started := time.Now()
 	deadline := started.Add(waitTimeout)
-	progress := daemonLaunchProgressWriter{w: daemonProgressWriter(ctx)}
+	progress := runtimestate.DaemonLaunchProgressWriter{W: runtimestate.DaemonProgressWriter(ctx)}
 	var lastUpdate time.Time
-	for isExternalDaemonStarting(ctx, dataDir) {
+	for runtimestate.IsExternalDaemonStarting(ctx, dataDir) {
 		if backgroundServeProbeHook != nil {
 			backgroundServeProbeHook()
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, true, err
 		}
-		if rt := FindDaemonRuntime(ctx, dataDir, authToken); rt != nil &&
+		if rt := runtimestate.FindDaemonRuntime(ctx, dataDir, authToken); rt != nil &&
 			!rt.ReadOnly && rt.RuntimeFallback {
 			return rt, true, nil
 		}
-		state := readStartupState(dataDir)
+		state := runtimestate.ReadStartupState(dataDir)
 		if state != nil && state.UpdatedAt.After(lastUpdate) {
 			lastUpdate = state.UpdatedAt
 			deadline = time.Now().Add(waitTimeout)
 		}
-		progress.progress(state, startupSnapshotElapsed(state, started, time.Now()))
+		progress.Progress(state, runtimestate.StartupSnapshotElapsed(state, started, time.Now()))
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			return nil, true, errServeStartupInProgress
 		}
-		wait := min(remaining, startProbeTick())
+		wait := min(remaining, runtimestate.StartProbeTick())
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
@@ -778,10 +772,10 @@ func waitForExternalServeStartup(
 	if err := ctx.Err(); err != nil {
 		return nil, true, err
 	}
-	if rt := FindDaemonRuntime(ctx, dataDir, authToken); rt != nil && !rt.ReadOnly {
+	if rt := runtimestate.FindDaemonRuntime(ctx, dataDir, authToken); rt != nil && !rt.ReadOnly {
 		return rt, true, nil
 	}
-	if rt, err := findIncompatibleWritableDaemonRuntime(ctx,
+	if rt, err := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx,
 		dataDir, authToken,
 	); rt != nil && err != nil {
 		return nil, true, fmt.Errorf(
@@ -858,14 +852,14 @@ func refreshServeDaemonReplacementDecision(
 	return decideServeDaemonReplacement(ctx, cfg, opts)
 }
 
-func daemonRuntimeStartedAfter(rt *DaemonRuntime, started time.Time) bool {
+func daemonRuntimeStartedAfter(rt *runtimestate.DaemonRuntime, started time.Time) bool {
 	return rt != nil &&
 		!rt.Record.StartedAt.IsZero() &&
 		rt.Record.StartedAt.After(started)
 }
 
 func serveReplacementTargetChanged(
-	ctx context.Context, cfg config.Config, original *DaemonRuntime,
+	ctx context.Context, cfg config.Config, original *runtimestate.DaemonRuntime,
 ) bool {
 	decision := decideServeDaemonReplacement(ctx, cfg, serveReplacementOptions{})
 	if decision.Runtime == nil {
@@ -875,12 +869,12 @@ func serveReplacementTargetChanged(
 }
 
 func replacementTargetStillStopConfirmed(
-	cfg config.Config, original *DaemonRuntime,
+	cfg config.Config, original *runtimestate.DaemonRuntime,
 ) bool {
 	return original != nil && stopTargetConfirmed(original.Record, cfg.AuthToken)
 }
 
-func sameDaemonReplacementTarget(a, b *DaemonRuntime) bool {
+func sameDaemonReplacementTarget(a, b *runtimestate.DaemonRuntime) bool {
 	if a == nil || b == nil {
 		return false
 	}
@@ -902,7 +896,7 @@ func waitForBackgroundLaunchOwner(
 	waitTimeout time.Duration,
 ) {
 	deadline := time.Now().Add(waitTimeout)
-	incumbent := FindDaemonRuntime(ctx, dataDir, authToken)
+	incumbent := runtimestate.FindDaemonRuntime(ctx, dataDir, authToken)
 	for {
 		// waitForExternalServeStartup treats a non-positive timeout as its
 		// default, so stop here rather than pass an expired deadline.
@@ -913,7 +907,7 @@ func waitForBackgroundLaunchOwner(
 		if backgroundServeProbeHook != nil {
 			backgroundServeProbeHook()
 		}
-		if isExternalDaemonStarting(ctx, dataDir) {
+		if runtimestate.IsExternalDaemonStarting(ctx, dataDir) {
 			_, _, _ = waitForExternalServeStartup(
 				ctx, dataDir, authToken, remaining,
 			)
@@ -921,14 +915,14 @@ func waitForBackgroundLaunchOwner(
 		if ctx.Err() != nil {
 			return
 		}
-		if launchOwnerPublishedRuntime(FindDaemonRuntime(ctx, dataDir, authToken), incumbent) {
+		if launchOwnerPublishedRuntime(runtimestate.FindDaemonRuntime(ctx, dataDir, authToken), incumbent) {
 			return
 		}
-		if IsLocalDaemonActive(ctx, dataDir, authToken) {
-			if WaitForDaemonStartupContext(
+		if runtimestate.IsLocalDaemonActive(ctx, dataDir, authToken) {
+			if runtimestate.WaitForDaemonStartupContext(
 				ctx, dataDir, time.Until(deadline), authToken,
 			) && launchOwnerPublishedRuntime(
-				FindDaemonRuntime(ctx, dataDir, authToken), incumbent,
+				runtimestate.FindDaemonRuntime(ctx, dataDir, authToken), incumbent,
 			) {
 				return
 			}
@@ -941,7 +935,7 @@ func waitForBackgroundLaunchOwner(
 				// The parent launch lock can clear before the child has
 				// published its writable runtime. Keep waiting through that
 				// handoff instead of treating a read-only mirror as success.
-				if !IsDaemonStarting(ctx, dataDir) {
+				if !runtimestate.IsDaemonStarting(ctx, dataDir) {
 					return
 				}
 			}
@@ -952,7 +946,7 @@ func waitForBackgroundLaunchOwner(
 				return
 			}
 		}
-		wait := min(time.Until(deadline), startProbeTick())
+		wait := min(time.Until(deadline), runtimestate.StartProbeTick())
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
@@ -967,7 +961,7 @@ func waitForBackgroundLaunchOwner(
 // finished starting. While the owner holds the launch lock it may be stopping
 // the incumbent (a restart) or an older daemon (a version replacement), so
 // neither counts until the lock clears.
-func launchOwnerPublishedRuntime(rt, incumbent *DaemonRuntime) bool {
+func launchOwnerPublishedRuntime(rt, incumbent *runtimestate.DaemonRuntime) bool {
 	return rt != nil && !rt.ReadOnly &&
 		!shouldReplaceDaemonRuntime(rt, buildinfo.Version) &&
 		!sameDaemonReplacementTarget(rt, incumbent)
@@ -989,7 +983,7 @@ func startServeBackgroundProcess(ctx context.Context,
 	cfg config.Config,
 	args []string,
 ) (*exec.Cmd, string, error) {
-	logPath := serveLogPath(cfg.DataDir)
+	logPath := runtimestate.ServeLogPath(cfg.DataDir)
 	if err := ctx.Err(); err != nil {
 		return nil, logPath, err
 	}
@@ -1029,7 +1023,7 @@ func startServeBackgroundProcess(ctx context.Context,
 	childArgs := serveBackgroundChildArgs(args)
 	// The daemon outlives the launcher; readiness still uses the caller context.
 	cmd := consolewindow.CommandContext(context.WithoutCancel(ctx), exe, childArgs...)
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(env string) bool { return strings.HasPrefix(env, updateRestartPersistentEnvVar+"=") }), backgroundChildEnvVar+"=1", persistentDaemonEnvVar+"="+strconv.FormatBool(cfg.PersistentDaemon))
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(env string) bool { return strings.HasPrefix(env, updateRestartPersistentEnvVar+"=") }), runtimestate.BackgroundChildEnvVar+"=1", persistentDaemonEnvVar+"="+strconv.FormatBool(cfg.PersistentDaemon))
 	if cfg.DataDir != "" {
 		cmd.Env = append(cmd.Env, "AGENTSVIEW_DATA_DIR="+cfg.DataDir)
 	}
@@ -1044,7 +1038,7 @@ func startServeBackgroundProcess(ctx context.Context,
 }
 
 func backgroundServeLogSize(dataDir string) int64 {
-	if info, err := os.Stat(serveLogPath(dataDir)); err == nil {
+	if info, err := os.Stat(runtimestate.ServeLogPath(dataDir)); err == nil {
 		return info.Size()
 	}
 	return 0
@@ -1082,7 +1076,7 @@ func serveBackgroundChildArgs(args []string) []string {
 	return out
 }
 
-func adoptDaemonRuntimeLaunchOptions(cfg *config.Config, rt *DaemonRuntime) {
+func adoptDaemonRuntimeLaunchOptions(cfg *config.Config, rt *runtimestate.DaemonRuntime) {
 	if cfg == nil || rt == nil {
 		return
 	}
@@ -1148,11 +1142,11 @@ func waitForBackgroundServeReady(
 	authToken string,
 	waitCh <-chan error,
 	timeout time.Duration,
-) (*DaemonRuntime, error) {
-	progress := daemonLaunchProgressWriter{w: daemonProgressWriter(ctx)}
+) (*runtimestate.DaemonRuntime, error) {
+	progress := runtimestate.DaemonLaunchProgressWriter{W: runtimestate.DaemonProgressWriter(ctx)}
 	return waitForBackgroundServeReadyWithPolicy(
 		ctx, dataDir, authToken, waitCh, timeout,
-		backgroundServeReadyWaitPolicy{Observe: progress.progress},
+		backgroundServeReadyWaitPolicy{Observe: progress.Progress},
 	)
 }
 
@@ -1161,12 +1155,12 @@ func waitForBackgroundServeReady(
 // runtime record is not ready to hand off until the child also releases its
 // start lock; a startup-state fallback intentionally keeps that lock as its
 // active marker.
-func probeBackgroundServeReady(ctx context.Context, dataDir, authToken string) (*DaemonRuntime, bool) {
-	rt := FindWritableDaemonRuntime(ctx, dataDir, authToken)
+func probeBackgroundServeReady(ctx context.Context, dataDir, authToken string) (*runtimestate.DaemonRuntime, bool) {
+	rt := runtimestate.FindWritableDaemonRuntime(ctx, dataDir, authToken)
 	if rt != nil && rt.RuntimeFallback {
 		return rt, false
 	}
-	starting := IsDaemonStarting(ctx, dataDir)
+	starting := runtimestate.IsDaemonStarting(ctx, dataDir)
 	if rt != nil && !starting {
 		return rt, false
 	}
@@ -1180,7 +1174,7 @@ func waitForBackgroundServeReadyWithPolicy(
 	waitCh <-chan error,
 	timeout time.Duration,
 	policy backgroundServeReadyWaitPolicy,
-) (*DaemonRuntime, error) {
+) (*runtimestate.DaemonRuntime, error) {
 	startedAt := time.Now()
 	var timer *time.Timer
 	var timeoutC <-chan time.Time
@@ -1189,7 +1183,7 @@ func waitForBackgroundServeReadyWithPolicy(
 		defer timer.Stop()
 		timeoutC = timer.C
 	}
-	ticker := time.NewTicker(startProbeTick())
+	ticker := time.NewTicker(runtimestate.StartProbeTick())
 	defer ticker.Stop()
 	var lastStartupUpdate time.Time
 
@@ -1198,9 +1192,9 @@ func waitForBackgroundServeReadyWithPolicy(
 		if rt != nil {
 			return rt, nil
 		}
-		var snapshot *startupState
+		var snapshot *runtimestate.StartupState
 		if starting && (policy.Observe != nil || timer != nil) {
-			snapshot = readStartupState(dataDir)
+			snapshot = runtimestate.ReadStartupState(dataDir)
 		}
 		if timer != nil && snapshot != nil &&
 			snapshot.UpdatedAt.After(lastStartupUpdate) {
@@ -1208,7 +1202,7 @@ func waitForBackgroundServeReadyWithPolicy(
 			resetTimer(timer, timeout)
 		}
 		if policy.Observe != nil {
-			policy.Observe(snapshot, startupSnapshotElapsed(snapshot, startedAt, time.Now()))
+			policy.Observe(snapshot, runtimestate.StartupSnapshotElapsed(snapshot, startedAt, time.Now()))
 		}
 
 		select {
@@ -1225,9 +1219,9 @@ func waitForBackgroundServeReadyWithPolicy(
 			if rt != nil {
 				return rt, nil
 			}
-			var latest *startupState
+			var latest *runtimestate.StartupState
 			if starting {
-				latest = readStartupState(dataDir)
+				latest = runtimestate.ReadStartupState(dataDir)
 			}
 			if latest != nil && latest.UpdatedAt.After(lastStartupUpdate) {
 				lastStartupUpdate = latest.UpdatedAt
@@ -1237,18 +1231,4 @@ func waitForBackgroundServeReadyWithPolicy(
 			return nil, nil
 		}
 	}
-}
-
-func startupSnapshotElapsed(
-	st *startupState, waitStartedAt, now time.Time,
-) time.Duration {
-	startedAt := waitStartedAt
-	if st != nil && !st.StartedAt.IsZero() && !now.Before(st.StartedAt) {
-		startedAt = st.StartedAt
-	}
-	elapsed := now.Sub(startedAt)
-	if elapsed < 0 {
-		return 0
-	}
-	return elapsed
 }

@@ -1,4 +1,4 @@
-package main
+package runtimestate_test
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 )
 
 func TestWatchRuntimeRecordStopsDaemonOnceRecordIsRemoved(t *testing.T) {
@@ -22,7 +23,7 @@ func TestWatchRuntimeRecordStopsDaemonOnceRecordIsRemoved(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			watchRuntimeRecord(t.Context(), path, time.Minute, func() { close(stopped) })
+			runtimestate.WatchRuntimeRecord(t.Context(), path, time.Minute, func() { close(stopped) })
 		}()
 
 		time.Sleep(3 * time.Minute)
@@ -56,7 +57,7 @@ func TestWatchRuntimeRecordReturnsOnShutdownWithoutStopping(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			watchRuntimeRecord(ctx, path, time.Minute, func() { stops++ })
+			runtimestate.WatchRuntimeRecord(ctx, path, time.Minute, func() { stops++ })
 		}()
 
 		// Shutdown removes the record after canceling the daemon context.

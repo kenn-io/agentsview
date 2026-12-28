@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/url"
@@ -19,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -27,15 +27,6 @@ import (
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/update"
 )
-
-type daemonProgressContextKey struct{}
-
-func daemonProgressWriter(ctx context.Context) io.Writer {
-	if w, ok := ctx.Value(daemonProgressContextKey{}).(io.Writer); ok {
-		return w
-	}
-	return os.Stderr
-}
 
 type transportMode int
 
@@ -55,7 +46,7 @@ const (
 
 var (
 	startBackgroundServeForTransport = autoStartBackgroundServe
-	waitForDaemonStartupForTransport = WaitForDaemonStartupContext
+	waitForDaemonStartupForTransport = runtimestate.WaitForDaemonStartupContext
 )
 
 // autoStartBackgroundServe guards transport auto-start against test
@@ -68,7 +59,7 @@ var (
 func autoStartBackgroundServe(
 	ctx context.Context, cfg *config.Config, waitTimeout time.Duration,
 	allowReplacement bool,
-) (*DaemonRuntime, error) {
+) (*runtimestate.DaemonRuntime, error) {
 	if testing.Testing() {
 		return nil, errors.New(
 			"refusing to auto-start a background daemon from a test binary; " +
@@ -90,7 +81,7 @@ type transport struct {
 	DirectDaemonAhead  bool // that daemon runs a newer API or data version than this client
 	DirectReason       string
 	DirectError        error
-	Runtime            *DaemonRuntime
+	Runtime            *runtimestate.DaemonRuntime
 }
 
 type customPricingStore interface {
@@ -170,8 +161,8 @@ func detectTransportContext(
 	if err := ctx.Err(); err != nil {
 		return transport{}, err
 	}
-	if isExternalDaemonStarting(ctx, dataDir) {
-		fmt.Fprintln(daemonProgressWriter(ctx),
+	if runtimestate.IsExternalDaemonStarting(ctx, dataDir) {
+		fmt.Fprintln(runtimestate.DaemonProgressWriter(ctx),
 			"server is starting up, waiting...")
 		if waitTimeout <= 0 {
 			waitTimeout = startupWaitTimeout
@@ -186,11 +177,11 @@ func detectTransportContext(
 			return transport{}, err
 		}
 	}
-	if sf := FindDaemonRuntime(ctx, dataDir, authToken); sf != nil {
+	if sf := runtimestate.FindDaemonRuntime(ctx, dataDir, authToken); sf != nil {
 		return transportFromRuntime(sf), nil
 	}
-	if IsDaemonStarting(ctx, dataDir) {
-		fmt.Fprintln(daemonProgressWriter(ctx),
+	if runtimestate.IsDaemonStarting(ctx, dataDir) {
+		fmt.Fprintln(runtimestate.DaemonProgressWriter(ctx),
 			"server is starting up, waiting...")
 		if waitTimeout <= 0 {
 			waitTimeout = startupWaitTimeout
@@ -201,16 +192,16 @@ func detectTransportContext(
 		if err := ctx.Err(); err != nil {
 			return transport{}, err
 		}
-		if sf := FindDaemonRuntime(ctx, dataDir, authToken); sf != nil {
+		if sf := runtimestate.FindDaemonRuntime(ctx, dataDir, authToken); sf != nil {
 			return transportFromRuntime(sf), nil
 		}
 	}
-	if IsLocalDaemonActive(ctx, dataDir, authToken) {
+	if runtimestate.IsLocalDaemonActive(ctx, dataDir, authToken) {
 		directErr := cli.ErrLocalDaemonUnreachable
 		reason := directErr.Error()
 		incompatible := false
 		ahead := false
-		if rt, err := FindIncompatibleDaemonRuntime(ctx, dataDir, authToken); err != nil {
+		if rt, err := runtimestate.FindIncompatibleDaemonRuntime(ctx, dataDir, authToken); err != nil {
 			reason = err.Error()
 			directErr = err
 			incompatible = true
@@ -318,7 +309,7 @@ func ensureTransportContext(
 	}
 	if allowReplacement && (intent == transportIntentRead || intent == transportIntentArchiveWrite) &&
 		!autostartDisabled {
-		if rt, err := FindIncompatibleDaemonRuntime(ctx,
+		if rt, err := runtimestate.FindIncompatibleDaemonRuntime(ctx,
 			cfg.DataDir, cfg.AuthToken,
 		); err != nil && rt != nil &&
 			shouldReplaceIncompatibleDaemonRuntime(rt, buildinfo.Version) {
@@ -424,7 +415,7 @@ func waitForBackgroundLaunchBeforeArchiveWrite(
 	}
 	started := time.Now()
 	deadline := started.Add(waitTimeout)
-	progress := daemonLaunchProgressWriter{w: daemonProgressWriter(ctx)}
+	progress := runtimestate.DaemonLaunchProgressWriter{W: runtimestate.DaemonProgressWriter(ctx)}
 	var lastUpdate time.Time
 	for isBackgroundLaunchActive(dataDir) {
 		if backgroundServeProbeHook != nil {
@@ -433,19 +424,19 @@ func waitForBackgroundLaunchBeforeArchiveWrite(
 		if err := ctx.Err(); err != nil {
 			return true, err
 		}
-		if IsDaemonStarting(ctx, dataDir) {
-			state := readStartupState(dataDir)
+		if runtimestate.IsDaemonStarting(ctx, dataDir) {
+			state := runtimestate.ReadStartupState(dataDir)
 			if state != nil && state.UpdatedAt.After(lastUpdate) {
 				lastUpdate = state.UpdatedAt
 				deadline = time.Now().Add(waitTimeout)
 			}
-			progress.progress(state, startupSnapshotElapsed(state, started, time.Now()))
+			progress.Progress(state, runtimestate.StartupSnapshotElapsed(state, started, time.Now()))
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			return true, errServeStartupInProgress
 		}
-		timer := time.NewTimer(min(remaining, startProbeTick()))
+		timer := time.NewTimer(min(remaining, runtimestate.StartProbeTick()))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -456,18 +447,18 @@ func waitForBackgroundLaunchBeforeArchiveWrite(
 	return true, ctx.Err()
 }
 
-func shouldReplaceForLookup(ctx context.Context, cfg *config.Config, rt *DaemonRuntime) bool {
+func shouldReplaceForLookup(ctx context.Context, cfg *config.Config, rt *runtimestate.DaemonRuntime) bool {
 	if shouldReplaceDaemonRuntime(rt, buildinfo.Version) {
 		return true
 	}
-	if cfg.HostedRawMode() || !cfg.CollectOnNoSync || rt.ReadOnly || !rt.NoSync || !rt.temporary() || rt.Record.Version != buildinfo.Version {
+	if cfg.HostedRawMode() || !cfg.CollectOnNoSync || rt.ReadOnly || !rt.NoSync || !rt.Temporary() || rt.Record.Version != buildinfo.Version {
 		return false
 	}
 	archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)
 	return err == nil && !archiveOnly
 }
 
-func shouldReplaceDaemonRuntime(rt *DaemonRuntime, currentVersion string) bool {
+func shouldReplaceDaemonRuntime(rt *runtimestate.DaemonRuntime, currentVersion string) bool {
 	if rt == nil || rt.ReadOnly || rt.Record.Version == currentVersion {
 		return false
 	}
@@ -495,7 +486,7 @@ func longLivedDaemonCompatibilityError(err error) error {
 }
 
 func shouldReplaceIncompatibleDaemonRuntime(
-	rt *DaemonRuntime, currentVersion string,
+	rt *runtimestate.DaemonRuntime, currentVersion string,
 ) bool {
 	if rt == nil {
 		return false
@@ -513,9 +504,9 @@ func shouldReplaceIncompatibleDaemonRuntime(
 // daemonRuntimeAhead reports whether the live daemon speaks a newer API or
 // data version than this client. In that case the daemon is fine and this
 // client is the stale side, so restart guidance must point at the client.
-func daemonRuntimeAhead(rt *DaemonRuntime) bool {
+func daemonRuntimeAhead(rt *runtimestate.DaemonRuntime) bool {
 	return rt != nil &&
-		(rt.API > daemonAPIVersion || rt.Data > db.CurrentDataVersion())
+		(rt.API > runtimestate.DaemonAPIVersion || rt.Data > db.CurrentDataVersion())
 }
 
 func guardDaemonAutoStartConfig(cfg config.Config) error {
@@ -548,7 +539,7 @@ func daemonAutostartDisabled() bool {
 
 // transportFromRuntime builds the HTTP transport a CLI client uses to reach a
 // resolved daemon runtime.
-func transportFromRuntime(rt *DaemonRuntime) transport {
+func transportFromRuntime(rt *runtimestate.DaemonRuntime) transport {
 	return transport{
 		Mode:       transportHTTP,
 		URL:        urlFromDaemonRuntime(rt),
@@ -562,7 +553,7 @@ func transportFromRuntime(rt *DaemonRuntime) transport {
 // to reach the daemon described by rt, including its base path.
 // Bind-all addresses are mapped to loopback. IPv6 hosts are bracketed via
 // net.JoinHostPort so the URL is well-formed.
-func urlFromDaemonRuntime(rt *DaemonRuntime) string {
+func urlFromDaemonRuntime(rt *runtimestate.DaemonRuntime) string {
 	host := rt.Host
 	switch host {
 	case "", "0.0.0.0":

@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -182,7 +183,7 @@ func applyServeMemoryLimit(setLimit func(int64) int64) {
 func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restartPort int) error {
 	hosted := cfg.HostedRawMode()
 	parser.SetAllowProtectedPathProbes(cfg.ScanProtectedPaths)
-	cfg.PersistentDaemon = !runningAsBackgroundChild() || os.Getenv(persistentDaemonEnvVar) == "true"
+	cfg.PersistentDaemon = !runtimestate.RunningAsBackgroundChild() || os.Getenv(persistentDaemonEnvVar) == "true"
 	previousLog := log.Writer()
 	if writer := setupDebugLogWriter(cfg.DataDir); writer != nil {
 		defer func() { log.SetOutput(previousLog); _ = writer.Close() }()
@@ -213,7 +214,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if cfg.RequireAuth {
 		// Startup output may be captured by service managers or log files,
 		// so never write the bearer token itself.
-		if cfg.AuthToken != "" && !runningAsBackgroundChild() {
+		if cfg.AuthToken != "" && !runtimestate.RunningAsBackgroundChild() {
 			fmt.Println("Auth enabled. Token is configured.")
 		}
 	}
@@ -222,7 +223,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		&cfg,
 		serveReplacementOptions{
 			Replace:            opts.ReplaceDaemon,
-			TakeOverBackground: !runningAsBackgroundChild(),
+			TakeOverBackground: !runtimestate.RunningAsBackgroundChild(),
 		},
 	)
 	if err != nil {
@@ -237,13 +238,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// Acquire the daemon start lock immediately after config setup,
 	// before opening the DB, so token-use never sees a window
 	// with no lock and no runtime record during startup.
-	if err := MarkDaemonStarting(ctx, cfg.DataDir); err != nil {
+	if err := runtimestate.MarkDaemonStarting(ctx, cfg.DataDir); err != nil {
 		return fmt.Errorf("acquiring daemon startup lock: %w", err)
 	}
-	defer UnmarkDaemonStarting(cfg.DataDir)
-	startupProgress := newStartupStateWriter(cfg.DataDir, time.Now)
-	startupProgress.state.Persistent = cfg.PersistentDaemon
-	startupProgress.state.IdleTimeout = effectiveDaemonIdleTimeout(cfg).String()
+	defer runtimestate.UnmarkDaemonStarting(cfg.DataDir)
+	startupProgress := runtimestate.NewStartupStateWriter(cfg.DataDir, time.Now)
+	startupProgress.State.Persistent = cfg.PersistentDaemon
+	startupProgress.State.IdleTimeout = effectiveDaemonIdleTimeout(cfg).String()
 
 	ctx, requestRestart := context.WithCancelCause(ctx)
 	defer requestRestart(nil)
@@ -700,7 +701,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			return ""
 		}),
 		server.WithDaemonPersistence(func() error {
-			err := publishPersistentDaemon(cfg.DataDir)
+			err := runtimestate.PublishPersistentDaemon(cfg.DataDir)
 			if err == nil || errors.Is(err, atomicfile.ErrPublished) {
 				err = errors.Join(err, os.Setenv(persistentDaemonEnvVar, "true"))
 			}
@@ -891,7 +892,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// is active" marker so token-use doesn't start a competing
 	// on-demand sync against our live DB.
 	if recordPath, sfErr := writeDaemonRuntimeWithAuthAndNoSync(
-		&daemonLifetime{Persistent: rt.Cfg.PersistentDaemon, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
+		&runtimestate.DaemonLifetime{Persistent: rt.Cfg.PersistentDaemon, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
 		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, buildinfo.Version, rt.PublicURL, false,
 		rt.Cfg.RequireAuth, rt.Cfg.NoSync, restartExplicitPort,
 		rt.Caddy.Pid(),
@@ -902,11 +903,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		)
 	} else {
 		runtimeRecordDataDir = rt.Cfg.DataDir
-		UnmarkDaemonStarting(rt.Cfg.DataDir)
+		runtimestate.UnmarkDaemonStarting(rt.Cfg.DataDir)
 		recordWatchDone := make(chan struct{})
 		go func() {
 			defer close(recordWatchDone)
-			watchRuntimeRecord(ctx, recordPath, runtimeRecordCheckInterval, func() { requestRestart(nil) })
+			runtimestate.WatchRuntimeRecord(ctx, recordPath, runtimestate.RuntimeRecordCheckInterval, func() { requestRestart(nil) })
 		}()
 		defer func() { requestRestart(nil); <-recordWatchDone }()
 	}
@@ -1220,7 +1221,7 @@ func runDeferredStartupSyncFallback(
 // The brief specifies a plain error return; it returns the result too so the
 // caller can pass the worker's discovery outcome to RecordStartupReconciled.
 func runStartupSyncViaWorker(
-	ctx context.Context, cfg config.Config, progress *startupStateWriter,
+	ctx context.Context, cfg config.Config, progress *runtimestate.StartupStateWriter,
 ) (workerResult, error) {
 	t := time.Now()
 	resyncAnnounced := false
@@ -1240,7 +1241,7 @@ func runStartupSyncViaWorker(
 			} else {
 				databaseProgress.Print(p)
 			}
-			progress.SetPhaseDetail("opening database", startupProgressDetail(p))
+			progress.SetPhaseDetail("opening database", runtimestate.StartupProgressDetail(p))
 			return
 		}
 		databaseProgress.Finish()
@@ -1535,7 +1536,7 @@ func pathWithinRoot(path, root string) bool {
 // reported failure is surfaced without re-running.
 func newForegroundSyncRunner(
 	daemonCtx context.Context,
-	cfg config.Config, engine *sync.Engine, database *db.DB, lock *writeOwnerLock,
+	cfg config.Config, engine *sync.Engine, database *db.DB, lock *runtimestate.WriteOwnerLock,
 ) server.LocalSyncRunner {
 	return func(
 		ctx context.Context, progress func(sync.Progress),
@@ -1835,10 +1836,10 @@ func effectiveDaemonIdleTimeout(cfg config.Config) time.Duration {
 		return 0
 	}
 	timeout := time.Duration(0)
-	if runningAsBackgroundChild() {
+	if runtimestate.RunningAsBackgroundChild() {
 		timeout = cfg.DaemonIdleTimeout
 	}
-	if raw := os.Getenv("AGENTSVIEW_DAEMON_IDLE_TIMEOUT"); runningAsBackgroundChild() && raw != "" {
+	if raw := os.Getenv("AGENTSVIEW_DAEMON_IDLE_TIMEOUT"); runtimestate.RunningAsBackgroundChild() && raw != "" {
 		parsed, err := time.ParseDuration(raw)
 		if err != nil {
 			log.Printf(
@@ -2029,7 +2030,7 @@ func rotateLogFile(path string, limit int64) {
 		return
 	}
 	lockPath := logRotationLockPath(path)
-	lock, err := tryAcquireNamedLock(filepath.Dir(lockPath), filepath.Base(lockPath))
+	lock, err := runtimestate.TryAcquireNamedLock(filepath.Dir(lockPath), filepath.Base(lockPath))
 	if err != nil {
 		return
 	}
@@ -2159,8 +2160,8 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 		if !allowScoped || !database.ScopedUpgradeReadable() {
 			database.Close()
 			err := errors.New("opening read-only database: archive data needs resync")
-			dataDir := writeLockDataDir(cfg)
-			if isExternalDaemonOwnerLockHeld(dataDir) && hasCompatibleWritableDaemon(dataDir) {
+			dataDir := runtimestate.WriteLockDataDir(cfg)
+			if runtimestate.IsExternalDaemonOwnerLockHeld(dataDir) && runtimestate.HasCompatibleWritableDaemon(dataDir) {
 				return nil, upgradeHintedError{fmt.Errorf("%w\n\nTry again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`", err)}
 			}
 			return nil, appendReadOnlyUpgradeHint(ctx, cfg, err)
@@ -2184,8 +2185,8 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 // process is already starting it: a restart then throws away the upgrade that
 // startup is running, so the advice is to wait.
 func appendReadOnlyUpgradeHint(ctx context.Context, cfg config.Config, err error) error {
-	dir := writeLockDataDir(cfg)
-	if !isExternalDaemonStartingReadOnly(ctx, dir) {
+	dir := runtimestate.WriteLockDataDir(cfg)
+	if !runtimestate.IsExternalDaemonStartingReadOnly(ctx, dir) {
 		return appendDaemonRestartUpgradeHint(err)
 	}
 	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, "AgentsView is starting and upgrading this archive. Try again once it's running.")}
@@ -2226,7 +2227,7 @@ func staleClientUpgradeHint() string {
 func openWriteDB(
 	ctx context.Context,
 	cfg config.Config,
-) (*db.DB, *writeOwnerLock, error) {
+) (*db.DB, *runtimestate.WriteOwnerLock, error) {
 	return openWriteDBWith(ctx, cfg, openDB)
 }
 
@@ -2236,14 +2237,14 @@ func openWriteDB(
 func openWriteDBWith(
 	ctx context.Context, cfg config.Config,
 	openArchive func(context.Context, config.Config) (*db.DB, error),
-) (*db.DB, *writeOwnerLock, error) {
+) (*db.DB, *runtimestate.WriteOwnerLock, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
 	}
 	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
 		return nil, nil, err
 	}
-	lock, err := acquireWriteOwnerLock(ctx, writeLockDataDir(cfg))
+	lock, err := runtimestate.AcquireWriteOwnerLock(ctx, runtimestate.WriteLockDataDir(cfg))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2292,24 +2293,24 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 		// releasing the write lock for the pass, so its still-live runtime
 		// record does not mean it owns the archive. The write-owner flock
 		// acquired next is the real guard: if the daemon has not actually
-		// yielded it, acquireWriteOwnerLock refuses.
+		// yielded it, AcquireWriteOwnerLock refuses.
 		return nil
 	}
-	dataDir := writeLockDataDir(cfg)
-	if isExternalDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir, true) {
+	dataDir := runtimestate.WriteLockDataDir(cfg)
+	if runtimestate.IsExternalDaemonStarting(ctx, dataDir) || runtimestate.IsLegacyDaemonStarting(dataDir, true) {
 		return errors.New("local daemon is starting and owns the SQLite archive; " +
 			"refusing to write directly. Retry once it is ready",
 		)
 	}
 	if isBackgroundLaunchActive(dataDir) &&
 		!ownsForegroundServeLaunchLock(dataDir) &&
-		!runningAsBackgroundChild() {
+		!runtimestate.RunningAsBackgroundChild() {
 		return errors.New("local daemon launch is in progress and owns the SQLite archive; " +
 			"refusing to write directly. Retry once it is ready",
 		)
 	}
-	if !hasLiveWritableDaemonRuntime(ctx, dataDir, cfg.AuthToken) {
-		if isExternalDaemonOwnerLockHeld(dataDir) {
+	if !runtimestate.HasLiveWritableDaemonRuntime(ctx, dataDir, cfg.AuthToken) {
+		if runtimestate.IsExternalDaemonOwnerLockHeld(dataDir) {
 			return fmt.Errorf(
 				"%s; refusing to write directly. Retry through the daemon or "+
 					"run `agentsview daemon stop` first",
@@ -2318,12 +2319,12 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 		}
 		return nil
 	}
-	// hasLiveWritableDaemonRuntime intentionally ignores API/data
+	// HasLiveWritableDaemonRuntime intentionally ignores API/data
 	// compatibility so direct writers still refuse when any live local
 	// writable daemon owns the archive. FindDaemonRuntime returns only
 	// compatible daemons; incompatible ones fall through to the detailed
 	// error below.
-	if rt := FindDaemonRuntime(ctx, dataDir, cfg.AuthToken); rt != nil && !rt.ReadOnly {
+	if rt := runtimestate.FindDaemonRuntime(ctx, dataDir, cfg.AuthToken); rt != nil && !rt.ReadOnly {
 		return fmt.Errorf(
 			"local daemon at %s owns the SQLite archive; refusing "+
 				"to write directly. Retry through the daemon or run "+
@@ -2332,7 +2333,7 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 		)
 	}
 	reason := cli.ErrLocalDaemonUnreachable.Error()
-	if _, err := FindIncompatibleDaemonRuntime(ctx, dataDir, cfg.AuthToken); err != nil {
+	if _, err := runtimestate.FindIncompatibleDaemonRuntime(ctx, dataDir, cfg.AuthToken); err != nil {
 		reason = err.Error()
 	}
 	return fmt.Errorf(
@@ -2342,22 +2343,12 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 	)
 }
 
-func writeLockDataDir(cfg config.Config) string {
-	if cfg.DataDir != "" {
-		return cfg.DataDir
-	}
-	if cfg.DBPath != "" {
-		return filepath.Dir(cfg.DBPath)
-	}
-	return "."
-}
-
 func acquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func(), error) {
 	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
 		return nil, err
 	}
-	dataDir := writeLockDataDir(cfg)
-	release, acquired, err := tryAcquireDaemonOwnerLock(ctx, dataDir)
+	dataDir := runtimestate.WriteLockDataDir(cfg)
+	release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(ctx, dataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -2371,7 +2362,7 @@ func acquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func()
 		"daemon owner lock %s is held by another writable agentsview daemon; "+
 			"refusing to write directly. Retry through the daemon or run "+
 			"`agentsview daemon stop` first",
-		daemonOwnerLockPath(dataDir),
+		runtimestate.DaemonOwnerLockPath(dataDir),
 	)
 }
 
@@ -2383,7 +2374,7 @@ func acquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func()
 // process exit while the surviving SQLite connection stays open.
 func finishServeWriteOwnership(
 	database *db.DB,
-	writeLock *writeOwnerLock,
+	writeLock *runtimestate.WriteOwnerLock,
 	runtimeRecordDataDir string,
 	releaseOwnerLock func(),
 ) {
@@ -2391,18 +2382,18 @@ func finishServeWriteOwnership(
 		return
 	}
 	if runtimeRecordDataDir != "" {
-		RemoveDaemonRuntime(runtimeRecordDataDir)
+		runtimestate.RemoveDaemonRuntime(runtimeRecordDataDir)
 	}
 	if releaseOwnerLock != nil {
 		releaseOwnerLock()
 	}
 }
 
-func closeWriteDB(database *db.DB, lock *writeOwnerLock) {
+func closeWriteDB(database *db.DB, lock *runtimestate.WriteOwnerLock) {
 	_ = closeWriteDBResult(database, lock)
 }
 
-func closeWriteDBResult(database *db.DB, lock *writeOwnerLock) bool {
+func closeWriteDBResult(database *db.DB, lock *runtimestate.WriteOwnerLock) bool {
 	if database != nil {
 		if err := database.Close(); err != nil {
 			// A failed close means a connection may still hold the SQLite
@@ -2426,7 +2417,7 @@ func closeWriteDBResult(database *db.DB, lock *writeOwnerLock) bool {
 func mustOpenWriteDB(
 	ctx context.Context,
 	cfg config.Config,
-) (*db.DB, *writeOwnerLock) {
+) (*db.DB, *runtimestate.WriteOwnerLock) {
 	database, lock, err := openWriteDB(ctx, cfg)
 	if err != nil {
 		cli.Fatal("opening writable database: %v", err)
@@ -2467,7 +2458,7 @@ func cleanResyncTemp(dbPath string) {
 
 func runInitialSync(
 	ctx context.Context, engine *sync.Engine,
-	startupProgress *startupStateWriter,
+	startupProgress *runtimestate.StartupStateWriter,
 ) sync.SyncStats {
 	fmt.Println("Running initial sync...")
 	t := time.Now()
@@ -2499,7 +2490,7 @@ func noSyncRebuildNotice(noSync, archiveOnly, needsResync bool) string {
 // path -- see resyncCoversSignals.
 func runInitialResync(
 	ctx context.Context, engine *sync.Engine,
-	startupProgress *startupStateWriter,
+	startupProgress *runtimestate.StartupStateWriter,
 ) (bool, sync.SyncStats) {
 	fmt.Println("Data version changed, running full resync...")
 	t := time.Now()
@@ -2631,7 +2622,7 @@ func (p *resyncProgressPrinter) Print(progress sync.Progress) {
 		p.finishCurrent()
 		return
 	}
-	label := resyncProgressLabel(progress)
+	label := runtimestate.ResyncProgressLabel(progress)
 	if label == "" {
 		return
 	}
@@ -2644,10 +2635,10 @@ func (p *resyncProgressPrinter) Print(progress sync.Progress) {
 		}
 		p.inPlace = p.terminal
 		if p.terminal {
-			fmt.Fprintf(p.w, "\r  %s\x1b[K", formatSyncProgress(progress))
+			fmt.Fprintf(p.w, "\r  %s\x1b[K", runtimestate.FormatSyncProgress(progress))
 		} else if p.lastPrint.IsZero() || p.now().Sub(p.lastPrint) >= 5*time.Second ||
 			progress.SessionsDone == progress.SessionsTotal {
-			fmt.Fprintf(p.w, "  %s\n", formatSyncProgress(progress))
+			fmt.Fprintf(p.w, "  %s\n", runtimestate.FormatSyncProgress(progress))
 			p.lastPrint = p.now()
 		}
 		return
@@ -2661,13 +2652,13 @@ func (p *resyncProgressPrinter) Print(progress sync.Progress) {
 			if !p.terminal {
 				fmt.Fprintf(
 					p.w, "  %s...\n",
-					strings.TrimSuffix(resyncProgressDisplayLabel(progress), "."),
+					strings.TrimSuffix(runtimestate.ResyncProgressDisplayLabel(progress), "."),
 				)
 			}
 		}
 		p.inPlace = p.terminal
 		if p.terminal {
-			fmt.Fprintf(p.w, "\r  %s\x1b[K", formatSyncProgress(progress))
+			fmt.Fprintf(p.w, "\r  %s\x1b[K", runtimestate.FormatSyncProgress(progress))
 		}
 		return
 	}
@@ -2681,7 +2672,7 @@ func (p *resyncProgressPrinter) Print(progress sync.Progress) {
 	p.inPlace = false
 	fmt.Fprintf(
 		p.w, "  %s...\n",
-		strings.TrimSuffix(resyncProgressDisplayLabel(progress), "."),
+		strings.TrimSuffix(runtimestate.ResyncProgressDisplayLabel(progress), "."),
 	)
 }
 
@@ -2692,7 +2683,7 @@ func (p *resyncProgressPrinter) printFinalInPlaceProgress(progress sync.Progress
 	if progress.Detail == "" {
 		progress.Detail = p.label
 	}
-	fmt.Fprintf(p.w, "\r  %s\x1b[K", formatSyncProgress(progress))
+	fmt.Fprintf(p.w, "\r  %s\x1b[K", runtimestate.FormatSyncProgress(progress))
 }
 
 func (p *resyncProgressPrinter) Finish() {
@@ -2724,20 +2715,6 @@ func (p *resyncProgressPrinter) endCurrent(outcome string) {
 	p.started = time.Time{}
 	p.inPlace = false
 	p.lastPrint = time.Time{}
-}
-
-func resyncProgressLabel(p sync.Progress) string {
-	return p.Detail
-}
-
-func resyncProgressDisplayLabel(p sync.Progress) string {
-	if p.Detail == "" {
-		return ""
-	}
-	if p.Hint == "" {
-		return p.Detail
-	}
-	return p.Detail + " - " + p.Hint
 }
 
 // formatAnomalySummary renders the parser/sanitizer anomaly section of a
@@ -2828,21 +2805,11 @@ func sanitizeBreakdownLines(s sync.SanitizeStats) []string {
 	return out
 }
 
-// startupProgressDetail renders a one-line sync progress snapshot for
-// the startup state file: the counted progress line when available,
-// otherwise the bare resync step label.
-func startupProgressDetail(p sync.Progress) string {
-	if detail := formatSyncProgress(p); detail != "" {
-		return detail
-	}
-	return resyncProgressDisplayLabel(p)
-}
-
 func writeSyncProgress(w io.Writer, terminal bool, p sync.Progress) bool {
 	if !terminal {
 		return false
 	}
-	if detail := formatSyncProgress(p); detail != "" {
+	if detail := runtimestate.FormatSyncProgress(p); detail != "" {
 		fmt.Fprintf(w, "\r  %s\x1b[K", detail)
 		return true
 	}
@@ -2854,50 +2821,6 @@ func newSyncProgressPrinter(w io.Writer) sync.ProgressFunc {
 	return func(p sync.Progress) {
 		writeSyncProgress(w, terminal, p)
 	}
-}
-
-func formatSyncProgress(p sync.Progress) string {
-	if p.Detail != "" {
-		detail := p.Detail
-		if p.BytesDone > 0 || p.BytesTotal > 0 {
-			detail = fmt.Sprintf("%s: %s", detail, formatByteProgress(p))
-		}
-		if p.SessionsTotal > 0 {
-			if p.Phase == sync.PhaseFinalizing {
-				detail = fmt.Sprintf("%s: %d/%d sessions checked (%.0f%%)",
-					detail, p.SessionsDone, p.SessionsTotal, p.Percent())
-			} else {
-				detail = fmt.Sprintf(
-					"%s: %d/%d sessions (%.0f%%) · %d messages",
-					detail, p.SessionsDone, p.SessionsTotal,
-					p.Percent(), p.MessagesIndexed,
-				)
-			}
-		}
-		if p.Hint != "" {
-			detail += " - " + p.Hint
-		}
-		return detail
-	}
-	if p.SessionsTotal > 0 {
-		return fmt.Sprintf(
-			"%d/%d sessions (%.0f%%) · %d messages",
-			p.SessionsDone, p.SessionsTotal,
-			p.Percent(), p.MessagesIndexed,
-		)
-	}
-	return ""
-}
-
-func formatByteProgress(p sync.Progress) string {
-	if p.BytesTotal > 0 {
-		return fmt.Sprintf(
-			"%s/%s (%.0f%%)",
-			formatBytes(p.BytesDone), formatBytes(p.BytesTotal),
-			float64(p.BytesDone)/float64(p.BytesTotal)*100,
-		)
-	}
-	return formatBytes(p.BytesDone)
 }
 
 // fileWatcher holds the controls of a started file watcher. A watcher that
@@ -3750,7 +3673,7 @@ func startPeriodicSync(
 	ingestion *daemonIngestion,
 	engine *sync.Engine,
 	database *db.DB,
-	lock *writeOwnerLock,
+	lock *runtimestate.WriteOwnerLock,
 	idleTracker *server.IdleTracker,
 	validRemotes bool,
 	emitter sync.Emitter,
@@ -3805,7 +3728,7 @@ func startArchiveAudit(
 	cfg config.Config,
 	engine *sync.Engine,
 	database *db.DB,
-	lock *writeOwnerLock,
+	lock *runtimestate.WriteOwnerLock,
 	idleTracker *server.IdleTracker,
 	emitter sync.Emitter,
 	startupReady chan struct{},
@@ -3941,7 +3864,7 @@ func runArchiveAudit(
 	cfg config.Config,
 	engine *sync.Engine,
 	database *db.DB,
-	lock *writeOwnerLock,
+	lock *runtimestate.WriteOwnerLock,
 	emitter sync.Emitter,
 	startupReady chan struct{},
 ) error {

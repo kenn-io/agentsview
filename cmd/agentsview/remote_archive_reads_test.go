@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -85,18 +87,18 @@ func TestRemoteArchiveCommandsReadOnlyServer(t *testing.T) {
 
 func TestUsageStatuslineStaysLocalWithSavedRemote(t *testing.T) {
 	isolateDirectCLISources(t)
-	dir := newAgentDataDir(t)
+	dir := clitest.NewAgentDataDir(t)
 	clearSavedRemoteEnv(t)
 	var localHits atomic.Int64
-	localDaemon := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	localDaemon := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/usage/summary" {
 			localHits.Add(1)
-			writeJSONResponse(w, `{"daily":[],"totals":{"totalCost":{"microdollars":123000}}}`)
+			clitest.WriteJSONResponse(w, `{"daily":[],"totals":{"totalCost":{"microdollars":123000}}}`)
 			return
 		}
 		http.NotFound(w, r)
 	})
-	registerTestRuntime(t, dir, localDaemon.URL, false)
+	runtimetest.RegisterTestRuntime(t, dir, localDaemon.URL, false)
 	hub, hubHits := countingHub(t, nil)
 	t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
 	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
@@ -159,11 +161,11 @@ func TestRemoteStatsCapabilityAndHubCredentials(t *testing.T) {
 }
 
 func TestRemoteLocalOnlyNoticePreservesOutput(t *testing.T) {
-	seedScopedConfigArchive(t)
+	clitest.SeedScopedConfigArchive(t)
 	isolateAgentHomes(t, t.TempDir())
 	database, err := db.Open(t.Context(), filepath.Join(os.Getenv("AGENTSVIEW_DATA_DIR"), "sessions.db"))
 	require.NoError(t, err)
-	seedUsageDailyExportMetadataFixture(t, database, fallbackPricedModel(t))
+	clitest.SeedUsageDailyExportMetadataFixture(t, database, clitest.FallbackPricedModel(t))
 	require.NoError(t, database.Close())
 	for _, args := range [][]string{{"export", "sessions", "--format", "json"}, {"token-use", "usage-meta-fallback-cost"}} {
 		t.Run(args[0], func(t *testing.T) {
@@ -179,7 +181,7 @@ func TestRemoteLocalOnlyNoticePreservesOutput(t *testing.T) {
 
 func TestRemoteReportPrecedenceFailureAndConflicts(t *testing.T) {
 	t.Run("offline bypasses saved remote while explicit server wins", func(t *testing.T) {
-		seedScopedConfigArchive(t)
+		clitest.SeedScopedConfigArchive(t)
 		isolateAgentHomes(t, t.TempDir())
 		hub, requests := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -202,30 +204,30 @@ func TestRemoteReportPrecedenceFailureAndConflicts(t *testing.T) {
 
 	t.Run("hub failure does not fall back to local archive", func(t *testing.T) {
 		isolateDirectCLISources(t)
-		dir := newAgentDataDir(t)
+		dir := clitest.NewAgentDataDir(t)
 		clearSavedRemoteEnv(t)
 		var localHits atomic.Int64
-		localDaemon := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		localDaemon := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 			localHits.Add(1)
 			switch r.URL.Path {
 			case "/api/v1/usage/summary/stream":
 				w.Header().Set("Content-Type", "text/event-stream")
 				fmt.Fprint(w, "event: done\ndata: {\"daily\":[],\"totals\":{}}\n\n")
 			case "/api/v1/activity/report":
-				writeJSONResponse(w, `{}`)
+				clitest.WriteJSONResponse(w, `{}`)
 			case "/api/v1/projects":
-				writeJSONResponse(w, `{"projects":[]}`)
+				clitest.WriteJSONResponse(w, `{"projects":[]}`)
 			case "/api/v1/sessions":
-				writeJSONResponse(w, `{"sessions":[],"total":0}`)
+				clitest.WriteJSONResponse(w, `{"sessions":[],"total":0}`)
 			case "/api/v1/version":
-				writeJSONResponse(w, `{"api_version":4,"session_stats_available":true}`)
+				clitest.WriteJSONResponse(w, `{"api_version":4,"session_stats_available":true}`)
 			case "/api/v1/session-stats":
-				writeJSONResponse(w, `{}`)
+				clitest.WriteJSONResponse(w, `{}`)
 			default:
 				http.NotFound(w, r)
 			}
 		})
-		registerTestRuntime(t, dir, localDaemon.URL, false)
+		runtimetest.RegisterTestRuntime(t, dir, localDaemon.URL, false)
 		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "unavailable", http.StatusInternalServerError)
 		}))
@@ -241,10 +243,10 @@ func TestRemoteReportPrecedenceFailureAndConflicts(t *testing.T) {
 
 	t.Run("local conflicts with server before dispatch", func(t *testing.T) {
 		isolateDirectCLISources(t)
-		dir := newAgentDataDir(t)
+		dir := clitest.NewAgentDataDir(t)
 		clearSavedRemoteEnv(t)
 		hub, hits := countingHub(t, nil)
-		writeTestConfig(t, dir, "[remote\nurl = '"+hub.URL+"'\n")
+		clitest.WriteTestConfig(t, dir, "[remote\nurl = '"+hub.URL+"'\n")
 		for _, report := range [][]string{{"usage", "daily"}, {"activity", "report"}, {"projects"}, {"health"}, {"stats"}} {
 			args := append(append([]string{}, report...), "--local", "--server", hub.URL)
 			stdout, stderr, code := runSavedRemoteCLI(t, args...)

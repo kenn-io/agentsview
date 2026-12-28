@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 )
 
 // Literal public paths protect the registration boundary, including subtrees
@@ -32,7 +34,7 @@ func TestCommandGroupsCanonicalHelp(t *testing.T) {
 			require.NoError(t, err)
 			require.Empty(t, rest)
 			require.Equal(t, "agentsview "+path, cmd.CommandPath())
-			out, err := executeCommand(root, append(args, "--help")...)
+			out, err := clitest.ExecuteCommand(root, append(args, "--help")...)
 			require.NoError(t, err)
 			assert.Contains(t, out, "agentsview "+path)
 			assert.NotContains(t, out, "deprecated")
@@ -41,8 +43,8 @@ func TestCommandGroupsCanonicalHelp(t *testing.T) {
 }
 
 func TestCommandGroupsRootDiscovery(t *testing.T) {
-	dir := testDataDir(t)
-	help, err := executeCommand(newRootCommand(), "--help")
+	dir := clitest.DataDir(t)
+	help, err := clitest.ExecuteCommand(newRootCommand(), "--help")
 	require.NoError(t, err)
 	assert.Less(t, len(help), 11500, "root help must remain compact")
 	for _, name := range []string{"source", "sync", "project", "report", "replica", "index", "session", "archive", "mcp", "openapi"} {
@@ -62,11 +64,11 @@ func TestCommandGroupsRootDiscovery(t *testing.T) {
 		{"project", "list\t"},
 		{"session", "prune\t"},
 	} {
-		out, err := executeCommand(newRootCommand(), "__complete", tt.prefix, "")
+		out, err := clitest.ExecuteCommand(newRootCommand(), "__complete", tt.prefix, "")
 		require.NoError(t, err)
 		assert.Contains(t, out, tt.want)
 	}
-	out, err := executeCommand(newRootCommand(), "__complete", "")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "__complete", "")
 	require.NoError(t, err)
 	assert.Contains(t, out, "source\t")
 	assert.Contains(t, out, "sync\t")
@@ -116,7 +118,7 @@ func TestCommandGroupsLegacyCatalogKeepsJSONOnStdout(t *testing.T) {
 
 func TestCommandGroupsLegacyNestedWarning(t *testing.T) {
 	t.Setenv("AGENTSVIEW_MODE", "")
-	testDataDir(t)
+	clitest.DataDir(t)
 	var stdout, stderr bytes.Buffer
 	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"raw-sync", "status"}, &stdout, &stderr))
 	assert.Equal(t, "warning: 'raw-sync status' is deprecated; use 'agentsview source raw status' instead\n", stderr.String())
@@ -126,12 +128,12 @@ func TestCommandGroupsLegacyNestedWarning(t *testing.T) {
 func TestCommandGroupsPruneRejectsUnsupportedInheritedFlags(t *testing.T) {
 	for _, flag := range []string{"--server=http://example.invalid", "--server=", "--server-token-file=missing", "--server-token-file=", "--pg", "--pg=false", "--json", "--json=false", "--format=human"} {
 		t.Run(flag, func(t *testing.T) {
-			dir := testDataDir(t)
+			dir := clitest.DataDir(t)
 			for _, args := range [][]string{
 				{"session", "prune", "--yes", flag},
 				{"session", flag, "prune", "--yes"},
 			} {
-				out, err := executeCommand(newRootCommand(), args...)
+				out, err := clitest.ExecuteCommand(newRootCommand(), args...)
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), "session prune only supports the local archive")
 				assert.Empty(t, out)
@@ -143,19 +145,19 @@ func TestCommandGroupsPruneRejectsUnsupportedInheritedFlags(t *testing.T) {
 }
 
 func TestCommandGroupsHealthUsesSessionTransport(t *testing.T) {
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	requests := 0
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/sessions", r.URL.Path)
 		assert.Equal(t, "7", r.URL.Query().Get("limit"))
 		requests++
-		writeJSONResponse(w, `{"sessions":[],"total":0}`)
+		clitest.WriteJSONResponse(w, `{"sessions":[],"total":0}`)
 	})
-	out, err := executeCommand(newRootCommand(), "session", "--server", ts.URL, "--json", "health", "--limit", "7")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "--server", ts.URL, "--json", "health", "--limit", "7")
 	require.NoError(t, err)
 	assert.JSONEq(t, `[]`, out)
 	assert.Equal(t, 1, requests)
-	assertNoLocalSessionsDB(t, dir)
+	clitest.AssertNoLocalSessionsDB(t, dir)
 }
 
 func TestCommandGroupsFlagStateIsIndependent(t *testing.T) {
@@ -175,7 +177,7 @@ func TestCommandGroupsFlagStateIsIndependent(t *testing.T) {
 }
 
 func TestCommandGroupsKeepValidationBeforeStorage(t *testing.T) {
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	for _, tt := range []struct {
 		args []string
 		want string
@@ -184,7 +186,7 @@ func TestCommandGroupsKeepValidationBeforeStorage(t *testing.T) {
 		{[]string{"replica", "pg", "push", "--embed", "--all"}, "--embed cannot be combined with --all"},
 		{[]string{"archive", "diff", "--limit=-1"}, "--limit must be >= 0"},
 	} {
-		_, err := executeCommand(newRootCommand(), tt.args...)
+		_, err := clitest.ExecuteCommand(newRootCommand(), tt.args...)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), tt.want)
 	}
@@ -201,7 +203,7 @@ func TestCommandGroupsKeepHiddenProtocolPaths(t *testing.T) {
 		require.Empty(t, rest)
 		assert.Equal(t, "agentsview "+path, cmd.CommandPath())
 	}
-	out, err := executeCommand(newRootCommand(), "remote-sync", "probe")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "remote-sync", "probe")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "deprecated")
 	assert.NotContains(t, out, "warning")

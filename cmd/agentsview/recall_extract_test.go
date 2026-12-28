@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -110,7 +112,7 @@ func TestRecallExtractCommandsRejectRemoteServer(t *testing.T) {
 	} {
 		args := append(append([]string{}, sub...),
 			"--server", "http://remote:8080")
-		_, err := executeCommand(newRootCommand(), args...)
+		_, err := clitest.ExecuteCommand(newRootCommand(), args...)
 		require.Error(t, err, "%v must not silently ignore --server", sub)
 		assert.Contains(t, err.Error(), "--server",
 			"%v error must name the unsupported flag", sub)
@@ -128,7 +130,7 @@ func TestRecallExtractRunAndStatusEndToEnd(t *testing.T) {
 		Enabled: true, Endpoint: server.URL, Model: "test-model", APIKey: new("sekret"),
 	}))
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "extract", "run", "--format", "json")
 	require.NoError(t, err, "run output: %s", out)
 	var run struct {
@@ -143,7 +145,7 @@ func TestRecallExtractRunAndStatusEndToEnd(t *testing.T) {
 	assert.Equal(t, 2, run.Entries)
 	assert.True(t, run.Active)
 
-	out, err = executeCommand(newRootCommand(),
+	out, err = clitest.ExecuteCommand(newRootCommand(),
 		"recall", "extract", "status", "--format", "json")
 	require.NoError(t, err, "status output: %s", out)
 	var status extract.Status
@@ -162,7 +164,7 @@ func TestRecallExtractProjectFilterCommands(t *testing.T) {
 
 	readStatus := func() extract.Status {
 		t.Helper()
-		out, err := executeCommand(newRootCommand(), "recall", "extract", "status", "--format", "json")
+		out, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "status", "--format", "json")
 		require.NoError(t, err)
 		var status extract.Status
 		require.NoError(t, json.Unmarshal([]byte(out), &status))
@@ -178,16 +180,16 @@ func TestRecallExtractProjectFilterCommands(t *testing.T) {
 	assert.Zero(t, after.EligibleBacklog)
 	assert.Equal(t, 1, after.ProjectExcludedSessions)
 
-	out, err := executeCommand(newRootCommand(), "recall", "extract", "status")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "status")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Sessions excluded by project filter: 1")
-	out, err = executeCommand(newRootCommand(), "recall", "extract", "doctor")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "doctor")
 	require.NoError(t, err)
 	assert.Contains(t, out, "projects: []")
 	assert.Contains(t, out, `exclude_projects: ["proj"]`)
 	assert.Contains(t, out, "probe: ok")
 
-	_, err = executeCommand(newRootCommand(), "recall", "extract", "run", "--session", "extract-session")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "run", "--session", "extract-session")
 	require.ErrorContains(t, err, "excluded by the project filter")
 }
 
@@ -321,7 +323,7 @@ func TestRecallExtractRunRefusesWhenDisabled(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 
-	_, err := executeCommand(newRootCommand(), "recall", "extract", "run")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "run")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "recall.extract")
 }
@@ -334,7 +336,7 @@ func TestRecallExtractRunRejectsNegativeLimit(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "extract", "run", "--limit", "-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "limit")
@@ -347,20 +349,20 @@ func TestRecallExtractRetireRequiresForceForActive(t *testing.T) {
 	writeExtractConfig(t, dataDir, server.URL)
 	seedExtractCLISession(t, dataDir)
 
-	_, err := executeCommand(newRootCommand(), "recall", "extract", "run")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "run")
 	require.NoError(t, err)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "extract", "status", "--format", "json")
 	require.NoError(t, err)
 	var status extract.Status
 	require.NoError(t, json.Unmarshal([]byte(out), &status))
 
-	_, err = executeCommand(newRootCommand(),
+	_, err = clitest.ExecuteCommand(newRootCommand(),
 		"recall", "extract", "retire", status.Fingerprint)
 	require.Error(t, err, "retiring the active generation needs --force")
 
-	_, err = executeCommand(newRootCommand(),
+	_, err = clitest.ExecuteCommand(newRootCommand(),
 		"recall", "extract", "retire", status.Fingerprint, "--force")
 	require.NoError(t, err)
 }
@@ -371,7 +373,7 @@ func TestRecallExtractDoctorProbesTheModel(t *testing.T) {
 	server := extractModelStub(t)
 	writeExtractConfig(t, dataDir, server.URL)
 
-	out, err := executeCommand(newRootCommand(), "recall", "extract", "doctor")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "doctor")
 	require.NoError(t, err, "doctor output: %s", out)
 	assert.Contains(t, out, "Fingerprint:")
 	assert.Contains(t, out, "test-model")
@@ -409,7 +411,7 @@ func TestRecallExtractDoctorSanitizesEndpointErrors(t *testing.T) {
 	t.Cleanup(server.Close)
 	writeExtractConfig(t, dataDir, server.URL)
 
-	_, err := executeCommand(newRootCommand(), "recall", "extract", "doctor")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "doctor")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "probe:")
 	assert.NotContains(t, err.Error(), "\x1b",
@@ -422,7 +424,7 @@ func TestRecallExtractPreviewSubcommandBuildsChunks(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(
+	out, err := clitest.ExecuteCommand(
 		newRootCommand(),
 		"recall", "extract", "preview",
 		"--session", "recall-session",
@@ -531,9 +533,9 @@ func TestRecallExtractRunRefusesWhileOfflineWriterHoldsLock(t *testing.T) {
 	server := extractModelStub(t)
 	writeExtractConfig(t, dataDir, server.URL)
 	seedExtractCLISession(t, dataDir)
-	holdWriteOwnerLockForTest(t, dataDir)
+	runtimetest.HoldWriteOwnerLock(t, dataDir)
 
-	_, err := executeCommand(newRootCommand(), "recall", "extract", "run")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "run")
 	require.Error(t, err,
 		"an extraction pass is a multi-step write and must not overlap "+
 			"another offline writer or a resync database swap")
@@ -607,7 +609,7 @@ func TestRecallExtractDoctorRedactsEndpointCredentials(t *testing.T) {
 	writeExtractConfig(t, dataDir,
 		"http://tester:hunter2@"+parsed.Host)
 
-	out, cmdErr := executeCommand(newRootCommand(), "recall", "extract", "doctor")
+	out, cmdErr := clitest.ExecuteCommand(newRootCommand(), "recall", "extract", "doctor")
 	require.NoError(t, cmdErr, "doctor output: %s", out)
 	assert.Contains(t, out, parsed.Host,
 		"the endpoint host stays visible for diagnostics")

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -19,8 +20,8 @@ import (
 const exportFakeAWSKey = "AKIA" + "7QHWN2DKR4FYPLJM"
 
 func TestExportConversationMessageMasksSecretsUnlessRevealed(t *testing.T) {
-	database := dbtest.OpenTestDBAt(t, filepath.Join(testDataDir(t), "sessions.db"))
-	insertExportSessionsTestSession(t, database, db.Session{
+	database := dbtest.OpenTestDBAt(t, filepath.Join(clitest.DataDir(t), "sessions.db"))
+	clitest.InsertExportSessionsTestSession(t, database, db.Session{
 		ID: "leaky", Project: "sample", Machine: "local", Agent: "claude",
 		MessageCount: 1, UserMessageCount: 1,
 	})
@@ -30,7 +31,7 @@ func TestExportConversationMessageMasksSecretsUnlessRevealed(t *testing.T) {
 	}))
 	require.NoError(t, database.Close())
 
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 	require.NoError(t, err)
 	var page db.ConversationExportResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
@@ -45,7 +46,7 @@ func TestExportConversationMessageMasksSecretsUnlessRevealed(t *testing.T) {
 			"--revision", change.Revision, "--database-id", page.DatabaseID,
 			"--offset", strconv.FormatInt(offset, 10), "--max-bytes", strconv.Itoa(maxBytes),
 		}, extra...)
-		stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), args...)
+		stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)
 		require.NoError(t, err)
 		require.Empty(t, stderr)
 		assert.NotContains(t, stdout, exportFakeAWSKey[4:], "no chunk may carry the unmasked key body")
@@ -86,7 +87,7 @@ func TestExportConversationMessageMasksSecretsUnlessRevealed(t *testing.T) {
 			"export", "conversations", "message", change.SessionID, change.MessageID,
 			"--revision", change.Revision, "--database-id", page.DatabaseID, "--reveal",
 		}
-		stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), args...)
+		stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)
 		require.NoError(t, err)
 		require.Empty(t, stderr)
 		var body db.ConversationMessage

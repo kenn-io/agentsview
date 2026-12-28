@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -146,8 +147,8 @@ func (e *replicaEmbedder) startScheduler(ctx context.Context) error {
 	// Check the lock without waiting: setupVectorServing retries for
 	// several seconds, which would stall every push while a direct build
 	// runs.
-	lock, err := tryAcquireNamedLock(e.source.cfg.DataDir, vectorsWriteLockFile)
-	if _, held := errors.AsType[writeOwnerLockHeldError](err); held {
+	lock, err := runtimestate.TryAcquireNamedLock(e.source.cfg.DataDir, runtimestate.VectorsWriteLockFile)
+	if _, held := errors.AsType[runtimestate.WriteOwnerLockHeldError](err); held {
 		return errEmbedWriteLockHeld
 	}
 	if err != nil {

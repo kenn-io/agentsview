@@ -17,15 +17,12 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/kit/daemon"
 )
-
-// serveStopGraceTimeout bounds how long serve stop waits for a graceful
-// shutdown after signalling before escalating to a forced kill.
-const serveStopGraceTimeout = 10 * time.Second
 
 var stopDaemonRuntimeForUpgrade = stopDaemonRuntimeForUpgradeImpl
 
@@ -76,7 +73,7 @@ func stopWritableDaemonRecordsSafely(
 				fmt.Errorf("pid %d identity changed before signaling", rec.PID),
 			)
 		}
-		if err := ops.stop(rec, serveStopGraceTimeout); err != nil {
+		if err := ops.stop(rec, runtimestate.ServeStopGraceTimeout); err != nil {
 			return partialDaemonStopError(
 				stopped, records[i:], fmt.Errorf("stopping pid %d: %w", rec.PID, err),
 			)
@@ -155,8 +152,8 @@ func pluralSuffix(count int) string {
 // runServeStatus reports whether a server owns this data dir, and where to
 // reach it. It always exits zero; the output distinguishes the states.
 func runServeStatus(ctx context.Context, cfg config.Config) {
-	var readOnly *DaemonRuntime
-	if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil {
+	var readOnly *runtimestate.DaemonRuntime
+	if rt := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil {
 		if rt.ReadOnly {
 			readOnly = rt
 		} else {
@@ -176,7 +173,7 @@ func runServeStatus(ctx context.Context, cfg config.Config) {
 			return
 		}
 	}
-	if rt, compatErr := findIncompatibleWritableDaemonRuntime(ctx,
+	if rt, compatErr := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx,
 		cfg.DataDir, cfg.AuthToken,
 	); rt != nil {
 		for _, line := range serveIncompatibleDaemonStatusLines(rt, compatErr) {
@@ -184,9 +181,9 @@ func runServeStatus(ctx context.Context, cfg config.Config) {
 		}
 		return
 	}
-	if IsDaemonStarting(ctx, cfg.DataDir) {
+	if runtimestate.IsDaemonStarting(ctx, cfg.DataDir) {
 		fmt.Println("agentsview is starting up.")
-		st := readStartupState(cfg.DataDir)
+		st := runtimestate.ReadStartupState(cfg.DataDir)
 		for _, line := range serveStartingStatusLines(st, time.Now()) {
 			fmt.Println(line)
 		}
@@ -201,7 +198,7 @@ func runServeStatus(ctx context.Context, cfg config.Config) {
 		}
 		return
 	}
-	if recs := liveDaemonRecords(ctx, cfg.DataDir); len(recs) > 0 {
+	if recs := runtimestate.LiveDaemonRecords(ctx, cfg.DataDir); len(recs) > 0 {
 		fmt.Printf(
 			"agentsview process running (pid %d) but not responding "+
 				"to health checks.\n",
@@ -216,7 +213,7 @@ func runServeStatus(ctx context.Context, cfg config.Config) {
 // writeStoppedServeLog names serve.log when a background start has left one, so
 // someone whose service has since died can find out why.
 func writeStoppedServeLog(w io.Writer, dataDir string) {
-	path := serveLogPath(dataDir)
+	path := runtimestate.ServeLogPath(dataDir)
 	if _, err := os.Stat(path); err == nil {
 		fmt.Fprintf(w, "Logs: %s\n", path)
 	}
@@ -334,7 +331,7 @@ func rawSyncStatusLines(ctx context.Context, baseURL, authToken string, showUnav
 }
 
 // serveStatusLines renders the human-readable status of a discovered daemon.
-func serveStatusLines(rt *DaemonRuntime) []string {
+func serveStatusLines(rt *runtimestate.DaemonRuntime) []string {
 	lines := []string{
 		"agentsview running at " + urlFromDaemonRuntime(rt),
 	}
@@ -357,7 +354,7 @@ func serveStatusLines(rt *DaemonRuntime) []string {
 		uptime := time.Since(rt.Record.StartedAt).Round(time.Second)
 		lines = append(lines, fmt.Sprintf("  uptime:  %s", uptime))
 	}
-	if rt.collectionOff() {
+	if rt.CollectionOff() {
 		lines = append(lines, "  sync:    off")
 	}
 	if rt.ReadOnly {
@@ -374,7 +371,7 @@ func serveStatusLines(rt *DaemonRuntime) []string {
 // (legacy daemon version, unreadable or mid-write file) yields no
 // extra lines; the state is only trusted while the start lock is
 // held, so staleness needs no handling here.
-func serveStartingStatusLines(st *startupState, now time.Time) []string {
+func serveStartingStatusLines(st *runtimestate.StartupState, now time.Time) []string {
 	if st == nil {
 		return nil
 	}
@@ -404,7 +401,7 @@ func serveStartingStatusLines(st *startupState, now time.Time) []string {
 }
 
 func serveIncompatibleDaemonStatusLines(
-	rt *DaemonRuntime, compatErr error,
+	rt *runtimestate.DaemonRuntime, compatErr error,
 ) []string {
 	decision := serveReplacementDecision{
 		Action:           serveReplacementRefuse,
@@ -427,11 +424,11 @@ func serveIncompatibleDaemonStatusLines(
 // to identify the recorded daemon in the caller's PID namespace. A matching
 // process identity also keeps a hung-but-alive daemon stoppable.
 func runServeStop(ctx context.Context, cfg config.Config) {
-	records, _ := localWritableDaemonRecordsWithFallback(ctx,
+	records, _ := runtimestate.LocalWritableDaemonRecordsWithFallback(ctx,
 		cfg.DataDir, cfg.AuthToken,
 	)
 	if len(records) == 0 {
-		if IsDaemonStarting(ctx, cfg.DataDir) {
+		if runtimestate.IsDaemonStarting(ctx, cfg.DataDir) {
 			cli.Fatal("serve stop: a server is starting; retry once it is ready")
 		}
 		fmt.Println("No agentsview server is running.")
@@ -448,7 +445,7 @@ func runServeStop(ctx context.Context, cfg config.Config) {
 			skipped++
 			continue
 		}
-		if err := stopDaemonProcess(rec, serveStopGraceTimeout); err != nil {
+		if err := stopDaemonProcess(rec, runtimestate.ServeStopGraceTimeout); err != nil {
 			cli.Fatal("serve stop: stopping pid %d: %v", rec.PID, err)
 		}
 		stopOrphanedCaddyChild(rec)
@@ -463,7 +460,7 @@ func runServeStop(ctx context.Context, cfg config.Config) {
 }
 
 func stopDaemonRuntimeForUpgradeImpl(ctx context.Context,
-	cfg config.Config, rt *DaemonRuntime,
+	cfg config.Config, rt *runtimestate.DaemonRuntime,
 ) error {
 	if rt == nil {
 		return nil
@@ -494,22 +491,22 @@ func stopDaemonRuntimeForUpgradeImpl(ctx context.Context,
 			}
 		}
 	}
-	if err := stopDaemonProcess(rt.Record, serveStopGraceTimeout); err != nil {
+	if err := stopDaemonProcess(rt.Record, runtimestate.ServeStopGraceTimeout); err != nil {
 		return fmt.Errorf("stopping pid %d: %w", rt.Record.PID, err)
 	}
 	stopOrphanedCaddyChild(rt.Record)
-	return waitForStoppedDaemonWriter(ctx, cfg)
+	return runtimestate.WaitForStoppedDaemonWriter(ctx, cfg)
 }
 
 func stopWritableDaemonsForUpdate(ctx context.Context,
 	cfg config.Config,
 ) (updateDaemonStopResult, error) {
-	records, _ := localWritableDaemonRecordsWithFallback(ctx,
+	records, _ := runtimestate.LocalWritableDaemonRecordsWithFallback(ctx,
 		cfg.DataDir, cfg.AuthToken,
 	)
 	var result updateDaemonStopResult
 	for _, rec := range records {
-		rt := daemonRuntimeFromRecord(rec)
+		rt := runtimestate.DaemonRuntimeFromRecord(rec)
 		if rt.ReadOnly {
 			continue
 		}
@@ -532,7 +529,7 @@ func stopWritableDaemonsForUpdate(ctx context.Context,
 		}
 		result.Stopped = true
 	}
-	if !result.Stopped && IsDaemonStarting(ctx, cfg.DataDir) {
+	if !result.Stopped && runtimestate.IsDaemonStarting(ctx, cfg.DataDir) {
 		return result, errors.New("agentsview server is starting; retry the update once it is ready")
 	}
 	return result, nil
@@ -559,9 +556,9 @@ func daemonRecordPingConfirmed(
 func probeDaemonRecord(
 	rec daemon.RuntimeRecord, authToken string,
 ) (daemon.PingInfo, bool) {
-	info, err := probeRuntime(
+	info, err := runtimestate.ProbeRuntime(
 		context.Background(), rec, authToken, daemon.ProbeOptions{
-			ExpectedService: daemonService,
+			ExpectedService: runtimestate.DaemonService,
 			Timeout:         500 * time.Millisecond,
 		},
 	)
@@ -572,17 +569,7 @@ func probeDaemonRecord(
 // the same one that wrote the record. Kit's v2 identity takes precedence when
 // present; older records use the persisted create time.
 func processIdentityConfirmed(rec daemon.RuntimeRecord) bool {
-	return runtimeRecordIdentityState(rec) == processCreateTimeMatch
-}
-
-// processCreateTimeMatches reports whether pid's current OS create time equals
-// recordedMillis. This is the compatibility check for startup snapshots,
-// managed children, and records without a Kit v2 identity. The match is exact.
-// An empty or unparseable recordedMillis returns false.
-func processCreateTimeMatches(pid int, recordedMillis string) bool {
-	return processCreateTimeStateForPID(
-		pid, recordedMillis,
-	) == processCreateTimeMatch
+	return runtimestate.RuntimeRecordIdentityState(rec) == runtimestate.ProcessCreateTimeMatch
 }
 
 // stopOrphanedCaddyChild terminates a managed Caddy child recorded in rec if it
@@ -594,7 +581,7 @@ func processCreateTimeMatches(pid int, recordedMillis string) bool {
 // before signalling, so a reused Caddy PID is never touched.
 func stopOrphanedCaddyChild(rec daemon.RuntimeRecord) {
 	if err := stopOrphanedCaddyChildWithWriter(os.Stdout, rec); err != nil {
-		raw := rec.Metadata[runtimeCaddyPID]
+		raw := rec.Metadata[runtimestate.RuntimeCaddyPID]
 		fmt.Printf(
 			"warning: could not stop managed caddy (pid %s): %v\n", raw, err,
 		)
@@ -607,7 +594,7 @@ func stopOrphanedCaddyChild(rec daemon.RuntimeRecord) {
 func stopOrphanedCaddyChildWithWriter(
 	w io.Writer, rec daemon.RuntimeRecord,
 ) error {
-	raw := rec.Metadata[runtimeCaddyPID]
+	raw := rec.Metadata[runtimestate.RuntimeCaddyPID]
 	if raw == "" {
 		return nil
 	}
@@ -618,16 +605,16 @@ func stopOrphanedCaddyChildWithWriter(
 	if !daemon.ProcessAlive(pid) {
 		return nil
 	}
-	caddyCreateTime := rec.Metadata[runtimeCaddyCreateTime]
-	switch processCreateTimeStateForPID(pid, caddyCreateTime) {
-	case processCreateTimeMismatch:
+	caddyCreateTime := rec.Metadata[runtimestate.RuntimeCaddyCreateTime]
+	switch runtimestate.ProcessCreateTimeStateForPID(pid, caddyCreateTime) {
+	case runtimestate.ProcessCreateTimeMismatch:
 		return nil
-	case processCreateTimeUnknown:
+	case runtimestate.ProcessCreateTimeUnknown:
 		return fmt.Errorf(
 			"managed caddy pid %d identity could not be confirmed; refusing to signal it",
 			pid,
 		)
-	case processCreateTimeMatch:
+	case runtimestate.ProcessCreateTimeMatch:
 		// Exact identity authorizes shutdown below.
 	default:
 		return fmt.Errorf(
@@ -636,7 +623,7 @@ func stopOrphanedCaddyChildWithWriter(
 		)
 	}
 	if err := stopDaemonProcess(
-		caddyStopRecord(pid, caddyCreateTime), serveStopGraceTimeout,
+		caddyStopRecord(pid, caddyCreateTime), runtimestate.ServeStopGraceTimeout,
 	); err != nil {
 		return err
 	}
@@ -646,13 +633,13 @@ func stopOrphanedCaddyChildWithWriter(
 
 // caddyStopRecord builds the record used to stop a managed Caddy child. It has
 // no SourcePath, so stopDaemonProcess only signals and waits and removes no
-// record file. The Caddy create time is carried as runtimeCreateTime so
+// record file. The Caddy create time is carried as RuntimeCreateTime so
 // stopDaemonProcess's pre-force-kill identity check guards a Caddy PID that was
 // reused during the grace wait.
 func caddyStopRecord(pid int, createTime string) daemon.RuntimeRecord {
 	return daemon.RuntimeRecord{
 		PID:      pid,
-		Metadata: map[string]string{runtimeCreateTime: createTime},
+		Metadata: map[string]string{runtimestate.RuntimeCreateTime: createTime},
 	}
 }
 
@@ -661,20 +648,20 @@ func caddyStopRecord(pid int, createTime string) daemon.RuntimeRecord {
 // It cleans up the runtime record if the process leaves one behind.
 func stopDaemonProcess(rec daemon.RuntimeRecord, grace time.Duration) error {
 	return stopDaemonProcessWithIdentity(
-		rec, grace, runtimeRecordIdentityState,
+		rec, grace, runtimestate.RuntimeRecordIdentityState,
 	)
 }
 
 func stopDaemonProcessWithIdentity(
 	rec daemon.RuntimeRecord,
 	grace time.Duration,
-	identityStateForRecord func(daemon.RuntimeRecord) processCreateTimeState,
+	identityStateForRecord func(daemon.RuntimeRecord) runtimestate.ProcessCreateTimeState,
 ) error {
 	switch identityStateForRecord(rec) {
-	case processCreateTimeMismatch:
+	case runtimestate.ProcessCreateTimeMismatch:
 		removeRuntimeRecordFile(rec)
 		return nil
-	case processCreateTimeMatch:
+	case runtimestate.ProcessCreateTimeMatch:
 		// Only a matching local process identity authorizes the first signal.
 	default:
 		return processIdentityUnconfirmedError(rec, "before graceful shutdown")
@@ -692,16 +679,16 @@ func stopDaemonProcessWithIdentity(
 	}
 	identityState := identityStateForRecord(rec)
 	switch identityState {
-	case processCreateTimeMismatch:
+	case runtimestate.ProcessCreateTimeMismatch:
 		// The PID is alive but its identity no longer matches the record: the
 		// daemon exited during the grace wait and the PID was reused by an
 		// unrelated process. Do not force-kill the impostor; just drop the
 		// stale record.
 		removeRuntimeRecordFile(rec)
 		return nil
-	case processCreateTimeUnknown:
+	case runtimestate.ProcessCreateTimeUnknown:
 		return processIdentityUnconfirmedError(rec, "after graceful shutdown")
-	case processCreateTimeMatch:
+	case runtimestate.ProcessCreateTimeMatch:
 		// Only an exact identity match authorizes force-kill escalation.
 	default:
 		return processIdentityUnconfirmedError(rec, "after graceful shutdown")
@@ -715,14 +702,14 @@ func stopDaemonProcessWithIdentity(
 	}
 	identityState = identityStateForRecord(rec)
 	switch identityState {
-	case processCreateTimeMismatch:
+	case runtimestate.ProcessCreateTimeMismatch:
 		// The daemon exited after SIGKILL and the PID was reused. The record
 		// is now proven stale, so remove it without signalling the new owner.
 		removeRuntimeRecordFile(rec)
 		return nil
-	case processCreateTimeUnknown:
+	case runtimestate.ProcessCreateTimeUnknown:
 		return processIdentityUnconfirmedError(rec, "after force kill")
-	case processCreateTimeMatch:
+	case runtimestate.ProcessCreateTimeMatch:
 		// The recorded daemon genuinely outlived even SIGKILL. Keep the
 		// runtime record so other commands still see it owns the DB rather
 		// than racing it.
@@ -755,7 +742,7 @@ func waitForProcessExit(pid int, timeout time.Duration) bool {
 		if !daemon.ProcessAlive(pid) {
 			return true
 		}
-		time.Sleep(startProbeTick())
+		time.Sleep(runtimestate.StartProbeTick())
 	}
 	return !daemon.ProcessAlive(pid)
 }

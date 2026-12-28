@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/skills"
 )
 
@@ -38,18 +39,18 @@ func TestAgentSetupReplacesExistingMCP(t *testing.T) {
 		t.Run(tc.agent, func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			fakeAgent(t, tc.agent, "")
+			clitest.FakeAgent(t, tc.agent, "")
 			path := filepath.Join(home, tc.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
 
-			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", tc.agent)
+			out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", tc.agent)
 			require.Error(t, err, out)
 			got, err := os.ReadFile(path)
 			require.NoError(t, err)
 			require.Equal(t, tc.content, string(got))
 
-			out, err = executeCommand(
+			out, err = clitest.ExecuteCommand(
 				newRootCommand(), "agent", "setup", "--agent", tc.agent, "--force")
 			require.NoError(t, err, out)
 			self, err := os.Executable()
@@ -105,7 +106,7 @@ func readMCPEntry(t *testing.T, agent, path string) mcpEntry {
 
 func requireMCPCheckOK(t *testing.T, agent string) {
 	t.Helper()
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", agent, "--check", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", agent, "--check", "--json")
 	var report struct {
 		Rows []struct {
 			Piece  string `json:"piece"`
@@ -123,26 +124,6 @@ func requireMCPCheckOK(t *testing.T, agent string) {
 	}
 	require.True(t, found, out)
 	require.NoError(t, err, out)
-}
-
-func exeSuffix() string {
-	if runtime.GOOS == "windows" {
-		return ".exe"
-	}
-	return ""
-}
-
-// putSelfOnPath makes PATH find the running binary as agentsview.
-func putSelfOnPath(t *testing.T) {
-	t.Helper()
-	self, err := os.Executable()
-	require.NoError(t, err)
-	link := filepath.Join(os.Getenv("PATH"), "agentsview"+exeSuffix())
-	if err := os.Symlink(self, link); err != nil {
-		if err := os.Link(self, link); err != nil {
-			t.Skipf("cannot link the test binary onto PATH: %v", err)
-		}
-	}
 }
 
 func TestAgentSetupRegistersMCPWithReachableCommand(t *testing.T) {
@@ -168,9 +149,9 @@ func TestAgentSetupRegistersMCPWithReachableCommand(t *testing.T) {
 			t.Run(config.agent+" "+tc.name, func(t *testing.T) {
 				home := t.TempDir()
 				setDoctorMemoryTestEnvironment(t, home)
-				fakeAgent(t, config.agent, "")
+				clitest.FakeAgent(t, config.agent, "")
 				if tc.onPath {
-					putSelfOnPath(t)
+					clitest.PutSelfOnPath(t)
 				}
 				path := filepath.Join(home, config.config)
 				if tc.existing != "" {
@@ -178,7 +159,7 @@ func TestAgentSetupRegistersMCPWithReachableCommand(t *testing.T) {
 					require.NoError(t, os.WriteFile(path, []byte(tc.existing), 0o600))
 				}
 
-				out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
+				out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
 				require.NoError(t, err, out)
 				got := readMCPEntry(t, config.agent, path)
 				require.Equal(t, mcpEntry{Command: tc.want, Args: fullArgs}, got)
@@ -202,15 +183,15 @@ func TestAgentSetupMovesItsOwnPathEntryToBareName(t *testing.T) {
 		t.Run(config.agent, func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			fakeAgent(t, config.agent, "")
+			clitest.FakeAgent(t, config.agent, "")
 			path := filepath.Join(home, config.config)
-			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
+			out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
 			require.NoError(t, err, out)
 			require.Equal(t, self, readMCPEntry(t, config.agent, path).Command)
 
 			// The user later puts this binary on PATH.
-			putSelfOnPath(t)
-			out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
+			clitest.PutSelfOnPath(t)
+			out, err = clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
 			require.NoError(t, err, out)
 			require.Equal(t, "agentsview", readMCPEntry(t, config.agent, path).Command)
 			requireMCPCheckOK(t, config.agent)
@@ -223,14 +204,14 @@ func TestAgentSetupMovesRecordedMCPFromOldPath(t *testing.T) {
 		t.Run(config.agent, func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			fakeAgent(t, config.agent, "")
+			clitest.FakeAgent(t, config.agent, "")
 			path := filepath.Join(home, config.config)
-			old := filepath.Join(home, "old-install", "agentsview"+exeSuffix())
+			old := filepath.Join(home, "old-install", "agentsview"+clitest.ExeSuffix())
 			// An earlier release recorded its memory-profile entry at an old path.
 			_, err := agentmcp.Install(agentmcp.Agent(config.agent), agentmcp.InstallOptions{Name: "agentsview", Server: agentmcp.Server{Command: old, Args: []string{"mcp", "--profile", "memory"}}})
 			require.NoError(t, err)
 
-			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
+			out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
 			require.NoError(t, err, out)
 			self, err := os.Executable()
 			require.NoError(t, err)
@@ -249,7 +230,7 @@ func TestAgentSetupRefusesForeignMCPUntilReplaced(t *testing.T) {
 			t.Run(fmt.Sprintf("%s recorded=%t force=%t", config.agent, tc.recorded, tc.force), func(t *testing.T) {
 				home := t.TempDir()
 				setDoctorMemoryTestEnvironment(t, home)
-				fakeAgent(t, config.agent, "")
+				clitest.FakeAgent(t, config.agent, "")
 				path := filepath.Join(home, config.config)
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 				if tc.recorded {
@@ -258,7 +239,7 @@ func TestAgentSetupRefusesForeignMCPUntilReplaced(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(path, []byte(config.foreign), 0o600))
 
-				out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--json")
+				out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--json")
 				require.Error(t, err, out)
 				var report struct {
 					Rows []struct {
@@ -286,7 +267,7 @@ func TestAgentSetupRefusesForeignMCPUntilReplaced(t *testing.T) {
 				} else {
 					args = args[1:]
 				}
-				out, err = executeCommand(newRootCommand(), args...)
+				out, err = clitest.ExecuteCommand(newRootCommand(), args...)
 				require.NoError(t, err, out)
 				requireMCPCheckOK(t, config.agent)
 			})
@@ -296,8 +277,8 @@ func TestAgentSetupRefusesForeignMCPUntilReplaced(t *testing.T) {
 
 func TestAgentSetupFormatJSON(t *testing.T) {
 	setDoctorMemoryTestEnvironment(t, t.TempDir())
-	fakeAgent(t, "claude", "")
-	out, _ := executeCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--check", "--format", "json")
+	clitest.FakeAgent(t, "claude", "")
+	out, _ := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--check", "--format", "json")
 	var report struct {
 		Rows []json.RawMessage `json:"rows"`
 	}
@@ -308,13 +289,13 @@ func TestAgentSetupFormatJSON(t *testing.T) {
 func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
-	fakeAgent(t, "codex", "")
-	putSelfOnPath(t)
+	clitest.FakeAgent(t, "codex", "")
+	clitest.PutSelfOnPath(t)
 	path := filepath.Join(home, ".codex", "config.toml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp']\nenabled_tools = ['get_memory_status']\n"
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
 	require.NoError(t, err, out)
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -324,18 +305,18 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 func TestAgentSetupMovesLegacyMCPAndPreservesOptions(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
-	fakeAgent(t, "codex", "")
+	clitest.FakeAgent(t, "codex", "")
 	path := filepath.Join(home, ".codex", "config.toml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp', '--profile', 'memory']\nenabled_tools = ['get_memory_status']\n"
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex", "--check", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "codex", "--check", "--json")
 	require.Error(t, err, out)
 	require.Contains(t, out, "outdated")
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, config, string(data))
-	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
 	require.NoError(t, err, out)
 	data, err = os.ReadFile(path)
 	require.NoError(t, err)
@@ -349,10 +330,10 @@ func TestAgentSetupForcePreservesOptionsAtOldAbsolutePath(t *testing.T) {
 		t.Run(config.agent, func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			fakeAgent(t, config.agent, "")
+			clitest.FakeAgent(t, config.agent, "")
 			path := filepath.Join(home, config.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-			old := filepath.Join(home, "old-install", "agentsview"+exeSuffix())
+			old := filepath.Join(home, "old-install", "agentsview"+clitest.ExeSuffix())
 			content := fmt.Sprintf("[mcp_servers.agentsview]\ncommand = %q\nargs = ['mcp', '--profile', 'memory']\nenabled_tools = ['get_memory_status']\nstartup_timeout_sec = 45\n", old)
 			if config.agent == "claude" {
 				data, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"agentsview": map[string]any{"type": "stdio", "command": old, "args": []string{"mcp", "--profile", "memory"}, "env": map[string]string{"CUSTOM": "example"}}}})
@@ -360,7 +341,7 @@ func TestAgentSetupForcePreservesOptionsAtOldAbsolutePath(t *testing.T) {
 				content = string(data)
 			}
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--force")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--force")
 			require.NoError(t, err, out)
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
@@ -407,8 +388,8 @@ func TestAgentSetupUpdatesOrProtectsSkillChanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			fakeAgent(t, "claude", "")
-			out, err := executeCommand(
+			clitest.FakeAgent(t, "claude", "")
+			out, err := clitest.ExecuteCommand(
 				newRootCommand(), "skills", "install", "--harness", "claude")
 			require.NoError(t, err, out)
 			path := filepath.Join(skills.TargetDir(skills.HarnessClaude, home), skillFileName)
@@ -427,13 +408,13 @@ func TestAgentSetupUpdatesOrProtectsSkillChanges(t *testing.T) {
 				require.NoError(t, os.Mkdir(codexSkill, 0o700))
 			}
 
-			out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "claude")
+			out, err = clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude")
 			if tc.modified {
 				require.Error(t, err, out)
 				got, readErr := os.ReadFile(path)
 				require.NoError(t, readErr)
 				require.Contains(t, string(got), "custom edit")
-				out, err = executeCommand(
+				out, err = clitest.ExecuteCommand(
 					newRootCommand(), "agent", "setup", "--agent", "claude", "--force")
 			}
 			require.NoError(t, err, out)
@@ -449,13 +430,13 @@ func TestAgentSetupSkillRepairPreservesOtherAgent(t *testing.T) {
 		t.Run(fmt.Sprintf("mcp=%t", withMCP), func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			fakeAgent(t, "claude", "")
-			fakeAgent(t, "codex", "")
+			clitest.FakeAgent(t, "claude", "")
+			clitest.FakeAgent(t, "codex", "")
 			codexConfig := filepath.Join(home, ".codex", "config.toml")
 			original := "[mcp_servers.agentsview]\ncommand = 'custom-codex'\nargs = ['serve']\n"
 			require.NoError(t, os.MkdirAll(filepath.Dir(codexConfig), 0o700))
 			require.NoError(t, os.WriteFile(codexConfig, []byte(original), 0o600))
-			out, err := executeCommand(newRootCommand(), "skills", "install", "--harness", "claude")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install", "--harness", "claude")
 			require.NoError(t, err, out)
 			skill := filepath.Join(skills.TargetDir(skills.HarnessClaude, home), skillFileName)
 			data, err := os.ReadFile(skill)
@@ -466,7 +447,7 @@ func TestAgentSetupSkillRepairPreservesOtherAgent(t *testing.T) {
 			if !withMCP {
 				args = append(args, "--mcp=false")
 			}
-			out, err = executeCommand(newRootCommand(), args...)
+			out, err = clitest.ExecuteCommand(newRootCommand(), args...)
 			require.Error(t, err)
 			var report struct {
 				Rows []struct {
@@ -483,7 +464,7 @@ func TestAgentSetupSkillRepairPreservesOtherAgent(t *testing.T) {
 			if !withMCP {
 				require.Contains(t, repair, "--mcp=false")
 			}
-			out, err = executeCommand(newRootCommand(), repair[1:]...)
+			out, err = clitest.ExecuteCommand(newRootCommand(), repair[1:]...)
 			require.NoError(t, err, out)
 			data, err = os.ReadFile(skill)
 			require.NoError(t, err)
@@ -515,9 +496,9 @@ func TestAgentSetupUsesSkillRemoteEnvironment(t *testing.T) {
 			setDoctorMemoryTestEnvironment(t, home)
 			t.Setenv("AGENTSVIEW_SKILLS_SERVER", tc.server)
 			t.Setenv("AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE", tc.tokenFile)
-			fakeAgent(t, "claude", "")
+			clitest.FakeAgent(t, "claude", "")
 
-			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "claude")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude")
 			if tc.tokenFile != "" {
 				require.Error(t, err, out)
 				require.Contains(t, err.Error(), tc.want)
@@ -545,7 +526,7 @@ func TestSkillsInstallMCPPointer(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
 			if tc.client {
-				fakeAgent(t, "claude", "")
+				clitest.FakeAgent(t, "claude", "")
 			}
 			if tc.config != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(tc.config), 0o600))
@@ -555,7 +536,7 @@ func TestSkillsInstallMCPPointer(t *testing.T) {
 				t.Chdir(t.TempDir())
 				args = append(args, "--project")
 			}
-			out, err := executeCommand(newRootCommand(), args...)
+			out, err := clitest.ExecuteCommand(newRootCommand(), args...)
 			require.NoError(t, err, out)
 			if tc.hint {
 				require.Contains(t, out, "agentsview agent setup")
@@ -577,9 +558,9 @@ func TestAgentSetupWithoutMCP(t *testing.T) {
 			path := filepath.Join(home, tc.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
-			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", tc.agent, "--mcp=false")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", tc.agent, "--mcp=false")
 			require.NoError(t, err, out)
-			out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", tc.agent, "--mcp=false", "--check", "--json")
+			out, err = clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", tc.agent, "--mcp=false", "--check", "--json")
 			require.NoError(t, err, out)
 			var report struct {
 				Rows []struct {
@@ -610,7 +591,7 @@ func TestAgentSetupWithoutMCPWriteErrorAfterRefusal(t *testing.T) {
 	}
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--mcp=false")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--mcp=false")
 	require.NoError(t, err, out)
 	dir := skills.TargetDir(skills.HarnessClaude, home)
 	skill := filepath.Join(dir, skillFileName)
@@ -624,7 +605,7 @@ func TestAgentSetupWithoutMCPWriteErrorAfterRefusal(t *testing.T) {
 	require.NoError(t, os.WriteFile(protected, data, 0o400))
 	require.NoError(t, os.Remove(license))
 	require.NoError(t, os.Symlink(protected, license))
-	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--mcp=false", "--json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--mcp=false", "--json")
 	require.Error(t, err)
 	var report struct {
 		Rows []struct {
@@ -653,7 +634,7 @@ func TestAgentSetupWithoutMCPFormatJSON(t *testing.T) {
 	path := filepath.Join(home, ".claude.json")
 	original := `{"mcpServers":{"agentsview":{"command":"custom"}}}`
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--mcp=false", "--check", "--format", "json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--mcp=false", "--check", "--format", "json")
 	require.Error(t, err)
 	var report struct {
 		Rows []struct {
@@ -685,13 +666,13 @@ func TestSkillsInstallRefusalMessage(t *testing.T) {
 	path := filepath.Join(skills.TargetDir(skills.HarnessClaude, home), skillFileName)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("custom skill"), 0o600))
-	_, err := executeCommand(newRootCommand(), "skills", "install", "--harness", "claude")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install", "--harness", "claude")
 	require.EqualError(t, err, "skills install: 1 target(s) refused; rerun with --force to overwrite")
 }
 
 func TestAgentSetupWithoutMCPRejectsPrint(t *testing.T) {
 	t.Parallel()
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--print")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--print")
 	require.EqualError(t, err, "--print requires MCP setup; remove --mcp=false")
 	require.Empty(t, out)
 }
@@ -706,13 +687,13 @@ func TestAgentSetupWithoutMCPTwoAgentsPartialFailure(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(codexConfig), 0o700))
 	require.NoError(t, os.WriteFile(claudeConfig, []byte(claudeEntry), 0o600))
 	require.NoError(t, os.WriteFile(codexConfig, []byte(codexEntry), 0o600))
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--mcp=false")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--mcp=false")
 	require.NoError(t, err, out)
 	skill := filepath.Join(skills.TargetDir(skills.HarnessClaude, home), skillFileName)
 	data, err := os.ReadFile(skill)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(skill, append(data, []byte("\ncustom edit\n")...), 0o600))
-	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--agent", "codex", "--mcp=false", "--json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--agent", "codex", "--mcp=false", "--json")
 	require.Error(t, err)
 	var report struct {
 		Rows []struct {
@@ -741,7 +722,7 @@ func TestAgentSetupWithoutMCPTwoAgentsPartialFailure(t *testing.T) {
 	require.Equal(t, "agentsview agent setup --mcp=false --agent claude --force", report.Rows[claude].NextStep)
 	args := strings.Fields(report.Rows[claude].NextStep)
 	require.Equal(t, "agentsview", args[0])
-	out, err = executeCommand(newRootCommand(), args[1:]...)
+	out, err = clitest.ExecuteCommand(newRootCommand(), args[1:]...)
 	require.NoError(t, err, out)
 	require.Equal(t, "codex", report.Rows[codex].Agent)
 	require.Equal(t, "ok", report.Rows[codex].State)
@@ -769,8 +750,8 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
 			setupHooks = agentsetup.Hooks
-			fakeAgent(t, tc.agent, "")
-			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), "agentsview"+exeSuffix()), []byte("#!/bin/sh\n"), 0o755))
+			clitest.FakeAgent(t, tc.agent, "")
+			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), "agentsview"+clitest.ExeSuffix()), []byte("#!/bin/sh\n"), 0o755))
 			path := filepath.Join(home, tc.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			require.NoError(t, os.WriteFile(path, []byte(tc.existing), 0o600))
@@ -779,7 +760,7 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 			if !tc.mcp {
 				args = append(args, "--mcp=false")
 			}
-			out, err := executeCommand(newRootCommand(), args...)
+			out, err := clitest.ExecuteCommand(newRootCommand(), args...)
 			if tc.agent == "codex" {
 				// The fake Codex cannot report whether hooks are enabled.
 				require.ErrorContains(t, err, "agent setup is not ready")
@@ -879,15 +860,15 @@ func TestAgentSetupRewritesBareSessionStartHook(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
 			setupHooks = agentsetup.Hooks
-			fakeAgent(t, tc.agent, "")
-			putSelfOnPath(t)
-			link := filepath.Join(os.Getenv("PATH"), "agentsview"+exeSuffix())
+			clitest.FakeAgent(t, tc.agent, "")
+			clitest.PutSelfOnPath(t)
+			link := filepath.Join(os.Getenv("PATH"), "agentsview"+clitest.ExeSuffix())
 			path := filepath.Join(home, tc.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 
 			// Earlier releases registered the hook with the bare name.
 			setup := func() []byte {
-				_, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", tc.agent, "--mcp=false", "--json")
+				_, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", tc.agent, "--mcp=false", "--json")
 				if tc.agent == "codex" {
 					require.ErrorContains(t, err, "agent setup is not ready")
 				} else {
@@ -943,7 +924,7 @@ func hookCommands(v any) string {
 // Use the installed binary's name when exercising legacy hook adoption.
 func setupNamedHookExecutable(t *testing.T, home string) {
 	t.Helper()
-	executable := filepath.Join(home, "agentsview"+exeSuffix())
+	executable := filepath.Join(home, "agentsview"+clitest.ExeSuffix())
 	require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700))
 	setupHooks = func(agent string, opts agenthook.InstallOptions) agentsetup.Item {
 		opts.Executable = executable
@@ -955,7 +936,7 @@ func writeUnrecordedHook(t *testing.T, home, command string) (path string, data 
 	t.Helper()
 	setDoctorMemoryTestEnvironment(t, home)
 	setupNamedHookExecutable(t, home)
-	fakeAgent(t, "claude", "")
+	clitest.FakeAgent(t, "claude", "")
 	path = filepath.Join(home, ".claude", "settings.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	data, err := json.Marshal(map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 10}}}}}})
@@ -970,19 +951,19 @@ func TestAgentSetupAdoptsUnrecordedHook(t *testing.T) {
 	}
 	home := t.TempDir()
 	path, data := writeUnrecordedHook(t, home, "/tmp/other/agentsview memory session-start --hook")
-	out, _ := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--check", "--json")
+	out, _ := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--check", "--json")
 	require.Contains(t, out, `"outdated"`)
 	unchanged, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, data, unchanged)
-	out, err = executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--json")
 	require.NoError(t, err, out)
 	updated, err := os.ReadFile(path)
 	require.NoError(t, err)
 	var decoded any
 	require.NoError(t, json.Unmarshal(updated, &decoded))
 	commands := hookCommands(decoded)
-	require.Contains(t, commands, filepath.Join(home, "agentsview"+exeSuffix()))
+	require.Contains(t, commands, filepath.Join(home, "agentsview"+clitest.ExeSuffix()))
 	require.NotContains(t, commands, "/tmp/other")
 	require.Equal(t, 1, strings.Count(string(updated), `"timeout"`), string(updated))
 }
@@ -993,10 +974,10 @@ func TestAgentSetupRefusesForeignHookUntilReplaced(t *testing.T) {
 	}
 	home := t.TempDir()
 	path, data := writeUnrecordedHook(t, home, "/tmp/other memory session-start --hook")
-	out, _ := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--check", "--json")
+	out, _ := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--check", "--json")
 	require.Contains(t, out, `"foreign"`)
 	require.Contains(t, out, "agentsview agent setup --agent claude --replace --mcp=false")
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--json")
 	require.Error(t, err, out)
 	unchanged, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -1010,9 +991,9 @@ func TestAgentSetupReplaceForeignHookKeepsEditedSkill(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
 	setupNamedHookExecutable(t, home)
-	fakeAgent(t, "claude", "")
+	clitest.FakeAgent(t, "claude", "")
 	path := filepath.Join(home, ".claude", "settings.json")
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--json")
 	require.NoError(t, err, out)
 	skill := filepath.Join(skills.TargetDir(skills.HarnessClaude, home), skillFileName)
 	originalSkill, err := os.ReadFile(skill)
@@ -1026,7 +1007,7 @@ func TestAgentSetupReplaceForeignHookKeepsEditedSkill(t *testing.T) {
 	}}}}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0o600))
-	out, err = executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--replace", "--json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--replace", "--json")
 	require.Error(t, err, out)
 	require.Contains(t, out, "skill files were edited")
 	require.NotContains(t, out, `"foreign"`)
@@ -1036,7 +1017,7 @@ func TestAgentSetupReplaceForeignHookKeepsEditedSkill(t *testing.T) {
 	require.NoError(t, json.Unmarshal(updated, &decoded))
 	commands := hookCommands(decoded)
 	require.NotContains(t, commands, "/tmp/other")
-	require.Contains(t, commands, filepath.Join(home, "agentsview"+exeSuffix()))
+	require.Contains(t, commands, filepath.Join(home, "agentsview"+clitest.ExeSuffix()))
 	gotSkill, err := os.ReadFile(skill)
 	require.NoError(t, err)
 	require.Equal(t, editedSkill, gotSkill)

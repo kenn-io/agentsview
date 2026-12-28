@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -118,11 +119,11 @@ func TestSessionMessagesFlags_RoleTrimsSpacesAndDropsEmpty(t *testing.T) {
 // Direction (flag default "asc"), which would have tripped the
 // around-vs-direction validation on every default `--around` call.
 func TestSessionMessagesAroundNoOtherFlagsSucceeds(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSession(t, dataDir, "s-around", "proj")
 	seedMessages(t, dataDir, "s-around", 12) // ordinals 1..12
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "messages", "s-around", "--around", "5", "--format", "json")
 	require.NoError(t, err, "--around 5 with no other flags must succeed")
 

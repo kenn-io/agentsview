@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package runtimestate_test
 
 import (
 	"encoding/json/v2"
@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/safefileio"
@@ -20,21 +22,21 @@ import (
 func TestDaemonRuntimeFindsLegacyWindowsStartLock(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "daemon.lock")
-	assert.False(t, isExternalDaemonStarting(t.Context(), dir))
+	assert.False(t, runtimestate.IsExternalDaemonStarting(t.Context(), dir))
 	assert.NoFileExists(t, path)
 
-	stdin := startExternalDaemonStartLockHelper(t, path)
-	assert.True(t, isExternalDaemonStarting(t.Context(), dir))
+	stdin := clitest.StartExternalDaemonStartLockHelper(t, path)
+	assert.True(t, runtimestate.IsExternalDaemonStarting(t.Context(), dir))
 
 	require.NoError(t, stdin.Close())
 	require.Eventually(t, func() bool {
-		return !isExternalDaemonStarting(t.Context(), dir)
+		return !runtimestate.IsExternalDaemonStarting(t.Context(), dir)
 	}, 5*time.Second, 10*time.Millisecond, "legacy daemon start lock should be released")
 	assert.FileExists(t, path)
 
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, os.Mkdir(path, 0o700))
-	assert.False(t, isExternalDaemonStarting(t.Context(), dir), "an unopenable lock is not a starting daemon")
+	assert.False(t, runtimestate.IsExternalDaemonStarting(t.Context(), dir), "an unopenable lock is not a starting daemon")
 	assert.DirExists(t, path)
 }
 
@@ -42,7 +44,7 @@ func TestDaemonRuntimeMakesNewDataDirPrivate(t *testing.T) {
 	dir := t.TempDir()
 	require.Error(t, safefileio.ValidatePrivateDir(dir), "temp dirs inherit their parent's DACL")
 
-	IsDaemonActive(t.Context(), dir)
+	runtimestate.IsDaemonActive(t.Context(), dir)
 	assert.NoError(t, safefileio.ValidatePrivateDir(dir))
 }
 
@@ -54,10 +56,10 @@ func TestDaemonRuntimePreservesArchiveChangeTime(t *testing.T) {
 	legacyLock := filepath.Join(dir, "daemon.lock")
 	require.NoError(t, os.WriteFile(legacyLock, nil, 0o600))
 	// An upgraded data directory can contain a record from a crashed daemon.
-	rec := daemon.NewRuntimeRecord(daemonService, "test", daemon.Endpoint{
+	rec := daemon.NewRuntimeRecord(runtimestate.DaemonService, "test", daemon.Endpoint{
 		Network: daemon.NetworkTCP, Address: "127.0.0.1:1",
 	})
-	rec.PID = deadPID(t)
+	rec.PID = clitest.DeadPID(t)
 	legacyPath := filepath.Join(dir, fmt.Sprintf("daemon.%d.json", rec.PID))
 	body, err := json.Marshal(rec)
 	require.NoError(t, err)
@@ -72,12 +74,12 @@ func TestDaemonRuntimePreservesArchiveChangeTime(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("archive content"), 0o600))
 		before[i] = testutil.FileChangeTime(t, path)
 	}
-	IsDaemonActive(t.Context(), dir)
-	FindDaemonRuntime(t.Context(), dir)
-	IsDaemonStarting(t.Context(), dir)
-	_, err = WriteDaemonRuntime(dir, "127.0.0.1", 1, "test", false)
+	runtimestate.IsDaemonActive(t.Context(), dir)
+	runtimestate.FindDaemonRuntime(t.Context(), dir)
+	runtimestate.IsDaemonStarting(t.Context(), dir)
+	_, err = runtimestate.WriteDaemonRuntime(dir, "127.0.0.1", 1, "test", false)
 	require.NoError(t, err)
-	RemoveDaemonRuntime(dir)
+	runtimestate.RemoveDaemonRuntime(dir)
 	for i, path := range paths {
 		assert.Equal(t, before[i], testutil.FileChangeTime(t, path), "%s ChangeTime changed", path)
 	}

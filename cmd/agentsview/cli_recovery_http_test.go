@@ -13,11 +13,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
 func TestCLIRecoveryHTTP(t *testing.T) {
 	isolateDirectCLISources(t)
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
 	for _, tc := range []struct {
 		name, body, kind, message, hint string

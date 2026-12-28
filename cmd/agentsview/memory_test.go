@@ -22,6 +22,9 @@ import (
 	"go.kenn.io/kit/daemon"
 
 	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/skills"
 	"go.kenn.io/agentsview/internal/storage"
@@ -41,7 +44,7 @@ func TestMemorySessionStartUsesPluginEnvironment(t *testing.T) {
 		return nil
 	}
 
-	_, err := executeCommand(newRootCommand(), "memory", "session-start")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "memory", "session-start")
 	require.NoError(t, err)
 	assert.Equal(t, memorySessionStartRequest{
 		Mode: memoryModeHostedContributor, Target: "team",
@@ -63,7 +66,7 @@ func TestMemoryContributorIgnoresMCPReadTargetEnvironment(t *testing.T) {
 		return nil
 	}
 
-	_, err := executeCommand(newRootCommand(), "memory", "session-start")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "memory", "session-start")
 	require.NoError(t, err)
 	assert.Equal(t, memorySessionStartRequest{
 		Mode: memoryModeHostedContributor, Target: "team",
@@ -84,7 +87,7 @@ func TestMemorySessionStartExplicitFlagsOverridePluginEnvironment(t *testing.T) 
 		return nil
 	}
 
-	_, err := executeCommand(newRootCommand(), "memory", "session-start",
+	_, err := clitest.ExecuteCommand(newRootCommand(), "memory", "session-start",
 		"--mode", "local")
 	require.NoError(t, err)
 	assert.Equal(t, memorySessionStartRequest{Mode: memoryModeLocal}, got)
@@ -115,15 +118,15 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 		return errors.New("refresh failed")
 	}
 	// Codex sends a null transcript_path when it keeps no rollout file.
-	codex := `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":null,"model":"m","permission_mode":"default"}`
+	codex := `{"session_id":"` + clitest.ChildSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":null,"model":"m","permission_mode":"default"}`
 	// After a manual compaction, Codex runs the hook with source "compact" only
 	// when the next turn starts. A session closed before then resumes with
 	// source "resume", and the rollout's last conversation record is the
 	// compaction. The resume's own turn has started when the hook runs.
 	codexResume := func(records ...string) string {
-		path := filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+childSessionID+".jsonl")
+		path := filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+clitest.ChildSessionID+".jsonl")
 		require.NoError(t, os.WriteFile(path, []byte(strings.Join(records, "\n")+"\n"), 0o600))
-		return `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"resume","cwd":"/tmp","transcript_path":"` + filepath.ToSlash(path) + `","model":"m","permission_mode":"default"}`
+		return `{"session_id":"` + clitest.ChildSessionID + `","hook_event_name":"SessionStart","source":"resume","cwd":"/tmp","transcript_path":"` + filepath.ToSlash(path) + `","model":"m","permission_mode":"default"}`
 	}
 	userTurn := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}`
 	compacted := `{"type":"compacted","payload":{"message":"","replacement_history":[]}}`
@@ -139,18 +142,18 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 		wantHint      bool
 		mode, pg      string
 	}{
-		{name: "claude compact", payload: sessionStartPayload("compact"), wantHint: true},
+		{name: "claude compact", payload: clitest.SessionStartPayload("compact"), wantHint: true},
 		{name: "codex compact", payload: codex, wantHint: true},
-		{name: "rejected memory mode", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted_reader"},
-		{name: "rejected memory setting", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted-reader", pg: "yes"},
-		{name: "startup", payload: sessionStartPayload("startup")},
+		{name: "rejected memory mode", payload: clitest.SessionStartPayload("compact"), wantHint: true, mode: "hosted_reader"},
+		{name: "rejected memory setting", payload: clitest.SessionStartPayload("compact"), wantHint: true, mode: "hosted-reader", pg: "yes"},
+		{name: "startup", payload: clitest.SessionStartPayload("startup")},
 		{name: "codex resume after manual compaction", payload: codexResume(append([]string{userTurn, compacted}, afterCompaction...)...), wantHint: true},
 		{name: "codex resume after a turn since compaction", payload: codexResume(append([]string{compacted}, append(afterCompaction, userTurn)...)...)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_MEMORY_MODE", tc.mode)
 			t.Setenv("AGENTSVIEW_MEMORY_PG", tc.pg)
-			stubLaunchProcesses(t, fakeProcess{name: "sh"})
+			stubLaunchProcesses(t, clitest.FakeProcess{Name: "sh"})
 			var stdout bytes.Buffer
 			cmd := newMemorySessionStartCommand()
 			cmd.SetArgs([]string{"--hook"})
@@ -164,7 +167,7 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 			}
 			assert.Equal(t, 1, strings.Count(stdout.String(), "\n"))
 			for _, want := range []string{
-				"search_content", `session_id "` + childSessionID + `"`,
+				"search_content", `session_id "` + clitest.ChildSessionID + `"`,
 				"include_active: true", "include_one_shot: true", "include_automated: true",
 			} {
 				assert.Contains(t, stdout.String(), want)
@@ -185,13 +188,13 @@ func TestMemorySessionStartHookRecordsLauncherWithoutServer(t *testing.T) {
 		gotHook = hook
 		return nil
 	}
-	stubLaunchProcesses(t, fakeProcess{name: "sh"},
-		fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
-		fakeProcess{name: "claude"})
+	stubLaunchProcesses(t, clitest.FakeProcess{Name: "sh"},
+		clitest.FakeProcess{Name: "claude", Env: []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID}},
+		clitest.FakeProcess{Name: "claude"})
 
 	cmd := newRootCommand()
 	var stderr bytes.Buffer
-	cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+	cmd.SetIn(strings.NewReader(clitest.SessionStartPayload("startup")))
 	cmd.SetErr(&stderr)
 	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 	require.NoError(t, cmd.Execute())
@@ -203,9 +206,9 @@ func TestMemorySessionStartHookRecordsLauncherWithoutServer(t *testing.T) {
 	database, err := openReadOnlyDB(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
-	link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+	link, err := database.GetSessionExternalParent(t.Context(), clitest.ChildSessionID)
 	require.NoError(t, err)
-	assert.Equal(t, claudeLauncherID, link.ParentSessionID)
+	assert.Equal(t, clitest.ClaudeLauncherID, link.ParentSessionID)
 }
 
 func TestMemoryHookRefreshUsesRunningServer(t *testing.T) {
@@ -213,7 +216,7 @@ func TestMemoryHookRefreshUsesRunningServer(t *testing.T) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
 	var refreshed atomic.Bool
-	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: buildinfo.Version})
+	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: runtimestate.DaemonService, Version: buildinfo.Version})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/memory/refresh" {
 			refreshed.Store(true)
@@ -223,8 +226,8 @@ func TestMemoryHookRefreshUsesRunningServer(t *testing.T) {
 		ping.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	host, port := splitTestServerURL(t, server.URL)
-	writeDaemonRuntimeForTest(t, dir, host, port, buildinfo.Version, false)
+	host, port := clitest.SplitTestServerURL(t, server.URL)
+	runtimetest.WriteDaemonRuntime(t, dir, host, port, buildinfo.Version, false)
 
 	require.NoError(t, requestLocalMemoryRefresh(t.Context(), true))
 	assert.True(t, refreshed.Load())
@@ -238,12 +241,12 @@ func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
 		{"no runtime", func(*testing.T, string) {}},
 		{"starting", func(t *testing.T, dir string) {
 			t.Helper()
-			MarkDaemonStarting(t.Context(), dir)
-			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+			runtimestate.MarkDaemonStarting(t.Context(), dir)
+			t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
 		}},
 		{"unreachable", func(t *testing.T, dir string) {
 			t.Helper()
-			writeUnreachableDaemonRuntime(t, dir, false)
+			runtimetest.WriteUnreachableDaemonRuntime(t, dir, false)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -257,11 +260,11 @@ func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
 }
 
 func TestMemoryHookRefreshReportsIncompatibleServer(t *testing.T) {
-	dir := runtimeTestDir(t)
+	dir := runtimetest.RuntimeTestDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	forbidStartBackgroundServeForTransport(t, "hook must not replace a server")
-	writeLiveRuntime(t, dir, false, withRuntimeVersion("old"), withRuntimeAPIVersion(daemonAPIVersion-1))
-	_, want := findIncompatibleWritableDaemonRuntime(t.Context(), dir)
+	runtimetest.WriteLiveRuntime(t, dir, false, clitest.WithRuntimeVersion("old"), runtimetest.WithRuntimeAPIVersion(runtimestate.DaemonAPIVersion-1))
+	_, want := runtimestate.FindIncompatibleWritableDaemonRuntime(t.Context(), dir)
 	require.Error(t, want)
 	require.EqualError(t, requestLocalMemoryRefresh(t.Context(), true), want.Error())
 }
@@ -336,7 +339,7 @@ func TestMemorySessionStartUsesBoundedContext(t *testing.T) {
 		return nil
 	}
 
-	_, err := executeCommand(newRootCommand(), "memory", "session-start")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "memory", "session-start")
 	require.NoError(t, err)
 	assert.True(t, called)
 }
@@ -354,16 +357,16 @@ func TestMemorySessionStartDisableSwitchSkipsRequest(t *testing.T) {
 	}
 
 	database := stubLaunchArchive(t)
-	stubLaunchProcesses(t, fakeProcess{name: "sh"}, fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}}, fakeProcess{name: "claude"})
+	stubLaunchProcesses(t, clitest.FakeProcess{Name: "sh"}, clitest.FakeProcess{Name: "claude", Env: []string{"CLAUDE_CODE_SESSION_ID=" + clitest.ClaudeLauncherID}}, clitest.FakeProcess{Name: "claude"})
 	cmd := newRootCommand()
-	cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+	cmd.SetIn(strings.NewReader(clitest.SessionStartPayload("startup")))
 	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 	require.NoError(t, cmd.Execute())
-	link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+	link, err := database.GetSessionExternalParent(t.Context(), clitest.ChildSessionID)
 	require.NoError(t, err)
-	assert.Equal(t, claudeLauncherID, link.ParentSessionID)
+	assert.Equal(t, clitest.ClaudeLauncherID, link.ParentSessionID)
 
-	_, err = executeCommand(newRootCommand(), "memory", "session-start", "--mode", "invalid")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "memory", "session-start", "--mode", "invalid")
 	require.ErrorContains(t, err, "unknown --mode")
 }
 
@@ -380,10 +383,10 @@ func TestMemorySessionStartDispatchesHostedModes(t *testing.T) {
 		return nil
 	}
 
-	_, err := executeCommand(newRootCommand(), "memory", "session-start",
+	_, err := clitest.ExecuteCommand(newRootCommand(), "memory", "session-start",
 		"--mode", "hosted-contributor", "--target", "team")
 	require.NoError(t, err)
-	_, err = executeCommand(newRootCommand(), "memory", "session-start",
+	_, err = clitest.ExecuteCommand(newRootCommand(), "memory", "session-start",
 		"--mode", "hosted-reader", "--server", "https://memory.example")
 	require.NoError(t, err)
 
@@ -423,7 +426,7 @@ func TestMemorySessionStartRejectsInvalidModeFlags(t *testing.T) {
 			}
 
 			args := append([]string{"memory", "session-start"}, test.args...)
-			_, err := executeCommand(newRootCommand(), args...)
+			_, err := clitest.ExecuteCommand(newRootCommand(), args...)
 			require.Error(t, err)
 			assert.ErrorContains(t, err, test.want)
 		})

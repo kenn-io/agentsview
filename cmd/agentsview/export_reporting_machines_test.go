@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -18,7 +19,7 @@ import (
 // A copied archive must retain the originating machines before aggregation.
 // Filtering or annotating the already combined totals cannot recover them.
 func TestExportReportingByMachine(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "origin-a"))
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -43,7 +44,7 @@ func TestExportReportingByMachine(t *testing.T) {
 	require.NoError(t, database.Close())
 
 	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
-	stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now),
+	stdout, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now),
 		"export", "day", "--schema-version", "5", "--by-machine", "2026-07-28")
 	require.NoError(t, err)
 	type machineHour struct {
@@ -73,7 +74,7 @@ func TestExportReportingByMachine(t *testing.T) {
 // host's own sessions report as local and the restored history keeps its origin.
 func TestExportReportingByMachineUsesConfiguredReportingMachine(t *testing.T) {
 	const host = "00112233445566778899aabbccddeeff"
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
 		[]byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
@@ -96,7 +97,7 @@ func TestExportReportingByMachineUsesConfiguredReportingMachine(t *testing.T) {
 	require.NoError(t, database.Close())
 
 	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
-	stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now),
+	stdout, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now),
 		"export", "hour", "--schema-version", "5", "--by-machine", "2026-07-28-10")
 	require.NoError(t, err)
 	var hour struct {
@@ -116,7 +117,7 @@ func TestExportReportingByMachineUsesConfiguredReportingMachine(t *testing.T) {
 }
 
 func TestExportReportingCursorAccountHour(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "origin-a"))
 	event := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:04:00Z", Model: "model-b", OutputTokens: 10, ConversationID: "conversation-a"}
@@ -124,14 +125,14 @@ func TestExportReportingCursorAccountHour(t *testing.T) {
 	require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"12": {db.CursorUsageEventDedupKey(event)}}, time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), []db.CursorAccountHour{{UserID: "12", Start: time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)}}))
 	require.NoError(t, database.Close())
 	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
-	legacy, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), "export", "hour", "--schema-version", "6", "--by-machine", "2026-07-28-10")
+	legacy, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now), "export", "hour", "--schema-version", "6", "--by-machine", "2026-07-28-10")
 	require.NoError(t, err)
 	var old struct {
 		Machines map[string]any `json:"machines"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(legacy), &old))
 	assert.Contains(t, old.Machines, "cursor-account:12")
-	out, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), "export", "hour", "--schema-version", "7", "--by-machine", "2026-07-28-10")
+	out, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now), "export", "hour", "--schema-version", "7", "--by-machine", "2026-07-28-10")
 	require.NoError(t, err)
 	var result struct {
 		Machines     map[string]any `json:"machines"`

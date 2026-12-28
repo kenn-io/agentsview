@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -71,8 +72,8 @@ func TestReplicaRecipeQueryWithoutConfig(t *testing.T) {
 	t.Cleanup(endpoint.Close)
 
 	// Workstation: build with [vector] and push to PostgreSQL.
-	workstation := vectorTestConfig(t.TempDir())
-	workstation.Vector.Embeddings = publishedRecipeConfig("published-model")
+	workstation := clitest.VectorTestConfig(t.TempDir())
+	workstation.Vector.Embeddings = clitest.PublishedRecipeConfig("published-model")
 	workstation.Vector.Embeddings.Servers = map[string]config.VectorEmbeddingsServerConfig{
 		"local": {Endpoint: endpoint.URL + "/v1", BatchSize: 8, Concurrency: 1, Timeout: "10s", MaxRetries: 1},
 	}

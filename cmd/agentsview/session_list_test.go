@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -31,20 +33,20 @@ func TestSessionListIncludeSource(t *testing.T) {
 			s.EndedAt = &activity
 		}
 		seedSessionsWithOpts(t, dataDir,
-			sessionSeed{
-				id: "with-source", project: "proj",
-				mut: func(s *db.Session) {
+			clitest.SessionSeed{
+				ID: "with-source", Project: "proj",
+				Mut: func(s *db.Session) {
 					stableActivity(s)
 					s.FilePath = &sourcePath
 				},
 			},
-			sessionSeed{
-				id: "without-source", project: "proj",
-				mut: stableActivity,
+			clitest.SessionSeed{
+				ID: "without-source", Project: "proj",
+				Mut: stableActivity,
 			},
-			sessionSeed{
-				id: "odd-source", project: "proj",
-				mut: func(s *db.Session) {
+			clitest.SessionSeed{
+				ID: "odd-source", Project: "proj",
+				Mut: func(s *db.Session) {
 					stableActivity(s)
 					s.FilePath = &oddPath
 				},
@@ -69,10 +71,10 @@ func TestSessionListIncludeSource(t *testing.T) {
 	}
 
 	t.Run("enabled", func(t *testing.T) {
-		dataDir := newAgentDataDir(t)
+		dataDir := clitest.NewAgentDataDir(t)
 		seed(t, dataDir)
 
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--format", "json", "--include-source")
 		require.NoError(t, err)
 		sessions := assertSessionList(t, out)
@@ -93,10 +95,10 @@ func TestSessionListIncludeSource(t *testing.T) {
 	})
 
 	t.Run("default", func(t *testing.T) {
-		dataDir := newAgentDataDir(t)
+		dataDir := clitest.NewAgentDataDir(t)
 		seed(t, dataDir)
 
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--format", "json")
 		require.NoError(t, err)
 		for _, session := range assertSessionList(t, out) {
@@ -105,10 +107,10 @@ func TestSessionListIncludeSource(t *testing.T) {
 	})
 
 	t.Run("explicit_false", func(t *testing.T) {
-		dataDir := newAgentDataDir(t)
+		dataDir := clitest.NewAgentDataDir(t)
 		seed(t, dataDir)
 
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--format", "json", "--include-source=false")
 		require.NoError(t, err)
 		for _, session := range assertSessionList(t, out) {
@@ -117,12 +119,12 @@ func TestSessionListIncludeSource(t *testing.T) {
 	})
 
 	t.Run("human", func(t *testing.T) {
-		dataDir := newAgentDataDir(t)
+		dataDir := clitest.NewAgentDataDir(t)
 		seed(t, dataDir)
 
-		without, err := executeCommand(newRootCommand(), "session", "list")
+		without, err := clitest.ExecuteCommand(newRootCommand(), "session", "list")
 		require.NoError(t, err)
-		with, err := executeCommand(newRootCommand(),
+		with, err := clitest.ExecuteCommand(newRootCommand(),
 			"session", "list", "--include-source")
 		require.NoError(t, err)
 		assert.Equal(t, without, with)
@@ -131,8 +133,8 @@ func TestSessionListIncludeSource(t *testing.T) {
 
 func TestSessionListLabelsSkipChildCountsWithExplicitExclusions(t *testing.T) {
 	for _, toggle := range []string{"--include-one-shot=false", "--include-automated=false"} {
-		dataDir := newAgentDataDir(t)
-		seedSessionsWithOpts(t, dataDir, sessionSeed{id: "parent", project: "proj"}, sessionSeed{id: "worker", project: "proj", mut: func(s *db.Session) {
+		dataDir := clitest.NewAgentDataDir(t)
+		seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: "parent", Project: "proj"}, clitest.SessionSeed{ID: "worker", Project: "proj", Mut: func(s *db.Session) {
 			s.ParentSessionID = new("parent")
 			s.RelationshipType = "subagent"
 			s.UserMessageCount = 1
@@ -142,7 +144,7 @@ func TestSessionListLabelsSkipChildCountsWithExplicitExclusions(t *testing.T) {
 				s.SessionKind = "roborev"
 			}
 		}})
-		_, err := executeCommand(newRootCommand(), "session", "label", "worker", "nightly")
+		_, err := clitest.ExecuteCommand(newRootCommand(), "session", "label", "worker", "nightly")
 		require.NoError(t, err)
 		args := []string{"session", "list", "--format", "json", "--label", "nightly", toggle}
 		cmd := newRootCommand()
@@ -161,7 +163,7 @@ func TestSessionListLabelsSkipChildCountsWithExplicitExclusions(t *testing.T) {
 // returned before any service/DB access is attempted (no data dir is set up
 // here): --since resolution runs ahead of resolveService in the command.
 func TestSessionListSinceMutuallyExclusiveWithActiveSince(t *testing.T) {
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--since", "14d",
 		"--active-since", "2024-01-01T00:00:00Z")
 	require.Error(t, err)
@@ -170,7 +172,7 @@ func TestSessionListSinceMutuallyExclusiveWithActiveSince(t *testing.T) {
 }
 
 func TestSessionListSinceRejectsInvalidFormat(t *testing.T) {
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--since", "3x")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid --since")
@@ -180,13 +182,13 @@ func TestSessionListSinceRejectsInvalidFormat(t *testing.T) {
 // --since must narrow results the same way --active-since already does,
 // by resolving to an RFC3339 boundary and threading it through unchanged.
 func TestSessionListSinceFiltersByActivity(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionsWithOpts(t, dataDir,
 		activitySeed("fresh", 2*time.Hour),
 		activitySeed("stale", 20*24*time.Hour),
 	)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--since", "7d", "--format", "json")
 	require.NoError(t, err)
 
@@ -196,14 +198,14 @@ func TestSessionListSinceFiltersByActivity(t *testing.T) {
 // TestSessionListSinceAcceptsAbsoluteDate covers the YYYY-MM-DD form of
 // --since alongside the relative-duration form already covered above.
 func TestSessionListSinceAcceptsAbsoluteDate(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionsWithOpts(t, dataDir,
 		activitySeed("fresh", 2*time.Hour),
 		activitySeed("stale", 20*24*time.Hour),
 	)
 
 	yesterday := time.Now().Add(-24 * time.Hour).Format("2006-01-02")
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--since", yesterday, "--format", "json")
 	require.NoError(t, err)
 
@@ -216,7 +218,7 @@ func TestSessionListSinceAcceptsAbsoluteDate(t *testing.T) {
 // recognize an explicit --since, or a session outside the 15-minute default
 // but inside the requested --since window would be silently dropped.
 func TestSessionListResumeRespectsExplicitSince(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionsWithOpts(t, dataDir,
 		activitySeed("within-since", 2*time.Hour),
 		activitySeed("outside-since", 20*24*time.Hour),
@@ -224,7 +226,7 @@ func TestSessionListResumeRespectsExplicitSince(t *testing.T) {
 
 	// 2 hours ago is well outside --resume's default 15-minute window, so
 	// this would incorrectly return no sessions if --since were overridden.
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--resume", "--since", "1d", "--format", "json")
 	require.NoError(t, err)
 
@@ -232,24 +234,24 @@ func TestSessionListResumeRespectsExplicitSince(t *testing.T) {
 }
 
 func TestSessionListReportsDefaultExclusionsOnStderr(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	daemonURL := seedSessionsWithOpts(t, dataDir,
-		sessionSeed{id: "included", project: "proj"},
-		sessionSeed{id: "child", project: "proj", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "included", Project: "proj"},
+		clitest.SessionSeed{ID: "child", Project: "proj", Mut: func(s *db.Session) {
 			s.ParentSessionID = new("included")
 			s.RelationshipType = "subagent"
 		}},
-		sessionSeed{
-			id:      "one-shot",
-			project: "proj",
-			mut: func(s *db.Session) {
+		clitest.SessionSeed{
+			ID:      "one-shot",
+			Project: "proj",
+			Mut: func(s *db.Session) {
 				s.UserMessageCount = 1
 			},
 		},
-		sessionSeed{
-			id:      "automated",
-			project: "proj",
-			mut: func(s *db.Session) {
+		clitest.SessionSeed{
+			ID:      "automated",
+			Project: "proj",
+			Mut: func(s *db.Session) {
 				msg := "You are a code reviewer. Review this change."
 				s.FirstMessage = &msg
 				s.UserMessageCount = 1
@@ -269,7 +271,7 @@ func TestSessionListReportsDefaultExclusionsOnStderr(t *testing.T) {
 		upstream.ServeHTTP(w, r)
 	}))
 	t.Cleanup(proxy.Close)
-	registerSyncRouteTestRuntime(t, dataDir, proxy.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, proxy.URL)
 
 	root := newRootCommand()
 	var stdout, stderr bytes.Buffer
@@ -325,10 +327,10 @@ func TestResolveSinceFlag_RejectsBothSet(t *testing.T) {
 }
 
 func TestSessionListReportsCombinedDefaultExclusions(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionsWithOpts(t, dataDir,
-		sessionSeed{id: "parent", project: "proj", mut: func(s *db.Session) { s.UserMessageCount = 1 }},
-		sessionSeed{id: "child", project: "proj", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "parent", Project: "proj", Mut: func(s *db.Session) { s.UserMessageCount = 1 }},
+		clitest.SessionSeed{ID: "child", Project: "proj", Mut: func(s *db.Session) {
 			s.ParentSessionID = new("parent")
 			s.RelationshipType = "subagent"
 			s.UserMessageCount = 1
@@ -344,7 +346,7 @@ func TestSessionListReportsCombinedDefaultExclusions(t *testing.T) {
 	assert.Equal(t, "Excluded 2 sessions by default: 1 one-shot, 1 child. Use --include-one-shot --include-automated to include them.\n", stderr.String())
 	visible := decodeCLIJSON[cliSessionList](t, stdout.String())
 	assert.Empty(t, visible.Sessions)
-	out, err := executeCommand(newRootCommand(), "session", "list", "--json", "--include-one-shot", "--include-automated", "--include-children")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "list", "--json", "--include-one-shot", "--include-automated", "--include-children")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"parent", "child"}, sessionListIDs(t, out))
 }
@@ -358,17 +360,17 @@ func TestSessionListChildMembershipWithContinuations(t *testing.T) {
 		{"subagent", true},
 	} {
 		t.Run(fmt.Sprintf("%s/date=%v", tc.relationship, tc.date), func(t *testing.T) {
-			dataDir := newAgentDataDir(t)
+			dataDir := clitest.NewAgentDataDir(t)
 			seedSessionsWithOpts(t, dataDir,
-				sessionSeed{id: "parent", project: "selected", mut: func(s *db.Session) {
+				clitest.SessionSeed{ID: "parent", Project: "selected", Mut: func(s *db.Session) {
 					s.StartedAt = new("2024-06-15T10:00:00Z")
 					s.EndedAt = s.StartedAt
 				}},
-				sessionSeed{id: "other-parent", project: "other", mut: func(s *db.Session) {
+				clitest.SessionSeed{ID: "other-parent", Project: "other", Mut: func(s *db.Session) {
 					s.StartedAt = new("2020-01-01T10:00:00Z")
 					s.EndedAt = s.StartedAt
 				}},
-				sessionSeed{id: "child", project: "selected", mut: func(s *db.Session) {
+				clitest.SessionSeed{ID: "child", Project: "selected", Mut: func(s *db.Session) {
 					s.ParentSessionID = new("parent")
 					s.RelationshipType = tc.relationship
 					s.StartedAt = new("2024-06-15T10:00:00Z")
@@ -379,7 +381,7 @@ func TestSessionListChildMembershipWithContinuations(t *testing.T) {
 				}},
 			)
 			if tc.relationship != "continuation" {
-				seedSessionsWithOpts(t, dataDir, sessionSeed{id: "continuation", project: "selected", mut: func(s *db.Session) {
+				seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: "continuation", Project: "selected", Mut: func(s *db.Session) {
 					s.ParentSessionID = new("other-parent")
 					s.RelationshipType = "continuation"
 					s.StartedAt = new("2024-06-15T10:00:00Z")
@@ -390,7 +392,7 @@ func TestSessionListChildMembershipWithContinuations(t *testing.T) {
 			if tc.date {
 				args = []string{"session", "list", "--json", "--date-from", "2024-01-01", "--include-one-shot", "--include-automated"}
 			}
-			out, err := executeCommand(newRootCommand(), append(args, "--include-children")...)
+			out, err := clitest.ExecuteCommand(newRootCommand(), append(args, "--include-children")...)
 			require.NoError(t, err)
 			assert.ElementsMatch(t, []string{"parent", "child"}, sessionListIDs(t, out))
 		})
@@ -414,16 +416,16 @@ func TestSessionListDefaultExclusionNotice(t *testing.T) {
 }
 
 func TestSessionListOneShotContinuationWithProjectFilter(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionsWithOpts(t, dataDir,
-		sessionSeed{id: "parent", project: "selected"},
-		sessionSeed{id: "other-parent", project: "other"},
-		sessionSeed{id: "continuation", project: "selected", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "parent", Project: "selected"},
+		clitest.SessionSeed{ID: "other-parent", Project: "other"},
+		clitest.SessionSeed{ID: "continuation", Project: "selected", Mut: func(s *db.Session) {
 			s.ParentSessionID = new("other-parent")
 			s.RelationshipType = "continuation"
 			s.UserMessageCount = 1
 		}},
-		sessionSeed{id: "child", project: "selected", mut: func(s *db.Session) {
+		clitest.SessionSeed{ID: "child", Project: "selected", Mut: func(s *db.Session) {
 			s.ParentSessionID = new("parent")
 			s.RelationshipType = "subagent"
 		}},
@@ -443,17 +445,17 @@ func TestSessionListOneShotContinuationWithProjectFilter(t *testing.T) {
 	root.SetArgs(append(args, "--include-one-shot"))
 	require.NoError(t, root.Execute())
 	assert.ElementsMatch(t, []string{"parent", "continuation"}, sessionListIDs(t, stdout.String()))
-	tree, err := executeCommand(newRootCommand(), append(args, "--include-one-shot", "--include-automated", "--include-children")...)
+	tree, err := clitest.ExecuteCommand(newRootCommand(), append(args, "--include-one-shot", "--include-automated", "--include-children")...)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"parent", "child"}, sessionListIDs(t, tree))
 }
 
 func TestSessionListCountsWithEmptyAnnotations(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionsWithOpts(t, dataDir,
-		sessionSeed{id: "visible", project: "proj"},
-		sessionSeed{id: "one-shot", project: "proj", mut: func(s *db.Session) { s.UserMessageCount = 1 }},
-		sessionSeed{id: "child", project: "proj", mut: func(s *db.Session) { s.ParentSessionID = new("visible"); s.RelationshipType = "subagent" }},
+		clitest.SessionSeed{ID: "visible", Project: "proj"},
+		clitest.SessionSeed{ID: "one-shot", Project: "proj", Mut: func(s *db.Session) { s.UserMessageCount = 1 }},
+		clitest.SessionSeed{ID: "child", Project: "proj", Mut: func(s *db.Session) { s.ParentSessionID = new("visible"); s.RelationshipType = "subagent" }},
 	)
 	for _, flag := range []string{"--label", "--pr"} {
 		value := " "
@@ -472,12 +474,12 @@ func TestSessionListCountsWithEmptyAnnotations(t *testing.T) {
 }
 
 func TestSessionListModelFilterAndModelsColumn(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	seedSessionArchiveRows(t, dataDir,
-		sessionSeed{id: "sol-session", project: "proj"},
-		sessionSeed{id: "other-session", project: "proj"},
+	dataDir := clitest.NewAgentDataDir(t)
+	clitest.SeedSessionArchiveRows(t, dataDir,
+		clitest.SessionSeed{ID: "sol-session", Project: "proj"},
+		clitest.SessionSeed{ID: "other-session", Project: "proj"},
 	)
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	for id, model := range map[string]string{"sol-session": "gpt-6.1-sol", "other-session": "claude-opus-5-5"} {
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
@@ -498,7 +500,7 @@ func TestSessionListModelFilterAndModelsColumn(t *testing.T) {
 	assert.Equal(t, "sol-session", list.Sessions[0]["id"])
 	assert.Equal(t, []any{"gpt-6.1-sol"}, list.Sessions[0]["models"])
 
-	out, err := executeCommand(newRootCommand(), "session", "list", "--model", "gpt-6.1-sol")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "list", "--model", "gpt-6.1-sol")
 	require.NoError(t, err)
 	assert.Contains(t, out, "MODELS")
 	assert.Contains(t, out, "gpt-6.1-sol")

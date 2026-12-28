@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -204,7 +206,7 @@ func TestDoSyncRunsArtifactExchangeAfterLocalSync(t *testing.T) {
 	t.Cleanup(func() { runArtifactSyncCLI = original })
 
 	var hadFailures bool
-	output := captureStdout(t, func() {
+	output := clitest.CaptureStdout(t, func() {
 		hadFailures = doSync(t.Context(), SyncConfig{Target: target})
 	})
 
@@ -311,7 +313,7 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	events, unsubscribe := broadcaster.Subscribe()
 	t.Cleanup(unsubscribe)
 
-	embedManager := &fakeEmbedManager{}
+	embedManager := &clitest.FakeEmbedManager{}
 	embedScheduler := newEmbedScheduler(
 		embedManager,
 		time.Millisecond,
@@ -367,9 +369,9 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	case <-time.After(time.Second):
 		require.Fail(t, "artifact import did not notify SSE subscribers")
 	}
-	waitForSchedulerCondition(
+	clitest.WaitForSchedulerCondition(
 		t,
-		func() bool { return embedManager.callCount() == 1 },
+		func() bool { return embedManager.CallCount() == 1 },
 		"artifact import did not notify the embedding scheduler",
 	)
 	select {
@@ -609,7 +611,7 @@ func TestDoSyncDelegatesArtifactExchangeAfterDaemonSync(t *testing.T) {
 	env := newSyncCLIEnv(t)
 	target := filepath.Join(t.TempDir(), "private-target")
 	var order []string
-	ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+	ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 		"/api/v1/sync": func(w http.ResponseWriter, _ *http.Request) {
 			order = append(order, "sync")
 			writeDoneSSE(t, w, agentsync.SyncStats{Synced: 1})
@@ -634,10 +636,10 @@ func TestDoSyncDelegatesArtifactExchangeAfterDaemonSync(t *testing.T) {
 			}
 		},
 	})
-	registerSyncRouteTestRuntime(t, env.DataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, env.DataDir, ts.URL)
 
 	var hadFailures bool
-	output := captureStdout(t, func() {
+	output := clitest.CaptureStdout(t, func() {
 		hadFailures = doSync(t.Context(), SyncConfig{Target: target})
 	})
 
@@ -658,7 +660,7 @@ func TestDaemonExchangeAfterS3ListingFailure(t *testing.T) {
 				event = "event: done\ndata: {\"error_code\":\"s3_listing_failed\",\"error\":\"listing failed\"}\n\n"
 			}
 			var order []string
-			ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+			ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 				route: func(w http.ResponseWriter, _ *http.Request) {
 					order = append(order, "sync")
 					w.Header().Set("Content-Type", "text/event-stream")
@@ -670,7 +672,7 @@ func TestDaemonExchangeAfterS3ListingFailure(t *testing.T) {
 					_, _ = io.WriteString(w, `{"origin":"node-a1b2c3","exported_sessions":1}`)
 				},
 			})
-			registerSyncRouteTestRuntime(t, env.DataDir, ts.URL)
+			runtimetest.RegisterSyncRouteTestRuntime(t, env.DataDir, ts.URL)
 			assert.True(t, doSync(t.Context(), SyncConfig{Target: t.TempDir(), Full: route == "/api/v1/resync"}))
 			assert.Equal(t, []string{"sync", "exchange"}, order)
 		})
