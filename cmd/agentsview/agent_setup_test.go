@@ -57,9 +57,11 @@ func TestAgentSetupReplacesExistingMCP(t *testing.T) {
 			require.NoError(t, err)
 			self, err = filepath.Abs(self)
 			require.NoError(t, err)
-			require.Equal(t,
-				mcpEntry{Command: self, Args: []string{"mcp"}, Env: map[string]string{"AGENTSVIEW_DATA_DIR": home}},
-				readMCPEntry(t, tc.agent, path))
+			want := mcpEntry{Command: self, Args: []string{"mcp"}}
+			if tc.agent == "codex" {
+				want.Env = map[string]string{"AGENTSVIEW_DATA_DIR": home}
+			}
+			require.Equal(t, want, readMCPEntry(t, tc.agent, path))
 		})
 	}
 }
@@ -335,6 +337,9 @@ func TestAgentSetupMCPDataDir(t *testing.T) {
 	requireMCPCheckOK(t, "codex")
 
 	t.Setenv("AGENTSVIEW_DATA_DIR", "moved")
+	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex", "--check", "--json")
+	require.Error(t, err, out)
+	require.Contains(t, out, "outdated")
 	setup()
 	moved, err := filepath.Abs("moved")
 	require.NoError(t, err)

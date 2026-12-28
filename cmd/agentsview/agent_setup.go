@@ -142,7 +142,7 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 	if !withMCP {
 		return []agentsetup.Item{skill, hooks}, nil
 	}
-	server, err := agentsviewMCPServer()
+	server, err := agentsviewMCPServer(agent)
 	if err != nil {
 		return nil, err
 	}
@@ -285,9 +285,9 @@ var setupHooks = agentsetup.Hooks
 // moves it to the first.
 var setupMCPArgs = [][]string{{"mcp"}, {"mcp", "--profile", "memory"}}
 
-func agentsviewMCPServer() (agentmcp.Server, error) {
+func agentsviewMCPServer(agent string) (agentmcp.Server, error) {
 	server := agentsviewMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
-	if !config.HasDataDirOverride() {
+	if agent != "codex" || !config.HasDataDirOverride() {
 		return server, nil
 	}
 	dir, err := config.ResolveDataDir()

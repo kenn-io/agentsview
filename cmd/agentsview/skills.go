@@ -87,7 +87,7 @@ func newSkillsInstallCommand() *cobra.Command {
 				if _, err := exec.LookPath(agent); err != nil {
 					continue
 				}
-				server, err := agentsviewMCPServer()
+				server, err := agentsviewMCPServer(agent)
 				if err != nil {
 					continue
 				}
