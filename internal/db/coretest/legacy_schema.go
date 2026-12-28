@@ -3,30 +3,31 @@ package coretest
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 )
 
+// RequireIndexColumns checks every column of an index in order. An expression
+// has no column name and counts as "(expression)", so it cannot go unnoticed.
 func RequireIndexColumns(
 	t *testing.T, d *db.DB, index string, want []string,
 ) {
 	t.Helper()
 
 	rows, err := d.Reader().Query(t.Context(), `
-		SELECT name FROM pragma_index_info(?) WHERE name IS NOT NULL ORDER BY seqno
+		SELECT COALESCE(name, '(expression)') FROM pragma_index_info(?) ORDER BY seqno
 	`, index)
-	require.NoError(t, err)
+	require.NoError(t, err, "read columns of index %s", index)
 	defer rows.Close()
 
 	var got []string
 	for rows.Next() {
 		var column string
-		require.NoError(t, rows.Scan(&column))
+		require.NoError(t, rows.Scan(&column), "scan column of index %s", index)
 		got = append(got, column)
 	}
-	require.NoError(t, rows.Err())
-	assert.Equal(t, want, got)
+	require.NoError(t, rows.Err(), "iterate columns of index %s", index)
+	require.Equal(t, want, got, "index %s columns", index)
 }
 
 const V06LegacySchema = `

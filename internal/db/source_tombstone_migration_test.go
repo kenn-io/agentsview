@@ -91,19 +91,8 @@ func assertSourceTombstoneSchema(t *testing.T, d *db.DB) {
 	).Scan(&sourceMissingColumns))
 	assert.Equal(t, 1, sourceMissingColumns)
 
-	rows, err := d.Reader().Query(t.Context(),
-		"SELECT name FROM pragma_index_info('idx_sessions_agent_file_path_active') ORDER BY seqno",
-	)
-	require.NoError(t, err)
-	defer rows.Close()
-	var columns []string
-	for rows.Next() {
-		var column string
-		require.NoError(t, rows.Scan(&column))
-		columns = append(columns, column)
-	}
-	require.NoError(t, rows.Err())
-	assert.Equal(t, []string{"agent", "file_path", "id"}, columns)
+	coretest.RequireIndexColumns(t, d, "idx_sessions_agent_file_path_active",
+		[]string{"agent", "file_path", "id"})
 	var indexSQL string
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT sql FROM sqlite_master

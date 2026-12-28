@@ -33,9 +33,9 @@ rebuild the core and its tests.
   builds on `usagedb`, and `exportdb` on `analyticsdb`.
 - Code that changes rows in the same transaction as a session write stays in the
   core, even when an area reads those rows.
-- Tests of an area open archives with `internal/db/coretest`. Tests inside
-  `package db` cannot import it and use their own `testDB` and `testDBAtPath`.
-  Tests that need the whole archive or the sync engine belong in
+- Tests of the core and of an area open archives with `internal/db/coretest`.
+  Package `db` cannot import it, so a core test that needs it belongs in package
+  `db_test`. Tests that need the whole archive or the sync engine belong in
   `internal/archivedb`. `internal/dbtest` serves packages above it.
 
 ## SQLite Archive

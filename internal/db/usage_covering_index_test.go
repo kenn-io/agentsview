@@ -38,19 +38,8 @@ func TestUsageIndexesConcurrentRepair(t *testing.T) {
 	for err := range errors {
 		require.NoError(t, err)
 	}
-	rows, err := database.Reader().Query(t.Context(),
-		`SELECT name FROM pragma_index_info('idx_messages_usage_session_covering')
-		 ORDER BY seqno`)
-	require.NoError(t, err)
-	defer rows.Close()
-	var columns []string
-	for rows.Next() {
-		var column string
-		require.NoError(t, rows.Scan(&column))
-		columns = append(columns, column)
-	}
-	require.NoError(t, rows.Err())
-	assert.Equal(t, db.UsageSessionCoveringIndexColumnsForTest, columns)
+	coretest.RequireIndexColumns(t, database,
+		"idx_messages_usage_session_covering", db.UsageSessionCoveringIndexColumnsForTest)
 }
 
 func TestUsageIndexesMigration(t *testing.T) {
@@ -104,24 +93,11 @@ func TestUsageIndexesMigration(t *testing.T) {
 	requireIndexPresence(t, path, "idx_messages_usage_session_covering", 1)
 	requireIndexPresence(t, path, "idx_messages_usage_timestamp", 1)
 
-	rows, err := d.Reader().Query(t.Context(),
-		`SELECT name FROM pragma_index_info('idx_messages_usage_session_covering')
-		 ORDER BY seqno`,
-	)
-	coretest.RequireNoError(t, err, "read migrated covering columns")
-	defer rows.Close()
-	var columns []string
-	for rows.Next() {
-		var name string
-		coretest.RequireNoError(t, rows.Scan(&name), "scan migrated covering column")
-		columns = append(columns, name)
-	}
-	coretest.RequireNoError(t, rows.Err(), "iterate migrated covering columns")
-	require.Equal(t, []string{
+	coretest.RequireIndexColumns(t, d, "idx_messages_usage_session_covering", []string{
 		"session_id", "ordinal", "timestamp", "role", "model",
 		"provider_id", "claude_message_id", "claude_request_id", "token_usage", "source_uuid",
 		"usage_output_tokens", "usage_web_search_requests",
-	}, columns)
+	})
 	coretest.RequireIndexColumns(t, d, "idx_messages_activity_timestamp",
 		[]string{"timestamp", "session_id", "ordinal", "model"})
 
