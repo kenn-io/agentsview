@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -117,7 +118,7 @@ func newExportCommandWithDeps(deps exportReportingDeps) *cobra.Command {
 			"Handle export reset and message revision errors before resuming.",
 		Example: "  agentsview export sessions --help\n" +
 			"  agentsview export conversations --help",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -373,7 +374,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		}
 	}
 	if cfg.Limit <= 0 || cfg.Limit > db.MaxSessionLimit {
-		return cliValidationError(fmt.Errorf("--limit must be between 1 and %d", db.MaxSessionLimit), "")
+		return cli.ValidationError(fmt.Errorf("--limit must be between 1 and %d", db.MaxSessionLimit), "")
 	}
 
 	appCfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
@@ -1247,8 +1248,8 @@ func writeExportSessionsCursorReset(
 	if err := json.MarshalEncode(jsontext.NewEncoder(cmd.ErrOrStderr()), payload); err != nil {
 		return err
 	}
-	return withSilentExitCode(
+	return cli.WithSilentExitCode(
 		errors.New("session export cursor reset required"),
-		sessionExportCursorResetExitCode,
+		cli.SessionExportCursorResetExitCode,
 	)
 }

@@ -7,7 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,9 +18,9 @@ import (
 
 // triggerCalls names the qualified function calls that read
 // the classifier singleton (directly or indirectly via
-// backfill). Every function or function literal in
-// cmd/agentsview/ that contains one of these calls must
-// contain an EARLIER call to applyClassifierConfig in the
+// backfill). Every function or function literal in the
+// command packages that contains one of these calls must
+// contain an EARLIER call to ApplyClassifierConfig in the
 // same enclosing body.
 var triggerCalls = map[string]struct{}{
 	"db.Open":                           {},
@@ -40,7 +40,11 @@ var triggerCalls = map[string]struct{}{
 	"backend.OpenServeStore": {},
 }
 
-const wiringHelper = "applyClassifierConfig"
+const wiringHelper = "ApplyClassifierConfig"
+
+// commandDirs holds the command-line program: the main package and everything
+// below internal/cli.
+var commandDirs = []string{".", filepath.Join("..", "..", "internal", "cli")}
 
 var inheritedWiringFuncs = map[string]struct{}{
 	"runReplicaPushTarget":   {},
@@ -48,30 +52,26 @@ var inheritedWiringFuncs = map[string]struct{}{
 }
 
 // TestEveryStoreOpenPathIsWired enforces the rule documented
-// in the design spec: every code path in cmd/agentsview that
-// opens or initializes a store must first call
-// applyClassifierConfig so user-defined prefixes reach the
+// in the design spec: every code path in the command packages
+// that opens or initializes a store must first call
+// cli.ApplyClassifierConfig so user-defined prefixes reach the
 // db package singleton.
 func TestEveryStoreOpenPathIsWired(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	require.NoError(t, err, "listing cmd/agentsview")
-
 	fset := token.NewFileSet()
 	var violations []string
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") ||
-			strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(
-			fset, filepath.Join(".", name), nil,
-			parser.ParseComments,
-		)
-		require.NoError(t, err, "parsing %s", name)
-		violations = append(
-			violations, scanFile(fset, f)...,
-		)
+	for _, dir := range commandDirs {
+		require.NoError(t, filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() || !strings.HasSuffix(path, ".go") ||
+				strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+			if err != nil {
+				return err
+			}
+			violations = append(violations, scanFile(fset, f)...)
+			return nil
+		}), "scanning %s", dir)
 	}
 	if len(violations) > 0 {
 		sort.Strings(violations)
@@ -82,7 +82,7 @@ func TestEveryStoreOpenPathIsWired(t *testing.T) {
 // scanFile walks every function declaration and function
 // literal in f, returning a violation string for each body
 // that contains a trigger call without an earlier
-// applyClassifierConfig call.
+// ApplyClassifierConfig call.
 func scanFile(
 	fset *token.FileSet, f *ast.File,
 ) []string {
@@ -148,6 +148,10 @@ func checkBody(
 		case *ast.SelectorExpr:
 			pkg, ok := fn.X.(*ast.Ident)
 			if !ok {
+				return true
+			}
+			if pkg.Name == "cli" && fn.Sel.Name == wiringHelper {
+				seenHelper = true
 				return true
 			}
 			qname := pkg.Name + "." + fn.Sel.Name

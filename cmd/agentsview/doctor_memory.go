@@ -15,6 +15,8 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agentsetup"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/skills"
@@ -78,7 +80,7 @@ func newDoctorMemoryCommand() *cobra.Command {
 				return fmt.Errorf("doctor memory: read target status: %w", err)
 			}
 			if selection.Kind == "local" && target.ServerVersion == "" {
-				target.ServerVersion = version
+				target.ServerVersion = buildinfo.Version
 			}
 			root := resolveDoctorMemoryPluginRoot(pluginRoot)
 			client := inspectDoctorMemoryClient(root, selection)
@@ -92,7 +94,7 @@ func newDoctorMemoryCommand() *cobra.Command {
 				Target:          target,
 				Client:          client,
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), report)
 			}
 			return writeDoctorMemoryReport(cmd.OutOrStdout(), report)
@@ -105,7 +107,7 @@ func newDoctorMemoryCommand() *cobra.Command {
 		"Read memory readiness from configured PostgreSQL")
 	cmd.Flags().StringVar(&pluginRoot, "plugin-root", "",
 		"Native memory plugin root to inspect")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }
 
@@ -362,7 +364,7 @@ func inspectDoctorMemoryStandaloneSkills(
 			continue
 		}
 		remote := skills.ParseRemote(string(body))
-		pkg, renderErr := skills.RenderPackage(harness, version, remote)
+		pkg, renderErr := skills.RenderPackage(harness, buildinfo.Version, remote)
 		if renderErr != nil || len(pkg) == 0 {
 			row.State = "unknown"
 			row.Reason = "render_failed"
@@ -445,17 +447,17 @@ func writeDoctorMemoryReport(w io.Writer, report doctorMemoryReport) error {
 	fmt.Fprintf(w, "Target: %s\n", report.TargetSelection.Kind)
 	if report.Target.ServerVersion != "" {
 		fmt.Fprintf(w, "Server version: %s\n",
-			sanitizeTerminal(report.Target.ServerVersion))
+			cli.SanitizeTerminal(report.Target.ServerVersion))
 	}
 	archiveDetail := report.Target.Archive.Backend
 	if report.Target.Archive.ReadOnly {
 		archiveDetail += ", read-only"
 	}
 	fmt.Fprintf(w, "Archive: %s (%s)\n", report.Target.Status,
-		sanitizeTerminal(archiveDetail))
+		cli.SanitizeTerminal(archiveDetail))
 	if report.Target.Archive.Identity != "" {
 		fmt.Fprintf(w, "Archive identity: %s\n",
-			sanitizeTerminal(report.Target.Archive.Identity))
+			cli.SanitizeTerminal(report.Target.Archive.Identity))
 	}
 	writeDoctorMemoryCapability(w, "Lexical search", report.Target.Lexical.Status,
 		report.Target.Lexical.Reason)
@@ -463,7 +465,7 @@ func writeDoctorMemoryReport(w io.Writer, report doctorMemoryReport) error {
 		report.Target.Semantic.Reason)
 	if report.Target.Semantic.Generation != "" && report.Target.Semantic.Embedded != nil && report.Target.Semantic.Missing != nil {
 		fmt.Fprintf(w, "Semantic generation: %s (%d embedded, %d missing)\n",
-			sanitizeTerminal(report.Target.Semantic.Generation),
+			cli.SanitizeTerminal(report.Target.Semantic.Generation),
 			*report.Target.Semantic.Embedded, *report.Target.Semantic.Missing)
 	}
 	writeDoctorMemoryCapability(w, "Source freshness", report.Target.Sources.Status,
@@ -492,7 +494,7 @@ func writeDoctorMemoryReport(w io.Writer, report doctorMemoryReport) error {
 			detail += ", " + standalone.Reason
 		}
 		fmt.Fprintf(w, "Standalone %s skill: %s\n",
-			sanitizeTerminal(standalone.Harness), sanitizeTerminal(detail))
+			cli.SanitizeTerminal(standalone.Harness), cli.SanitizeTerminal(detail))
 	}
 	return nil
 }
@@ -504,5 +506,5 @@ func writeDoctorMemoryCapability(
 		fmt.Fprintf(w, "%s: %s\n", label, status)
 		return
 	}
-	fmt.Fprintf(w, "%s: %s (%s)\n", label, status, sanitizeTerminal(reason))
+	fmt.Fprintf(w, "%s: %s (%s)\n", label, status, cli.SanitizeTerminal(reason))
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -35,11 +36,11 @@ func validateSessionDates(date, from, to, activeSince string) error {
 		{"date", date}, {"date-from", from}, {"date-to", to},
 	} {
 		if f.value != "" && !timeutil.IsValidDate(f.value) {
-			return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use a valid calendar date as YYYY-MM-DD")
+			return cli.ValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use a valid calendar date as YYYY-MM-DD")
 		}
 	}
 	if activeSince != "" && !timeutil.IsValidTimestamp(activeSince) {
-		return cliValidationError(fmt.Errorf("invalid --active-since %q", activeSince), "use an RFC3339 timestamp such as 2026-12-01T09:00:00Z")
+		return cli.ValidationError(fmt.Errorf("invalid --active-since %q", activeSince), "use an RFC3339 timestamp such as 2026-12-01T09:00:00Z")
 	}
 	return nil
 }
@@ -57,11 +58,11 @@ func validateSessionFilters(date, from, to, activeSince, outcome, grade string) 
 	} {
 		values := db.CSVFilterValues(f.value)
 		if f.value != "" && len(values) == 0 {
-			return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use one or more of "+strings.Join(f.allowed, ", "))
+			return cli.ValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use one or more of "+strings.Join(f.allowed, ", "))
 		}
 		for _, value := range values {
 			if !slices.Contains(f.allowed, value) {
-				return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, value), "use one or more of "+strings.Join(f.allowed, ", "))
+				return cli.ValidationError(fmt.Errorf("invalid --%s %q", f.flag, value), "use one or more of "+strings.Join(f.allowed, ", "))
 			}
 		}
 	}
@@ -114,7 +115,7 @@ func newSessionListCommand() *cobra.Command {
 				return err
 			}
 
-			gitBranch, err := projectBranchFilter(project, projectKey, branch)
+			gitBranch, err := cli.ProjectBranchFilter(project, projectKey, branch)
 			if err != nil {
 				return err
 			}
@@ -127,7 +128,7 @@ func newSessionListCommand() *cobra.Command {
 				GitBranch:          gitBranch,
 				Agent:              agent,
 				Date:               date,
-				Timezone:           localTimezone(),
+				Timezone:           cli.LocalTimezone(),
 				DateFrom:           dateFrom,
 				DateTo:             dateTo,
 				ActiveSince:        activeSince,
@@ -171,7 +172,7 @@ func newSessionListCommand() *cobra.Command {
 			// captures the ordering.
 			keys, err := db.ParseSortSpec(sort)
 			if err != nil {
-				return cliValidationError(fmt.Errorf("invalid sort %q: %w", sort, err), "choose --sort keys listed by `agentsview session list --help` (each accepts :asc or :desc)")
+				return cli.ValidationError(fmt.Errorf("invalid sort %q: %w", sort, err), "choose --sort keys listed by `agentsview session list --help` (each accepts :asc or :desc)")
 			}
 			// An empty spec means the implicit default; materialize it so
 			// --reverse has a term to flip instead of silently no-opping.
@@ -208,7 +209,7 @@ func newSessionListCommand() *cobra.Command {
 			if notice != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), notice)
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				keys := make(map[string]struct{}, len(list.Sessions))
 				for _, session := range list.Sessions {
 					keys[session.Machine] = struct{}{}
@@ -419,7 +420,7 @@ func printSessionListHuman(
 		// Cursor is an opaque server-minted string. Sanitize too
 		// so a malicious DB row can't feed escapes through a hint.
 		fmt.Fprintf(w, "\nMore results: --cursor %s\n",
-			sanitizeTerminal(list.NextCursor))
+			cli.SanitizeTerminal(list.NextCursor))
 	}
 	return nil
 }

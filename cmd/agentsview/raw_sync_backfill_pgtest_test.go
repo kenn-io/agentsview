@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -193,7 +194,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
+	assert.True(t, cli.IsSilentExit(err))
 	interrupted := decodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "receipt-a", interrupted.RunID)
 	assert.Equal(t, int64(1), interrupted.Captured)
@@ -244,7 +245,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
+	assert.True(t, cli.IsSilentExit(err))
 	assert.JSONEq(t, `{"run_id":"revoked-a","discovery":"sealed","captured":1,"acknowledged":0,"pending":1,"watermark":1,"failures":{"upload":1},"complete":false}`, output)
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Equal(t, 2, manifests, "revocation must not acknowledge or commit another generation")
@@ -309,7 +310,7 @@ func TestRawSyncBackfillCommandRefusesChecksumFailure(t *testing.T) {
 	)
 
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
+	assert.True(t, cli.IsSilentExit(err))
 	progress := decodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "checksum-a", progress.RunID)
 	assert.Equal(t, int64(1), progress.Captured)

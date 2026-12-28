@@ -19,6 +19,7 @@ import (
 	"golang.org/x/term"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -36,7 +37,7 @@ func newFrictionCommand() *cobra.Command {
 			"These summaries suggest patterns; open linked sessions to check what happened.",
 		Example: "  agentsview friction findings --json\n" +
 			"  agentsview friction patterns --json",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -88,11 +89,11 @@ func newFrictionRunCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "date"); err != nil {
+			if err := cli.RejectBlankFilters(cmd, "date"); err != nil {
 				return err
 			}
 			if format != "human" && format != "json" {
-				return cliValidationError(errors.New("--format must be human or json"), "")
+				return cli.ValidationError(errors.New("--format must be human or json"), "")
 			}
 			if pgReadRequested(cmd) {
 				return errors.New("friction run builds digests in the local archive or daemon; --pg is read-only")
@@ -100,7 +101,7 @@ func newFrictionRunCommand() *cobra.Command {
 			// Reject a malformed date before asking or saving anything.
 			if req.Date != "" {
 				if err := review.CheckDateFormat(req.Date); err != nil {
-					return cliValidationError(err, "")
+					return cli.ValidationError(err, "")
 				}
 			}
 			// A dry run writes nothing and JSON output is for scripts.
@@ -243,11 +244,11 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 // frictionAtTerminal reports whether a person can answer a prompt.
 var frictionAtTerminal = func(cmd *cobra.Command) bool {
 	in, ok := cmd.InOrStdin().(*os.File)
-	return ok && term.IsTerminal(int(in.Fd())) && isTerminalWriter(cmd.OutOrStdout())
+	return ok && term.IsTerminal(int(in.Fd())) && cli.IsTerminalWriter(cmd.OutOrStdout())
 }
 
 func confirmFrictionEnable(cmd *cobra.Command) bool {
-	return confirm(cmd.InOrStdin(), cmd.OutOrStdout(), "Turn on Friction Log?")
+	return cli.Confirm(cmd.InOrStdin(), cmd.OutOrStdout(), "Turn on Friction Log?")
 }
 
 func printFrictionOn(cmd *cobra.Command) {
@@ -276,7 +277,7 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 		return fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", ver.JSON200.APIVersion)
 	}
 	if runDate != "" && ver.JSON200.APIVersion < server.FrictionRunDateAPIVersion {
-		return withCLIHint(errors.New("this server is too old to turn on Friction Log for a single date"), "upgrade AgentsView on the server, then try again")
+		return cli.WithHint(errors.New("this server is too old to turn on Friction Log for a single date"), "upgrade AgentsView on the server, then try again")
 	}
 	if !confirmFrictionEnable(cmd) {
 		return nil
@@ -410,7 +411,7 @@ func frictionPendingNote(pending int) string {
 func frictionRunError(status int, body []byte) error {
 	err := fmt.Errorf("friction run: HTTP %d: %s", status, frictionRunErrorText(body))
 	if status >= http.StatusInternalServerError {
-		return withCLIHint(err, "check the server's log on the host serving this archive")
+		return cli.WithHint(err, "check the server's log on the host serving this archive")
 	}
 	return err
 }
@@ -476,7 +477,7 @@ func newFrictionDigestCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "md" && format != "json" {
-				return cliValidationError(errors.New("--format must be md or json"), "")
+				return cli.ValidationError(errors.New("--format must be md or json"), "")
 			}
 			if date != "" && (from != "" || to != "") {
 				return errors.New("--date cannot be combined with --from/--to")
@@ -543,7 +544,7 @@ func newFrictionFindingsCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
-				return cliValidationError(errors.New("--format must be table or json"), "")
+				return cli.ValidationError(errors.New("--format must be table or json"), "")
 			}
 			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {
@@ -581,7 +582,7 @@ func newFrictionPatternsCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
-				return cliValidationError(errors.New("--format must be table or json"), "")
+				return cli.ValidationError(errors.New("--format must be table or json"), "")
 			}
 			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {
@@ -622,8 +623,8 @@ func printFrictionFindings(w io.Writer, page *service.FrictionFindingPage) error
 			retry = fmt.Sprintf("%d:%d", f.Retry.MessageOrdinal, f.Retry.CallIndex)
 		}
 		rows = append(rows, []string{
-			sanitizeTerminal(f.SessionID), msg, retry,
-			sanitizeTerminal(f.Kind), sanitizeTerminal(f.Detector), sanitizeTerminal(f.Title),
+			cli.SanitizeTerminal(f.SessionID), msg, retry,
+			cli.SanitizeTerminal(f.Kind), cli.SanitizeTerminal(f.Detector), cli.SanitizeTerminal(f.Title),
 		})
 	}
 	if err := termtext.WriteTable(w, rows); err != nil {

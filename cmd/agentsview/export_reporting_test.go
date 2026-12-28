@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -483,7 +484,7 @@ func newExportReportingTestRootWithDeps(
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddGroup(&cobra.Group{ID: groupData, Title: "Data Commands:"})
+	root.AddGroup(&cobra.Group{ID: cli.GroupData, Title: "Data Commands:"})
 	root.AddCommand(newExportCommandWithDeps(deps))
 	return root
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -46,7 +47,7 @@ func newSessionMessagesCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), list)
 			}
 			return printMessagesHuman(cmd.OutOrStdout(), list)
@@ -88,13 +89,13 @@ func messagesFilterFromFlags(cmd *cobra.Command) (service.MessageFilter, error) 
 		return service.MessageFilter{}, err
 	}
 	if direction != "asc" && direction != "desc" {
-		return service.MessageFilter{}, cliValidationError(fmt.Errorf(
+		return service.MessageFilter{}, cli.ValidationError(fmt.Errorf(
 			"invalid --direction %q: must be asc or desc", direction,
 		), "use --direction asc or --direction desc")
 	}
 	aroundSet := flags.Changed("around")
 	if !aroundSet && (flags.Changed("before") || flags.Changed("after")) {
-		return service.MessageFilter{}, cliUsageError(errors.New("--before/--after require --around"), "add --around N to center the window, for example --around 40 --before 5 --after 5")
+		return service.MessageFilter{}, cli.UsageError(errors.New("--before/--after require --around"), "add --around N to center the window, for example --around 40 --before 5 --after 5")
 	}
 
 	limit, err := flags.GetInt("limit")
@@ -183,8 +184,8 @@ func printMessagesHuman(w io.Writer, list *service.MessageList) error {
 		}
 		ts := m.Timestamp[:min(len(m.Timestamp), 19)]
 		fmt.Fprintf(w, "--- #%d  %s  %s ---\n",
-			m.Ordinal, sanitizeTerminal(m.Role), sanitizeTerminal(ts))
-		fmt.Fprintln(w, sanitizeTerminal(m.Content))
+			m.Ordinal, cli.SanitizeTerminal(m.Role), cli.SanitizeTerminal(ts))
+		fmt.Fprintln(w, cli.SanitizeTerminal(m.Content))
 		fmt.Fprintln(w)
 	}
 	return nil

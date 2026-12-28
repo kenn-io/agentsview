@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -122,7 +123,7 @@ func TestReplicaServeWatchOwnership(t *testing.T) {
 	cleanup()
 	daemon := pushRuntimeServer(t, "/api/v1/push/pg", func(http.ResponseWriter, *http.Request) { assert.Fail(t, "must not delegate") })
 	host, port := splitTestServerURL(t, daemon.URL)
-	writeDaemonRuntimeForTest(t, cfg.DataDir, host, port, version, false)
+	writeDaemonRuntimeForTest(t, cfg.DataDir, host, port, buildinfo.Version, false)
 	_, _, err = prepareReplicaPushWatch(t.Context(), pgReplica{}, cfg, ReplicaPushConfig{}, "", true)
 	require.ErrorContains(t, err, "requires the local archive writer")
 }

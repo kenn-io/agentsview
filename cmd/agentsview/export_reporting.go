@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -84,7 +85,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 			now := deps.now()
 			hourStart, err := export.ParseReportingHourKey(args[0], now)
 			if err != nil {
-				return cliValidationError(err, "use a closed UTC hour as YYYY-MM-DD-HH")
+				return cli.ValidationError(err, "use a closed UTC hour as YYYY-MM-DD-HH")
 			}
 			database, cleanup, err := deps.openDatabase(cmd)
 			if err != nil {
@@ -179,18 +180,18 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 			}
 			from, err := export.ParseReportingDate(fromValue)
 			if err != nil {
-				return cliValidationError(fmt.Errorf("invalid --from: %w", err), "use a valid UTC date as YYYY-MM-DD")
+				return cli.ValidationError(fmt.Errorf("invalid --from: %w", err), "use a valid UTC date as YYYY-MM-DD")
 			}
 			to, err := export.ParseReportingDate(toValue)
 			if err != nil {
-				return cliValidationError(fmt.Errorf("invalid --to: %w", err), "use a valid UTC date as YYYY-MM-DD")
+				return cli.ValidationError(fmt.Errorf("invalid --to: %w", err), "use a valid UTC date as YYYY-MM-DD")
 			}
 			if from.After(to) {
-				return cliValidationError(errors.New("--from must not be after --to"), "")
+				return cli.ValidationError(errors.New("--from must not be after --to"), "")
 			}
 			dayCount := int(to.Sub(from)/(24*time.Hour)) + 1
 			if dayCount > maxReportingDigestDays {
-				return cliValidationError(fmt.Errorf(
+				return cli.ValidationError(fmt.Errorf(
 					"digest range contains %d dates; maximum is %d",
 					dayCount,
 					maxReportingDigestDays,

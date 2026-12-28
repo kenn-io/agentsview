@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/postgres"
 )
@@ -38,7 +39,7 @@ func runRawSyncCleanUploads(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("resolving PostgreSQL config: %w", err)
 	}
-	applyClassifierConfig(appCfg)
+	cli.ApplyClassifierConfig(appCfg)
 	database, err := postgres.Open(ctx, pgCfg.URL, pgCfg.Schema, pgCfg.AllowInsecure)
 	if err != nil {
 		return fmt.Errorf("opening PostgreSQL: %w", err)

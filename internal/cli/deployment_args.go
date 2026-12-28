@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"strings"
@@ -6,10 +6,10 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 )
 
-// deploymentArgs selects the image's command under AGENTSVIEW_MODE. It
+// DeploymentArgs selects the image's command under AGENTSVIEW_MODE. It
 // prefixes serve or replica pg serve only when argv is empty or starts with a flag,
 // so explicit subcommands and root help/version requests stay unchanged.
-func deploymentArgs(args []string) ([]string, error) {
+func DeploymentArgs(args []string) ([]string, error) {
 	if len(args) > 0 {
 		if !strings.HasPrefix(args[0], "-") {
 			return args, nil

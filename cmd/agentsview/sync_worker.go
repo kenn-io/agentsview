@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
@@ -387,7 +388,7 @@ func runSyncWorkerResyncBuild(
 	// session in the replacement archive (insert-time plus the forced
 	// is_automated backfill), so user patterns must be installed first. The
 	// other worker modes inherit this through openWorkerWriteDB -> openDB.
-	applyClassifierConfig(cfg)
+	cli.ApplyClassifierConfig(cfg)
 
 	origRO, err := db.OpenReadOnly(ctx, cfg.DBPath)
 	if err != nil {

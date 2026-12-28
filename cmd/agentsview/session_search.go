@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/shellquote"
@@ -80,7 +81,7 @@ func newSessionSearchCommand() *cobra.Command {
 			if err := validateSessionDates(date, dateFrom, dateTo, activeSince); err != nil {
 				return err
 			}
-			gitBranch, err := projectBranchFilter(project, projectKey, branch)
+			gitBranch, err := cli.ProjectBranchFilter(project, projectKey, branch)
 			if err != nil {
 				return err
 			}
@@ -107,7 +108,7 @@ func newSessionSearchCommand() *cobra.Command {
 				GitBranch:         gitBranch,
 				Agent:             agent,
 				Date:              date,
-				Timezone:          localTimezone(),
+				Timezone:          cli.LocalTimezone(),
 				DateFrom:          dateFrom,
 				DateTo:            dateTo,
 				ActiveSince:       activeSince,
@@ -130,14 +131,14 @@ func newSessionSearchCommand() *cobra.Command {
 			defer cancelFollowups()
 			cliHints := contentSearchHints(ctx, cmd, svc, req, res)
 			if res.Note != "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), sanitizeTerminal(res.Note))
+				fmt.Fprintln(cmd.ErrOrStderr(), cli.SanitizeTerminal(res.Note))
 			}
 			if reveal {
 				fmt.Fprintln(cmd.ErrOrStderr(),
 					"WARNING: --reveal prints full secret values; "+
 						"this terminal/session may itself be recorded.")
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), struct {
 					*service.ContentSearchResult
 					Hints []contentSearchCLIHint `json:"hints,omitempty"`
@@ -203,13 +204,13 @@ func validateScopeFlag(scope string, useSemantic, useHybrid bool) error {
 		return nil
 	}
 	if !useSemantic && !useHybrid {
-		return cliUsageError(errors.New("--scope requires --semantic or --hybrid"), "choose one search mode and check --in / --scope with `agentsview session search --help`")
+		return cli.UsageError(errors.New("--scope requires --semantic or --hybrid"), "choose one search mode and check --in / --scope with `agentsview session search --help`")
 	}
 	switch scope {
 	case "top", "all", "subordinate":
 		return nil
 	}
-	return cliValidationError(fmt.Errorf("--scope must be top, all, or subordinate (got %q)", scope), "use --scope top, all, or subordinate with --semantic or --hybrid")
+	return cli.ValidationError(fmt.Errorf("--scope must be top, all, or subordinate (got %q)", scope), "use --scope top, all, or subordinate with --semantic or --hybrid")
 }
 
 // resolveContentSearchMode picks the search mode from the mutually exclusive
@@ -226,7 +227,7 @@ func resolveContentSearchMode(
 		}
 	}
 	if modes > 1 {
-		return "", cliUsageError(errors.New("--literal, --regex, --fts, --semantic and --hybrid are mutually exclusive"), "choose one search mode and check --in / --scope with `agentsview session search --help`")
+		return "", cli.UsageError(errors.New("--literal, --regex, --fts, --semantic and --hybrid are mutually exclusive"), "choose one search mode and check --in / --scope with `agentsview session search --help`")
 	}
 	mode := "substring"
 	switch {
@@ -244,14 +245,14 @@ func resolveContentSearchMode(
 	if useFTS {
 		for _, s := range sources {
 			if s != "messages" {
-				return "", cliUsageError(errors.New("--fts searches messages only; drop --in or --fts"), "choose one search mode and check --in / --scope with `agentsview session search --help`")
+				return "", cli.UsageError(errors.New("--fts searches messages only; drop --in or --fts"), "choose one search mode and check --in / --scope with `agentsview session search --help`")
 			}
 		}
 	}
 	if useSemantic || useHybrid {
 		for _, s := range sources {
 			if s != "messages" {
-				return "", cliUsageError(fmt.Errorf(
+				return "", cli.UsageError(fmt.Errorf(
 					"--%s searches messages only; drop --in", mode), "omit --in or use --in messages with --semantic / --hybrid")
 			}
 		}
@@ -407,7 +408,7 @@ func printContentMatchesTable(
 			match += " sub"
 		}
 		cells := []string{
-			sanitizeTerminal(m.SessionID), match, humanizeMatchAge(m.Timestamp, now),
+			cli.SanitizeTerminal(m.SessionID), match, humanizeMatchAge(m.Timestamp, now),
 		}
 		if hasScore {
 			score := emDash
@@ -417,9 +418,9 @@ func printContentMatchesTable(
 			cells = append(cells, score)
 		}
 		cells = append(cells,
-			truncCell(sanitizeTerminal(orEmDash(m.Project)), projectCap),
-			truncCell(sanitizeTerminal(loc), locationCap),
-			sanitizeTerminal(collapseWhitespace(m.Snippet)),
+			truncCell(cli.SanitizeTerminal(orEmDash(m.Project)), projectCap),
+			truncCell(cli.SanitizeTerminal(loc), locationCap),
+			cli.SanitizeTerminal(collapseWhitespace(m.Snippet)),
 		)
 		rows = append(rows, cells)
 	}
@@ -475,7 +476,7 @@ func printContentMatchesHuman(w io.Writer, res *service.ContentSearchResult, now
 		for _, cm := range m.ContextBefore {
 			printContentContextLine(w, cm)
 		}
-		fmt.Fprintf(w, "%s  %s", sanitizeTerminal(m.SessionID), formatMatchOrdinal(m))
+		fmt.Fprintf(w, "%s  %s", cli.SanitizeTerminal(m.SessionID), formatMatchOrdinal(m))
 		if m.Subordinate {
 			fmt.Fprint(w, " sub")
 		}
@@ -484,9 +485,9 @@ func printContentMatchesHuman(w io.Writer, res *service.ContentSearchResult, now
 		}
 		fmt.Fprintf(w, "  %s  %s  %s\n",
 			humanizeMatchAge(m.Timestamp, now),
-			sanitizeTerminal(m.Project), sanitizeTerminal(loc))
+			cli.SanitizeTerminal(m.Project), cli.SanitizeTerminal(loc))
 		fmt.Fprintf(w, "    %s\n",
-			sanitizeTerminal(strings.ReplaceAll(m.Snippet, "\n", " ")))
+			cli.SanitizeTerminal(strings.ReplaceAll(m.Snippet, "\n", " ")))
 		for _, cm := range m.ContextAfter {
 			printContentContextLine(w, cm)
 		}
@@ -524,7 +525,7 @@ func printContentContextLine(w io.Writer, m db.Message) {
 		content = truncated
 	}
 	fmt.Fprintf(w, "  %s: %s\n",
-		sanitizeTerminal(m.Role), sanitizeTerminal(content))
+		cli.SanitizeTerminal(m.Role), cli.SanitizeTerminal(content))
 }
 
 type contentSearchCLIHint struct {

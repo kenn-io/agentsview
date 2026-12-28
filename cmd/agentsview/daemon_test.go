@@ -18,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -124,7 +126,7 @@ func TestDaemonCommandRegistrationAndSurface(t *testing.T) {
 	daemonCmd, _, err := root.Find([]string{"daemon"})
 	require.NoError(t, err)
 	require.Equal(t, "daemon", daemonCmd.Name())
-	assert.Equal(t, groupCore, daemonCmd.GroupID)
+	assert.Equal(t, cli.GroupCore, daemonCmd.GroupID)
 
 	names := make(map[string]bool)
 	for _, cmd := range daemonCmd.Commands() {
@@ -660,7 +662,7 @@ func TestDaemonStatusDiscoversAuthenticatedLegacyDaemon(t *testing.T) {
 	dir := runtimeTestDir(t)
 	const token = "status-secret"
 	endpoint, legacyPath := writeAuthenticatedProbeableLegacyRuntime(
-		t, dir, token, legacyStateFile{Version: version},
+		t, dir, token, legacyStateFile{Version: buildinfo.Version},
 	)
 	deps, out := daemonCommandTestDeps(t)
 	deps.loadReadOnlyConfig = func() (config.Config, error) {
@@ -679,7 +681,7 @@ func TestDaemonStopDiscoversAuthenticatedLegacyDaemon(t *testing.T) {
 	dir := runtimeTestDir(t)
 	const token = "stop-secret"
 	_, legacyPath := writeAuthenticatedProbeableLegacyRuntime(
-		t, dir, token, legacyStateFile{Version: version},
+		t, dir, token, legacyStateFile{Version: buildinfo.Version},
 	)
 	deps, out := daemonCommandTestDeps(t)
 	deps.resolveDataDir = func() (string, error) { return dir, nil }
@@ -1271,7 +1273,7 @@ func TestDaemonStartPromotesAutomaticDaemon(t *testing.T) {
 			ts := httptest.NewUnstartedServer(nil)
 			ep := testDaemonEndpoint{Host: "127.0.0.1", Port: ts.Listener.Addr().(*net.TCPAddr).Port}
 			cfg.Port = ep.Port
-			ts.Config.Handler = server.New(cfg, database, nil, server.WithBasePath("/av"), server.WithVersion(server.VersionInfo{Version: version}), server.WithDaemonPersistence(func() error { return publishPersistentDaemon(cfg.DataDir) })).Handler()
+			ts.Config.Handler = server.New(cfg, database, nil, server.WithBasePath("/av"), server.WithVersion(server.VersionInfo{Version: buildinfo.Version}), server.WithDaemonPersistence(func() error { return publishPersistentDaemon(cfg.DataDir) })).Handler()
 			ts.Start()
 			defer ts.Close()
 			MarkDaemonStarting(t.Context(), dir)
@@ -1284,7 +1286,7 @@ func TestDaemonStartPromotesAutomaticDaemon(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, os.Mkdir(path, 0o700))
 			}
-			_, err = WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{IdleTimeout: 2 * time.Second}, dir, ep.Host, ep.Port, version, cfg.PublicURL+"/av", false, false, true, nil)
+			_, err = WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{IdleTimeout: 2 * time.Second}, dir, ep.Host, ep.Port, buildinfo.Version, cfg.PublicURL+"/av", false, false, true, nil)
 			if tc.fallback {
 				require.Error(t, err)
 			} else {
@@ -1452,7 +1454,7 @@ func TestPersistDaemonRuntimeReportsRequestFailure(t *testing.T) {
 			require.NoError(t, err)
 			port, err := strconv.Atoi(endpoint.Port())
 			require.NoError(t, err)
-			err = persistDaemonRuntime(t.Context(), config.Config{}, &DaemonRuntime{Record: daemon.RuntimeRecord{Version: version}, Host: endpoint.Hostname(), Port: port})
+			err = persistDaemonRuntime(t.Context(), config.Config{}, &DaemonRuntime{Record: daemon.RuntimeRecord{Version: buildinfo.Version}, Host: endpoint.Hostname(), Port: port})
 			require.ErrorContains(t, err, tc.want)
 			require.ErrorContains(t, err, tc.cause)
 			require.ErrorContains(t, err, "agentsview daemon restart")

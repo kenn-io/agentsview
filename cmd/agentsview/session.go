@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -32,14 +32,14 @@ func newSessionCommand() *cobra.Command {
 		Example: "  agentsview session list --since 7d --json\n" +
 			"  agentsview session get <id> --json\n" +
 			"  agentsview session list --server http://127.0.0.1:8080 --json",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmd.Help()
 		},
 	}
-	registerFormatFlags(cmd.PersistentFlags())
+	cli.RegisterFormatFlags(cmd.PersistentFlags())
 	cmd.PersistentFlags().Bool(
 		"pg", false,
 		"Read session data from configured PostgreSQL",
@@ -130,12 +130,12 @@ func resolveSinceFlag(since, activeSince string) (string, error) {
 		return activeSince, nil
 	}
 	if activeSince != "" {
-		return "", cliUsageError(errors.New(
+		return "", cli.UsageError(errors.New(
 			"--since and --active-since are mutually exclusive"), "use --since for a relative duration/date, or --active-since for an RFC3339 timestamp")
 	}
 	t, err := timeutil.ParseSince(time.Now(), since)
 	if err != nil {
-		return "", cliValidationError(err, "use --since 12h, 14d, 2w, 3m (months), 1y, or YYYY-MM-DD")
+		return "", cli.ValidationError(err, "use --since 12h, 14d, 2w, 3m (months), 1y, or YYYY-MM-DD")
 	}
 	return t.UTC().Format(time.RFC3339), nil
 }
@@ -169,7 +169,7 @@ func resolveWritableServiceWithIntent(
 			func() {}, nil
 	}
 	if pgReadRequested(cmd) {
-		return nil, nil, cliUsageError(errors.New(
+		return nil, nil, cli.UsageError(errors.New(
 			"--pg is read-only and cannot be used with write commands",
 		), "omit --pg for a local write, or use --server URL for a writable daemon")
 	}
@@ -226,7 +226,7 @@ func resolvePGReadConfig(
 			"pg url not configured; set AGENTSVIEW_PG_URL, use a legacy [pg].url, or configure default_pg with named [pg.NAME] targets",
 		)
 	}
-	if pgCfg.RawTenant != "" && commandPath(cmd.Root(), cmd) == "friction groups" {
+	if pgCfg.RawTenant != "" && cli.CommandPath(cmd.Root(), cmd) == "friction groups" {
 		return config.PGConfig{}, false, errors.New("friction groups does not support hosted PostgreSQL tenants")
 	}
 	return pgCfg, true, nil
@@ -249,7 +249,7 @@ func selectedServer(cmd *cobra.Command) (string, string, error) {
 		return "", "", nil
 	}
 	if pgReadRequested(cmd) {
-		return "", "", cliUsageError(errors.New("--server and --pg are mutually exclusive"),
+		return "", "", cli.UsageError(errors.New("--server and --pg are mutually exclusive"),
 			"choose --server URL for a daemon, or --pg for a read-only PostgreSQL mirror")
 	}
 	token, err := explicitServerToken(cmd)
@@ -279,57 +279,4 @@ func explicitServerToken(cmd *cobra.Command) (string, error) {
 		return strings.TrimSpace(string(b)), nil
 	}
 	return strings.TrimSpace(os.Getenv("AGENTSVIEW_SERVER_TOKEN")), nil
-}
-
-// formatFlag restricts --format to "human" or "json", so a typo fails at
-// parse time rather than silently degrading to human output. Type returns
-// the allowed values, which --help renders as `--format human|json`.
-type formatFlag string
-
-func (f *formatFlag) String() string { return string(*f) }
-
-func (f *formatFlag) Set(v string) error {
-	switch v {
-	case "human", "json":
-		*f = formatFlag(v)
-		return nil
-	default:
-		return errors.New("must be human or json")
-	}
-}
-
-func (*formatFlag) Type() string { return "human|json" }
-
-// registerFormatFlags installs the --format/--json pair shared by every
-// machine-readable command. Read the result with outputFormat.
-func registerFormatFlags(flags *pflag.FlagSet) {
-	f := formatFlag("human")
-	flags.Var(&f, "format", "Output format: human or json")
-	flags.Bool("json", false, "Emit JSON output (alias for --format json)")
-}
-
-// rejectFormatFlags errors when --format or --json was set on a command
-// that streams a fixed format: such commands inherit the pair from the
-// session group but cannot honor it.
-func rejectFormatFlags(cmd *cobra.Command, cmdName, streams string) error {
-	if cmd.Flags().Changed("format") || cmd.Flags().Changed("json") {
-		return cliUsageError(fmt.Errorf(
-			"%s: streams %s; --format/--json not supported",
-			cmdName, streams,
-		), "omit --format and --json; this command already writes its documented stream format")
-	}
-	return nil
-}
-
-// outputFormat resolves the output format to "human" or "json". The
-// --json alias wins when set; otherwise the --format value, default
-// "human".
-func outputFormat(cmd *cobra.Command) string {
-	if jsonOutput, _ := cmd.Flags().GetBool("json"); jsonOutput {
-		return "json"
-	}
-	if f := cmd.Flag("format"); f != nil {
-		return f.Value.String()
-	}
-	return "human"
 }

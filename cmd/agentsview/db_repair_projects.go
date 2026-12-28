@@ -9,6 +9,7 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -20,7 +21,7 @@ func newDBRepairProjectsCommand() *cobra.Command {
 		Use: "repair-projects", Short: "Preview project corrections from recorded repositories",
 		Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "project"); err != nil {
+			if err := cli.RejectBlankFilters(cmd, "project"); err != nil {
 				return err
 			}
 			cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
@@ -30,7 +31,7 @@ func newDBRepairProjectsCommand() *cobra.Command {
 			var report db.RepositoryProjectRepair
 			if apply {
 				database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-					applyClassifierConfig(cfg)
+					cli.ApplyClassifierConfig(cfg)
 					return db.OpenForRepositoryProjectRepair(ctx, cfg.DBPath, cfg.ArchiveContent,
 						repairOpenOptions(cfg)...)
 				})
@@ -62,12 +63,12 @@ func newDBRepairProjectsCommand() *cobra.Command {
 					return err
 				}
 			}
-			return writeRepositoryProjectRepair(cmd.OutOrStdout(), report, outputFormat(cmd) == "json", apply)
+			return writeRepositoryProjectRepair(cmd.OutOrStdout(), report, cli.OutputFormat(cmd) == "json", apply)
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", "Only this exact current project label")
 	cmd.Flags().BoolVar(&apply, "apply", false, "Apply corrections (requires exclusive access to the archive)")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }
 

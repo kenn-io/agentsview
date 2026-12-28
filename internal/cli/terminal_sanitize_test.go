@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"strings"
@@ -101,7 +101,7 @@ func TestSanitizeTerminal(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := sanitizeTerminal(tc.in)
+			got := SanitizeTerminal(tc.in)
 			assert.Equal(t, tc.want, got,
 				"sanitizeTerminal(%q)", tc.in)
 			// Post-condition: no ESC byte or NUL in output.

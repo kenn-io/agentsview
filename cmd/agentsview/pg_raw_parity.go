@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/postgres"
 )
@@ -35,7 +36,7 @@ func newPGRawParityCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			applyClassifierConfig(cfg)
+			cli.ApplyClassifierConfig(cfg)
 			hostedTarget := ""
 			if len(args) > 0 {
 				hostedTarget = args[0]
@@ -96,11 +97,11 @@ func newPGRawParityCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := writeRawParityReport(cmd.OutOrStdout(), report, outputFormat(cmd) == "json"); err != nil {
+			if err := writeRawParityReport(cmd.OutOrStdout(), report, cli.OutputFormat(cmd) == "json"); err != nil {
 				return err
 			}
 			if !report.Pass {
-				return withSilentExitCode(errors.New("raw parity check failed"), rawParityFailExitCode)
+				return cli.WithSilentExitCode(errors.New("raw parity check failed"), rawParityFailExitCode)
 			}
 			return nil
 		},
@@ -110,7 +111,7 @@ func newPGRawParityCommand() *cobra.Command {
 	cmd.Flags().StringVar(&opts.Machine, "machine", "", "Limit legacy sessions to one machine name (use with --device)")
 	cmd.Flags().StringVar(&opts.Device, "device", "", "Limit hosted sources and sessions to one enrolled device ID (use with --machine)")
 	cmd.Flags().StringVar(&opts.Provider, "provider", "", "Limit comparison to one provider")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	_ = cmd.MarkFlagRequired("legacy")
 	cmd.MarkFlagsRequiredTogether("machine", "device")
 	return cmd

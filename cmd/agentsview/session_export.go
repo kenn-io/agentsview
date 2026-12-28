@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -75,15 +76,15 @@ func newSessionExportCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("server") {
-				return cliUsageError(errors.New("session export: local-only command; --server not supported"), "omit --server and run this command on the host that owns the local archive")
+				return cli.UsageError(errors.New("session export: local-only command; --server not supported"), "omit --server and run this command on the host that owns the local archive")
 			}
-			if err := rejectFormatFlags(
+			if err := cli.RejectFormatFlags(
 				cmd, "session export", "raw bytes",
 			); err != nil {
 				return err
 			}
 			if pgReadRequested(cmd) {
-				return cliUsageError(errors.New("session export: local-only command; --pg not supported"), "omit --pg and run this command on the host that owns the local archive")
+				return cli.UsageError(errors.New("session export: local-only command; --pg not supported"), "omit --pg and run this command on the host that owns the local archive")
 			}
 			cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 			if err != nil {

@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -34,7 +35,7 @@ func newSessionCommitsCommand() *cobra.Command {
 					return err
 				}
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), list)
 			}
 			rows := [][]string{{"SESSION", "ORDINAL", "TIME", "SOURCE", "SHA", "BRANCH", "SUBJECT", "USER TURN"}}
@@ -49,7 +50,7 @@ func newSessionCommitsCommand() *cobra.Command {
 				}
 				turn := ""
 				if l.Turn != nil {
-					turn = fmt.Sprintf("%d: %s", l.Turn.Ordinal, truncCell(sanitizeTerminal(l.Turn.Text), 100))
+					turn = fmt.Sprintf("%d: %s", l.Turn.Ordinal, truncCell(cli.SanitizeTerminal(l.Turn.Text), 100))
 					if l.Turn.Heuristic {
 						turn += " (estimated)"
 					}

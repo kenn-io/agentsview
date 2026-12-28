@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/daemon"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/skills"
 	"go.kenn.io/agentsview/internal/storage"
@@ -212,7 +213,7 @@ func TestMemoryHookRefreshUsesRunningServer(t *testing.T) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
 	var refreshed atomic.Bool
-	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: version})
+	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: buildinfo.Version})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/memory/refresh" {
 			refreshed.Store(true)
@@ -223,7 +224,7 @@ func TestMemoryHookRefreshUsesRunningServer(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	host, port := splitTestServerURL(t, server.URL)
-	writeDaemonRuntimeForTest(t, dir, host, port, version, false)
+	writeDaemonRuntimeForTest(t, dir, host, port, buildinfo.Version, false)
 
 	require.NoError(t, requestLocalMemoryRefresh(t.Context(), true))
 	assert.True(t, refreshed.Load())

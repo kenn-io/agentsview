@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
@@ -57,7 +58,7 @@ func TestSessionCompactions(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		err := executeCLIWithLegacyFlagCompat([]string{"session", "compactions", "compacted", "--limit", "-1"}, &stdout, &stderr)
 		require.Error(t, err)
-		assert.Equal(t, 64, reportCLIError(err, &stderr))
+		assert.Equal(t, 64, cli.ReportError(err, &stderr))
 		assert.Contains(t, stderr.String(), "fatal: --limit must be 0 or more\n")
 	})
 }

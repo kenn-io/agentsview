@@ -565,7 +565,7 @@ func TestRenderParseDiffReport_FieldCountOrdering(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_CapAndVerbose(t *testing.T) {
-	// IDs stay at 7 chars so shortID does not truncate them and
+	// IDs stay at 7 chars so ShortID does not truncate them and
 	// each compact line keeps a distinguishable id.
 	var sessions []sync.SessionDiff
 	for i := range parseDiffChangedCap + 5 {

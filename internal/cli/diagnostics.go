@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/json/v2"
@@ -19,54 +19,54 @@ import (
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
-// cliDiagnosticError adds presentation without changing Error or the cause.
-// Explicit cliExitError codes and silent report outcomes take precedence.
-type cliDiagnosticError struct {
-	err     error
-	kind    string
+// DiagnosticError adds presentation without changing Error or the cause.
+// Explicit ExitError codes and silent report outcomes take precedence.
+type DiagnosticError struct {
+	Err     error
+	Kind    string
 	code    int
-	hint    string
-	display string
+	Hint    string
+	Display string
 	json    bool
 }
 
-func (e *cliDiagnosticError) Error() string { return e.err.Error() }
-func (e *cliDiagnosticError) Unwrap() error { return e.err }
+func (e *DiagnosticError) Error() string { return e.Err.Error() }
+func (e *DiagnosticError) Unwrap() error { return e.Err }
 
-func withCLIHint(err error, hint string) error {
+func WithHint(err error, hint string) error {
 	if err == nil {
 		return nil
 	}
-	detail := cliDiagnosticError{kind: "error"}
-	if previous, ok := errors.AsType[*cliDiagnosticError](err); ok {
+	detail := DiagnosticError{Kind: "error"}
+	if previous, ok := errors.AsType[*DiagnosticError](err); ok {
 		detail = *previous
 	}
-	detail.err, detail.hint = err, hint
+	detail.Err, detail.Hint = err, hint
 	return &detail
 }
 
-func cliUsageError(err error, hint string) error {
+func UsageError(err error, hint string) error {
 	if err == nil {
 		return nil
 	}
-	return &cliDiagnosticError{err: err, kind: "usage", code: cliUsageExitCode, hint: hint}
+	return &DiagnosticError{Err: err, Kind: "usage", code: UsageExitCode, Hint: hint}
 }
 
-func cliValidationError(err error, hint string) error {
+func ValidationError(err error, hint string) error {
 	if err == nil {
 		return nil
 	}
-	return &cliDiagnosticError{err: err, kind: "validation", code: cliValidationExitCode, hint: hint}
+	return &DiagnosticError{Err: err, Kind: "validation", code: ValidationExitCode, Hint: hint}
 }
 
-func cliUnavailableError(err error, hint string) error {
+func UnavailableError(err error, hint string) error {
 	if err == nil {
 		return nil
 	}
-	return &cliDiagnosticError{err: err, kind: "unavailable", code: cliUnavailableExitCode, hint: hint}
+	return &DiagnosticError{Err: err, Kind: "unavailable", code: UnavailableExitCode, Hint: hint}
 }
 
-func commandHelpHint(cmd *cobra.Command) string {
+func HelpHint(cmd *cobra.Command) string {
 	path := "agentsview"
 	if cmd != nil {
 		path = cmd.CommandPath()
@@ -76,7 +76,7 @@ func commandHelpHint(cmd *cobra.Command) string {
 
 func isProtocolCommand(cmd *cobra.Command) bool {
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Hidden && c.Annotations[legacyCommandAnnotation] == "" {
+		if c.Hidden && c.Annotations[LegacyCommandAnnotation] == "" {
 			return true
 		}
 	}
@@ -92,15 +92,15 @@ func installCLIDiagnostics(root *cobra.Command) {
 			return err
 		}
 		if valueErr, ok := errors.AsType[*pflag.InvalidValueError](err); ok {
-			validationErr := cliValidationError(err, commandHelpHint(cmd))
-			d, ok := errors.AsType[*cliDiagnosticError](validationErr)
+			validationErr := ValidationError(err, HelpHint(cmd))
+			d, ok := errors.AsType[*DiagnosticError](validationErr)
 			if !ok {
 				return validationErr
 			}
-			d.display = fmt.Sprintf("invalid --%s %q: expected %s", valueErr.GetFlag().Name, valueErr.GetValue(), valueErr.GetFlag().Value.Type())
+			d.Display = fmt.Sprintf("invalid --%s %q: expected %s", valueErr.GetFlag().Name, valueErr.GetValue(), valueErr.GetFlag().Value.Type())
 			return d
 		}
-		return cliUsageError(err, commandHelpHint(cmd))
+		return UsageError(err, HelpHint(cmd))
 	})
 	var visit func(*cobra.Command)
 	visit = func(cmd *cobra.Command) {
@@ -116,16 +116,16 @@ func installCLIDiagnostics(root *cobra.Command) {
 				if err == nil {
 					return nil
 				}
-				if _, alreadyClassified := errors.AsType[*cliDiagnosticError](err); alreadyClassified {
+				if _, alreadyClassified := errors.AsType[*DiagnosticError](err); alreadyClassified {
 					return err
 				}
-				hint := commandHelpHint(c)
+				hint := HelpHint(c)
 				if c.HasSubCommands() && len(args) > 0 {
 					if suggestions := c.SuggestionsFor(args[0]); len(suggestions) > 0 {
 						hint = "did you mean " + strings.Join(suggestions, ", ") + "? " + hint
 					}
 				}
-				return cliUsageError(err, hint)
+				return UsageError(err, hint)
 			}
 		}
 		for _, child := range cmd.Commands() {
@@ -135,35 +135,35 @@ func installCLIDiagnostics(root *cobra.Command) {
 	visit(root)
 }
 
-func contextualizeCLIError(cmd *cobra.Command, err error, jsonOutput bool) error {
-	if err == nil || isSilentExitError(err) {
+func ContextualizeError(cmd *cobra.Command, err error, jsonOutput bool) error {
+	if err == nil || IsSilentExit(err) {
 		return err
 	}
 	if isProtocolCommand(cmd) {
-		return &cliDiagnosticError{err: err}
+		return &DiagnosticError{Err: err}
 	}
-	d := cliDiagnosticError{err: err, kind: "error"}
-	if detail, ok := errors.AsType[*cliDiagnosticError](err); ok {
-		d.kind, d.code, d.hint, d.display = detail.kind, detail.code, detail.hint, detail.display
+	d := DiagnosticError{Err: err, Kind: "error"}
+	if detail, ok := errors.AsType[*DiagnosticError](err); ok {
+		d.Kind, d.code, d.Hint, d.Display = detail.Kind, detail.code, detail.Hint, detail.Display
 	} else if cmd != nil {
 		// Cobra performs these checks outside Args and RunE. Reusing its validators
 		// identifies syntax failures without guessing from message text.
 		if cmd.ValidateRequiredFlags() != nil || cmd.ValidateFlagGroups() != nil {
-			d.kind, d.code = "usage", cliUsageExitCode
+			d.Kind, d.code = "usage", UsageExitCode
 		}
 	}
-	applyCLIRecovery(cmd, err, &d)
-	if d.hint == "" {
-		d.hint = commandRecoveryHint(cmd)
+	ApplyCLIRecovery(cmd, err, &d)
+	if d.Hint == "" {
+		d.Hint = CommandRecoveryHint(cmd)
 	}
 	d.json = jsonOutput
 	return &d
 }
 
-// requestedErrorJSON reads output selectors even after a parse error. Known
+// RequestedErrorJSON reads output selectors even after a parse error. Known
 // non-boolean flags consume their next token, so --server --json is a value,
 // not an output selector. The terminator and final repeated values matter.
-func requestedErrorJSON(cmd *cobra.Command, args []string) bool {
+func RequestedErrorJSON(cmd *cobra.Command, args []string) bool {
 	if cmd == nil || isProtocolCommand(cmd) {
 		return false
 	}
@@ -215,7 +215,7 @@ func requestedErrorJSON(cmd *cobra.Command, args []string) bool {
 			}
 		case "format":
 			// A rejected enum value leaves the last successfully selected format
-			// intact, matching formatFlag.Set when parsing fails.
+			// intact, matching FormatFlag.Set when parsing fails.
 			typeName := flag.Value.Type()
 			if !strings.Contains(typeName, "|") || slices.Contains(strings.Split(typeName, "|"), value) {
 				format = value
@@ -225,21 +225,21 @@ func requestedErrorJSON(cmd *cobra.Command, args []string) bool {
 	return jsonSelected || format == "json"
 }
 
-func writeCLIDiagnostic(stderr io.Writer, err error) {
-	d, ok := errors.AsType[*cliDiagnosticError](err)
+func WriteDiagnostic(stderr io.Writer, err error) {
+	d, ok := errors.AsType[*DiagnosticError](err)
 	if !ok {
-		d = &cliDiagnosticError{err: err, kind: "error", hint: commandHelpHint(nil)}
+		d = &DiagnosticError{Err: err, Kind: "error", Hint: HelpHint(nil)}
 	}
 	message := err.Error()
-	if d.display != "" {
-		message = d.display
+	if d.Display != "" {
+		message = d.Display
 	}
 	if d.json {
 		payload := struct {
 			Error   string `json:"error"`
 			Message string `json:"message"`
 			Hint    string `json:"hint"`
-		}{d.kind, strings.ToValidUTF8(message, "\uFFFD"), strings.ToValidUTF8(d.hint, "\uFFFD")}
+		}{d.Kind, strings.ToValidUTF8(message, "\uFFFD"), strings.ToValidUTF8(d.Hint, "\uFFFD")}
 		data, marshalErr := json.Marshal(payload)
 		if marshalErr == nil {
 			fmt.Fprintln(stderr, string(data))
@@ -247,18 +247,18 @@ func writeCLIDiagnostic(stderr io.Writer, err error) {
 		}
 	}
 	fmt.Fprintf(stderr, "fatal: %s\n", message)
-	if d.hint != "" {
-		fmt.Fprintf(stderr, "hint: %s\n", d.hint)
+	if d.Hint != "" {
+		fmt.Fprintf(stderr, "hint: %s\n", d.Hint)
 	}
 }
 
 const (
-	sessionLookupHint  = "run `agentsview session list --json` for canonical IDs; run `agentsview source sync` on the archive host if the session is new"
+	SessionLookupHint  = "run `agentsview session list --json` for canonical IDs; run `agentsview source sync` on the archive host if the session is new"
 	configRecoveryHint = "fix TOML syntax or invalid settings in config.toml under AGENTSVIEW_DATA_DIR (default ~/.agentsview); use a separate AGENTSVIEW_DATA_DIR to select another configuration"
 )
 
-func commandRecoveryHint(cmd *cobra.Command) string {
-	hint := commandHelpHint(cmd)
+func CommandRecoveryHint(cmd *cobra.Command) string {
+	hint := HelpHint(cmd)
 	if cmd == nil {
 		return hint
 	}
@@ -296,108 +296,108 @@ func recoveryCommandName(cmd *cobra.Command) string {
 	return child.Name()
 }
 
-func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
-	if d.kind == "usage" && localSelectorConflict(cmd) {
-		d.display, d.hint = localSelectorConflictText, "choose one read target"
+func ApplyCLIRecovery(cmd *cobra.Command, err error, d *DiagnosticError) {
+	if d.Kind == "usage" && localSelectorConflict(cmd) {
+		d.Display, d.Hint = LocalSelectorConflictText, "choose one read target"
 		return
 	}
 	if _, ok := errors.AsType[toml.ParseError](err); ok {
-		d.hint = configRecoveryHint
+		d.Hint = configRecoveryHint
 		return
 	}
 	if errors.Is(err, db.ErrWALCheckpointBusy) {
-		d.display = "another connection holds a read transaction on the archive, " +
+		d.Display = "another connection holds a read transaction on the archive, " +
 			"so its WAL checkpoint could not finish: " + err.Error()
-		d.hint = "close other programs reading sessions.db, such as a sqlite3 shell, then retry; " +
-			commandHelpHint(cmd)
+		d.Hint = "close other programs reading sessions.db, such as a sqlite3 shell, then retry; " +
+			HelpHint(cmd)
 		return
 	}
-	if errors.Is(err, errSessionNotFound) {
-		d.kind, d.hint = "not_found", sessionLookupHint
+	if errors.Is(err, ErrSessionNotFound) {
+		d.Kind, d.Hint = "not_found", SessionLookupHint
 		return
 	}
 	// Some HTTP operations translate 501 into this sentinel and include the
 	// configured URL in their original error. Keep the cause, hide its URL.
 	if errors.Is(err, db.ErrReadOnly) {
-		d.display = "selected data source is read-only"
-		d.hint = "use a writable daemon or archive; " + commandHelpHint(cmd)
+		d.Display = "selected data source is read-only"
+		d.Hint = "use a writable daemon or archive; " + HelpHint(cmd)
 		if cmd != nil && cmd.Flag("server") != nil {
-			d.hint = "use --server URL to select a writable daemon; " + commandHelpHint(cmd)
+			d.Hint = "use --server URL to select a writable daemon; " + HelpHint(cmd)
 		}
 		return
 	}
-	if errors.Is(err, errLocalDaemonUnreachable) {
-		d.kind, d.code = "unavailable", cliUnavailableExitCode
-		d.hint = "run `agentsview daemon status`; if the local daemon is stuck, run `agentsview daemon restart`"
+	if errors.Is(err, ErrLocalDaemonUnreachable) {
+		d.Kind, d.code = "unavailable", UnavailableExitCode
+		d.Hint = "run `agentsview daemon status`; if the local daemon is stuck, run `agentsview daemon restart`"
 		return
 	}
 	if errors.Is(err, db.ErrSemanticUnavailable) {
-		d.kind, d.code = "unavailable", cliUnavailableExitCode
-		d.display = strings.Replace(err.Error(), db.ErrSemanticUnavailable.Error(), "semantic search not available", 1)
-		d.hint = "run `agentsview index embeddings build` on the archive host or turn it on in Settings → Embeddings → Turn on; " + commandHelpHint(cmd)
+		d.Kind, d.code = "unavailable", UnavailableExitCode
+		d.Display = strings.Replace(err.Error(), db.ErrSemanticUnavailable.Error(), "semantic search not available", 1)
+		d.Hint = "run `agentsview index embeddings build` on the archive host or turn it on in Settings → Embeddings → Turn on; " + HelpHint(cmd)
 		if cmd != nil && cmd.CommandPath() == "agentsview session search" {
-			d.hint += "; use --fts or --regex while semantic search is unavailable"
+			d.Hint += "; use --fts or --regex while semantic search is unavailable"
 		}
 		return
 	}
 	status, message, ok := servicehttp.HTTPErrorDetails(err)
 	if ok && status == http.StatusServiceUnavailable && strings.HasPrefix(message, db.SemanticTransientReason) {
-		d.kind, d.code = "unavailable", cliUnavailableExitCode
-		d.display = message
-		d.hint = "check the embeddings server, or use --fts for keyword search (without --scope)"
+		d.Kind, d.code = "unavailable", UnavailableExitCode
+		d.Display = message
+		d.Hint = "check the embeddings server, or use --fts for keyword search (without --scope)"
 		return
 	}
 	if ok && status == http.StatusServiceUnavailable && strings.HasPrefix(message, db.SearchRebuildReason) {
-		d.kind, d.code = "unavailable", cliUnavailableExitCode
-		d.display, d.hint = db.SearchRebuildReason, "try again when it finishes"
+		d.Kind, d.code = "unavailable", UnavailableExitCode
+		d.Display, d.Hint = db.SearchRebuildReason, "try again when it finishes"
 		return
 	}
 	if ok {
 		switch status {
 		case http.StatusUnauthorized:
-			d.kind, d.display = "authentication", "server rejected authentication"
-			d.hint = "check --server-token-file or AGENTSVIEW_SERVER_TOKEN for an explicit --server; for a local daemon, check its saved authentication configuration"
+			d.Kind, d.Display = "authentication", "server rejected authentication"
+			d.Hint = "check --server-token-file or AGENTSVIEW_SERVER_TOKEN for an explicit --server; for a local daemon, check its saved authentication configuration"
 		case http.StatusForbidden:
 			if message == "" {
-				d.kind, d.display = "authentication", "server rejected authentication"
-				d.hint = "check --server-token-file or AGENTSVIEW_SERVER_TOKEN for an explicit --server; for a local daemon, check its saved authentication configuration"
+				d.Kind, d.Display = "authentication", "server rejected authentication"
+				d.Hint = "check --server-token-file or AGENTSVIEW_SERVER_TOKEN for an explicit --server; for a local daemon, check its saved authentication configuration"
 			} else {
-				d.kind, d.display = "forbidden", message
-				d.hint = commandHelpHint(cmd)
+				d.Kind, d.Display = "forbidden", message
+				d.Hint = HelpHint(cmd)
 			}
 		case http.StatusBadRequest, http.StatusUnprocessableEntity:
-			d.kind, d.code = "validation", cliValidationExitCode
-			d.display = message
-			if d.display == "" {
-				d.display = "server rejected the request"
+			d.Kind, d.code = "validation", ValidationExitCode
+			d.Display = message
+			if d.Display == "" {
+				d.Display = "server rejected the request"
 			}
-			d.hint = commandHelpHint(cmd)
+			d.Hint = HelpHint(cmd)
 		case http.StatusConflict:
-			d.kind = "conflict"
+			d.Kind = "conflict"
 			if message == "" {
-				d.display = "server reported a conflict"
-				d.hint = "inspect the server response and logs; " + commandHelpHint(cmd)
+				d.Display = "server reported a conflict"
+				d.Hint = "inspect the server response and logs; " + HelpHint(cmd)
 			} else {
-				d.display = message
-				d.hint = commandHelpHint(cmd)
+				d.Display = message
+				d.Hint = HelpHint(cmd)
 			}
 		default:
-			d.display = fmt.Sprintf("server error (HTTP %d)", status)
-			d.hint = "retry the command and inspect the server logs on the host serving this archive; " + commandHelpHint(cmd)
+			d.Display = fmt.Sprintf("server error (HTTP %d)", status)
+			d.Hint = "retry the command and inspect the server logs on the host serving this archive; " + HelpHint(cmd)
 		}
 		return
 	}
 	if _, ok := errors.AsType[*url.Error](err); ok {
-		d.kind, d.code, d.display = "unavailable", cliUnavailableExitCode, "network request failed"
+		d.Kind, d.code, d.Display = "unavailable", UnavailableExitCode, "network request failed"
 		recoveryName := recoveryCommandName(cmd)
 		if recoveryName == "raw" || recoveryName == "raw-sync" {
-			d.display = "cannot reach raw-sync server"
-			d.hint = "check --server or AGENTSVIEW_RAW_SYNC_URL and the raw-sync server's status, then retry; " + commandHelpHint(cmd)
+			d.Display = "cannot reach raw-sync server"
+			d.Hint = "check --server or AGENTSVIEW_RAW_SYNC_URL and the raw-sync server's status, then retry; " + HelpHint(cmd)
 			return
 		}
 		if recoveryName == "update" {
-			d.display = "cannot reach update service"
-			d.hint = "check network access to GitHub and retry; " + commandHelpHint(cmd)
+			d.Display = "cannot reach update service"
+			d.Hint = "check network access to GitHub and retry; " + HelpHint(cmd)
 			return
 		}
 		remote := ""
@@ -405,27 +405,31 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 			remote = cmd.Flag("server").Value.String()
 		}
 		if remote != "" {
-			d.display = "cannot reach server"
-			d.hint = "check --server URL and the server's status on that host, then retry; " + commandHelpHint(cmd)
+			d.Display = "cannot reach server"
+			d.Hint = "check --server URL and the server's status on that host, then retry; " + HelpHint(cmd)
 		} else if slices.Contains([]string{"session", "stats", "usage", "activity", "health"}, recoveryName) {
-			d.display = "cannot reach server"
-			d.hint = "run `agentsview daemon status` to check the local server; " + commandHelpHint(cmd)
+			d.Display = "cannot reach server"
+			d.Hint = "run `agentsview daemon status` to check the local server; " + HelpHint(cmd)
 		}
 	}
 }
+
+// NewRoot builds the whole command tree. The main package sets it, because the
+// commands live above this package.
+var NewRoot func() *cobra.Command
 
 // Legacy fatal handlers cannot return through ExecuteContextC. Reconstruct only
 // command metadata here; never execute hooks or load configuration. This is a
 // process-only fallback, with no mutable global invocation state.
 func processCLIError(err error) error {
-	root := newRootCommand()
-	args, _ := normalizeLegacyLongFlags(os.Args[1:], collectLongFlags(root))
-	if deployed, deployErr := deploymentArgs(args); deployErr == nil {
+	root := NewRoot()
+	args, _ := NormalizeLegacyLongFlags(os.Args[1:], CollectLongFlags(root))
+	if deployed, deployErr := DeploymentArgs(args); deployErr == nil {
 		args = deployed
 	}
 	cmd, _, _ := root.Find(args)
 	if cmd == nil {
 		cmd = root
 	}
-	return contextualizeCLIError(cmd, err, requestedErrorJSON(cmd, args))
+	return ContextualizeError(cmd, err, RequestedErrorJSON(cmd, args))
 }

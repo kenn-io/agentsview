@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -64,17 +65,17 @@ func runActivityReport(ctx context.Context, cfg ActivityReportConfig) error {
 		}
 	}
 	if _, err := activitySessionPageOptions(cfg, nil); err != nil {
-		return cliValidationError(err,
+		return cli.ValidationError(err,
 			"Set --sessions-bucket-start and --sessions-bucket-end together; check --sessions-limit, --sessions-sort, and --sessions-direction with `agentsview activity report --help`.")
 	}
 	if cfg.SessionsCursor == "" && cfg.SessionsReportID == "" {
 		if _, _, err := resolveCLIActivitySelection(cfg); err != nil {
-			return cliValidationError(err,
+			return cli.ValidationError(err,
 				"Use --date YYYY-MM-DD, or --preset custom with --from/--to RFC3339; use an IANA --timezone and --bucket 5m, 15m, 1h, 1d, or 1w. Run `agentsview activity report --help` for details.")
 		}
 	}
-	if _, err := branchFilterToken(cfg.Project, cfg.Branch); err != nil {
-		return cliValidationError(err,
+	if _, err := cli.BranchFilterToken(cfg.Project, cfg.Branch); err != nil {
+		return cli.ValidationError(err,
 			"Pass --project with --branch; a branch name alone can match several projects.")
 	}
 	backend, cleanup, err := resolveArchiveQueryBackend(ctx, archiveQueryPolicy{
@@ -152,7 +153,7 @@ func fetchHTTPActivityReport(
 		}
 		q.Date = &runtime.Date{Time: date}
 	}
-	gitBranch, err := branchFilterToken(cfg.Project, cfg.Branch)
+	gitBranch, err := cli.BranchFilterToken(cfg.Project, cfg.Branch)
 	if err != nil {
 		return activity.Report{}, err
 	}
@@ -480,7 +481,7 @@ func resolveCLIActivitySelection(
 ) (activity.Query, db.AnalyticsFilter, error) {
 	tz := cfg.Timezone
 	if tz == "" {
-		tz = localTimezone()
+		tz = cli.LocalTimezone()
 	}
 
 	date := cfg.Date
@@ -501,7 +502,7 @@ func resolveCLIActivitySelection(
 		return activity.Query{}, db.AnalyticsFilter{}, err
 	}
 
-	gitBranch, err := branchFilterToken(cfg.Project, cfg.Branch)
+	gitBranch, err := cli.BranchFilterToken(cfg.Project, cfg.Branch)
 	if err != nil {
 		return activity.Query{}, db.AnalyticsFilter{}, err
 	}
@@ -637,7 +638,7 @@ func printActivityTotals(writer io.Writer, t activity.Totals) {
 		{"Distinct projects", strconv.Itoa(t.DistinctProjects)},
 		{"Distinct models", strconv.Itoa(t.DistinctModels)},
 		{"Output tokens", strconv.Itoa(t.OutputTokens)},
-		{"Cost", fmtCost(t.Cost)},
+		{"Cost", cli.FormatCost(t.Cost)},
 	})
 }
 
@@ -704,7 +705,7 @@ func printActivitySessions(writer io.Writer, rows []activity.SessionRow) {
 		table = append(table, []string{
 			"  " + cmp.Or(s.Title, s.SessionID), s.Project,
 			s.Agent,
-			fmtMinutes(s.AgentMinutes), fmtCost(s.Cost),
+			fmtMinutes(s.AgentMinutes), cli.FormatCost(s.Cost),
 		})
 	}
 	_ = termtext.WriteTable(writer, table)

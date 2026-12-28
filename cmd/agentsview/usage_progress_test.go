@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -76,7 +77,7 @@ func TestStatuslineReturnsSavedTotalsDuringStartupSync(t *testing.T) {
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	loc, err := time.LoadLocation(localTimezone())
+	loc, err := time.LoadLocation(cli.LocalTimezone())
 	require.NoError(t, err)
 	today := time.Now().In(loc)
 	noon := time.Date(today.Year(), today.Month(), today.Day(), 12, 0, 0, 0, loc).UTC().Format(time.RFC3339)

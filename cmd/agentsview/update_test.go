@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/update"
@@ -325,9 +326,9 @@ func TestRestartDaemonAfterUpdateArgsKeepsLegacyNonLoopbackWithAuthConfig(t *tes
 
 func stubDistribution(t *testing.T, value string) {
 	t.Helper()
-	orig := distribution
-	distribution = value
-	t.Cleanup(func() { distribution = orig })
+	orig := buildinfo.Distribution
+	buildinfo.Distribution = value
+	t.Cleanup(func() { buildinfo.Distribution = orig })
 }
 
 func TestUpdateRefusesInstallForPackageManagedBuild(t *testing.T) {
@@ -374,9 +375,9 @@ func TestUpdateInstallRunsForSelfUpdatingBuilds(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stubDistribution(t, tt.distribution)
-			origVersion := version
-			version = "1.0.0"
-			t.Cleanup(func() { version = origVersion })
+			origVersion := buildinfo.Version
+			buildinfo.Version = "1.0.0"
+			t.Cleanup(func() { buildinfo.Version = origVersion })
 			dataDir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 			// A fresh cached check for the running version lets the install
@@ -409,9 +410,9 @@ func TestUpdateCheckGivesPackageManagerGuidance(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stubDistribution(t, tt.distribution)
-			origVersion := version
-			version = "dev"
-			t.Cleanup(func() { version = origVersion })
+			origVersion := buildinfo.Version
+			buildinfo.Version = "dev"
+			t.Cleanup(func() { buildinfo.Version = origVersion })
 			dataDir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 			// A fresh cached check lets --check answer without the network.

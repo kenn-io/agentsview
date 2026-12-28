@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -210,9 +212,9 @@ func writeNewerDataVersionDaemonRuntime(
 // the test and restores it on cleanup.
 func setTestVersion(t *testing.T, value string) {
 	t.Helper()
-	old := version
-	version = value
-	t.Cleanup(func() { version = old })
+	old := buildinfo.Version
+	buildinfo.Version = value
+	t.Cleanup(func() { buildinfo.Version = old })
 }
 
 // stubStartBackgroundServeForTransport swaps the background-serve hook
@@ -360,7 +362,7 @@ func TestDetectTransport_LocalDaemonUnreachableDoesNotSetDirectIncompatible(t *t
 	assert.Equal(t, transportDirect, tr.Mode)
 	assert.True(t, tr.DirectReadOnly)
 	assert.False(t, tr.DirectIncompatible)
-	assert.Equal(t, errLocalDaemonUnreachable.Error(), tr.DirectReason)
+	assert.Equal(t, cli.ErrLocalDaemonUnreachable.Error(), tr.DirectReason)
 }
 
 // TestDetectTransport_DaemonStarting simulates a server that's
@@ -500,7 +502,7 @@ func TestEnsureTransportStalledDaemonRespectsCallerDeadline(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	host, port := splitTestServerURL(t, server.URL)
-	writeDaemonRuntimeForTest(t, dir, host, port, version, false)
+	writeDaemonRuntimeForTest(t, dir, host, port, buildinfo.Version, false)
 	// Pings and startup waits last an hour, so the call returns within the
 	// hang guard only if it stops at the caller's deadline.
 	lengthenRuntimeProbeForTest(t)
@@ -521,7 +523,7 @@ func TestEnsureTransport_ReadIntentUnreachableDaemonRefusesDirectRead(t *testing
 		"unreachable live daemon must not trigger a second start")
 
 	_, err := ensureTransportContext(t.Context(), &cfg, transportIntentRead, time.Second)
-	require.ErrorIs(t, err, errLocalDaemonUnreachable)
+	require.ErrorIs(t, err, cli.ErrLocalDaemonUnreachable)
 }
 
 func TestEnsureTransport_ArchiveWriteStartsDaemon(t *testing.T) {
@@ -1051,7 +1053,7 @@ func TestEnsureTransportArchiveWriteWaitsForBackgroundReplacementLock(
 
 	dir := daemonRuntimeDir(t)
 	oldHost, oldPort := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, oldHost, oldPort, version, false)
+	writeDaemonRuntimeForTest(t, dir, oldHost, oldPort, buildinfo.Version, false)
 	launchLock, ok := acquireBackgroundLaunchLock(dir)
 	require.True(t, ok)
 	t.Cleanup(func() { _ = launchLock.Unlock() })
@@ -1060,7 +1062,7 @@ func TestEnsureTransportArchiveWriteWaitsForBackgroundReplacementLock(
 	published := make(chan error, 1)
 	runAfterBackgroundProbe(t, func() {
 		RemoveDaemonRuntime(dir)
-		_, err := WriteDaemonRuntime(dir, newHost, newPort, version, false)
+		_, err := WriteDaemonRuntime(dir, newHost, newPort, buildinfo.Version, false)
 		if err == nil {
 			err = launchLock.Unlock()
 		}
@@ -1127,7 +1129,7 @@ func TestEnsureTransportArchiveWriteAdoptsAuthAfterBackgroundLaunchWait(
 	dir := daemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	oldHost, oldPort := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, oldHost, oldPort, version, false)
+	writeDaemonRuntimeForTest(t, dir, oldHost, oldPort, buildinfo.Version, false)
 	launchLock, ok := acquireBackgroundLaunchLock(dir)
 	require.True(t, ok)
 	t.Cleanup(func() { _ = launchLock.Unlock() })
@@ -1144,7 +1146,7 @@ auth_token = "generated-token"
 		}
 		RemoveDaemonRuntime(dir)
 		_, err := WriteDaemonRuntimeWithAuth(
-			dir, newHost, newPort, version, "", false, true,
+			dir, newHost, newPort, buildinfo.Version, "", false, true,
 		)
 		if err == nil {
 			err = launchLock.Unlock()
@@ -1185,7 +1187,7 @@ auth_token = "generated-token"
 			return
 		}
 		_, err := WriteDaemonRuntimeWithAuth(
-			dir, newHost, newPort, version, "", false, true,
+			dir, newHost, newPort, buildinfo.Version, "", false, true,
 		)
 		unlockStart()
 		published <- err
@@ -1299,7 +1301,7 @@ func TestEnsureTransport_ArchiveWriteUnreachableDaemonRefuses(t *testing.T) {
 	cfg := config.Config{DataDir: dir}
 	_, err := ensureTransportContext(t.Context(), &cfg, transportIntentArchiveWrite, time.Second)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, errLocalDaemonUnreachable)
+	assert.ErrorIs(t, err, cli.ErrLocalDaemonUnreachable)
 }
 
 func TestEnsureTransport_ArchiveWritePropagatesGeneratedAuthToken(t *testing.T) {

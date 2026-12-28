@@ -27,6 +27,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -461,7 +462,7 @@ func TestExportSessionsInvalidCursorWritesStructuredResetError(t *testing.T) {
 		newRootCommand(), "export", "sessions", "--cursor", "not-a-cursor",
 	)
 	require.Error(t, err, "invalid cursor")
-	assert.Equal(t, 4, exitCodeFromError(err))
+	assert.Equal(t, 4, cli.ExitCode(err))
 	assert.Empty(t, stdout)
 
 	var got exportSessionsDocument
@@ -488,7 +489,7 @@ func TestExportSessionsWrongDatabaseCursorWritesStructuredResetError(t *testing.
 		newRootCommand(), "export", "sessions", "--cursor", cursor,
 	)
 	require.Error(t, err, "wrong database cursor")
-	assert.Equal(t, 4, exitCodeFromError(err))
+	assert.Equal(t, 4, cli.ExitCode(err))
 	assert.Empty(t, stdout)
 
 	var got exportSessionsDocument
@@ -520,7 +521,7 @@ func TestExportSessionsCursorResetMainStderrIsOnlyStructuredJSON(t *testing.T) {
 
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)
-	assert.Equal(t, sessionExportCursorResetExitCode, exitErr.ExitCode())
+	assert.Equal(t, cli.SessionExportCursorResetExitCode, exitErr.ExitCode())
 	stderr := string(exitErr.Stderr)
 	assert.NotContains(t, stderr, "fatal:")
 
@@ -584,7 +585,7 @@ func TestExportSessionsExitCode4ReservedForCursorReset(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), append([]string{"export", "sessions"}, tc.args...)...)
 			require.Error(t, err)
-			assert.NotEqual(t, 4, exitCodeFromError(err))
+			assert.NotEqual(t, 4, cli.ExitCode(err))
 			assert.Empty(t, stdout)
 			assert.Empty(t, stderr)
 		})
@@ -1279,7 +1280,7 @@ func TestExportWaitCursorResetSuppressesStubStartupProgress(t *testing.T) {
 	assert.Empty(t, startupOutput)
 	require.NoError(t, <-workerDone)
 	require.Error(t, err)
-	assert.Equal(t, sessionExportCursorResetExitCode, exitCodeFromError(err))
+	assert.Equal(t, cli.SessionExportCursorResetExitCode, cli.ExitCode(err))
 	assert.Empty(t, stdout)
 	var doc exportSessionsDocument
 	require.NoError(t, json.Unmarshal([]byte(stderr), &doc))
@@ -1403,7 +1404,7 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 		t.Run(tc.flag, func(t *testing.T) {
 			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--"+tc.flag, tc.value)
 			require.Error(t, err)
-			assert.NotEqual(t, 4, exitCodeFromError(err))
+			assert.NotEqual(t, 4, cli.ExitCode(err))
 			assert.Empty(t, stdout)
 			assert.Empty(t, stderr)
 			assert.Contains(t, err.Error(), "--cursor cannot be combined with --"+tc.flag)

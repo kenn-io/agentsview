@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -205,10 +206,10 @@ schema = %q
 	out, errOut, err = runParity("--legacy", "legacy", "--json")
 	require.Error(t, err)
 	assert.Empty(t, errOut)
-	var exitErr *cliExitError
+	var exitErr *cli.ExitError
 	require.True(t, errors.As(err, &exitErr), "expected cliExitError, got %T: %v", err, err)
-	assert.Equal(t, rawParityFailExitCode, exitErr.code)
-	assert.True(t, exitErr.silent)
+	assert.Equal(t, rawParityFailExitCode, exitErr.Code)
+	assert.True(t, exitErr.Silent)
 
 	var failReport postgres.RawParityReport
 	require.NoError(t, json.Unmarshal([]byte(out), &failReport), out)

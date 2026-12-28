@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivepush"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -677,7 +678,7 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 	}
 	session := archivepush.ReplicaSession{
 		Connect: func(c context.Context) (storage.Pusher, error) {
-			applyClassifierConfig(b.appCfg)
+			cli.ApplyClassifierConfig(b.appCfg)
 			return backend.NewPusher(
 				c, target.Target, b.database,
 				replicaPusherOptions(target, projects, excludeProjects, vectorSource),
@@ -809,7 +810,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		pusher = b.newReplicaPusher(
 			backend,
 			func(c context.Context) (storage.Pusher, error) {
-				applyClassifierConfig(b.appCfg)
+				cli.ApplyClassifierConfig(b.appCfg)
 				return backend.NewPusher(
 					c, target.Target, b.database,
 					replicaPusherOptions(target, projects, exclude, vectorSource),

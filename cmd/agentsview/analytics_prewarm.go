@@ -5,6 +5,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -27,7 +28,7 @@ func startAnalyticsPrewarm(ctx context.Context, database *db.DB, broadcaster *se
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	zoneWakes := database.AnalyticsTimezoneWakes()
-	tz := localTimezone()
+	tz := cli.LocalTimezone()
 	pass := func(ctx context.Context) error {
 		return database.PrewarmAnalyticsWindows(ctx, tz)
 	}

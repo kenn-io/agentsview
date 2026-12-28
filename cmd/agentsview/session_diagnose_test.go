@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -68,7 +69,7 @@ func TestSessionDiagnosePGRawRemoteID(t *testing.T) {
 func TestSessionDiagnoseMissingSession(t *testing.T) {
 	seedEmptyArchive(t, newAgentDataDir(t))
 	_, err := executeCommand(newRootCommand(), "session", "diagnose", "missing-session", "--format", "json")
-	require.ErrorIs(t, err, errSessionNotFound)
+	require.ErrorIs(t, err, cli.ErrSessionNotFound)
 }
 
 func TestSessionDiagnoseRefreshFailure(t *testing.T) {

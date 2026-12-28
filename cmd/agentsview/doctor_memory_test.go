@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/skills"
@@ -144,7 +145,7 @@ func TestDoctorMemoryFindsDuplicateStandaloneSkillWithoutPaths(t *testing.T) {
 	setTestHome(t, home)
 	pluginRoot := writeDoctorMemoryPlugin(t)
 
-	pkg, err := skills.RenderPackage(skills.HarnessAgents, version, skills.Remote{})
+	pkg, err := skills.RenderPackage(skills.HarnessAgents, buildinfo.Version, skills.Remote{})
 	require.NoError(t, err)
 	standalone := filepath.Join(home, pkg[0].RelativePath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(standalone), 0o755))
@@ -191,7 +192,7 @@ func TestDoctorMemoryReportsStandaloneTargetMismatch(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
 	fakeAgent(t, "codex", "")
-	pkg, err := skills.RenderPackage(skills.HarnessAgents, version, skills.Remote{})
+	pkg, err := skills.RenderPackage(skills.HarnessAgents, buildinfo.Version, skills.Remote{})
 	require.NoError(t, err)
 	path := filepath.Join(home, pkg[0].RelativePath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

@@ -6,6 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/sshremote"
 )
 
@@ -23,7 +25,7 @@ func newRemoteSyncCommand() *cobra.Command {
 		Short: "Print this binary's version and remote-sync protocol",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return sshremote.WriteProbe(cmd.OutOrStdout(), version)
+			return sshremote.WriteProbe(cmd.OutOrStdout(), buildinfo.Version)
 		},
 	})
 	var opName string
@@ -38,7 +40,7 @@ func newRemoteSyncCommand() *cobra.Command {
 			}
 			// RunServeProcess already reported the failure on stderr.
 			if code := sshremote.RunServeProcess(op, os.Stdin, os.Stderr); code != 0 {
-				return withSilentExitCode(
+				return cli.WithSilentExitCode(
 					fmt.Errorf("remote-sync serve exited with status %d", code), code)
 			}
 			return nil

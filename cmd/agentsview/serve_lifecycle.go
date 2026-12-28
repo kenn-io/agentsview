@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/rawwatch"
@@ -431,7 +432,7 @@ func runServeStop(ctx context.Context, cfg config.Config) {
 	)
 	if len(records) == 0 {
 		if IsDaemonStarting(ctx, cfg.DataDir) {
-			fatal("serve stop: a server is starting; retry once it is ready")
+			cli.Fatal("serve stop: a server is starting; retry once it is ready")
 		}
 		fmt.Println("No agentsview server is running.")
 		return
@@ -448,7 +449,7 @@ func runServeStop(ctx context.Context, cfg config.Config) {
 			continue
 		}
 		if err := stopDaemonProcess(rec, serveStopGraceTimeout); err != nil {
-			fatal("serve stop: stopping pid %d: %v", rec.PID, err)
+			cli.Fatal("serve stop: stopping pid %d: %v", rec.PID, err)
 		}
 		stopOrphanedCaddyChild(rec)
 		fmt.Printf("Stopped agentsview (pid %d).\n", rec.PID)

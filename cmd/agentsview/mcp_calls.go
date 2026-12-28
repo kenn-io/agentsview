@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	mcpserver "go.kenn.io/agentsview/internal/mcp"
 )
@@ -30,7 +31,7 @@ func newMCPCallsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalWrite(cmd.OutOrStdout(), rows)
 			}
 			if len(rows) == 0 {
@@ -63,6 +64,6 @@ func newMCPCallsCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&since, "since", "30d", "Start date or duration (UTC)")
 	cmd.Flags().StringVar(&until, "until", "", "End date or duration (UTC)")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/capture"
+	"go.kenn.io/agentsview/internal/cli"
 )
 
 func TestCaptureRunUsesReportingFailureExitCodeBeforeProducerStarts(t *testing.T) {
@@ -22,5 +23,5 @@ func TestCaptureRunUsesReportingFailureExitCodeBeforeProducerStarts(t *testing.T
 
 	_, err := cmd.ExecuteC()
 	require.Error(t, err)
-	assert.Equal(t, capture.ReportFailureExitCode, exitCodeFromError(err))
+	assert.Equal(t, capture.ReportFailureExitCode, cli.ExitCode(err))
 }

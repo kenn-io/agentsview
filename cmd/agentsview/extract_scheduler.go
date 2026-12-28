@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -288,7 +289,7 @@ func enableExtractScan(
 	}
 	quiet, err := time.ParseDuration(cfg.Recall.Extract.QuietPeriod)
 	if err != nil {
-		fatal("setting up recall extraction: parsing quiet_period: %v", err)
+		cli.Fatal("setting up recall extraction: parsing quiet_period: %v", err)
 	}
 	if engine == nil {
 		engine = sync.NewEngine(ctx, database, sync.EngineConfig{

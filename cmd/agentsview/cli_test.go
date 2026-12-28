@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.yaml.in/yaml/v4"
 )
@@ -178,7 +180,7 @@ func TestPruneCommandRejectsInvalidBefore(t *testing.T) {
 			_, err := executeCommand(cmd, tt.args...)
 			require.EqualError(t, err, fmt.Sprintf("invalid --before %q", tt.before))
 			assert.False(t, called, "runner must not be called")
-			assert.Equal(t, cliValidationExitCode, exitCodeFromError(err))
+			assert.Equal(t, cli.ValidationExitCode, cli.ExitCode(err))
 		})
 	}
 }
@@ -252,7 +254,7 @@ func TestServeCheckDataVersionRejectsNewerDatabase(t *testing.T) {
 
 	out, err := executeCommand(newRootCommand(), "serve", "--check-data-version")
 	require.Error(t, err, "preflight should reject newer archive")
-	assert.Equal(t, dataVersionTooNewExitCode, exitCodeFromError(err))
+	assert.Equal(t, cli.DataVersionTooNewExitCode, cli.ExitCode(err))
 	assert.Empty(t, out)
 	assert.Contains(t, err.Error(), "database data version")
 	assert.Contains(t, err.Error(), "is newer than this agentsview binary")
@@ -345,13 +347,13 @@ func TestRootVersionFlag(t *testing.T) {
 }
 
 func TestVersionJSONContractDoesNotRequireRuntimeState(t *testing.T) {
-	oldVersion, oldCommit, oldBuildDate := version, commit, buildDate
+	oldVersion, oldCommit, oldBuildDate := buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate
 	t.Cleanup(func() {
-		version, commit, buildDate = oldVersion, oldCommit, oldBuildDate
+		buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate = oldVersion, oldCommit, oldBuildDate
 	})
-	version = "v1.2.3"
-	commit = "abc1234"
-	buildDate = "2026-07-12T14:30:00Z"
+	buildinfo.Version = "v1.2.3"
+	buildinfo.Commit = "abc1234"
+	buildinfo.BuildDate = "2026-07-12T14:30:00Z"
 
 	dataDirFile := filepath.Join(t.TempDir(), "not-a-directory")
 	require.NoError(t, os.WriteFile(dataDirFile, []byte("occupied"), 0o600))
@@ -377,8 +379,8 @@ func TestVersionJSONContractDoesNotRequireRuntimeState(t *testing.T) {
 
 func TestNormalizeLegacyLongFlags(t *testing.T) {
 	t.Parallel()
-	flags := collectLongFlags(newRootCommand())
-	got, rewrites := normalizeLegacyLongFlags([]string{
+	flags := cli.CollectLongFlags(newRootCommand())
+	got, rewrites := cli.NormalizeLegacyLongFlags([]string{
 		"-host", "0.0.0.0",
 		"-port=9090",
 		"sync",
@@ -405,8 +407,8 @@ func TestNormalizeLegacyLongFlags(t *testing.T) {
 
 func TestNormalizeLegacyLongFlagsSkipsShortFlagsAndNumbers(t *testing.T) {
 	t.Parallel()
-	flags := collectLongFlags(newRootCommand())
-	got, rewrites := normalizeLegacyLongFlags([]string{
+	flags := cli.CollectLongFlags(newRootCommand())
+	got, rewrites := cli.NormalizeLegacyLongFlags([]string{
 		"-h",
 		"-v",
 		"-1",
@@ -420,7 +422,7 @@ func TestNormalizeLegacyLongFlagsSkipsShortFlagsAndNumbers(t *testing.T) {
 
 func TestLegacyLongFlagWarning(t *testing.T) {
 	t.Parallel()
-	got := legacyLongFlagWarning([]string{
+	got := cli.LegacyLongFlagWarning([]string{
 		"-host -> --host",
 		"-port -> --port",
 	})
@@ -473,7 +475,7 @@ func TestCLICollectionOffMissing(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := executeCLIWithLegacyFlagCompat([]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, &stdout, &stderr)
 	require.Error(t, err)
-	writeCLIDiagnostic(&stderr, err)
+	cli.WriteDiagnostic(&stderr, err)
 	lines := strings.SplitN(strings.TrimSpace(stderr.String()), "\n", 2)
 	require.Len(t, lines, 2)
 	assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning, lines[0])

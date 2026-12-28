@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"hegel.dev/go/hegel"
 )
 
@@ -201,7 +202,7 @@ func TestCLISearchDiagnostics(t *testing.T) {
 				args = append(args, tt.args...)
 				err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
 				require.Error(t, err)
-				assert.Equal(t, tt.code, reportCLIError(err, &stderr))
+				assert.Equal(t, tt.code, cli.ReportError(err, &stderr))
 				assert.Empty(t, stdout.String())
 				if selector[0] == "--json=false" {
 					assert.Contains(t, stderr.String(), "fatal:")
@@ -293,7 +294,7 @@ func TestCLISearchPropagatesWriterFailure(t *testing.T) {
 		args := append([]string{"cli", "search", "session"}, selector...)
 		err := executeCLIWithLegacyFlagCompat(args, cliSearchFailWriter{cause}, &stderr)
 		require.ErrorIs(t, err, cause)
-		assert.Equal(t, 1, reportCLIError(err, &stderr))
+		assert.Equal(t, 1, cli.ReportError(err, &stderr))
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -491,15 +492,15 @@ func TestUsageExitCode(t *testing.T) {
 		out  *sessionUsageOutput
 		want int
 	}{
-		{"token data", &sessionUsageOutput{HasTokenData: true}, tokenUseExitOK},
-		{"cost only", &sessionUsageOutput{HasCost: true}, tokenUseExitOK},
-		{"nothing", &sessionUsageOutput{}, tokenUseExitNoTokenData},
+		{"token data", &sessionUsageOutput{HasTokenData: true}, cli.TokenUseExitOK},
+		{"cost only", &sessionUsageOutput{HasCost: true}, cli.TokenUseExitOK},
+		{"nothing", &sessionUsageOutput{}, cli.TokenUseExitNoTokenData},
 		{
 			"plan usage without figures",
 			&sessionUsageOutput{Plan: &db.PlanUsageView{OutcomeKind: "left_out"}},
-			tokenUseExitNoTokenData,
+			cli.TokenUseExitNoTokenData,
 		},
-		{"not found", nil, tokenUseExitNotFound},
+		{"not found", nil, cli.TokenUseExitNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, usageExitCode(tc.out))

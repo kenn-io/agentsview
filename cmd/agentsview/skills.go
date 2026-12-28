@@ -19,6 +19,8 @@ import (
 	"go.kenn.io/kit/agentmcp"
 	gitrepo "go.kenn.io/kit/git/repo"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/skills"
 )
@@ -34,7 +36,7 @@ func newSkillsCommand() *cobra.Command {
 		Long:  "Inspect or install AgentsView's skill files for coding-agent harnesses.",
 		Example: "  agentsview skills list\n" +
 			"  agentsview skills install --help",
-		GroupID:      groupMeta,
+		GroupID:      cli.GroupMeta,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -129,7 +131,7 @@ func runSkillsInstall(
 		}
 		target := remote.resolve(installedSkill)
 		local = local || target.Server == ""
-		pkg, err := skills.RenderPackage(h, version, target)
+		pkg, err := skills.RenderPackage(h, buildinfo.Version, target)
 		if err != nil {
 			return err
 		}
@@ -207,7 +209,7 @@ func newSkillsListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), rows)
 			}
 			return printSkillListHuman(cmd.OutOrStdout(), rows)
@@ -217,7 +219,7 @@ func newSkillsListCommand() *cobra.Command {
 	flags.BoolVar(&project, "project", false,
 		"List project-level (git root of the current directory) installs "+
 			"instead of the user home directory")
-	registerFormatFlags(flags)
+	cli.RegisterFormatFlags(flags)
 	return cmd
 }
 
@@ -248,7 +250,7 @@ func listSkillRows(
 		if err != nil {
 			return nil, err
 		}
-		pkg, err := skills.RenderPackage(h, version, remote.resolve(installedSkill))
+		pkg, err := skills.RenderPackage(h, buildinfo.Version, remote.resolve(installedSkill))
 		if err != nil {
 			return nil, err
 		}

@@ -25,6 +25,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -1538,24 +1539,24 @@ func TestRemoteProgressPrinterStaysLineOrientedOnNonTerminalFile(t *testing.T) {
 }
 
 func TestIsTerminalWriterClassifiesDestinations(t *testing.T) {
-	assert.False(t, isTerminalWriter(&bytes.Buffer{}))
+	assert.False(t, cli.IsTerminalWriter(&bytes.Buffer{}))
 
 	reader, writer, err := os.Pipe()
 	require.NoError(t, err)
-	assert.False(t, isTerminalWriter(reader))
-	assert.False(t, isTerminalWriter(writer))
+	assert.False(t, cli.IsTerminalWriter(reader))
+	assert.False(t, cli.IsTerminalWriter(writer))
 	require.NoError(t, reader.Close())
 	require.NoError(t, writer.Close())
 
 	file, err := os.CreateTemp(t.TempDir(), "terminal-classification-*.txt")
 	require.NoError(t, err)
-	assert.False(t, isTerminalWriter(file))
+	assert.False(t, cli.IsTerminalWriter(file))
 	require.NoError(t, file.Close())
-	assert.False(t, isTerminalWriter(file))
+	assert.False(t, cli.IsTerminalWriter(file))
 
 	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	require.NoError(t, err)
-	assert.False(t, isTerminalWriter(null))
+	assert.False(t, cli.IsTerminalWriter(null))
 	require.NoError(t, null.Close())
 }
 
@@ -2883,9 +2884,9 @@ func TestDaemonResyncReportsInstalledFileFailure(t *testing.T) {
 	require.ErrorContains(t, err, "the archive was rebuilt with 3 failures, including "+detail)
 	cmd, _, findErr := newRootCommand().Find([]string{"source", "sync"})
 	require.NoError(t, findErr)
-	var diagnostic *cliDiagnosticError
-	require.ErrorAs(t, contextualizeCLIError(cmd, err, false), &diagnostic)
-	assert.Equal(t, "run `agentsview source sync --help` for flags and examples", diagnostic.hint)
+	var diagnostic *cli.DiagnosticError
+	require.ErrorAs(t, cli.ContextualizeError(cmd, err, false), &diagnostic)
+	assert.Equal(t, "run `agentsview source sync --help` for flags and examples", diagnostic.Hint)
 }
 
 func TestRunLocalSyncReportsDiscardedFullResync(t *testing.T) {

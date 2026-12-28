@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/requestsign"
@@ -45,14 +46,14 @@ func newInsightCommand() *cobra.Command {
 			"Generation can invoke an external agent and needs the corresponding setup.",
 		Example: "  agentsview insight list --json\n" +
 			"  agentsview insight get <id> --json",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	registerFormatFlags(cmd.PersistentFlags())
+	cli.RegisterFormatFlags(cmd.PersistentFlags())
 	cmd.PersistentFlags().String(
 		"server", "", "Remote daemon URL for insight API requests",
 	)
@@ -115,7 +116,7 @@ func newInsightListCommand() *cobra.Command {
 			if result.Insights == nil {
 				result.Insights = []db.Insight{}
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(
 					jsontext.NewEncoder(cmd.OutOrStdout()), result,
 				)
@@ -191,7 +192,7 @@ func newInsightGenerateCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "project", "session-id"); err != nil {
+			if err := cli.RejectBlankFilters(cmd, "project", "session-id"); err != nil {
 				return err
 			}
 			tr, token, err := resolveInsightTransport(cmd)
@@ -199,7 +200,7 @@ func newInsightGenerateCommand() *cobra.Command {
 				return err
 			}
 			if req.SessionID != "" && strings.TrimSpace(req.Timezone) == "" {
-				req.Timezone = localTimezone()
+				req.Timezone = cli.LocalTimezone()
 			}
 			result, err := postInsightGenerate(
 				cmd.Context(), tr, token, req, cmd.ErrOrStderr(),
@@ -315,7 +316,7 @@ func doInsightRequest(
 		_ = resp.Body.Close()
 		err := errors.New(daemonErrorMessage(resp.StatusCode, responseBody))
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
-			err = cliValidationError(err, "")
+			err = cli.ValidationError(err, "")
 		}
 		return nil, &insightHTTPError{status: resp.StatusCode, err: err}
 	}
@@ -387,7 +388,7 @@ func consumeInsightGenerateSSE(
 				return errors.New("insight status event missing phase")
 			}
 			if progress != nil {
-				_, _ = fmt.Fprintln(progress, sanitizeTerminal(status.Phase))
+				_, _ = fmt.Fprintln(progress, cli.SanitizeTerminal(status.Phase))
 			}
 		case "log":
 			var logEvent struct {
@@ -398,7 +399,7 @@ func consumeInsightGenerateSSE(
 				return fmt.Errorf("decoding insight log event: %w", err)
 			}
 			if progress != nil && logEvent.Line != "" {
-				_, _ = fmt.Fprintln(progress, sanitizeTerminal(logEvent.Line))
+				_, _ = fmt.Fprintln(progress, cli.SanitizeTerminal(logEvent.Line))
 			}
 		case "error":
 			var errorEvent struct {
@@ -502,7 +503,7 @@ func printInsightList(w io.Writer, insights []db.Insight) error {
 }
 
 func printInsight(cmd *cobra.Command, insight *db.Insight) error {
-	if outputFormat(cmd) == "json" {
+	if cli.OutputFormat(cmd) == "json" {
 		return json.MarshalEncode(
 			jsontext.NewEncoder(cmd.OutOrStdout()), insight,
 		)
@@ -516,20 +517,20 @@ func printInsightHuman(w io.Writer, insight *db.Insight) error {
 		project = *insight.Project
 	}
 	fmt.Fprintf(w, "ID:       %d\n", insight.ID)
-	fmt.Fprintf(w, "Type:     %s\n", sanitizeTerminal(insight.Type))
+	fmt.Fprintf(w, "Type:     %s\n", cli.SanitizeTerminal(insight.Type))
 	fmt.Fprintf(w, "Range:    %s..%s\n",
-		sanitizeTerminal(insight.DateFrom), sanitizeTerminal(insight.DateTo))
-	fmt.Fprintf(w, "Project:  %s\n", sanitizeTerminal(project))
-	fmt.Fprintf(w, "Agent:    %s\n", sanitizeTerminal(insight.Agent))
+		cli.SanitizeTerminal(insight.DateFrom), cli.SanitizeTerminal(insight.DateTo))
+	fmt.Fprintf(w, "Project:  %s\n", cli.SanitizeTerminal(project))
+	fmt.Fprintf(w, "Agent:    %s\n", cli.SanitizeTerminal(insight.Agent))
 	if insight.Model != nil && *insight.Model != "" {
-		fmt.Fprintf(w, "Model:    %s\n", sanitizeTerminal(*insight.Model))
+		fmt.Fprintf(w, "Model:    %s\n", cli.SanitizeTerminal(*insight.Model))
 	}
 	if insight.Prompt != nil && *insight.Prompt != "" {
-		fmt.Fprintf(w, "Prompt:   %s\n", sanitizeTerminal(*insight.Prompt))
+		fmt.Fprintf(w, "Prompt:   %s\n", cli.SanitizeTerminal(*insight.Prompt))
 	}
-	fmt.Fprintf(w, "Created:  %s\n", sanitizeTerminal(insight.CreatedAt))
+	fmt.Fprintf(w, "Created:  %s\n", cli.SanitizeTerminal(insight.CreatedAt))
 	fmt.Fprintln(w)
-	_, err := io.WriteString(w, sanitizeTerminal(insight.Content))
+	_, err := io.WriteString(w, cli.SanitizeTerminal(insight.Content))
 	if err != nil {
 		return err
 	}

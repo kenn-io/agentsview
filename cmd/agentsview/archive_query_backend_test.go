@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -171,7 +172,7 @@ func TestLocalArchiveQuerySessionUsageNoSyncSkipsSingleSessionSync(
 		)
 		require.NoError(t, err)
 		require.NotNil(t, out)
-		assert.Equal(t, tokenUseExitOK, exitCode)
+		assert.Equal(t, cli.TokenUseExitOK, exitCode)
 		assert.Equal(t, 42, out.TotalOutputTokens)
 	})
 	assert.NotContains(t, stderr, "warning: couldn't refresh usage")
@@ -286,7 +287,7 @@ func TestLocalSessionUsageStaleArchiveReturnsStoredUsage(t *testing.T) {
 		require.NotNil(t, out)
 		assert.Equal(t, 42, out.TotalOutputTokens)
 		assert.True(t, out.RefreshIncomplete)
-		assert.Equal(t, tokenUseExitOK, code)
+		assert.Equal(t, cli.TokenUseExitOK, code)
 	})
 	assert.True(t, database.NeedsResync())
 	assert.Contains(t, stderr, "warning: archive data version changed; showing stored usage until the archive is rebuilt")
@@ -294,7 +295,7 @@ func TestLocalSessionUsageStaleArchiveReturnsStoredUsage(t *testing.T) {
 		out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "codex:" + freshID})
 		assert.Nil(t, out)
 		require.ErrorContains(t, err, "archive rebuild")
-		assert.Equal(t, tokenUseExitErr, code)
+		assert.Equal(t, cli.TokenUseExitErr, code)
 	})
 	assert.NotContains(t, retryStderr, "session not found")
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -337,7 +338,7 @@ func TestLocalSessionUsageReportsNotFoundWhenStale(t *testing.T) {
 		out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "missing"})
 		require.NoError(t, err)
 		assert.Nil(t, out)
-		assert.Equal(t, tokenUseExitNotFound, code)
+		assert.Equal(t, cli.TokenUseExitNotFound, code)
 	})
 	assert.NotContains(t, missingStderr, "warning:")
 }

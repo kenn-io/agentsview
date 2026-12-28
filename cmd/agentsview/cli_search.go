@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/kit/clisearch"
 )
 
@@ -27,19 +28,19 @@ func newCLISearchCommand(root *cobra.Command) *cobra.Command {
 		},
 		Skip: skipCLISearchCommand,
 		UsageError: func(err error) error {
-			return cliUsageError(err, "run `agentsview cli search --help` for flags and examples")
+			return cli.UsageError(err, "run `agentsview cli search --help` for flags and examples")
 		},
 		Render: func(cmd *cobra.Command, response clisearch.Response) error {
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), response)
 			}
 			return clisearch.RenderText(cmd, response)
 		},
 	})
-	cmd.GroupID = groupMeta
+	cmd.GroupID = cli.GroupMeta
 	cmd.Long = "Discover commands locally from a task description, without configuration, an archive, or a daemon."
 	search := directCLICommand(cmd, "search")
-	registerFormatFlags(search.Flags())
+	cli.RegisterFormatFlags(search.Flags())
 	// Diagnostics are installed on root after construction. Resolve its flag
 	// handler at execution time so malformed values retain validation exit 65.
 	search.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {

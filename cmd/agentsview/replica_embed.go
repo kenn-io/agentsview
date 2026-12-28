@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -187,7 +188,7 @@ func (e *replicaEmbedder) build(ctx context.Context) error {
 }
 
 func (e *replicaEmbedder) resolveRecipe(ctx context.Context) (config.Config, error) {
-	applyClassifierConfig(e.appCfg)
+	cli.ApplyClassifierConfig(e.appCfg)
 	store, err := e.backend.OpenStore(ctx, e.target)
 	if err != nil {
 		return config.Config{}, fmt.Errorf("opening %s: %w", e.backend.DisplayName(), err)

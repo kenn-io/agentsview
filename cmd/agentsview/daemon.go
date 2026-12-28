@@ -19,6 +19,8 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -164,7 +166,7 @@ func newDaemonCommandWithClientDeps(deps, clientDeps daemonCommandDeps) *cobra.C
 			"Read-only `replica pg serve` and `replica clickhouse serve` processes are managed separately.",
 		Example: "  agentsview daemon status\n" +
 			"  agentsview daemon start",
-		GroupID:      groupCore,
+		GroupID:      cli.GroupCore,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 	}
@@ -279,7 +281,7 @@ func runDaemonStart(ctx context.Context, w io.Writer, deps daemonCommandDeps) er
 		return fmt.Errorf("daemon start: %w", err)
 	}
 	incumbent := deps.writableRuntime(ctx, cfg.DataDir, cfg.AuthToken)
-	if incumbent != nil && (incumbent.RuntimeFallback || !shouldReplaceDaemonRuntime(incumbent, version)) {
+	if incumbent != nil && (incumbent.RuntimeFallback || !shouldReplaceDaemonRuntime(incumbent, buildinfo.Version)) {
 		if !incumbent.RuntimeFallback {
 			if err := validateUniqueWritableDaemonSet(ctx, cfg.DataDir, cfg.AuthToken); err != nil {
 				return fmt.Errorf("daemon start: %w", err)
@@ -953,7 +955,7 @@ func persistDaemonRuntime(ctx context.Context, cfg config.Config, rt *DaemonRunt
 	}
 	resp, err := client.PostAPIV1DaemonPersistWithResponse(ctx)
 	if resp != nil && resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("daemon start: persistence request failed (HTTP %d %s; daemon %s, CLI %s): %s; run agentsview daemon restart to reload saved configuration", resp.StatusCode, http.StatusText(resp.StatusCode), rt.Record.Version, version, strings.TrimSpace(string(resp.Body)))
+		return fmt.Errorf("daemon start: persistence request failed (HTTP %d %s; daemon %s, CLI %s): %s; run agentsview daemon restart to reload saved configuration", resp.StatusCode, http.StatusText(resp.StatusCode), rt.Record.Version, buildinfo.Version, strings.TrimSpace(string(resp.Body)))
 	}
 	if err != nil {
 		return fmt.Errorf("daemon start: confirming persistence: %w", err)

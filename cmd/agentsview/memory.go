@@ -17,6 +17,8 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -67,7 +69,7 @@ func newMemoryCommand() *cobra.Command {
 		Long: "Integrate recalled conversation knowledge into an agent's session-start lifecycle. " +
 			"The session-start action selects local, hosted-contributor, or hosted-reader mode; it is intended for the configured hook or plugin integration.",
 		Example:      "  agentsview memory session-start --help",
-		GroupID:      groupMeta,
+		GroupID:      cli.GroupMeta,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -317,7 +319,7 @@ func reportMemoryPluginConflicts(ctx context.Context, out io.Writer, pluginRoot 
 		return
 	}
 	for _, harness := range skills.AllHarnesses() {
-		pkg, renderErr := skills.RenderPackage(harness, version, skills.Remote{})
+		pkg, renderErr := skills.RenderPackage(harness, buildinfo.Version, skills.Remote{})
 		if renderErr != nil || len(pkg) == 0 {
 			continue
 		}

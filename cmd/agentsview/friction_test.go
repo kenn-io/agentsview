@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -367,9 +368,9 @@ func TestRunFrictionReviewHTTPReportsServerError(t *testing.T) {
 			reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
 
 			require.EqualError(t, err, tc.wantErr)
-			diagnostic, ok := errors.AsType[*cliDiagnosticError](err)
+			diagnostic, ok := errors.AsType[*cli.DiagnosticError](err)
 			require.True(t, ok)
-			assert.Equal(t, tc.hint, diagnostic.hint)
+			assert.Equal(t, tc.hint, diagnostic.Hint)
 			var days []string
 			for _, r := range reports {
 				assert.True(t, r.Written)

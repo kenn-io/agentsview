@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -49,10 +51,6 @@ const (
 	transportIntentArchiveWrite
 	// Long-lived clients reconnect but never replace an existing daemon.
 	transportIntentLongLived
-)
-
-var errLocalDaemonUnreachable = errors.New(
-	"local daemon owns the SQLite archive but is not responding",
 )
 
 var (
@@ -104,7 +102,7 @@ var openPGReadStore = func(
 	cfg config.Config,
 	pgCfg config.PGConfig,
 ) (db.Store, func(), error) {
-	applyClassifierConfig(cfg)
+	cli.ApplyClassifierConfig(cfg)
 	if err := cfg.ValidatePGRawDerivation(pgCfg); err != nil {
 		return nil, nil, err
 	}
@@ -208,7 +206,7 @@ func detectTransportContext(
 		}
 	}
 	if IsLocalDaemonActive(ctx, dataDir, authToken) {
-		directErr := errLocalDaemonUnreachable
+		directErr := cli.ErrLocalDaemonUnreachable
 		reason := directErr.Error()
 		incompatible := false
 		ahead := false
@@ -291,7 +289,7 @@ func ensureTransportContext(
 	if tr.Mode == transportHTTP {
 		if allowReplacement && (intent == transportIntentRead ||
 			intent == transportIntentArchiveWrite) &&
-			((autostartDisabled && shouldReplaceDaemonRuntime(tr.Runtime, version)) ||
+			((autostartDisabled && shouldReplaceDaemonRuntime(tr.Runtime, buildinfo.Version)) ||
 				(!autostartDisabled && shouldReplaceForLookup(ctx, cfg, tr.Runtime))) {
 			if autostartDisabled {
 				if intent == transportIntentRead {
@@ -323,7 +321,7 @@ func ensureTransportContext(
 		if rt, err := FindIncompatibleDaemonRuntime(ctx,
 			cfg.DataDir, cfg.AuthToken,
 		); err != nil && rt != nil &&
-			shouldReplaceIncompatibleDaemonRuntime(rt, version) {
+			shouldReplaceIncompatibleDaemonRuntime(rt, buildinfo.Version) {
 			if err := guardDaemonAutoStartConfig(*cfg); err != nil {
 				return transport{}, err
 			}
@@ -338,7 +336,7 @@ func ensureTransportContext(
 	}
 	if intent == transportIntentRead {
 		if autostartDisabled {
-			return transport{}, cliUnavailableError(errors.New(
+			return transport{}, cli.UnavailableError(errors.New(
 				"daemon autostart is disabled; direct SQLite reads are "+
 					"not supported for this command. Start a daemon with "+
 					"`agentsview daemon start` or unset "+
@@ -347,14 +345,14 @@ func ensureTransportContext(
 		}
 		if tr.DirectReadOnly {
 			if tr.DirectReason != "" {
-				if errors.Is(tr.DirectError, errLocalDaemonUnreachable) {
-					return transport{}, errLocalDaemonUnreachable
+				if errors.Is(tr.DirectError, cli.ErrLocalDaemonUnreachable) {
+					return transport{}, cli.ErrLocalDaemonUnreachable
 				}
 				return transport{}, appendDaemonCompatibilityHint(
 					tr, errors.New(tr.DirectReason),
 				)
 			}
-			return transport{}, errLocalDaemonUnreachable
+			return transport{}, cli.ErrLocalDaemonUnreachable
 		}
 		if err := guardDaemonAutoStartConfig(*cfg); err != nil {
 			return transport{}, err
@@ -381,14 +379,14 @@ func ensureTransportContext(
 	}
 	if tr.DirectReadOnly {
 		if tr.DirectReason != "" {
-			if errors.Is(tr.DirectError, errLocalDaemonUnreachable) {
-				return transport{}, errLocalDaemonUnreachable
+			if errors.Is(tr.DirectError, cli.ErrLocalDaemonUnreachable) {
+				return transport{}, cli.ErrLocalDaemonUnreachable
 			}
 			return transport{}, appendDaemonCompatibilityHint(
 				tr, errors.New(tr.DirectReason),
 			)
 		}
-		return transport{}, errLocalDaemonUnreachable
+		return transport{}, cli.ErrLocalDaemonUnreachable
 	}
 	if err := guardDaemonAutoStartConfig(*cfg); err != nil {
 		return transport{}, err
@@ -459,10 +457,10 @@ func waitForBackgroundLaunchBeforeArchiveWrite(
 }
 
 func shouldReplaceForLookup(ctx context.Context, cfg *config.Config, rt *DaemonRuntime) bool {
-	if shouldReplaceDaemonRuntime(rt, version) {
+	if shouldReplaceDaemonRuntime(rt, buildinfo.Version) {
 		return true
 	}
-	if cfg.HostedRawMode() || !cfg.CollectOnNoSync || rt.ReadOnly || !rt.NoSync || !rt.temporary() || rt.Record.Version != version {
+	if cfg.HostedRawMode() || !cfg.CollectOnNoSync || rt.ReadOnly || !rt.NoSync || !rt.temporary() || rt.Record.Version != buildinfo.Version {
 		return false
 	}
 	archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)

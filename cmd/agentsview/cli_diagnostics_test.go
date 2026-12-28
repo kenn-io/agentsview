@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 )
 
 func TestCLIRecoveryUsage(t *testing.T) {
@@ -32,7 +33,7 @@ func TestCLIRecoveryUsage(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, tc.code, reportCLIError(err, &stderr))
+			assert.Equal(t, tc.code, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), "fatal:")
 			assert.Contains(t, stderr.String(), "\nhint:")
@@ -79,7 +80,7 @@ func TestCLIArgumentDiagnostics(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(strings.Fields(tc.args), &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, tc.code, reportCLIError(err, &stderr))
+			assert.Equal(t, tc.code, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), tc.message)
 			if strings.HasSuffix(tc.args, "--json") {
@@ -96,7 +97,7 @@ func TestCLIRecoveryJSON(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := executeCLIWithLegacyFlagCompat([]string{"session", "list", "--bogus", "--json"}, &stdout, &stderr)
 	require.Error(t, err)
-	reportCLIError(err, &stderr)
+	cli.ReportError(err, &stderr)
 	assert.Empty(t, stdout.String())
 	var diagnostic struct {
 		Error   string `json:"error"`
@@ -138,7 +139,7 @@ func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Equal(t, 65, cli.ReportError(err, &stderr))
 			assert.Contains(t, err.Error(), tc.message)
 			assert.Contains(t, stderr.String(), "\nhint:")
 			assert.Empty(t, stdout.String())
@@ -167,7 +168,7 @@ func TestCLIRecoveryFlagConflicts(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 64, reportCLIError(err, &stderr))
+			assert.Equal(t, 64, cli.ReportError(err, &stderr))
 			assert.Contains(t, err.Error(), tc.message)
 			assert.Empty(t, stdout.String())
 		})
@@ -196,7 +197,7 @@ func TestCLIRecoveryConfig(t *testing.T) {
 				var stdoutBuf, stderrBuf bytes.Buffer
 				err := executeCLIWithLegacyFlagCompat(tc.args, &stdoutBuf, &stderrBuf)
 				require.Error(t, err)
-				code, stdout, stderr = reportCLIError(err, &stderrBuf), stdoutBuf.String(), stderrBuf.String()
+				code, stdout, stderr = cli.ReportError(err, &stderrBuf), stdoutBuf.String(), stderrBuf.String()
 			}
 			assert.Equal(t, 1, code)
 			assert.Empty(t, stdout)
@@ -226,7 +227,7 @@ func TestCLIRecoveryInvalidFormatRetainsJSON(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Equal(t, 65, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			var diagnostic struct {
 				Error   string `json:"error"`
@@ -263,7 +264,7 @@ func TestCLIInvalidSessionFilters(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Equal(t, 65, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), args[2])
 		})
@@ -288,7 +289,7 @@ func TestCLIPruneBeforeDiagnosticHint(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Equal(t, 65, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), tc.fatal)
 			assert.Contains(t, stderr.String(), "hint: use a valid calendar date as YYYY-MM-DD")

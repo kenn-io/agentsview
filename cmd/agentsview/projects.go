@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -80,7 +81,7 @@ func writeProjects(projects []db.ProjectInfo, jsonOutput bool) {
 		}
 		enc := jsontext.NewEncoder(os.Stdout, jsontext.WithIndent("  "))
 		if err := json.MarshalEncode(enc, projects); err != nil {
-			fatal("encoding json: %v", err)
+			cli.Fatal("encoding json: %v", err)
 		}
 		return
 	}
@@ -96,6 +97,6 @@ func writeProjects(projects []db.ProjectInfo, jsonOutput bool) {
 		if name == "" {
 			name = "(none)"
 		}
-		fmt.Printf("%s %d\n", padCell(name, 40), p.SessionCount)
+		fmt.Printf("%s %d\n", cli.PadCell(name, 40), p.SessionCount)
 	}
 }

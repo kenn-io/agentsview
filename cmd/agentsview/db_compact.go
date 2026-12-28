@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -26,7 +27,7 @@ func newDBCommand() *cobra.Command {
 			"Keep the original archive when preparing a new image.",
 		Example: "  agentsview db compact --help\n" +
 			"  agentsview db migrate --help",
-		GroupID: groupData,
+		GroupID: cli.GroupData,
 		Args:    cobra.NoArgs,
 	}
 	cmd.AddCommand(newDBCompactCommand())
@@ -47,7 +48,7 @@ func newDBCompactCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			jsonOutput := outputFormat(cmd) == "json"
+			jsonOutput := cli.OutputFormat(cmd) == "json"
 			if jsonOutput && !yes && !dryRun {
 				return errors.New("--format json requires --yes for db compact")
 			}
@@ -72,7 +73,7 @@ func newDBCompactCommand() *cobra.Command {
 					formatBytes(estimate.FreeListBytes),
 					formatBytes(estimate.WALBytes),
 				)
-				if !confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Continue with staged archive compaction?") {
+				if !cli.Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Continue with staged archive compaction?") {
 					fmt.Fprintln(cmd.ErrOrStderr(), "Aborted.")
 					return nil
 				}
@@ -94,7 +95,7 @@ func newDBCompactCommand() *cobra.Command {
 		"Keep the original database backup after installation")
 	cmd.Flags().BoolVar(&yes, "yes", false,
 		"Skip the confirmation prompt")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }
 

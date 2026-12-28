@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/mcpdiscovery"
@@ -95,11 +96,11 @@ func TestDeploymentArgs(t *testing.T) {
 	t.Run("empty argv", func(t *testing.T) {
 		isolateDeploymentEnv(t)
 		t.Setenv("AGENTSVIEW_MODE", "pg-serve")
-		got, err := deploymentArgs(nil)
+		got, err := cli.DeploymentArgs(nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"replica", "pg", "serve"}, got)
 		t.Setenv("AGENTSVIEW_MODE", "serve")
-		got, err = deploymentArgs([]string{})
+		got, err = cli.DeploymentArgs([]string{})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"serve"}, got)
 	})
@@ -112,7 +113,7 @@ func TestDeploymentArgsIgnoredWithoutMode(t *testing.T) {
 			t.Setenv("AGENTSVIEW_MODE", *mode)
 		}
 		for _, args := range [][]string{nil, {}, {"--port", "9000"}, {"serve"}, {"--version"}} {
-			got, err := deploymentArgs(args)
+			got, err := cli.DeploymentArgs(args)
 			require.NoError(t, err)
 			assert.Equal(t, args, got)
 		}

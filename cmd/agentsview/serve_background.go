@@ -15,6 +15,8 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -144,7 +146,7 @@ func reportBackgroundLaunchInProgress(ctx context.Context, dataDir, authToken st
 		ctx, dataDir, authToken, backgroundServeReadyTimeout,
 	)
 	if rt := FindDaemonRuntime(ctx, dataDir, authToken); rt != nil &&
-		!rt.ReadOnly && !shouldReplaceDaemonRuntime(rt, version) {
+		!rt.ReadOnly && !shouldReplaceDaemonRuntime(rt, buildinfo.Version) {
 		fmt.Printf(
 			"agentsview already running at %s (pid %d)\n",
 			urlFromDaemonRuntime(rt),
@@ -166,12 +168,12 @@ func runServeBackgroundCommand(
 ) {
 	dataDir, err := config.ResolveDataDir()
 	if err != nil {
-		fatal("serve background: resolving data dir: %v", err)
+		cli.Fatal("serve background: resolving data dir: %v", err)
 	}
 	// The launch lock lives under the data dir, which may not exist on first
 	// run.
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		fatal("serve background: creating data dir: %v", err)
+		cli.Fatal("serve background: creating data dir: %v", err)
 	}
 
 	launchLock, ok := acquireBackgroundLaunchLock(dataDir)
@@ -183,7 +185,7 @@ func runServeBackgroundCommand(
 	}
 	defer func() { _ = launchLock.Unlock() }()
 
-	runServeBackground(cmd.Context(), mustLoadConfig(cmd), os.Args[1:], opts)
+	runServeBackground(cmd.Context(), cli.MustLoadConfig(cmd), os.Args[1:], opts)
 }
 
 // runServeBackground preserves the serve --background CLI's fatal and output
@@ -199,7 +201,7 @@ func runServeBackground(ctx context.Context,
 		},
 	)
 	if err != nil {
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 	if result.Runtime != nil && !result.Started {
 		fmt.Printf(
@@ -523,7 +525,7 @@ func ensureBackgroundServe(
 		}
 		if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 			!rt.ReadOnly {
-			if allowReplacement && shouldReplaceDaemonRuntime(rt, version) {
+			if allowReplacement && shouldReplaceDaemonRuntime(rt, buildinfo.Version) {
 				return nil, errors.New("agentsview serve --background is already in progress")
 			}
 			return rt, nil
@@ -594,7 +596,7 @@ probeDaemon:
 		if !allowReplacement {
 			return nil, longLivedDaemonCompatibilityError(err)
 		}
-		if rt != nil && shouldReplaceIncompatibleDaemonRuntime(rt, version) {
+		if rt != nil && shouldReplaceIncompatibleDaemonRuntime(rt, buildinfo.Version) {
 			if waited, err := waitForExternalServeStartupBeforeReplacement(
 				ctx, cfg.DataDir, cfg.AuthToken, waitTimeout,
 			); waited {
@@ -643,7 +645,7 @@ probeDaemon:
 			if !allowReplacement {
 				return nil, longLivedDaemonCompatibilityError(err)
 			}
-			if rt != nil && shouldReplaceIncompatibleDaemonRuntime(rt, version) {
+			if rt != nil && shouldReplaceIncompatibleDaemonRuntime(rt, buildinfo.Version) {
 				if waited, err := waitForExternalServeStartupBeforeReplacement(
 					ctx, cfg.DataDir, cfg.AuthToken, waitTimeout,
 				); waited {
@@ -676,7 +678,7 @@ probeDaemon:
 			}
 		}
 		if !stoppedUpgradeable {
-			return nil, errLocalDaemonUnreachable
+			return nil, cli.ErrLocalDaemonUnreachable
 		}
 	}
 
@@ -967,7 +969,7 @@ func waitForBackgroundLaunchOwner(
 // neither counts until the lock clears.
 func launchOwnerPublishedRuntime(rt, incumbent *DaemonRuntime) bool {
 	return rt != nil && !rt.ReadOnly &&
-		!shouldReplaceDaemonRuntime(rt, version) &&
+		!shouldReplaceDaemonRuntime(rt, buildinfo.Version) &&
 		!sameDaemonReplacementTarget(rt, incumbent)
 }
 

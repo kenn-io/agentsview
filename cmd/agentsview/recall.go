@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -33,14 +34,14 @@ func newRecallCommand() *cobra.Command {
 			"Extract manages a configured extraction recipe.",
 		Example: "  agentsview recall list --json\n" +
 			"  agentsview recall query 'deployment troubleshooting' --json",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmd.Help()
 		},
 	}
-	registerFormatFlags(cmd.PersistentFlags())
+	cli.RegisterFormatFlags(cmd.PersistentFlags())
 	cmd.PersistentFlags().String(
 		"server", "",
 		"Remote daemon URL for recall API requests",
@@ -160,7 +161,7 @@ func newRecallListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), list)
 			}
 			out := cmd.OutOrStdout()
@@ -238,7 +239,7 @@ func newRecallStatsCommand() *cobra.Command {
 			}
 			stats := buildRecallStats(list.RecallEntries, f.Limit)
 			stats.TrustedOnly = list.TrustedOnly
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), stats)
 			}
 			return printRecallStatsHuman(cmd.OutOrStdout(), stats)
@@ -359,7 +360,7 @@ func printRecallStatsSection(
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		fmt.Fprintf(w, "  %s  %d\n", sanitizeTerminal(key), counts[key])
+		fmt.Fprintf(w, "  %s  %d\n", cli.SanitizeTerminal(key), counts[key])
 	}
 }
 
@@ -383,7 +384,7 @@ func newRecallGetCommand() *cobra.Command {
 			if recall == nil {
 				return fmt.Errorf("recall entry %s not found", args[0])
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), recall)
 			}
 			if err := printRecallEntryHuman(cmd.OutOrStdout(), recall); err != nil {
@@ -437,14 +438,14 @@ func newRecallQueryCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), result)
 			}
 			out := cmd.OutOrStdout()
 			printRecallEntryTrustedOnlyHuman(out, result.TrustedOnly)
 			if req.IncludeContext && (result.Context != "" || result.ContextMeta != nil) {
 				if result.Context != "" {
-					fmt.Fprintln(out, sanitizeTerminal(result.Context))
+					fmt.Fprintln(out, cli.SanitizeTerminal(result.Context))
 				} else {
 					fmt.Fprintln(out, "(no recall context fit)")
 				}
@@ -621,7 +622,7 @@ func newRecallBriefCommand() *cobra.Command {
 				ContextEntries: result.ContextEntries,
 				RecallEntries:  result.RecallEntries,
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), brief)
 			}
 			if err := printRecallBriefHuman(cmd.OutOrStdout(), brief); err != nil {
@@ -719,7 +720,7 @@ func printRecallExtractDryRunHuman(
 	w io.Writer,
 	result recallExtractDryRunResult,
 ) error {
-	fmt.Fprintf(w, "Session: %s\n", sanitizeTerminal(result.SessionID))
+	fmt.Fprintf(w, "Session: %s\n", cli.SanitizeTerminal(result.SessionID))
 	fmt.Fprintf(w, "Dry-run: %t\n", result.DryRun)
 	fmt.Fprintf(w, "Messages selected: %d\n", result.MessageCount)
 	fmt.Fprintf(w, "Chunks: %d\n", result.ChunkCount)
@@ -735,7 +736,7 @@ func printRecallExtractDryRunHuman(
 			chunk.EndOrdinal,
 			chunk.CharCount,
 		)
-		fmt.Fprintln(w, sanitizeTerminal(chunk.Text))
+		fmt.Fprintln(w, cli.SanitizeTerminal(chunk.Text))
 	}
 	return nil
 }
@@ -763,7 +764,7 @@ func printRecallBriefHuman(w io.Writer, brief recallBriefResult) error {
 	fmt.Fprintf(
 		w,
 		"Task: %s\nTrusted-only: %t\n\n",
-		sanitizeTerminal(brief.Task),
+		cli.SanitizeTerminal(brief.Task),
 		brief.TrustedOnly,
 	)
 	if strings.TrimSpace(brief.Context) == "" {
@@ -775,12 +776,12 @@ func printRecallBriefHuman(w io.Writer, brief recallBriefResult) error {
 		fmt.Fprintln(w, "(no relevant entries)")
 		return nil
 	}
-	fmt.Fprintln(w, sanitizeTerminal(brief.Context))
+	fmt.Fprintln(w, cli.SanitizeTerminal(brief.Context))
 	if len(brief.EntryIDs) > 0 {
 		fmt.Fprintf(
 			w,
 			"\nRecall sources: %s\n",
-			sanitizeTerminal(recallBriefSourceList(brief)),
+			cli.SanitizeTerminal(recallBriefSourceList(brief)),
 		)
 	}
 	printRecallContextMetaHuman(w, brief.ContextMeta)
@@ -849,10 +850,10 @@ func printRecallContextMetaHuman(
 		meta.Truncated,
 		meta.TruncatedFrom,
 		meta.OmittedCount,
-		sanitizeTerminal(strings.Join(meta.IncludedIDs, ",")),
-		sanitizeTerminal(strings.Join(meta.SourceSessionIDs, ",")),
-		sanitizeTerminal(strings.Join(meta.SourceEpisodeIDs, ",")),
-		sanitizeTerminal(strings.Join(meta.SourceRunIDs, ",")),
+		cli.SanitizeTerminal(strings.Join(meta.IncludedIDs, ",")),
+		cli.SanitizeTerminal(strings.Join(meta.SourceSessionIDs, ",")),
+		cli.SanitizeTerminal(strings.Join(meta.SourceEpisodeIDs, ",")),
+		cli.SanitizeTerminal(strings.Join(meta.SourceRunIDs, ",")),
 		meta.PromptInjectionContext,
 		recallIncludedTypeSuffix(meta),
 		recallIncludedReasonSuffix(meta),
@@ -867,7 +868,7 @@ func recallIncludedTypeSuffix(meta *service.RecallContextMeta) string {
 		return ""
 	}
 	return " included_types=" +
-		sanitizeTerminal(formatRecallEntryStringMap(meta.IncludedTypesByID))
+		cli.SanitizeTerminal(formatRecallEntryStringMap(meta.IncludedTypesByID))
 }
 
 func recallIncludedReasonSuffix(meta *service.RecallContextMeta) string {
@@ -875,7 +876,7 @@ func recallIncludedReasonSuffix(meta *service.RecallContextMeta) string {
 		return ""
 	}
 	return " included_reasons=" +
-		sanitizeTerminal(formatRecallEntryStringSliceMap(meta.IncludedMatchReasonsByID))
+		cli.SanitizeTerminal(formatRecallEntryStringSliceMap(meta.IncludedMatchReasonsByID))
 }
 
 func recallPromptInjectionIDSuffix(meta *service.RecallContextMeta) string {
@@ -883,7 +884,7 @@ func recallPromptInjectionIDSuffix(meta *service.RecallContextMeta) string {
 		return ""
 	}
 	return " prompt_injection_ids=" +
-		sanitizeTerminal(strings.Join(meta.PromptInjectionContextIDs, ","))
+		cli.SanitizeTerminal(strings.Join(meta.PromptInjectionContextIDs, ","))
 }
 
 func recallPromptInjectionReasonSuffix(meta *service.RecallContextMeta) string {
@@ -891,7 +892,7 @@ func recallPromptInjectionReasonSuffix(meta *service.RecallContextMeta) string {
 		return ""
 	}
 	return " prompt_injection_reasons=" +
-		sanitizeTerminal(strings.Join(meta.PromptInjectionContextReasons, ","))
+		cli.SanitizeTerminal(strings.Join(meta.PromptInjectionContextReasons, ","))
 }
 
 func recallPromptInjectionReasonByIDSuffix(
@@ -915,7 +916,7 @@ func recallPromptInjectionReasonByIDSuffix(
 		parts = append(parts, id+":"+strings.Join(reasons, "|"))
 	}
 	return " prompt_injection_reasons_by_id=" +
-		sanitizeTerminal(strings.Join(parts, ","))
+		cli.SanitizeTerminal(strings.Join(parts, ","))
 }
 
 func formatRecallEntryStringMap(values map[string]string) string {
@@ -1002,7 +1003,7 @@ func newRecallImportCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), result)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Imported: %d\n", result.Imported)
@@ -1090,26 +1091,26 @@ func printRecallImportItemHuman(
 		w,
 		"  %s %s",
 		action,
-		sanitizeTerminal(item.CandidateID),
+		cli.SanitizeTerminal(item.CandidateID),
 	)
 	if item.Title != "" {
-		fmt.Fprintf(w, "  %s", sanitizeTerminal(item.Title))
+		fmt.Fprintf(w, "  %s", cli.SanitizeTerminal(item.Title))
 	}
 	if item.SourceSessionID != "" {
-		fmt.Fprintf(w, "  session=%s", sanitizeTerminal(item.SourceSessionID))
+		fmt.Fprintf(w, "  session=%s", cli.SanitizeTerminal(item.SourceSessionID))
 	}
 	if item.SupersedesEntryID != "" {
 		fmt.Fprintf(
 			w,
 			"  supersedes=%s",
-			sanitizeTerminal(item.SupersedesEntryID),
+			cli.SanitizeTerminal(item.SupersedesEntryID),
 		)
 	}
 	if item.Label != "" {
-		fmt.Fprintf(w, "  label=%s", sanitizeTerminal(item.Label))
+		fmt.Fprintf(w, "  label=%s", cli.SanitizeTerminal(item.Label))
 	}
 	if item.Reason != "" {
-		fmt.Fprintf(w, "  reason=%s", sanitizeTerminal(item.Reason))
+		fmt.Fprintf(w, "  reason=%s", cli.SanitizeTerminal(item.Reason))
 	}
 	fmt.Fprintln(w)
 }
@@ -1394,13 +1395,13 @@ func printRecallResultsHuman(
 	}
 	for _, recall := range entries {
 		fmt.Fprintf(w, "%s  %s  %s\n",
-			sanitizeTerminal(recall.ID),
-			sanitizeTerminal(recall.Type),
-			sanitizeTerminal(recall.Title))
+			cli.SanitizeTerminal(recall.ID),
+			cli.SanitizeTerminal(recall.Type),
+			cli.SanitizeTerminal(recall.Title))
 		if recall.Project != "" || recall.Agent != "" {
 			fmt.Fprintf(w, "    %s %s\n",
-				sanitizeTerminal(recall.Project),
-				sanitizeTerminal(recall.Agent))
+				cli.SanitizeTerminal(recall.Project),
+				cli.SanitizeTerminal(recall.Agent))
 		}
 		printRecallEntryReviewLine(w, recall.RecallEntry)
 		printRecallEntryLifecycleLine(w, recall.RecallEntry)
@@ -1421,7 +1422,7 @@ func printRecallEntryReviewLine(w io.Writer, recall db.RecallEntry) {
 		recall.Transferable,
 		recall.ProvenanceOK,
 		len(recall.Evidence),
-		sanitizeTerminal(reviewState),
+		cli.SanitizeTerminal(reviewState),
 	)
 }
 
@@ -1459,18 +1460,18 @@ func printRecallResultsDetailedHumanWithOptions(
 	included := recallContextIncludedSet(options.ContextMeta)
 	for _, recall := range entries {
 		fmt.Fprintf(w, "%s  %s  %s\n",
-			sanitizeTerminal(recall.ID),
-			sanitizeTerminal(recall.Type),
-			sanitizeTerminal(recall.Title))
+			cli.SanitizeTerminal(recall.ID),
+			cli.SanitizeTerminal(recall.Type),
+			cli.SanitizeTerminal(recall.Title))
 		if recall.Project != "" || recall.Agent != "" {
 			fmt.Fprintf(w, "    %s %s\n",
-				sanitizeTerminal(recall.Project),
-				sanitizeTerminal(recall.Agent))
+				cli.SanitizeTerminal(recall.Project),
+				cli.SanitizeTerminal(recall.Agent))
 		}
 		if options.ShowBody {
-			fmt.Fprintf(w, "    created_at=%s\n", sanitizeTerminal(recall.CreatedAt))
-			fmt.Fprintf(w, "    updated_at=%s\n", sanitizeTerminal(recall.UpdatedAt))
-			fmt.Fprintf(w, "    body: %s\n", sanitizeTerminal(recall.Body))
+			fmt.Fprintf(w, "    created_at=%s\n", cli.SanitizeTerminal(recall.CreatedAt))
+			fmt.Fprintf(w, "    updated_at=%s\n", cli.SanitizeTerminal(recall.UpdatedAt))
+			fmt.Fprintf(w, "    body: %s\n", cli.SanitizeTerminal(recall.Body))
 		}
 		printRecallEntryReviewLine(w, recall.RecallEntry)
 		printRecallEntryLifecycleLine(w, recall.RecallEntry)
@@ -1536,15 +1537,15 @@ func printRecallEvidenceDetailsHuman(w io.Writer, evidence []db.RecallEvidence) 
 		fmt.Fprintf(
 			w,
 			"    evidence %s:%d-%d",
-			sanitizeTerminal(item.SessionID),
+			cli.SanitizeTerminal(item.SessionID),
 			item.MessageStartOrdinal,
 			item.MessageEndOrdinal,
 		)
 		if item.ToolUseID != "" {
-			fmt.Fprintf(w, " tool=%s", sanitizeTerminal(item.ToolUseID))
+			fmt.Fprintf(w, " tool=%s", cli.SanitizeTerminal(item.ToolUseID))
 		}
 		if snippet := recallEvidenceSnippet(item.Snippet); snippet != "" {
-			fmt.Fprintf(w, "  %s", sanitizeTerminal(snippet))
+			fmt.Fprintf(w, "  %s", cli.SanitizeTerminal(snippet))
 		}
 		fmt.Fprintln(w)
 	}
@@ -1596,35 +1597,35 @@ func formatRecallEntryScoreReasons(recall db.RecallResult) string {
 }
 
 func printRecallEntryHuman(w io.Writer, recall *db.RecallEntry) error {
-	fmt.Fprintf(w, "ID:       %s\n", sanitizeTerminal(recall.ID))
-	fmt.Fprintf(w, "Type:     %s\n", sanitizeTerminal(recall.Type))
-	fmt.Fprintf(w, "Scope:    %s\n", sanitizeTerminal(recall.Scope))
+	fmt.Fprintf(w, "ID:       %s\n", cli.SanitizeTerminal(recall.ID))
+	fmt.Fprintf(w, "Type:     %s\n", cli.SanitizeTerminal(recall.Type))
+	fmt.Fprintf(w, "Scope:    %s\n", cli.SanitizeTerminal(recall.Scope))
 	if recall.Status != "" {
-		fmt.Fprintf(w, "Status:   %s\n", sanitizeTerminal(recall.Status))
+		fmt.Fprintf(w, "Status:   %s\n", cli.SanitizeTerminal(recall.Status))
 	}
 	reviewState := strings.TrimSpace(recall.ReviewState)
 	if reviewState == "" {
 		reviewState = corerecall.ReviewStateUnreviewedAuto
 	}
-	fmt.Fprintf(w, "Review:   %s\n", sanitizeTerminal(reviewState))
+	fmt.Fprintf(w, "Review:   %s\n", cli.SanitizeTerminal(reviewState))
 	if recall.SupersedesEntryID != "" {
 		fmt.Fprintf(
 			w,
 			"Supersedes: %s\n",
-			sanitizeTerminal(recall.SupersedesEntryID),
+			cli.SanitizeTerminal(recall.SupersedesEntryID),
 		)
 	}
 	if recall.SupersededByEntryID != "" {
 		fmt.Fprintf(
 			w,
 			"Superseded by: %s\n",
-			sanitizeTerminal(recall.SupersededByEntryID),
+			cli.SanitizeTerminal(recall.SupersededByEntryID),
 		)
 	}
-	fmt.Fprintf(w, "Title:    %s\n", sanitizeTerminal(recall.Title))
-	fmt.Fprintf(w, "Body:     %s\n", sanitizeTerminal(recall.Body))
+	fmt.Fprintf(w, "Title:    %s\n", cli.SanitizeTerminal(recall.Title))
+	fmt.Fprintf(w, "Body:     %s\n", cli.SanitizeTerminal(recall.Body))
 	if recall.Trigger != "" {
-		fmt.Fprintf(w, "Trigger:  %s\n", sanitizeTerminal(recall.Trigger))
+		fmt.Fprintf(w, "Trigger:  %s\n", cli.SanitizeTerminal(recall.Trigger))
 	}
 	if recall.Confidence != nil {
 		fmt.Fprintf(w, "Confidence: %.2f\n", *recall.Confidence)
@@ -1633,15 +1634,15 @@ func printRecallEntryHuman(w io.Writer, recall *db.RecallEntry) error {
 		fmt.Fprintf(
 			w,
 			"Uncertainty: %s\n",
-			sanitizeTerminal(recall.Uncertainty),
+			cli.SanitizeTerminal(recall.Uncertainty),
 		)
 	}
 	if recall.Project != "" || recall.Agent != "" {
 		fmt.Fprintf(w, "Context:  %s %s %s %s\n",
-			sanitizeTerminal(recall.Project),
-			sanitizeTerminal(recall.CWD),
-			sanitizeTerminal(recall.GitBranch),
-			sanitizeTerminal(recall.Agent))
+			cli.SanitizeTerminal(recall.Project),
+			cli.SanitizeTerminal(recall.CWD),
+			cli.SanitizeTerminal(recall.GitBranch),
+			cli.SanitizeTerminal(recall.Agent))
 	}
 	if recall.SourceSessionID != "" || recall.SourceEpisodeID != "" ||
 		recall.SourceRunID != "" ||
@@ -1650,7 +1651,7 @@ func printRecallEntryHuman(w io.Writer, recall *db.RecallEntry) error {
 			recall.SourceRunID, recall.ExtractorMethod, recall.Model)
 	}
 	if evidence := formatRecallEvidence(recall.Evidence); evidence != "" {
-		fmt.Fprintf(w, "Evidence: %s\n", sanitizeTerminal(evidence))
+		fmt.Fprintf(w, "Evidence: %s\n", cli.SanitizeTerminal(evidence))
 	}
 	return nil
 }
@@ -1663,19 +1664,19 @@ func printRecallEntryLifecycleLine(w io.Writer, recall db.RecallEntry) {
 	if status == "" {
 		status = "accepted"
 	}
-	fmt.Fprintf(w, "    lifecycle status=%s", sanitizeTerminal(status))
+	fmt.Fprintf(w, "    lifecycle status=%s", cli.SanitizeTerminal(status))
 	if recall.SupersedesEntryID != "" {
 		fmt.Fprintf(
 			w,
 			" supersedes=%s",
-			sanitizeTerminal(recall.SupersedesEntryID),
+			cli.SanitizeTerminal(recall.SupersedesEntryID),
 		)
 	}
 	if recall.SupersededByEntryID != "" {
 		fmt.Fprintf(
 			w,
 			" superseded_by=%s",
-			sanitizeTerminal(recall.SupersededByEntryID),
+			cli.SanitizeTerminal(recall.SupersededByEntryID),
 		)
 	}
 	fmt.Fprintln(w)
@@ -1705,14 +1706,14 @@ func printRecallEntrySourceLineWithContext(
 	}
 	fmt.Fprintf(w,
 		"    source session=%s episode=%s run=%s extractor=%s model=%s",
-		sanitizeTerminal(sessionID),
-		sanitizeTerminal(episodeID),
-		sanitizeTerminal(runID),
-		sanitizeTerminal(extractorMethod),
-		sanitizeTerminal(model),
+		cli.SanitizeTerminal(sessionID),
+		cli.SanitizeTerminal(episodeID),
+		cli.SanitizeTerminal(runID),
+		cli.SanitizeTerminal(extractorMethod),
+		cli.SanitizeTerminal(model),
 	)
 	if contextState != "" {
-		fmt.Fprintf(w, " context=%s", sanitizeTerminal(contextState))
+		fmt.Fprintf(w, " context=%s", cli.SanitizeTerminal(contextState))
 	}
 	fmt.Fprintln(w)
 }

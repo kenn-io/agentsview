@@ -19,6 +19,7 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -135,18 +136,18 @@ func runUsageDailyResult(ctx context.Context, cfg UsageDailyConfig) error {
 	}
 	tz := cfg.Timezone
 	if tz == "" {
-		tz = localTimezone()
+		tz = cli.LocalTimezone()
 	}
 
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return cliValidationError(fmt.Errorf("invalid --timezone: %w", err),
+		return cli.ValidationError(fmt.Errorf("invalid --timezone: %w", err),
 			"Use --timezone with an IANA timezone such as UTC or America/New_York.")
 	}
 
 	since, until, err := resolveUsageWindow(cfg.Since, cfg.Until, time.Now(), loc)
 	if err != nil {
-		return cliValidationError(err,
+		return cli.ValidationError(err,
 			"Use --since and --until with a duration such as 28d or a date YYYY-MM-DD; --since must not be after --until.")
 	}
 
@@ -310,7 +311,7 @@ func runUsageStatuslineResult(ctx context.Context, cfg UsageStatuslineConfig) er
 	if output == nil {
 		output = os.Stdout
 	}
-	timezone := localTimezone()
+	timezone := cli.LocalTimezone()
 	today := usageDateForTimezone(time.Now(), timezone)
 	filter := db.UsageFilter{
 		From:     today,
@@ -384,7 +385,7 @@ func printUsageStatusline(w io.Writer, result db.DailyUsageResult, agent string)
 	if len(notes) > 0 {
 		suffix = " (" + strings.Join(notes, "; ") + ")"
 	}
-	_, err := fmt.Fprintf(w, "%s today%s\n", fmtCost(result.Totals.TotalCost), suffix)
+	_, err := fmt.Fprintf(w, "%s today%s\n", cli.FormatCost(result.Totals.TotalCost), suffix)
 	return err
 }
 
@@ -392,7 +393,7 @@ func unpricedNote(models []string) string {
 	if len(models) == 0 {
 		return ""
 	}
-	return "unpriced: " + sanitizeTerminal(strings.Join(models, ", "))
+	return "unpriced: " + cli.SanitizeTerminal(strings.Join(models, ", "))
 }
 
 func applyCustomPricing(database *db.DB, cfg config.Config) {
@@ -496,7 +497,7 @@ func printSyncSummaryStderr(stats sync.SyncStats, t time.Time) {
 		"Sync complete: %d sessions synced",
 		stats.Synced,
 	)
-	if isTerminalWriter(os.Stderr) {
+	if cli.IsTerminalWriter(os.Stderr) {
 		summary = "\n" + summary
 	}
 	if stats.OrphanedCopied > 0 {
@@ -797,7 +798,7 @@ func printDailyTable(
 
 	for _, day := range result.Daily {
 		models := joinModels(day.ModelsUsed)
-		cost := fmtCost(day.TotalCost)
+		cost := cli.FormatCost(day.TotalCost)
 		if day.TotalCost.Microdollars == 0 && len(day.ModelBreakdowns) > 0 {
 			allUnpriced := true
 			for _, mb := range day.ModelBreakdowns {
@@ -822,7 +823,7 @@ func printDailyTable(
 
 		if breakdown {
 			for _, mb := range day.ModelBreakdowns {
-				cost := fmtCost(mb.Cost)
+				cost := cli.FormatCost(mb.Cost)
 				if mb.Unpriced && mb.Cost.Microdollars == 0 {
 					cost = "n/a"
 				}
@@ -845,7 +846,7 @@ func printDailyTable(
 		strconv.Itoa(result.Totals.OutputTokens),
 		strconv.Itoa(result.Totals.CacheCreationTokens),
 		strconv.Itoa(result.Totals.CacheReadTokens),
-		fmtCost(result.Totals.TotalCost), unpricedNote(result.UnpricedModels),
+		cli.FormatCost(result.Totals.TotalCost), unpricedNote(result.UnpricedModels),
 	})
 	if err := termtext.WriteTable(output, rows); err != nil {
 		return err
@@ -868,19 +869,6 @@ func printDailyTable(
 		}
 	}
 	return nil
-}
-
-// localTimezone returns the IANA name of the system's local timezone.
-func localTimezone() string {
-	return timeutil.LocalTimezoneOrUTC()
-}
-
-// fmtCost formats a dollar amount with two decimal places,
-// matching conventional currency display. Non-zero values
-// under half a cent would otherwise round to "$0.00" and
-// read as "free", so they render as "<$0.01" instead.
-func fmtCost(v money.Money) string {
-	return money.FormatUSD(v, money.DisplayCents)
 }
 
 func joinModels(models []string) string {

@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/capture"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 )
 
@@ -30,7 +32,7 @@ func newCaptureCommand() *cobra.Command {
 			"run launches the exact producer command after --; report recovers or replays its capture.",
 		Example: "  agentsview capture run --help\n" +
 			"  agentsview capture report --help",
-		GroupID:      groupUsage,
+		GroupID:      cli.GroupUsage,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -89,17 +91,17 @@ func newCaptureRunCommand() *cobra.Command {
 				},
 				Limits:            limits,
 				CustomPricing:     cfg.CustomModelPricing,
-				AgentsViewVersion: version,
+				AgentsViewVersion: buildinfo.Version,
 			})
 			if runErr != nil {
 				exitCode := outcome.ExitCode
 				if exitCode == 0 {
 					exitCode = capture.ReportFailureExitCode
 				}
-				return withExitCode(runErr, exitCode)
+				return cli.WithExitCode(runErr, exitCode)
 			}
 			if outcome.ExitCode != 0 {
-				return withSilentExitCode(
+				return cli.WithSilentExitCode(
 					fmt.Errorf("producer exited with status %d", outcome.ExitCode),
 					outcome.ExitCode,
 				)
@@ -151,9 +153,9 @@ func newCaptureReportCommand() *cobra.Command {
 					}
 					return cfg.CustomModelPricing, nil
 				},
-				AgentsViewVersion: version,
+				AgentsViewVersion: buildinfo.Version,
 			})
-			return withExitCode(err, capture.ReportFailureExitCode)
+			return cli.WithExitCode(err, capture.ReportFailureExitCode)
 		},
 	}
 	cmd.Flags().StringVar(&captureDir, "capture-dir", "", "Private directory holding recoverable capture state")

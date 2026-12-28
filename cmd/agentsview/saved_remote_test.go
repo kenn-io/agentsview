@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -26,7 +27,7 @@ func runSavedRemoteCLI(t *testing.T, args ...string) (string, string, int) {
 	var stdout, stderr bytes.Buffer
 	code := 0
 	if err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr); err != nil {
-		code = reportCLIError(err, &stderr)
+		code = cli.ReportError(err, &stderr)
 	}
 	return stdout.String(), stderr.String(), code
 }
@@ -241,9 +242,9 @@ func TestSavedRemoteSelectorConflictRefusedBeforeDispatch(t *testing.T) {
 		{"mcp", "--local", "--server", hub.URL},
 	} {
 		stdout, stderr, code := runSavedRemoteCLI(t, args...)
-		assert.Equal(t, cliUsageExitCode, code, stderr)
+		assert.Equal(t, cli.UsageExitCode, code, stderr)
 		assert.Empty(t, stdout)
-		assert.Contains(t, stderr, localSelectorConflictText)
+		assert.Contains(t, stderr, cli.LocalSelectorConflictText)
 		assert.NotContains(t, stderr, "config.toml")
 	}
 	assert.Zero(t, hits.Load())
@@ -281,7 +282,7 @@ func TestSavedRemoteOrphanTokenFile(t *testing.T) {
 				assert.Equal(t, "local-session", got.Sessions[0]["id"])
 				return
 			}
-			assert.Equal(t, cliUsageExitCode, code)
+			assert.Equal(t, cli.UsageExitCode, code)
 			assert.Empty(t, stdout)
 			assert.Contains(t, stderr, tc.wantError)
 		})
@@ -459,7 +460,7 @@ func TestRemoteReadSessionUsageDoesNotSync(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, out)
-			assert.Equal(t, tokenUseExitOK, code)
+			assert.Equal(t, cli.TokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			if tc.wait {
 				assert.GreaterOrEqual(t, statusCalls, 2)

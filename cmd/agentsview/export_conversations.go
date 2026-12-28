@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -266,7 +267,7 @@ func initializeConversationExport(command *cobra.Command) error {
 		return directIncompatibleDaemonError(tr)
 	}
 	if tr.DirectReadOnly {
-		return errLocalDaemonUnreachable
+		return cli.ErrLocalDaemonUnreachable
 	}
 	database, lock, err := openWriteDB(ctx, cfg)
 	if err != nil {
@@ -304,13 +305,13 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 		mode, _ := command.Flags().GetString("text-mode")
 		return fmt.Errorf("%w; run `agentsview export conversations changes --text-mode %s` first to prepare conversation text", cause, mode)
 	case errors.Is(cause, db.ErrConversationReconciliationRequired):
-		code, result.Error = sessionExportCursorResetExitCode, "reconciliation_required"
+		code, result.Error = cli.SessionExportCursorResetExitCode, "reconciliation_required"
 		result.Message = "conversation checkpoint belongs to another archive generation or predates pruned deletions; reconcile from a new changes walk"
 	case errors.Is(cause, db.ErrConversationSessionNotFound):
-		code, result.Error = conversationSessionNotFoundExitCode, "session_not_found"
+		code, result.Error = cli.ConversationSessionNotFoundExitCode, "session_not_found"
 		result.Message = "the archive has no record of this session"
 	case errors.Is(cause, db.ErrConversationRevisionChanged):
-		code, result.Error = conversationRevisionChangedExitCode, "revision_changed"
+		code, result.Error = cli.ConversationRevisionChangedExitCode, "revision_changed"
 		result.Message = "this message revision was superseded; read the next changes cycle for its current state"
 	default:
 		return conversationUpgradeHint(command, cause)
@@ -318,7 +319,7 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 	if err := json.MarshalEncode(jsontext.NewEncoder(command.ErrOrStderr()), result); err != nil {
 		return err
 	}
-	return withSilentExitCode(cause, code)
+	return cli.WithSilentExitCode(cause, code)
 }
 
 // conversationUpgradeHint adds advice to schema errors that do not already carry it.
