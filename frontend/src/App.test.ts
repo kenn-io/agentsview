@@ -613,6 +613,7 @@ describe("saved remote API version", () => {
           onmessage: null,
           postMessage: (value: unknown) => requests.push(value),
           start() {},
+          close() {},
         };
       },
     );

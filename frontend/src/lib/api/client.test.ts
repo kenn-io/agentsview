@@ -916,7 +916,7 @@ describe("live event payloads", () => {
     vi.stubGlobal("BroadcastChannel", Channel);
     let worker!: Worker;
     class Worker {
-      port = { start() {}, postMessage() {}, onmessage: null };
+      port = { start() {}, close() {}, postMessage() {}, onmessage: null };
       onerror: ((event: Event) => void) | null = null;
       constructor() {
         worker = this;
