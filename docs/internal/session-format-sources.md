@@ -3700,11 +3700,12 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   [`project.time_updated`](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/project/project.ts)
   on launch, even when the folder stays the same. AgentsView hashes
   `project.worktree` in each session's digest instead. If only the folder
-  changes, the new name appears at the next complete check during daemon
-  startup, a manual sync, or the daily audit. OpenCode has no 15-minute
-  reconciliation pass. The child scans cost ~0.6s warm on that container
-  because `part.data` lives in SQLite
-  overflow pages, so scanning `(session_id, time_updated)` does not read
+  changes, sessions can keep the old project name until the daily audit.
+  Restarting the daemon or syncing manually picks up the change if at
+  least five minutes have passed since the last complete check. OpenCode
+  has no 15-minute reconciliation pass. The child scans cost ~0.6s warm on
+  that container because `part.data` lives in SQLite overflow pages, so
+  scanning `(session_id, time_updated)` does not read
   transcript bytes. A deletion can leave the
   maximum unchanged, so the digest also includes child counts and ordered
   pairs of IDs and update times. Freshness requires a matching digest

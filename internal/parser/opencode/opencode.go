@@ -150,8 +150,9 @@ func ListOpenCodeSessionWatermarkMeta(
 // leaves the full composite and child digest to the indexed per-session
 // lookup, which the engine runs only for sessions it cannot skip against
 // their stored watermark. A child edit or project rename that leaves the
-// session row untouched waits for a full digest check at daemon startup,
-// manual sync, or the daily audit. Legacy containers without
+// session row untouched can wait until the daily audit. A restart or manual
+// sync also checks digests once five minutes have passed since the last
+// complete check. Legacy containers without
 // composite support keep the full listing; their conservative
 // container-size fingerprint must not be bypassed by a watermark-only skip.
 //
