@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/conversationdb"
 
@@ -87,7 +89,7 @@ func TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata(t *testing.T) {
 			require.NoError(t, err)
 
 			dst := testDB(t)
-			require.NoError(t, dst.CopyArchiveIdentityFrom(t.Context(), src.Path()))
+			require.NoError(t, projectdb.New(dst.DB).CopyArchiveIdentityFrom(t.Context(), src.Path()))
 			coretest.InsertSession(t, dst.DB, page, "project", func(s *db.Session) {
 				s.Agent, s.FilePath = "codex", &path
 			})
@@ -130,7 +132,7 @@ func TestCodexPageUpgradeRetainsColdConversationState(t *testing.T) {
 	_, err := src.Writer().Exec(ctx, "PRAGMA user_version=130")
 	require.NoError(t, err)
 	dst := testDB(t)
-	require.NoError(t, dst.CopyArchiveIdentityFrom(t.Context(), src.Path()))
+	require.NoError(t, projectdb.New(dst.DB).CopyArchiveIdentityFrom(t.Context(), src.Path()))
 	coretest.InsertSession(t, dst.DB, page, "project")
 	coretest.InsertSession(t, dst.DB, thread, "project")
 	coretest.InsertMessages(t, dst.DB, db.Message{SessionID: thread, Role: "assistant", Content: "Head answer", SourceUUID: "head-answer"})
@@ -177,7 +179,7 @@ func TestCodexPageUpgradeRetainsReparsedConversationIDs(t *testing.T) {
 			_, err = src.Writer().Exec(ctx, "PRAGMA user_version=130")
 			require.NoError(t, err)
 			dst := testDB(t)
-			require.NoError(t, dst.CopyArchiveIdentityFrom(t.Context(), src.Path()))
+			require.NoError(t, projectdb.New(dst.DB).CopyArchiveIdentityFrom(t.Context(), src.Path()))
 			coretest.InsertSession(t, dst.DB, page, "project")
 			coretest.InsertMessages(t, dst.DB, db.Message{SessionID: page, Role: "assistant", Content: "Page answer", SourceUUID: "kept"})
 			if headPresent {

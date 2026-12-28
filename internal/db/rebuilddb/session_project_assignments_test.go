@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -30,7 +31,7 @@ func TestCopySessionMetadataFromPreservesSessionProjectAssignment(t *testing.T) 
 			ObservedAt: time.Date(2026, 8, 25, 12, 0, 0, 0, time.UTC),
 		},
 	))
-	_, err = source.AssignSessionProject(ctx, "session-a", "target-project")
+	_, err = projectdb.New(source).AssignSessionProject(ctx, "session-a", "target-project")
 	require.NoError(t, err)
 
 	destinationPath := filepath.Join(dir, "destination.db")
@@ -60,7 +61,7 @@ func TestCopySessionMetadataFromPreservesSessionProjectAssignment(t *testing.T) 
 
 	coretest.InsertSession(t, destination.DB, "session-a", "reparsed")
 	coretest.AssertSessionProject(t, destination.DB, "session-a", "target_project")
-	cleared, err := destination.ClearSessionProjectAssignment(ctx, "session-a")
+	cleared, err := projectdb.New(destination.DB).ClearSessionProjectAssignment(ctx, "session-a")
 	require.NoError(t, err)
 	assert.Equal(t, "temporary", cleared.Project)
 }
@@ -97,7 +98,7 @@ func TestCodexPageUpgradePreservesProjectAssignment(t *testing.T) {
 				ObservedAt: time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC),
 			}
 			require.NoError(t, source.UpsertProjectIdentityObservation(ctx, observation))
-			_, err := source.AssignSessionProject(ctx, thread, "saved_project")
+			_, err := projectdb.New(source).AssignSessionProject(ctx, thread, "saved_project")
 			require.NoError(t, err)
 			const created = "2026-09-25T12:00:00.000Z"
 			const updated = "2026-09-26T12:00:00.000Z"
@@ -111,7 +112,7 @@ func TestCodexPageUpgradePreservesProjectAssignment(t *testing.T) {
 			require.NoError(t, source.Close())
 
 			destination := testDB(t)
-			require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), sourcePath))
+			require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), sourcePath))
 			_, err = destination.CopyTrashedDataFrom(t.Context(), sourcePath)
 			require.NoError(t, err)
 			if tc.headExists {
@@ -132,14 +133,14 @@ func TestCodexPageUpgradePreservesProjectAssignment(t *testing.T) {
 			if tc.headExists {
 				assignedID = thread
 			}
-			var assignment db.SessionProjectAssignment
+			var assignment projectdb.SessionProjectAssignment
 			require.NoError(t, destination.Reader().QueryRowContext(ctx, `
 				SELECT session_id, project, original_project, created_at, updated_at
 				FROM session_project_assignments WHERE session_id=?`, assignedID).Scan(
 				&assignment.SessionID, &assignment.Project, &assignment.OriginalProject,
 				&assignment.CreatedAt, &assignment.UpdatedAt,
 			))
-			assert.Equal(t, db.SessionProjectAssignment{
+			assert.Equal(t, projectdb.SessionProjectAssignment{
 				SessionID: assignedID, Project: "saved_project", OriginalProject: "automatic_project",
 				CreatedAt: created, UpdatedAt: updated,
 			}, assignment)
@@ -179,16 +180,16 @@ func TestCodexPageUpgradePreservesProjectAssignment(t *testing.T) {
 
 			// Resync restores source identities after copying metadata, then later
 			// parsing and folder rules must still honor the explicit assignment.
-			_, err = destination.RestoreSessionProjectsFromIdentitySnapshots(ctx)
+			_, err = projectdb.New(destination.DB).RestoreSessionProjectsFromIdentitySnapshots(ctx)
 			require.NoError(t, err)
 			coretest.AssertSessionProject(t, destination.DB, page, "saved_project")
 			coretest.InsertSession(t, destination.DB, page, "reparsed_project", withSource)
-			_, err = destination.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+			_, err = projectdb.New(destination.DB).CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 				Machine: "host-a.example", PathPrefix: "/work/project",
 				Project: "folder_project", Enabled: true,
 			})
 			require.NoError(t, err)
-			applied, err := destination.ApplyWorktreeProjectMappings(ctx, "host-a.example")
+			applied, err := projectdb.New(destination.DB).ApplyWorktreeProjectMappings(ctx, "host-a.example")
 			require.NoError(t, err)
 			assert.Zero(t, applied.MatchedSessions)
 			coretest.AssertSessionProject(t, destination.DB, page, "saved_project")
@@ -208,7 +209,7 @@ func TestRebuildSubagentProjects(t *testing.T) {
 	}
 	coretest.InsertSession(t, source, "root", "shop")
 	coretest.InsertSession(t, source, "existing", "shop", child)
-	_, err := source.AssignSessionProject(ctx, "root", "billing")
+	_, err := projectdb.New(source).AssignSessionProject(ctx, "root", "billing")
 	require.NoError(t, err)
 
 	d := testDB(t)
@@ -216,12 +217,12 @@ func TestRebuildSubagentProjects(t *testing.T) {
 	coretest.InsertSession(t, d.DB, "existing", "shop", child)
 	coretest.InsertSession(t, d.DB, "new", "shop", child)
 	require.NoError(t, d.CopySessionMetadataFrom(ctx, path))
-	require.NoError(t, d.RestoreSubagentProjects(ctx))
-	_, err = d.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+	require.NoError(t, projectdb.New(d.DB).RestoreSubagentProjects(ctx))
+	_, err = projectdb.New(d.DB).CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine: coretest.DefaultMachine, PathPrefix: "/work", Project: "mapped", Enabled: true,
 	})
 	require.NoError(t, err)
-	result, err := d.ApplyWorktreeProjectMappings(ctx, coretest.DefaultMachine)
+	result, err := projectdb.New(d.DB).ApplyWorktreeProjectMappings(ctx, coretest.DefaultMachine)
 	require.NoError(t, err)
 	assert.Zero(t, result.MatchedSessions)
 	for _, id := range []string{"existing", "new"} {
@@ -231,9 +232,9 @@ func TestRebuildSubagentProjects(t *testing.T) {
 		assert.Equal(t, "billing", s.Project)
 		assert.False(t, s.ProjectAssigned)
 	}
-	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	_, err = projectdb.New(d.DB).ClearSessionProjectAssignment(ctx, "root")
 	require.NoError(t, err)
-	result, err = d.ApplyWorktreeProjectMappings(ctx, coretest.DefaultMachine)
+	result, err = projectdb.New(d.DB).ApplyWorktreeProjectMappings(ctx, coretest.DefaultMachine)
 	require.NoError(t, err)
 	assert.Equal(t, 2, result.MatchedSessions)
 }
@@ -247,7 +248,7 @@ func TestRebuildDetachedSubagentProjects(t *testing.T) {
 	coretest.InsertSession(t, source, "worker", "shop")
 	_, err := source.SetSessionExternalParent(ctx, "worker", "root")
 	require.NoError(t, err)
-	_, err = source.AssignSessionProject(ctx, "root", "billing")
+	_, err = projectdb.New(source).AssignSessionProject(ctx, "root", "billing")
 	require.NoError(t, err)
 	_, err = source.ClearSessionExternalParent(ctx, "worker")
 	require.NoError(t, err)
@@ -257,7 +258,7 @@ func TestRebuildDetachedSubagentProjects(t *testing.T) {
 	coretest.InsertSession(t, d.DB, "worker", "shop")
 	coretest.SeedSubagentSession(t, d.DB, "new", "worker", "shop", nil)
 	require.NoError(t, d.CopySessionMetadataFrom(ctx, path))
-	require.NoError(t, d.RestoreSubagentProjects(ctx))
+	require.NoError(t, projectdb.New(d.DB).RestoreSubagentProjects(ctx))
 	coretest.AssertSessionProject(t, d.DB, "worker", "billing")
 	coretest.AssertSessionProject(t, d.DB, "new", "billing")
 }

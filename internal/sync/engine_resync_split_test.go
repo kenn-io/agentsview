@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -539,9 +540,9 @@ func TestResyncMappingFailureKeepsOriginalArchive(t *testing.T) {
 			case "apply":
 				operations.applyWorktreeMappings = func(
 					_ context.Context, _ *archivedb.DB, machine string,
-				) (db.ApplyWorktreeProjectMappingsResult, error) {
+				) (projectdb.ApplyWorktreeProjectMappingsResult, error) {
 					appliedMachines = append(appliedMachines, machine)
-					return db.ApplyWorktreeProjectMappingsResult{}, sentinel
+					return projectdb.ApplyWorktreeProjectMappingsResult{}, sentinel
 				}
 			}
 

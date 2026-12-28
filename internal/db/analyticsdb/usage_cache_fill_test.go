@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"go.kenn.io/agentsview/internal/db/searchdb"
@@ -77,7 +78,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			return err
 		}, nil, false},
 		{"project inventory", func(ctx context.Context) error {
-			_, err := database.GetProjectInventory(ctx, db.ProjectDateFilter{})
+			_, err := projectdb.New(database.DB).GetProjectInventory(ctx, projectdb.ProjectDateFilter{})
 			return err
 		}, nil, false},
 		{"hour of week", func(ctx context.Context) error {

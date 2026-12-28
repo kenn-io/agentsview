@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -62,7 +64,7 @@ func TestConversationResyncSeeksOrdinalAndPreservesHistory(t *testing.T) {
 			path := source.Path()
 			require.NoError(t, source.Close())
 			destination := testDB(t)
-			require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), path))
+			require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), path))
 			copied, err := destination.CopyOrphanedDataFrom(t.Context(), path)
 			require.NoError(t, err)
 			assert.Equal(t, 1, copied)

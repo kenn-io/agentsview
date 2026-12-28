@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -149,7 +150,7 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(m.timestamp,''),t.category,t.tool_name,t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY `+db.RepositoryTouchOrderSQL("t"), string(encoded))
+		rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(m.timestamp,''),t.category,t.tool_name,t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY `+projectdb.RepositoryTouchOrderSQL("t"), string(encoded))
 		if err != nil {
 			return err
 		}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"github.com/stretchr/testify/assert"
@@ -726,7 +727,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, uc.tx.Rollback())
 
 		txCache := &sessionExportTxCache{
-			identity:        db.ExportArchiveIdentity{DatabaseID: dbID},
+			identity:        projectdb.ExportArchiveIdentity{DatabaseID: dbID},
 			pricingRows:     pRows,
 			pricingDigest:   pDigest,
 			pricingLoaded:   true,

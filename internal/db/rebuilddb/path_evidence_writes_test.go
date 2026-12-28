@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -15,7 +17,7 @@ func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
 	ctx := t.Context()
 	s := db.Session{ID: "devbox~source", Project: "project", Machine: "devbox", Agent: "codex", Cwd: "/old"}
 	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+	require.NoError(t, projectdb.New(d.DB).UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
 	applied, err := d.ApplyRemoteOriginMetadata(ctx, "devbox", RemoteOriginMetadataSnapshot{
 		Available: true, DatabaseID: "source", Revision: 1, Full: true,
 		Sessions: []db.RemoteOriginSessionIdentity{{SessionID: "source", Project: "project", RootPath: "/new", RepositoryPath: "/new"}},

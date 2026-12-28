@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -4271,12 +4272,12 @@ func (e *Engine) SettleForPush(ctx context.Context) error {
 // session rewrites, and identity publication with watcher and sync writes.
 func (e *Engine) ApplyWorktreeReclassification(
 	ctx context.Context,
-	draft db.WorktreeReclassificationDraft,
+	draft projectdb.WorktreeReclassificationDraft,
 	acceptedToken string,
 	existingMappingID *int64,
-) (db.WorktreeProjectMapping, db.WorktreeReclassificationPreview, error) {
+) (db.WorktreeProjectMapping, projectdb.WorktreeReclassificationPreview, error) {
 	var mapping db.WorktreeProjectMapping
-	var preview db.WorktreeReclassificationPreview
+	var preview projectdb.WorktreeReclassificationPreview
 	err := e.RunExclusive(func() error {
 		var err error
 		mapping, preview, err = e.db.ApplyWorktreeReclassification(
@@ -4295,8 +4296,8 @@ func (e *Engine) ApplyWorktreeReclassification(
 func (e *Engine) ApplyWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
-) (db.ApplyWorktreeProjectMappingsResult, error) {
-	var result db.ApplyWorktreeProjectMappingsResult
+) (projectdb.ApplyWorktreeProjectMappingsResult, error) {
+	var result projectdb.ApplyWorktreeProjectMappingsResult
 	err := e.RunExclusive(func() error {
 		var err error
 		result, err = e.db.ApplyWorktreeProjectMappings(ctx, machine)
@@ -4314,10 +4315,10 @@ func (e *Engine) AssignSessionProject(
 	ctx context.Context,
 	sessionID string,
 	project string,
-) (db.SessionProjectAssignment, error) {
-	return runSessionAnnotationWrite(ctx, e, func() (db.SessionProjectAssignment, error) {
+) (projectdb.SessionProjectAssignment, error) {
+	return runSessionAnnotationWrite(ctx, e, func() (projectdb.SessionProjectAssignment, error) {
 		return e.archive.AssignSessionProject(ctx, sessionID, project)
-	}, func(db.SessionProjectAssignment) bool { return true })
+	}, func(projectdb.SessionProjectAssignment) bool { return true })
 }
 
 // ClearSessionProjectAssignment removes a one-session override under the archive
@@ -4325,10 +4326,10 @@ func (e *Engine) AssignSessionProject(
 func (e *Engine) ClearSessionProjectAssignment(
 	ctx context.Context,
 	sessionID string,
-) (db.ClearedSessionProjectAssignment, error) {
-	return runSessionAnnotationWrite(ctx, e, func() (db.ClearedSessionProjectAssignment, error) {
+) (projectdb.ClearedSessionProjectAssignment, error) {
+	return runSessionAnnotationWrite(ctx, e, func() (projectdb.ClearedSessionProjectAssignment, error) {
 		return e.archive.ClearSessionProjectAssignment(ctx, sessionID)
-	}, func(db.ClearedSessionProjectAssignment) bool { return true })
+	}, func(projectdb.ClearedSessionProjectAssignment) bool { return true })
 }
 
 // SetSessionLabels replaces one session's labels under the archive write lock,

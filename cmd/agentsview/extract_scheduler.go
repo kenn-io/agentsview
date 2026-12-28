@@ -9,7 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/server"
@@ -327,8 +327,8 @@ func fullSecretScan(
 	return func(ctx context.Context) (bool, error) {
 		sum, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
 			Backfill: true, EndedBefore: time.Now().Add(-quiet),
-			Projects:         db.ProjectFilterNames(cfg.Projects),
-			ExcludeProjects:  db.ProjectFilterNames(cfg.ExcludeProjects),
+			Projects:         projectdb.ProjectFilterNames(cfg.Projects),
+			ExcludeProjects:  projectdb.ProjectFilterNames(cfg.ExcludeProjects),
 			ExcludeAutomated: true, Limit: page, NewestEndedFirst: true,
 			ReplaceableVersions: secrets.ReplaceableRulesVersions(),
 		}, nil)

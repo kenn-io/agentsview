@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 func (store *Analytics) ActivityReportSourceProbe(
@@ -25,7 +26,7 @@ func (store *Analytics) ActivityReportSourceProbe(
 		COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata
 			WHERE key = ?), 0),
 		COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata
-			WHERE key = ?), 0)`, db.ArchiveMetadataProjectIdentityRevisionKey, db.ArchiveMetadataUsageChangeRevisionKey).Scan(
+			WHERE key = ?), 0)`, projectdb.ArchiveMetadataProjectIdentityRevisionKey, db.ArchiveMetadataUsageChangeRevisionKey).Scan(
 		&probe.SessionCount, &probe.MaxSessionModified, &probe.MaxDataVersion,
 		&probe.MaxMessageID, &probe.MaxUsageID, &probe.MaxPricingUpdated,
 		&probe.ProjectIdentityGeneration, &probe.UsageChangeRevision,

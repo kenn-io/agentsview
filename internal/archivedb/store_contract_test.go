@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
@@ -647,14 +648,14 @@ func contractDataInventoryRulesCandidates(
 
 	ctx := t.Context()
 
-	inventory, err := store.GetProjectInventory(ctx, db.ProjectDateFilter{})
+	inventory, err := store.GetProjectInventory(ctx, projectdb.ProjectDateFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 3, inventory.TotalProjects)
 	assert.Equal(t, 6, inventory.TotalSessions,
 		"visible sessions include the alpha subagent child, excluding the trashed one")
 	assert.Equal(t, 0, inventory.GovernedSessions, "no worktree mapping rules seeded")
 
-	var alphaRow *db.ProjectInventoryRow
+	var alphaRow *projectdb.ProjectInventoryRow
 	for i := range inventory.Projects {
 		if inventory.Projects[i].Label == "alpha" {
 			alphaRow = &inventory.Projects[i]
@@ -674,7 +675,7 @@ func contractDataInventoryRulesCandidates(
 
 	projects, err := store.BuildProjectIdentityMap(ctx, []string{"alpha"})
 	require.NoError(t, err)
-	candidates, err := store.ListArchiveWorktreeCandidates(ctx, db.ArchiveWorktreeCandidateRequest{
+	candidates, err := store.ListArchiveWorktreeCandidates(ctx, projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: export.SafeProjectDisplayLabel("alpha"),
 		ProjectKey:   projects["alpha"].ProjectKey,
 	})

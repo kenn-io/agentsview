@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
@@ -51,11 +52,11 @@ func (h *HostedStore) BuildProjectIdentityMap(ctx context.Context, labels []stri
 	return h.physical.BuildProjectIdentityMap(ctx, labels)
 }
 
-func (h *HostedStore) GetProjectInventory(ctx context.Context, filter db.ProjectDateFilter) (db.ProjectInventory, error) {
+func (h *HostedStore) GetProjectInventory(ctx context.Context, filter projectdb.ProjectDateFilter) (projectdb.ProjectInventory, error) {
 	return h.physical.GetProjectInventory(ctx, filter)
 }
 
-func (h *HostedStore) ListProjectRules(ctx context.Context, machine string) (db.ProjectRules, error) {
+func (h *HostedStore) ListProjectRules(ctx context.Context, machine string) (projectdb.ProjectRules, error) {
 	return h.physical.ListProjectRules(ctx, machine)
 }
 

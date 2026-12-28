@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/server"
@@ -40,7 +41,7 @@ func TestDataProjectsEndpoint(t *testing.T) {
 	w := te.get(t, "/api/v1/data/projects")
 	assertStatus(t, w, http.StatusOK)
 
-	var inv db.ProjectInventory
+	var inv projectdb.ProjectInventory
 	decodeInto(t, w, &inv)
 	assert.Equal(t, 2, inv.TotalProjects)
 	assert.Equal(t, 2, inv.TotalSessions)
@@ -63,7 +64,7 @@ func TestDataProjectsDateRangeAppliesToFoldersAndPreviews(t *testing.T) {
 	const dates = "date_from=2026-08-01&date_to=2026-08-31&timezone=UTC"
 	w := te.get(t, "/api/v1/data/projects?"+dates)
 	assertStatus(t, w, http.StatusOK)
-	var inv db.ProjectInventory
+	var inv projectdb.ProjectInventory
 	decodeInto(t, w, &inv)
 	require.Len(t, inv.Projects, 1)
 	assert.Equal(t, 1, inv.TotalSessions)
@@ -71,7 +72,7 @@ func TestDataProjectsDateRangeAppliesToFoldersAndPreviews(t *testing.T) {
 	w = te.get(t, "/api/v1/data/project-reclassification/candidates?project_label=alpha&project_key="+key+"&"+dates)
 	assertStatus(t, w, http.StatusOK)
 	var folders struct {
-		Candidates []db.WorktreeReclassificationCandidate `json:"candidates"`
+		Candidates []projectdb.WorktreeReclassificationCandidate `json:"candidates"`
 	}
 	decodeInto(t, w, &folders)
 	require.Len(t, folders.Candidates, 1)
@@ -101,7 +102,7 @@ func TestDataProjectRulesEndpoint(t *testing.T) {
 	w := te.get(t, "/api/v1/data/project-rules?machine=old-workstation")
 	assertStatus(t, w, http.StatusOK)
 
-	var rules db.ProjectRules
+	var rules projectdb.ProjectRules
 	decodeInto(t, w, &rules)
 	assert.Equal(t, "ws", rules.Machine)
 	assert.Contains(t, rules.Machines, "ws")
@@ -243,7 +244,7 @@ func TestDataProjectReclassificationCandidatesEndpoint(t *testing.T) {
 	assertStatus(t, w, http.StatusOK)
 
 	var response struct {
-		Candidates []db.WorktreeReclassificationCandidate `json:"candidates"`
+		Candidates []projectdb.WorktreeReclassificationCandidate `json:"candidates"`
 	}
 	decodeInto(t, w, &response)
 	require.Len(t, response.Candidates, 1)

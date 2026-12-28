@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
@@ -76,11 +77,11 @@ type Store interface {
 	BuildProjectIdentityMap(ctx context.Context, labels []string) (map[string]export.ProjectMapEntry, error)
 
 	// Data (archive inventory).
-	GetProjectInventory(ctx context.Context, filter db.ProjectDateFilter) (db.ProjectInventory, error)
-	ListProjectRules(ctx context.Context, machine string) (db.ProjectRules, error)
+	GetProjectInventory(ctx context.Context, filter projectdb.ProjectDateFilter) (projectdb.ProjectInventory, error)
+	ListProjectRules(ctx context.Context, machine string) (projectdb.ProjectRules, error)
 	ListArchiveWorktreeCandidates(
-		ctx context.Context, request db.ArchiveWorktreeCandidateRequest,
-	) ([]db.WorktreeReclassificationCandidate, error)
+		ctx context.Context, request projectdb.ArchiveWorktreeCandidateRequest,
+	) ([]projectdb.WorktreeReclassificationCandidate, error)
 
 	// Analytics.
 	GetAnalyticsSummary(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.AnalyticsSummary, error)

@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
@@ -738,7 +739,7 @@ func (s *Server) humaApplyWorktreeMappings(
 func (s *Server) humaPreviewWorktreeReclassification(
 	ctx context.Context,
 	in *worktreeReclassificationPreviewInput,
-) (*jsonOutput[db.WorktreeReclassificationPreview], error) {
+) (*jsonOutput[projectdb.WorktreeReclassificationPreview], error) {
 	localDB, _, err := s.localWorktreeMappingHumaDB()
 	if err != nil {
 		return nil, err
@@ -754,7 +755,7 @@ func (s *Server) humaPreviewWorktreeReclassification(
 	for _, label := range preview.MatchedProjects {
 		preview.MatchedProjectKeys = append(preview.MatchedProjectKeys, projects[label].ProjectKey)
 	}
-	return &jsonOutput[db.WorktreeReclassificationPreview]{Body: preview}, nil
+	return &jsonOutput[projectdb.WorktreeReclassificationPreview]{Body: preview}, nil
 }
 
 func (s *Server) humaReclassifyWorktreeProject(
@@ -790,7 +791,7 @@ func (s *Server) humaReclassifyWorktreeProject(
 func (s *Server) humaAssignSessionProject(
 	ctx context.Context,
 	in *sessionProjectAssignmentInput,
-) (*jsonOutput[db.SessionProjectAssignment], error) {
+) (*jsonOutput[projectdb.SessionProjectAssignment], error) {
 	localDB, _, err := s.localWorktreeMappingHumaDB()
 	if err != nil {
 		return nil, err
@@ -802,19 +803,19 @@ func (s *Server) humaAssignSessionProject(
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return nil, apiError(http.StatusNotFound, "session not found")
-		case errors.Is(err, db.ErrSessionProjectAssignmentInvalid):
+		case errors.Is(err, projectdb.ErrSessionProjectAssignmentInvalid):
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		default:
 			return nil, internalError("assign session project", err)
 		}
 	}
-	return &jsonOutput[db.SessionProjectAssignment]{Body: assignment}, nil
+	return &jsonOutput[projectdb.SessionProjectAssignment]{Body: assignment}, nil
 }
 
 func (s *Server) humaClearSessionProjectAssignment(
 	ctx context.Context,
 	in *sessionProjectAssignmentPathInput,
-) (*jsonOutput[db.ClearedSessionProjectAssignment], error) {
+) (*jsonOutput[projectdb.ClearedSessionProjectAssignment], error) {
 	localDB, _, err := s.localWorktreeMappingHumaDB()
 	if err != nil {
 		return nil, err
@@ -826,20 +827,20 @@ func (s *Server) humaClearSessionProjectAssignment(
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return nil, apiError(http.StatusNotFound, "session assignment not found")
-		case errors.Is(err, db.ErrSessionProjectAssignmentInvalid):
+		case errors.Is(err, projectdb.ErrSessionProjectAssignmentInvalid):
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		default:
 			return nil, internalError("clear session project assignment", err)
 		}
 	}
-	return &jsonOutput[db.ClearedSessionProjectAssignment]{Body: cleared}, nil
+	return &jsonOutput[projectdb.ClearedSessionProjectAssignment]{Body: cleared}, nil
 }
 
 func humaWorktreeReclassificationError(err error) error {
 	switch {
-	case errors.Is(err, db.ErrWorktreeMappingSetChanged):
+	case errors.Is(err, projectdb.ErrWorktreeMappingSetChanged):
 		return apiError(http.StatusConflict, err.Error())
-	case errors.Is(err, db.ErrWorktreeMappingInvalid):
+	case errors.Is(err, projectdb.ErrWorktreeMappingInvalid):
 		return apiError(http.StatusBadRequest, err.Error())
 	default:
 		return internalError("worktree reclassification", err)
@@ -848,9 +849,9 @@ func humaWorktreeReclassificationError(err error) error {
 
 func humaWorktreeMappingError(err error) error {
 	switch {
-	case errors.Is(err, db.ErrWorktreeMappingInvalid):
+	case errors.Is(err, projectdb.ErrWorktreeMappingInvalid):
 		return apiError(http.StatusBadRequest, err.Error())
-	case errors.Is(err, db.ErrWorktreeMappingDuplicate):
+	case errors.Is(err, projectdb.ErrWorktreeMappingDuplicate):
 		return apiError(http.StatusConflict, "worktree mapping already exists")
 	case errors.Is(err, sql.ErrNoRows):
 		return apiError(http.StatusNotFound, "mapping not found")

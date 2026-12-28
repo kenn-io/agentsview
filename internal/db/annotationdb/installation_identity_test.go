@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -20,14 +22,14 @@ func TestInstallationAdoptionMovesOwnedArchiveState(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "project")
 	path := filepath.Join(root, "session.jsonl")
 	for _, machine := range []string{owner, "local", "unproven.example", "peer.example"} {
-		require.NoError(t, database.UpsertSessionWithProjectIdentity(t.Context(), db.Session{
+		require.NoError(t, projectdb.New(database.DB).UpsertSessionWithProjectIdentity(t.Context(), db.Session{
 			ID: machine, Machine: machine, Project: "project", Agent: "claude", FilePath: &path,
 		}, export.ProjectIdentityObservation{
 			SessionID: machine, Machine: machine, Project: "project", RootPath: root,
 			ObservedAt: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
 		}, "project"))
 	}
-	_, err := database.CreateWorktreeProjectMapping(t.Context(), db.WorktreeProjectMapping{
+	_, err := projectdb.New(database.DB).CreateWorktreeProjectMapping(t.Context(), db.WorktreeProjectMapping{
 		Machine: owner, PathPrefix: root, Project: "project", Enabled: true,
 	})
 	require.NoError(t, err)
@@ -54,7 +56,7 @@ func TestInstallationAdoptionMovesOwnedArchiveState(t *testing.T) {
 	stars, err := database.ListStarredSessionIDs(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{owner}, stars)
-	rules, err := database.ListWorktreeProjectMappings(t.Context(), identity)
+	rules, err := projectdb.New(database.DB).ListWorktreeProjectMappings(t.Context(), identity)
 	require.NoError(t, err)
 	require.Len(t, rules, 1)
 	observations, err := database.ListProjectIdentityObservations(t.Context(), nil)

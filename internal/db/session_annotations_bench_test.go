@@ -87,7 +87,7 @@ func BenchmarkSessionUpsertTransaction(b *testing.B) {
 					}
 					// Autocommit is a measurement baseline; production keeps row and parent recomputation atomic.
 					d.Mu.Lock()
-					_, err := upsertSessionExec(b.Context(), writer, d.sessionForStorage(s), true)
+					_, err := UpsertSessionExec(b.Context(), writer, d.SessionForStorage(s), true)
 					d.Mu.Unlock()
 					require.NoError(b, err)
 				}

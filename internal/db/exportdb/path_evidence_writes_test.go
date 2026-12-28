@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -47,7 +49,7 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 				stored.GitRemote, stored.GitRemoteName = "https://example.com/org/app.git", "origin"
 				stored.RemoteResolution = export.ProjectResolutionResolved
 			}
-			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, stored, s.Project))
+			require.NoError(t, projectdb.New(d.DB).UpsertSessionWithProjectIdentity(ctx, s, stored, s.Project))
 			reference := func() export.ProjectReference {
 				t.Helper()
 				result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})

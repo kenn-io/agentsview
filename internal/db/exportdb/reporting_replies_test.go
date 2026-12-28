@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"go.kenn.io/agentsview/internal/db/artifactdb"
@@ -853,7 +854,7 @@ func TestReportingReadOnlyTouchPreservedAcrossUsageCompaction(t *testing.T) {
 
 	dest := testDB(t)
 	dest.SetArchiveContent(config.ArchiveContentUsage)
-	require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, source.Path()))
+	require.NoError(t, projectdb.New(dest.DB).CopyArchiveIdentityFrom(ctx, source.Path()))
 	require.NoError(t, artifactdb.New(dest.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	copied, err := rebuilddb.New(dest.DB).CopyOrphanedDataFromExcluding(ctx, source.Path(), nil)
 	require.NoError(t, err)
@@ -1204,7 +1205,7 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 	var raw string
 	require.NoError(t, d.Writer().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE tool_use_id='legacy'`).Scan(&raw))
 	assert.Contains(t, raw, legacy[0].Identity.RootKey, "the stored touch stays intact")
-	artifact, err := db.DecodeArtifactRepositoryTouches(raw)
+	artifact, err := projectdb.DecodeArtifactRepositoryTouches(raw)
 	require.NoError(t, err)
 	require.Len(t, artifact, 1)
 	assert.Nil(t, artifact[0].Identity, "artifact and conversation exports withhold the unproven key")

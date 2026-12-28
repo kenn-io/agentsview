@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -19,7 +20,7 @@ func (store *Export) reportingSessionReferences(
 	for i, session := range sessions {
 		ids[i] = session.SessionID
 	}
-	return db.LoadExportProjectReferences(ctx, tx, ids, scope, nil)
+	return projectdb.LoadExportProjectReferences(ctx, tx, ids, scope, nil)
 }
 
 // Partition before aggregation so missing evidence cannot erase a known

@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -55,7 +56,7 @@ type sessionExportActivitySource struct {
 }
 
 type sessionExportTxCache struct {
-	identity        db.ExportArchiveIdentity
+	identity        projectdb.ExportArchiveIdentity
 	identityLoaded  bool
 	ids             db.MachineIdentities
 	idsLoaded       bool
@@ -391,13 +392,13 @@ func (store *Export) normalizeSessionExportRequest(
 
 func ensureSessionExportTxIdentity(
 	ctx context.Context, tx *sql.Tx, txCache *sessionExportTxCache,
-) (db.ExportArchiveIdentity, error) {
+) (projectdb.ExportArchiveIdentity, error) {
 	if txCache != nil && txCache.identityLoaded {
 		return txCache.identity, nil
 	}
-	id, err := db.LoadExportArchiveIdentity(ctx, tx)
+	id, err := projectdb.LoadExportArchiveIdentity(ctx, tx)
 	if err != nil {
-		return db.ExportArchiveIdentity{}, err
+		return projectdb.ExportArchiveIdentity{}, err
 	}
 	if txCache != nil {
 		txCache.identity = id
@@ -537,7 +538,7 @@ func (store *Export) exportAllSessionSummariesBulk(
 	txCache := &sessionExportTxCache{usageCachePin: pin, allPages: true}
 	defer txCache.close()
 
-	identity, err := db.LoadExportArchiveIdentity(ctx, tx)
+	identity, err := projectdb.LoadExportArchiveIdentity(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -901,7 +902,7 @@ func (store *Export) querySessionExportAllRows(
 			if !pathExact {
 				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = "", "", ""
 			}
-			row.ProjectReference = db.ResolveExportProjectRef(obs, archiveScope, projectRefMemo)
+			row.ProjectReference = projectdb.ResolveExportProjectRef(obs, archiveScope, projectRefMemo)
 			if opts.wantsProjectRoot() {
 				setSessionProjectRoot(&row, obs)
 			}
@@ -1204,7 +1205,7 @@ func (store *Export) exportSessionSummariesTx(
 		if txCache.projectRefMemo == nil {
 			txCache.projectRefMemo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
 		}
-		loaded, err := db.LoadExportProjectReferencesWithDetails(
+		loaded, err := projectdb.LoadExportProjectReferencesWithDetails(
 			ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo, opts.wantsProjectRoot(),
 		)
 		if err != nil {
@@ -1216,7 +1217,7 @@ func (store *Export) exportSessionSummariesTx(
 		for i := range resultRows {
 			reference, ok := loaded.References[resultRows[i].ID]
 			if !ok {
-				reference = db.ResolveExportProjectRef(export.ProjectIdentityObservation{
+				reference = projectdb.ResolveExportProjectRef(export.ProjectIdentityObservation{
 					Project: resultRows[i].Project,
 					Machine: resultRows[i].Machine,
 				}, archiveScope, txCache.projectRefMemo)

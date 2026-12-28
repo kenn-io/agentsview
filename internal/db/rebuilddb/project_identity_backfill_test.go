@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -51,7 +53,7 @@ func TestResyncOrphanCopyLeavesLegacySnapshotGapEligibleForBackfill(
 	assert.Equal(t, 2, copied)
 	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
-	snapshots, err := destination.ListSessionProjectIdentitySnapshotsByID(
+	snapshots, err := projectdb.New(destination.DB).ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"known-orphan", "legacy-orphan", "live"},
 	)
 	require.NoError(t, err)
@@ -64,7 +66,7 @@ func TestResyncOrphanCopyLeavesLegacySnapshotGapEligibleForBackfill(
 	assert.Equal(t, "/fresh/app", snapshots["live"].RootPath,
 		"orphan cleanup must not touch sessions outside the copied batch")
 
-	status, err := destination.ProjectIdentityBackfillStatus(ctx)
+	status, err := projectdb.New(destination.DB).ProjectIdentityBackfillStatus(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "pending", status.State)
 	assert.Equal(t, 1, status.TotalItems)
@@ -118,7 +120,7 @@ func TestVersion76ResyncRejectsLegacyProjectIdentitySnapshots(t *testing.T) {
 	assert.Equal(t, 1, copied)
 	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
-	snapshots, err := destination.ListSessionProjectIdentitySnapshotsByID(
+	snapshots, err := projectdb.New(destination.DB).ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"live", "orphan"},
 	)
 	require.NoError(t, err)
@@ -158,12 +160,12 @@ func TestResyncTrashedCopyLeavesLegacySnapshotGapEligibleForBackfill(
 	assert.Len(t, copied, 1)
 	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
-	snapshots, err := destination.ListSessionProjectIdentitySnapshotsByID(
+	snapshots, err := projectdb.New(destination.DB).ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"legacy-trashed"},
 	)
 	require.NoError(t, err)
 	assert.NotContains(t, snapshots, "legacy-trashed")
-	status, err := destination.ProjectIdentityBackfillStatus(ctx)
+	status, err := projectdb.New(destination.DB).ProjectIdentityBackfillStatus(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "pending", status.State)
 	assert.Equal(t, 1, status.TotalItems)
@@ -206,16 +208,16 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 			if tc.resolution == export.ProjectResolutionAmbiguous {
 				old.RemoteCandidateCount = 2
 			}
-			require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
+			require.NoError(t, projectdb.New(source).UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
 			require.NoError(t, source.Close())
 			destination := testDB(t)
 			linked := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: "local", RootPath: "/work", RepositoryPath: "/repo", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, GitRemote: tc.rebuiltRemote, RemoteResolution: export.ProjectResolutionResolved, ObservedAt: old.ObservedAt}
 			if tc.rebuiltRemote != "" {
 				linked.GitRemoteName = "origin"
 			}
-			require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
+			require.NoError(t, projectdb.New(destination.DB).UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
 			require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
-			snapshots, err := destination.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
+			snapshots, err := projectdb.New(destination.DB).ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
 			require.NoError(t, err)
 			if tc.linked {
 				assert.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)

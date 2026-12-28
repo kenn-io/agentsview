@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1133,13 +1134,13 @@ func (s *Sync) syncProjectIdentityObservations(
 
 	var observations []export.ProjectIdentityObservation
 	var snapshots []export.ProjectIdentityObservation
-	var delta db.ProjectIdentityPublicationDelta
+	var delta projectdb.ProjectIdentityPublicationDelta
 	if fullPublication {
 		observations, err = s.local.ListProjectIdentityObservations(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("loading project identity observations: %w", err)
 		}
-		observations = db.FilterIdentityScope(
+		observations = projectdb.FilterIdentityScope(
 			observations, s.projects, s.excludeProjects,
 		)
 		snapshots, err = s.local.ListPublishableSessionProjectIdentitySnapshots(
@@ -1169,7 +1170,7 @@ func (s *Sync) syncProjectIdentityObservations(
 				loadErr,
 			)
 		}
-		snapshots = db.MergeProjectIdentitySnapshots(snapshots, refreshSnapshots)
+		snapshots = projectdb.MergeProjectIdentitySnapshots(snapshots, refreshSnapshots)
 	}
 
 	archiveID, err := s.local.GetArchiveID(ctx)

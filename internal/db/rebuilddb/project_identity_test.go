@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 
 	"github.com/stretchr/testify/assert"
@@ -54,7 +56,7 @@ func TestCopySessionMetadataPreservesRecordedMachineAttribution(
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, "newbox", session.Machine)
-	snapshots, err := destination.ListSessionProjectIdentitySnapshots(
+	snapshots, err := projectdb.New(destination.DB).ListSessionProjectIdentitySnapshots(
 		t.Context(),
 	)
 	require.NoError(t, err)
@@ -92,13 +94,13 @@ func TestResyncKeepsMappedProjectForTrashedSession(t *testing.T) {
 			ObservedAt:       time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC),
 		},
 	))
-	_, err = source.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+	_, err = projectdb.New(source).CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine: "local", PathPrefix: "/workspace/repository",
 		Layout: db.WorktreeMappingLayoutExplicit, Project: "mapped_project",
 		OriginalProject: "parser-source", Enabled: true,
 	})
 	require.NoError(t, err)
-	applied, err := source.ApplyWorktreeProjectMappings(ctx, "local")
+	applied, err := projectdb.New(source).ApplyWorktreeProjectMappings(ctx, "local")
 	require.NoError(t, err)
 	require.Equal(t, 1, applied.UpdatedSessions)
 	require.NoError(t, source.SoftDeleteSession(ctx, "trashed-mapped"))
@@ -110,11 +112,11 @@ func TestResyncKeepsMappedProjectForTrashedSession(t *testing.T) {
 	require.Len(t, copied, 1)
 	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
-	restoredProjects, err := destination.RestoreSessionProjectsFromIdentitySnapshots(ctx)
+	restoredProjects, err := projectdb.New(destination.DB).RestoreSessionProjectsFromIdentitySnapshots(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, restoredProjects,
 		"resync identity restore must leave trashed classifications untouched")
-	applied, err = destination.ApplyWorktreeProjectMappings(ctx, "local")
+	applied, err = projectdb.New(destination.DB).ApplyWorktreeProjectMappings(ctx, "local")
 	require.NoError(t, err)
 	assert.Zero(t, applied.UpdatedSessions,
 		"mapping application intentionally excludes trashed sessions")
@@ -152,7 +154,7 @@ func TestCopySessionMetadataKeepsFreshIdentityOverEmptyPlaceholder(t *testing.T)
 	}))
 
 	require.NoError(t, fresh.CopySessionMetadataFrom(ctx, oldPath))
-	publishable, err := fresh.ListPublishableSessionProjectIdentitySnapshots(ctx, []string{"session-a"}, nil, nil)
+	publishable, err := projectdb.New(fresh.DB).ListPublishableSessionProjectIdentitySnapshots(ctx, []string{"session-a"}, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, publishable, 1, "an evidence-free placeholder must not replace the fresh identity")
 	assert.Equal(t, root, publishable[0].RootPath)
@@ -209,7 +211,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 	require.NoError(t, err)
 	require.NoError(t, fresh.CopySessionMetadataFrom(ctx, oldPath))
 
-	snaps, err := fresh.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"s-live", "s-pruned", "m-live", "m-pruned", "p-keep", "c-nested"})
+	snaps, err := projectdb.New(fresh.DB).ListSessionProjectIdentitySnapshotsByID(ctx, []string{"s-live", "s-pruned", "m-live", "m-pruned", "p-keep", "c-nested"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/new-name", snaps["s-live"].NormalizedRemote)
 	assert.Equal(t, "example.com/org/new-name", snaps["s-pruned"].NormalizedRemote)

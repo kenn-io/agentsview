@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 )
@@ -233,10 +234,10 @@ func (h *HostedStore) RecentFileActivity(ctx context.Context, f analyticsdb.Rece
 	})
 }
 
-func (h *HostedStore) ListArchiveWorktreeCandidates(ctx context.Context, f db.ArchiveWorktreeCandidateRequest) ([]db.WorktreeReclassificationCandidate, error) {
-	return hostedMapped(ctx, h, func(h *HostedStore) ([]db.WorktreeReclassificationCandidate, error) {
+func (h *HostedStore) ListArchiveWorktreeCandidates(ctx context.Context, f projectdb.ArchiveWorktreeCandidateRequest) ([]projectdb.WorktreeReclassificationCandidate, error) {
+	return hostedMapped(ctx, h, func(h *HostedStore) ([]projectdb.WorktreeReclassificationCandidate, error) {
 		return h.physical.ListArchiveWorktreeCandidates(ctx, f)
-	}, func(p *[]db.WorktreeReclassificationCandidate, r *hostedRefs) {
+	}, func(p *[]projectdb.WorktreeReclassificationCandidate, r *hostedRefs) {
 		*p = slices.Clone(*p)
 		for i := range *p {
 			c := &(*p)[i]

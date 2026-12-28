@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"github.com/stretchr/testify/assert"
@@ -107,7 +109,7 @@ func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
 			dst := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "new.db"), "dst"))
 			defer dst.Close()
 			dst.SetArchiveContent(tc.policy)
-			require.NoError(t, dst.CopyArchiveIdentityFrom(t.Context(), srcPath))
+			require.NoError(t, projectdb.New(dst.DB).CopyArchiveIdentityFrom(t.Context(), srcPath))
 			coretest.InsertSession(t, dst.DB, thread, "original-project")
 			coretest.InsertMessages(t, dst.DB, db.Message{SessionID: thread, Role: "assistant", Content: "Original answer", SourceUUID: "reply"})
 			ids, err := dst.CopyOrphanedDataFromExcluding(t.Context(), srcPath, nil)
@@ -275,7 +277,7 @@ func TestCopySessionMetadataFromCodexPageProjectSnapshot(t *testing.T) {
 			require.NoError(t, src.Close())
 
 			dst := testDB(t)
-			require.NoError(t, dst.CopyArchiveIdentityFrom(t.Context(), srcPath))
+			require.NoError(t, projectdb.New(dst.DB).CopyArchiveIdentityFrom(t.Context(), srcPath))
 			for _, session := range []struct{ id, project, branch string }{
 				{thread, "sample", "feature"}, {page, "sample_feature", "other"},
 			} {
@@ -288,10 +290,10 @@ func TestCopySessionMetadataFromCodexPageProjectSnapshot(t *testing.T) {
 					GitBranch: session.branch, ObservedAt: oldObserved.Add(time.Hour),
 				}))
 			}
-			before, err := dst.ListSessionProjectIdentitySnapshotsByID(ctx, []string{thread, page})
+			before, err := projectdb.New(dst.DB).ListSessionProjectIdentitySnapshotsByID(ctx, []string{thread, page})
 			require.NoError(t, err)
 			require.NoError(t, dst.CopySessionMetadataFrom(t.Context(), srcPath))
-			after, err := dst.ListSessionProjectIdentitySnapshotsByID(ctx, []string{thread, page})
+			after, err := projectdb.New(dst.DB).ListSessionProjectIdentitySnapshotsByID(ctx, []string{thread, page})
 			require.NoError(t, err)
 			if tc.version < 131 {
 				assert.Equal(t, before[thread], after[thread], "page evidence must not overwrite the head")

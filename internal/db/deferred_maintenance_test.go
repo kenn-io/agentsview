@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/export"
 )
 
 func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
@@ -189,37 +188,6 @@ func TestSettledDaemonRequeuesInvalidArtifactPublications(t *testing.T) {
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 	require.NoError(t, daemon.Reader().QueryRowContext(ctx, `SELECT generation FROM artifact_export_queue WHERE session_id = 'invalid~id'`).Scan(&generation))
 	assert.Equal(t, 5, generation)
-	require.NoError(t, daemon.Close())
-}
-
-func TestRepositoryProjectRepairDoesNotQueueFullMaintenance(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	d, err := Open(ctx, path)
-	require.NoError(t, err)
-	main, mainObs := repositorySession("main", "sample", "https://example.com/team/sample.git")
-	mainObs.RepositoryPath = main.Cwd
-	mainObs.WorktreeRelationship = export.WorktreeMain
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, main, mainObs, main.Project))
-	old, oldObs := repositorySession("old", "pr123", "https://example.com/team/sample.git")
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, old, oldObs, old.Project))
-	require.NoError(t, d.UpsertSession(ctx, old))
-	_, err = d.Writer().ExecContext(ctx, `DELETE FROM stats WHERE key = 'repository_projects_repaired'`)
-	require.NoError(t, err)
-	require.NoError(t, d.Close())
-
-	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
-	require.NoError(t, err)
-	assert.False(t, daemon.DeferredMaintenancePending())
-	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
-	got, err := daemon.GetSessionFull(ctx, "old")
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Equal(t, "sample", got.Project)
-	var done bool
-	require.NoError(t, daemon.Reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = 'repository_projects_repaired' AND value = 1)`).Scan(&done))
-	assert.True(t, done)
 	require.NoError(t, daemon.Close())
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/kept"
 )
 
@@ -27,7 +28,7 @@ func (store *Usage) dailyUsageVersion(ctx context.Context) string {
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), '0'),
 		COALESCE((SELECT MAX(id) FROM cursor_usage_events), 0)`,
 		db.ArchiveMetadataDatabaseIDKey, db.ArchiveMetadataUsageChangeRevisionKey,
-		db.ArchiveMetadataProjectIdentityRevisionKey,
+		projectdb.ArchiveMetadataProjectIdentityRevisionKey,
 	).Scan(&id, &usage, &project, &cursor)
 	if err != nil || strings.TrimSpace(id) == "" || cursor < 0 {
 		return ""

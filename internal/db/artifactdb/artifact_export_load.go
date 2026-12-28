@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
@@ -305,7 +306,7 @@ func attachArtifactNestedCollectionsTx(
 		if callIndex.Valid {
 			row.call.CallIndex = int(callIndex.Int64)
 		}
-		if row.call.RepositoryTouches, err = db.DecodeArtifactRepositoryTouches(touches.String); err != nil {
+		if row.call.RepositoryTouches, err = projectdb.DecodeArtifactRepositoryTouches(touches.String); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("loading artifact repository touches: %w", err)
 		}

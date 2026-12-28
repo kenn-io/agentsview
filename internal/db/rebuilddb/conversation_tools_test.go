@@ -3,6 +3,8 @@ package rebuilddb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -19,7 +21,7 @@ func TestConversationExportToolSummaryAfterRebuildListsEverySession(t *testing.T
 	// The rebuilt archive stores more sessions than the one it replaces, then
 	// takes over that archive's metadata.
 	rebuilt := testDB(t)
-	require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+	require.NoError(t, projectdb.New(rebuilt.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 	for _, id := range []string{"one", "two", "three"} {
 		coretest.ToolSession(t, rebuilt.DB, id, db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"})
 	}
@@ -39,7 +41,7 @@ func TestConversationExportToolSummaryOfCopiedSession(t *testing.T) {
 	// A rebuilt archive is exporting from the start and copies sessions whose
 	// source files are gone.
 	destination := testDB(t)
-	require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+	require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 	_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 	require.NoError(t, err)
 

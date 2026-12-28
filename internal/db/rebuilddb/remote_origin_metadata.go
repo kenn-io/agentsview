@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -154,7 +155,7 @@ func loadLocalOriginMetadataTx(
 		if err != nil {
 			return RemoteOriginMetadataSnapshot{}, err
 		}
-		currentRev, err = readArchiveMetadataInt64Tx(ctx, tx, db.ArchiveMetadataProjectIdentityRevisionKey)
+		currentRev, err = readArchiveMetadataInt64Tx(ctx, tx, projectdb.ArchiveMetadataProjectIdentityRevisionKey)
 		if err != nil {
 			return RemoteOriginMetadataSnapshot{}, err
 		}

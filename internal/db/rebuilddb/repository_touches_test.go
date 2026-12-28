@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 
 	"github.com/stretchr/testify/assert"
@@ -31,7 +33,7 @@ func TestCopyRepositoryTouchesPromotesSameCheckout(t *testing.T) {
 	require.NoError(t, source.Close())
 	dest := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "dest.db"), "destination"))
 	t.Cleanup(func() { _ = dest.Close() })
-	require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, sourcePath))
+	require.NoError(t, projectdb.New(dest.DB).CopyArchiveIdentityFrom(ctx, sourcePath))
 	require.NoError(t, dest.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
 	scope, err := dest.RepositoryTouchScope(ctx)
 	require.NoError(t, err)
@@ -95,7 +97,7 @@ func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
 			require.NoError(t, source.Close())
 			dest := testDB(t)
 			dest.SetArchiveContent(config.ArchiveContentUsage)
-			require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, sourcePath))
+			require.NoError(t, projectdb.New(dest.DB).CopyArchiveIdentityFrom(ctx, sourcePath))
 			require.NoError(t, dest.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
 			scope, err := dest.RepositoryTouchScope(ctx)
 			require.NoError(t, err)
@@ -131,7 +133,7 @@ func TestSavedTouchSurvivesLooseningUsagePolicy(t *testing.T) {
 				var dest *Rebuild
 				if rebuild {
 					dest = testDB(t)
-					require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, path))
+					require.NoError(t, projectdb.New(dest.DB).CopyArchiveIdentityFrom(ctx, path))
 					require.NoError(t, dest.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
 				} else {
 					destReopened135, err := db.OpenIsolated(ctx, path)
@@ -177,7 +179,7 @@ func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
 	require.NoError(t, source.Close())
 	dest := testDB(t)
 	dest.SetArchiveContent(config.ArchiveContentUsage)
-	require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, sourcePath))
+	require.NoError(t, projectdb.New(dest.DB).CopyArchiveIdentityFrom(ctx, sourcePath))
 	require.NoError(t, dest.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local"}))
 	scope, err := dest.RepositoryTouchScope(ctx)
 	require.NoError(t, err)

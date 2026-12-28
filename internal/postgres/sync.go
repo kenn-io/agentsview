@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -384,8 +385,8 @@ func New(
 	); err != nil {
 		return nil, err
 	}
-	projects := db.ProjectFilterNames(opts.Projects)
-	excludeProjects := db.ProjectFilterNames(opts.ExcludeProjects)
+	projects := projectdb.ProjectFilterNames(opts.Projects)
+	excludeProjects := projectdb.ProjectFilterNames(opts.ExcludeProjects)
 
 	pg, err := Open(ctx, pgURL, schema, allowInsecure)
 	if err != nil {
@@ -471,7 +472,7 @@ func pushSyncStateScope(
 }
 
 func normalizeProjectFilterValues(values []string) []string {
-	out := append([]string{}, db.ProjectFilterNames(values)...)
+	out := append([]string{}, projectdb.ProjectFilterNames(values)...)
 	sort.Strings(out)
 	return slicesCompact(out)
 }

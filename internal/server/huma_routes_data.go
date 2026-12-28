@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 
@@ -46,7 +47,7 @@ type dataProjectRulesInput struct {
 }
 
 type dataProjectRulesResponse struct {
-	db.ProjectRules
+	projectdb.ProjectRules
 	LocalMachine string `json:"local_machine"`
 }
 
@@ -57,7 +58,7 @@ type dataCandidatesInput struct {
 }
 
 type dataCandidatesResponse struct {
-	Candidates []db.WorktreeReclassificationCandidate `json:"candidates"`
+	Candidates []projectdb.WorktreeReclassificationCandidate `json:"candidates"`
 }
 
 type dataCompactInput struct {
@@ -114,13 +115,13 @@ type DataProjectsInput struct {
 	Timezone string `query:"timezone" doc:"Timezone for date bounds"`
 }
 
-func (in DataProjectsInput) filter() db.ProjectDateFilter {
-	return db.ProjectDateFilter{DateFrom: in.DateFrom, DateTo: in.DateTo, Timezone: in.Timezone}
+func (in DataProjectsInput) filter() projectdb.ProjectDateFilter {
+	return projectdb.ProjectDateFilter{DateFrom: in.DateFrom, DateTo: in.DateTo, Timezone: in.Timezone}
 }
 
 func (s *Server) humaDataProjects(
 	ctx context.Context, in *DataProjectsInput,
-) (*jsonOutput[db.ProjectInventory], error) {
+) (*jsonOutput[projectdb.ProjectInventory], error) {
 	inv, err := s.db.GetProjectInventory(ctx, in.filter())
 	if err != nil {
 		if handled := handleHumaContextError(err); handled != nil {
@@ -131,7 +132,7 @@ func (s *Server) humaDataProjects(
 		}
 		return nil, internalError("get project inventory error", err)
 	}
-	return &jsonOutput[db.ProjectInventory]{Body: inv}, nil
+	return &jsonOutput[projectdb.ProjectInventory]{Body: inv}, nil
 }
 
 func (s *Server) humaDataProjectSessions(
@@ -217,7 +218,7 @@ func (s *Server) humaDataCandidates(
 		return nil, apiError(http.StatusBadRequest, "project_key is required")
 	}
 	candidates, err := s.db.ListArchiveWorktreeCandidates(ctx,
-		db.ArchiveWorktreeCandidateRequest{
+		projectdb.ArchiveWorktreeCandidateRequest{
 			ProjectDateFilter: in.filter(),
 			ProjectLabel:      in.ProjectLabel,
 			ProjectKey:        in.ProjectKey,

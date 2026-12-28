@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -149,8 +150,8 @@ func New(
 		target:          target,
 		local:           local,
 		machine:         machine,
-		projects:        db.ProjectFilterNames(opts.Projects),
-		excludeProjects: db.ProjectFilterNames(opts.ExcludeProjects),
+		projects:        projectdb.ProjectFilterNames(opts.Projects),
+		excludeProjects: projectdb.ProjectFilterNames(opts.ExcludeProjects),
 		vectorSource:    opts.VectorSource,
 		conn:            conn,
 		archiveID:       archiveID,
@@ -249,7 +250,7 @@ func (s *Sync) isFiltered() bool {
 }
 
 func (s *Sync) scopeString() string {
-	return db.CanonicalPushScope(s.projects, s.excludeProjects)
+	return projectdb.CanonicalPushScope(s.projects, s.excludeProjects)
 }
 
 // Status reads this archive's push state and the mirror's row counts.
@@ -296,7 +297,7 @@ func ReadStatus(
 	messageSQL := `SELECT COUNT(*) FROM messages`
 	var sessionArgs, messageArgs []any
 	if pred, args := statusProjectPredicate(
-		db.ProjectFilterNames(projects), db.ProjectFilterNames(exclude),
+		projectdb.ProjectFilterNames(projects), projectdb.ProjectFilterNames(exclude),
 	); pred != "" {
 		sessionSQL += " WHERE " + pred
 		messageSQL += " WHERE session_id IN (SELECT id FROM sessions WHERE " + pred + ")"

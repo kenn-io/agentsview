@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -40,10 +42,10 @@ func TestOpenReadOnlyCopyHelpersReturnErrReadOnly(t *testing.T) {
 		return readonly.CopySessionMetadataFrom(t.Context(), srcPath)
 	})
 	coretest.RequireReadOnlyOp(t, "CopyWorktreeProjectMappingsFrom", func() error {
-		return readonly.CopyWorktreeProjectMappingsFrom(t.Context(), srcPath)
+		return projectdb.New(readonly.DB).CopyWorktreeProjectMappingsFrom(t.Context(), srcPath)
 	})
 	coretest.RequireReadOnlyOp(t, "AssignSessionProject", func() error {
-		_, err := readonly.AssignSessionProject(
+		_, err := projectdb.New(readonly.DB).AssignSessionProject(
 			t.Context(), "session", "project",
 		)
 		return err

@@ -3,6 +3,8 @@ package rebuilddb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -22,7 +24,7 @@ func TestConversationVisibleCopyAndPolicy(t *testing.T) {
 			require.NoError(t, source.Close())
 			destination := testDB(t)
 			destination.SetArchiveContent(policy)
-			require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), path))
+			require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), path))
 			_, err = destination.CopyOrphanedDataFrom(t.Context(), path)
 			require.NoError(t, err)
 			after, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible"})

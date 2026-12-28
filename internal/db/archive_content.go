@@ -17,17 +17,17 @@ import (
 )
 
 const (
-	repositoryTouchKeyPrefix     = "touch:"
-	usageRebuildReadOnlyCategory = "read_only_rebuild_touch"
+	RepositoryTouchKeyPrefix     = "touch:"
+	UsageRebuildReadOnlyCategory = "read_only_rebuild_touch"
 )
 
 // PrepareUsageRepositoryTouchKey replaces the source call ID with an opaque,
 // archive-scoped key before the usage-only storage projection.
 func PrepareUsageRepositoryTouchKey(call *ToolCall, sessionID, salt string) {
-	if call.usageTouchCandidate || usageOnlySubagentCallRequired(*call) {
+	if call.usageTouchCandidate || UsageOnlySubagentCallRequired(*call) {
 		return
 	}
-	call.ToolUseID = usageRepositoryTouchKey(call.ToolUseID, sessionID, salt)
+	call.ToolUseID = UsageRepositoryTouchKey(call.ToolUseID, sessionID, salt)
 	call.usageTouchCandidate = true
 }
 
@@ -43,13 +43,13 @@ func MarkUsageRepositoryTouchReadOnly(call *ToolCall) {
 	call.usageTouchReadOnly = true
 }
 
-func usageRepositoryTouchKey(id, sessionID, salt string) string {
+func UsageRepositoryTouchKey(id, sessionID, salt string) string {
 	if id == "" {
 		return ""
 	}
 	hash := hmac.New(sha256.New, []byte(salt))
 	hash.Write([]byte("repository-touch\x00" + sessionID + "\x00" + id))
-	return fmt.Sprintf("%s%x", repositoryTouchKeyPrefix, hash.Sum(nil))
+	return fmt.Sprintf("%s%x", RepositoryTouchKeyPrefix, hash.Sum(nil))
 }
 
 // archiveContentRanks orders policies from least to most restrictive. The
@@ -116,7 +116,7 @@ func (db *DB) RequireDerivedTextStorage(kind string) error {
 	)
 }
 
-func (db *DB) sessionForStorage(session Session) Session {
+func (db *DB) SessionForStorage(session Session) Session {
 	return sessionForStoragePolicy(session, db.ArchiveContent())
 }
 
@@ -460,11 +460,11 @@ func usageOnlyMessageRequired(message Message) bool {
 
 func usageOnlyMessageHasSubagentCall(message Message) bool {
 	return slices.ContainsFunc(
-		message.ToolCalls, usageOnlySubagentCallRequired,
+		message.ToolCalls, UsageOnlySubagentCallRequired,
 	)
 }
 
-func usageOnlySubagentCallRequired(call ToolCall) bool {
+func UsageOnlySubagentCallRequired(call ToolCall) bool {
 	return call.SubagentSessionID != "" || call.Category == "Task" ||
 		strings.Contains(call.ToolName, "subagent")
 }
@@ -483,7 +483,7 @@ func usageOnlyToolCalls(calls []ToolCall) []ToolCall {
 }
 
 func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
-	subagent := usageOnlySubagentCallRequired(call)
+	subagent := UsageOnlySubagentCallRequired(call)
 	opaque := call.usageTouchCandidate
 	if !subagent && len(call.RepositoryTouches) == 0 && !opaque {
 		return ToolCall{}, false
@@ -491,7 +491,7 @@ func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
 	readOnly := call.usageTouchReadOnly || IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName)
 	touches := call.RepositoryTouches
 	if len(touches) > 0 && readOnly {
-		touches = markRepositoryTouchesReadOnly(touches)
+		touches = MarkRepositoryTouchesReadOnly(touches)
 	}
 	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: touches, usageTouchCandidate: opaque, usageRebuildTouch: call.usageRebuildTouch, usageTouchReadOnly: readOnly}
 	if opaque || subagent {
@@ -500,7 +500,7 @@ func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
 	if subagent {
 		item.ToolName, item.Category, item.SubagentSessionID = "subagent", "Task", call.SubagentSessionID
 	} else if call.usageRebuildTouch && readOnly {
-		item.Category = usageRebuildReadOnlyCategory
+		item.Category = UsageRebuildReadOnlyCategory
 	}
 	return item, true
 }
@@ -572,10 +572,10 @@ func clearUsageOnlyTextTx(
 	return ClearUsageOnlyConversationTx(tx, sessionID)
 }
 
-// settleUsageOnlySessionTx brings an existing session row that predates the
+// SettleUsageOnlySessionTx brings an existing session row that predates the
 // usage policy in line with it: titles and pin notes go, and transcript-
 // derived signals and secret findings are cleared and marked settled.
-func settleUsageOnlySessionTx(tx transactionQueries, sessionID string) error {
+func SettleUsageOnlySessionTx(tx transactionQueries, sessionID string) error {
 	if err := clearUsageOnlyTextTx(tx, sessionID); err != nil {
 		return err
 	}
@@ -836,13 +836,13 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 		return err
 	}
 	for _, call := range calls {
-		key := nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, scope.ArchiveSalt))
+		key := nilIfEmpty(UsageRepositoryTouchKey(call.callID, call.sessionID, scope.ArchiveSalt))
 		if IsReadOnlyRepositoryTouchCall(call.category, call.toolName) {
 			refs, err := DecodeRepositoryTouches(call.raw)
 			if err != nil {
 				return err
 			}
-			encoded, err := EncodeRepositoryTouches(ToolCall{RepositoryTouches: markRepositoryTouchesReadOnly(refs)})
+			encoded, err := EncodeRepositoryTouches(ToolCall{RepositoryTouches: MarkRepositoryTouchesReadOnly(refs)})
 			if err != nil {
 				return err
 			}

@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 // readOnlyDataSpy stubs the Store interface and returns
@@ -23,20 +24,20 @@ func (readOnlyDataSpy) GetMachineAliases(context.Context) (map[string]string, er
 
 func (readOnlyDataSpy) GetProjectInventory(
 	_ context.Context,
-	_ db.ProjectDateFilter,
-) (db.ProjectInventory, error) {
-	return db.ProjectInventory{}, db.ErrReadOnly
+	_ projectdb.ProjectDateFilter,
+) (projectdb.ProjectInventory, error) {
+	return projectdb.ProjectInventory{}, db.ErrReadOnly
 }
 
 func (readOnlyDataSpy) ListProjectRules(
 	_ context.Context, _ string,
-) (db.ProjectRules, error) {
-	return db.ProjectRules{}, db.ErrReadOnly
+) (projectdb.ProjectRules, error) {
+	return projectdb.ProjectRules{}, db.ErrReadOnly
 }
 
 func (readOnlyDataSpy) ListArchiveWorktreeCandidates(
-	_ context.Context, _ db.ArchiveWorktreeCandidateRequest,
-) ([]db.WorktreeReclassificationCandidate, error) {
+	_ context.Context, _ projectdb.ArchiveWorktreeCandidateRequest,
+) ([]projectdb.WorktreeReclassificationCandidate, error) {
 	return nil, db.ErrReadOnly
 }
 

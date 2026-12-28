@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -392,7 +393,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	ctx := cmd.Context()
 	// Both project fields use the stored project identity evidence.
 	needsProjects := cfg.fieldList == nil || slices.Contains(cfg.fieldList, "project") || slices.Contains(cfg.fieldList, "project_root")
-	backfill := db.BackgroundMigrationStatus{State: "not_needed"}
+	backfill := projectdb.BackgroundMigrationStatus{State: "not_needed"}
 	if needsProjects {
 		if backfill, err = database.ProjectIdentityBackfillStatus(ctx); err != nil {
 			return fmt.Errorf("checking project identity evidence: %w", err)
@@ -699,7 +700,7 @@ func unknownExportBackfillState(state string) error {
 	return fmt.Errorf("unknown project identification status %q; run `agentsview export status`", state)
 }
 
-func exportBackfillFailure(status db.BackgroundMigrationStatus) error {
+func exportBackfillFailure(status projectdb.BackgroundMigrationStatus) error {
 	reason := ""
 	if status.LastError != "" {
 		reason = ": " + status.LastError
@@ -707,7 +708,7 @@ func exportBackfillFailure(status db.BackgroundMigrationStatus) error {
 	return fmt.Errorf("project identification failed%s; run `agentsview daemon restart`, then check `agentsview export status`", reason)
 }
 
-func exportStatusWithLiveFailure(ctx context.Context, cfg *config.Config, status db.BackgroundMigrationStatus) db.BackgroundMigrationStatus {
+func exportStatusWithLiveFailure(ctx context.Context, cfg *config.Config, status projectdb.BackgroundMigrationStatus) projectdb.BackgroundMigrationStatus {
 	if status.State != "completed" && status.State != "not_needed" && cfg.ApplyDeploymentAuth() == nil {
 		if rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil {
 			status = exportStatusWithDaemon(status, rt)
@@ -717,7 +718,7 @@ func exportStatusWithLiveFailure(ctx context.Context, cfg *config.Config, status
 }
 
 // A failure recorded before the live daemon started is pending: that daemon retries it, and a retry that fails again is recorded later.
-func exportStatusWithDaemon(status db.BackgroundMigrationStatus, rt *DaemonRuntime) db.BackgroundMigrationStatus {
+func exportStatusWithDaemon(status projectdb.BackgroundMigrationStatus, rt *DaemonRuntime) projectdb.BackgroundMigrationStatus {
 	if rt.BackfillError != "" && (status.State == "pending" || status.State == "running" || status.State == "failed") {
 		status.State, status.LastError = "failed", rt.BackfillError
 	} else if status.State == "failed" && rt.BackfillError == "" && status.UpdatedAt != nil {
@@ -728,7 +729,7 @@ func exportStatusWithDaemon(status db.BackgroundMigrationStatus, rt *DaemonRunti
 	return status
 }
 
-func exportPendingError(ctx context.Context, database *archivedb.DB, cfg *config.Config, status db.BackgroundMigrationStatus) error {
+func exportPendingError(ctx context.Context, database *archivedb.DB, cfg *config.Config, status projectdb.BackgroundMigrationStatus) error {
 	if err := database.Close(); err != nil {
 		return err
 	}
@@ -739,7 +740,7 @@ func exportPendingError(ctx context.Context, database *archivedb.DB, cfg *config
 	return fmt.Errorf("project identification is %s; run `agentsview export sessions --wait` or check `agentsview export status`", exportStatusText(status))
 }
 
-func exportStatusText(status db.BackgroundMigrationStatus) string {
+func exportStatusText(status projectdb.BackgroundMigrationStatus) string {
 	if status.State == "pending" && status.TotalItems == 0 {
 		return status.State
 	}
@@ -747,7 +748,7 @@ func exportStatusText(status db.BackgroundMigrationStatus) string {
 }
 
 // A failure the stopped daemon never retried keeps its recorded error.
-func exportDaemonUnavailable(status db.BackgroundMigrationStatus) error {
+func exportDaemonUnavailable(status projectdb.BackgroundMigrationStatus) error {
 	if status.State == "failed" {
 		return exportBackfillFailure(status)
 	}

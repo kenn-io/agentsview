@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -259,7 +261,7 @@ func TestUsageArchiveClearsTextLeftByAnEarlierPolicy(t *testing.T) {
 		ReplaceMessages: true,
 	}})
 	require.NoError(t, err)
-	require.NoError(t, database.UpsertSessionWithProjectIdentity(t.Context(),
+	require.NoError(t, projectdb.New(database.DB).UpsertSessionWithProjectIdentity(t.Context(),
 		db.Session{
 			ID: "identity", GroupKey: "identity", Project: "project", Agent: "claude",
 			Machine: "local", StartedAt: &startedAt, MessageCount: 1,

@@ -1767,7 +1767,7 @@ func (db *DB) DeleteParserExcludedSessions(ctx context.Context, ids []string) (i
 		if id == "" {
 			continue
 		}
-		if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: id}}); err != nil {
+		if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: id}}); err != nil {
 			return 0, fmt.Errorf("checking parser-excluded session ownership: %w", err)
 		}
 		if err := deleteSessionMessagesTx(tx, id); err != nil {
@@ -1880,7 +1880,7 @@ func (db *DB) DeleteEmptyPlaceholderSessions(ctx context.Context, ids []string) 
 		if id == "" {
 			continue
 		}
-		if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: id}}); err != nil {
+		if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: id}}); err != nil {
 			return nil, fmt.Errorf("checking empty-placeholder session ownership: %w", err)
 		}
 		res, err := tx.ExecContext(ctx, `
@@ -2184,19 +2184,19 @@ func (db *DB) UpsertSession(ctx context.Context, s Session) error {
 // upsert, so callers can replace rather than append its retained content.
 func (db *DB) UpsertSessionPendingContent(ctx context.Context, s Session) (bool, error) {
 	result, err := db.upsertSessionWithOptions(ctx, s, false, true)
-	return result.sourceMissing, err
+	return result.SourceMissing, err
 }
 
 func (db *DB) upsertSession(ctx context.Context,
 	s Session, reviveSourceMissing bool,
-) (sessionUpsertResult, error) {
+) (SessionUpsertResult, error) {
 	return db.upsertSessionWithOptions(ctx, s, reviveSourceMissing, false)
 }
 
 func (db *DB) upsertSessionWithOptions(ctx context.Context,
 	s Session, reviveSourceMissing, preserveSnapshotBranch bool,
-) (sessionUpsertResult, error) {
-	s = db.sessionForStorage(s)
+) (SessionUpsertResult, error) {
+	s = db.SessionForStorage(s)
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
 	writer := db.Writer()
@@ -2205,12 +2205,12 @@ func (db *DB) upsertSessionWithOptions(ctx context.Context,
 	// the policy, so the row is settled in the same transaction.
 	tx, err := writer.Begin(ctx)
 	if err != nil {
-		return sessionUpsertResult{}, fmt.Errorf("beginning session upsert: %w", err)
+		return SessionUpsertResult{}, fmt.Errorf("beginning session upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if preserveSnapshotBranch && strings.TrimSpace(s.GitBranch) == "" {
-		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, ""); err != nil {
-			return sessionUpsertResult{}, err
+		if s.GitBranch, err = ResolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, ""); err != nil {
+			return SessionUpsertResult{}, err
 		}
 	}
 	result, err := db.upsertSessionTx(ctx, tx, s, reviveSourceMissing)
@@ -2223,35 +2223,35 @@ func (db *DB) upsertSessionWithOptions(ctx context.Context,
 	return result, nil
 }
 
-func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, reviveSourceMissing bool) (sessionUpsertResult, error) {
-	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: s}); err != nil {
-		return sessionUpsertResult{}, err
+func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, reviveSourceMissing bool) (SessionUpsertResult, error) {
+	if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: s}); err != nil {
+		return SessionUpsertResult{}, err
 	}
 
-	result, err := upsertSessionExec(ctx, tx, s, reviveSourceMissing)
+	result, err := UpsertSessionExec(ctx, tx, s, reviveSourceMissing)
 	if err == nil && s.BumpLocalModifiedAt {
 		_, err = tx.ExecContext(ctx, bumpLocalModifiedAtSQL, s.ID)
 	}
 	if err != nil {
 		return result, err
 	}
-	if result.structuredPRLinksChanged && !db.UsageOnlyStorage() {
+	if result.StructuredPRLinksChanged && !db.UsageOnlyStorage() {
 		if err := RefreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}
 	}
 	if db.UsageOnlyStorage() {
-		if err := settleUsageOnlySessionTx(tx, s.ID); err != nil {
+		if err := SettleUsageOnlySessionTx(tx, s.ID); err != nil {
 			return result, err
 		}
 	}
 	return result, nil
 }
 
-type sessionUpsertResult struct {
-	inserted                 bool
-	structuredPRLinksChanged bool
-	sourceMissing            bool
+type SessionUpsertResult struct {
+	Inserted                 bool
+	StructuredPRLinksChanged bool
+	SourceMissing            bool
 	stale                    bool
 	previousProject          string
 	currentProject           string
@@ -2262,14 +2262,14 @@ type sessionWriter interface {
 	SessionExportQuerier
 }
 
-func upsertSessionExec(
+func UpsertSessionExec(
 	ctx context.Context,
 	tx sessionWriter,
 	s Session,
 	reviveSourceMissing bool,
-) (sessionUpsertResult, error) {
+) (SessionUpsertResult, error) {
 	if _, err := ValidateAndSanitizeContext(ctx, &s, nil, nil); err != nil {
-		return sessionUpsertResult{}, err
+		return SessionUpsertResult{}, err
 	}
 
 	// Check exclusion/trash state under the write lock to avoid a race with
@@ -2279,11 +2279,11 @@ func upsertSessionExec(
 		sessionExcludedQuery, s.ID,
 	).Scan(&excluded)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return sessionUpsertResult{},
+		return SessionUpsertResult{},
 			fmt.Errorf("checking exclusion for %s: %w", s.ID, err)
 	}
 	if excluded == 1 {
-		return sessionUpsertResult{}, ErrSessionExcluded
+		return SessionUpsertResult{}, ErrSessionExcluded
 	}
 	var previousProject string
 	var previousSessionName sql.NullString
@@ -2302,15 +2302,15 @@ func upsertSessionExec(
 		&previousParent, &previousRelationship, &previousStructuredPRLinks, &previousSpawnLinked, &previousDataVersion,
 		&previousMessageCount, &previousFilePath,
 	)
-	result := sessionUpsertResult{
-		inserted:                 errors.Is(err, sql.ErrNoRows),
-		structuredPRLinksChanged: err == nil && previousStructuredPRLinks != EncodePRLinks(s.PRLinks),
+	result := SessionUpsertResult{
+		Inserted:                 errors.Is(err, sql.ErrNoRows),
+		StructuredPRLinksChanged: err == nil && previousStructuredPRLinks != EncodePRLinks(s.PRLinks),
 		stale:                    err == nil && previousDataVersion > 0 && previousDataVersion < DataVersion,
 		previousProject:          previousProject,
 		currentProject:           s.Project,
 	}
-	if err != nil && !result.inserted {
-		return sessionUpsertResult{},
+	if err != nil && !result.Inserted {
+		return SessionUpsertResult{},
 			fmt.Errorf("checking session %s: %w", s.ID, err)
 	}
 	if s.PreserveStoredAutomation {
@@ -2319,7 +2319,7 @@ func upsertSessionExec(
 	// The upsert keeps the stored spawn record, so a spawned worker whose
 	// spawner is gone keeps its subagent role.
 	s.spawnLinked = s.spawnLinked || previousSpawnLinked
-	if s.PreserveSessionName && !result.inserted {
+	if s.PreserveSessionName && !result.Inserted {
 		if previousSessionName.Valid {
 			name := previousSessionName.String
 			s.SessionName = &name
@@ -2328,23 +2328,23 @@ func upsertSessionExec(
 		}
 	}
 	if deletedAt.Valid {
-		return sessionUpsertResult{}, ErrSessionTrashed
+		return SessionUpsertResult{}, ErrSessionTrashed
 	}
 	if s.YieldsTo(previousFilePath, previousMessageCount, previousDataVersion) {
-		return sessionUpsertResult{}, ErrLongerCopyStored
+		return SessionUpsertResult{}, ErrLongerCopyStored
 	}
 	// Only page-shaped IDs can inherit a thread's trash. Ordinary writes
 	// retain the exact-row check above without another database query.
 	if len(s.ID) > 37 && s.ID[len(s.ID)-37] == '_' {
 		var trashed bool
 		if err := tx.QueryRowContext(ctx, sessionTrashedQuery, s.ID).Scan(&trashed); err != nil {
-			return sessionUpsertResult{}, fmt.Errorf("checking trash for %s: %w", s.ID, err)
+			return SessionUpsertResult{}, fmt.Errorf("checking trash for %s: %w", s.ID, err)
 		}
 		if trashed {
-			return sessionUpsertResult{}, ErrSessionTrashed
+			return SessionUpsertResult{}, ErrSessionTrashed
 		}
 	}
-	result.sourceMissing = sourceMissingAt.Valid
+	result.SourceMissing = sourceMissingAt.Valid
 
 	// data_version is intentionally NOT advanced here. The
 	// caller must call SetSessionDataVersion only after the
@@ -2362,23 +2362,23 @@ func upsertSessionExec(
 		UpsertSessionArgs(s)...,
 	)
 	if err != nil {
-		return sessionUpsertResult{},
+		return SessionUpsertResult{},
 			fmt.Errorf("upserting session %s: %w", s.ID, err)
 	}
 	parentChanged := !NullableStringEqual(previousParent, s.ParentSessionID)
 	var linked int
-	if result.inserted || parentChanged || previousRelationship != s.RelationshipType {
+	if result.Inserted || parentChanged || previousRelationship != s.RelationshipType {
 		if linked, err = applySessionExternalParentsFor(ctx, tx, []string{s.ID}); err != nil {
-			return sessionUpsertResult{}, err
+			return SessionUpsertResult{}, err
 		}
 	}
 	if s.RelationshipType == "subagent" || s.spawnLinked {
-		if err := sweepSessionProjectTx(ctx, tx, s.ID); err != nil {
+		if err := SweepSessionProjectTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}
 	}
 	if _, err := SaveLaunchedRuns(ctx, tx, s.ID, s.LaunchedRuns); err != nil {
-		return sessionUpsertResult{}, err
+		return SessionUpsertResult{}, err
 	}
 	if linked > 0 || s.RelationshipType == "subagent" || s.spawnLinked {
 		if err := tx.QueryRowContext(ctx, "SELECT project FROM sessions WHERE id = ?", s.ID).Scan(&result.currentProject); err != nil {
@@ -2947,7 +2947,7 @@ func linkSubagentsTx(ctx context.Context, tx sessionWriter, query string, args .
 		return nil, err
 	}
 	for _, id := range ids {
-		if err := sweepSessionProjectTx(ctx, tx, id); err != nil {
+		if err := SweepSessionProjectTx(ctx, tx, id); err != nil {
 			return nil, err
 		}
 	}

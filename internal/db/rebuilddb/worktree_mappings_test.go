@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -23,7 +25,7 @@ func TestWorktreeProjectMappingsFinalMetadataCopyRefreshesStalePrecopy(
 	defer srcDB.Close()
 
 	prefix := filepath.Join(dir, "app.worktrees")
-	sourceMapping, err := srcDB.CreateWorktreeProjectMapping(
+	sourceMapping, err := projectdb.New(srcDB).CreateWorktreeProjectMapping(
 		ctx,
 		db.WorktreeProjectMapping{
 			Machine:         "laptop",
@@ -42,16 +44,16 @@ func TestWorktreeProjectMappingsFinalMetadataCopyRefreshesStalePrecopy(
 	defer dstDB.Close()
 
 	require.NoError(t,
-		dstDB.CopyWorktreeProjectMappingsFrom(t.Context(), srcPath),
+		projectdb.New(dstDB.DB).CopyWorktreeProjectMappingsFrom(t.Context(), srcPath),
 		"CopyWorktreeProjectMappingsFrom",
 	)
-	preCopied, err := dstDB.ListWorktreeProjectMappings(ctx, "laptop")
+	preCopied, err := projectdb.New(dstDB.DB).ListWorktreeProjectMappings(ctx, "laptop")
 	require.NoError(t, err, "list pre-copied mappings")
 	require.Len(t, preCopied, 1)
 	assert.Equal(t, "activity-label", preCopied[0].OriginalProject,
 		"pre-copy preserves original project")
 
-	_, err = srcDB.UpdateWorktreeProjectMapping(
+	_, err = projectdb.New(srcDB).UpdateWorktreeProjectMapping(
 		ctx,
 		"laptop",
 		sourceMapping.ID,
@@ -79,7 +81,7 @@ func TestWorktreeProjectMappingsFinalMetadataCopyRefreshesStalePrecopy(
 		"CopySessionMetadataFrom",
 	)
 
-	got, err := dstDB.ListWorktreeProjectMappings(ctx, "laptop")
+	got, err := projectdb.New(dstDB.DB).ListWorktreeProjectMappings(ctx, "laptop")
 	require.NoError(t, err, "ListWorktreeProjectMappings")
 	require.Len(t, got, 1, "mapping count")
 	assert.Equal(t, "new_project", got[0].Project, "project")
@@ -104,7 +106,7 @@ func TestCopySessionMetadataFromPreservesExistingMappingOriginalProject(
 
 				src, err := db.Open(ctx, path)
 				require.NoError(t, err, "open source")
-				_, err = src.CreateWorktreeProjectMapping(
+				_, err = projectdb.New(src).CreateWorktreeProjectMapping(
 					ctx,
 					db.WorktreeProjectMapping{
 						Machine:         "host-a.example",
@@ -142,7 +144,7 @@ func TestCopySessionMetadataFromPreservesExistingMappingOriginalProject(
 			require.NoError(t, err, "open destination")
 			dst := New(dstCore)
 			defer dst.Close()
-			_, err = dst.CreateWorktreeProjectMapping(
+			_, err = projectdb.New(dst.DB).CreateWorktreeProjectMapping(
 				ctx,
 				db.WorktreeProjectMapping{
 					Machine:         "host-a.example",
@@ -159,7 +161,7 @@ func TestCopySessionMetadataFromPreservesExistingMappingOriginalProject(
 				"copy source metadata",
 			)
 
-			mappings, err := dst.ListWorktreeProjectMappings(
+			mappings, err := projectdb.New(dst.DB).ListWorktreeProjectMappings(
 				ctx, "host-a.example",
 			)
 			require.NoError(t, err, "list destination mappings")
@@ -185,7 +187,7 @@ func TestWorktreeProjectMappingsFinalMetadataCopyRemovesDeletedPrecopy(
 	defer srcDB.Close()
 
 	prefix := filepath.Join(dir, "app.worktrees")
-	sourceMapping, err := srcDB.CreateWorktreeProjectMapping(
+	sourceMapping, err := projectdb.New(srcDB).CreateWorktreeProjectMapping(
 		ctx,
 		db.WorktreeProjectMapping{
 			Machine:    "laptop",
@@ -203,12 +205,12 @@ func TestWorktreeProjectMappingsFinalMetadataCopyRemovesDeletedPrecopy(
 	defer dstDB.Close()
 
 	require.NoError(t,
-		dstDB.CopyWorktreeProjectMappingsFrom(t.Context(), srcPath),
+		projectdb.New(dstDB.DB).CopyWorktreeProjectMappingsFrom(t.Context(), srcPath),
 		"CopyWorktreeProjectMappingsFrom",
 	)
 
 	require.NoError(t,
-		srcDB.DeleteWorktreeProjectMapping(
+		projectdb.New(srcDB).DeleteWorktreeProjectMapping(
 			ctx, "laptop", sourceMapping.ID,
 		),
 		"DeleteWorktreeProjectMapping src",
@@ -220,7 +222,7 @@ func TestWorktreeProjectMappingsFinalMetadataCopyRemovesDeletedPrecopy(
 		"CopySessionMetadataFrom",
 	)
 
-	got, err := dstDB.ListWorktreeProjectMappings(ctx, "laptop")
+	got, err := projectdb.New(dstDB.DB).ListWorktreeProjectMappings(ctx, "laptop")
 	require.NoError(t, err, "ListWorktreeProjectMappings")
 	assert.Empty(t, got, "mapping count")
 }
@@ -244,7 +246,7 @@ func TestCopySessionMetadataFromOldWorktreeMappingSchemaDefaultsLayout(t *testin
 		"CopySessionMetadataFrom",
 	)
 
-	got, err := dstDB.ListWorktreeProjectMappings(ctx, "laptop")
+	got, err := projectdb.New(dstDB.DB).ListWorktreeProjectMappings(ctx, "laptop")
 	require.NoError(t, err, "ListWorktreeProjectMappings")
 	require.Len(t, got, 1, "mapping count")
 	assert.Equal(t, db.WorktreeMappingLayoutExplicit, got[0].Layout, "layout")
@@ -269,7 +271,7 @@ func TestCopyWorktreeMappingFromSchemaWithoutOriginalProjectDefaultsEmpty(
 		{
 			name: "resync pre-copy",
 			copy: func(dst *Rebuild, source string) error {
-				return dst.CopyWorktreeProjectMappingsFrom(t.Context(), source)
+				return projectdb.New(dst.DB).CopyWorktreeProjectMappingsFrom(t.Context(), source)
 			},
 		},
 		{
@@ -286,7 +288,7 @@ func TestCopyWorktreeMappingFromSchemaWithoutOriginalProjectDefaultsEmpty(
 			defer dst.Close()
 			require.NoError(t, tt.copy(New(dst), srcPath), "copy legacy mapping")
 
-			mappings, err := dst.ListWorktreeProjectMappings(ctx, "host-a.example")
+			mappings, err := projectdb.New(dst).ListWorktreeProjectMappings(ctx, "host-a.example")
 			require.NoError(t, err, "list copied mappings")
 			require.Len(t, mappings, 1)
 			assert.Equal(t, db.WorktreeMappingLayoutExplicit, mappings[0].Layout)

@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -45,7 +46,7 @@ func TestPGDataReadsThroughStoreInterface(t *testing.T) {
 
 	var store archivedb.Store = &Store{pg: pg}
 
-	inventory, err := store.GetProjectInventory(ctx, db.ProjectDateFilter{})
+	inventory, err := store.GetProjectInventory(ctx, projectdb.ProjectDateFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, inventory.TotalProjects)
 	assert.Equal(t, 2, inventory.TotalSessions)
@@ -61,7 +62,7 @@ func TestPGDataReadsThroughStoreInterface(t *testing.T) {
 
 	projects, err := store.BuildProjectIdentityMap(ctx, []string{"alpha"})
 	require.NoError(t, err)
-	candidates, err := store.ListArchiveWorktreeCandidates(ctx, db.ArchiveWorktreeCandidateRequest{
+	candidates, err := store.ListArchiveWorktreeCandidates(ctx, projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: export.SafeProjectDisplayLabel("alpha"),
 		ProjectKey:   projects["alpha"].ProjectKey,
 	})

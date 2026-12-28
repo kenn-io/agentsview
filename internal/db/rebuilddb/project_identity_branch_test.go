@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -69,7 +71,7 @@ func TestCopySessionMetadataFromReconcilesRebuiltGitBranches(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, got.GitBranch, id)
 	}
-	snaps, err := newDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{
+	snaps, err := projectdb.New(newDB.DB).ListSessionProjectIdentitySnapshotsByID(ctx, []string{
 		"agy-detached", "agy-unknown-to-branch", "agy-renamed",
 		"codex-detached", "codex-resumed", "claude-upgraded",
 	})
@@ -93,7 +95,7 @@ func TestApplyRemoteOriginMetadataPopulatesBlankSessionGitBranch(t *testing.T) {
 	ctx := t.Context()
 	collector := testDB(t)
 
-	require.NoError(t, collector.UpsertSessionWithProjectIdentity(ctx, db.Session{
+	require.NoError(t, projectdb.New(collector.DB).UpsertSessionWithProjectIdentity(ctx, db.Session{
 		ID: "devbox~agy-remote-1", Project: "demo", Machine: "devbox", Agent: "antigravity-cli", Cwd: "/worktrees/demo/t3-remote",
 	}, export.ProjectIdentityObservation{
 		SessionID: "devbox~agy-remote-1", Project: "demo", Machine: "devbox",

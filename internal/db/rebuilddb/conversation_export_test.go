@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -33,7 +35,7 @@ func TestConversationExportResyncKeepsIdentityAndOrphans(t *testing.T) {
 	require.NoError(t, err)
 	destination := New(destinationCore)
 	t.Cleanup(func() { require.NoError(t, destination.Close()) })
-	require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+	require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 	require.NoError(t, destination.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 	require.NoError(t, destination.InsertMessages(t.Context(), msgs))
 	_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
@@ -76,7 +78,7 @@ func TestConversationExportCopiedUsagePolicyDropsBody(t *testing.T) {
 				require.NoError(t, err)
 			}
 			destination := testDB(t)
-			require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+			require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 			destination.SetArchiveContent(config.ArchiveContentUsage)
 			_, err := destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 			require.NoError(t, err)
@@ -118,7 +120,7 @@ func TestConversationExportUsesFinalCopiedContent(t *testing.T) {
 				require.NoError(t, source.SoftDeleteSession(t.Context(), "chat"))
 			}
 			destination := testDB(t)
-			require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+			require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 			destination.SetArchiveContent(config.ArchiveContentTranscripts)
 			_, err = destination.CopyTrashedDataFrom(t.Context(), source.Path())
 			require.NoError(t, err)
@@ -168,7 +170,7 @@ func TestConversationExportCopyRefreshesSanitizedMessages(t *testing.T) {
 			path := source.Path()
 			require.NoError(t, source.Close())
 			destination := testDB(t)
-			require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), path))
+			require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), path))
 			if trashed {
 				_, err = destination.CopyTrashedDataFrom(t.Context(), path)
 			} else {
@@ -252,7 +254,7 @@ func TestConversationExportUsageRewritePreservesPolicyGaps(t *testing.T) {
 				source := d
 				d = testDB(t)
 				d.SetArchiveContent(config.ArchiveContentUsage)
-				require.NoError(t, d.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+				require.NoError(t, projectdb.New(d.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 				require.NoError(t, d.UpsertSession(t.Context(), session))
 				require.NoError(t, d.InsertMessages(t.Context(), msgs))
 				_, err = d.CopyOrphanedDataFrom(t.Context(), source.Path())
@@ -334,7 +336,7 @@ func TestConversationExportResyncRetainsHardDeletion(t *testing.T) {
 			require.NoError(t, source.DeleteSession(t.Context(), "chat"))
 			require.NoError(t, source.DeleteSession(t.Context(), "empty"))
 			destination := testDB(t)
-			require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+			require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 			_, err := destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 			require.NoError(t, err)
 			changes, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
@@ -460,7 +462,7 @@ func TestConversationExportColdCopyKeepsSessionEvidence(t *testing.T) {
 	require.NoError(t, source.UpsertSession(ctx, db.Session{ID: "gone", Project: "sample", Machine: "local", Agent: "codex"}))
 	require.NoError(t, source.DeleteSession(ctx, "gone"))
 	destination := testDB(t)
-	require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+	require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 	_, err := destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 	require.NoError(t, err)
 	// Neither archive has projected messages, yet the first export of the

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -19,7 +20,7 @@ func TestArtifactRepositoryTouchesWithholdExactPath(t *testing.T) {
 	refs[0].PathExact = true
 	raw, err := json.Marshal(refs)
 	require.NoError(t, err)
-	shared, err := db.DecodeArtifactRepositoryTouches(string(raw))
+	shared, err := projectdb.DecodeArtifactRepositoryTouches(string(raw))
 	require.NoError(t, err)
 	require.Len(t, shared, 1)
 	assert.False(t, shared[0].PathExact)

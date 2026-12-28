@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"github.com/stretchr/testify/assert"
@@ -1804,11 +1805,11 @@ func TestCopySessionMetadataPreservesWorktreeProjectMappings(t *testing.T) {
 	srcPrefix := filepath.Join(dir, "src.worktrees")
 	dstPrefix := filepath.Join(dir, "dst.worktrees")
 	srcDB := coretest.OpenUnmanaged(t, srcPath, "src")
-	_, err := srcDB.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+	_, err := projectdb.New(srcDB).CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine: "laptop", PathPrefix: srcPrefix, Project: "src-repo", Enabled: true,
 	})
 	coretest.RequireNoError(t, err, "CreateWorktreeProjectMapping src")
-	_, err = srcDB.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+	_, err = projectdb.New(srcDB).CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine: "laptop", PathPrefix: dstPrefix, Project: "src-conflict", Enabled: true,
 	})
 	coretest.RequireNoError(t, err, "CreateWorktreeProjectMapping conflict")
@@ -1817,7 +1818,7 @@ func TestCopySessionMetadataPreservesWorktreeProjectMappings(t *testing.T) {
 	dstPath := filepath.Join(dir, "dst.db")
 	dstDB := New(coretest.OpenUnmanaged(t, dstPath, "dst"))
 	defer dstDB.Close()
-	_, err = dstDB.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+	_, err = projectdb.New(dstDB.DB).CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine: "laptop", PathPrefix: dstPrefix, Project: "dst-repo", Enabled: true,
 	})
 	coretest.RequireNoError(t, err, "CreateWorktreeProjectMapping dst")
@@ -1825,7 +1826,7 @@ func TestCopySessionMetadataPreservesWorktreeProjectMappings(t *testing.T) {
 	coretest.RequireNoError(t, dstDB.CopySessionMetadataFrom(t.Context(), srcPath), "CopySessionMetadataFrom")
 	coretest.RequireNoError(t, dstDB.CopySessionMetadataFrom(t.Context(), srcPath), "CopySessionMetadataFrom again")
 
-	got, err := dstDB.ListWorktreeProjectMappings(ctx, "laptop")
+	got, err := projectdb.New(dstDB.DB).ListWorktreeProjectMappings(ctx, "laptop")
 	coretest.RequireNoError(t, err, "ListWorktreeProjectMappings")
 	require.Len(t, got, 2, "mapping count = %d, want 2: %+v", len(got), got)
 	projects := map[string]string{}
@@ -2081,7 +2082,7 @@ func TestCopySessionMetadataKeepsIdentityRevisionMonotonic(t *testing.T) {
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, '1')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		db.ArchiveMetadataProjectIdentityRevisionKey,
+		projectdb.ArchiveMetadataProjectIdentityRevisionKey,
 	)
 	coretest.RequireNoError(t, err, "set old revision")
 	coretest.RequireNoError(t, oldDB.Close(), "close old")
@@ -2092,12 +2093,12 @@ func TestCopySessionMetadataKeepsIdentityRevisionMonotonic(t *testing.T) {
 			ID: id, Project: "app", Machine: "host", Agent: "codex",
 		}), "insert fresh session")
 	}
-	before, err := fresh.ProjectIdentityPublicationRevision(ctx)
+	before, err := projectdb.New(fresh.DB).ProjectIdentityPublicationRevision(ctx)
 	coretest.RequireNoError(t, err, "revision before copy")
 	require.Greater(t, before, int64(1))
 
 	coretest.RequireNoError(t, fresh.CopySessionMetadataFrom(t.Context(), oldPath), "copy")
-	after, err := fresh.ProjectIdentityPublicationRevision(ctx)
+	after, err := projectdb.New(fresh.DB).ProjectIdentityPublicationRevision(ctx)
 	coretest.RequireNoError(t, err, "revision after copy")
 	assert.GreaterOrEqual(t, after, before)
 }
@@ -2113,7 +2114,7 @@ func TestCopySessionMetadataKeepsWorktreeMappingRevisionMonotonic(t *testing.T) 
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, '1')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		db.ArchiveMetadataWorktreeMappingRevisionKey,
+		projectdb.ArchiveMetadataWorktreeMappingRevisionKey,
 	)
 	coretest.RequireNoError(t, err, "set old revision")
 	coretest.RequireNoError(t, oldDB.Close(), "close old")
@@ -2123,15 +2124,15 @@ func TestCopySessionMetadataKeepsWorktreeMappingRevisionMonotonic(t *testing.T) 
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, '5')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		db.ArchiveMetadataWorktreeMappingRevisionKey,
+		projectdb.ArchiveMetadataWorktreeMappingRevisionKey,
 	)
 	coretest.RequireNoError(t, err, "set fresh revision")
-	before, err := fresh.WorktreeMappingPublicationRevision(ctx)
+	before, err := projectdb.New(fresh.DB).WorktreeMappingPublicationRevision(ctx)
 	coretest.RequireNoError(t, err, "revision before copy")
 	require.Equal(t, int64(5), before)
 
 	coretest.RequireNoError(t, fresh.CopySessionMetadataFrom(t.Context(), oldPath), "copy")
-	after, err := fresh.WorktreeMappingPublicationRevision(ctx)
+	after, err := projectdb.New(fresh.DB).WorktreeMappingPublicationRevision(ctx)
 	coretest.RequireNoError(t, err, "revision after copy")
 	assert.GreaterOrEqual(t, after, before,
 		"resync copy must not regress the worktree mapping publication revision")
@@ -2167,7 +2168,7 @@ func TestCopySessionMetadataPreservesFirstConclusiveSessionSnapshot(t *testing.T
 		}), "insert fresh snapshot")
 
 	coretest.RequireNoError(t, fresh.CopySessionMetadataFrom(t.Context(), oldPath), "copy")
-	snapshots, err := fresh.ListSessionProjectIdentitySnapshotsByID(
+	snapshots, err := projectdb.New(fresh.DB).ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"session-a"},
 	)
 	coretest.RequireNoError(t, err, "list snapshots")
@@ -2202,7 +2203,7 @@ func TestCopySessionMetadataPreservesHistoricalUnknownSessionSnapshot(t *testing
 		}), "insert fresh resolved snapshot")
 
 	coretest.RequireNoError(t, fresh.CopySessionMetadataFrom(t.Context(), oldPath), "copy")
-	snapshots, err := fresh.ListSessionProjectIdentitySnapshotsByID(
+	snapshots, err := projectdb.New(fresh.DB).ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"session-a"},
 	)
 	coretest.RequireNoError(t, err, "list snapshots")

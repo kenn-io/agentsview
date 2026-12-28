@@ -3,6 +3,8 @@ package rebuilddb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -30,7 +32,7 @@ func upgradedCodexTrash(t *testing.T) *Rebuild {
 	require.NoError(t, source.Close())
 
 	d := testDB(t)
-	require.NoError(t, d.CopyArchiveIdentityFrom(t.Context(), path))
+	require.NoError(t, projectdb.New(d.DB).CopyArchiveIdentityFrom(t.Context(), path))
 	_, err = d.CopyTrashedDataFrom(t.Context(), path)
 	require.NoError(t, err)
 	for _, id := range []string{legacyTrashPage, legacyTrashSibling} {
@@ -92,7 +94,7 @@ func TestRestoreLegacyCodexTrashEndsThreadScope(t *testing.T) {
 			path := d.Path()
 			require.NoError(t, d.Close())
 			rebuilt := testDB(t)
-			require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), path))
+			require.NoError(t, projectdb.New(rebuilt.DB).CopyArchiveIdentityFrom(t.Context(), path))
 			require.NoError(t, rebuilt.CopyExcludedSessionsFrom(t.Context(), path))
 			_, err = rebuilt.CopyTrashedDataFrom(t.Context(), path)
 			require.NoError(t, err)

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -29,7 +31,7 @@ func TestLoadLocalOriginMetadataFullDeltaAndSanitization(t *testing.T) {
 		Cwd:      "/work/alpha-wt",
 		FilePath: new("/home/dev/.claude/projects/alpha/sess-local-1.jsonl"),
 	}
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, localSess, export.ProjectIdentityObservation{
+	require.NoError(t, projectdb.New(d.DB).UpsertSessionWithProjectIdentity(ctx, localSess, export.ProjectIdentityObservation{
 		SessionID:            localSess.ID,
 		Project:              "alpha",
 		Machine:              "local",
@@ -65,7 +67,7 @@ func TestLoadLocalOriginMetadataFullDeltaAndSanitization(t *testing.T) {
 		Agent:   "claude",
 		Cwd:     "/work/gamma",
 	}
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, thirdHost, export.ProjectIdentityObservation{
+	require.NoError(t, projectdb.New(d.DB).UpsertSessionWithProjectIdentity(ctx, thirdHost, export.ProjectIdentityObservation{
 		SessionID:        thirdHost.ID,
 		Project:          "gamma",
 		Machine:          "otherhost",
@@ -107,7 +109,7 @@ func TestLoadLocalOriginMetadataFullDeltaAndSanitization(t *testing.T) {
 		Agent:   "codex",
 		Cwd:     "/work/beta",
 	}
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, localSess2, export.ProjectIdentityObservation{
+	require.NoError(t, projectdb.New(d.DB).UpsertSessionWithProjectIdentity(ctx, localSess2, export.ProjectIdentityObservation{
 		SessionID:            localSess2.ID,
 		Project:              "beta",
 		Machine:              "local",
@@ -235,7 +237,7 @@ func TestApplyRemoteOriginMetadataRespectsOverridesUpdatesSyncMarkerAndMatchesAi
 	collector := testDB(t)
 
 	// 1. Ordinary synced worktree session initially imported with basename label.
-	require.NoError(t, collector.UpsertSessionWithProjectIdentity(ctx, db.Session{
+	require.NoError(t, projectdb.New(collector.DB).UpsertSessionWithProjectIdentity(ctx, db.Session{
 		ID:      "devbox~s1",
 		Project: "repo-wt",
 		Machine: "devbox",
@@ -251,7 +253,7 @@ func TestApplyRemoteOriginMetadataRespectsOverridesUpdatesSyncMarkerAndMatchesAi
 	}, "repo-wt"))
 
 	// 2. Synced session with a collector-side manual project assignment.
-	require.NoError(t, collector.UpsertSessionWithProjectIdentity(ctx, db.Session{
+	require.NoError(t, projectdb.New(collector.DB).UpsertSessionWithProjectIdentity(ctx, db.Session{
 		ID:      "devbox~s2",
 		Project: "repo-wt2",
 		Machine: "devbox",
@@ -265,12 +267,12 @@ func TestApplyRemoteOriginMetadataRespectsOverridesUpdatesSyncMarkerAndMatchesAi
 		RemoteResolution: export.ProjectResolutionUnknown,
 		ObservedAt:       time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
 	}, "repo-wt2"))
-	_, err := collector.AssignSessionProject(ctx, "devbox~s2", "manual-override")
+	_, err := projectdb.New(collector.DB).AssignSessionProject(ctx, "devbox~s2", "manual-override")
 	require.NoError(t, err)
 
 	// 3. Synced Aider session whose ID on collector differs from source ID,
 	// correlated via rewritten file_path.
-	require.NoError(t, collector.UpsertSessionWithProjectIdentity(ctx, db.Session{
+	require.NoError(t, projectdb.New(collector.DB).UpsertSessionWithProjectIdentity(ctx, db.Session{
 		ID:       "devbox~aider:collector-hash",
 		Project:  "aider-dir",
 		Machine:  "devbox",
@@ -360,7 +362,7 @@ func TestApplyRemoteOriginMetadataRespectsOverridesUpdatesSyncMarkerAndMatchesAi
 	).Scan(&afterMarker))
 	assert.NotEqual(t, beforeMarker, afterMarker)
 
-	snaps, err := collector.ListSessionProjectIdentitySnapshotsByID(ctx, []string{
+	snaps, err := projectdb.New(collector.DB).ListSessionProjectIdentitySnapshotsByID(ctx, []string{
 		"devbox~s1", "devbox~s2", "devbox~aider:collector-hash",
 	})
 	require.NoError(t, err)

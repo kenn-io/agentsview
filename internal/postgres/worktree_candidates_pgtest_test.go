@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -114,7 +115,7 @@ func TestPGWorktreeCandidatesArchiveWideMatchesSQLite(t *testing.T) {
 
 	projects, err := localDB.BuildProjectIdentityMap(ctx, []string{project})
 	require.NoError(t, err, "local BuildProjectIdentityMap")
-	req := db.ArchiveWorktreeCandidateRequest{
+	req := projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: export.SafeProjectDisplayLabel(project),
 		ProjectKey:   projects[project].ProjectKey,
 	}
@@ -145,7 +146,7 @@ func TestPGWorktreeCandidatesArchiveWideMatchesSQLite(t *testing.T) {
 		"the other-machine session forms its own group despite sharing a cwd")
 	assert.Equal(t, "fallback", localCandidates[4].EvidenceKind)
 
-	filter := db.ProjectDateFilter{DateFrom: "2020-01-01", DateTo: "2020-01-31", Timezone: "UTC"}
+	filter := projectdb.ProjectDateFilter{DateFrom: "2020-01-01", DateTo: "2020-01-31", Timezone: "UTC"}
 	req.ProjectDateFilter = filter
 	localFiltered, err := localDB.ListArchiveWorktreeCandidates(ctx, req)
 	require.NoError(t, err)
@@ -180,7 +181,7 @@ func TestPGWorktreeCandidatesCollapseObservedParents(t *testing.T) {
 	require.NoError(t, err)
 	projects, err := local.BuildProjectIdentityMap(ctx, []string{"selected"})
 	require.NoError(t, err)
-	request := db.ArchiveWorktreeCandidateRequest{
+	request := projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: "selected", ProjectKey: projects["selected"].ProjectKey,
 	}
 	want, err := local.ListArchiveWorktreeCandidates(ctx, request)
@@ -260,7 +261,7 @@ func TestPGWorktreeCandidatesUseSessionDatabaseGeneration(t *testing.T) {
 	store := &Store{pg: pg}
 	projects, err := store.BuildProjectIdentityMap(ctx, []string{newProject})
 	require.NoError(t, err)
-	request := db.ArchiveWorktreeCandidateRequest{
+	request := projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: export.SafeProjectDisplayLabel(newProject),
 		ProjectKey:   projects[newProject].ProjectKey,
 	}

@@ -17,6 +17,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
@@ -602,7 +604,7 @@ func TestSessionSummaryExportIdentitySurvivesRebuild(t *testing.T) {
 
 	rebuilt := testDB(t)
 	require.NoError(t, rebuilt.SetDatabaseIDForTest(ctx, "generation-two"))
-	require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+	require.NoError(t, projectdb.New(rebuilt.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 	count, err := rebuilddb.New(rebuilt.DB).CopyOrphanedDataFrom(t.Context(), source.Path())
 	require.NoError(t, err)
 	require.Equal(t, 1, count)

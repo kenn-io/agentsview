@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -36,7 +37,7 @@ func writeOriginClaudeSession(t *testing.T, root, name string, turns int) string
 
 func writeIdentityFile(t *testing.T, path, remote string, sessionIDs ...string) {
 	t.Helper()
-	file := db.ProjectIdentityFile{Version: db.ProjectIdentityFileVersion, Revision: 1}
+	file := projectdb.ProjectIdentityFile{Version: projectdb.ProjectIdentityFileVersion, Revision: 1}
 	for _, id := range sessionIDs {
 		file.Sessions = append(file.Sessions, db.RemoteOriginSessionIdentity{
 			SessionID:            id,

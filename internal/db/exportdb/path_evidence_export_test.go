@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -20,7 +22,7 @@ func TestUnverifiedPathRemoteRefreshKeepsPathHidden(t *testing.T) {
 		GitRemote: "https://github.com/acme/old.git", GitRemoteName: "origin",
 		ObservedAt: time.Now().UTC(),
 	}
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, db.Session{ID: "session", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app", StartedAt: &ts, MessageCount: 1}, obs, "app"))
+	require.NoError(t, projectdb.New(d.DB).UpsertSessionWithProjectIdentity(ctx, db.Session{ID: "session", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app", StartedAt: &ts, MessageCount: 1}, obs, "app"))
 	obs.GitRemote = "https://github.com/acme/new.git"
 	obs.ObservedAt = obs.ObservedAt.Add(time.Hour)
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))

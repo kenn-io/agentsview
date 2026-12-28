@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 
 	"github.com/stretchr/testify/assert"
@@ -151,7 +153,7 @@ func TestSessionSummaryExportTranscriptRevisionSurvivesResync(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, source.CloseConnections(t.Context()))
 			rebuilt := testDB(t)
-			require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+			require.NoError(t, projectdb.New(rebuilt.DB).CopyArchiveIdentityFrom(t.Context(), source.Path()))
 			coretest.InsertExportSession(t, rebuilt.DB, session)
 			want := "7"
 			if changed {

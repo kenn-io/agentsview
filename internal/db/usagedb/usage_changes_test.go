@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -222,7 +224,7 @@ func TestUsageChangeJournal(t *testing.T) {
 				}},
 				{"project", func(t *testing.T, s db.Session) {
 					t.Helper()
-					_, err := d.AssignSessionProject(ctx, s.ID, "project-b")
+					_, err := projectdb.New(d.DB).AssignSessionProject(ctx, s.ID, "project-b")
 					require.NoError(t, err)
 				}},
 				{"atomic sync insert", func(t *testing.T, s db.Session) {

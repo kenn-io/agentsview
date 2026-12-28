@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 
 	"github.com/stretchr/testify/assert"
@@ -164,7 +166,7 @@ func TestSessionPushQueuedCleanupPreservesSnapshot(t *testing.T) {
 				path := d.Path()
 				require.NoError(t, d.Close())
 				d = testDB(t)
-				require.NoError(t, d.CopyArchiveIdentityFrom(t.Context(), path))
+				require.NoError(t, projectdb.New(d.DB).CopyArchiveIdentityFrom(t.Context(), path))
 				require.NoError(t, d.CopyAttachedArchiveStateFrom(t.Context(), path))
 				require.NoError(t, d.CopySyncStateFrom(t.Context(), path))
 				_, err = d.CopyOrphanedDataFrom(t.Context(), path)

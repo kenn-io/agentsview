@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -127,7 +128,7 @@ func AttachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 	touchColumn, order := "NULL", ""
 	if repositories {
 		touchColumn = "tc.repository_touches"
-		order = " ORDER BY " + db.RepositoryTouchOrderSQL("tc")
+		order = " ORDER BY " + projectdb.RepositoryTouchOrderSQL("tc")
 	}
 	rows, err = tx.QueryContext(ctx, `SELECT tc.session_id,tc.category,
 		 CASE WHEN `+db.NotWithdrawnSQL("m")+` THEN TRIM(COALESCE(tc.skill_name,'')) ELSE '' END,
@@ -158,7 +159,7 @@ func AttachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		c.row.SubagentStart, c.row.SubagentEnd = subagentStart.String, subagentEnd.String
 		calls[sessionID] = append(calls[sessionID], c)
 		if touches.Valid {
-			refs, err := db.DecodeArtifactRepositoryTouches(touches.String)
+			refs, err := projectdb.DecodeArtifactRepositoryTouches(touches.String)
 			if err != nil {
 				return err
 			}

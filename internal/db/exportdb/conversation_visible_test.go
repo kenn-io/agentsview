@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"go.kenn.io/agentsview/internal/db/conversationdb"
@@ -48,7 +50,7 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 	// A preservation rebuild can copy an older archive before that archive
 	// has received a writable open with the newer binary.
 	destination := testDB(t)
-	require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), path))
+	require.NoError(t, projectdb.New(destination.DB).CopyArchiveIdentityFrom(t.Context(), path))
 	_, err = rebuilddb.New(destination.DB).CopyOrphanedDataFrom(t.Context(), path)
 	require.NoError(t, err)
 	copied, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible"})

@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -2216,7 +2217,7 @@ func (store *Rebuild) CopySessionMetadataFrom(
 	if err := db.RestoreBranchPushLinksTx(ctx, tx); err != nil {
 		return err
 	}
-	if err := db.CopyRepositoryTouchEvidence(ctx, tx, store.UsageOnlyStorage()); err != nil {
+	if err := projectdb.CopyRepositoryTouchEvidence(ctx, tx, store.UsageOnlyStorage()); err != nil {
 		return fmt.Errorf("copying repository touches: %w", err)
 	}
 	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&

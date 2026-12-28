@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -557,14 +558,14 @@ func (store *Conversation) readChangeStreamSessionsTx(
 		return nil, nil, err
 	}
 	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
-	refs, err := db.LoadExportProjectReferences(ctx, tx, live, scope, memo)
+	refs, err := projectdb.LoadExportProjectReferences(ctx, tx, live, scope, memo)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, id := range live {
 		ref, ok := refs[id]
 		if !ok {
-			ref = db.ResolveExportProjectRef(observations[id], scope, memo)
+			ref = projectdb.ResolveExportProjectRef(observations[id], scope, memo)
 		}
 		sessions[index[id]].Project = &ref
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -106,7 +107,7 @@ func TestWithArchiveSwapDoesNotDeadlockPreviewOrWriteLockedReaders(t *testing.T)
 	ctx := t.Context()
 	coretest.SeedReclassificationSession(t, d.DB, "wt-1", "archive.example", "/worktrees/service/app", "branch")
 
-	draft := db.WorktreeReclassificationDraft{
+	draft := projectdb.WorktreeReclassificationDraft{
 		Machine:    "archive.example",
 		PathPrefix: "/worktrees/service",
 		Project:    "service",
@@ -130,12 +131,12 @@ func TestWithArchiveSwapDoesNotDeadlockPreviewOrWriteLockedReaders(t *testing.T)
 	<-closed
 
 	type previewResult struct {
-		preview db.WorktreeReclassificationPreview
+		preview projectdb.WorktreeReclassificationPreview
 		err     error
 	}
 	previewDone := make(chan previewResult, 1)
 	go func() {
-		p, err := d.PreviewWorktreeReclassification(ctx, draft)
+		p, err := projectdb.New(d.DB).PreviewWorktreeReclassification(ctx, draft)
 		previewDone <- previewResult{preview: p, err: err}
 	}()
 

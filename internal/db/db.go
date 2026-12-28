@@ -31,7 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/worktree"
 )
 
-const projectIdentityRemoteScrubCompletedKey = "project_identity_remote_scrub_v1"
+const ProjectIdentityRemoteScrubCompletedKey = "project_identity_remote_scrub_v1"
 
 // provider_freshnessDDL is the per-component stat-hash side-table for
 // providers with multi-file on-disk layouts (currently Codebuff and
@@ -1774,7 +1774,7 @@ func initializeSchemaUpgradeMetadata(ctx context.Context, tx *sql.Tx) error {
 	}{
 		{ArchiveMetadataDatabaseIDKey, databaseID},
 		{ArchiveMetadataArchiveIDKey, archiveID},
-		{archiveMetadataArchiveSaltKey, hex.EncodeToString(random)},
+		{ArchiveMetadataArchiveSaltKey, hex.EncodeToString(random)},
 	} {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO archive_metadata (key, value)
@@ -4190,7 +4190,7 @@ func (db *DB) scrubProjectIdentityGitRemoteCredentialsLocked(ctx context.Context
 ) error {
 	var completed string
 	err := w.QueryRow(ctx, `SELECT value FROM stats WHERE key = ?`,
-		projectIdentityRemoteScrubCompletedKey).Scan(&completed)
+		ProjectIdentityRemoteScrubCompletedKey).Scan(&completed)
 	if err == nil && completed == "1" {
 		return nil
 	}
@@ -4222,7 +4222,7 @@ func (db *DB) scrubProjectIdentityGitRemoteCredentialsLocked(ctx context.Context
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO stats (key, value) VALUES (?, '1')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		projectIdentityRemoteScrubCompletedKey,
+		ProjectIdentityRemoteScrubCompletedKey,
 	); err != nil {
 		return fmt.Errorf("marking project identity remote scrub complete: %w", err)
 	}

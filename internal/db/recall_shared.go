@@ -43,9 +43,9 @@ func NullableStringEqual(stored sql.NullString, expected *string) bool {
 	return stored.String == *expected
 }
 
-// retractExtractSessionOutputTx is for a session the caller already knows is
+// RetractExtractSessionOutputTx is for a session the caller already knows is
 // ineligible. Seek its entries directly instead of walking all generations.
-func retractExtractSessionOutputTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+func RetractExtractSessionOutputTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	_, _, err := RetractExtractOutputTx(ctx, tx,
 		"recall_entries INDEXED BY idx_recall_entries_source_session", "?", sessionID)
 	return err

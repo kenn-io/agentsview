@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -177,7 +179,7 @@ func TestArchiveProvenanceRefusesOrdinaryWriters(t *testing.T) {
 			case "upsert":
 				err = database.UpsertSession(t.Context(), write.Session)
 			case "project identity":
-				err = database.UpsertSessionWithProjectIdentity(t.Context(), write.Session, export.ProjectIdentityObservation{SessionID: write.Session.ID, Project: "replacement", Machine: write.Session.Machine}, "replacement")
+				err = projectdb.New(database.DB).UpsertSessionWithProjectIdentity(t.Context(), write.Session, export.ProjectIdentityObservation{SessionID: write.Session.ID, Project: "replacement", Machine: write.Session.Machine}, "replacement")
 			case "incremental":
 				_, err = database.WriteSessionIncremental(t.Context(), write.Session.ID, []db.Message{{SessionID: write.Session.ID, Ordinal: 1, Role: "user", Content: "another route"}}, db.IncrementalSessionUpdate{MsgCount: 2, NextOrdinal: 2})
 			}
@@ -200,7 +202,7 @@ func TestArchiveRebuildReservesAttachedSessionOwnership(t *testing.T) {
 			_, err := original.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
 			require.NoError(t, err)
 			replacement := testDB(t)
-			require.NoError(t, replacement.CopyArchiveIdentityFrom(t.Context(), original.Path()))
+			require.NoError(t, projectdb.New(replacement.DB).CopyArchiveIdentityFrom(t.Context(), original.Path()))
 			require.NoError(t, replacement.CopyAttachedArchiveStateFrom(t.Context(), original.Path()))
 
 			write.ArchiveProvenance = nil
@@ -217,7 +219,7 @@ func TestArchiveRebuildReservesAttachedSessionOwnership(t *testing.T) {
 			case "upsert":
 				err = replacement.UpsertSession(t.Context(), write.Session)
 			case "project identity":
-				err = replacement.UpsertSessionWithProjectIdentity(t.Context(), write.Session, export.ProjectIdentityObservation{SessionID: write.Session.ID, Project: "replacement", Machine: write.Session.Machine}, "replacement")
+				err = projectdb.New(replacement.DB).UpsertSessionWithProjectIdentity(t.Context(), write.Session, export.ProjectIdentityObservation{SessionID: write.Session.ID, Project: "replacement", Machine: write.Session.Machine}, "replacement")
 			case "incremental":
 				_, err = replacement.WriteSessionIncremental(t.Context(), write.Session.ID, write.Messages, db.IncrementalSessionUpdate{MsgCount: 1, NextOrdinal: 1})
 			case "parser exclusion":

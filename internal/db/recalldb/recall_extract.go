@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -1240,7 +1241,7 @@ type ExtractCandidateQuery struct {
 // Each daemon or manual command applies it before starting extraction work.
 func (store *Recall) SetExtractProjectFilter(projects, excludeProjects []string) {
 	store.ExtractProjects.Store(&db.ExtractProjectScope{
-		Include: db.ProjectFilterNames(projects), Exclude: db.ProjectFilterNames(excludeProjects),
+		Include: projectdb.ProjectFilterNames(projects), Exclude: projectdb.ProjectFilterNames(excludeProjects),
 	})
 }
 

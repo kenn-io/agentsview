@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -4183,7 +4184,7 @@ func TestRunExclusiveSerializesWorktreeReclassification(t *testing.T) {
 		ID: "session", Machine: "archive.example", Agent: "claude",
 		Project: "branch", Cwd: "/worktrees/service/branch",
 	}))
-	draft := db.WorktreeReclassificationDraft{
+	draft := projectdb.WorktreeReclassificationDraft{
 		Machine: "archive.example", PathPrefix: "/worktrees/service",
 		Project: "service", Enabled: true,
 	}

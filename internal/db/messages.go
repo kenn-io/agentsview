@@ -1958,7 +1958,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		return false, fmt.Errorf("beginning incremental write tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
+	if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
 		return false, err
 	}
 
@@ -2244,7 +2244,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	sessionID string, msgs []Message, policy config.ToolResultImages, sess *Session,
 ) error {
 	if sess != nil {
-		stored := db.sessionForStorage(*sess)
+		stored := db.SessionForStorage(*sess)
 		sess = &stored
 	}
 	t := time.Now()

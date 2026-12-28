@@ -9,7 +9,7 @@ import (
 
 // Check before any session update; a row without provenance belongs to another
 // ingestion route even if its namespaced ID happens to match.
-func (d *DB) checkArchiveSessionProvenanceTx(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) error {
+func (d *DB) CheckArchiveSessionProvenanceTx(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) error {
 	if err := CheckSessionPushReservationTx(ctx, tx, write.Session.ID); err != nil {
 		return err
 	}
@@ -101,7 +101,7 @@ func (d *DB) CheckArchiveSessionProvenance(ctx context.Context, session Session,
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return d.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: session, ArchiveProvenance: provenance})
+	return d.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: session, ArchiveProvenance: provenance})
 }
 
 func (d *DB) ArchiveSourceSessionIDs(ctx context.Context, source ArchiveSourceIdentity) ([]string, error) {

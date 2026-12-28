@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -97,7 +99,7 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 	seedTouchSession(t, d, "nested-live", "grok", "child-repo", "/workspace/parent/child", childOld, [][]export.ProjectReference{
 		{childTouch}, nil,
 	})
-	_, err := d.AssignSessionProject(ctx, "nested-live", "manual_override")
+	_, err := projectdb.New(d.DB).AssignSessionProject(ctx, "nested-live", "manual_override")
 	require.NoError(t, err)
 
 	// A live remote update leaves stored touches alone: their root keys cannot

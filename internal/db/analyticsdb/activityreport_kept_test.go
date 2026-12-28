@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/projectdb"
+
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -389,7 +391,7 @@ func TestActivityReportKeptIgnoresSameIdentityObservationFromToday(t *testing.T)
 	require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), identity))
 	q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
 	first := keptActivityBuild(t, d, f, q, true)
-	beforeIdentityRevision, err := d.ProjectIdentityPublicationRevision(t.Context())
+	beforeIdentityRevision, err := projectdb.New(d.DB).ProjectIdentityPublicationRevision(t.Context())
 	require.NoError(t, err)
 
 	today := db.Session{
@@ -407,7 +409,7 @@ func TestActivityReportKeptIgnoresSameIdentityObservationFromToday(t *testing.T)
 	}})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
-	afterIdentityRevision, err := d.ProjectIdentityPublicationRevision(t.Context())
+	afterIdentityRevision, err := projectdb.New(d.DB).ProjectIdentityPublicationRevision(t.Context())
 	require.NoError(t, err)
 	assert.Greater(t, afterIdentityRevision, beforeIdentityRevision)
 	after := keptActivityBuild(t, d, f, q, false)

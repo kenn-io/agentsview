@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
@@ -265,7 +266,7 @@ func TestHostedSourceMachinesIncludePrefixCopies(t *testing.T) {
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, b), b, hostedMachineOutcome("shared prefix")))
 	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 	require.NoError(t, err)
-	inventory, err := h.GetProjectInventory(t.Context(), db.ProjectDateFilter{})
+	inventory, err := h.GetProjectInventory(t.Context(), projectdb.ProjectDateFilter{})
 	require.NoError(t, err)
 	require.Len(t, inventory.Projects, 1)
 	assert.Equal(t, 1, inventory.Projects[0].Sessions)

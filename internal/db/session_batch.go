@@ -656,7 +656,7 @@ func (db *DB) writeOneSessionBatchTx(
 		return 0, err
 	}
 	replaceMessages := write.ReplaceMessages ||
-		upsertResult.sourceMissing ||
+		upsertResult.SourceMissing ||
 		(write.ReplaceIfStale && upsertResult.stale)
 	queueGenerationBefore, queueExistedBefore, err := ArtifactExportGenerationTx(
 		queries, write.Session.ID,
@@ -664,7 +664,7 @@ func (db *DB) writeOneSessionBatchTx(
 	if err != nil {
 		return 0, err
 	}
-	sessionExists := !upsertResult.inserted
+	sessionExists := !upsertResult.Inserted
 	replacementTranscriptChanged := false
 	var stored []Message
 	if replaceMessages && sessionExists {
@@ -837,7 +837,7 @@ func (db *DB) writeOneSessionBatchTx(
 			if err := refreshSessionPromptPRLinksFromMessagesTx(ctx, queries, write.Session.ID, write.Messages); err != nil {
 				return 0, err
 			}
-		} else if completed > 0 || upsertResult.structuredPRLinksChanged {
+		} else if completed > 0 || upsertResult.StructuredPRLinksChanged {
 			if err := RefreshSessionPromptPRLinksTx(ctx, queries, write.Session.ID); err != nil {
 				return 0, err
 			}
@@ -1213,9 +1213,9 @@ func messagesAfterOrdinal(msgs []Message, maxOrd int) []Message {
 	return nil
 }
 
-func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) (sessionUpsertResult, error) {
-	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, write); err != nil {
-		return sessionUpsertResult{}, err
+func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) (SessionUpsertResult, error) {
+	if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, write); err != nil {
+		return SessionUpsertResult{}, err
 	}
 
 	if strings.TrimSpace(write.Session.GitBranch) == "" {
@@ -1225,25 +1225,25 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 			fallbackBranch = strings.TrimSpace(write.IdentityObservation.GitBranch)
 		}
 		var err error
-		if write.Session.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, write.Session.ID, write.Session.Agent, fallbackBranch); err != nil {
-			return sessionUpsertResult{}, err
+		if write.Session.GitBranch, err = ResolveSessionGitBranchTx(ctx, tx, write.Session.ID, write.Session.Agent, fallbackBranch); err != nil {
+			return SessionUpsertResult{}, err
 		}
 	}
 
-	upsertResult, err := upsertSessionExec(ctx, tx,
+	upsertResult, err := UpsertSessionExec(ctx, tx,
 		write.Session,
 		true,
 	)
 	if err != nil {
-		return sessionUpsertResult{}, err
+		return SessionUpsertResult{}, err
 	}
 	if err := recordArchiveSessionProvenanceTx(ctx, tx, write); err != nil {
-		return sessionUpsertResult{}, err
+		return SessionUpsertResult{}, err
 	}
 	return upsertResult, nil
 }
 
-func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult sessionUpsertResult) error {
+func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult SessionUpsertResult) error {
 	if write.IdentityObservation.Project != "" {
 		normalized, err := NormalizeProjectIdentityObservation(
 			write.IdentityObservation,
@@ -1269,15 +1269,15 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			snapshotProject = *write.IdentitySnapshotProject
 			allowCorrection = true
 		}
-		_, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+		_, err := db.UpsertProjectIdentityObservationWithSnapshotProjectTxContext(
 			ctx, tx, write.IdentityObservation, snapshotProject,
-			upsertResult.inserted, allowCorrection, write.Session.RecordedProject,
+			upsertResult.Inserted, allowCorrection, write.Session.RecordedProject,
 		)
 		if err != nil {
 			return err
 		}
 	}
-	if err := upsertResult.reconcileProjectIdentityTx(ctx, tx, write.Session, write.IdentityObservation.Project); err != nil {
+	if err := upsertResult.ReconcileProjectIdentityTx(ctx, tx, write.Session, write.IdentityObservation.Project); err != nil {
 		return err
 	}
 	if err := writeCodexForkStateTx(ctx, tx, write.Session.ID, write.CodexForkState); err != nil {

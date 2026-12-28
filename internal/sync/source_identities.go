@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 // sourceIdentityCache holds the project identity files that filesystem
@@ -163,7 +164,7 @@ func (e *Engine) loadSourceIdentityFile(machine, path string) (*sourceIdentityFi
 		current.size, current.modTime = info.Size(), info.ModTime()
 		return current, nil
 	}
-	parsed, err := db.ParseProjectIdentityFile(data)
+	parsed, err := projectdb.ParseProjectIdentityFile(data)
 	if err != nil {
 		return current, fmt.Errorf("%s: %w", path, err)
 	}

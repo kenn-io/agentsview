@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/secrets"
 )
@@ -492,7 +493,7 @@ func (store *Conversation) AttachConversationMetadata(ctx context.Context, tx *s
 		return err
 	}
 	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
-	refs, err := db.LoadExportProjectReferences(ctx, tx, ids, scope, memo)
+	refs, err := projectdb.LoadExportProjectReferences(ctx, tx, ids, scope, memo)
 	if err != nil {
 		return err
 	}
@@ -506,7 +507,7 @@ func (store *Conversation) AttachConversationMetadata(ctx context.Context, tx *s
 			if err := tx.QueryRowContext(ctx, `SELECT project, machine FROM sessions WHERE id = ?`, changes[i].SessionID).Scan(&obs.Project, &obs.Machine); err != nil {
 				return err
 			}
-			ref = db.ResolveExportProjectRef(obs, scope, memo)
+			ref = projectdb.ResolveExportProjectRef(obs, scope, memo)
 			refs[changes[i].SessionID] = ref
 		}
 		changes[i].Project = ref

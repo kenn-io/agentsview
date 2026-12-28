@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 // ErrUnifiedRebuildAborted reports that the atomic local and HTTP rebuild was
@@ -90,7 +91,7 @@ type rebuildOperations struct {
 	rebuildUsageIndexes               func(context.Context, *archivedb.DB) error
 	reopen                            func(func() error) error
 	listActiveWorktreeMappingMachines func(context.Context, *archivedb.DB) ([]string, error)
-	applyWorktreeMappings             func(context.Context, *archivedb.DB, string) (db.ApplyWorktreeProjectMappingsResult, error)
+	applyWorktreeMappings             func(context.Context, *archivedb.DB, string) (projectdb.ApplyWorktreeProjectMappingsResult, error)
 }
 
 var productionRebuildOperations = rebuildOperations{
@@ -106,7 +107,7 @@ var productionRebuildOperations = rebuildOperations{
 	},
 	applyWorktreeMappings: func(
 		ctx context.Context, database *archivedb.DB, machine string,
-	) (db.ApplyWorktreeProjectMappingsResult, error) {
+	) (projectdb.ApplyWorktreeProjectMappingsResult, error) {
 		return database.ApplyWorktreeProjectMappingsFromSync(ctx, machine)
 	},
 }
