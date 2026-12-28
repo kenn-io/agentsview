@@ -26,10 +26,10 @@ func TestUsageCacheUpgradeRechecksTrashedSessions(t *testing.T) {
 	databaseCore, err := db.Open(ctx, path)
 	require.NoError(t, err)
 	database := New(databaseCore)
-	seedJournaledUsage(t, New(database.DB), "live")
-	seedJournaledUsage(t, New(database.DB), "trash")
+	seedJournaledUsage(t, database, "live")
+	seedJournaledUsage(t, database, "trash")
 	filter := UsageFilter{Timezone: "UTC"}
-	cache := warmJournaledUsage(t, New(database.DB), filter)
+	cache := warmJournaledUsage(t, database, filter)
 	require.NoError(t, database.SoftDeleteSession(ctx, "trash"))
 	revision, err := database.UsageChangeRevision(ctx)
 	require.NoError(t, err)
@@ -46,12 +46,13 @@ func TestUsageCacheUpgradeRechecksTrashedSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	reopened, err := db.Open(ctx, path)
+	core, err := db.Open(ctx, path)
 	require.NoError(t, err)
+	reopened := New(core)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	assertJournaledDailyUsageLegacy(t, New(reopened), filter)
-	warmJournaledUsage(t, New(reopened), filter)
-	assertJournaledDailyUsageLegacy(t, New(reopened), filter)
+	assertJournaledDailyUsageLegacy(t, reopened, filter)
+	warmJournaledUsage(t, reopened, filter)
+	assertJournaledDailyUsageLegacy(t, reopened, filter)
 }
 
 func TestUsageCacheUpgradePreservesWarmFacts(t *testing.T) {
@@ -80,7 +81,7 @@ func TestUsageCacheUpgradePreservesWarmFacts(t *testing.T) {
 	require.NoError(t, err)
 	fresh := New(freshCore)
 	t.Cleanup(func() { require.NoError(t, fresh.Close()) })
-	assertUsageMatchesFresh(t, New(fresh.DB), New(database.DB))
+	assertUsageMatchesFresh(t, fresh, database)
 	assert.Empty(t, extracted)
 	assert.Zero(t, installed)
 	assert.Equal(t, facts, usageSpoolFactValues(t, cache.DB, factsQuery))
@@ -95,13 +96,13 @@ func TestUsageCacheUpgradePreservesWarmFacts(t *testing.T) {
 	freshCache, err := fresh.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	assertUsageCacheSchema(t, freshCache.DB, cache.DB)
-	for _, store := range []*Usage{New(database.DB), New(fresh.DB)} {
+	for _, store := range []*Usage{database, fresh} {
 		require.NoError(t, store.InsertMessages(t.Context(), []db.Message{{SessionID: "one", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-10T23:40:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":50}`)}}))
 		require.NoError(t, store.SoftDeleteSession(t.Context(), "two"))
 		seedUsageSnapshotSession(t, store, "new-peer", "project-c", "2026-08-10T11:30:00Z", 0, 30, "model-a")
 		store.SetCustomPricing(map[string]config.CustomModelRate{"journal-model": {InputMicrodollarsPerMTok: 1000000}})
 	}
-	assertUsageMatchesFresh(t, New(fresh.DB), New(database.DB))
+	assertUsageMatchesFresh(t, fresh, database)
 	var ids []string
 	for _, version := range extracted {
 		ids = append(ids, version.SessionID)
@@ -302,10 +303,10 @@ func TestUsageCacheUpgradeReleasedFacts(t *testing.T) {
 	require.NoError(t, err)
 	fresh := New(freshCore)
 	t.Cleanup(func() { require.NoError(t, fresh.Close()) })
-	for _, store := range []*Usage{New(database.DB), New(fresh.DB)} {
+	for _, store := range []*Usage{database, fresh} {
 		store.SetCustomPricing(map[string]config.CustomModelRate{"journal-model": {InputMicrodollarsPerMTok: 1_000_000}})
 	}
-	result := assertUsageMatchesFresh(t, New(fresh.DB), New(database.DB))
+	result := assertUsageMatchesFresh(t, fresh, database)
 	assert.Equal(t, 330, result.Totals.InputTokens)
 	assert.Equal(t, 100, result.Totals.OutputTokens)
 	assert.EqualValues(t, 300, result.Totals.TotalCost.Microdollars)
@@ -332,10 +333,11 @@ func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
 			require.NoError(t, err)
 			database := New(databaseCore)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			fresh, err := db.Open(t.Context(), freshPath)
+			freshCore, err := db.Open(t.Context(), freshPath)
 			require.NoError(t, err)
+			fresh := New(freshCore)
 			t.Cleanup(func() { require.NoError(t, fresh.Close()) })
-			for _, store := range []*Usage{New(database.DB), New(fresh)} {
+			for _, store := range []*Usage{database, fresh} {
 				store.SetCustomPricing(map[string]config.CustomModelRate{"test-priced-model": {InputMicrodollarsPerMTok: 1_000_000}})
 			}
 			// v0.47.0 parsers never wrote recorded message costs; a newer parser's
@@ -344,7 +346,7 @@ func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
 				{SessionID: "recorded-message", Role: "assistant", Timestamp: "2026-08-10T09:00:00Z", Model: "test-priced-model", TokenUsage: []byte(`{"input_tokens":100,"recorded_cost_microdollars":9001}`)},
 				{SessionID: "unpriced-message", Role: "assistant", Timestamp: "2026-08-10T09:00:00Z", Model: "unpriced-cost-model", TokenUsage: []byte(`{"input_tokens":100,"recorded_cost_microdollars":11001}`)},
 			} {
-				for _, store := range []*Usage{New(database.DB), New(fresh)} {
+				for _, store := range []*Usage{database, fresh} {
 					require.NoError(t, store.ReplaceSessionMessages(t.Context(), message.SessionID, []db.Message{message}))
 				}
 			}
@@ -356,7 +358,7 @@ func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
 					extracted = append(extracted, version.SessionID)
 				}
 			}
-			got := assertUsageMatchesFresh(t, New(fresh), New(database.DB))
+			got := assertUsageMatchesFresh(t, fresh, database)
 			assert.EqualValues(t, 19201, got.Totals.TotalCost.Microdollars)
 			assert.ElementsMatch(t, []string{"recorded-event", "exact-event", "recorded-message", "unpriced-message"}, extracted)
 			rows := usageSpoolFactValues(t, cache.DB, `SELECT 0, s.session_id, f.cost_status FROM usage_facts f JOIN usage_cached_sessions s ON s.id=f.cached_session_id WHERE s.session_id IN ('recorded-event', 'exact-event', 'recorded-message', 'unpriced-message') ORDER BY s.session_id`)
@@ -427,7 +429,7 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	databaseCore, err := db.Open(t.Context(), archivePath)
 	require.NoError(t, err)
 	database := New(databaseCore)
-	seedJournaledUsage(t, New(database.DB), "session-one")
+	seedJournaledUsage(t, database, "session-one")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
 	want, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)

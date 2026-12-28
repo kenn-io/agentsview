@@ -30,6 +30,7 @@ func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 		require.NoError(t, usagedb.New(d).UpsertModelPricing([]db.ModelPricing{pricing}))
 	})
 	readonly := New(coretest.OpenReadOnlyTestDB(t, path))
+	readonlyUsage := usagedb.New(readonly.DB)
 
 	coretest.RequireReadOnlyOp(t, "UpsertSession", func() error {
 		return readonly.UpsertSession(t.Context(), db.Session{ID: "s", Agent: "codex"})
@@ -43,10 +44,10 @@ func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 		return err
 	})
 	coretest.RequireReadOnlyOp(t, "UpsertModelPricing nil", func() error {
-		return usagedb.New(readonly.DB).UpsertModelPricing(nil)
+		return readonlyUsage.UpsertModelPricing(nil)
 	})
 	coretest.RequireReadOnlyOp(t, "UpsertModelPricing populated", func() error {
-		return usagedb.New(readonly.DB).UpsertModelPricing([]db.ModelPricing{pricing})
+		return readonlyUsage.UpsertModelPricing([]db.ModelPricing{pricing})
 	})
 	coretest.RequireReadOnlyOp(t, "InsertMessages", func() error {
 		return readonly.InsertMessages(t.Context(), nil)
@@ -67,7 +68,7 @@ func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 		return err
 	})
 	coretest.RequireReadOnlyOp(t, "InsertMissingModelPricing", func() error {
-		return usagedb.New(readonly.DB).InsertMissingModelPricing(t.Context(), []db.ModelPricing{{
+		return readonlyUsage.InsertMissingModelPricing(t.Context(), []db.ModelPricing{{
 			ModelPattern: "x",
 		}})
 	})

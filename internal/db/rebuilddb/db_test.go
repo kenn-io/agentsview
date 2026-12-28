@@ -84,10 +84,11 @@ func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
 			InputTokens: 12, DedupKey: "xai:item-a",
 		},
 	}
-	require.NoError(t, usagedb.New(srcDB).InsertCursorUsageEvents(ctx, events), "InsertCursorUsageEvents src")
+	srcDBUsage := usagedb.New(srcDB)
+	require.NoError(t, srcDBUsage.InsertCursorUsageEvents(ctx, events), "InsertCursorUsageEvents src")
 	stamp := time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, usagedb.New(srcDB).RecordCursorAccountPoll(ctx, map[string][]string{"12": {db.CursorUsageEventDedupKey(events[0])}}, stamp, []usagedb.CursorAccountHour{{UserID: "12", Start: time.Date(2026, 5, 14, 10, 0, 0, 0, time.UTC)}}))
-	wantFingerprint, err := usagedb.New(srcDB).CursorUsageEventFingerprint(ctx)
+	require.NoError(t, srcDBUsage.RecordCursorAccountPoll(ctx, map[string][]string{"12": {db.CursorUsageEventDedupKey(events[0])}}, stamp, []usagedb.CursorAccountHour{{UserID: "12", Start: time.Date(2026, 5, 14, 10, 0, 0, 0, time.UTC)}}))
+	wantFingerprint, err := srcDBUsage.CursorUsageEventFingerprint(ctx)
 	require.NoError(t, err, "CursorUsageEventFingerprint src")
 	require.NoError(t, srcDB.CloseConnections(ctx), "CloseConnections src")
 	defer srcDB.Close()
@@ -95,7 +96,8 @@ func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
 	dstPath := filepath.Join(dir, "dst.db")
 	dstDB := New(coretest.OpenUnmanaged(t, dstPath, "dst"))
 	defer dstDB.Close()
-	require.NoError(t, usagedb.New(dstDB.DB).InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{{
+	dstDBUsage := usagedb.New(dstDB.DB)
+	require.NoError(t, dstDBUsage.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{{
 		OccurredAt: "2026-01-01T00:00:00Z",
 		Model:      "stale-model",
 		Kind:       "USAGE_EVENT_KIND_USAGE_BASED",
@@ -104,10 +106,10 @@ func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
 
 	require.NoError(t, dstDB.CopySessionMetadataFrom(t.Context(), srcPath), "CopySessionMetadataFrom")
 
-	gotEvents, err := usagedb.New(dstDB.DB).GetCursorUsageEvents(ctx, 0)
+	gotEvents, err := dstDBUsage.GetCursorUsageEvents(ctx, 0)
 	require.NoError(t, err, "GetCursorUsageEvents")
 	require.Len(t, gotEvents, 3, "account usage events")
-	gotFingerprint, err := usagedb.New(dstDB.DB).CursorUsageEventFingerprint(ctx)
+	gotFingerprint, err := dstDBUsage.CursorUsageEventFingerprint(ctx)
 	require.NoError(t, err, "CursorUsageEventFingerprint dst")
 	assert.Equal(t, wantFingerprint, gotFingerprint,
 		"final metadata copy should preserve cursor usage rows verbatim")

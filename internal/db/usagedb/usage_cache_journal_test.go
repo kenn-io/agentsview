@@ -504,7 +504,7 @@ func TestUsageJournaledStaleDeletionAfterPeerRestore(t *testing.T) {
 			cache.Fill.observer.beforeDeletionSweep = func() {
 				// The sweep has captured the tombstone, but has yet to take the cache
 				// writer. Another handle reimports and serves the same source first.
-				seedJournaledUsage(t, New(other.DB), "session")
+				seedJournaledUsage(t, other, "session")
 				got, err := other.GetDailyUsage(t.Context(), filter)
 				require.NoError(t, err)
 				require.Equal(t, 100, got.Totals.InputTokens)
