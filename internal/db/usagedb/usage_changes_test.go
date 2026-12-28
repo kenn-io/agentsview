@@ -92,7 +92,10 @@ func TestUsageChangeJournal(t *testing.T) {
 		open func(testing.TB) *Usage
 	}{
 		{"normal", testDB},
-		{"fresh", func(tb testing.TB) *Usage { return New(coretest.TestFreshDB(tb)) }},
+		{"fresh", func(tb testing.TB) *Usage {
+			tb.Helper()
+			return New(coretest.TestFreshDB(tb))
+		}},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			d := mode.open(t)
