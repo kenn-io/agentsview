@@ -184,10 +184,15 @@ func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWr
 // absolute paths, so dir can have another spelling, or its former place when the
 // data folder was moved. A moved folder still has the uploaded file in it, with
 // the size that the archive recorded. With another size, the session was read
-// from a transcript that went on elsewhere.
+// from a transcript that went on elsewhere. A data folder set as a relative path
+// gave uploads relative paths too.
 func uploadedInto(dir, file string, size int64) bool {
-	if rel, err := filepath.Rel(dir, file); err == nil && filepath.IsLocal(rel) {
-		return true
+	absDir, dirErr := filepath.Abs(dir)
+	absFile, fileErr := filepath.Abs(file)
+	if dirErr == nil && fileErr == nil {
+		if rel, err := filepath.Rel(absDir, absFile); err == nil && filepath.IsLocal(rel) {
+			return true
+		}
 	}
 	storedDir := filepath.Dir(filepath.Dir(file))
 	if !filepath.IsAbs(file) || filepath.Base(storedDir) != filepath.Base(dir) {
