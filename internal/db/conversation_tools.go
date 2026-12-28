@@ -346,6 +346,10 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 					continue
 				}
 				seen[ref.Identity.Key] = true
+				if shell {
+					// Command text names a repository without proving work there.
+					ref.Resolution = export.ProjectResolutionAmbiguous
+				}
 				ref.ReadOnly, ref.Shell = false, false
 				refsBySession[sessionID] = append(refsBySession[sessionID], ref)
 			}

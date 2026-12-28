@@ -331,6 +331,9 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 }
 
 func splitShellTouches(refs []export.ProjectReference) (charged, shell []export.ProjectReference) {
+	if refs == nil {
+		return nil, nil
+	}
 	i := sort.Search(len(refs), func(i int) bool { return refs[i].Shell })
 	return refs[:i], refs[i:]
 }

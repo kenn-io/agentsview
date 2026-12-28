@@ -56,6 +56,29 @@ func TestRepositoryTouchesRetainDeletedCheckouts(t *testing.T) {
 	t.Run("nested checkout", checkNestedCheckoutTouch)
 }
 
+func importRepositoryTouchSession(t *testing.T, agent parser.AgentType, sourceRoot, path, content string) (*db.DB, string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, parsed.Results, 1)
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	result := parsed.Results[0].Result
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
+	require.Equal(t, 1, outcome.writtenSessions)
+	require.Zero(t, outcome.failedSessions)
+	return database, result.Session.ID
+}
+
 func TestNativeParserRepositoryTouches(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
@@ -80,25 +103,8 @@ func TestNativeParserRepositoryTouches(t *testing.T) {
 				patch := "*** Begin Patch\n*** Update File: app/file\n@@\n-old\n+new\n*** Update File: lib/file\n@@\n-old\n+new\n*** End Patch"
 				content = testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(uuid, root, "codex_cli_rs", start), testjsonl.CodexMsgJSON("user", "work", start), testjsonl.CodexFunctionCallArgsJSON("apply_patch", map[string]any{"patch": patch}, end))
 			}
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-			provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
-			require.True(t, ok)
-			sources, err := provider.Discover(t.Context())
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-			require.NoError(t, err)
-			require.Len(t, parsed.Results, 1)
-			database := openTestDB(t)
-			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-			t.Cleanup(engine.Close)
-			result := parsed.Results[0].Result
-			outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
-			require.Equal(t, 1, outcome.writtenSessions)
-			require.Zero(t, outcome.failedSessions)
-			rows, err := database.Reader().QueryContext(t.Context(), `SELECT repository_touches FROM tool_calls WHERE session_id=? ORDER BY call_index`, result.Session.ID)
+			database, sessionID := importRepositoryTouchSession(t, agent, sourceRoot, path, content)
+			rows, err := database.Reader().QueryContext(t.Context(), `SELECT repository_touches FROM tool_calls WHERE session_id=? ORDER BY call_index`, sessionID)
 			require.NoError(t, err)
 			defer rows.Close()
 			var touches []string
@@ -146,24 +152,7 @@ func checkConversationRepositoryTouches(t *testing.T, agent parser.AgentType) {
 		path = filepath.Join(sourceRoot, "2026", "07", "28", "rollout-2026-07-28T12-00-00-"+uuid+".jsonl")
 		content = testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(uuid, app, "codex_cli_rs", "2026-07-28T12:00:00Z"), testjsonl.CodexMsgJSON("user", "work", "2026-07-28T12:00:00Z"), testjsonl.CodexFunctionCallArgsJSON("exec_command", map[string]any{"cmd": "git -C ../payments log"}, "2026-07-28T12:01:00Z"))
 	}
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-	provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-	require.NoError(t, err)
-	require.Len(t, parsed.Results, 1)
-	database := openTestDB(t)
-	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	result := parsed.Results[0].Result
-	outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
-	require.Equal(t, 1, outcome.writtenSessions)
-	require.Zero(t, outcome.failedSessions)
+	database, sessionID := importRepositoryTouchSession(t, agent, sourceRoot, path, content)
 	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
 	require.NoError(t, err)
 	var refs []export.ProjectReference
@@ -179,12 +168,18 @@ func checkConversationRepositoryTouches(t *testing.T, agent parser.AgentType) {
 	} else {
 		require.Len(t, refs, 1)
 	}
-	assert.Equal(t, "payments", refs[len(refs)-1].DisplayLabel)
+	for _, ref := range refs[:len(refs)-1] {
+		assert.Equal(t, export.ProjectResolutionResolved, ref.Resolution)
+	}
+	last := refs[len(refs)-1]
+	assert.Equal(t, "payments", last.DisplayLabel)
+	assert.NotNil(t, last.Identity)
+	assert.Equal(t, export.ProjectResolutionAmbiguous, last.Resolution)
 	encoded, err := json.Marshal(refs)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), `"shell"`)
 	var streamed []export.ProjectReference
-	err = database.ExportConversationSession(t.Context(), db.ConversationSessionOptions{SessionID: result.Session.ID, ToolSummaries: true, Repositories: true}, func(record any) error {
+	err = database.ExportConversationSession(t.Context(), db.ConversationSessionOptions{SessionID: sessionID, ToolSummaries: true, Repositories: true}, func(record any) error {
 		if change, ok := record.(db.ConversationSessionChange); ok && change.Type == "tool_summary" {
 			streamed = change.Repositories
 		}
@@ -252,20 +247,17 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
 	assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
 	session := db.Session{Agent: "claude", Machine: "local", Cwd: filepath.Join(root, "app")}
-	for _, tc := range []struct {
-		agent string
-		call  db.ToolCall
-	}{
-		{"claude", db.ToolCall{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"cat ./file; cd ../lib; cat ./file"}`}},
-		{"codex", db.ToolCall{ToolName: "exec_command", Category: "Bash", InputJSON: `{"workdir":"..","cmd":"cat lib/file"}`}},
+	for agent, tool := range map[string]db.ToolCall{
+		"claude": {ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"cat ./file; cd ../lib; cat ./file"}`},
+		"codex":  {ToolName: "exec_command", Category: "Bash", InputJSON: `{"workdir":"..","cmd":"cat lib/file"}`},
 	} {
 		shellSession := session
-		shellSession.Agent = tc.agent
-		shell := []db.Message{{ToolCalls: []db.ToolCall{tc.call}}}
+		shellSession.Agent = agent
+		shell := []db.Message{{ToolCalls: []db.ToolCall{tool}}}
 		require.NoError(t, e.observeRepositoryTouches(t.Context(), shellSession, shell))
 		call := shell[0].ToolCalls[0]
-		require.Equal(t, []string{"lib"}, touchLabels(call), tc.agent)
-		assert.True(t, call.RepositoryTouches[0].Shell, tc.agent)
+		require.Equal(t, []string{"lib"}, touchLabels(call), agent)
+		assert.True(t, call.RepositoryTouches[0].Shell, agent)
 	}
 	database.SetArchiveContent(config.ArchiveContentUsage)
 	usage := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"cd ../lib"}`}}}}

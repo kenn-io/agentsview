@@ -68,10 +68,11 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 				} else if filepath.Base(words[start]) == "git" {
 					walk(n.Args[start], base, depth)
 					for start++; start+1 < len(words) && strings.HasPrefix(words[start], "-"); start++ {
-						if words[start] == "-C" {
+						switch words[start] {
+						case "-C":
 							dir = add(dir, words[start+1])
 							start++
-						} else if words[start] == "-c" {
+						case "-c":
 							start++
 						}
 					}

@@ -486,10 +486,11 @@ For Claude Code and Codex, a session that starts in `app` and runs
 `cd ../payments && cat main.go` or `git -C ../payments log` also lists
 `payments`:
 
-- Repositories found only in shell commands come after all others.
-- A path counts even if the command only mentions it, as in
-  `echo ../payments/main.go`. A program that groups sessions by listed
-  repositories can therefore group a session under one it merely mentioned.
+- Repositories found only in shell commands come last. They keep their
+  `identity` but have `resolution: "ambiguous"` because a command can mention
+  a path without using it, as in `echo ../payments/main.go`.
+- Check every entry when deciding whether to hold a session back. Use only
+  entries with `resolution: "resolved"` to group or assign sessions.
 - Commands that name only the session's starting repository add nothing;
   `project` already identifies it.
 - AgentsView reads commands without running them. It misses paths built from
