@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // JSONLSource is the in-memory payload JSONLSourceSet stores in SourceRef.
@@ -138,7 +139,7 @@ type JSONLSourceSetOptions struct {
 // and forward the methods they support. Missing paths are absent; inaccessible
 // paths report incomplete discovery with their unexamined filesystem scope.
 type JSONLSourceSet struct {
-	provider   AgentType
+	provider   parser.AgentType
 	Roots      []string
 	Options    JSONLSourceSetOptions
 	extensions []string
@@ -148,7 +149,7 @@ type JSONLSourceSet struct {
 // functional options. Every option has a zero-value default, so callers state
 // only what differs.
 func NewJSONLSourceSet(
-	provider AgentType,
+	provider parser.AgentType,
 	roots []string,
 	opts ...JSONLOption,
 ) JSONLSourceSet {
@@ -162,7 +163,7 @@ func NewJSONLSourceSet(
 // jsonlSourceSetFromOptions is the shared constructor used by NewJSONLSourceSet
 // and NewDirectoryJSONLSourceSet once options have been resolved.
 func jsonlSourceSetFromOptions(
-	provider AgentType,
+	provider parser.AgentType,
 	roots []string,
 	options JSONLSourceSetOptions,
 ) JSONLSourceSet {
@@ -175,12 +176,12 @@ func jsonlSourceSetFromOptions(
 }
 
 // Discover returns stable, deduped source references for configured roots.
-func (s JSONLSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
-	return CollectDiscoveredSources(ctx, s.DiscoverEach)
+func (s JSONLSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
+	return parser.CollectDiscoveredSources(ctx, s.DiscoverEach)
 }
 
 func (s JSONLSourceSet) DiscoverEach(
-	ctx context.Context, yield func(SourceRef) error,
+	ctx context.Context, yield func(parser.SourceRef) error,
 ) error {
 	return s.discoverEach(ctx, func(root string) []string { return []string{root} }, yield)
 }
@@ -189,24 +190,24 @@ func (s JSONLSourceSet) DiscoverEach(
 // CompanionFiles hook is configured, each discovered transcript's companion
 // basenames are added to every root's include globs so sidecar events are not
 // filtered out before SourcesForChangedPath can map them back.
-func (s JSONLSourceSet) WatchPlan(ctx context.Context) (WatchPlan, error) {
-	roots := make([]WatchRoot, 0, len(s.Roots))
+func (s JSONLSourceSet) WatchPlan(ctx context.Context) (parser.WatchPlan, error) {
+	roots := make([]parser.WatchRoot, 0, len(s.Roots))
 	globs := s.includeGlobs()
 	companionGlobs, err := s.companionGlobs(ctx)
 	if err != nil {
-		return WatchPlan{}, err
+		return parser.WatchPlan{}, err
 	}
 	for _, root := range s.Roots {
 		includeGlobs := append([]string(nil), globs...)
 		includeGlobs = append(includeGlobs, companionGlobs...)
-		roots = append(roots, WatchRoot{
+		roots = append(roots, parser.WatchRoot{
 			Path:         root,
 			Recursive:    s.Options.Recursive,
 			IncludeGlobs: includeGlobs,
 			DebounceKey:  string(s.provider) + ":jsonl:" + root,
 		})
 	}
-	return WatchPlan{Roots: roots}, nil
+	return parser.WatchPlan{Roots: roots}, nil
 }
 
 // WatchRoots returns configured root metadata without discovering transcripts
@@ -214,13 +215,13 @@ func (s JSONLSourceSet) WatchPlan(ctx context.Context) (WatchPlan, error) {
 // parser callers that still consume include globs.
 func (s JSONLSourceSet) WatchRoots(
 	ctx context.Context,
-) ([]WatchRoot, error) {
+) ([]parser.WatchRoot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	roots := make([]WatchRoot, 0, len(s.Roots))
+	roots := make([]parser.WatchRoot, 0, len(s.Roots))
 	for _, root := range s.Roots {
-		roots = append(roots, WatchRoot{
+		roots = append(roots, parser.WatchRoot{
 			Path:        root,
 			Recursive:   s.Options.Recursive,
 			DebounceKey: string(s.provider) + ":jsonl:" + root,
@@ -265,8 +266,8 @@ func (s JSONLSourceSet) companionGlobs(ctx context.Context) ([]string, error) {
 // SourcesForChangedPath maps a filesystem event path back to JSONL sources.
 func (s JSONLSourceSet) SourcesForChangedPath(
 	ctx context.Context,
-	req ChangedPathRequest,
-) ([]SourceRef, error) {
+	req parser.ChangedPathRequest,
+) ([]parser.SourceRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -299,11 +300,11 @@ func (s JSONLSourceSet) SourcesForChangedPath(
 	if req.WatchRoot != "" {
 		root := filepath.Clean(req.WatchRoot)
 		src := source.Opaque.(JSONLSource)
-		if !SamePath(root, src.Root) {
+		if !parser.SamePath(root, src.Root) {
 			return nil, nil
 		}
 	}
-	return []SourceRef{source}, nil
+	return []parser.SourceRef{source}, nil
 }
 
 // SourceForReconciliation rebuilds an exact source that streaming discovery
@@ -312,14 +313,14 @@ func (s JSONLSourceSet) SourcesForChangedPath(
 // candidate during streamed reconciliation.
 func (s JSONLSourceSet) SourceForReconciliation(
 	ctx context.Context, path, _ string,
-) (SourceRef, bool, error) {
+) (parser.SourceRef, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return SourceRef{}, false, err
+		return parser.SourceRef{}, false, err
 	}
 	path = filepath.Clean(path)
 	info, err := s.sourcePathInfo(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return SourceRef{}, false, nil //nolint:nilerr // Unavailable source paths are represented by the found=false outcome.
+		return parser.SourceRef{}, false, nil //nolint:nilerr // Unavailable source paths are represented by the found=false outcome.
 	}
 	for _, root := range s.Roots {
 		if !s.PathAllowedByRoot(root, path) ||
@@ -330,16 +331,16 @@ func (s JSONLSourceSet) SourceForReconciliation(
 		source, ok := s.SourceRef(root, path, info)
 		return source, ok, nil
 	}
-	return SourceRef{}, false, nil
+	return parser.SourceRef{}, false, nil
 }
 
 // FindSource resolves persisted source hints or a raw filename-stem session ID.
 func (s JSONLSourceSet) FindSource(
 	ctx context.Context,
-	req FindSourceRequest,
-) (SourceRef, bool, error) {
+	req parser.FindSourceRequest,
+) (parser.SourceRef, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return SourceRef{}, false, err
+		return parser.SourceRef{}, false, err
 	}
 	for _, stored := range []string{req.StoredFilePath, req.FingerprintKey} {
 		if stored == "" {
@@ -347,7 +348,7 @@ func (s JSONLSourceSet) FindSource(
 		}
 		source, ok, err := s.SourceForPath(ctx, stored)
 		if err != nil {
-			return SourceRef{}, false, err
+			return parser.SourceRef{}, false, err
 		}
 		if ok {
 			return source, true, nil
@@ -371,7 +372,7 @@ func (s JSONLSourceSet) FindSource(
 		) {
 			source, ok, err := s.SourceForPath(ctx, candidate)
 			if err != nil {
-				return SourceRef{}, false, err
+				return parser.SourceRef{}, false, err
 			}
 			if ok {
 				return source, true, nil
@@ -380,11 +381,11 @@ func (s JSONLSourceSet) FindSource(
 	}
 	validRawID := req.RawSessionID != "" && s.lookupIDValid(req.RawSessionID)
 	if req.FingerprintKey == "" && !validRawID {
-		return SourceRef{}, false, nil
+		return parser.SourceRef{}, false, nil
 	}
 	sources, err := s.Discover(ctx)
 	if err != nil {
-		return SourceRef{}, false, err
+		return parser.SourceRef{}, false, err
 	}
 	for _, source := range sources {
 		if req.FingerprintKey != "" && source.FingerprintKey == req.FingerprintKey {
@@ -398,34 +399,34 @@ func (s JSONLSourceSet) FindSource(
 			return source, true, nil
 		}
 	}
-	return SourceRef{}, false, nil
+	return parser.SourceRef{}, false, nil
 }
 
 // Fingerprint returns the filesystem freshness identity for a JSONL source.
 func (s JSONLSourceSet) Fingerprint(
 	ctx context.Context,
-	source SourceRef,
-) (SourceFingerprint, error) {
+	source parser.SourceRef,
+) (parser.SourceFingerprint, error) {
 	if err := ctx.Err(); err != nil {
-		return SourceFingerprint{}, err
+		return parser.SourceFingerprint{}, err
 	}
 	path, ok, err := s.PathFromSource(ctx, source)
 	if err != nil {
-		return SourceFingerprint{}, err
+		return parser.SourceFingerprint{}, err
 	}
 	if !ok {
-		return SourceFingerprint{}, errors.New("jsonl source path unavailable")
+		return parser.SourceFingerprint{}, errors.New("jsonl source path unavailable")
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return SourceFingerprint{}, fmt.Errorf("stat %s: %w", path, err)
+		return parser.SourceFingerprint{}, fmt.Errorf("stat %s: %w", path, err)
 	}
 	if info.IsDir() {
-		return SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)
+		return parser.SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)
 	}
-	inode, device := SourceFileIdentity(info)
-	fingerprint := SourceFingerprint{
-		Key: FirstNonEmptyJSONLString(
+	inode, device := parser.SourceFileIdentity(info)
+	fingerprint := parser.SourceFingerprint{
+		Key: parser.FirstNonEmptyJSONLString(
 			source.FingerprintKey,
 			source.Key,
 			path,
@@ -438,12 +439,12 @@ func (s JSONLSourceSet) Fingerprint(
 	if s.Options.Hash {
 		hash, err := HashJSONLSourceFileContext(ctx, path)
 		if err != nil {
-			return SourceFingerprint{}, err
+			return parser.SourceFingerprint{}, err
 		}
 		fingerprint.Hash = hash
 	}
 	if err := s.foldCompanionFingerprint(ctx, path, &fingerprint); err != nil {
-		return SourceFingerprint{}, err
+		return parser.SourceFingerprint{}, err
 	}
 	return fingerprint, nil
 }
@@ -456,7 +457,7 @@ func (s JSONLSourceSet) Fingerprint(
 func (s JSONLSourceSet) foldCompanionFingerprint(
 	ctx context.Context,
 	transcriptPath string,
-	fingerprint *SourceFingerprint,
+	fingerprint *parser.SourceFingerprint,
 ) error {
 	if s.Options.CompanionFiles == nil {
 		return nil
@@ -541,43 +542,43 @@ func (s JSONLSourceSet) foldCompanionFingerprint(
 // no-session skip. SourceSetProvider resolves req.Machine before calling in.
 func (s JSONLSourceSet) Parse(
 	ctx context.Context,
-	req ParseRequest,
-) (ParseOutcome, error) {
+	req parser.ParseRequest,
+) (parser.ParseOutcome, error) {
 	if err := ctx.Err(); err != nil {
-		return ParseOutcome{}, err
+		return parser.ParseOutcome{}, err
 	}
 	if s.Options.ParseFile == nil {
-		return ParseOutcome{}, fmt.Errorf(
+		return parser.ParseOutcome{}, fmt.Errorf(
 			"%s: JSONLSourceSet has no ParseFile configured", s.provider,
 		)
 	}
 	path, ok, err := s.PathFromSource(ctx, req.Source)
 	if err != nil {
-		return ParseOutcome{}, err
+		return parser.ParseOutcome{}, err
 	}
 	if !ok {
-		return ParseOutcome{}, fmt.Errorf(
+		return parser.ParseOutcome{}, fmt.Errorf(
 			"%s source path unavailable", s.provider,
 		)
 	}
 	results, excluded, err := s.Options.ParseFile(ctx, path, req)
 	if err != nil {
-		return ParseOutcome{}, err
+		return parser.ParseOutcome{}, err
 	}
 	if len(results) == 0 && len(excluded) == 0 {
-		return ParseOutcome{
+		return parser.ParseOutcome{
 			ResultSetComplete: true,
-			SkipReason:        SkipNoSession,
+			SkipReason:        parser.SkipNoSession,
 		}, nil
 	}
-	out := make([]ParseResultOutcome, 0, len(results))
+	out := make([]parser.ParseResultOutcome, 0, len(results))
 	for i := range results {
-		out = append(out, ParseResultOutcome{
+		out = append(out, parser.ParseResultOutcome{
 			Result:      results[i],
-			DataVersion: DataVersionCurrent,
+			DataVersion: parser.DataVersionCurrent,
 		})
 	}
-	return ParseOutcome{
+	return parser.ParseOutcome{
 		Results:            out,
 		ExcludedSessionIDs: excluded,
 		ResultSetComplete:  true,
@@ -586,21 +587,21 @@ func (s JSONLSourceSet) Parse(
 }
 
 var (
-	_ SourceSet           = JSONLSourceSet{}
-	_ WatchRootPlanner    = JSONLSourceSet{}
-	_ StreamingDiscoverer = JSONLSourceSet{}
-	_ SourceSet           = DirectoryJSONLSourceSet{}
-	_ WatchRootPlanner    = DirectoryJSONLSourceSet{}
+	_ SourceSet                  = JSONLSourceSet{}
+	_ parser.WatchRootPlanner    = JSONLSourceSet{}
+	_ parser.StreamingDiscoverer = JSONLSourceSet{}
+	_ SourceSet                  = DirectoryJSONLSourceSet{}
+	_ parser.WatchRootPlanner    = DirectoryJSONLSourceSet{}
 )
 
 func (s JSONLSourceSet) DiscoverDirEach(
 	ctx context.Context,
 	root string,
 	dir string,
-	yield func(SourceRef) error,
+	yield func(parser.SourceRef) error,
 ) error {
 	var incomplete error
-	err := StreamDirectoryEntries(ctx, dir, func(entry os.DirEntry) error {
+	err := parser.StreamDirectoryEntries(ctx, dir, func(entry os.DirEntry) error {
 		path := filepath.Join(dir, entry.Name())
 		if (entry.IsDir() || entry.Type()&os.ModeSymlink != 0 && !s.matchesExtension(path)) &&
 			!s.descendPathIncluded(root, path) {
@@ -608,8 +609,8 @@ func (s JSONLSourceSet) DiscoverDirEach(
 		}
 		descend, descendErr := s.shouldDescend(entry, dir)
 		if descendErr != nil {
-			incomplete = errors.Join(incomplete, IncompleteDiscoveryScope(
-				s.provider, DiscoveryScope{Root: root, Path: path, Subtree: true},
+			incomplete = errors.Join(incomplete, parser.IncompleteDiscoveryScope(
+				s.provider, parser.DiscoveryScope{Root: root, Path: path, Subtree: true},
 				"resolve symlinked JSONL directory "+path, descendErr,
 			))
 			return nil
@@ -617,7 +618,7 @@ func (s JSONLSourceSet) DiscoverDirEach(
 		if descend {
 			if s.Options.Recursive && s.descendPathIncluded(root, path) {
 				if err := s.DiscoverDirEach(ctx, root, path, yield); err != nil {
-					if _, ok := DiscoveryYieldCause(err); ok || ctx.Err() != nil {
+					if _, ok := parser.DiscoveryYieldCause(err); ok || ctx.Err() != nil {
 						return err
 					}
 					incomplete = errors.Join(incomplete, err)
@@ -630,8 +631,8 @@ func (s JSONLSourceSet) DiscoverDirEach(
 		}
 		info, err := s.sourceFileInfo(entry, path)
 		if err != nil {
-			incomplete = errors.Join(incomplete, IncompleteDiscoveryScope(
-				s.provider, DiscoveryScope{Root: root, Path: path}, "stat JSONL source "+path, err,
+			incomplete = errors.Join(incomplete, parser.IncompleteDiscoveryScope(
+				s.provider, parser.DiscoveryScope{Root: root, Path: path}, "stat JSONL source "+path, err,
 			))
 			return nil
 		}
@@ -643,7 +644,7 @@ func (s JSONLSourceSet) DiscoverDirEach(
 			return nil
 		}
 		if err := yield(source); err != nil {
-			return DiscoveryYieldError{Cause: err}
+			return parser.DiscoveryYieldError{Cause: err}
 		}
 		return nil
 	})
@@ -651,11 +652,11 @@ func (s JSONLSourceSet) DiscoverDirEach(
 		return ctxErr
 	}
 	if err != nil {
-		if _, ok := DiscoveryYieldCause(err); ok {
+		if _, ok := parser.DiscoveryYieldCause(err); ok {
 			return err
 		}
-		incomplete = errors.Join(incomplete, IncompleteDiscoveryScope(
-			s.provider, DiscoveryScope{Root: root, Path: dir, Subtree: true},
+		incomplete = errors.Join(incomplete, parser.IncompleteDiscoveryScope(
+			s.provider, parser.DiscoveryScope{Root: root, Path: dir, Subtree: true},
 			"read JSONL directory "+dir, err,
 		))
 	}
@@ -675,7 +676,7 @@ func (s JSONLSourceSet) shouldDescend(
 	if !s.Options.FollowSymlinkDirs {
 		return false, nil
 	}
-	return StreamingDirOrSymlinkCandidate(entry, dir)
+	return parser.StreamingDirOrSymlinkCandidate(entry, dir)
 }
 
 func (s JSONLSourceSet) sourceFileInfo(
@@ -695,11 +696,11 @@ func (s JSONLSourceSet) sourceFileInfo(
 func (s JSONLSourceSet) SourceForPath(
 	ctx context.Context,
 	path string,
-) (SourceRef, bool, error) {
+) (parser.SourceRef, bool, error) {
 	path = filepath.Clean(path)
 	info, err := s.sourcePathInfo(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return SourceRef{}, false, nil //nolint:nilerr // Unavailable source paths are represented by the found=false outcome.
+		return parser.SourceRef{}, false, nil //nolint:nilerr // Unavailable source paths are represented by the found=false outcome.
 	}
 	for _, root := range s.Roots {
 		if !s.PathAllowedByRoot(root, path) {
@@ -713,11 +714,11 @@ func (s JSONLSourceSet) SourceForPath(
 		}
 		source, ok := s.SourceRef(root, path, info)
 		if !ok {
-			return SourceRef{}, false, nil
+			return parser.SourceRef{}, false, nil
 		}
 		return s.discoveredSourceForCandidate(ctx, source)
 	}
-	return SourceRef{}, false, nil
+	return parser.SourceRef{}, false, nil
 }
 
 func (s JSONLSourceSet) sourcePathInfo(path string) (os.FileInfo, error) {
@@ -734,7 +735,7 @@ func (s JSONLSourceSet) sourcePathInfo(path string) (os.FileInfo, error) {
 func (s JSONLSourceSet) sourceForMissingPath(
 	ctx context.Context,
 	path string,
-) (SourceRef, bool, error) {
+) (parser.SourceRef, bool, error) {
 	path = filepath.Clean(path)
 	for _, root := range s.Roots {
 		if !s.PathAllowedByRoot(root, path) {
@@ -748,11 +749,11 @@ func (s JSONLSourceSet) sourceForMissingPath(
 		}
 		source, ok := s.sourceRefFromPath(root, path)
 		if !ok {
-			return SourceRef{}, false, nil
+			return parser.SourceRef{}, false, nil
 		}
 		return s.discoveredSourceForCandidate(ctx, source)
 	}
-	return SourceRef{}, false, nil
+	return parser.SourceRef{}, false, nil
 }
 
 // sourceForCompanionPath resolves a changed sidecar path back to the transcript
@@ -764,15 +765,15 @@ func (s JSONLSourceSet) sourceForMissingPath(
 func (s JSONLSourceSet) sourceForCompanionPath(
 	ctx context.Context,
 	path string,
-) (SourceRef, bool, error) {
+) (parser.SourceRef, bool, error) {
 	if s.Options.CompanionFiles == nil {
-		return SourceRef{}, false, nil
+		return parser.SourceRef{}, false, nil
 	}
 	path = filepath.Clean(path)
 	if s.Options.CompanionTranscript != nil {
 		transcript, ok := s.Options.CompanionTranscript(path)
 		if !ok {
-			return SourceRef{}, false, nil
+			return parser.SourceRef{}, false, nil
 		}
 		transcript = filepath.Clean(transcript)
 		// The forward hook stays authoritative: a path the transcript does
@@ -780,16 +781,16 @@ func (s JSONLSourceSet) sourceForCompanionPath(
 		if !slices.ContainsFunc(
 			s.Options.CompanionFiles(transcript),
 			func(companion string) bool {
-				return SamePath(companion, path) || (s.Options.OptionalCompanion != nil && s.Options.OptionalCompanion(companion) && PathWithinDir(path, companion))
+				return parser.SamePath(companion, path) || (s.Options.OptionalCompanion != nil && s.Options.OptionalCompanion(companion) && parser.PathWithinDir(path, companion))
 			},
 		) {
-			return SourceRef{}, false, nil
+			return parser.SourceRef{}, false, nil
 		}
 		return s.SourceForPath(ctx, transcript)
 	}
 	sources, err := s.Discover(ctx)
 	if err != nil {
-		return SourceRef{}, false, err
+		return parser.SourceRef{}, false, err
 	}
 	for _, source := range sources {
 		src, ok := source.Opaque.(JSONLSource)
@@ -797,15 +798,15 @@ func (s JSONLSourceSet) sourceForCompanionPath(
 			continue
 		}
 		for _, companion := range s.Options.CompanionFiles(src.Path) {
-			if SamePath(companion, path) {
+			if parser.SamePath(companion, path) {
 				return source, true, nil
 			}
 		}
 	}
-	return SourceRef{}, false, nil
+	return parser.SourceRef{}, false, nil
 }
 
-func JSONLMissingPathFallbackAllowed(req ChangedPathRequest) bool {
+func JSONLMissingPathFallbackAllowed(req parser.ChangedPathRequest) bool {
 	if req.Path == "" {
 		return false
 	}
@@ -824,24 +825,24 @@ func JSONLMissingPathFallbackAllowed(req ChangedPathRequest) bool {
 
 func (s JSONLSourceSet) PathAllowedByRoot(root, path string) bool {
 	if s.Options.Recursive {
-		return PathUnderRoot(root, path)
+		return parser.PathUnderRoot(root, path)
 	}
-	return SamePath(filepath.Dir(path), root)
+	return parser.SamePath(filepath.Dir(path), root)
 }
 
 func (s JSONLSourceSet) SourceRef(
 	root string,
 	path string,
 	info os.FileInfo,
-) (SourceRef, bool) {
+) (parser.SourceRef, bool) {
 	if !s.matchesExtension(path) {
-		return SourceRef{}, false
+		return parser.SourceRef{}, false
 	}
 	if !s.PathIncluded(root, path) {
-		return SourceRef{}, false
+		return parser.SourceRef{}, false
 	}
 	if s.Options.Include != nil && !s.Options.Include(path, info) {
-		return SourceRef{}, false
+		return parser.SourceRef{}, false
 	}
 	return s.sourceRefFromPath(root, path)
 }
@@ -849,10 +850,10 @@ func (s JSONLSourceSet) SourceRef(
 func (s JSONLSourceSet) sourceRefFromPath(
 	root string,
 	path string,
-) (SourceRef, bool) {
+) (parser.SourceRef, bool) {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
-		return SourceRef{}, false
+		return parser.SourceRef{}, false
 	}
 	// RelPath is a forward-slash key by convention, matching how the rest of
 	// the parser builds source keys and display paths. filepath.Rel returns
@@ -860,15 +861,15 @@ func (s JSONLSourceSet) sourceRefFromPath(
 	// keeps RelPath stable for Windows callers and tests.
 	rel = filepath.ToSlash(rel)
 	displayPath := path
-	fingerprintKey := FirstNonEmptyJSONLString(
+	fingerprintKey := parser.FirstNonEmptyJSONLString(
 		callPathFunc(s.Options.FingerprintKey, root, path),
 		displayPath,
 	)
-	key := FirstNonEmptyJSONLString(
+	key := parser.FirstNonEmptyJSONLString(
 		callPathFunc(s.Options.Key, root, path),
 		displayPath,
 	)
-	return SourceRef{
+	return parser.SourceRef{
 		Provider:       s.provider,
 		Key:            key,
 		DisplayPath:    displayPath,
@@ -884,8 +885,8 @@ func (s JSONLSourceSet) sourceRefFromPath(
 
 func (s JSONLSourceSet) discoveredSourceForCandidate(
 	ctx context.Context,
-	candidate SourceRef,
-) (SourceRef, bool, error) {
+	candidate parser.SourceRef,
+) (parser.SourceRef, bool, error) {
 	if s.Options.Key == nil {
 		// Keys default to the absolute source path, so they are unique by
 		// construction: discovery cannot hold a different preferred ref for
@@ -895,7 +896,7 @@ func (s JSONLSourceSet) discoveredSourceForCandidate(
 	}
 	discovered, err := s.Discover(ctx)
 	if err != nil {
-		return SourceRef{}, false, err
+		return parser.SourceRef{}, false, err
 	}
 	for _, source := range discovered {
 		if source.Provider == candidate.Provider && source.Key == candidate.Key {
@@ -962,12 +963,12 @@ func (s JSONLSourceSet) lookupIDValid(rawID string) bool {
 	if s.Options.LookupIDValid != nil {
 		return s.Options.LookupIDValid(rawID)
 	}
-	return IsValidSessionID(rawID)
+	return parser.IsValidSessionID(rawID)
 }
 
 func (s JSONLSourceSet) PathFromSource(
 	ctx context.Context,
-	source SourceRef,
+	source parser.SourceRef,
 ) (string, bool, error) {
 	switch src := source.Opaque.(type) {
 	case JSONLSource:
@@ -1038,47 +1039,11 @@ func normalizeJSONLExtensions(exts []string) []string {
 	return normalized
 }
 
-func AddJSONLSource(
-	source SourceRef,
-	sources *[]SourceRef,
-	seen map[string]struct{},
-) bool {
-	key := string(source.Provider) + "\x00" + source.Key
-	if _, ok := seen[key]; ok {
-		return false
-	}
-	seen[key] = struct{}{}
-	*sources = append(*sources, source)
-	return true
-}
-
-func SortJSONLSources(sources []SourceRef) {
-	sort.Slice(sources, func(i, j int) bool {
-		if sources[i].DisplayPath != sources[j].DisplayPath {
-			return sources[i].DisplayPath < sources[j].DisplayPath
-		}
-		return sources[i].Key < sources[j].Key
-	})
-}
-
 func callPathFunc(fn func(root, path string) string, root, path string) string {
 	if fn == nil {
 		return ""
 	}
 	return fn(root, path)
-}
-
-func SamePath(a, b string) bool {
-	return filepath.Clean(a) == filepath.Clean(b)
-}
-
-func FirstNonEmptyJSONLString(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func HashJSONLSourceFileContext(
@@ -1095,7 +1060,7 @@ func HashJSONLSourceFileContext(
 
 	h := sha256.New()
 	n, err := io.Copy(h, ctxio.Reader{Context: ctx, Reader: f})
-	RecordContentRead(ctx, n)
+	parser.RecordContentRead(ctx, n)
 	if err != nil {
 		return "", fmt.Errorf("hash %s: %w", path, err)
 	}

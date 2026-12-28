@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Zencoder stores each session as a single JSONL file in a directory. It is a
@@ -13,20 +14,20 @@ import (
 // lookup, and fingerprinting come from JSONLSourceSet, and the ParseFile option
 // makes that source set a full SourceSet so it rides the generic factory.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		zencoderProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newZencoderSourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newZencoderSourceSet(cfg.Roots) },
 	)
 }
 
-func newZencoderSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentZencoder, roots,
-		parser.WithFollowSymlinkFiles(),
-		parser.WithContentHashing(),
-		parser.WithIncludePath(isZencoderSourcePath),
-		parser.WithSessionIDFromPath(zencoderSessionIDFromPath),
-		parser.WithParseFile(zencoderParseFile),
+func newZencoderSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentZencoder, roots,
+		sourceset.WithFollowSymlinkFiles(),
+		sourceset.WithContentHashing(),
+		sourceset.WithIncludePath(isZencoderSourcePath),
+		sourceset.WithSessionIDFromPath(zencoderSessionIDFromPath),
+		sourceset.WithParseFile(zencoderParseFile),
 	)
 }
 
@@ -55,8 +56,8 @@ func zencoderSessionIDFromPath(root, path string) string {
 }
 
 func zencoderProviderCapabilities() parser.Capabilities {
-	return parser.WithPollMetadataScan(parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:  parser.CapabilitySupported,
 			Cwd:           parser.CapabilitySupported,

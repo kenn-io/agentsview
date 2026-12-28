@@ -13,6 +13,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const ZCodeDBName = "db.sqlite"
@@ -32,25 +33,25 @@ func (f zcodeProviderFactory) Definition() parser.AgentDef {
 }
 
 func (f zcodeProviderFactory) Capabilities() parser.Capabilities {
-	return parser.WithDBBackedRawCapture(zcodeProviderCapabilities())
+	return sourceset.WithDBBackedRawCapture(zcodeProviderCapabilities())
 }
 
 func (f zcodeProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
 	cfg = cfg.Clone()
 	cfg.Roots = normalizeZCodeRoots(cfg.Roots, cfg.StableSourceSnapshots)
 	spec := zcodeProviderSpec(cfg.StableSourceSnapshots)
-	return &parser.DBBackedProvider{
+	return &sourceset.DBBackedProvider{
 		Def:     parser.CloneAgentDef(f.def),
-		Caps:    parser.WithDBBackedRawCapture(spec.Caps),
+		Caps:    sourceset.WithDBBackedRawCapture(spec.Caps),
 		Config:  cfg,
 		Spec:    spec,
-		Sources: parser.NewDBBackedSourceSet(spec, cfg.Roots),
+		Sources: sourceset.NewDBBackedSourceSet(spec, cfg.Roots),
 	}
 }
 
 func zcodeProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.DBBackedSourceCapabilities(parser.CapabilityNotApplicable),
+		Source: sourceset.DBBackedSourceCapabilities(parser.CapabilityNotApplicable),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,
@@ -64,21 +65,21 @@ func zcodeProviderCapabilities() parser.Capabilities {
 	}
 }
 
-func zcodeProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
-	return parser.DBBackedProviderSpec{
+func zcodeProviderSpec(stableSnapshot bool) sourceset.DBBackedProviderSpec {
+	return sourceset.DBBackedProviderSpec{
 		Agent:  parser.AgentZCode,
 		DBName: zcodeDBName,
 		FindDB: zcodeDBPath,
 		StreamMeta: func(
 			ctx context.Context,
 			dbPath string,
-			yield func(parser.DBBackedSessionMeta) error,
+			yield func(sourceset.DBBackedSessionMeta) error,
 		) error {
 			return forEachZCodeSessionMeta(ctx, dbPath, stableSnapshot, yield)
 		},
 		MetaForID: func(
 			ctx context.Context, dbPath, sessionID string,
-		) (parser.DBBackedSessionMeta, bool, error) {
+		) (sourceset.DBBackedSessionMeta, bool, error) {
 			return zcodeSessionMeta(ctx, dbPath, sessionID, stableSnapshot)
 		},
 		Parse: func(
@@ -95,7 +96,7 @@ func zcodeProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
 }
 
 func normalizeZCodeRoots(roots []string, directRoot bool) []string {
-	cleaned := parser.CleanJSONLRoots(roots)
+	cleaned := sourceset.CleanJSONLRoots(roots)
 	out := make([]string, 0, len(cleaned))
 	seen := make(map[string]struct{}, len(cleaned))
 	for _, root := range cleaned {
@@ -148,7 +149,7 @@ func ZCodeSQLiteVirtualPath(dbPath, sessionID string) string {
 }
 
 func forEachZCodeSessionMeta(
-	ctx context.Context, dbPath string, stableSnapshot bool, yield func(parser.DBBackedSessionMeta) error,
+	ctx context.Context, dbPath string, stableSnapshot bool, yield func(sourceset.DBBackedSessionMeta) error,
 ) error {
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 		return nil
@@ -188,7 +189,7 @@ func forEachZCodeSessionMeta(
 		if err != nil {
 			return err
 		}
-		if err := yield(parser.DBBackedSessionMeta{
+		if err := yield(sourceset.DBBackedSessionMeta{
 			SessionID:   row.id,
 			VirtualPath: ZCodeSQLiteVirtualPath(dbPath, row.id),
 			FileMtime:   mtime,
@@ -204,27 +205,27 @@ func forEachZCodeSessionMeta(
 
 func zcodeSessionMeta(
 	ctx context.Context, dbPath, sessionID string, stableSnapshot bool,
-) (parser.DBBackedSessionMeta, bool, error) {
+) (sourceset.DBBackedSessionMeta, bool, error) {
 	db, err := openZCodeDB(dbPath, stableSnapshot)
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
 	defer db.Close()
 	row, err := loadZCodeSessionRow(ctx, db, sessionID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return parser.DBBackedSessionMeta{}, false, nil
+		return sourceset.DBBackedSessionMeta{}, false, nil
 	}
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
 	if err := ctx.Err(); err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
 	mtime, err := zcodeSessionFileMtime(ctx, dbPath, db, row)
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
-	return parser.DBBackedSessionMeta{
+	return sourceset.DBBackedSessionMeta{
 		SessionID: row.id, VirtualPath: ZCodeSQLiteVirtualPath(dbPath, row.id),
 		FileMtime: mtime,
 	}, true, nil

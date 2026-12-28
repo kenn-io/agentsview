@@ -12,37 +12,38 @@ import (
 
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // The checkpoint, event log, and metadata describe one session.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	watchSubdirs := append([]string(nil), def.WatchSubdirs...)
-	return parser.NewSingleFileProviderFactory(
+	return sourceset.NewSingleFileProviderFactory(
 		def,
 		reasonixProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SingleFileSourceSet {
-			return parser.NewSingleFileSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.SingleFileSourceSet {
+			return sourceset.NewSingleFileSourceSet(
 				parser.AgentReasonix,
 				cfg.Roots,
-				parser.WithStreamingFileDiscovery(reasonixDiscoverEach),
-				parser.WithFileWatchRoots(
+				sourceset.WithStreamingFileDiscovery(reasonixDiscoverEach),
+				sourceset.WithFileWatchRoots(
 					func(roots []string) []parser.WatchRoot {
 						return reasonixWatchRoots(roots, watchSubdirs)
 					},
 				),
-				parser.WithFileChangedPathClassifier(reasonixClassifyPath),
-				parser.WithFileLookup(func(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+				sourceset.WithFileChangedPathClassifier(reasonixClassifyPath),
+				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
 					return reasonixFindFile(root, rawID)
 				}),
-				parser.WithFileFingerprint(reasonixFingerprintSource),
-				parser.WithFileParse(reasonixParseFile),
+				sourceset.WithFileFingerprint(reasonixFingerprintSource),
+				sourceset.WithFileParse(reasonixParseFile),
 			)
 		},
 	)
 }
 
 func reasonixDiscoverEach(
-	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+	ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error,
 ) error {
 	return parser.StreamDirectoryTree(ctx, root, func(path string, entry os.DirEntry) error {
 		if !strings.HasSuffix(entry.Name(), ".jsonl") || strings.HasSuffix(entry.Name(), ".events.jsonl") {
@@ -93,31 +94,31 @@ func ReasonixCheckpoint(path string) (string, bool) {
 
 func reasonixClassifyPath(
 	root, path string, _ bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	path, ok := ReasonixCheckpoint(path)
 	if !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	rel, ok := parser.RelUnder(filepath.Clean(root), filepath.Clean(path))
 	if !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	project, ok := reasonixLayoutProject(
 		strings.Split(rel, string(filepath.Separator)),
 	)
 	if !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
-	return parser.SingleFileMatch{
+	return sourceset.SingleFileMatch{
 		Path:        filepath.Clean(path),
 		ProjectHint: project,
 	}, true
 }
 
-func reasonixFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
+func reasonixFindFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 	path := findReasonixSourceFile(root, rawID)
 	if path == "" {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	return reasonixClassifyPath(root, path, false)
 }
@@ -135,7 +136,7 @@ func ReasonixSourceStat(path string, info os.FileInfo) (int64, int64) {
 }
 
 func reasonixFingerprintSource(
-	ctx context.Context, src parser.SingleFileSource,
+	ctx context.Context, src sourceset.SingleFileSource,
 ) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Path)
 	if err != nil {
@@ -159,7 +160,7 @@ func reasonixFingerprintSource(
 }
 
 func reasonixParseFile(
-	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, []string, error) {
 	sess, msgs, usageEvents, err := parseReasonixSession(ctx, src.Path, req.Machine)
 	if err != nil {

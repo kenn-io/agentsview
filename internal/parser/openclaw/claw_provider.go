@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var (
@@ -147,7 +148,7 @@ func (p *openClawProvider) Parse(
 
 type openClawSourceSet struct {
 	legacy clawSourceSet
-	sqlite parser.MultiSessionContainerSourceSet
+	sqlite sourceset.MultiSessionContainerSourceSet
 }
 
 func newOpenClawSourceSet(roots []string) openClawSourceSet {
@@ -188,7 +189,7 @@ func (s openClawSourceSet) DiscoverEach(
 		}
 		var yieldErr error
 		err := s.sqlite.Cfg.DiscoverEach(ctx, root, func(
-			match parser.MultiSessionMatch,
+			match sourceset.MultiSessionMatch,
 		) error {
 			source := s.sqlite.SourceRef(root, match)
 			if logicalID, ok := openClawLogicalSourceID(source); ok {
@@ -262,9 +263,9 @@ func openClawLogicalSourceID(source parser.SourceRef) (string, bool) {
 		return source.Key, source.Key != ""
 	case *clawSource:
 		return source.Key, src != nil && source.Key != ""
-	case parser.MultiSessionSource:
+	case sourceset.MultiSessionSource:
 		return src.MemberID, src.MemberID != ""
-	case *parser.MultiSessionSource:
+	case *sourceset.MultiSessionSource:
 		return src.MemberID, src != nil && src.MemberID != ""
 	default:
 		return "", false
@@ -699,7 +700,7 @@ func parseOpenClawSessionWithMachine(
 
 func openClawSQLiteSource(source parser.SourceRef) bool {
 	switch source.Opaque.(type) {
-	case parser.MultiSessionSource, *parser.MultiSessionSource:
+	case sourceset.MultiSessionSource, *sourceset.MultiSessionSource:
 		return true
 	default:
 		return false
@@ -924,7 +925,7 @@ type clawSourceSet struct {
 
 func newClawSourceSet(roots []string, spec clawProviderSpec) clawSourceSet {
 	return clawSourceSet{
-		roots: parser.CleanJSONLRoots(roots),
+		roots: sourceset.CleanJSONLRoots(roots),
 		spec:  spec,
 	}
 }
@@ -1086,7 +1087,7 @@ func (s clawSourceSet) Fingerprint(
 	// Legacy processOpenClaw/processQClaw persisted a full-file content hash
 	// (file_hash). Without it here the parse outcome leaves Session.File.Hash
 	// empty and a resync clears the stored hash to NULL.
-	hash, err := parser.HashJSONLSourceFileContext(ctx, path)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, path)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -1145,7 +1146,7 @@ func (s clawSourceSet) sourceForChangedPathInRoot(
 	if source, ok := s.sourceForPathInRoot(root, req.Path); ok {
 		return source, true
 	}
-	if !parser.JSONLMissingPathFallbackAllowed(req) {
+	if !sourceset.JSONLMissingPathFallbackAllowed(req) {
 		return parser.SourceRef{}, false
 	}
 	return s.sourceForStoredPathInRoot(root, req.Path)
@@ -1496,7 +1497,7 @@ func qClawProviderCapabilities() parser.Capabilities {
 }
 
 func clawProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.StreamingDiscovery = parser.CapabilitySupported
 	return parser.Capabilities{
 		Source: source,

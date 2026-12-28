@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Shelley stores every conversation in one shared SQLite database
@@ -15,31 +16,31 @@ import (
 // conversation, addressed by "<db>::<conversationID>" virtual paths. All
 // behavior is wired into the shared multi-session-container base via options.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewMultiSessionProviderFactory(
+	return sourceset.NewMultiSessionProviderFactory(
 		def,
 		shelleyProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.MultiSessionContainerSourceSet {
-			return parser.NewMultiSessionContainerSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.MultiSessionContainerSourceSet {
+			return sourceset.NewMultiSessionContainerSourceSet(
 				parser.AgentShelley,
 				cfg.Roots,
-				parser.WithContainerDiscovery(shelleyDiscoverContainers),
-				parser.WithStreamingSourceDiscovery(shelleyDiscoverEach),
-				parser.WithWatchRoots(shelleyWatchRoots),
-				parser.WithChangedPathClassifier(shelleyClassifyPath),
-				parser.WithMemberLookup(shelleyFindMember),
-				parser.WithContextFingerprint(shelleyFingerprintSource),
-				parser.WithContextContainerParse(shelleyParseContainer),
-				parser.WithContextMemberParse(shelleyParseMember),
+				sourceset.WithContainerDiscovery(shelleyDiscoverContainers),
+				sourceset.WithStreamingSourceDiscovery(shelleyDiscoverEach),
+				sourceset.WithWatchRoots(shelleyWatchRoots),
+				sourceset.WithChangedPathClassifier(shelleyClassifyPath),
+				sourceset.WithMemberLookup(shelleyFindMember),
+				sourceset.WithContextFingerprint(shelleyFingerprintSource),
+				sourceset.WithContextContainerParse(shelleyParseContainer),
+				sourceset.WithContextMemberParse(shelleyParseMember),
 				// Special case: confirm a stored conversation still exists for
 				// RequireFreshSource lookups.
-				parser.WithMemberPresence(shelleyMemberPresent),
+				sourceset.WithMemberPresence(shelleyMemberPresent),
 			)
 		},
 	)
 }
 
 func shelleyDiscoverEach(
-	ctx context.Context, root string, yield func(parser.MultiSessionMatch) error,
+	ctx context.Context, root string, yield func(sourceset.MultiSessionMatch) error,
 ) error {
 	dbPath := shelleyDBPath(root)
 	if dbPath == "" {
@@ -51,7 +52,7 @@ func shelleyDiscoverEach(
 	}
 	defer conn.Close()
 	return ForEachShelleyConversationMeta(ctx, conn, dbPath, func(meta ShelleyConversationMeta) error {
-		return yield(parser.MultiSessionMatch{
+		return yield(sourceset.MultiSessionMatch{
 			Path: meta.VirtualPath, Container: dbPath, MemberID: meta.RawID,
 		})
 	})
@@ -86,8 +87,8 @@ func shelleyWatchRoots(roots []string) []parser.WatchRoot {
 // every scan schedule the next.
 func shelleyClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.MultiSessionMatch, bool) {
-	return parser.ClassifySQLiteContainerPath(
+) (sourceset.MultiSessionMatch, bool) {
+	return sourceset.ClassifySQLiteContainerPath(
 		root, path, shelleyDBName, allowMissing, true, parseShelleyVirtualPath,
 	)
 }
@@ -95,22 +96,22 @@ func shelleyClassifyPath(
 // shelleyFindMember resolves a raw conversation ID to its virtual source path
 // inside the shared database. The ID is validated only to reject path-like
 // input; all conversations live in one DB.
-func shelleyFindMember(ctx context.Context, root, rawID string) (parser.MultiSessionMatch, bool) {
+func shelleyFindMember(ctx context.Context, root, rawID string) (sourceset.MultiSessionMatch, bool) {
 	if root == "" || !parser.IsValidSessionID(rawID) {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	dbPath := shelleyDBPath(root)
 	if dbPath == "" || !ShelleyConversationExists(ctx, dbPath, rawID) {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
-	return parser.MultiSessionMatch{
+	return sourceset.MultiSessionMatch{
 		Path:      ShelleyVirtualPath(dbPath, rawID),
 		Container: dbPath,
 		MemberID:  rawID,
 	}, true
 }
 
-func shelleyFingerprintSource(ctx context.Context, src parser.MultiSessionSource) (parser.SourceFingerprint, error) {
+func shelleyFingerprintSource(ctx context.Context, src sourceset.MultiSessionSource) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -128,7 +129,7 @@ func shelleyFingerprintSource(ctx context.Context, src parser.MultiSessionSource
 		); err == nil {
 			fingerprint.MTimeNS = compositeMtime
 		}
-		fingerprint.Hash, err = parser.HashJSONLSourceFileContext(ctx, src.Container)
+		fingerprint.Hash, err = sourceset.HashJSONLSourceFileContext(ctx, src.Container)
 		if err != nil {
 			return parser.SourceFingerprint{}, err
 		}
@@ -156,7 +157,7 @@ func shelleyFingerprintSource(ctx context.Context, src parser.MultiSessionSource
 	return parser.SourceFingerprint{}, nil
 }
 
-func shelleyMemberPresent(ctx context.Context, src parser.MultiSessionSource) bool {
+func shelleyMemberPresent(ctx context.Context, src sourceset.MultiSessionSource) bool {
 	if src.MemberID == "" {
 		return parser.IsRegularFile(src.Container)
 	}
@@ -164,7 +165,7 @@ func shelleyMemberPresent(ctx context.Context, src parser.MultiSessionSource) bo
 }
 
 func shelleyParseMember(ctx context.Context,
-	src parser.MultiSessionSource, req parser.ParseRequest,
+	src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) (*parser.ParseResult, error) {
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
@@ -187,7 +188,7 @@ func shelleyParseMember(ctx context.Context,
 }
 
 func shelleyParseContainer(ctx context.Context,
-	src parser.MultiSessionSource, req parser.ParseRequest,
+	src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, error) {
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
@@ -242,7 +243,7 @@ func parseShelleyVirtualPath(path string) (string, string, bool) {
 }
 
 func shelleyProviderCapabilities() parser.Capabilities {
-	source := parser.MultiSessionContainerSourceCapabilities(
+	source := sourceset.MultiSessionContainerSourceCapabilities(
 		parser.CapabilitySupported,
 		parser.CapabilitySupported,
 	)

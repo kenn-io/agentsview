@@ -13,17 +13,18 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 type freebuffDesktopProviderFactory struct {
 	def     parser.AgentDef
-	tracker *parser.SqliteChangeTracker
+	tracker *sourceset.SqliteChangeTracker
 }
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	return &freebuffDesktopProviderFactory{
 		def: parser.CloneAgentDef(def),
-		tracker: &parser.SqliteChangeTracker{
+		tracker: &sourceset.SqliteChangeTracker{
 			Agent:  parser.AgentFreebuffDesktop,
 			Open:   openFreebuffDesktopDB,
 			Schema: freebuffDesktopCursorSchema,
@@ -36,7 +37,7 @@ func (f *freebuffDesktopProviderFactory) Definition() parser.AgentDef {
 }
 
 func (f *freebuffDesktopProviderFactory) Capabilities() parser.Capabilities {
-	return parser.WithDBBackedRawCapture(freebuffDesktopProviderCapabilities())
+	return sourceset.WithDBBackedRawCapture(freebuffDesktopProviderCapabilities())
 }
 
 func (f *freebuffDesktopProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
@@ -46,12 +47,12 @@ func (f *freebuffDesktopProviderFactory) NewProvider(cfg parser.ProviderConfig) 
 	cfg.Roots = expandedRoots
 
 	spec := freebuffDesktopProviderSpec(cfg.StableSourceSnapshots)
-	base := &parser.DBBackedProvider{
+	base := &sourceset.DBBackedProvider{
 		Def:     parser.CloneAgentDef(f.def),
-		Caps:    parser.WithDBBackedRawCapture(spec.Caps),
+		Caps:    sourceset.WithDBBackedRawCapture(spec.Caps),
 		Config:  cfg,
 		Spec:    spec,
-		Sources: parser.NewDBBackedSourceSet(spec, cfg.Roots),
+		Sources: sourceset.NewDBBackedSourceSet(spec, cfg.Roots),
 	}
 	base.Sources.Tracker = f.tracker
 	base.Sources.StableSnapshot = cfg.StableSourceSnapshots
@@ -64,7 +65,7 @@ func (f *freebuffDesktopProviderFactory) NewProvider(cfg parser.ProviderConfig) 
 }
 
 type freebuffDesktopProvider struct {
-	*parser.DBBackedProvider
+	*sourceset.DBBackedProvider
 	originalRoots  []string
 	configuredRoot map[string]string
 }
@@ -72,7 +73,7 @@ type freebuffDesktopProvider struct {
 var _ parser.StreamingRawCaptureSourceProvider = (*freebuffDesktopProvider)(nil)
 
 func freebuffDesktopProviderCapabilities() parser.Capabilities {
-	source := parser.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
+	source := sourceset.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
 	source.StoredSourceHints = parser.CapabilityUnsupported
 	// Preserve archived sessions if Freebuff Desktop deletes a thread.
 	source.ExplicitDeletionOnly = parser.CapabilitySupported
@@ -100,19 +101,19 @@ func freebuffDesktopProviderCapabilities() parser.Capabilities {
 	}
 }
 
-func freebuffDesktopProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
-	return parser.DBBackedProviderSpec{
+func freebuffDesktopProviderSpec(stableSnapshot bool) sourceset.DBBackedProviderSpec {
+	return sourceset.DBBackedProviderSpec{
 		Agent:  parser.AgentFreebuffDesktop,
 		DBName: FreebuffDesktopDBName,
 		FindDB: freebuffDesktopDBPath,
 		StreamMeta: func(
-			ctx context.Context, dbPath string, yield func(parser.DBBackedSessionMeta) error,
+			ctx context.Context, dbPath string, yield func(sourceset.DBBackedSessionMeta) error,
 		) error {
 			return forEachFreebuffDesktopSessionMeta(ctx, dbPath, stableSnapshot, yield)
 		},
 		MetaForID: func(
 			ctx context.Context, dbPath, id string,
-		) (parser.DBBackedSessionMeta, bool, error) {
+		) (sourceset.DBBackedSessionMeta, bool, error) {
 			return freebuffDesktopSessionMeta(ctx, dbPath, id, stableSnapshot)
 		},
 		Parse: func(
@@ -134,7 +135,7 @@ func (p *freebuffDesktopProvider) withConfiguredRoot(source parser.SourceRef) pa
 	if source.ConfiguredRoot != "" {
 		return source
 	}
-	if src, ok := source.Opaque.(parser.DBBackedSource); ok {
+	if src, ok := source.Opaque.(sourceset.DBBackedSource); ok {
 		if configured, found := p.configuredRoot[src.Root]; found {
 			source.ConfiguredRoot = configured
 		}
@@ -264,7 +265,7 @@ func (p *freebuffDesktopProvider) Fingerprint(
 // freebuffDesktopRawCaptureKey reports raw capture identity for one project
 // store. Raw capture roots must be directories, so a desktop-v2.db root
 // captures from the folder that holds it.
-func freebuffDesktopRawCaptureKey(configuredRoot map[string]string, raw parser.DBBackedRawSource) (configured, captureRoot, key string) {
+func freebuffDesktopRawCaptureKey(configuredRoot map[string]string, raw sourceset.DBBackedRawSource) (configured, captureRoot, key string) {
 	configured = configuredRoot[raw.Root]
 	if configured == "" || filepath.Base(configured) == FreebuffDesktopDBName {
 		configured = raw.Root
@@ -283,10 +284,10 @@ func freebuffDesktopRawCaptureKey(configuredRoot map[string]string, raw parser.D
 // The watch plan still holds the project folders found at startup, so a
 // project created later is captured by the next periodic audit, not on file
 // events. That eventual consistency is acceptable for raw sync.
-func (p *freebuffDesktopProvider) currentRawCapture() (*parser.DBBackedProvider, map[string]string) {
+func (p *freebuffDesktopProvider) currentRawCapture() (*sourceset.DBBackedProvider, map[string]string) {
 	roots, configured := normalizeFreebuffDesktopRoots(p.originalRoots)
 	base := *p.DBBackedProvider
-	base.Sources = parser.NewDBBackedSourceSet(p.Spec, roots)
+	base.Sources = sourceset.NewDBBackedSourceSet(p.Spec, roots)
 	base.Sources.Tracker = p.Sources.Tracker
 	base.Sources.StableSnapshot = p.Sources.StableSnapshot
 	return &base, configured
@@ -298,7 +299,7 @@ func (p *freebuffDesktopProvider) currentRawCapture() (*parser.DBBackedProvider,
 // desktop-v2.db, or the projects folder above it; the first match wins, as in
 // normalizeFreebuffDesktopRoots.
 func (p *freebuffDesktopProvider) planConfiguredRoot(projectDir string) map[string]string {
-	for _, root := range parser.CleanJSONLRoots(p.originalRoots) {
+	for _, root := range sourceset.CleanJSONLRoots(p.originalRoots) {
 		root = filepath.Clean(root)
 		if parser.SamePath(root, projectDir) ||
 			parser.SamePath(root, filepath.Join(projectDir, FreebuffDesktopDBName)) ||
@@ -310,7 +311,7 @@ func (p *freebuffDesktopProvider) planConfiguredRoot(projectDir string) map[stri
 }
 
 func decorateFreebuffDesktopRawCaptureSource(configuredRoot map[string]string, source parser.SourceRef) parser.SourceRef {
-	raw, ok := source.Opaque.(parser.DBBackedRawSource)
+	raw, ok := source.Opaque.(sourceset.DBBackedRawSource)
 	if !ok {
 		return source
 	}
@@ -349,7 +350,7 @@ func (p *freebuffDesktopProvider) PlanRawCapture(
 	if err := ctx.Err(); err != nil {
 		return parser.RawCapturePlan{}, err
 	}
-	raw, ok := source.Opaque.(parser.DBBackedRawSource)
+	raw, ok := source.Opaque.(sourceset.DBBackedRawSource)
 	if !ok || raw.Root == "" || raw.DBPath == "" {
 		return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan("database source path unavailable")
 	}
@@ -378,7 +379,7 @@ func (p *freebuffDesktopProvider) RawSnapshotSessions(
 // direct child directories holding desktop-v2.db, keeping a single project dir
 // or direct desktop-v2.db path as its owning directory.
 func normalizeFreebuffDesktopRoots(roots []string) ([]string, map[string]string) {
-	cleaned := parser.CleanJSONLRoots(roots)
+	cleaned := sourceset.CleanJSONLRoots(roots)
 	out := make([]string, 0, len(cleaned))
 	configured := make(map[string]string, len(cleaned))
 	seen := make(map[string]struct{}, len(cleaned))
@@ -448,7 +449,7 @@ const freebuffDesktopSessionMetaQuery = `
 	  FROM threads t`
 
 func forEachFreebuffDesktopSessionMeta(
-	ctx context.Context, dbPath string, stableSnapshot bool, yield func(parser.DBBackedSessionMeta) error,
+	ctx context.Context, dbPath string, stableSnapshot bool, yield func(sourceset.DBBackedSessionMeta) error,
 ) error {
 	if !parser.IsRegularFile(dbPath) {
 		return nil
@@ -473,7 +474,7 @@ func forEachFreebuffDesktopSessionMeta(
 			return fmt.Errorf("scanning freebuff desktop thread meta: %w", err)
 		}
 		parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
-		if err := yield(parser.DBBackedSessionMeta{
+		if err := yield(sourceset.DBBackedSessionMeta{
 			SessionID:   id,
 			VirtualPath: parser.VirtualSourcePath(dbPath, id),
 			FileMtime:   freebuffDesktopMtimeNS(mtime),
@@ -486,28 +487,28 @@ func forEachFreebuffDesktopSessionMeta(
 
 func freebuffDesktopSessionMeta(
 	ctx context.Context, dbPath, threadID string, stableSnapshot bool,
-) (parser.DBBackedSessionMeta, bool, error) {
+) (sourceset.DBBackedSessionMeta, bool, error) {
 	if !parser.IsRegularFile(dbPath) {
-		return parser.DBBackedSessionMeta{}, false, nil
+		return sourceset.DBBackedSessionMeta{}, false, nil
 	}
 	db, err := openFreebuffDesktopDB(ctx, dbPath, stableSnapshot)
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
 	defer db.Close()
 	if ok, err := freebuffDesktopHasTables(ctx, db); err != nil || !ok {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
 	var id string
 	var mtime int64
 	err = db.QueryRowContext(ctx, freebuffDesktopSessionMetaQuery+" WHERE t.id = ?", threadID).Scan(&id, &mtime)
 	if errors.Is(err, sql.ErrNoRows) {
-		return parser.DBBackedSessionMeta{}, false, nil
+		return sourceset.DBBackedSessionMeta{}, false, nil
 	}
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, fmt.Errorf("reading freebuff desktop thread meta %s: %w", threadID, err)
+		return sourceset.DBBackedSessionMeta{}, false, fmt.Errorf("reading freebuff desktop thread meta %s: %w", threadID, err)
 	}
-	return parser.DBBackedSessionMeta{
+	return sourceset.DBBackedSessionMeta{
 		SessionID:   id,
 		VirtualPath: parser.VirtualSourcePath(dbPath, id),
 		FileMtime:   freebuffDesktopMtimeNS(mtime),
@@ -586,7 +587,7 @@ func freebuffDesktopThreadFingerprint(
 	return mtimeNS, hex.EncodeToString(hasher.Sum(nil)), true, nil
 }
 
-func freebuffDesktopCursorSchema(ctx context.Context, db *sql.DB) (int, []parser.SqliteCursorTable, error) {
+func freebuffDesktopCursorSchema(ctx context.Context, db *sql.DB) (int, []sourceset.SqliteCursorTable, error) {
 	var version int
 	if err := db.QueryRowContext(ctx, "PRAGMA schema_version").Scan(&version); err != nil {
 		return 0, nil, fmt.Errorf("reading freebuff desktop schema version: %w", err)
@@ -598,7 +599,7 @@ func freebuffDesktopCursorSchema(ctx context.Context, db *sql.DB) (int, []parser
 	if !ok {
 		return version, nil, nil
 	}
-	return version, []parser.SqliteCursorTable{
+	return version, []sourceset.SqliteCursorTable{
 		{Name: "threads", RowID: "rowid", SessionID: "id", Identity: "CAST(id AS TEXT)"},
 		{
 			Name: "messages", RowID: "rowid", SessionID: "thread_id",

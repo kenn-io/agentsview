@@ -13,27 +13,28 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		grokProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
-			roots := parser.CleanJSONLRoots(cfg.Roots)
-			return grokSourceSet{parser.NewSingleFileSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
+			roots := sourceset.CleanJSONLRoots(cfg.Roots)
+			return grokSourceSet{sourceset.NewSingleFileSourceSet(
 				parser.AgentGrok,
 				cfg.Roots,
-				parser.WithStreamingFileDiscovery(grokDiscoverEach),
-				parser.WithFileWatchRoots(grokWatchRoots),
-				parser.WithFileChangedPathClassifier(grokClassifyPath),
-				parser.WithFileLookup(func(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+				sourceset.WithStreamingFileDiscovery(grokDiscoverEach),
+				sourceset.WithFileWatchRoots(grokWatchRoots),
+				sourceset.WithFileChangedPathClassifier(grokClassifyPath),
+				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
 					return grokFindLegacyFile(root, rawID)
 				}),
-				parser.WithFileFingerprint(func(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+				sourceset.WithFileFingerprint(func(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 					return grokFingerprintSource(ctx, src, roots)
 				}),
-				parser.WithFileParse(func(ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+				sourceset.WithFileParse(func(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 					return grokParseFile(ctx, src, req, roots)
 				}),
 			)}
@@ -46,7 +47,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 // (<root>/<cwd>/<id>/summary.json) sharing the same session UUID across
 // configured roots.
 type grokSourceSet struct {
-	parser.SingleFileSourceSet
+	sourceset.SingleFileSourceSet
 }
 
 func (s grokSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -125,14 +126,14 @@ func (s grokSourceSet) preferredSource(id string, fallback parser.SourceRef) par
 			break
 		}
 		if parser.IsRegularFile(path) {
-			return s.SourceRef(root, parser.SingleFileMatch{Path: path})
+			return s.SourceRef(root, sourceset.SingleFileMatch{Path: path})
 		}
 	}
 	return fallback
 }
 
 func grokDiscoverEach(
-	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+	ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error,
 ) error {
 	return parser.StreamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
 		isDir, dirErr := parser.StreamingDirCandidateOrIncomplete(
@@ -144,7 +145,7 @@ func grokDiscoverEach(
 		dir := filepath.Join(root, entry.Name())
 		meta := filepath.Join(dir, "meta.json")
 		if parser.IsValidSessionID(entry.Name()) && parser.IsRegularFile(meta) {
-			return yield(parser.SingleFileMatch{Path: meta})
+			return yield(sourceset.SingleFileMatch{Path: meta})
 		}
 
 		// Legacy sessions are grouped by encoded working directory.
@@ -189,13 +190,13 @@ func grokWatchRoots(roots []string) []parser.WatchRoot {
 
 func grokClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 	rel, err := filepath.Rel(root, path)
 	if err != nil || rel == "." || rel == ".." ||
 		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 
@@ -203,7 +204,7 @@ func grokClassifyPath(
 	if len(parts) == 2 && parser.IsValidSessionID(parts[0]) &&
 		grokAgentHostTrackedFileName(parts[1]) {
 		metaPath := filepath.Join(root, parts[0], "meta.json")
-		return parser.SingleFileMatch{Path: metaPath}, allowMissing || parser.IsRegularFile(metaPath)
+		return sourceset.SingleFileMatch{Path: metaPath}, allowMissing || parser.IsRegularFile(metaPath)
 	}
 
 	// Grok CLI 1.x subagent meta: <cwd>/<parent>/subagents/<child>/meta.json.
@@ -214,18 +215,18 @@ func grokClassifyPath(
 	// Grok CLI 1.x under sessions root: <cwd>/<id>/<file>.
 	if len(parts) != 3 || !parser.IsValidSessionID(parts[1]) ||
 		!grokTrackedFileName(parts[2]) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	return grokLegacyMatch(root, parts[0], parts[1], allowMissing)
 }
 
-func grokFindLegacyFile(root, rawID string) (parser.SingleFileMatch, bool) {
+func grokFindLegacyFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 	if !parser.IsValidSessionID(rawID) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	for _, entry := range entries {
 		if !parser.IsDirOrSymlink(entry, root) {
@@ -235,17 +236,17 @@ func grokFindLegacyFile(root, rawID string) (parser.SingleFileMatch, bool) {
 			return match, true
 		}
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
-func grokLegacyMatch(root, cwd, id string, allowMissing bool) (parser.SingleFileMatch, bool) {
+func grokLegacyMatch(root, cwd, id string, allowMissing bool) (sourceset.SingleFileMatch, bool) {
 	path := filepath.Join(root, cwd, id, "summary.json")
 	if !allowMissing {
 		if info, err := os.Stat(path); err != nil || info.IsDir() {
-			return parser.SingleFileMatch{}, false
+			return sourceset.SingleFileMatch{}, false
 		}
 	}
-	return parser.SingleFileMatch{Path: path, ProjectHint: cwd}, true
+	return sourceset.SingleFileMatch{Path: path, ProjectHint: cwd}, true
 }
 
 func grokTrackedFileName(name string) bool {
@@ -269,12 +270,12 @@ func grokAgentHostTrackedFileName(name string) bool {
 
 func grokClassifySubagentMeta(
 	root, path string, parts []string, allowMissing bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	if len(parts) != 5 || parts[2] != "subagents" || parts[4] != "meta.json" {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	if !parser.IsValidSessionID(parts[1]) || !parser.IsValidSessionID(parts[3]) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	childID := parts[3]
 	if _, child, ok := readGrokSubagentMeta(path); ok && child != "" {
@@ -289,7 +290,7 @@ func grokClassifySubagentMeta(
 	if allowMissing {
 		return grokLegacyMatch(root, parts[0], childID, true)
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 type grokCompanionSpec struct {
@@ -327,7 +328,7 @@ func grokMigratedDir(ctx context.Context, roots []string, rawID string, meta []b
 	return ""
 }
 
-func grokFingerprintSource(ctx context.Context, src parser.SingleFileSource, roots []string) (parser.SourceFingerprint, error) {
+func grokFingerprintSource(ctx context.Context, src sourceset.SingleFileSource, roots []string) (parser.SourceFingerprint, error) {
 	dir := filepath.Dir(src.Path)
 	if parser.IsGrokAgentHostSourcePath(src.Path) {
 		companions := []grokCompanionSpec{
@@ -380,13 +381,13 @@ func grokFingerprintWithCompanions(
 	size := info.Size()
 	mtime := info.ModTime().UnixNano()
 	h := sha256.New()
-	if err := parser.AddSiblingMetadataFingerprintPart(
+	if err := sourceset.AddSiblingMetadataFingerprintPart(
 		ctx, h, primaryLabel, primaryPath, info,
 	); err != nil {
 		return parser.SourceFingerprint{}, err
 	}
 	for _, spec := range companions {
-		companionInfo, err := parser.SiblingMetadataFileInfo(spec.path)
+		companionInfo, err := sourceset.SiblingMetadataFileInfo(spec.path)
 		if err != nil {
 			return parser.SourceFingerprint{}, err
 		}
@@ -405,7 +406,7 @@ func grokFingerprintWithCompanions(
 				spec.label, filepath.Base(spec.path),
 				companionInfo.Size(), companionInfo.ModTime().UnixNano(),
 			)
-		} else if err := parser.AddSiblingMetadataFingerprintPart(
+		} else if err := sourceset.AddSiblingMetadataFingerprintPart(
 			ctx, h, spec.label, spec.path, companionInfo,
 		); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -426,7 +427,7 @@ func grokFingerprintWithCompanions(
 }
 
 func grokParseFile(
-	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest, roots []string,
+	ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest, roots []string,
 ) ([]parser.ParseResult, []string, error) {
 	var (
 		result parser.ParseResult
@@ -454,7 +455,7 @@ func grokParseFile(
 
 func grokProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Sync: parser.ProviderSyncSemantics{
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,

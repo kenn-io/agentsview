@@ -72,7 +72,7 @@ func VisualStudioCopilotVirtualPath(tracePath, conversationID string) string {
 }
 
 func CanonicalVisualStudioCopilotConversationID(id string) string {
-	if isVisualStudioCopilotVS2026SessionID(id) {
+	if IsVisualStudioCopilotVS2026SessionID(id) {
 		return strings.ToLower(id)
 	}
 	return id
@@ -107,10 +107,10 @@ func IsVisualStudioCopilotVS2026SessionPath(path string) bool {
 }
 
 func IsVisualStudioCopilotVS2026SessionFileName(name string) bool {
-	return isVisualStudioCopilotVS2026SessionID(name)
+	return IsVisualStudioCopilotVS2026SessionID(name)
 }
 
-func isVisualStudioCopilotVS2026SessionID(id string) bool {
+func IsVisualStudioCopilotVS2026SessionID(id string) bool {
 	if len(id) != 36 {
 		return false
 	}

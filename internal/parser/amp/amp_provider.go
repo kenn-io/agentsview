@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Amp stores each thread as a single JSON file in a directory. It is a
@@ -12,23 +13,23 @@ import (
 // lookup, and fingerprinting come from JSONLSourceSet, and the ParseFile option
 // makes that source set a full SourceSet so it rides the generic factory.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		ampProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newAmpSourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newAmpSourceSet(cfg.Roots) },
 	)
 }
 
-func newAmpSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentAmp, roots,
-		parser.WithExtensions(".json"),
-		parser.WithFollowSymlinkFiles(),
-		parser.WithContentHashing(),
-		parser.WithIncludePath(isAmpSourcePath),
-		parser.WithSessionIDFromPath(func(root, path string) string {
+func newAmpSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentAmp, roots,
+		sourceset.WithExtensions(".json"),
+		sourceset.WithFollowSymlinkFiles(),
+		sourceset.WithContentHashing(),
+		sourceset.WithIncludePath(isAmpSourcePath),
+		sourceset.WithSessionIDFromPath(func(root, path string) string {
 			return ampThreadIDFromPath(path)
 		}),
-		parser.WithParseFile(ampParseFile),
+		sourceset.WithParseFile(ampParseFile),
 	)
 }
 
@@ -53,8 +54,8 @@ func isAmpSourcePath(root, path string) bool {
 }
 
 func ampProviderCapabilities() parser.Capabilities {
-	return parser.WithPollMetadataScan(parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,

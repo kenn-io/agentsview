@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -444,7 +445,7 @@ func TestCursorPathFromSourceMaterializedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "abc.jsonl")
 	got, ok := s.pathFromSource(parser.SourceRef{
 		Provider: parser.AgentCursor,
-		Opaque:   parser.MaterializedFileSource{Path: path},
+		Opaque:   sourceset.MaterializedFileSource{Path: path},
 	})
 	require.True(t, ok)
 	assert.Equal(t, path, got)

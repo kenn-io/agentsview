@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*copilotProvider)(nil)
@@ -131,7 +132,7 @@ type copilotSourceSet struct {
 }
 
 func newCopilotSourceSet(roots []string, cache *copilotSourceCache) copilotSourceSet {
-	return copilotSourceSet{roots: parser.CleanJSONLRoots(roots), cache: cache}
+	return copilotSourceSet{roots: sourceset.CleanJSONLRoots(roots), cache: cache}
 }
 
 func (s copilotSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -425,7 +426,7 @@ func (s copilotSourceSet) sourceForChangedPath(
 	if source, ok := s.sourceRef(root, path); ok {
 		return source, true
 	}
-	if !parser.JSONLMissingPathFallbackAllowed(req) {
+	if !sourceset.JSONLMissingPathFallbackAllowed(req) {
 		return parser.SourceRef{}, false
 	}
 	if filepath.Base(path) == "events.jsonl" {

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -164,7 +165,7 @@ func TestCodexForkInventoryCompletionChecksOnlyUsedParents(t *testing.T) {
 func TestCodexMaterializedForkDoesNotTrackTemporaryRoot(t *testing.T) {
 	t.Parallel()
 	factory, cfg, source := codexForkInventoryFixture(t, 0)
-	source.Opaque = parser.MaterializedFileSource{Path: source.Opaque.(codexSource).Path}
+	source.Opaque = sourceset.MaterializedFileSource{Path: source.Opaque.(codexSource).Path}
 	ctx := WithCodexParentInventoryBatch(t.Context())
 	out, err := factory.NewProvider(cfg).Parse(ctx, parser.ParseRequest{Source: source})
 	require.NoError(t, err)

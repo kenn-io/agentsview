@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // WorkBuddy stores each session as a JSONL file in a project directory, with
@@ -14,23 +15,23 @@ import (
 // lookup, and fingerprinting come from JSONLSourceSet, and the ParseFile option
 // makes that source set a full SourceSet so it rides the generic factory.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		workBuddyProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newWorkBuddySourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newWorkBuddySourceSet(cfg.Roots) },
 	)
 }
 
-func newWorkBuddySourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentWorkBuddy, roots,
-		parser.WithRecursive(),
-		parser.WithSymlinkFollowing(),
-		parser.WithContentHashing(),
-		parser.WithIncludePath(isWorkBuddySourcePath),
-		parser.WithProjectHint(workBuddyProjectHintFromPath),
-		parser.WithSessionIDFromPath(workBuddySessionIDFromPath),
-		parser.WithLookupIDValid(isWorkBuddyLookupID),
-		parser.WithParseFile(workBuddyParseFile),
+func newWorkBuddySourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentWorkBuddy, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithContentHashing(),
+		sourceset.WithIncludePath(isWorkBuddySourcePath),
+		sourceset.WithProjectHint(workBuddyProjectHintFromPath),
+		sourceset.WithSessionIDFromPath(workBuddySessionIDFromPath),
+		sourceset.WithLookupIDValid(isWorkBuddyLookupID),
+		sourceset.WithParseFile(workBuddyParseFile),
 	)
 }
 
@@ -114,8 +115,8 @@ func workBuddyPathParts(root, path string) ([]string, bool) {
 }
 
 func workBuddyProviderCapabilities() parser.Capabilities {
-	return parser.WithPollMetadataScan(parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,

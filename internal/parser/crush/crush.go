@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // CrushProjectsFileName is the registry file inside Crush's data directory
@@ -212,7 +213,7 @@ func scanCrushSessionRow(scanner interface{ Scan(...any) error }) (crushSessionR
 
 func forEachCrushSessionMeta(
 	ctx context.Context, dbPath string, stableSnapshot bool,
-	yield func(parser.DBBackedSessionMeta) error,
+	yield func(sourceset.DBBackedSessionMeta) error,
 ) error {
 	if !parser.IsRegularFile(dbPath) {
 		return nil
@@ -236,7 +237,7 @@ func forEachCrushSessionMeta(
 			return fmt.Errorf("scanning crush session metadata: %w", err)
 		}
 		parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
-		if err := yield(parser.DBBackedSessionMeta{
+		if err := yield(sourceset.DBBackedSessionMeta{
 			SessionID:   row.id,
 			VirtualPath: parser.VirtualSourcePath(dbPath, row.id),
 			FileMtime:   crushSessionMtime(dbPath, row),
@@ -252,30 +253,30 @@ func forEachCrushSessionMeta(
 
 func crushSessionMeta(
 	ctx context.Context, dbPath, sessionID string, stableSnapshot bool,
-) (parser.DBBackedSessionMeta, bool, error) {
+) (sourceset.DBBackedSessionMeta, bool, error) {
 	if !parser.IsRegularFile(dbPath) {
-		return parser.DBBackedSessionMeta{}, false, nil
+		return sourceset.DBBackedSessionMeta{}, false, nil
 	}
 	db, err := openCrushDB(ctx, dbPath, stableSnapshot)
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
 	defer db.Close()
 	if err := validateCrushSchema(ctx, db); err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
 	row, err := scanCrushSessionRow(db.QueryRowContext(
 		ctx, crushSessionSelect+" WHERE sessions.id = ?", sessionID,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
-		return parser.DBBackedSessionMeta{}, false, nil
+		return sourceset.DBBackedSessionMeta{}, false, nil
 	}
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, fmt.Errorf(
+		return sourceset.DBBackedSessionMeta{}, false, fmt.Errorf(
 			"loading crush session %s: %w", sessionID, err,
 		)
 	}
-	return parser.DBBackedSessionMeta{
+	return sourceset.DBBackedSessionMeta{
 		SessionID:   row.id,
 		VirtualPath: parser.VirtualSourcePath(dbPath, row.id),
 		FileMtime:   crushSessionMtime(dbPath, row),

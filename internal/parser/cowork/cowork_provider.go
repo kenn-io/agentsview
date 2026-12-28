@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Cowork stores each session as a Claude-format transcript
@@ -19,29 +20,29 @@ import (
 // drive removals via excluded session IDs. All behavior is wired into the
 // shared single-file base via options.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSingleFileProviderFactory(
+	return sourceset.NewSingleFileProviderFactory(
 		def,
 		coworkProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SingleFileSourceSet {
-			return parser.NewSingleFileSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.SingleFileSourceSet {
+			return sourceset.NewSingleFileSourceSet(
 				parser.AgentCowork,
 				cfg.Roots,
-				parser.WithStreamingFileDiscovery(coworkDiscoverEach),
-				parser.WithFileWatchRoots(coworkWatchRoots),
-				parser.WithFileChangedPathClassifier(coworkClassifyPath),
-				parser.WithFileLookup(coworkFindFile),
-				parser.WithFileFingerprint(coworkFingerprintSource),
-				parser.WithFileParse(coworkParseFile),
+				sourceset.WithStreamingFileDiscovery(coworkDiscoverEach),
+				sourceset.WithFileWatchRoots(coworkWatchRoots),
+				sourceset.WithFileChangedPathClassifier(coworkClassifyPath),
+				sourceset.WithFileLookup(coworkFindFile),
+				sourceset.WithFileFingerprint(coworkFingerprintSource),
+				sourceset.WithFileParse(coworkParseFile),
 				// Parse removes stale subagents via exclusions, so an empty
 				// result set is still a complete (not skipped) parse.
-				parser.WithAlwaysCompleteResultSet(),
+				sourceset.WithAlwaysCompleteResultSet(),
 			)
 		},
 	)
 }
 
 func coworkDiscoverEach(
-	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+	ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error,
 ) error {
 	var walk func(string) error
 	walk = func(dir string) error {
@@ -180,21 +181,21 @@ func coworkWatchRoots(roots []string) []parser.WatchRoot {
 // scanning.
 func coworkClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	transcript, ok := classifyCoworkPath(root, path)
 	if !ok && allowMissing {
 		transcript, ok = coworkTranscriptForMetadataPath(root, path)
 	}
 	if !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	return coworkTranscriptMatch(root, transcript)
 }
 
-func coworkFindFile(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+func coworkFindFile(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
 	path := coworkFindSourceFile(root, rawID)
 	if path == "" {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	return coworkTranscriptMatch(root, path)
 }
@@ -202,20 +203,20 @@ func coworkFindFile(_ context.Context, root, rawID string) (parser.SingleFileMat
 // coworkTranscriptMatch validates a transcript path under root and builds a
 // match carrying the project hint read from the session's metadata. It
 // reproduces the legacy SourceRef checks.
-func coworkTranscriptMatch(root, path string) (parser.SingleFileMatch, bool) {
+func coworkTranscriptMatch(root, path string) (sourceset.SingleFileMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 	if _, ok := parser.RelUnder(root, path); !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	metaPath := coworkMetaPathForTranscript(path)
 	if metaPath == "" {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	if !isCoworkTranscriptPath(root, path) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
-	return parser.SingleFileMatch{
+	return sourceset.SingleFileMatch{
 		Path:        path,
 		ProjectHint: coworkProjectName(readCoworkMeta(metaPath)),
 	}, true
@@ -223,27 +224,27 @@ func coworkTranscriptMatch(root, path string) (parser.SingleFileMatch, bool) {
 
 func coworkTranscriptMatchStrict(
 	root, path string,
-) (parser.SingleFileMatch, bool, error) {
+) (sourceset.SingleFileMatch, bool, error) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 	if _, ok := parser.RelUnder(root, path); !ok {
-		return parser.SingleFileMatch{}, false, nil
+		return sourceset.SingleFileMatch{}, false, nil
 	}
 	metaPath := coworkMetaPathForTranscript(path)
 	if metaPath == "" || !isCoworkTranscriptPath(root, path) {
-		return parser.SingleFileMatch{}, false, nil
+		return sourceset.SingleFileMatch{}, false, nil
 	}
 	meta, err := readCoworkMetaStrict(metaPath)
 	if err != nil {
-		return parser.SingleFileMatch{}, false, err
+		return sourceset.SingleFileMatch{}, false, err
 	}
-	return parser.SingleFileMatch{
+	return sourceset.SingleFileMatch{
 		Path: path, ProjectHint: coworkProjectName(meta),
 	}, true, nil
 }
 
 func coworkFingerprintSource(
-	ctx context.Context, src parser.SingleFileSource,
+	ctx context.Context, src sourceset.SingleFileSource,
 ) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Path)
 	if err != nil {
@@ -254,7 +255,7 @@ func coworkFingerprintSource(
 			"stat %s: source is a directory", src.Path,
 		)
 	}
-	hash, err := parser.HashJSONLSourceFileContext(ctx, src.Path)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, src.Path)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -266,7 +267,7 @@ func coworkFingerprintSource(
 }
 
 func coworkParseFile(
-	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, []string, error) {
 	results, excluded, err := parseCoworkSession(ctx, src.Path, req.Machine)
 	if err != nil {

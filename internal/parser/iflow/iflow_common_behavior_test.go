@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest"
 )
 
@@ -17,7 +18,7 @@ func TestIflowRetainsDialogueProjection(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 	provider, ok := newTestProvider(parser.AgentIflow, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
-	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: parser.SourceRef{Provider: parser.AgentIflow, DisplayPath: path, Opaque: parser.JSONLSource{Root: root, Path: path}}})
+	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: parser.SourceRef{Provider: parser.AgentIflow, DisplayPath: path, Opaque: sourceset.JSONLSource{Root: root, Path: path}}})
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
 	require.Len(t, outcome.Results[0].Result.Messages, 1)

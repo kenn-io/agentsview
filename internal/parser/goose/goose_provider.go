@@ -7,14 +7,15 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.DBBackedProviderFactory{
+	return sourceset.DBBackedProviderFactory{
 		Def:            parser.CloneAgentDef(def),
 		Spec:           gooseProviderSpec,
 		NormalizeRoots: normalizeGooseRoots,
-		Tracker: &parser.SqliteChangeTracker{
+		Tracker: &sourceset.SqliteChangeTracker{
 			Agent: parser.AgentGoose,
 			Open: func(_ context.Context, dbPath string, stableSnapshot bool) (*sql.DB, error) {
 				return openGooseDB(dbPath, stableSnapshot)
@@ -25,7 +26,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 }
 
 func gooseProviderCapabilities() parser.Capabilities {
-	source := parser.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
+	source := sourceset.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
 	// Watcher events use the bounded producer-row cursor below. Stored source
 	// hints would enumerate every archived virtual member for each WAL event.
 	source.StoredSourceHints = parser.CapabilityUnsupported
@@ -49,21 +50,21 @@ func gooseProviderCapabilities() parser.Capabilities {
 	}
 }
 
-func gooseProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
-	return parser.DBBackedProviderSpec{
+func gooseProviderSpec(stableSnapshot bool) sourceset.DBBackedProviderSpec {
+	return sourceset.DBBackedProviderSpec{
 		Agent:  parser.AgentGoose,
 		DBName: parser.GooseDBName,
 		FindDB: gooseDBPath,
 		StreamMeta: func(
 			ctx context.Context,
 			dbPath string,
-			yield func(parser.DBBackedSessionMeta) error,
+			yield func(sourceset.DBBackedSessionMeta) error,
 		) error {
 			return forEachGooseSessionMeta(ctx, dbPath, stableSnapshot, yield)
 		},
 		MetaForID: func(
 			ctx context.Context, dbPath, sessionID string,
-		) (parser.DBBackedSessionMeta, bool, error) {
+		) (sourceset.DBBackedSessionMeta, bool, error) {
 			return gooseSessionMeta(ctx, dbPath, sessionID, stableSnapshot)
 		},
 		Parse: func(
@@ -83,7 +84,7 @@ func gooseProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
 }
 
 func normalizeGooseRoots(roots []string) []string {
-	cleaned := parser.CleanJSONLRoots(roots)
+	cleaned := sourceset.CleanJSONLRoots(roots)
 	out := make([]string, 0, len(cleaned))
 	seen := make(map[string]struct{}, len(cleaned))
 	for _, root := range cleaned {
@@ -161,7 +162,7 @@ func openGooseDB(dbPath string, stableSnapshot bool) (*sql.DB, error) {
 
 func gooseCursorSchema(
 	ctx context.Context, db *sql.DB,
-) (int, []parser.SqliteCursorTable, error) {
+) (int, []sourceset.SqliteCursorTable, error) {
 	version, err := gooseSchemaVersion(ctx, db)
 	if err != nil {
 		return 0, nil, err
@@ -170,7 +171,7 @@ func gooseCursorSchema(
 	if err != nil {
 		return 0, nil, err
 	}
-	tables := []parser.SqliteCursorTable{
+	tables := []sourceset.SqliteCursorTable{
 		{
 			Name: "sessions", RowID: "rowid", SessionID: "id",
 			Identity: "CAST(id AS TEXT)",
@@ -181,7 +182,7 @@ func gooseCursorSchema(
 		},
 	}
 	if hasUsage {
-		tables = append(tables, parser.SqliteCursorTable{
+		tables = append(tables, sourceset.SqliteCursorTable{
 			Name: "usage_ledger", RowID: "id", SessionID: "session_id",
 			Identity: "session_id || char(31) || COALESCE(model, '') || char(31) || created_timestamp",
 		})

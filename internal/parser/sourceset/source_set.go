@@ -1,21 +1,18 @@
-package parser
-
-import "context"
-
-// source_set.go provides the generic plumbing shared by every reusable
-// source-set base. A SourceSet owns source resolution and parsing for one
-// provider; SourceSetProvider wraps any SourceSet into a full Provider, and
-// SourceSetFactory builds those providers from an AgentDef + Capabilities + a
-// per-config constructor.
+// Package sourceset finds, watches, and fingerprints the files and databases
+// that agents write.
 //
-// The point is that a base such as MultiSessionContainerSourceSet (or
-// SingleFileSourceSet) implements SourceSet once and reuses this factory and
-// this delegating provider, instead of each base re-hand-rolling the
-// Definition/Capabilities/NewProvider factory and the six forwarding provider
-// methods. Provider-level concerns that every provider shares -- folding the
-// raw session ID into FindSource requests, and the request/config machine
-// fallback for Parse -- live here so the SourceSet implementations stay focused
-// on agent-specific source logic.
+// A SourceSet owns source resolution and parsing for one provider.
+// SourceSetProvider wraps any SourceSet into a full parser.Provider, and
+// SourceSetFactory builds those providers from an agent definition, its
+// capabilities, and a source-set constructor. The agent parsers build on these,
+// so that code that only needs session types does not depend on them.
+package sourceset
+
+import (
+	"context"
+
+	"go.kenn.io/agentsview/internal/parser"
+)
 
 // MaterializedFileSource is the Opaque payload for a session whose bytes were
 // materialized to a local file outside any configured root -- an S3 object
@@ -34,14 +31,14 @@ type MaterializedFileSource struct {
 // falls through to the ProviderBase "unsupported" default until a base needs
 // it).
 type SourceSet interface {
-	Discover(context.Context) ([]SourceRef, error)
-	WatchPlan(context.Context) (WatchPlan, error)
+	Discover(context.Context) ([]parser.SourceRef, error)
+	WatchPlan(context.Context) (parser.WatchPlan, error)
 	SourcesForChangedPath(
-		context.Context, ChangedPathRequest,
-	) ([]SourceRef, error)
-	FindSource(context.Context, FindSourceRequest) (SourceRef, bool, error)
-	Fingerprint(context.Context, SourceRef) (SourceFingerprint, error)
-	Parse(context.Context, ParseRequest) (ParseOutcome, error)
+		context.Context, parser.ChangedPathRequest,
+	) ([]parser.SourceRef, error)
+	FindSource(context.Context, parser.FindSourceRequest) (parser.SourceRef, bool, error)
+	Fingerprint(context.Context, parser.SourceRef) (parser.SourceFingerprint, error)
+	Parse(context.Context, parser.ParseRequest) (parser.ParseOutcome, error)
 }
 
 // SourceSetProvider adapts a SourceSet to the Provider interface. It supplies
@@ -51,22 +48,22 @@ type SourceSet interface {
 // machine fallback on Parse. ParseIncremental is inherited from ProviderBase
 // (unsupported) until a base opts in.
 type SourceSetProvider struct {
-	ProviderBase
+	parser.ProviderBase
 	Sources SourceSet
 }
 
-var _ StreamingDiscoverer = (*SourceSetProvider)(nil)
+var _ parser.StreamingDiscoverer = (*SourceSetProvider)(nil)
 
-func (p *SourceSetProvider) Discover(ctx context.Context) ([]SourceRef, error) {
+func (p *SourceSetProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
 	return p.Sources.Discover(ctx)
 }
 
 func (p *SourceSetProvider) DiscoverEach(
-	ctx context.Context, yield func(SourceRef) error,
+	ctx context.Context, yield func(parser.SourceRef) error,
 ) error {
-	discoverer, ok := p.Sources.(StreamingDiscoverer)
+	discoverer, ok := p.Sources.(parser.StreamingDiscoverer)
 	if !ok {
-		return UnsupportedProviderFeatureError{
+		return parser.UnsupportedProviderFeatureError{
 			Provider: p.Def.Type,
 			Feature:  "streaming discovery",
 		}
@@ -76,44 +73,44 @@ func (p *SourceSetProvider) DiscoverEach(
 
 // DiscoverScopesEach preserves bounded traversal when the source set supports it.
 func (p *SourceSetProvider) DiscoverScopesEach(
-	ctx context.Context, scopes []ReconciliationScope, yield func(SourceRef) error,
+	ctx context.Context, scopes []parser.ReconciliationScope, yield func(parser.SourceRef) error,
 ) error {
-	if scoped, ok := p.Sources.(ScopedStreamingDiscoverer); ok {
+	if scoped, ok := p.Sources.(parser.ScopedStreamingDiscoverer); ok {
 		return scoped.DiscoverScopesEach(ctx, scopes, yield)
 	}
-	return UnsupportedProviderFeatureError{Provider: p.Def.Type, Feature: ProviderFeatureScopedDiscovery}
+	return parser.UnsupportedProviderFeatureError{Provider: p.Def.Type, Feature: parser.ProviderFeatureScopedDiscovery}
 }
 
-func (p *SourceSetProvider) WatchPlan(ctx context.Context) (WatchPlan, error) {
+func (p *SourceSetProvider) WatchPlan(ctx context.Context) (parser.WatchPlan, error) {
 	return p.Sources.WatchPlan(ctx)
 }
 
 func (p *SourceSetProvider) WatchRoots(
 	ctx context.Context,
-) ([]WatchRoot, error) {
-	if planner, ok := p.Sources.(WatchRootPlanner); ok {
+) ([]parser.WatchRoot, error) {
+	if planner, ok := p.Sources.(parser.WatchRootPlanner); ok {
 		return planner.WatchRoots(ctx)
 	}
 	plan, err := p.Sources.WatchPlan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return WatchRootMetadata(plan.Roots), nil
+	return parser.WatchRootMetadata(plan.Roots), nil
 }
 
 func (p *SourceSetProvider) SourcesForChangedPath(
 	ctx context.Context,
-	req ChangedPathRequest,
-) ([]SourceRef, error) {
+	req parser.ChangedPathRequest,
+) ([]parser.SourceRef, error) {
 	return p.Sources.SourcesForChangedPath(ctx, req)
 }
 
 func (p *SourceSetProvider) ChangedPathRelevance(
-	ctx context.Context, req ChangedPathRequest,
-) (ChangedPathRelevance, error) {
-	resolver, ok := p.Sources.(ChangedPathRelevanceProvider)
+	ctx context.Context, req parser.ChangedPathRequest,
+) (parser.ChangedPathRelevance, error) {
+	resolver, ok := p.Sources.(parser.ChangedPathRelevanceProvider)
 	if !ok {
-		return ChangedPathUnclassified, nil
+		return parser.ChangedPathUnclassified, nil
 	}
 	return resolver.ChangedPathRelevance(ctx, req)
 }
@@ -132,26 +129,26 @@ type reconciliationContainerTopologyProvider interface {
 // ResolveReconciliationScopes applies the source set's container topology
 // when it declares one, and otherwise inherits the generic directory plan.
 func (p *SourceSetProvider) ResolveReconciliationScopes(
-	ctx context.Context, req ReconciliationScopeRequest,
-) (ReconciliationScopePlan, error) {
+	ctx context.Context, req parser.ReconciliationScopeRequest,
+) (parser.ReconciliationScopePlan, error) {
 	topology, ok := p.Sources.(reconciliationContainerTopologyProvider)
 	if !ok {
 		return p.ProviderBase.ResolveReconciliationScopes(ctx, req)
 	}
-	if err := ValidateReconciliationScopeRoots(
+	if err := parser.ValidateReconciliationScopeRoots(
 		p.Def.Type, p.Config.Roots, req.Roots,
 	); err != nil {
-		return ReconciliationScopePlan{}, err
+		return parser.ReconciliationScopePlan{}, err
 	}
-	return ContainerAwareReconciliationScopePlan(
+	return parser.ContainerAwareReconciliationScopePlan(
 		p.Config.Roots, req.Roots, topology.ReconciliationContainer,
 	), nil
 }
 
 func (p *SourceSetProvider) StoredSourceHintScopes(
-	req ChangedPathRequest,
-) []StoredSourceHintScope {
-	resolver, ok := p.Sources.(StoredSourceHintScopeProvider)
+	req parser.ChangedPathRequest,
+) []parser.StoredSourceHintScope {
+	resolver, ok := p.Sources.(parser.StoredSourceHintScopeProvider)
 	if !ok {
 		return nil
 	}
@@ -161,7 +158,7 @@ func (p *SourceSetProvider) StoredSourceHintScopes(
 func (p *SourceSetProvider) StoredMemberFreshnessContainer(
 	path string,
 ) (string, bool) {
-	resolver, ok := p.Sources.(StoredMemberFreshnessContainerResolver)
+	resolver, ok := p.Sources.(parser.StoredMemberFreshnessContainerResolver)
 	if !ok {
 		return "", false
 	}
@@ -170,25 +167,25 @@ func (p *SourceSetProvider) StoredMemberFreshnessContainer(
 
 func (p *SourceSetProvider) FindSource(
 	ctx context.Context,
-	req FindSourceRequest,
-) (SourceRef, bool, error) {
+	req parser.FindSourceRequest,
+) (parser.SourceRef, bool, error) {
 	return p.Sources.FindSource(
-		ctx, ProviderFindRequestWithRawSessionID(p.Def, req),
+		ctx, parser.ProviderFindRequestWithRawSessionID(p.Def, req),
 	)
 }
 
 func (p *SourceSetProvider) Fingerprint(
 	ctx context.Context,
-	source SourceRef,
-) (SourceFingerprint, error) {
+	source parser.SourceRef,
+) (parser.SourceFingerprint, error) {
 	return p.Sources.Fingerprint(ctx, source)
 }
 
 func (p *SourceSetProvider) Parse(
 	ctx context.Context,
-	req ParseRequest,
-) (ParseOutcome, error) {
-	req.Machine = FirstNonEmptyJSONLString(req.Machine, p.Config.Machine)
+	req parser.ParseRequest,
+) (parser.ParseOutcome, error) {
+	req.Machine = parser.FirstNonEmptyJSONLString(req.Machine, p.Config.Machine)
 	return p.Sources.Parse(ctx, req)
 }
 
@@ -198,22 +195,22 @@ func (p *SourceSetProvider) Parse(
 // returned outcome carries the source-level fields and no Results. A yield
 // error stops the parse and is returned unchanged.
 func ParseEach(
-	ctx context.Context, p Provider, req ParseRequest,
-	yield func(ParseResultOutcome) error,
-) (ParseOutcome, error) {
+	ctx context.Context, p parser.Provider, req parser.ParseRequest,
+	yield func(parser.ParseResultOutcome) error,
+) (parser.ParseOutcome, error) {
 	if sp, ok := p.(*SourceSetProvider); ok {
 		if streaming, ok := sp.Sources.(multiSessionStreamingSourceSet); ok {
-			req.Machine = FirstNonEmptyJSONLString(req.Machine, sp.Config.Machine)
+			req.Machine = parser.FirstNonEmptyJSONLString(req.Machine, sp.Config.Machine)
 			return streaming.parseEach(ctx, req, yield)
 		}
 	}
 	outcome, err := p.Parse(ctx, req)
 	if err != nil {
-		return ParseOutcome{}, err
+		return parser.ParseOutcome{}, err
 	}
 	for _, result := range outcome.Results {
 		if err := yield(result); err != nil {
-			return ParseOutcome{}, err
+			return parser.ParseOutcome{}, err
 		}
 	}
 	outcome.Results = nil
@@ -222,18 +219,18 @@ func ParseEach(
 
 func (p *SourceSetProvider) SourceForReconciliation(
 	ctx context.Context, path, project string,
-) (SourceRef, bool, error) {
-	resolver, ok := p.Sources.(ReconciliationSourceResolver)
+) (parser.SourceRef, bool, error) {
+	resolver, ok := p.Sources.(parser.ReconciliationSourceResolver)
 	if !ok {
-		return SourceRef{}, false, nil
+		return parser.SourceRef{}, false, nil
 	}
 	return resolver.SourceForReconciliation(ctx, path, project)
 }
 
 func (p *SourceSetProvider) SourceForReconciliationWithState(
-	ctx context.Context, path, project string, state ReconciliationSourceState,
-) (SourceRef, bool, error) {
-	resolver, ok := p.Sources.(ReconciliationSourceStateResolver)
+	ctx context.Context, path, project string, state parser.ReconciliationSourceState,
+) (parser.SourceRef, bool, error) {
+	resolver, ok := p.Sources.(parser.ReconciliationSourceStateResolver)
 	if !ok {
 		return p.SourceForReconciliation(ctx, path, project)
 	}
@@ -241,24 +238,24 @@ func (p *SourceSetProvider) SourceForReconciliationWithState(
 }
 
 func (p *SourceSetProvider) ReconciliationSourceState(ctx context.Context,
-	source SourceRef,
-) (ReconciliationSourceState, bool) {
-	provider, ok := p.Sources.(ReconciliationSourceStateProvider)
+	source parser.SourceRef,
+) (parser.ReconciliationSourceState, bool) {
+	provider, ok := p.Sources.(parser.ReconciliationSourceStateProvider)
 	if !ok {
-		return ReconciliationSourceState{}, false
+		return parser.ReconciliationSourceState{}, false
 	}
 	return provider.ReconciliationSourceState(ctx, source)
 }
 
 func (p *SourceSetProvider) ApplyReconciliationSourceState(ctx context.Context,
-	source *SourceRef, state ReconciliationSourceState,
+	source *parser.SourceRef, state parser.ReconciliationSourceState,
 ) error {
-	provider, ok := p.Sources.(ReconciliationSourceStateProvider)
+	provider, ok := p.Sources.(parser.ReconciliationSourceStateProvider)
 	if !ok {
 		if state.Version == 0 {
 			return nil
 		}
-		return UnsupportedProviderFeatureError{
+		return parser.UnsupportedProviderFeatureError{
 			Provider: p.Def.Type, Feature: "reconciliation source state",
 		}
 	}
@@ -268,7 +265,7 @@ func (p *SourceSetProvider) ApplyReconciliationSourceState(ctx context.Context,
 func (p *SourceSetProvider) ReconciliationMemberIdentity(
 	fullSessionID string,
 ) string {
-	resolver, ok := p.Sources.(ReconciliationMemberIdentityResolver)
+	resolver, ok := p.Sources.(parser.ReconciliationMemberIdentityResolver)
 	if !ok {
 		return ""
 	}
@@ -278,7 +275,7 @@ func (p *SourceSetProvider) ReconciliationMemberIdentity(
 func (p *SourceSetProvider) PersistentArchiveSource(
 	path string, fullSessionID string,
 ) (string, bool) {
-	resolver, ok := p.Sources.(PersistentArchiveSourceResolver)
+	resolver, ok := p.Sources.(parser.PersistentArchiveSourceResolver)
 	if !ok {
 		return "", false
 	}
@@ -301,7 +298,7 @@ func (p *SourceSetProvider) PersistentArchiveSource(
 // (Claude, Codex, Roocode, ...) and the engine should keep using the
 // existing size/mtime composite freshness path.
 func (p *SourceSetProvider) ComputeMultiFileStatHash(chatPath string) uint64 {
-	hasher, ok := p.Sources.(MultiFileStatHasher)
+	hasher, ok := p.Sources.(parser.MultiFileStatHasher)
 	if !ok {
 		return 0
 	}
@@ -313,9 +310,9 @@ func (p *SourceSetProvider) ComputeMultiFileStatHash(chatPath string) uint64 {
 // (roots, machine, path rewriter), so a base captures whatever config it needs
 // in a closure rather than threading it through a struct.
 type SourceSetFactory struct {
-	def   AgentDef
-	caps  Capabilities
-	build func(cfg ProviderConfig) SourceSet
+	def   parser.AgentDef
+	caps  parser.Capabilities
+	build func(cfg parser.ProviderConfig) SourceSet
 }
 
 // NewSourceSetFactory advertises StreamingDiscovery up front because every
@@ -323,41 +320,41 @@ type SourceSetFactory struct {
 // collecting source set: NewProvider downgrades the capability when the built
 // SourceSet does not implement StreamingDiscoverer.
 func NewSourceSetFactory(
-	def AgentDef,
-	caps Capabilities,
-	build func(cfg ProviderConfig) SourceSet,
-) ProviderFactory {
-	caps.Source.StreamingDiscovery = CapabilitySupported
+	def parser.AgentDef,
+	caps parser.Capabilities,
+	build func(cfg parser.ProviderConfig) SourceSet,
+) parser.ProviderFactory {
+	caps.Source.StreamingDiscovery = parser.CapabilitySupported
 	return SourceSetFactory{
-		def:   CloneAgentDef(def),
+		def:   parser.CloneAgentDef(def),
 		caps:  withWatchRootPlanningCapability(caps),
 		build: build,
 	}
 }
 
-func (f SourceSetFactory) Definition() AgentDef {
-	return CloneAgentDef(f.def)
+func (f SourceSetFactory) Definition() parser.AgentDef {
+	return parser.CloneAgentDef(f.def)
 }
 
-func (f SourceSetFactory) Capabilities() Capabilities {
+func (f SourceSetFactory) Capabilities() parser.Capabilities {
 	return f.caps
 }
 
-func (f SourceSetFactory) NewProvider(cfg ProviderConfig) Provider {
+func (f SourceSetFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
 	cfg = cfg.Clone()
 	sources := f.build(cfg)
 	caps := f.caps
-	if _, ok := sources.(StreamingDiscoverer); !ok {
-		caps.Source.StreamingDiscovery = CapabilityUnsupported
+	if _, ok := sources.(parser.StreamingDiscoverer); !ok {
+		caps.Source.StreamingDiscovery = parser.CapabilityUnsupported
 	}
-	if _, ok := sources.(ReconciliationSourceResolver); !ok {
-		caps.Source.SharedContainerSource = CapabilityUnsupported
+	if _, ok := sources.(parser.ReconciliationSourceResolver); !ok {
+		caps.Source.SharedContainerSource = parser.CapabilityUnsupported
 	}
-	if _, ok := sources.(StoredSourceHintScopeProvider); !ok {
-		caps.Source.StoredSourceHints = CapabilityUnsupported
+	if _, ok := sources.(parser.StoredSourceHintScopeProvider); !ok {
+		caps.Source.StoredSourceHints = parser.CapabilityUnsupported
 	}
 	return &SourceSetProvider{
-		Def:     CloneAgentDef(f.def),
+		Def:     parser.CloneAgentDef(f.def),
 		Caps:    caps,
 		Config:  cfg,
 		Sources: sources,

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Zed stores every thread in one shared SQLite database
@@ -17,29 +18,29 @@ import (
 // session per thread, addressed by "<db>::<threadID>" virtual paths. All
 // behavior is wired into the shared multi-session-container base via options.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewMultiSessionProviderFactory(
+	return sourceset.NewMultiSessionProviderFactory(
 		def,
 		zedProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.MultiSessionContainerSourceSet {
-			return parser.NewMultiSessionContainerSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.MultiSessionContainerSourceSet {
+			return sourceset.NewMultiSessionContainerSourceSet(
 				parser.AgentZed,
 				cfg.Roots,
-				parser.WithContainerDiscovery(zedDiscoverContainers),
-				parser.WithStreamingSourceDiscovery(zedDiscoverEach),
-				parser.WithWatchRoots(zedWatchRoots),
-				parser.WithChangedPathClassifier(zedClassifyPath),
-				parser.WithMemberLookup(zedFindMember),
-				parser.WithContextFingerprint(zedFingerprintSource),
-				parser.WithContextContainerParse(zedParseContainer),
-				parser.WithContextMemberParse(zedParseMember),
-				parser.WithMemberPresence(zedMemberPresent),
+				sourceset.WithContainerDiscovery(zedDiscoverContainers),
+				sourceset.WithStreamingSourceDiscovery(zedDiscoverEach),
+				sourceset.WithWatchRoots(zedWatchRoots),
+				sourceset.WithChangedPathClassifier(zedClassifyPath),
+				sourceset.WithMemberLookup(zedFindMember),
+				sourceset.WithContextFingerprint(zedFingerprintSource),
+				sourceset.WithContextContainerParse(zedParseContainer),
+				sourceset.WithContextMemberParse(zedParseMember),
+				sourceset.WithMemberPresence(zedMemberPresent),
 			)
 		},
 	)
 }
 
 func zedDiscoverEach(
-	ctx context.Context, root string, yield func(parser.MultiSessionMatch) error,
+	ctx context.Context, root string, yield func(sourceset.MultiSessionMatch) error,
 ) error {
 	containers := zedDiscoverContainers(root)
 	if len(containers) == 0 {
@@ -56,7 +57,7 @@ func zedDiscoverEach(
 		return wrapZedListingError(err)
 	}
 	return forEachZedThreadMeta(ctx, conn, dbPath, shape, func(meta ZedThreadMeta) error {
-		return yield(parser.MultiSessionMatch{
+		return yield(sourceset.MultiSessionMatch{
 			Path: meta.VirtualPath, Container: dbPath, MemberID: meta.RawID,
 		})
 	})
@@ -93,28 +94,28 @@ func zedWatchRoots(roots []string) []parser.WatchRoot {
 // a database delete (or its WAL sibling) still classifies for tombstones. A
 // bare "-shm" sibling event is rejected: the provider's own read connections
 // rewrite that file, so honoring it would make every scan schedule the next.
-func zedClassifyPath(root, path string, allowMissing bool) (parser.MultiSessionMatch, bool) {
-	return parser.ClassifySQLiteContainerPath(
+func zedClassifyPath(root, path string, allowMissing bool) (sourceset.MultiSessionMatch, bool) {
+	return sourceset.ClassifySQLiteContainerPath(
 		root, path, zedThreadsDBRelPath, allowMissing, true, parseZedVirtualPath,
 	)
 }
 
-func zedFindMember(ctx context.Context, root, rawID string) (parser.MultiSessionMatch, bool) {
+func zedFindMember(ctx context.Context, root, rawID string) (sourceset.MultiSessionMatch, bool) {
 	if root == "" || !parser.IsValidSessionID(rawID) {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	path := filepath.Join(root, zedThreadsDBRelPath)
 	if !ZedSQLiteSessionExists(ctx, path, rawID) {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
-	return parser.MultiSessionMatch{
+	return sourceset.MultiSessionMatch{
 		Path:      ZedSQLiteVirtualPath(path, rawID),
 		Container: path,
 		MemberID:  rawID,
 	}, true
 }
 
-func zedFingerprintSource(ctx context.Context, src parser.MultiSessionSource) (parser.SourceFingerprint, error) {
+func zedFingerprintSource(ctx context.Context, src sourceset.MultiSessionSource) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -150,7 +151,7 @@ func zedFingerprintSource(ctx context.Context, src parser.MultiSessionSource) (p
 	// Zed has no cheap per-thread content digest; legacy sync stored the
 	// physical DB hash on virtual thread rows while per-thread updated_at
 	// remained the mtime freshness signal.
-	hash, err := parser.HashJSONLSourceFileContext(ctx, src.Container)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, src.Container)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -161,7 +162,7 @@ func zedFingerprintSource(ctx context.Context, src parser.MultiSessionSource) (p
 	}, nil
 }
 
-func zedMemberPresent(ctx context.Context, src parser.MultiSessionSource) bool {
+func zedMemberPresent(ctx context.Context, src sourceset.MultiSessionSource) bool {
 	if src.MemberID == "" {
 		return parser.IsRegularFile(src.Container)
 	}
@@ -169,7 +170,7 @@ func zedMemberPresent(ctx context.Context, src parser.MultiSessionSource) bool {
 }
 
 func zedParseMember(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) (*parser.ParseResult, error) {
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
@@ -196,7 +197,7 @@ func zedParseMember(
 }
 
 func zedParseContainer(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, error) {
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
@@ -226,7 +227,7 @@ func zedParseContainer(
 	// fanned-out thread row, mirroring the legacy fan-out. Computed here rather
 	// than via the base's hash stamping because the value is the DB's own hash,
 	// not the request fingerprint.
-	dbHash, _ := parser.HashJSONLSourceFileContext(ctx, src.Container)
+	dbHash, _ := sourceset.HashJSONLSourceFileContext(ctx, src.Container)
 	results := make([]parser.ParseResult, 0, len(metas))
 	for _, meta := range metas {
 		result, err := parseZedThreadFromDBWithSchema(
@@ -258,7 +259,7 @@ func parseZedVirtualPath(path string) (string, string, bool) {
 }
 
 func zedProviderCapabilities() parser.Capabilities {
-	source := parser.MultiSessionContainerSourceCapabilities(
+	source := sourceset.MultiSessionContainerSourceCapabilities(
 		parser.CapabilitySupported,
 		parser.CapabilitySupported,
 	)

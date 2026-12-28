@@ -1,15 +1,17 @@
-package parser
+package sourceset
 
 import (
 	"context"
 	"os"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // jsonlParseFileFunc parses one discovered source file into zero or more
 // sessions plus the IDs of any sessions to exclude.
 type jsonlParseFileFunc func(
-	ctx context.Context, path string, req ParseRequest,
-) ([]ParseResult, []string, error)
+	ctx context.Context, path string, req parser.ParseRequest,
+) ([]parser.ParseResult, []string, error)
 
 // JSONLDiscoveryPreparation describes the configured root selected for traversal.
 // FullRoot distinguishes a whole-root request from a bounded descendant request;

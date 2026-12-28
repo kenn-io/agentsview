@@ -5,6 +5,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func collectParseEach(
@@ -12,7 +13,7 @@ func collectParseEach(
 ) (parser.ParseOutcome, []parser.ParseResultOutcome, error) {
 	t.Helper()
 	var got []parser.ParseResultOutcome
-	outcome, err := parser.ParseEach(t.Context(), provider, req, func(r parser.ParseResultOutcome) error {
+	outcome, err := sourceset.ParseEach(t.Context(), provider, req, func(r parser.ParseResultOutcome) error {
 		got = append(got, r)
 		return nil
 	})

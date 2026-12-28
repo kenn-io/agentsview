@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func writeCodeBuddyJSONL(tb testing.TB, path string, lines ...string) {
@@ -574,7 +575,7 @@ func TestCodeBuddyProviderWatchRootsAndScopedDiscovery(t *testing.T) {
 	var foundLegacy []string
 	err = p.(parser.ScopedStreamingDiscoverer).DiscoverScopesEach(scopedCtx, legacyPlan.Scopes, func(src parser.SourceRef) error {
 		foundLegacy = append(foundLegacy, src.DisplayPath)
-		assert.Equal(t, home, src.Opaque.(parser.JSONLSource).Root)
+		assert.Equal(t, home, src.Opaque.(sourceset.JSONLSource).Root)
 		return nil
 	})
 	require.NoError(t, err)

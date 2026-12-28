@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const (
@@ -540,7 +541,7 @@ func musePersonalIndexUpdates(ctx context.Context, path string, h musePersonalHe
 		return nil, err
 	}
 	index := filepath.Join(filepath.Dir(path), "sessions.json")
-	info, err := parser.SiblingMetadataFileInfoStrict(index)
+	info, err := sourceset.SiblingMetadataFileInfoStrict(index)
 	if err != nil || info == nil {
 		return nil, err
 	}

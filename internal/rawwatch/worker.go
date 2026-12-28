@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawupload"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -336,7 +337,7 @@ func sqliteReaderEvent(path string) bool {
 		return parser.IsRegularFile(dbPath)
 	}
 	if dbPath, ok := strings.CutSuffix(path, "-wal"); ok {
-		_, match := parser.SQLiteContainerPathForEvent(
+		_, match := sourceset.SQLiteContainerPathForEvent(
 			filepath.Dir(dbPath), path, filepath.Base(dbPath), true,
 		)
 		return !match

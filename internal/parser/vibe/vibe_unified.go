@@ -18,6 +18,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // The unified harness session store (store format
@@ -911,7 +912,7 @@ func vibeUnifiedFingerprint(ctx context.Context, sessionDir string) (parser.Sour
 		}
 		size += info.Size()
 		mtime = max(mtime, info.ModTime().UnixNano())
-		if err := parser.AddSiblingMetadataFingerprintPart(ctx, hash, filepath.Base(path), path, info); err != nil {
+		if err := sourceset.AddSiblingMetadataFingerprintPart(ctx, hash, filepath.Base(path), path, info); err != nil {
 			return parser.SourceFingerprint{}, err
 		}
 	}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parser/vscode"
 	"go.kenn.io/agentsview/internal/parser/windsurf"
 )
@@ -28,18 +29,18 @@ const (
 )
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewMultiSessionProviderFactory(def, traeProviderCapabilities(), func(cfg parser.ProviderConfig) parser.MultiSessionContainerSourceSet {
-		return parser.NewMultiSessionContainerSourceSet(parser.AgentTrae, cfg.Roots,
-			parser.WithContainerDiscovery(traeDiscoverContainers),
-			parser.WithStreamingSourceDiscovery(traeDiscoverEach),
-			parser.WithWatchRoots(traeWatchRoots),
-			parser.WithChangedPathClassifier(traeClassifyPath),
-			parser.WithMemberLookup(traeFindMember),
-			parser.WithContextFingerprint(traeFingerprintSource),
-			parser.WithContainerParseOutcome(traeParseContainerOutcome),
-			parser.WithContextMemberParse(traeParseMember),
-			parser.WithMemberPresence(traeMemberPresent),
-			parser.WithBatchMemberPresence(traeBatchMemberPresent),
+	return sourceset.NewMultiSessionProviderFactory(def, traeProviderCapabilities(), func(cfg parser.ProviderConfig) sourceset.MultiSessionContainerSourceSet {
+		return sourceset.NewMultiSessionContainerSourceSet(parser.AgentTrae, cfg.Roots,
+			sourceset.WithContainerDiscovery(traeDiscoverContainers),
+			sourceset.WithStreamingSourceDiscovery(traeDiscoverEach),
+			sourceset.WithWatchRoots(traeWatchRoots),
+			sourceset.WithChangedPathClassifier(traeClassifyPath),
+			sourceset.WithMemberLookup(traeFindMember),
+			sourceset.WithContextFingerprint(traeFingerprintSource),
+			sourceset.WithContainerParseOutcome(traeParseContainerOutcome),
+			sourceset.WithContextMemberParse(traeParseMember),
+			sourceset.WithMemberPresence(traeMemberPresent),
+			sourceset.WithBatchMemberPresence(traeBatchMemberPresent),
 		)
 	})
 }
@@ -47,7 +48,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 type traeDB struct{ path, project string }
 
 func traeDiscoverEach(
-	ctx context.Context, root string, yield func(parser.MultiSessionMatch) error,
+	ctx context.Context, root string, yield func(sourceset.MultiSessionMatch) error,
 ) error {
 	workspace := filepath.Join(filepath.Clean(root), "workspaceStorage")
 	if err := parser.StreamDirectoryEntries(ctx, workspace, func(entry os.DirEntry) error {
@@ -127,7 +128,7 @@ func traeWatchRoots(configured []string) []parser.WatchRoot {
 	return roots
 }
 
-func traeClassifyPath(root, path string, allowMissing bool) (parser.MultiSessionMatch, bool) {
+func traeClassifyPath(root, path string, allowMissing bool) (sourceset.MultiSessionMatch, bool) {
 	path = filepath.Clean(path)
 	if dbPath, id, ok := splitTraeVirtualPath(path); ok && traeDBBelongsToRoot(root, dbPath, !allowMissing) {
 		return traeMatch(dbPath, id), true
@@ -140,10 +141,10 @@ func traeClassifyPath(root, path string, allowMissing bool) (parser.MultiSession
 			return traeMatch(dbPath, ""), true
 		}
 	}
-	return parser.MultiSessionMatch{}, false
+	return sourceset.MultiSessionMatch{}, false
 }
 
-func traeMatch(dbPath, id string) parser.MultiSessionMatch {
+func traeMatch(dbPath, id string) sourceset.MultiSessionMatch {
 	project := "unknown"
 	if filepath.Base(filepath.Dir(dbPath)) != "globalStorage" {
 		project = traeWorkspaceProject(dbPath)
@@ -152,10 +153,10 @@ func traeMatch(dbPath, id string) parser.MultiSessionMatch {
 	if id != "" {
 		path = traeVirtualPath(dbPath, id)
 	}
-	return parser.MultiSessionMatch{Path: path, Container: dbPath, MemberID: id, ProjectHint: project}
+	return sourceset.MultiSessionMatch{Path: path, Container: dbPath, MemberID: id, ProjectHint: project}
 }
 
-func traeFindMember(ctx context.Context, root, rawID string) (parser.MultiSessionMatch, bool) {
+func traeFindMember(ctx context.Context, root, rawID string) (sourceset.MultiSessionMatch, bool) {
 	for _, db := range traeDBs(root) {
 		snapshot, err := traeLoadSessionSnapshot(ctx, db.path)
 		if err != nil {
@@ -165,10 +166,10 @@ func traeFindMember(ctx context.Context, root, rawID string) (parser.MultiSessio
 			return traeMatch(db.path, rawID), true
 		}
 	}
-	return parser.MultiSessionMatch{}, false
+	return sourceset.MultiSessionMatch{}, false
 }
 
-func traeFingerprintSource(ctx context.Context, src parser.MultiSessionSource) (parser.SourceFingerprint, error) {
+func traeFingerprintSource(ctx context.Context, src sourceset.MultiSessionSource) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -189,7 +190,7 @@ func traeFingerprintSource(ctx context.Context, src parser.MultiSessionSource) (
 }
 
 func traeParseContainerOutcome(ctx context.Context,
-	src parser.MultiSessionSource,
+	src sourceset.MultiSessionSource,
 	req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
 	if _, err := os.Stat(src.Container); err != nil {
@@ -207,7 +208,7 @@ func traeParseContainerOutcome(ctx context.Context,
 	}
 	state := classifyTraeLayout(src.Root, snapshot)
 	if state == traeLayoutUnsupported {
-		return parser.UnsupportedMultiSessionOutcome(), nil
+		return sourceset.UnsupportedMultiSessionOutcome(), nil
 	}
 	if !snapshot.authoritative {
 		return parser.ParseOutcome{
@@ -244,7 +245,7 @@ func traeParseContainerOutcome(ctx context.Context,
 }
 
 func traeParseMember(ctx context.Context,
-	src parser.MultiSessionSource,
+	src sourceset.MultiSessionSource,
 	req parser.ParseRequest,
 ) (*parser.ParseResult, error) {
 	snapshot, err := traeLoadSessionSnapshot(ctx, src.Container)
@@ -268,7 +269,7 @@ func traeParseMember(ctx context.Context,
 	return result, nil
 }
 
-func traeParseRecord(src parser.MultiSessionSource, record traeSessionRecord, req parser.ParseRequest) (*parser.ParseResult, error) {
+func traeParseRecord(src sourceset.MultiSessionSource, record traeSessionRecord, req parser.ParseRequest) (*parser.ParseResult, error) {
 	sess, msgs := parseTraeSessionRecord(
 		record.Session,
 		req.Source.ProjectHint,
@@ -282,7 +283,7 @@ func traeParseRecord(src parser.MultiSessionSource, record traeSessionRecord, re
 	return &parser.ParseResult{Session: *sess, Messages: msgs}, nil
 }
 
-func traeMemberPresent(ctx context.Context, src parser.MultiSessionSource) bool {
+func traeMemberPresent(ctx context.Context, src sourceset.MultiSessionSource) bool {
 	if src.MemberID == "" {
 		return parser.IsRegularFile(src.Container)
 	}
@@ -301,8 +302,8 @@ func traeMemberPresent(ctx context.Context, src parser.MultiSessionSource) bool 
 }
 
 func traeBatchMemberPresent(ctx context.Context,
-	container parser.MultiSessionSource,
-	members []parser.MultiSessionSource,
+	container sourceset.MultiSessionSource,
+	members []sourceset.MultiSessionSource,
 ) map[string]bool {
 	present := make(map[string]bool, len(members))
 	snapshot, err := traeLoadSessionSnapshot(ctx, container.Container)
@@ -681,7 +682,7 @@ func traeSourceHash(ctx context.Context, path, manifest string) (string, error) 
 	_, _ = h.Write([]byte(value))
 	_, _ = h.Write([]byte{0})
 	if manifest != "" && parser.IsRegularFile(manifest) {
-		hash, err := parser.HashJSONLSourceFileContext(ctx, manifest)
+		hash, err := sourceset.HashJSONLSourceFileContext(ctx, manifest)
 		if err != nil {
 			return "", err
 		}
@@ -702,7 +703,7 @@ func traeRecordHash(raw, projectHint string) string {
 
 func traeProviderCapabilities() parser.Capabilities {
 	caps := windsurf.WindsurfProviderCapabilities()
-	caps.Source = parser.MultiSessionContainerSourceCapabilities(parser.CapabilitySupported, parser.CapabilitySupported)
+	caps.Source = sourceset.MultiSessionContainerSourceCapabilities(parser.CapabilitySupported, parser.CapabilitySupported)
 	caps.Source.PersistentArchive = parser.CapabilitySupported
 	caps.Source.CompositeFingerprint = parser.CapabilitySupported
 	caps.Content.AggregateUsageEvents = parser.CapabilityUnsupported

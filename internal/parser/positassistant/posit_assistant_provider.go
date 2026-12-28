@@ -16,6 +16,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Posit Assistant (posit-dev/assistant) persists one directory per
@@ -173,7 +174,7 @@ type positAssistantSourceSet struct {
 }
 
 func newPositAssistantSourceSet(roots []string) positAssistantSourceSet {
-	return positAssistantSourceSet{roots: parser.CleanJSONLRoots(roots)}
+	return positAssistantSourceSet{roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func (s positAssistantSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -510,14 +511,14 @@ func (s positAssistantSourceSet) workspaceManifestForSource(
 // re-emit sources. The sidecar is included because idle sessions receive
 // keepalive appends with no transcript change.
 func positAssistantSourceHash(ctx context.Context, convPath, lmPath, uePath, wsPath string) (string, error) {
-	hash, err := parser.HashJSONLSourceFileContext(ctx, convPath)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, convPath)
 	if err != nil {
 		return "", err
 	}
 	combined := "conversation\x00" + hash
 	composite := false
 	if parser.IsRegularFile(lmPath) {
-		lmHash, err := parser.HashJSONLSourceFileContext(ctx, lmPath)
+		lmHash, err := sourceset.HashJSONLSourceFileContext(ctx, lmPath)
 		if err != nil {
 			return "", err
 		}
@@ -525,7 +526,7 @@ func positAssistantSourceHash(ctx context.Context, convPath, lmPath, uePath, wsP
 		composite = true
 	}
 	if parser.IsRegularFile(uePath) {
-		ueHash, err := parser.HashJSONLSourceFileContext(ctx, uePath)
+		ueHash, err := sourceset.HashJSONLSourceFileContext(ctx, uePath)
 		if err != nil {
 			return "", err
 		}
@@ -533,7 +534,7 @@ func positAssistantSourceHash(ctx context.Context, convPath, lmPath, uePath, wsP
 		composite = true
 	}
 	if wsPath != "" && parser.IsRegularFile(wsPath) {
-		wsHash, err := parser.HashJSONLSourceFileContext(ctx, wsPath)
+		wsHash, err := sourceset.HashJSONLSourceFileContext(ctx, wsPath)
 		if err != nil {
 			return "", err
 		}

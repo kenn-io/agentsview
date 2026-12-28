@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // multi_session_container.go provides a reusable source-set, provider, and
@@ -30,7 +32,7 @@ type MultiSessionSource struct {
 	MemberID  string
 	// DiscoveryFingerprint is the member snapshot captured during discovery.
 	// Path-only sources leave it nil and resolve their fingerprint on demand.
-	DiscoveryFingerprint *SourceFingerprint
+	DiscoveryFingerprint *parser.SourceFingerprint
 }
 
 // MultiSessionMatch is what a classifier or member lookup resolves to: the
@@ -44,7 +46,7 @@ type MultiSessionMatch struct {
 	ReconciliationIdentity string
 	ProjectHint            string
 	DiscoveryMTimeNS       int64
-	DiscoveryFingerprint   *SourceFingerprint
+	DiscoveryFingerprint   *parser.SourceFingerprint
 }
 
 // MultiSessionMemberToken is one member's virtual path, raw ID, and cheap
@@ -104,11 +106,11 @@ func sqliteContainerUnderRoot(
 ) bool {
 	root = filepath.Clean(root)
 	dbPath = filepath.Clean(dbPath)
-	rel, ok := RelUnder(root, dbPath)
+	rel, ok := parser.RelUnder(root, dbPath)
 	if !ok || filepath.ToSlash(rel) != dbRelPath {
 		return false
 	}
-	return !requireRegular || IsRegularFile(dbPath)
+	return !requireRegular || parser.IsRegularFile(dbPath)
 }
 
 // SQLiteContainerPathForEvent ignores frameless WALs because SQLite readers create them.
@@ -120,7 +122,7 @@ func SQLiteContainerPathForEvent(
 	if rejectShmSiblingEvents && strings.HasSuffix(path, "-shm") {
 		return "", false
 	}
-	rel, ok := RelUnder(root, path)
+	rel, ok := parser.RelUnder(root, path)
 	if !ok {
 		return "", false
 	}
@@ -130,8 +132,8 @@ func SQLiteContainerPathForEvent(
 		(filepath.ToSlash(filepath.Dir(rel)) == dbDir &&
 			strings.HasPrefix(filepath.Base(rel), dbBase+"-")) {
 		dbPath := filepath.Join(root, filepath.FromSlash(dbRelPath))
-		if strings.HasSuffix(path, "-wal") && !SqliteWALHasFrames(path) &&
-			IsRegularFile(dbPath) {
+		if strings.HasSuffix(path, "-wal") && !parser.SqliteWALHasFrames(path) &&
+			parser.IsRegularFile(dbPath) {
 			return "", false
 		}
 		return dbPath, true
@@ -150,7 +152,7 @@ type MultiSessionConfig struct {
 	discoverSources func(root string) []MultiSessionMatch
 	DiscoverEach    func(context.Context, string, func(MultiSessionMatch) error) error
 	// WatchRoots returns the provider WatchPlan roots for the configured roots.
-	WatchRoots func(roots []string) []WatchRoot
+	WatchRoots func(roots []string) []parser.WatchRoot
 	// ClassifyPath maps a stored or changed path to its container/member.
 	// allowMissing relaxes existence checks so a deleted container (or a sibling
 	// such as a SQLite WAL file) still classifies for changed-path tombstones.
@@ -171,24 +173,24 @@ type MultiSessionConfig struct {
 	storedPathFallback func(root, path string) (MultiSessionMatch, bool)
 	// fingerprint returns the source freshness fingerprint (Size/MTime/Hash);
 	// the base supplies the Key.
-	fingerprint        func(src MultiSessionSource) (SourceFingerprint, error)
-	FingerprintContext func(context.Context, MultiSessionSource) (SourceFingerprint, error)
+	fingerprint        func(src MultiSessionSource) (parser.SourceFingerprint, error)
+	FingerprintContext func(context.Context, MultiSessionSource) (parser.SourceFingerprint, error)
 	// parseContainerOutcome optionally builds the full container outcome
 	// directly, for providers that need container-level completeness or
 	// no-session semantics beyond a flat []ParseResult.
-	parseContainerOutcome func(ctx context.Context, src MultiSessionSource, req ParseRequest) (ParseOutcome, error)
+	parseContainerOutcome func(ctx context.Context, src MultiSessionSource, req parser.ParseRequest) (parser.ParseOutcome, error)
 	// parseContainer parses every member of a container into one result each.
 	// The full ParseRequest is passed so a closure can read req.Machine and
 	// per-request hints such as req.Source.ProjectHint.
-	parseContainer        func(src MultiSessionSource, req ParseRequest) ([]ParseResult, error)
-	parseContainerContext func(context.Context, MultiSessionSource, ParseRequest) ([]ParseResult, error)
+	parseContainer        func(src MultiSessionSource, req parser.ParseRequest) ([]parser.ParseResult, error)
+	parseContainerContext func(context.Context, MultiSessionSource, parser.ParseRequest) ([]parser.ParseResult, error)
 	// parseContainerEach parses one member at a time, handing each result to
 	// yield before reading the next; a yield error stops the parse and is
 	// returned unchanged.
-	parseContainerEach func(context.Context, MultiSessionSource, ParseRequest, func(ParseResult) error) error
+	parseContainerEach func(context.Context, MultiSessionSource, parser.ParseRequest, func(parser.ParseResult) error) error
 	// parseMember parses a single member; a nil result is a clean no-session.
-	parseMember        func(src MultiSessionSource, req ParseRequest) (*ParseResult, error)
-	parseMemberContext func(context.Context, MultiSessionSource, ParseRequest) (*ParseResult, error)
+	parseMember        func(src MultiSessionSource, req parser.ParseRequest) (*parser.ParseResult, error)
+	parseMemberContext func(context.Context, MultiSessionSource, parser.ParseRequest) (*parser.ParseResult, error)
 	// memberPresent reports whether a source still exists for RequireFreshSource
 	// lookups. Optional; the default treats every source as present.
 	MemberPresent func(ctx context.Context, src MultiSessionSource) bool
@@ -218,23 +220,23 @@ type MultiSessionConfig struct {
 type MultiSessionOption func(*MultiSessionConfig)
 
 func MultiSessionContainerSourceCapabilities(
-	compositeFingerprint CapabilitySupport,
-	storedSourceHints CapabilitySupport,
-) SourceCapabilities {
-	return SourceCapabilities{
-		DiscoverSources:       CapabilitySupported,
-		StreamingDiscovery:    CapabilitySupported,
-		WatchSources:          CapabilitySupported,
-		ClassifyChangedPath:   CapabilitySupported,
+	compositeFingerprint parser.CapabilitySupport,
+	storedSourceHints parser.CapabilitySupport,
+) parser.SourceCapabilities {
+	return parser.SourceCapabilities{
+		DiscoverSources:       parser.CapabilitySupported,
+		StreamingDiscovery:    parser.CapabilitySupported,
+		WatchSources:          parser.CapabilitySupported,
+		ClassifyChangedPath:   parser.CapabilitySupported,
 		StoredSourceHints:     storedSourceHints,
-		FindSource:            CapabilitySupported,
+		FindSource:            parser.CapabilitySupported,
 		CompositeFingerprint:  compositeFingerprint,
-		IncrementalAppend:     CapabilityNotApplicable,
-		MultiSessionSource:    CapabilitySupported,
-		SharedContainerSource: CapabilitySupported,
-		PerSessionErrors:      CapabilityNotApplicable,
-		ExcludedSessions:      CapabilityNotApplicable,
-		ForceReplaceOnParse:   CapabilitySupported,
+		IncrementalAppend:     parser.CapabilityNotApplicable,
+		MultiSessionSource:    parser.CapabilitySupported,
+		SharedContainerSource: parser.CapabilitySupported,
+		PerSessionErrors:      parser.CapabilityNotApplicable,
+		ExcludedSessions:      parser.CapabilityNotApplicable,
+		ForceReplaceOnParse:   parser.CapabilitySupported,
 	}
 }
 
@@ -254,7 +256,7 @@ func WithStreamingSourceDiscovery(
 	return func(c *MultiSessionConfig) { c.DiscoverEach = fn }
 }
 
-func WithWatchRoots(fn func(roots []string) []WatchRoot) MultiSessionOption {
+func WithWatchRoots(fn func(roots []string) []parser.WatchRoot) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.WatchRoots = fn }
 }
 
@@ -287,49 +289,49 @@ func WithStoredPathFallback(
 }
 
 func WithFingerprint(
-	fn func(src MultiSessionSource) (SourceFingerprint, error),
+	fn func(src MultiSessionSource) (parser.SourceFingerprint, error),
 ) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.fingerprint = fn }
 }
 
 func WithContextFingerprint(
-	fn func(context.Context, MultiSessionSource) (SourceFingerprint, error),
+	fn func(context.Context, MultiSessionSource) (parser.SourceFingerprint, error),
 ) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.FingerprintContext = fn }
 }
 
 func WithContainerParse(
-	fn func(src MultiSessionSource, req ParseRequest) ([]ParseResult, error),
+	fn func(src MultiSessionSource, req parser.ParseRequest) ([]parser.ParseResult, error),
 ) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.parseContainer = fn }
 }
 
 func WithContextContainerParse(
-	fn func(context.Context, MultiSessionSource, ParseRequest) ([]ParseResult, error),
+	fn func(context.Context, MultiSessionSource, parser.ParseRequest) ([]parser.ParseResult, error),
 ) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.parseContainerContext = fn }
 }
 
 func WithContextContainerParseEach(
-	fn func(context.Context, MultiSessionSource, ParseRequest, func(ParseResult) error) error,
+	fn func(context.Context, MultiSessionSource, parser.ParseRequest, func(parser.ParseResult) error) error,
 ) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.parseContainerEach = fn }
 }
 
 func WithContainerParseOutcome(
-	fn func(ctx context.Context, src MultiSessionSource, req ParseRequest) (ParseOutcome, error),
+	fn func(ctx context.Context, src MultiSessionSource, req parser.ParseRequest) (parser.ParseOutcome, error),
 ) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.parseContainerOutcome = fn }
 }
 
 func WithMemberParse(
-	fn func(src MultiSessionSource, req ParseRequest) (*ParseResult, error),
+	fn func(src MultiSessionSource, req parser.ParseRequest) (*parser.ParseResult, error),
 ) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.parseMember = fn }
 }
 
 func WithContextMemberParse(
-	fn func(context.Context, MultiSessionSource, ParseRequest) (*ParseResult, error),
+	fn func(context.Context, MultiSessionSource, parser.ParseRequest) (*parser.ParseResult, error),
 ) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.parseMemberContext = fn }
 }
@@ -365,7 +367,7 @@ func WithContainerHashStamping() MultiSessionOption {
 }
 
 func NewMultiSessionContainerSourceSet(
-	agent AgentType,
+	agent parser.AgentType,
 	roots []string,
 	opts ...MultiSessionOption,
 ) MultiSessionContainerSourceSet {
@@ -399,7 +401,7 @@ func NewMultiSessionContainerSourceSet(
 }
 
 type MultiSessionContainerSourceSet struct {
-	Agent AgentType
+	Agent parser.AgentType
 	Roots []string
 	Cfg   MultiSessionConfig
 }
@@ -419,7 +421,7 @@ func (s MultiSessionContainerSourceSet) ReconciliationContainer(
 ) (string, bool) {
 	for _, root := range s.Roots {
 		spellings := []string{root}
-		if abs := CleanReconciliationScopeRoot(root); abs != filepath.Clean(root) {
+		if abs := parser.CleanReconciliationScopeRoot(root); abs != filepath.Clean(root) {
 			spellings = append(spellings, abs)
 		}
 		for _, spelling := range spellings {
@@ -452,8 +454,8 @@ func (s MultiSessionContainerSourceSet) StoredMemberFreshnessContainer(
 
 func (s MultiSessionContainerSourceSet) Discover(
 	ctx context.Context,
-) ([]SourceRef, error) {
-	var sources []SourceRef
+) ([]parser.SourceRef, error) {
+	var sources []parser.SourceRef
 	seen := make(map[string]struct{})
 	for _, root := range s.Roots {
 		if err := ctx.Err(); err != nil {
@@ -461,16 +463,16 @@ func (s MultiSessionContainerSourceSet) Discover(
 		}
 		for _, match := range s.discoverMatches(root) {
 			if match.Path != "" {
-				AddJSONLSource(s.SourceRef(root, match), &sources, seen)
+				parser.AddJSONLSource(s.SourceRef(root, match), &sources, seen)
 			}
 		}
 	}
-	SortJSONLSources(sources)
+	parser.SortJSONLSources(sources)
 	return sources, nil
 }
 
 func (s MultiSessionContainerSourceSet) DiscoverEach(
-	ctx context.Context, yield func(SourceRef) error,
+	ctx context.Context, yield func(parser.SourceRef) error,
 ) error {
 	for _, root := range s.Roots {
 		if err := ctx.Err(); err != nil {
@@ -525,14 +527,14 @@ func (s MultiSessionContainerSourceSet) discoverMatches(
 
 func (s MultiSessionContainerSourceSet) WatchPlan(
 	context.Context,
-) (WatchPlan, error) {
-	return WatchPlan{Roots: s.Cfg.WatchRoots(s.Roots)}, nil
+) (parser.WatchPlan, error) {
+	return parser.WatchPlan{Roots: s.Cfg.WatchRoots(s.Roots)}, nil
 }
 
 func (s MultiSessionContainerSourceSet) SourcesForChangedPath(
 	ctx context.Context,
-	req ChangedPathRequest,
-) ([]SourceRef, error) {
+	req parser.ChangedPathRequest,
+) ([]parser.SourceRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -549,10 +551,10 @@ func (s MultiSessionContainerSourceSet) SourcesForChangedPath(
 		if listed {
 			return append(members, tombstones...), nil
 		}
-		sources := make([]SourceRef, 0, 1+len(tombstones))
+		sources := make([]parser.SourceRef, 0, 1+len(tombstones))
 		if req.EventKind != "remove" ||
 			len(tombstones) == 0 ||
-			IsRegularFile(match.Container) {
+			parser.IsRegularFile(match.Container) {
 			sources = append(sources, s.SourceRef(root, match))
 		}
 		sources = append(sources, tombstones...)
@@ -562,17 +564,17 @@ func (s MultiSessionContainerSourceSet) SourcesForChangedPath(
 }
 
 func (s MultiSessionContainerSourceSet) StoredSourceHintScopes(
-	req ChangedPathRequest,
-) []StoredSourceHintScope {
+	req parser.ChangedPathRequest,
+) []parser.StoredSourceHintScope {
 	for _, root := range s.Roots {
 		match, ok := s.Cfg.ClassifyPath(root, req.Path, true)
 		if !ok || match.Container == "" {
 			continue
 		}
 		if match.MemberID != "" && match.Path != "" {
-			return []StoredSourceHintScope{{Path: match.Path}}
+			return []parser.StoredSourceHintScope{{Path: match.Path}}
 		}
-		return []StoredSourceHintScope{{
+		return []parser.StoredSourceHintScope{{
 			Path: match.Container, IncludeVirtualMembers: true,
 		}}
 	}
@@ -581,9 +583,9 @@ func (s MultiSessionContainerSourceSet) StoredSourceHintScopes(
 
 func (s MultiSessionContainerSourceSet) SourceForReconciliation(
 	ctx context.Context, path, project string,
-) (SourceRef, bool, error) {
+) (parser.SourceRef, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return SourceRef{}, false, err
+		return parser.SourceRef{}, false, err
 	}
 	for _, root := range s.Roots {
 		match, ok := s.Cfg.ClassifyPath(root, path, false)
@@ -596,23 +598,23 @@ func (s MultiSessionContainerSourceSet) SourceForReconciliation(
 		if s.Cfg.ReconciliationIdentity != nil {
 			identity, err := s.Cfg.ReconciliationIdentity(ctx, match)
 			if err != nil {
-				return SourceRef{}, false, err
+				return parser.SourceRef{}, false, err
 			}
 			match.ReconciliationIdentity = identity
 		}
 		return s.SourceRef(root, match), true, nil
 	}
-	return SourceRef{}, false, nil
+	return parser.SourceRef{}, false, nil
 }
 
 func (s MultiSessionContainerSourceSet) PersistentArchiveSource(
 	path string, fullSessionID string,
 ) (string, bool) {
-	def, ok := AgentByType(s.Agent)
+	def, ok := parser.AgentByType(s.Agent)
 	if !ok {
 		return "", false
 	}
-	rawSessionID := ProviderRawSessionIDFromFull(def, fullSessionID)
+	rawSessionID := parser.ProviderRawSessionIDFromFull(def, fullSessionID)
 	for _, root := range s.Roots {
 		match, ok := s.Cfg.ClassifyPath(root, path, true)
 		if ok && match.MemberID != "" && match.MemberID == rawSessionID &&
@@ -645,12 +647,12 @@ func (s MultiSessionContainerSourceSet) changedPathTombstones(ctx context.Contex
 	root string,
 	changed MultiSessionMatch,
 	storedPaths []string,
-) []SourceRef {
+) []parser.SourceRef {
 	if changed.MemberID != "" || changed.Container == "" {
 		return nil
 	}
-	containerExists := IsRegularFile(changed.Container)
-	var tombstones []SourceRef
+	containerExists := parser.IsRegularFile(changed.Container)
+	var tombstones []parser.SourceRef
 	seen := make(map[string]struct{})
 	var members []MultiSessionMatch
 	for _, stored := range storedPaths {
@@ -658,7 +660,7 @@ func (s MultiSessionContainerSourceSet) changedPathTombstones(ctx context.Contex
 		if !ok || match.MemberID == "" {
 			continue
 		}
-		if !SamePath(match.Container, changed.Container) {
+		if !parser.SamePath(match.Container, changed.Container) {
 			continue
 		}
 		if !containerExists {
@@ -666,7 +668,7 @@ func (s MultiSessionContainerSourceSet) changedPathTombstones(ctx context.Contex
 				continue
 			}
 			if current, ok := s.Cfg.FindMember(ctx, root, match.MemberID); ok &&
-				!SamePath(current.Container, match.Container) {
+				!parser.SamePath(current.Container, match.Container) {
 				if _, dup := seen[current.Path]; dup {
 					continue
 				}
@@ -705,19 +707,19 @@ func (s MultiSessionContainerSourceSet) changedPathTombstones(ctx context.Contex
 // listing or pager. Suppressed rows alone count as an empty stored side.
 func (s MultiSessionContainerSourceSet) changedTokenMembers(
 	ctx context.Context, root string, match MultiSessionMatch,
-	req ChangedPathRequest,
-) ([]SourceRef, bool, error) {
+	req parser.ChangedPathRequest,
+) ([]parser.SourceRef, bool, error) {
 	if s.Cfg.memberTokens == nil || !req.AllowWatermarkOnlySources ||
 		req.StoredMemberFreshnessPage == nil || match.MemberID != "" ||
 		match.Container == "" || req.EventKind == "remove" ||
-		!IsRegularFile(match.Container) {
+		!parser.IsRegularFile(match.Container) {
 		return nil, false, nil
 	}
 	cursor, found, err := FirstUnsuppressedStoredPage(ctx, req.StoredMemberFreshnessPage)
 	if err != nil || !found {
 		return nil, false, ctx.Err()
 	}
-	var sources []SourceRef
+	var sources []parser.SourceRef
 	err = s.Cfg.memberTokens(ctx, match.toSource(root),
 		func(member MultiSessionMemberToken) error {
 			row, ok, err := cursor.Lookup(ctx, member.Path)
@@ -740,7 +742,7 @@ func (s MultiSessionContainerSourceSet) changedTokenMembers(
 	return sources, true, nil
 }
 
-func SkipStoredTokenMember(row StoredMemberFreshness, found bool, token string, force bool, storedToken func(string) (string, bool)) bool {
+func SkipStoredTokenMember(row parser.StoredMemberFreshness, found bool, token string, force bool, storedToken func(string) (string, bool)) bool {
 	if !found {
 		return false
 	}
@@ -758,7 +760,7 @@ func SkipStoredTokenMember(row StoredMemberFreshness, found bool, token string, 
 // a row that is not Suppressed turns up. It returns a cursor positioned at the
 // start of the stored side, reusing the first page when that page holds one.
 func FirstUnsuppressedStoredPage(
-	ctx context.Context, pager StoredMemberFreshnessPager,
+	ctx context.Context, pager parser.StoredMemberFreshnessPager,
 ) (StoredMemberFreshnessCursor, bool, error) {
 	after := ""
 	for {
@@ -821,10 +823,10 @@ func multiSessionMatchOwnsContainer(
 
 func (s MultiSessionContainerSourceSet) FindSource(
 	ctx context.Context,
-	req FindSourceRequest,
-) (SourceRef, bool, error) {
+	req parser.FindSourceRequest,
+) (parser.SourceRef, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return SourceRef{}, false, err
+		return parser.SourceRef{}, false, err
 	}
 	for _, path := range []string{req.StoredFilePath, req.FingerprintKey} {
 		if path == "" {
@@ -856,31 +858,31 @@ func (s MultiSessionContainerSourceSet) FindSource(
 		}
 	}
 	if req.RawSessionID == "" {
-		return SourceRef{}, false, nil
+		return parser.SourceRef{}, false, nil
 	}
 	for _, root := range s.Roots {
 		if err := ctx.Err(); err != nil {
-			return SourceRef{}, false, err
+			return parser.SourceRef{}, false, err
 		}
 		if match, ok := s.Cfg.FindMember(ctx, root, req.RawSessionID); ok {
 			return s.SourceRef(root, match), true, nil
 		}
 	}
-	return SourceRef{}, false, nil
+	return parser.SourceRef{}, false, nil
 }
 
 func (s MultiSessionContainerSourceSet) Fingerprint(
 	ctx context.Context,
-	source SourceRef,
-) (SourceFingerprint, error) {
+	source parser.SourceRef,
+) (parser.SourceFingerprint, error) {
 	if err := ctx.Err(); err != nil {
-		return SourceFingerprint{}, err
+		return parser.SourceFingerprint{}, err
 	}
 	src, ok := s.SourceFromRef(source)
 	if !ok {
-		return SourceFingerprint{}, fmt.Errorf("%s source path unavailable", s.Agent)
+		return parser.SourceFingerprint{}, fmt.Errorf("%s source path unavailable", s.Agent)
 	}
-	var fingerprint SourceFingerprint
+	var fingerprint parser.SourceFingerprint
 	var err error
 	if s.Cfg.FingerprintContext != nil {
 		fingerprint, err = s.Cfg.FingerprintContext(ctx, src)
@@ -890,12 +892,12 @@ func (s MultiSessionContainerSourceSet) Fingerprint(
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) &&
 			multiSessionSourceOwnsContainer(src) {
-			fingerprint = SourceFingerprint{}
+			fingerprint = parser.SourceFingerprint{}
 		} else {
-			return SourceFingerprint{}, err
+			return parser.SourceFingerprint{}, err
 		}
 	}
-	fingerprint.Key = FirstNonEmptyJSONLString(
+	fingerprint.Key = parser.FirstNonEmptyJSONLString(
 		source.FingerprintKey, source.Key, src.Path,
 	)
 	return fingerprint, nil
@@ -904,12 +906,12 @@ func (s MultiSessionContainerSourceSet) Fingerprint(
 // parseInto parses src and hands every result to yield in order. The returned
 // outcome carries the source-level fields and no Results.
 func (s MultiSessionContainerSourceSet) parseInto(
-	ctx context.Context, src MultiSessionSource, req ParseRequest,
-	yield func(ParseResultOutcome) error,
-) (ParseOutcome, error) {
+	ctx context.Context, src MultiSessionSource, req parser.ParseRequest,
+	yield func(parser.ParseResultOutcome) error,
+) (parser.ParseOutcome, error) {
 	fingerprintHash := req.Fingerprint.Hash
 	if src.MemberID != "" {
-		var result *ParseResult
+		var result *parser.ParseResult
 		var err error
 		if s.Cfg.parseMemberContext != nil {
 			result, err = s.Cfg.parseMemberContext(ctx, src, req)
@@ -917,7 +919,7 @@ func (s MultiSessionContainerSourceSet) parseInto(
 			result, err = s.Cfg.parseMember(src, req)
 		}
 		if err != nil {
-			return ParseOutcome{}, err
+			return parser.ParseOutcome{}, err
 		}
 		if result == nil {
 			return s.SkipOutcome(src), nil
@@ -927,13 +929,13 @@ func (s MultiSessionContainerSourceSet) parseInto(
 		if result.Session.File.Hash == "" && fingerprintHash != "" {
 			result.Session.File.Hash = fingerprintHash
 		}
-		if err := yield(ParseResultOutcome{
+		if err := yield(parser.ParseResultOutcome{
 			Result:      *result,
-			DataVersion: DataVersionCurrent,
+			DataVersion: parser.DataVersionCurrent,
 		}); err != nil {
-			return ParseOutcome{}, err
+			return parser.ParseOutcome{}, err
 		}
-		return ParseOutcome{
+		return parser.ParseOutcome{
 			ResultSetComplete: true,
 			ForceReplace:      true,
 		}, nil
@@ -942,14 +944,14 @@ func (s MultiSessionContainerSourceSet) parseInto(
 	if s.Cfg.parseContainerOutcome != nil {
 		outcome, err := s.Cfg.parseContainerOutcome(ctx, src, req)
 		if err != nil {
-			return ParseOutcome{}, err
+			return parser.ParseOutcome{}, err
 		}
 		for i := range outcome.Results {
 			if fingerprintHash != "" && s.Cfg.stampContainerHash {
 				outcome.Results[i].Result.Session.File.Hash = fingerprintHash
 			}
 			if err := yield(outcome.Results[i]); err != nil {
-				return ParseOutcome{}, err
+				return parser.ParseOutcome{}, err
 			}
 		}
 		outcome.Results = nil
@@ -958,29 +960,29 @@ func (s MultiSessionContainerSourceSet) parseInto(
 
 	if s.Cfg.parseContainerEach != nil {
 		yielded := 0
-		err := s.Cfg.parseContainerEach(ctx, src, req, func(r ParseResult) error {
+		err := s.Cfg.parseContainerEach(ctx, src, req, func(r parser.ParseResult) error {
 			if fingerprintHash != "" && s.Cfg.stampContainerHash {
 				r.Session.File.Hash = fingerprintHash
 			}
 			yielded++
-			return yield(ParseResultOutcome{
+			return yield(parser.ParseResultOutcome{
 				Result:      r,
-				DataVersion: DataVersionCurrent,
+				DataVersion: parser.DataVersionCurrent,
 			})
 		})
 		if err != nil {
-			return ParseOutcome{}, err
+			return parser.ParseOutcome{}, err
 		}
 		if yielded == 0 {
 			return s.SkipOutcome(src), nil
 		}
-		return ParseOutcome{
+		return parser.ParseOutcome{
 			ResultSetComplete: true,
 			ForceReplace:      true,
 		}, nil
 	}
 
-	var results []ParseResult
+	var results []parser.ParseResult
 	var err error
 	if s.Cfg.parseContainerContext != nil {
 		results, err = s.Cfg.parseContainerContext(ctx, src, req)
@@ -988,7 +990,7 @@ func (s MultiSessionContainerSourceSet) parseInto(
 		results, err = s.Cfg.parseContainer(src, req)
 	}
 	if err != nil {
-		return ParseOutcome{}, err
+		return parser.ParseOutcome{}, err
 	}
 	if len(results) == 0 {
 		return s.SkipOutcome(src), nil
@@ -997,38 +999,38 @@ func (s MultiSessionContainerSourceSet) parseInto(
 		if fingerprintHash != "" && s.Cfg.stampContainerHash {
 			results[i].Session.File.Hash = fingerprintHash
 		}
-		if err := yield(ParseResultOutcome{
+		if err := yield(parser.ParseResultOutcome{
 			Result:      results[i],
-			DataVersion: DataVersionCurrent,
+			DataVersion: parser.DataVersionCurrent,
 		}); err != nil {
-			return ParseOutcome{}, err
+			return parser.ParseOutcome{}, err
 		}
 	}
-	return ParseOutcome{
+	return parser.ParseOutcome{
 		ResultSetComplete: true,
 		ForceReplace:      true,
 	}, nil
 }
 
 func (s MultiSessionContainerSourceSet) parse(
-	ctx context.Context, src MultiSessionSource, req ParseRequest,
-) (ParseOutcome, error) {
-	var results []ParseResultOutcome
-	outcome, err := s.parseInto(ctx, src, req, func(r ParseResultOutcome) error {
+	ctx context.Context, src MultiSessionSource, req parser.ParseRequest,
+) (parser.ParseOutcome, error) {
+	var results []parser.ParseResultOutcome
+	outcome, err := s.parseInto(ctx, src, req, func(r parser.ParseResultOutcome) error {
 		results = append(results, r)
 		return nil
 	})
 	if err != nil {
-		return ParseOutcome{}, err
+		return parser.ParseOutcome{}, err
 	}
 	outcome.Results = results
 	return outcome, nil
 }
 
-func UnsupportedMultiSessionOutcome() ParseOutcome {
-	return ParseOutcome{
+func UnsupportedMultiSessionOutcome() parser.ParseOutcome {
+	return parser.ParseOutcome{
 		ResultSetComplete: true,
-		SkipReason:        SkipUnsupportedSource,
+		SkipReason:        parser.SkipUnsupportedSource,
 	}
 }
 
@@ -1037,24 +1039,24 @@ func UnsupportedMultiSessionOutcome() ParseOutcome {
 // sources preserve the stored sessions because the archive survives a vanished
 // source file. Member tombstones for one-file-per-member layouts still
 // force-replace so a deleted session row does not linger forever.
-func (s MultiSessionContainerSourceSet) SkipOutcome(src MultiSessionSource) ParseOutcome {
-	if src.Container != "" && !IsRegularFile(src.Container) {
+func (s MultiSessionContainerSourceSet) SkipOutcome(src MultiSessionSource) parser.ParseOutcome {
+	if src.Container != "" && !parser.IsRegularFile(src.Container) {
 		if multiSessionSourceOwnsContainer(src) {
-			return ParseOutcome{
+			return parser.ParseOutcome{
 				ResultSetComplete: true,
 				ForceReplace:      true,
-				SkipReason:        SkipNoSession,
+				SkipReason:        parser.SkipNoSession,
 			}
 		}
-		return ParseOutcome{
+		return parser.ParseOutcome{
 			ResultSetComplete: true,
-			SkipReason:        SkipNoSession,
+			SkipReason:        parser.SkipNoSession,
 		}
 	}
-	return ParseOutcome{
+	return parser.ParseOutcome{
 		ResultSetComplete: true,
 		ForceReplace:      true,
-		SkipReason:        SkipNoSession,
+		SkipReason:        parser.SkipNoSession,
 	}
 }
 
@@ -1070,8 +1072,8 @@ func multiSessionMemberOwnsContainer(memberID, container string) bool {
 	if memberID == base {
 		return true
 	}
-	return isVisualStudioCopilotVS2026SessionID(memberID) &&
-		isVisualStudioCopilotVS2026SessionID(base) &&
+	return parser.IsVisualStudioCopilotVS2026SessionID(memberID) &&
+		parser.IsVisualStudioCopilotVS2026SessionID(base) &&
 		strings.EqualFold(memberID, base)
 }
 
@@ -1087,7 +1089,7 @@ func (s MultiSessionContainerSourceSet) memberPresent(ctx context.Context, src M
 // session ID. It only fires when the provider supplies freshStoredMember and a
 // raw ID is available, so providers with stable member IDs are unaffected.
 func (s MultiSessionContainerSourceSet) staleStoredMember(
-	src MultiSessionSource, req FindSourceRequest,
+	src MultiSessionSource, req parser.FindSourceRequest,
 ) bool {
 	if !req.RequireFreshSource || req.RawSessionID == "" {
 		return false
@@ -1100,8 +1102,8 @@ func (s MultiSessionContainerSourceSet) staleStoredMember(
 
 func (s MultiSessionContainerSourceSet) SourceRef(
 	root string, match MultiSessionMatch,
-) SourceRef {
-	return SourceRef{
+) parser.SourceRef {
+	return parser.SourceRef{
 		Provider:               s.Agent,
 		Key:                    match.Path,
 		DisplayPath:            match.Path,
@@ -1124,7 +1126,7 @@ func (m MultiSessionMatch) toSource(root string) MultiSessionSource {
 }
 
 func (s MultiSessionContainerSourceSet) SourceFromRef(
-	source SourceRef,
+	source parser.SourceRef,
 ) (MultiSessionSource, bool) {
 	switch src := source.Opaque.(type) {
 	case MultiSessionSource:
@@ -1157,14 +1159,14 @@ var _ SourceSet = MultiSessionContainerSourceSet{}
 // before calling in, so req.Machine is already resolved here.
 func (s MultiSessionContainerSourceSet) Parse(
 	ctx context.Context,
-	req ParseRequest,
-) (ParseOutcome, error) {
+	req parser.ParseRequest,
+) (parser.ParseOutcome, error) {
 	if err := ctx.Err(); err != nil {
-		return ParseOutcome{}, err
+		return parser.ParseOutcome{}, err
 	}
 	src, ok := s.SourceFromRef(req.Source)
 	if !ok {
-		return ParseOutcome{}, fmt.Errorf("%s source path unavailable", s.Agent)
+		return parser.ParseOutcome{}, fmt.Errorf("%s source path unavailable", s.Agent)
 	}
 	return s.parse(ctx, src, req)
 }
@@ -1177,14 +1179,14 @@ type multiSessionStreamingSourceSet struct {
 }
 
 func (s multiSessionStreamingSourceSet) parseEach(
-	ctx context.Context, req ParseRequest, yield func(ParseResultOutcome) error,
-) (ParseOutcome, error) {
+	ctx context.Context, req parser.ParseRequest, yield func(parser.ParseResultOutcome) error,
+) (parser.ParseOutcome, error) {
 	if err := ctx.Err(); err != nil {
-		return ParseOutcome{}, err
+		return parser.ParseOutcome{}, err
 	}
 	src, ok := s.SourceFromRef(req.Source)
 	if !ok {
-		return ParseOutcome{}, fmt.Errorf("%s source path unavailable", s.Agent)
+		return parser.ParseOutcome{}, fmt.Errorf("%s source path unavailable", s.Agent)
 	}
 	return s.parseInto(ctx, src, req, yield)
 }
@@ -1193,13 +1195,13 @@ func (s multiSessionStreamingSourceSet) parseEach(
 // container provider. It is a thin adapter over the generic SourceSetFactory;
 // the build closure constructs the agent's configured source set.
 func NewMultiSessionProviderFactory(
-	def AgentDef,
-	caps Capabilities,
-	build func(cfg ProviderConfig) MultiSessionContainerSourceSet,
-) ProviderFactory {
+	def parser.AgentDef,
+	caps parser.Capabilities,
+	build func(cfg parser.ProviderConfig) MultiSessionContainerSourceSet,
+) parser.ProviderFactory {
 	return NewSourceSetFactory(
 		def, caps,
-		func(cfg ProviderConfig) SourceSet { return multiSessionStreamingSourceSet{build(cfg)} },
+		func(cfg parser.ProviderConfig) SourceSet { return multiSessionStreamingSourceSet{build(cfg)} },
 	)
 }
 
@@ -1209,8 +1211,8 @@ const storedMemberFreshnessPageSize = 512
 // freshness in step with an ascending virtual-path stream, retaining one page
 // at a time.
 type StoredMemberFreshnessCursor struct {
-	Pager  StoredMemberFreshnessPager
-	rows   []StoredMemberFreshness
+	Pager  parser.StoredMemberFreshnessPager
+	rows   []parser.StoredMemberFreshness
 	index  int
 	after  string
 	done   bool
@@ -1221,7 +1223,7 @@ type StoredMemberFreshnessCursor struct {
 // must arrive in ascending order across calls.
 func (c *StoredMemberFreshnessCursor) Lookup(
 	ctx context.Context, path string,
-) (StoredMemberFreshness, bool, error) {
+) (parser.StoredMemberFreshness, bool, error) {
 	for {
 		for c.index < len(c.rows) {
 			row := c.rows[c.index]
@@ -1230,16 +1232,16 @@ func (c *StoredMemberFreshnessCursor) Lookup(
 				continue
 			}
 			if row.Path > path {
-				return StoredMemberFreshness{}, false, nil
+				return parser.StoredMemberFreshness{}, false, nil
 			}
 			return row, true, nil
 		}
 		if c.done {
-			return StoredMemberFreshness{}, false, nil
+			return parser.StoredMemberFreshness{}, false, nil
 		}
 		rows, done, err := c.Pager(ctx, c.after, storedMemberFreshnessPageSize)
 		if err != nil {
-			return StoredMemberFreshness{}, false, err
+			return parser.StoredMemberFreshness{}, false, err
 		}
 		c.rows, c.index, c.done = rows, 0, done
 		if len(rows) > 0 {

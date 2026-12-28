@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -59,7 +60,7 @@ func StatAntigravityAnnotationsState(root string) AntigravityAnnotationsState {
 
 // Matching markers can hide writes, so cached titles expire.
 func AntigravityStoreTitles(ctx context.Context, path string) (map[string]string, parser.SQLiteContainerState, error) {
-	return parser.SqliteStoreTitles(ctx, path, "conversation_summaries", "conversation_id", antigravityTitleQuery)
+	return sourceset.SqliteStoreTitles(ctx, path, "conversation_summaries", "conversation_id", antigravityTitleQuery)
 }
 
 // AntigravityResolvedTitles resolves conversation titles for one Antigravity

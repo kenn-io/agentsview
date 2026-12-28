@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"context"
@@ -11,12 +11,13 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // sqliteTitleSnapshot is one cached read of a native title database.
 type sqliteTitleSnapshot struct {
-	state  SQLiteContainerState
+	state  parser.SQLiteContainerState
 	titles map[string]string
 	err    error
 	readAt time.Time
@@ -46,15 +47,15 @@ func InvalidateSQLiteTitles(path string) {
 // cached titles expire.
 func SqliteStoreTitles(
 	ctx context.Context, path, table, idColumn, query string,
-) (map[string]string, SQLiteContainerState, error) {
-	state, ok := StatSQLiteContainerState(path)
+) (map[string]string, parser.SQLiteContainerState, error) {
+	state, ok := parser.StatSQLiteContainerState(path)
 	sqliteTitleCache.Lock()
 	defer sqliteTitleCache.Unlock()
 	now := SqliteTitleNow()
 	prior, cached := sqliteTitleCache.stores[path]
 	if ok && cached &&
 		prior.state == state &&
-		now.Sub(prior.readAt) < SQLiteContainerDigestVerifyInterval {
+		now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval {
 		return prior.titles, prior.state, prior.err
 	}
 	titles, err := readSQLiteTitles(ctx, path, table, idColumn, query, !cached || prior.state != state)
@@ -89,8 +90,8 @@ func readSQLiteTitles(
 	if !info.Mode().IsRegular() {
 		return nil, nil
 	}
-	ObserveSharedContainerScan(ctx)
-	db, err := OpenSQLite(path, SqliteReadOptions{BusyTimeoutMS: 3000})
+	parser.ObserveSharedContainerScan(ctx)
+	db, err := parser.OpenSQLite(path, parser.SqliteReadOptions{BusyTimeoutMS: 3000})
 	if err != nil {
 		return nil, err
 	}

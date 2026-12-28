@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -435,7 +436,7 @@ func TestCursorIDEFindSourceAndFingerprint(t *testing.T) {
 	// as keyed-empty rather than erroring, so Parse runs and force-replaces
 	// the deleted session out of the archive.
 	ghost := found
-	if src, ok := ghost.Opaque.(parser.MultiSessionSource); ok {
+	if src, ok := ghost.Opaque.(sourceset.MultiSessionSource); ok {
 		src.MemberID = "does-not-exist"
 		src.Path = parser.VirtualSourcePath(dbPath, "does-not-exist")
 		ghost.Opaque = src
@@ -1165,7 +1166,7 @@ func TestCursorIDEParseEachReadsComposersOneAtATime(t *testing.T) {
 			want = append(want, r.Result.Session.ID)
 		}
 		var got []string
-		outcome, err := parser.ParseEach(t.Context(), provider, req, func(r parser.ParseResultOutcome) error {
+		outcome, err := sourceset.ParseEach(t.Context(), provider, req, func(r parser.ParseResultOutcome) error {
 			got = append(got, r.Result.Session.ID)
 			return nil
 		})
@@ -1180,7 +1181,7 @@ func TestCursorIDEParseEachReadsComposersOneAtATime(t *testing.T) {
 	t.Run("reads each composer after the previous yield", func(t *testing.T) {
 		provider, req, dbPath := setup(t)
 		var got []string
-		_, err := parser.ParseEach(t.Context(), provider, req, func(r parser.ParseResultOutcome) error {
+		_, err := sourceset.ParseEach(t.Context(), provider, req, func(r parser.ParseResultOutcome) error {
 			if len(got) == 0 {
 				writer, err := sql.Open("sqlite3", dbPath)
 				require.NoError(t, err)
@@ -1202,7 +1203,7 @@ func TestCursorIDEParseEachReadsComposersOneAtATime(t *testing.T) {
 		provider, req, _ := setup(t)
 		sentinel := errors.New("stop")
 		calls := 0
-		_, err := parser.ParseEach(t.Context(), provider, req, func(parser.ParseResultOutcome) error {
+		_, err := sourceset.ParseEach(t.Context(), provider, req, func(parser.ParseResultOutcome) error {
 			calls++
 			return sentinel
 		})
@@ -1227,7 +1228,7 @@ func TestCursorIDEContainerFingerprintIgnoresEmptyWAL(t *testing.T) {
 	}})
 	walPath := dbPath + "-wal"
 	_ = os.Remove(walPath)
-	src := parser.MultiSessionSource{Container: dbPath, Path: dbPath}
+	src := sourceset.MultiSessionSource{Container: dbPath, Path: dbPath}
 
 	before, err := cursorIDEFingerprintSource(t.Context(), src)
 	require.NoError(t, err)

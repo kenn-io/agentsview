@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -166,7 +167,7 @@ func TestZedProviderMalformedSchemaReturnsError(t *testing.T) {
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
-	_, err = zedFingerprintSource(t.Context(), parser.MultiSessionSource{
+	_, err = zedFingerprintSource(t.Context(), sourceset.MultiSessionSource{
 		Root: root, Path: ZedSQLiteVirtualPath(dbPath, "malformed"),
 		Container: dbPath, MemberID: "malformed",
 	})
@@ -187,14 +188,14 @@ func TestZedProviderPropagatesParseAndFingerprintContext(t *testing.T) {
 		id: threadID, summary: "Context", updatedAt: "2026-06-08T09:14:10Z",
 		dataType: "json", data: []byte(`{"messages":[]}`),
 	}})
-	src := parser.MultiSessionSource{
+	src := sourceset.MultiSessionSource{
 		Root: root, Path: ZedSQLiteVirtualPath(dbPath, threadID),
 		Container: dbPath, MemberID: threadID,
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := zedParseContainer(ctx, parser.MultiSessionSource{
+	_, err := zedParseContainer(ctx, sourceset.MultiSessionSource{
 		Root: root, Path: dbPath, Container: dbPath,
 	}, parser.ParseRequest{})
 	require.Error(t, err)

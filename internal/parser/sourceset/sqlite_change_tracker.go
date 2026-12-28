@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // SqliteCursorTable describes producer-owned SQL, never user input. Each table
@@ -40,7 +42,7 @@ type sqliteDiscoveryWatermark struct {
 // delivered on watcher events; edits and deletions remain reconciliation's job.
 // The factory owns it so short-lived provider instances share the same cursors.
 type SqliteChangeTracker struct {
-	Agent  AgentType
+	Agent  parser.AgentType
 	Open   func(context.Context, string, bool) (*sql.DB, error)
 	Schema func(context.Context, *sql.DB) (int, []SqliteCursorTable, error)
 
@@ -170,7 +172,7 @@ func (t *SqliteChangeTracker) readFrom(
 	if err != nil {
 		return sqliteTrackedDatabase{}, err
 	}
-	inode, device := SourceFileIdentity(info)
+	inode, device := parser.SourceFileIdentity(info)
 	state := sqliteTrackedDatabase{
 		schemaVersion: version, inode: inode, device: device,
 		tables: tables, cursors: make([]sqliteRowCursor, len(tables)),

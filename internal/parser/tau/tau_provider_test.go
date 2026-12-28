@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -116,7 +117,7 @@ func TestTauProviderDefaultIDsStayRootSpecific(t *testing.T) {
 
 	foundIDs := make([]string, 0, len(sources))
 	for _, source := range sources {
-		id := tauSessionIDFromPath(source.Opaque.(parser.JSONLSource).Root, source.DisplayPath)
+		id := tauSessionIDFromPath(source.Opaque.(sourceset.JSONLSource).Root, source.DisplayPath)
 		found, ok, err := provider.FindSource(t.Context(), parser.FindSourceRequest{
 			RawSessionID: id,
 		})

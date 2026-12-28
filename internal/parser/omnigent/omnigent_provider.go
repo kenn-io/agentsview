@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // omnigentChangeTracker remembers each container's schema plus bounded rowid
@@ -47,7 +48,7 @@ type omnigentChangeTracker struct {
 }
 
 type omnigentSourceSet struct {
-	parser.MultiSessionContainerSourceSet
+	sourceset.MultiSessionContainerSourceSet
 	tracker *omnigentChangeTracker
 }
 
@@ -65,10 +66,10 @@ func newOmnigentChangeTracker() *omnigentChangeTracker {
 // treat the container as one candidate gated by its composite fingerprint.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	tracker := newOmnigentChangeTracker()
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		omnigentProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
 			return newOmnigentSourceSet(cfg, tracker)
 		},
 	)
@@ -83,8 +84,8 @@ func newOmnigentSourceSet(
 ) omnigentSourceSet {
 	return omnigentSourceSet{
 		Agent: parser.AgentOmnigent,
-		Roots: parser.CleanJSONLRoots(cfg.Roots),
-		Cfg: parser.MultiSessionConfig{
+		Roots: sourceset.CleanJSONLRoots(cfg.Roots),
+		Cfg: sourceset.MultiSessionConfig{
 			DiscoverContainers: omnigentDiscoverContainers,
 			WatchRoots:         omnigentWatchRoots,
 			ClassifyPath:       omnigentClassifyPath,
@@ -141,7 +142,7 @@ func (s omnigentSourceSet) Parse(
 		result, err := omnigentParseMember(ctx, src, req)
 		if err != nil {
 			if omnigentSchemaUnsupported(err) {
-				return parser.UnsupportedMultiSessionOutcome(), nil
+				return sourceset.UnsupportedMultiSessionOutcome(), nil
 			}
 			return parser.ParseOutcome{}, err
 		}
@@ -160,7 +161,7 @@ func (s omnigentSourceSet) Parse(
 	results, err := s.tracker.parseContainer(ctx, src, req)
 	if err != nil {
 		if omnigentSchemaUnsupported(err) {
-			return parser.UnsupportedMultiSessionOutcome(), nil
+			return sourceset.UnsupportedMultiSessionOutcome(), nil
 		}
 		return parser.ParseOutcome{}, err
 	}
@@ -184,7 +185,7 @@ func (s omnigentSourceSet) Parse(
 func (s omnigentSourceSet) RestoreCachedSourceState(
 	ctx context.Context, source parser.SourceRef,
 ) (bool, error) {
-	src, ok := source.Opaque.(parser.MultiSessionSource)
+	src, ok := source.Opaque.(sourceset.MultiSessionSource)
 	if !ok || src.MemberID != "" || src.Container == "" {
 		return false, nil
 	}
@@ -202,7 +203,7 @@ func (s omnigentSourceSet) RestoreCachedSourceState(
 func RestoreOmnigentCachedSourceState(
 	ctx context.Context, provider parser.Provider, source parser.SourceRef,
 ) (bool, error) {
-	if sp, ok := provider.(*parser.SourceSetProvider); ok {
+	if sp, ok := provider.(*sourceset.SourceSetProvider); ok {
 		set, ok := sp.Sources.(omnigentSourceSet)
 		if !ok {
 			return false, nil
@@ -254,7 +255,7 @@ func OmnigentMemberSessionID(source parser.SourceRef) (string, bool) {
 }
 
 func omnigentProviderCapabilities() parser.Capabilities {
-	source := parser.MultiSessionContainerSourceCapabilities(
+	source := sourceset.MultiSessionContainerSourceCapabilities(
 		parser.CapabilitySupported,
 		parser.CapabilityUnsupported,
 	)
@@ -309,28 +310,28 @@ func omnigentWatchRoots(roots []string) []parser.WatchRoot {
 // a source change would make every scan trigger the next one.
 func omnigentClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.MultiSessionMatch, bool) {
-	return parser.ClassifySQLiteContainerPath(
+) (sourceset.MultiSessionMatch, bool) {
+	return sourceset.ClassifySQLiteContainerPath(
 		root, path, omnigentDBName, allowMissing, true, parseOmnigentVirtualPath,
 	)
 }
 
-func omnigentFindMember(ctx context.Context, root, rawID string) (parser.MultiSessionMatch, bool) {
+func omnigentFindMember(ctx context.Context, root, rawID string) (sourceset.MultiSessionMatch, bool) {
 	if root == "" {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	dbPath := omnigentDBPath(root)
 	if dbPath == "" || !omnigentConversationExists(ctx, dbPath, rawID) {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
-	return parser.MultiSessionMatch{
+	return sourceset.MultiSessionMatch{
 		Path:      parser.VirtualSourcePath(dbPath, rawID),
 		Container: dbPath,
 		MemberID:  rawID,
 	}, true
 }
 
-func omnigentFingerprintSource(ctx context.Context, src parser.MultiSessionSource) (parser.SourceFingerprint, error) {
+func omnigentFingerprintSource(ctx context.Context, src sourceset.MultiSessionSource) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -348,7 +349,7 @@ func omnigentFingerprintSource(ctx context.Context, src parser.MultiSessionSourc
 		); err == nil {
 			fingerprint.MTimeNS = compositeMtime
 		}
-		fingerprint.Hash, err = parser.HashJSONLSourceFileContext(ctx, src.Container)
+		fingerprint.Hash, err = sourceset.HashJSONLSourceFileContext(ctx, src.Container)
 		if err != nil {
 			return parser.SourceFingerprint{}, err
 		}
@@ -408,13 +409,13 @@ func loadOmnigentConversationMeta(ctx context.Context,
 
 func (t *omnigentChangeTracker) changedMembers(
 	ctx context.Context, root string, req parser.ChangedPathRequest,
-) ([]parser.MultiSessionMatch, error) {
+) ([]sourceset.MultiSessionMatch, error) {
 	match, ok := omnigentClassifyPath(root, req.Path, true)
 	if !ok {
 		return nil, nil
 	}
 	if match.MemberID != "" || !parser.IsRegularFile(match.Container) {
-		return []parser.MultiSessionMatch{match}, nil
+		return []sourceset.MultiSessionMatch{match}, nil
 	}
 	conn, err := openOmnigentDB(match.Container)
 	if err != nil {
@@ -424,7 +425,7 @@ func (t *omnigentChangeTracker) changedMembers(
 	schema, err := detectOmnigentSchema(ctx, conn)
 	if err != nil {
 		if omnigentSchemaUnsupported(err) {
-			return []parser.MultiSessionMatch{match}, nil
+			return []sourceset.MultiSessionMatch{match}, nil
 		}
 		return nil, err
 	}
@@ -433,15 +434,15 @@ func (t *omnigentChangeTracker) changedMembers(
 
 func (t *omnigentChangeTracker) matchesSince(
 	ctx context.Context, conn *sql.DB, schema omnigentSchema,
-	match parser.MultiSessionMatch,
-) ([]parser.MultiSessionMatch, error) {
+	match sourceset.MultiSessionMatch,
+) ([]sourceset.MultiSessionMatch, error) {
 	t.mu.Lock()
 	tracked, warm := t.containers[match.Container]
 	t.mu.Unlock()
 	if !warm || tracked.schema != schema {
 		// A cold or schema-changed container parses whole: the complete
 		// result set reconciles archived membership and seeds the floor.
-		return []parser.MultiSessionMatch{match}, nil
+		return []sourceset.MultiSessionMatch{match}, nil
 	}
 	return t.splitSchemaMatchesSince(ctx, conn, schema, match, tracked)
 }
@@ -453,8 +454,8 @@ func (t *omnigentChangeTracker) matchesSince(
 // fingerprint observes every byte change.
 func (t *omnigentChangeTracker) splitSchemaMatchesSince(
 	ctx context.Context, conn *sql.DB, schema omnigentSchema,
-	match parser.MultiSessionMatch, tracked omnigentTrackedContainer,
-) ([]parser.MultiSessionMatch, error) {
+	match sourceset.MultiSessionMatch, tracked omnigentTrackedContainer,
+) ([]sourceset.MultiSessionMatch, error) {
 	conversationIDExprs := omnigentConversationIDExprs(schema)
 	conversationCursor, conversationTail, reconcile, err := normalizeOmnigentRowIDCursor(
 		ctx, conn, tracked.conversationRowID, tracked.conversationTail,
@@ -473,7 +474,7 @@ func (t *omnigentChangeTracker) splitSchemaMatchesSince(
 		return nil, err
 	}
 	if reconcile {
-		return []parser.MultiSessionMatch{match}, nil
+		return []sourceset.MultiSessionMatch{match}, nil
 	}
 	newConversations, conversationRowID, conversationTail, err := listOmnigentNewConversationMetas(
 		ctx, conn, schema, conversationCursor, conversationTail,
@@ -497,7 +498,7 @@ func (t *omnigentChangeTracker) splitSchemaMatchesSince(
 		return nil, err
 	}
 	if reconcile {
-		return []parser.MultiSessionMatch{match}, nil
+		return []sourceset.MultiSessionMatch{match}, nil
 	}
 	members, itemRowID, itemTail, err := listOmnigentNewItemMembers(
 		ctx, conn, schema, itemCursor, itemTail,
@@ -812,8 +813,8 @@ func queryOmnigentConversationMetas(
 
 func omnigentMatches(
 	container string, schema omnigentSchema, metas []omnigentMeta,
-) []parser.MultiSessionMatch {
-	matches := make([]parser.MultiSessionMatch, 0, len(metas))
+) []sourceset.MultiSessionMatch {
+	matches := make([]sourceset.MultiSessionMatch, 0, len(metas))
 	seen := make(map[string]struct{}, len(metas))
 	for _, meta := range metas {
 		key := meta.member().key()
@@ -821,7 +822,7 @@ func omnigentMatches(
 			continue
 		}
 		seen[key] = struct{}{}
-		matches = append(matches, parser.MultiSessionMatch{
+		matches = append(matches, sourceset.MultiSessionMatch{
 			Path: parser.VirtualSourcePath(container, key), Container: container, MemberID: key,
 		})
 	}
@@ -881,7 +882,7 @@ func (t *omnigentChangeTracker) restoreCachedContainer(
 }
 
 func (t *omnigentChangeTracker) parseContainer(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, error) {
 	results, schema, metas, itemRowID, itemTail, err := omnigentParseContainerData(
 		ctx, src, req,
@@ -911,7 +912,7 @@ func (t *omnigentChangeTracker) parseContainer(
 	return results, nil
 }
 
-func omnigentMemberPresent(ctx context.Context, src parser.MultiSessionSource) bool {
+func omnigentMemberPresent(ctx context.Context, src sourceset.MultiSessionSource) bool {
 	if src.MemberID == "" {
 		return parser.IsRegularFile(src.Container)
 	}
@@ -919,7 +920,7 @@ func omnigentMemberPresent(ctx context.Context, src parser.MultiSessionSource) b
 }
 
 func omnigentParseMember(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) (*parser.ParseResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -953,7 +954,7 @@ func omnigentParseMember(
 }
 
 func omnigentParseContainerData(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, omnigentSchema, []omnigentMeta, int64, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, omnigentSchema{}, nil, 0, "", err

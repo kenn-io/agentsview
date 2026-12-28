@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func TestSplitDiscoveryPermissionErrors(t *testing.T) {
@@ -112,7 +113,7 @@ func TestDBBackedDiscoverEachContinuesPastUnreadableRoot(t *testing.T) {
 
 	spec := warpProviderSpec(false)
 	origStream := spec.StreamMeta
-	spec.StreamMeta = func(ctx context.Context, dbPath string, yield func(parser.DBBackedSessionMeta) error) error {
+	spec.StreamMeta = func(ctx context.Context, dbPath string, yield func(sourceset.DBBackedSessionMeta) error) error {
 		if dbPath == badDB {
 			return fmt.Errorf("listing warp conversations: %w", sqlite3.Error{
 				Code:        sqlite3.ErrCantOpen,
@@ -121,7 +122,7 @@ func TestDBBackedDiscoverEachContinuesPastUnreadableRoot(t *testing.T) {
 		}
 		return origStream(ctx, dbPath, yield)
 	}
-	sources := parser.NewDBBackedSourceSet(spec, []string{badRoot, goodRoot})
+	sources := sourceset.NewDBBackedSourceSet(spec, []string{badRoot, goodRoot})
 
 	var got []parser.SourceRef
 	err := sources.DiscoverEach(t.Context(), func(ref parser.SourceRef) error {

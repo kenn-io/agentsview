@@ -11,25 +11,26 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const evenerTranscriptSuffix = ".transcript.jsonl"
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return evenerProviderFactory{parser.NewSourceSetFactory(def, evenerProviderCapabilities(), func(cfg parser.ProviderConfig) parser.SourceSet {
-		return evenerSourceSet{SingleFileSourceSet: parser.NewSingleFileSourceSet(def.Type, cfg.Roots,
-			parser.WithStreamingFileDiscovery(evenerDiscoverEach),
-			parser.WithFileWatchRoots(evenerWatchRoots),
-			parser.WithFileChangedPathClassifier(evenerClassifyPath),
-			parser.WithFileLookup(evenerFindFile),
-			parser.WithFileFingerprint(evenerFingerprintSource),
-			parser.WithFileParse(evenerParseFile),
+	return evenerProviderFactory{sourceset.NewSourceSetFactory(def, evenerProviderCapabilities(), func(cfg parser.ProviderConfig) sourceset.SourceSet {
+		return evenerSourceSet{SingleFileSourceSet: sourceset.NewSingleFileSourceSet(def.Type, cfg.Roots,
+			sourceset.WithStreamingFileDiscovery(evenerDiscoverEach),
+			sourceset.WithFileWatchRoots(evenerWatchRoots),
+			sourceset.WithFileChangedPathClassifier(evenerClassifyPath),
+			sourceset.WithFileLookup(evenerFindFile),
+			sourceset.WithFileFingerprint(evenerFingerprintSource),
+			sourceset.WithFileParse(evenerParseFile),
 		), remote: cfg.PathRewriter != nil}
 	})}
 }
 
 type evenerSourceSet struct {
-	parser.SingleFileSourceSet
+	sourceset.SingleFileSourceSet
 	remote bool
 }
 
@@ -48,7 +49,7 @@ func (s evenerSourceSet) DiscoverEach(ctx context.Context, yield func(parser.Sou
 		if parser.IsS3URI(root) {
 			continue
 		}
-		err := evenerDiscoverEach(ctx, root, func(match parser.SingleFileMatch) error {
+		err := evenerDiscoverEach(ctx, root, func(match sourceset.SingleFileMatch) error {
 			// Compare configured roots rather than retaining every discovered source.
 			for _, earlier := range s.Roots[:index] {
 				if _, ok := evenerClassifyPath(earlier, match.Path, false); ok {
@@ -78,7 +79,7 @@ func (s evenerSourceSet) SourcesForChangedPath(ctx context.Context, req parser.C
 	return sources, nil
 }
 
-func evenerDiscoverEach(ctx context.Context, root string, yield func(parser.SingleFileMatch) error) error {
+func evenerDiscoverEach(ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error) error {
 	// Visit only session directories, with bounded batches even for flat archives.
 	scanSessions := func(dir string) error {
 		return parser.StreamDirectoryEntries(ctx, dir, func(entry os.DirEntry) error {
@@ -143,11 +144,11 @@ func EvenerSafeID(id string) bool {
 	return parser.IsSafeSinglePathComponent(id) && !strings.ContainsAny(id, "\\:\x00")
 }
 
-func evenerClassifyPath(root, path string, allowMissing bool) (parser.SingleFileMatch, bool) {
+func evenerClassifyPath(root, path string, allowMissing bool) (sourceset.SingleFileMatch, bool) {
 	root, path = filepath.Clean(root), filepath.Clean(path)
 	rel, ok := parser.RelUnder(root, path)
 	if !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	if stem, ok := strings.CutSuffix(path, ".meta.json"); ok {
 		path = stem + evenerTranscriptSuffix
@@ -155,36 +156,36 @@ func evenerClassifyPath(root, path string, allowMissing bool) (parser.SingleFile
 	}
 	id, ok := strings.CutSuffix(filepath.Base(path), evenerTranscriptSuffix)
 	if !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	if !EvenerSafeID(id) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	valid := len(parts) == 4 && parts[0] == "projects" && parts[2] == "sessions" ||
 		len(parts) == 2 && parts[0] == "sessions" || len(parts) == 1 && filepath.Base(root) == "sessions"
 	if !valid || (!allowMissing && !parser.IsRegularFile(path)) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	// A valid lexical layout must not follow a symlink into another source root.
 	resolvedRoot, rootErr := filepath.EvalSymlinks(root)
 	resolvedDir, dirErr := filepath.EvalSymlinks(filepath.Dir(path))
 	if rootErr == nil && dirErr == nil && resolvedRoot != resolvedDir && !parser.PathUnderRoot(resolvedRoot, resolvedDir) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
-	return parser.SingleFileMatch{Path: path}, true
+	return sourceset.SingleFileMatch{Path: path}, true
 }
 
-func evenerFindFile(ctx context.Context, root, id string) (parser.SingleFileMatch, bool) {
+func evenerFindFile(ctx context.Context, root, id string) (sourceset.SingleFileMatch, bool) {
 	if !EvenerSafeID(id) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
-	var found parser.SingleFileMatch
+	var found sourceset.SingleFileMatch
 	// The lookup reads directory names only; it never parses unrelated sessions.
-	_ = evenerDiscoverEach(ctx, root, func(match parser.SingleFileMatch) error {
+	_ = evenerDiscoverEach(ctx, root, func(match sourceset.SingleFileMatch) error {
 		if strings.TrimSuffix(filepath.Base(match.Path), evenerTranscriptSuffix) == id {
 			found = match
 		}
@@ -242,7 +243,7 @@ func evenerParentFileInfo(path string) os.FileInfo {
 	return info
 }
 
-func evenerFingerprintSource(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+func evenerFingerprintSource(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 	info, err := os.Lstat(src.Path)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
@@ -254,7 +255,7 @@ func evenerFingerprintSource(ctx context.Context, src parser.SingleFileSource) (
 	// freshness is represented by the per-file digest and required content hash.
 	fp := parser.SourceFingerprint{Size: info.Size(), MTimeNS: info.ModTime().UnixNano()}
 	h := sha256.New()
-	if err := parser.AddSiblingMetadataFingerprintPart(ctx, h, "transcript", src.Path, info); err != nil {
+	if err := sourceset.AddSiblingMetadataFingerprintPart(ctx, h, "transcript", src.Path, info); err != nil {
 		return parser.SourceFingerprint{}, err
 	}
 	meta := evenerMetadataPath(src.Path)
@@ -268,7 +269,7 @@ func evenerFingerprintSource(ctx context.Context, src parser.SingleFileSource) (
 			return parser.SourceFingerprint{}, errors.New("evener metadata is not a regular file")
 		}
 		fp.Size += mi.Size()
-		if err := parser.AddSiblingMetadataFingerprintPart(ctx, h, "metadata", meta, mi); err != nil {
+		if err := sourceset.AddSiblingMetadataFingerprintPart(ctx, h, "metadata", meta, mi); err != nil {
 			return parser.SourceFingerprint{}, err
 		}
 	}
@@ -291,7 +292,7 @@ func evenerFingerprintSource(ctx context.Context, src parser.SingleFileSource) (
 			case err != nil || !info.Mode().IsRegular():
 				_, _ = fmt.Fprintf(h, "%s:unavailable\n", dependency.label)
 			default:
-				if err := parser.AddSiblingMetadataFingerprintPart(ctx, h, dependency.label, dependency.path, info); err != nil {
+				if err := sourceset.AddSiblingMetadataFingerprintPart(ctx, h, dependency.label, dependency.path, info); err != nil {
 					// Missing metadata permits parent import; inaccessible
 					// metadata does not. Keep their freshness markers distinct.
 					_, _ = fmt.Fprintf(h, "%s:unavailable\n", dependency.label)
@@ -303,7 +304,7 @@ func evenerFingerprintSource(ctx context.Context, src parser.SingleFileSource) (
 	return fp, nil
 }
 
-func evenerParseFile(ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+func evenerParseFile(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 	sess, msgs, err := parseEvenerSession(ctx, src.Path, req.Machine)
 	if err != nil || sess == nil {
 		return nil, nil, err
@@ -342,7 +343,7 @@ func (s evenerSourceSet) Parse(ctx context.Context, req parser.ParseRequest) (pa
 }
 
 func evenerProviderCapabilities() parser.Capabilities {
-	caps := parser.JSONLFileProviderSourceCapabilities()
+	caps := sourceset.JSONLFileProviderSourceCapabilities()
 	caps.CompositeFingerprint = parser.CapabilitySupported
 	caps.ForceReplaceOnParse = parser.CapabilitySupported
 	caps.MultiFileStatHash = parser.CapabilitySupported
@@ -373,10 +374,10 @@ func evenerProviderCapabilities() parser.Capabilities {
 type evenerProviderFactory struct{ parser.ProviderFactory }
 
 func (f evenerProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return &evenerProvider{f.ProviderFactory.NewProvider(cfg).(*parser.SourceSetProvider)}
+	return &evenerProvider{f.ProviderFactory.NewProvider(cfg).(*sourceset.SourceSetProvider)}
 }
 
-type evenerProvider struct{ *parser.SourceSetProvider }
+type evenerProvider struct{ *sourceset.SourceSetProvider }
 
 var _ parser.StreamingRawCaptureSourceProvider = (*evenerProvider)(nil)
 
@@ -389,7 +390,7 @@ func (p *evenerProvider) PlanRawCapture(ctx context.Context, source parser.Sourc
 	if err := ctx.Err(); err != nil {
 		return parser.RawCapturePlan{}, err
 	}
-	src, ok := source.Opaque.(parser.SingleFileSource)
+	src, ok := source.Opaque.(sourceset.SingleFileSource)
 	if !ok || src.Root == "" || src.Path == "" || parser.IsS3URI(src.Root) {
 		return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan("evener source is not a local discovered transcript")
 	}

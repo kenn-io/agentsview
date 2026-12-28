@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -281,7 +282,7 @@ func TestClineSessionDirectorySymlinkEscapingRootIsRejected(t *testing.T) {
 	)
 	assert.Empty(t, scopes, "an escaping session directory must have no ownership scope")
 
-	_, _, err = clineParseFile(t.Context(), parser.SingleFileSource{Root: root, Path: metaPath}, parser.ParseRequest{})
+	_, _, err = clineParseFile(t.Context(), sourceset.SingleFileSource{Root: root, Path: metaPath}, parser.ParseRequest{})
 	assert.Error(t, err, "parsing must reject the path before reading the external metadata")
 }
 

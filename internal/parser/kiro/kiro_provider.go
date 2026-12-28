@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*kiroProvider)(nil)
@@ -371,7 +372,7 @@ type kiroChangedPlanCache struct {
 
 func newKiroSourceSet(roots []string) kiroSourceSet {
 	return kiroSourceSet{
-		roots:     parser.CleanJSONLRoots(roots),
+		roots:     sourceset.CleanJSONLRoots(roots),
 		planCache: &kiroChangedPlanCache{},
 		readDir:   os.ReadDir,
 	}
@@ -1119,7 +1120,7 @@ func (s kiroSourceSet) Fingerprint(
 	case kiroSourceLegacyJSONL:
 		hash, err = hashKiroJSONLSource(ctx, src.Path, sidecar)
 	default:
-		hash, err = parser.HashJSONLSourceFileContext(ctx, src.Path)
+		hash, err = sourceset.HashJSONLSourceFileContext(ctx, src.Path)
 	}
 	if err != nil {
 		return parser.SourceFingerprint{}, err
@@ -1129,14 +1130,14 @@ func (s kiroSourceSet) Fingerprint(
 }
 
 func hashKiroJSONLSource(ctx context.Context, transcript, sidecar string) (string, error) {
-	transcriptHash, err := parser.HashJSONLSourceFileContext(ctx, transcript)
+	transcriptHash, err := sourceset.HashJSONLSourceFileContext(ctx, transcript)
 	if err != nil {
 		return "", err
 	}
 	sidecarHash := "missing"
 	if sidecar != "" {
 		if _, err := os.Stat(sidecar); err == nil {
-			sidecarHash, err = parser.HashJSONLSourceFileContext(ctx, sidecar)
+			sidecarHash, err = sourceset.HashJSONLSourceFileContext(ctx, sidecar)
 			if err != nil {
 				return "", err
 			}
@@ -1153,7 +1154,7 @@ func hashKiroJSONLSource(ctx context.Context, transcript, sidecar string) (strin
 // session.json, such as the title and modification time, changes as the
 // session runs but does not affect the subagent, so it is left out.
 func hashKiroSubagentSource(ctx context.Context, roots []string, src kiroSource) (string, error) {
-	transcriptHash, err := parser.HashJSONLSourceFileContext(ctx, src.Path)
+	transcriptHash, err := sourceset.HashJSONLSourceFileContext(ctx, src.Path)
 	if err != nil {
 		return "", err
 	}
@@ -1286,7 +1287,7 @@ func (s kiroSourceSet) sourceRefForChangedPath(root, path string) (parser.Source
 		}
 		return s.newSourceRef(root, path, dbPath, sessionID, kiroSourceSQLiteSession), true
 	}
-	if dbPath, ok := parser.SQLiteContainerPathForEvent(root, path, kiroSQLiteDBName, true); ok {
+	if dbPath, ok := sourceset.SQLiteContainerPathForEvent(root, path, kiroSQLiteDBName, true); ok {
 		if !kiroDBUnderRoot(root, dbPath, false) {
 			return parser.SourceRef{}, false
 		}
@@ -1885,7 +1886,7 @@ func kiroEventPathUnderRoot(root, path string) bool {
 }
 
 func kiroProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.StreamingDiscovery = parser.CapabilitySupported
 	source.StoredSourceHints = parser.CapabilitySupported
 	source.MultiSessionSource = parser.CapabilitySupported

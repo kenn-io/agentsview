@@ -16,6 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -52,7 +53,7 @@ func parsePiTestSession(
 			DisplayPath:    path,
 			FingerprintKey: path,
 			ProjectHint:    project,
-			Opaque: parser.JSONLSource{
+			Opaque: sourceset.JSONLSource{
 				Root: filepath.Dir(filepath.Dir(path)),
 				Path: path,
 			},
@@ -500,7 +501,7 @@ func parsePiLikeTestSession(
 			DisplayPath:    path,
 			FingerprintKey: path,
 			ProjectHint:    "my_project",
-			Opaque: parser.JSONLSource{
+			Opaque: sourceset.JSONLSource{
 				Root: filepath.Dir(filepath.Dir(path)),
 				Path: path,
 			},

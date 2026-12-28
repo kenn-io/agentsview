@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // codebuffSessionDir contains the session timestamp directory path and
@@ -747,7 +748,7 @@ func parseCodebuffTimestamp(s string, sessionDate time.Time) time.Time {
 // Sessions live under <root>/<project>/chats/<timestamp>/.
 func discoverCodebuffSessions(root string) []codebuffSessionDir {
 	var dirs []codebuffSessionDir
-	_ = codebuffDiscoverEach(context.Background(), root, func(match parser.SingleFileMatch) error {
+	_ = codebuffDiscoverEach(context.Background(), root, func(match sourceset.SingleFileMatch) error {
 		dirs = append(dirs, codebuffSessionDir{
 			Path:        filepath.Dir(match.Path),
 			ProjectHint: match.ProjectHint,
@@ -760,7 +761,7 @@ func discoverCodebuffSessions(root string) []codebuffSessionDir {
 // codebuffDiscoverEach streams session discoveries, yielding each match
 // as it is found. This avoids materializing the entire archive in memory.
 func codebuffDiscoverEach(
-	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+	ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error,
 ) error {
 	// Stream project directories.
 	return parser.StreamDirectoryEntries(ctx, root, func(projectEntry os.DirEntry) error {
@@ -779,7 +780,7 @@ func codebuffDiscoverEach(
 			if !parser.IsRegularFile(chatPath) {
 				return nil
 			}
-			return yield(parser.SingleFileMatch{
+			return yield(sourceset.SingleFileMatch{
 				Path:        chatPath,
 				ProjectHint: projectName,
 			})

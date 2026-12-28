@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var (
@@ -191,7 +192,7 @@ type cursorSourceSet struct {
 
 func newCursorSourceSet(roots []string) cursorSourceSet {
 	return cursorSourceSet{
-		roots:       parser.CleanJSONLRoots(roots),
+		roots:       sourceset.CleanJSONLRoots(roots),
 		storeIndex:  newCursorStoreIndex(),
 		remoteRoots: make(map[string]bool),
 	}
@@ -929,7 +930,7 @@ func (s cursorSourceSet) Fingerprint(
 			MTimeNS: info.ModTime().UnixNano(),
 		}, nil
 	}
-	hash, err := parser.HashJSONLSourceFileContext(ctx, path)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, path)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
@@ -970,7 +971,7 @@ func (s cursorSourceSet) pathFromSource(source parser.SourceRef) (string, bool) 
 		if src != nil && src.Path != "" {
 			return src.Path, true
 		}
-	case parser.MaterializedFileSource:
+	case sourceset.MaterializedFileSource:
 		return src.Path, src.Path != ""
 	}
 	for _, candidate := range []string{

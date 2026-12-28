@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*openHandsProvider)(nil)
@@ -124,7 +125,7 @@ type openHandsSourceSet struct {
 }
 
 func newOpenHandsSourceSet(roots []string) openHandsSourceSet {
-	return openHandsSourceSet{roots: parser.CleanJSONLRoots(roots)}
+	return openHandsSourceSet{roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func (s openHandsSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {

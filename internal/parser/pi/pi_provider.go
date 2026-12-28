@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*piProvider)(nil)
@@ -40,7 +41,7 @@ func (f piProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provide
 
 type piProvider struct {
 	parser.ProviderBase
-	sources parser.JSONLSourceSet
+	sources sourceset.JSONLSourceSet
 }
 
 func (p *piProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -53,7 +54,7 @@ func (p *piProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
 
 func (p *piProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
 	return p.sources.DiscoverEach(ctx, func(source parser.SourceRef) error {
-		src, ok := source.Opaque.(parser.JSONLSource)
+		src, ok := source.Opaque.(sourceset.JSONLSource)
 		if !ok || !IsPiSessionFile(src.Path) {
 			return nil
 		}
@@ -63,7 +64,7 @@ func (p *piProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceR
 
 func (p *piProvider) DiscoverScopesEach(ctx context.Context, scopes []parser.ReconciliationScope, yield func(parser.SourceRef) error) error {
 	return p.sources.DiscoverScopesEach(ctx, scopes, func(source parser.SourceRef) error {
-		src, ok := source.Opaque.(parser.JSONLSource)
+		src, ok := source.Opaque.(sourceset.JSONLSource)
 		if !ok || !IsPiSessionFile(src.Path) {
 			return nil
 		}
@@ -118,7 +119,7 @@ func (p *piProvider) SourcesForChangedPath(
 	if err != nil || len(sources) == 0 {
 		return sources, err
 	}
-	if parser.JSONLMissingPathFallbackAllowed(req) {
+	if sourceset.JSONLMissingPathFallbackAllowed(req) {
 		return sources, nil
 	}
 	return p.filterDiscoveredSources(sources), nil
@@ -145,7 +146,7 @@ func (p *piProvider) FindSource(
 			if p.Def.Type != parser.AgentPrimeAgent || req.RawSessionID == "" {
 				return source, true, nil
 			}
-			src, isJSONL := source.Opaque.(parser.JSONLSource)
+			src, isJSONL := source.Opaque.(sourceset.JSONLSource)
 			if !isJSONL {
 				continue
 			}
@@ -198,7 +199,7 @@ func (p *piProvider) sourceForPrimeSessionID(
 		if !ok {
 			continue
 		}
-		src, ok := source.Opaque.(parser.JSONLSource)
+		src, ok := source.Opaque.(sourceset.JSONLSource)
 		if !ok {
 			continue
 		}
@@ -256,7 +257,7 @@ func (p *piProvider) sourceForHeaderSessionID(
 		if err := ctx.Err(); err != nil {
 			return parser.SourceRef{}, false, err
 		}
-		src, ok := source.Opaque.(parser.JSONLSource)
+		src, ok := source.Opaque.(sourceset.JSONLSource)
 		if !ok {
 			continue
 		}
@@ -345,7 +346,7 @@ func (p *piProvider) Parse(
 func (p *piProvider) filterDiscoveredSources(sources []parser.SourceRef) []parser.SourceRef {
 	filtered := sources[:0]
 	for _, source := range sources {
-		src, ok := source.Opaque.(parser.JSONLSource)
+		src, ok := source.Opaque.(sourceset.JSONLSource)
 		if !ok || !IsPiSessionFile(src.Path) {
 			continue
 		}
@@ -354,17 +355,17 @@ func (p *piProvider) filterDiscoveredSources(sources []parser.SourceRef) []parse
 	return filtered
 }
 
-func newPiSourceSet(agent parser.AgentType, roots []string) parser.JSONLSourceSet {
+func newPiSourceSet(agent parser.AgentType, roots []string) sourceset.JSONLSourceSet {
 	// Prime Agent writes current sessions directly under its flat sessions
 	// root. Its producer migrates the older per-project layout before normal
 	// session listing, so discovery mirrors the current persisted boundary.
 	if agent == parser.AgentPrimeAgent {
-		return parser.NewJSONLSourceSet(agent, roots,
-			parser.WithFollowSymlinkFiles(),
-			parser.WithIncludePath(isPiSourcePath),
-			parser.WithProjectHint(func(root, path string) string { return "" }),
-			parser.WithSessionIDFromPath(piSessionIDFromPath),
-			parser.WithContentHashing(),
+		return sourceset.NewJSONLSourceSet(agent, roots,
+			sourceset.WithFollowSymlinkFiles(),
+			sourceset.WithIncludePath(isPiSourcePath),
+			sourceset.WithProjectHint(func(root, path string) string { return "" }),
+			sourceset.WithSessionIDFromPath(piSessionIDFromPath),
+			sourceset.WithContentHashing(),
 		)
 	}
 
@@ -375,16 +376,16 @@ func newPiSourceSet(agent parser.AgentType, roots []string) parser.JSONLSourceSe
 	// and Direct API reuse Pi's JSONL format and layout, so they share the set.
 	if agent == parser.AgentPi || agent == parser.AgentOMO || agent == parser.AgentStepCode ||
 		agent == parser.AgentDirectAPI {
-		return parser.NewJSONLSourceSet(agent, roots,
-			parser.WithRecursive(),
-			parser.WithSymlinkFollowing(),
-			parser.WithDescendPath(func(_, path string) bool {
+		return sourceset.NewJSONLSourceSet(agent, roots,
+			sourceset.WithRecursive(),
+			sourceset.WithSymlinkFollowing(),
+			sourceset.WithDescendPath(func(_, path string) bool {
 				return filepath.Base(path) != "subagent-artifacts"
 			}),
-			parser.WithIncludePath(isPiSourcePathAtAnyDepth),
-			parser.WithProjectHint(func(root, path string) string { return "" }),
-			parser.WithSessionIDFromPath(piSessionIDFromPath),
-			parser.WithContentHashing(),
+			sourceset.WithIncludePath(isPiSourcePathAtAnyDepth),
+			sourceset.WithProjectHint(func(root, path string) string { return "" }),
+			sourceset.WithSessionIDFromPath(piSessionIDFromPath),
+			sourceset.WithContentHashing(),
 		)
 	}
 
@@ -393,24 +394,24 @@ func newPiSourceSet(agent parser.AgentType, roots []string) parser.JSONLSourceSe
 	// strict two-segment DirectoryJSONLSourceSet layout the other pi-family
 	// agents rely on. It gets a recursive set that accepts any nested .jsonl.
 	if agent == parser.AgentOMP {
-		return parser.NewJSONLSourceSet(agent, roots,
-			parser.WithRecursive(),
-			parser.WithSymlinkFollowing(),
-			parser.WithIncludePath(isOMPSourcePath),
-			parser.WithProjectHint(func(root, path string) string { return "" }),
-			parser.WithSessionIDFromPath(piSessionIDFromPath),
-			parser.WithContentHashing(),
+		return sourceset.NewJSONLSourceSet(agent, roots,
+			sourceset.WithRecursive(),
+			sourceset.WithSymlinkFollowing(),
+			sourceset.WithIncludePath(isOMPSourcePath),
+			sourceset.WithProjectHint(func(root, path string) string { return "" }),
+			sourceset.WithSessionIDFromPath(piSessionIDFromPath),
+			sourceset.WithContentHashing(),
 		)
 	}
-	return parser.NewDirectoryJSONLSourceSet(agent, roots,
-		parser.WithSymlinkFollowing(),
-		parser.WithIncludePath(isPiSourcePath),
-		parser.WithProjectHint(func(root, path string) string { return "" }),
+	return sourceset.NewDirectoryJSONLSourceSet(agent, roots,
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithIncludePath(isPiSourcePath),
+		sourceset.WithProjectHint(func(root, path string) string { return "" }),
 		// Pi/OMP persisted a full-file content hash (file_hash) in the legacy
 		// per-agent parse. Without this the provider fingerprint hash is empty
 		// and a resync clears the stored file_hash to NULL.
-		parser.WithSessionIDFromPath(piSessionIDFromPath),
-		parser.WithContentHashing(),
+		sourceset.WithSessionIDFromPath(piSessionIDFromPath),
+		sourceset.WithContentHashing(),
 	).JSONLSourceSet
 }
 
@@ -475,7 +476,7 @@ func piSessionIDFromPath(root, path string) string {
 
 func piProviderCapabilities(agent parser.AgentType) parser.Capabilities {
 	caps := parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,
@@ -502,5 +503,5 @@ func piProviderCapabilities(agent parser.AgentType) parser.Capabilities {
 	if agent == parser.AgentPrimeAgent {
 		caps.Source.ForceReplaceOnParse = parser.CapabilitySupported
 	}
-	return parser.WithPollMetadataScan(caps)
+	return sourceset.WithPollMetadataScan(caps)
 }

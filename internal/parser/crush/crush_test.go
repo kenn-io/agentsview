@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const crushTestSchema = `
@@ -260,10 +261,10 @@ func TestCrushProviderDiscoveryAndRoots(t *testing.T) {
 	require.Len(t, sources, 1)
 	assert.Equal(t, filepath.Clean(registryDir), sources[0].ConfiguredRoot)
 
-	metas := make([]parser.DBBackedSessionMeta, 0)
+	metas := make([]sourceset.DBBackedSessionMeta, 0)
 	require.NoError(t, forEachCrushSessionMeta(
 		t.Context(), crushDBPath(roots[0]), false,
-		func(meta parser.DBBackedSessionMeta) error {
+		func(meta sourceset.DBBackedSessionMeta) error {
 			metas = append(metas, meta)
 			return nil
 		},

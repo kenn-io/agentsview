@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func hermesHasTranscriptRevision(ctx context.Context, conn *sql.DB) (bool, error) {
@@ -287,7 +288,7 @@ func (s hermesSourceSet) changedHermesMembers(ctx context.Context, root, stateDB
 	if err != nil || !tracks {
 		return nil, false, err
 	}
-	cursor, found, err := parser.FirstUnsuppressedStoredPage(ctx, pager)
+	cursor, found, err := sourceset.FirstUnsuppressedStoredPage(ctx, pager)
 	if err != nil || !found {
 		return nil, false, ctx.Err()
 	}
@@ -298,7 +299,7 @@ func (s hermesSourceSet) changedHermesMembers(ctx context.Context, root, stateDB
 		if err != nil {
 			return err
 		}
-		if parser.SkipStoredTokenMember(row, found, token, cron, hermesStoredMemberToken) {
+		if sourceset.SkipStoredTokenMember(row, found, token, cron, hermesStoredMemberToken) {
 			return nil
 		}
 		source := s.stateMemberSourceRef(root, stateDB, id)

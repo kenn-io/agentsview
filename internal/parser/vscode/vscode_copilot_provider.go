@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*vscodeCopilotProvider)(nil)
@@ -135,7 +136,7 @@ type vscodeCopilotSourceSet struct {
 }
 
 func newVSCodeCopilotSourceSet(roots []string) vscodeCopilotSourceSet {
-	return vscodeCopilotSourceSet{roots: parser.CleanJSONLRoots(roots)}
+	return vscodeCopilotSourceSet{roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func (s vscodeCopilotSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -704,14 +705,14 @@ func VSCodeCopilotJSONLPreferredOver(path string) bool {
 }
 
 func VSCodeCopilotSourceHash(ctx context.Context, path, workspacePath string) (string, error) {
-	hash, err := parser.HashJSONLSourceFileContext(ctx, path)
+	hash, err := sourceset.HashJSONLSourceFileContext(ctx, path)
 	if err != nil {
 		return "", err
 	}
 	if workspacePath == "" {
 		return hash, nil
 	}
-	workspaceHash, err := parser.HashJSONLSourceFileContext(ctx, workspacePath)
+	workspaceHash, err := sourceset.HashJSONLSourceFileContext(ctx, workspacePath)
 	if err != nil {
 		return "", err
 	}

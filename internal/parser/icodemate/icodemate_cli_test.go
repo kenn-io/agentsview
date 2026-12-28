@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -391,7 +392,7 @@ func TestIcodemateCLIProviderParsesMaterializedSource(t *testing.T) {
 		DisplayPath:    "s3://bucket/laptop/raw/icodemate/proj/session-mat.jsonl",
 		FingerprintKey: "s3://bucket/laptop/raw/icodemate/proj/session-mat.jsonl",
 		ProjectHint:    "my-project",
-		Opaque:         parser.MaterializedFileSource{Path: path},
+		Opaque:         sourceset.MaterializedFileSource{Path: path},
 	}
 
 	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{

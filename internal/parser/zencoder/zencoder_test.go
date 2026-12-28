@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -41,7 +42,7 @@ func parseZencoderTestSession(
 			Key:            path,
 			DisplayPath:    path,
 			FingerprintKey: path,
-			Opaque: parser.JSONLSource{
+			Opaque: sourceset.JSONLSource{
 				Root: filepath.Dir(path),
 				Path: path,
 			},

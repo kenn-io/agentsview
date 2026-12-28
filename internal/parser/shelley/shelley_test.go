@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -165,7 +166,7 @@ func parseShelleyConversationDirectForTest(
 ) (*parser.ParseResult, error) {
 	t.Helper()
 	return shelleyParseMember(t.Context(),
-		parser.MultiSessionSource{Container: dbPath, MemberID: rawID},
+		sourceset.MultiSessionSource{Container: dbPath, MemberID: rawID},
 		parser.ParseRequest{Machine: machine},
 	)
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // WarpDBFilename is the Warp session store filename inside its data dir.
@@ -545,29 +546,29 @@ func warpDBPath(dir string) string {
 }
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.DBBackedProviderFactory{
+	return sourceset.DBBackedProviderFactory{
 		Def:  parser.CloneAgentDef(def),
 		Spec: warpProviderSpec,
 	}
 }
 
-func warpProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
-	return parser.DBBackedProviderSpec{
+func warpProviderSpec(stableSnapshot bool) sourceset.DBBackedProviderSpec {
+	return sourceset.DBBackedProviderSpec{
 		Agent:  parser.AgentWarp,
 		DBName: WarpDBFilename,
 		FindDB: warpDBPath,
 		StreamMeta: func(
-			ctx context.Context, dbPath string, yield func(parser.DBBackedSessionMeta) error,
+			ctx context.Context, dbPath string, yield func(sourceset.DBBackedSessionMeta) error,
 		) error {
 			return ForEachWarpSessionMeta(ctx, dbPath, stableSnapshot, func(meta WarpSessionMeta) error {
-				return yield(parser.DBBackedSessionMeta(meta))
+				return yield(sourceset.DBBackedSessionMeta(meta))
 			})
 		},
 		MetaForID: func(
 			ctx context.Context, dbPath, id string,
-		) (parser.DBBackedSessionMeta, bool, error) {
+		) (sourceset.DBBackedSessionMeta, bool, error) {
 			meta, found, err := warpSessionMeta(ctx, dbPath, id, stableSnapshot)
-			return parser.DBBackedSessionMeta(meta), found, err
+			return sourceset.DBBackedSessionMeta(meta), found, err
 		},
 		Parse: func(
 			ctx context.Context, dbPath, sessionID, machine string,
@@ -584,7 +585,7 @@ func warpProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
 
 func warpProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.DBBackedSourceCapabilities(parser.CapabilityNotApplicable),
+		Source: sourceset.DBBackedSourceCapabilities(parser.CapabilityNotApplicable),
 		Content: parser.ContentCapabilities{
 			FirstMessage: parser.CapabilitySupported,
 			Cwd:          parser.CapabilitySupported,

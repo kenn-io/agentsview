@@ -8,35 +8,36 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // NewProviderFactory creates a provider factory for RooCode.
 // RooCode stores sessions as task directories under <root>/tasks/<taskId>/
 // with history_item.json (metadata) and ui_messages.json (transcript).
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSingleFileProviderFactory(
+	return sourceset.NewSingleFileProviderFactory(
 		def,
 		rooCodeProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SingleFileSourceSet {
-			return parser.NewSingleFileSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.SingleFileSourceSet {
+			return sourceset.NewSingleFileSourceSet(
 				def.Type,
 				cfg.Roots,
-				parser.WithStreamingFileDiscovery(rooCodeDiscoverEach),
-				parser.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
+				sourceset.WithStreamingFileDiscovery(rooCodeDiscoverEach),
+				sourceset.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
 					return rooCodeWatchRoots(roots)
 				}),
-				parser.WithFileChangedPathClassifier(
-					func(root, path string, allowMissing bool) (parser.SingleFileMatch, bool) {
+				sourceset.WithFileChangedPathClassifier(
+					func(root, path string, allowMissing bool) (sourceset.SingleFileMatch, bool) {
 						return rooCodeClassifyPath(root, path, allowMissing)
 					},
 				),
-				parser.WithFileLookup(func(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
 					return rooCodeFindFile(root, rawID)
 				}),
-				parser.WithFileFingerprint(func(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+				sourceset.WithFileFingerprint(func(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 					return rooCodeFingerprintSource(ctx, src.Path)
 				}),
-				parser.WithFileParse(func(ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+				sourceset.WithFileParse(func(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 					return rooCodeParseFile(ctx, src, req)
 				}),
 			)
@@ -51,7 +52,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 // sync engine treats the scope as incomplete instead of tombstoning every
 // baselined session against an authoritative empty enumeration.
 func rooCodeDiscoverEach(
-	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+	ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error,
 ) error {
 	tasksDir := filepath.Join(root, "tasks")
 	return parser.StreamDirectoryEntries(ctx, tasksDir, func(entry os.DirEntry) error {
@@ -69,7 +70,7 @@ func rooCodeDiscoverEach(
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		return yield(parser.SingleFileMatch{Path: historyPath})
+		return yield(sourceset.SingleFileMatch{Path: historyPath})
 	})
 }
 
@@ -95,7 +96,7 @@ func rooCodeWatchRoots(roots []string) []parser.WatchRoot {
 // <root>/tasks/<taskId>/history_item.json or .../ui_messages.json
 func rooCodeClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 
@@ -103,50 +104,50 @@ func rooCodeClassifyPath(
 	tasksRoot := filepath.Join(root, "tasks")
 	rel, err := filepath.Rel(tasksRoot, path)
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	parts := strings.Split(rel, string(filepath.Separator))
 	// Expected: <taskId>/<filename>
 	if len(parts) != 2 {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	taskID := parts[0]
 	filename := parts[1]
 	if filename != "history_item.json" && filename != "ui_messages.json" {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	// Skip _index.json and other underscore-prefixed metadata files.
 	if strings.HasPrefix(taskID, "_") {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	historyPath := filepath.Join(tasksRoot, taskID, "history_item.json")
 
 	if allowMissing {
-		return parser.SingleFileMatch{Path: historyPath}, true
+		return sourceset.SingleFileMatch{Path: historyPath}, true
 	}
 
 	if parser.IsRegularFile(historyPath) {
-		return parser.SingleFileMatch{Path: historyPath}, true
+		return sourceset.SingleFileMatch{Path: historyPath}, true
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 // rooCodeFindFile finds a session by raw task ID under the root.
-func rooCodeFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
+func rooCodeFindFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 	historyPath := filepath.Join(root, "tasks", rawID, "history_item.json")
 	if parser.IsRegularFile(historyPath) {
-		return parser.SingleFileMatch{Path: historyPath}, true
+		return sourceset.SingleFileMatch{Path: historyPath}, true
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 // rooCodeParseFile parses a single RooCode session from a task directory.
 func rooCodeParseFile(
-	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, []string, error) {
 	taskDir := filepath.Dir(src.Path)
 
@@ -180,7 +181,7 @@ func rooCodeParseFile(
 
 func rooCodeProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,

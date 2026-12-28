@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -437,7 +438,7 @@ func TestOpenClawSQLitePartialDiscoveryReturnsIncomplete(t *testing.T) {
 	sentinel := errors.New("partial session listing")
 	var got []parser.SourceRef
 	err := openClawSQLiteDiscoverEachWithEnumerator(
-		t.Context(), root, func(match parser.MultiSessionMatch) error {
+		t.Context(), root, func(match sourceset.MultiSessionMatch) error {
 			got = append(got, sources.sqlite.SourceRef(root, match))
 			return nil
 		}, func(
@@ -453,7 +454,7 @@ func TestOpenClawSQLitePartialDiscoveryReturnsIncomplete(t *testing.T) {
 	require.ErrorAs(t, err, &incomplete)
 	require.ErrorIs(t, err, sentinel)
 	require.Len(t, got, 1)
-	assert.Equal(t, "main:partial", got[0].Opaque.(parser.MultiSessionSource).MemberID)
+	assert.Equal(t, "main:partial", got[0].Opaque.(sourceset.MultiSessionSource).MemberID)
 }
 
 func TestOpenClawSQLiteChangedContainerEnumerationBoundaries(t *testing.T) {
@@ -463,7 +464,7 @@ func TestOpenClawSQLiteChangedContainerEnumerationBoundaries(t *testing.T) {
 		"member": openClawSQLiteFixtureEvents("member"),
 	})
 	sources := newOpenClawSourceSet([]string{root})
-	container := sources.sqlite.SourceRef(root, parser.MultiSessionMatch{
+	container := sources.sqlite.SourceRef(root, sourceset.MultiSessionMatch{
 		Path: dbPath, Container: dbPath,
 	})
 	beforeErr := errors.New("listing failed before first member")
@@ -517,7 +518,7 @@ func TestOpenClawSQLiteChangedPathRootErrors(t *testing.T) {
 
 	openClaw, ok := provider.(*openClawProvider)
 	require.True(t, ok)
-	container := openClaw.sources.sqlite.SourceRef(healthyRoot, parser.MultiSessionMatch{
+	container := openClaw.sources.sqlite.SourceRef(healthyRoot, sourceset.MultiSessionMatch{
 		Path: healthyDB, Container: healthyDB,
 	})
 	_, err = openClaw.sources.expandSQLiteChangedContainer(
@@ -539,7 +540,7 @@ func TestOpenClawSQLiteChangedContainerStopsOnDeadlineAfterMember(t *testing.T) 
 		"member": openClawSQLiteFixtureEvents("member"),
 	})
 	sources := newOpenClawSourceSet([]string{root})
-	container := sources.sqlite.SourceRef(root, parser.MultiSessionMatch{
+	container := sources.sqlite.SourceRef(root, sourceset.MultiSessionMatch{
 		Path: dbPath, Container: dbPath,
 	})
 	got, err := sources.expandSQLiteChangedContainer(
@@ -566,9 +567,9 @@ func TestOpenClawSQLitePartialDatabaseKeepsHealthySibling(t *testing.T) {
 	testkit.WriteSourceFile(t, partialDB, "placeholder")
 	testkit.WriteSourceFile(t, healthyDB, "placeholder")
 	sentinel := errors.New("partial database")
-	var got []parser.MultiSessionMatch
+	var got []sourceset.MultiSessionMatch
 	err := openClawSQLiteDiscoverEachWithEnumerator(
-		t.Context(), root, func(match parser.MultiSessionMatch) error {
+		t.Context(), root, func(match sourceset.MultiSessionMatch) error {
 			got = append(got, match)
 			return nil
 		}, func(
@@ -601,10 +602,10 @@ func TestOpenClawSQLiteDiscoveryAggregatesRootIncomplete(t *testing.T) {
 	sources := newOpenClawSourceSet([]string{firstRoot, secondRoot})
 	sentinel := errors.New("incomplete root")
 	sources.sqlite.Cfg.DiscoverEach = func(
-		_ context.Context, root string, yield func(parser.MultiSessionMatch) error,
+		_ context.Context, root string, yield func(sourceset.MultiSessionMatch) error,
 	) error {
 		if root == firstRoot {
-			if err := yield(parser.MultiSessionMatch{
+			if err := yield(sourceset.MultiSessionMatch{
 				Path:      parser.VirtualSourcePath(openClawSQLiteDBPath(root, "main"), "main:partial"),
 				Container: openClawSQLiteDBPath(root, "main"),
 				MemberID:  "main:partial",
@@ -613,7 +614,7 @@ func TestOpenClawSQLiteDiscoveryAggregatesRootIncomplete(t *testing.T) {
 			}
 			return parser.IncompleteDiscoveryError(parser.AgentOpenClaw, "test root", sentinel)
 		}
-		return yield(parser.MultiSessionMatch{
+		return yield(sourceset.MultiSessionMatch{
 			Path:      parser.VirtualSourcePath(openClawSQLiteDBPath(root, "main"), "main:later"),
 			Container: openClawSQLiteDBPath(root, "main"),
 			MemberID:  "main:later",
@@ -647,10 +648,10 @@ func TestOpenClawSQLiteDiscoveryReturnsConsumerIncomplete(t *testing.T) {
 	}
 	var rootsVisited []string
 	sources.sqlite.Cfg.DiscoverEach = func(
-		_ context.Context, root string, yield func(parser.MultiSessionMatch) error,
+		_ context.Context, root string, yield func(sourceset.MultiSessionMatch) error,
 	) error {
 		rootsVisited = append(rootsVisited, root)
-		return yield(parser.MultiSessionMatch{
+		return yield(sourceset.MultiSessionMatch{
 			Path:      parser.VirtualSourcePath(openClawSQLiteDBPath(root, "main"), "main:consumer"),
 			Container: openClawSQLiteDBPath(root, "main"),
 			MemberID:  "main:consumer",
@@ -1457,7 +1458,7 @@ func TestOpenClawSQLiteStoreMalformedMemberIsolation(t *testing.T) {
 	require.True(t, ok)
 	openClaw, ok := provider.(*openClawProvider)
 	require.True(t, ok)
-	container := openClaw.sources.sqlite.SourceRef(root, parser.MultiSessionMatch{
+	container := openClaw.sources.sqlite.SourceRef(root, sourceset.MultiSessionMatch{
 		Path: dbPath, Container: dbPath,
 	})
 	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: container})
@@ -1790,7 +1791,7 @@ func TestOpenClawSQLiteCorruptZstdEventIsolatedToItsSession(t *testing.T) {
 
 	openClaw, ok := provider.(*openClawProvider)
 	require.True(t, ok)
-	container := openClaw.sources.sqlite.SourceRef(root, parser.MultiSessionMatch{
+	container := openClaw.sources.sqlite.SourceRef(root, sourceset.MultiSessionMatch{
 		Path: dbPath, Container: dbPath,
 	})
 	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: container})
@@ -1997,7 +1998,7 @@ func TestOpenClawSQLiteNavigationJSONEvents(t *testing.T) {
 	// previously synced history while initial import skips empty sessions).
 	openClaw, ok := provider.(*openClawProvider)
 	require.True(t, ok)
-	container := openClaw.sources.sqlite.SourceRef(root, parser.MultiSessionMatch{
+	container := openClaw.sources.sqlite.SourceRef(root, sourceset.MultiSessionMatch{
 		Path: dbPath, Container: dbPath,
 	})
 	containerOutcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: container})
@@ -2313,7 +2314,7 @@ func TestOpenClawSQLiteCorruptNavigationJSONIsolatedToItsSession(t *testing.T) {
 
 	openClaw, ok := provider.(*openClawProvider)
 	require.True(t, ok)
-	container := openClaw.sources.sqlite.SourceRef(root, parser.MultiSessionMatch{
+	container := openClaw.sources.sqlite.SourceRef(root, sourceset.MultiSessionMatch{
 		Path: dbPath, Container: dbPath,
 	})
 	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: container})

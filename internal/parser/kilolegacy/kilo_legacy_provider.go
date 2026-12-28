@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // NewProviderFactory creates a provider factory for
@@ -18,33 +19,33 @@ import (
 // source is task_metadata.json; the other two are folded into
 // the composite fingerprint via kiloLegacyFingerprintSource.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSingleFileProviderFactory(
+	return sourceset.NewSingleFileProviderFactory(
 		def,
 		kiloLegacyProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SingleFileSourceSet {
-			return parser.NewSingleFileSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.SingleFileSourceSet {
+			return sourceset.NewSingleFileSourceSet(
 				def.Type,
 				cfg.Roots,
-				parser.WithStreamingFileDiscovery(kiloLegacyDiscoverEach),
-				parser.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
+				sourceset.WithStreamingFileDiscovery(kiloLegacyDiscoverEach),
+				sourceset.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
 					return kiloLegacyWatchRoots(roots)
 				}),
-				parser.WithFileChangedPathClassifier(
+				sourceset.WithFileChangedPathClassifier(
 					func(root, path string, allowMissing bool) (
-						parser.SingleFileMatch, bool,
+						sourceset.SingleFileMatch, bool,
 					) {
 						return kiloLegacyClassifyPath(
 							root, path, allowMissing,
 						)
 					},
 				),
-				parser.WithFileLookup(func(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
 					return kiloLegacyFindFile(root, rawID)
 				}),
-				parser.WithFileFingerprint(func(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+				sourceset.WithFileFingerprint(func(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 					return kiloLegacyFingerprintSource(ctx, src.Path)
 				}),
-				parser.WithFileParse(func(ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+				sourceset.WithFileParse(func(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 					return kiloLegacyParseFile(ctx, src, req)
 				}),
 			)
@@ -61,7 +62,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 // unreadable directory cannot present an authoritative empty
 // enumeration.
 func kiloLegacyDiscoverEach(
-	ctx context.Context, root string, yield func(parser.SingleFileMatch) error,
+	ctx context.Context, root string, yield func(sourceset.SingleFileMatch) error,
 ) error {
 	tasksDir := filepath.Join(root, "tasks")
 	return parser.StreamDirectoryEntries(ctx, tasksDir, func(entry os.DirEntry) error {
@@ -91,7 +92,7 @@ func kiloLegacyDiscoverEach(
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		return yield(parser.SingleFileMatch{Path: metadataPath})
+		return yield(sourceset.SingleFileMatch{Path: metadataPath})
 	})
 }
 
@@ -129,19 +130,19 @@ func kiloLegacyWatchRoots(roots []string) []parser.WatchRoot {
 // freshest snapshot of the session.
 func kiloLegacyClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 
 	tasksRoot := filepath.Join(root, "tasks")
 	rel, err := filepath.Rel(tasksRoot, path)
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	// <taskId>/<file>
 	if len(parts) != 2 {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	taskID := parts[0]
 	filename := parts[1]
@@ -150,34 +151,34 @@ func kiloLegacyClassifyPath(
 		"ui_messages.json",
 		"api_conversation_history.json":
 	default:
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	if strings.HasPrefix(taskID, "_") ||
 		strings.HasPrefix(taskID, ".") {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	metadataPath := filepath.Join(
 		tasksRoot, taskID, "task_metadata.json",
 	)
 	if allowMissing {
-		return parser.SingleFileMatch{Path: metadataPath}, true
+		return sourceset.SingleFileMatch{Path: metadataPath}, true
 	}
 	if parser.IsRegularFile(metadataPath) {
-		return parser.SingleFileMatch{Path: metadataPath}, true
+		return sourceset.SingleFileMatch{Path: metadataPath}, true
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 // kiloLegacyFindFile resolves a raw task ID (the UUID basename of
 // the task directory) to its task_metadata.json source.
-func kiloLegacyFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
+func kiloLegacyFindFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 	metadataPath := filepath.Join(
 		root, "tasks", rawID, "task_metadata.json",
 	)
 	if parser.IsRegularFile(metadataPath) {
-		return parser.SingleFileMatch{Path: metadataPath}, true
+		return sourceset.SingleFileMatch{Path: metadataPath}, true
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 // kiloLegacyParseFile parses a single Kilo (legacy) session from a
@@ -186,7 +187,7 @@ func kiloLegacyFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
 // folded into the composite fingerprint but parsed by
 // parseKiloLegacySession.
 func kiloLegacyParseFile(
-	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, []string, error) {
 	taskDir := filepath.Dir(src.Path)
 	sess, msgs, err := parseKiloLegacySession(
@@ -216,7 +217,7 @@ func kiloLegacyParseFile(
 
 func kiloLegacyProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,

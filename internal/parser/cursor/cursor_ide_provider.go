@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Cursor IDE stores every chat session in one shared SQLite database
@@ -20,23 +21,23 @@ import (
 // behavior is wired into the shared multi-session-container base via
 // options, mirroring the Zed provider.
 func NewCursorIDEProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewMultiSessionProviderFactory(
+	return sourceset.NewMultiSessionProviderFactory(
 		def,
 		cursorIDEProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.MultiSessionContainerSourceSet {
-			return parser.NewMultiSessionContainerSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.MultiSessionContainerSourceSet {
+			return sourceset.NewMultiSessionContainerSourceSet(
 				parser.AgentCursorIDE,
 				cfg.Roots,
-				parser.WithContainerDiscovery(cursorIDEDiscoverContainers),
-				parser.WithWatchRoots(cursorIDEWatchRoots),
-				parser.WithChangedPathClassifier(cursorIDEClassifyPath),
-				parser.WithMemberLookup(cursorIDEFindMember),
-				parser.WithContextFingerprint(cursorIDEFingerprintSource),
-				parser.WithContextContainerParseEach(cursorIDEParseContainerEach),
-				parser.WithContextMemberParse(cursorIDEParseMember),
-				parser.WithMemberPresence(cursorIDEMemberPresent),
-				parser.WithBatchMemberPresence(cursorIDEBatchMemberPresent),
-				parser.WithMemberChangeTokens(cursorIDEMemberTokens, cursorIDEStoredComposerToken),
+				sourceset.WithContainerDiscovery(cursorIDEDiscoverContainers),
+				sourceset.WithWatchRoots(cursorIDEWatchRoots),
+				sourceset.WithChangedPathClassifier(cursorIDEClassifyPath),
+				sourceset.WithMemberLookup(cursorIDEFindMember),
+				sourceset.WithContextFingerprint(cursorIDEFingerprintSource),
+				sourceset.WithContextContainerParseEach(cursorIDEParseContainerEach),
+				sourceset.WithContextMemberParse(cursorIDEParseMember),
+				sourceset.WithMemberPresence(cursorIDEMemberPresent),
+				sourceset.WithBatchMemberPresence(cursorIDEBatchMemberPresent),
+				sourceset.WithMemberChangeTokens(cursorIDEMemberTokens, cursorIDEStoredComposerToken),
 			)
 		},
 	)
@@ -73,22 +74,22 @@ func cursorIDEWatchRoots(roots []string) []parser.WatchRoot {
 // database delete (or its WAL/SHM sibling) still classifies for tombstones.
 func cursorIDEClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.MultiSessionMatch, bool) {
-	return parser.ClassifySQLiteContainerPath(
+) (sourceset.MultiSessionMatch, bool) {
+	return sourceset.ClassifySQLiteContainerPath(
 		root, path, CursorIDEDBRelPath, allowMissing, true,
 		parseCursorIDEVirtualPath,
 	)
 }
 
-func cursorIDEFindMember(ctx context.Context, root, rawID string) (parser.MultiSessionMatch, bool) {
+func cursorIDEFindMember(ctx context.Context, root, rawID string) (sourceset.MultiSessionMatch, bool) {
 	if root == "" || !parser.IsValidSessionID(rawID) {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
 	dbPath := filepath.Join(root, CursorIDEDBRelPath)
 	if !CursorIDEComposerExists(ctx, dbPath, rawID) {
-		return parser.MultiSessionMatch{}, false
+		return sourceset.MultiSessionMatch{}, false
 	}
-	return parser.MultiSessionMatch{
+	return sourceset.MultiSessionMatch{
 		Path:      parser.VirtualSourcePath(dbPath, rawID),
 		Container: dbPath,
 		MemberID:  rawID,
@@ -105,7 +106,7 @@ func cursorIDEFindMember(ctx context.Context, root, rawID string) (parser.MultiS
 // database and WAL headers, and the member digest reads only that composer's
 // rows.
 func cursorIDEFingerprintSource(
-	ctx context.Context, src parser.MultiSessionSource,
+	ctx context.Context, src sourceset.MultiSessionSource,
 ) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Container)
 	if err != nil {
@@ -219,7 +220,7 @@ func IsCursorIDEContainerSource(source parser.SourceRef) bool {
 	return !virtual
 }
 
-func cursorIDEMemberPresent(ctx context.Context, src parser.MultiSessionSource) bool {
+func cursorIDEMemberPresent(ctx context.Context, src sourceset.MultiSessionSource) bool {
 	if src.MemberID == "" {
 		return parser.IsRegularFile(src.Container)
 	}
@@ -232,7 +233,7 @@ func cursorIDEMemberPresent(ctx context.Context, src parser.MultiSessionSource) 
 // failure it reports every member present, so a transiently unreadable
 // database never tombstones archived sessions.
 func cursorIDEBatchMemberPresent(ctx context.Context,
-	container parser.MultiSessionSource, members []parser.MultiSessionSource,
+	container sourceset.MultiSessionSource, members []sourceset.MultiSessionSource,
 ) map[string]bool {
 	present := make(map[string]bool, len(members))
 	existing := make(map[string]struct{})
@@ -258,8 +259,8 @@ func cursorIDEBatchMemberPresent(ctx context.Context,
 
 // cursorIDEMemberTokens lists composers for the base's changed-path merge.
 func cursorIDEMemberTokens(
-	ctx context.Context, src parser.MultiSessionSource,
-	yield func(parser.MultiSessionMemberToken) error,
+	ctx context.Context, src sourceset.MultiSessionSource,
+	yield func(sourceset.MultiSessionMemberToken) error,
 ) error {
 	conn, err := openCursorIDEDB(src.Container)
 	if err != nil {
@@ -267,7 +268,7 @@ func cursorIDEMemberTokens(
 	}
 	defer conn.Close()
 	return listCursorIDEComposerTokens(ctx, conn, func(id, token string) error {
-		return yield(parser.MultiSessionMemberToken{
+		return yield(sourceset.MultiSessionMemberToken{
 			Path:     parser.VirtualSourcePath(src.Container, id),
 			MemberID: id,
 			Token:    token,
@@ -276,7 +277,7 @@ func cursorIDEMemberTokens(
 }
 
 func cursorIDEParseMember(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) (*parser.ParseResult, error) {
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
@@ -301,7 +302,7 @@ func cursorIDEParseMember(
 // cursorIDEParseContainerEach yields each composer as it is parsed, so the
 // provider holds one transcript at a time.
 func cursorIDEParseContainerEach(
-	ctx context.Context, src parser.MultiSessionSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 	yield func(parser.ParseResult) error,
 ) error {
 	dbInfo, err := os.Stat(src.Container)
@@ -355,7 +356,7 @@ func cursorIDEProviderCapabilities() parser.Capabilities {
 	// state.vscdb change event checks the archived members of that container
 	// and force-replaces the ones whose composerData row is gone, so a chat
 	// deleted in Cursor IDE is retired without waiting for an archive audit.
-	source := parser.MultiSessionContainerSourceCapabilities(
+	source := sourceset.MultiSessionContainerSourceCapabilities(
 		parser.CapabilitySupported,
 		parser.CapabilitySupported,
 	)

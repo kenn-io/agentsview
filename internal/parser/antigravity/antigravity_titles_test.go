@@ -12,14 +12,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestAntigravityTitleCacheExpiresMatchingMarkers(t *testing.T) {
 	now := time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
-	priorNow := parser.SqliteTitleNow
-	parser.SqliteTitleNow = func() time.Time { return now }
-	t.Cleanup(func() { parser.SqliteTitleNow = priorNow })
+	priorNow := sourceset.SqliteTitleNow
+	sourceset.SqliteTitleNow = func() time.Time { return now }
+	t.Cleanup(func() { sourceset.SqliteTitleNow = priorNow })
 	store := filepath.Join(t.TempDir(), parser.AntigravitySummariesDBName)
 	conn, err := sql.Open("sqlite3", store)
 	require.NoError(t, err)
