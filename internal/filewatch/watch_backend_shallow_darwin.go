@@ -25,14 +25,12 @@ type darwinShallowWatcher struct {
 	newStream func(string, func([]fsevents.Event)) (darwinStream, error)
 	excludes  []string
 
-	mu      sync.Mutex
-	started bool
-	stopped bool
-	streams map[string]darwinStream
-	pending []BackendEvent
-	// maxPending bounds pending; more events collapse into one full sync.
-	maxPending int
-	overflow   bool
+	mu       sync.Mutex
+	started  bool
+	stopped  bool
+	streams  map[string]darwinStream
+	pending  []BackendEvent
+	overflow bool
 
 	events chan BackendEvent
 	wake   chan struct{}
@@ -52,14 +50,13 @@ func newDarwinShallowWatcher(
 	newStream func(string, func([]fsevents.Event)) (darwinStream, error),
 ) *darwinShallowWatcher {
 	return &darwinShallowWatcher{
-		newStream:  newStream,
-		excludes:   excludes,
-		streams:    make(map[string]darwinStream),
-		events:     make(chan BackendEvent),
-		wake:       make(chan struct{}, 1),
-		stop:       make(chan struct{}),
-		done:       make(chan struct{}),
-		maxPending: DefaultMaxEntries,
+		newStream: newStream,
+		excludes:  excludes,
+		streams:   make(map[string]darwinStream),
+		events:    make(chan BackendEvent),
+		wake:      make(chan struct{}, 1),
+		stop:      make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 }
 
@@ -204,7 +201,7 @@ func (w *darwinShallowWatcher) consume(root darwinShallowRoot, events []fsevents
 		w.mu.Unlock()
 		return
 	}
-	if len(w.pending)+len(translated) > w.maxPending {
+	if len(w.pending)+len(translated) > DefaultMaxEntries {
 		w.pending = nil
 		w.overflow = true
 	} else {

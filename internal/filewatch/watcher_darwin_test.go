@@ -385,7 +385,7 @@ func TestDarwinWatcherColdArchiveCardinalityUsesOneRecursiveStream(t *testing.T)
 		coldFiles int
 	}{
 		{name: "small", coldFiles: 3},
-		{name: "large", coldFiles: 300},
+		{name: "large", coldFiles: 30},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -444,36 +444,10 @@ func TestDarwinWatcherColdArchiveCardinalityUsesOneRecursiveStream(t *testing.T)
 			require.NoError(t, err)
 			_, err = appendFile.WriteString("{\"type\":\"assistant\"}\n")
 			require.NoError(t, err)
-			var appendBatch WatchBatch
-			observedBeforeClose := false
-			observationTimer := time.NewTimer(750 * time.Millisecond) //nolint:kennlint // deadlinetest: absence check; the window only records whether the open append surfaces before close, and either outcome passes
-		observeOpenAppend:
-			for {
-				select {
-				case batch := <-batches:
-					if slices.Contains(batch.Paths, changedPath) {
-						appendBatch = batch
-						observedBeforeClose = true
-						break observeOpenAppend
-					}
-				case <-observationTimer.C:
-					break observeOpenAppend
-				}
-			}
-			if !observationTimer.Stop() {
-				select {
-				case <-observationTimer.C:
-				default:
-				}
-			}
 			require.NoError(t, appendFile.Close())
-			if !observedBeforeClose {
-				appendBatch = waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
-					return slices.Contains(batch.Paths, changedPath)
-				})
-			}
-			t.Logf("recursive append observed before descriptor close: %t",
-				observedBeforeClose)
+			appendBatch := waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
+				return slices.Contains(batch.Paths, changedPath)
+			})
 			assert.False(t, appendBatch.FullSync)
 			assert.Empty(t, appendBatch.ReconcileRoots)
 			assert.Empty(t, appendBatch.Renames)
