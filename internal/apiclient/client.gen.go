@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 	activity "go.kenn.io/agentsview/internal/activity"
 	db "go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/db/frictiondb"
+	frictiondb "go.kenn.io/agentsview/internal/db/frictiondb"
 	export "go.kenn.io/agentsview/internal/export"
 	kata "go.kenn.io/agentsview/internal/kata"
 	money "go.kenn.io/agentsview/internal/money"
