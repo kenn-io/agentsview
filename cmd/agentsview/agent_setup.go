@@ -300,14 +300,7 @@ func agentsviewMCPServer(agent string) (agentmcp.Server, error) {
 	if agent != "codex" {
 		return server, nil
 	}
-	server.EnvVars = []string{
-		"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
-		"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
-		"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "AGENTSVIEW_PG_SCHEMA",
-		"AGENTSVIEW_MODE", "AGENTSVIEW_AUTH_TOKEN", "AGENTSVIEW_AUTH_TOKEN_FILE",
-		"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE",
-		"PGSERVICE", "PGSERVICEFILE", "PGSSLMODE", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGSSLPASSWORD",
-	}
+	server.EnvVars = codexMCPEnvVars()
 	if !config.HasDataDirOverride() {
 		return server, nil
 	}
@@ -321,6 +314,30 @@ func agentsviewMCPServer(agent string) (agentmcp.Server, error) {
 	}
 	server.Env = map[string]string{"AGENTSVIEW_DATA_DIR": dir}
 	return server, nil
+}
+
+// codexMCPEnvVars names the variables Codex must pass to the MCP server,
+// including those the configured PostgreSQL URLs refer to. A config that fails
+// to load adds none.
+func codexMCPEnvVars() []string {
+	names := []string{
+		"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
+		"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
+		"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "AGENTSVIEW_PG_SCHEMA",
+		"AGENTSVIEW_MODE", "AGENTSVIEW_AUTH_TOKEN", "AGENTSVIEW_AUTH_TOKEN_FILE",
+		"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE",
+		"PGSERVICE", "PGSERVICEFILE", "PGSSLMODE", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGSSLPASSWORD",
+	}
+	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
+	if err != nil {
+		return names
+	}
+	for _, name := range cfg.PGURLEnvNames() {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func agentsviewMCPServerRunning(command string) agentmcp.Server {

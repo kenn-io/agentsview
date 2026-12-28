@@ -360,6 +360,57 @@ func TestAgentSetupMCPDataDir(t *testing.T) {
 	require.Equal(t, want, readMCPEntry(t, "codex", path).Env)
 }
 
+func TestAgentSetupForwardsPGURLVariables(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		want         []string
+	}{
+		{
+			name:   "legacy",
+			config: "[pg]\nurl = 'postgres://${PG_USER}:${PG_PASSWORD}@db.example.com/archive'\n",
+			want:   []string{"PG_USER", "PG_PASSWORD"},
+		},
+		{
+			name: "named",
+			config: "default_pg = 'work'\n[pg.work]\nurl = 'postgres://${WORK_USER}:${PGPASSWORD}@db.example.com/work'\n" +
+				"[pg.home]\nurl = '$HOME_PG_URL'\n",
+			want: []string{"WORK_USER", "HOME_PG_URL"},
+		},
+		{name: "unloadable", config: "[pg\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			setDoctorMemoryTestEnvironment(t, home)
+			fakeAgent(t, "codex", "")
+			t.Setenv("AGENTSVIEW_DATA_DIR", home)
+			for _, name := range tc.want {
+				if name != "PGPASSWORD" {
+					t.Setenv(name, "example-secret")
+				}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
+
+			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
+			require.NoError(t, err, out)
+			got, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+			require.NoError(t, err)
+			require.NotContains(t, string(got), "example-secret")
+			var saved struct {
+				Servers map[string]struct {
+					EnvVars []string `toml:"env_vars"`
+				} `toml:"mcp_servers"`
+			}
+			require.NoError(t, toml.Unmarshal(got, &saved))
+			names := saved.Servers["agentsview"].EnvVars
+			require.Subset(t, names, tc.want)
+			require.Contains(t, names, "PGPASSWORD")
+			unique := slices.Clone(names)
+			slices.Sort(unique)
+			require.Len(t, slices.Compact(unique), len(names))
+		})
+	}
+}
+
 func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
