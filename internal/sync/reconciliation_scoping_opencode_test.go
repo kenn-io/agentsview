@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -102,7 +103,7 @@ func TestReconcileProviderRootsOpenCodeMemberPassCannotTrustPartialMembership(
 
 	require.NoError(t, env.engine.ReconcileProviderRoots(
 		t.Context(), parser.AgentOpenCode,
-		[]string{parser.OpenCodeSQLiteVirtualPath(oc.path, "oc-member-a")},
+		[]string{opencode.OpenCodeSQLiteVirtualPath(oc.path, "oc-member-a")},
 	))
 
 	// The database does not change again between the passes, so any trust

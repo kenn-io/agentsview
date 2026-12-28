@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -743,7 +744,7 @@ func newWindsurfRemoteSyncServer(t *testing.T) (http.Handler, remotesync.TargetS
 	database := dbtest.OpenTestDBAt(t, dbPath)
 	windsurfRoot := filepath.Join(dir, "Windsurf", "User")
 	workspaceDir := filepath.Join(windsurfRoot, "workspaceStorage", "workspace-a")
-	stateDB := filepath.Join(workspaceDir, parser.WindsurfStateDBName)
+	stateDB := filepath.Join(workspaceDir, windsurf.WindsurfStateDBName)
 	workspaceJSON := filepath.Join(workspaceDir, "workspace.json")
 	secretPath := filepath.Join(workspaceDir, "extension-secret.json")
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
@@ -880,12 +881,12 @@ func TestRemoteSyncArchiveWindsurfStreamsSanitizedStateDB(t *testing.T) {
 	assert.NotContains(t, string(archiveBytes), "extension secret value")
 	entries := tarEntries(t, archiveBytes)
 	names := tarEntryNames(entries)
-	stateEntry, ok := tarEntryWithSuffix(entries, "workspace-a/"+parser.WindsurfStateDBName)
+	stateEntry, ok := tarEntryWithSuffix(entries, "workspace-a/"+windsurf.WindsurfStateDBName)
 	require.True(t, ok, "entries: %v", names)
 	assert.True(t, hasTarEntrySuffix(entries, "workspace-a/workspace.json"), "entries: %v", entries)
 	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/extension-secret.json"), "entries: %v", entries)
-	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+parser.WindsurfStateDBName+"-wal"), "entries: %v", entries)
-	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+parser.WindsurfStateDBName+"-shm"), "entries: %v", entries)
+	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+windsurf.WindsurfStateDBName+"-wal"), "entries: %v", entries)
+	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+windsurf.WindsurfStateDBName+"-shm"), "entries: %v", entries)
 	assertSanitizedWindsurfArchiveDB(t, stateEntry.Body)
 }
 

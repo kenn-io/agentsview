@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codemode"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -120,9 +121,10 @@ type ToolCall struct {
 func (c ToolCall) MarshalJSON() ([]byte, error) {
 	type toolCallAlias ToolCall
 	if c.ToolName == "exec" && !jsontext.Value(c.InputJSON).IsValid() {
-		c.Commands = parser.CodeModeCommands(c.InputJSON)
+		c.Commands = codemode.CodeModeCommands(c.InputJSON)
 	}
-	return json.Marshal(toolCallAlias(c))
+	// Transcripts can hold broken characters in names and IDs.
+	return json.Marshal(toolCallAlias(c), jsontext.AllowInvalidUTF8(true))
 }
 
 // ToolResult holds a tool_result content block for pairing.
@@ -520,59 +522,6 @@ func backfillToolCallAgentStateTx(ctx context.Context,
 		}
 	}
 	return nil
-}
-
-// SummarizeToolResultEvents derives the display result stored on a tool call
-// from its chronological result events. Anonymous events use the latest
-// content; agent-scoped events keep the latest content for each agent.
-func SummarizeToolResultEvents(events []ToolResultEvent) string {
-	if len(events) == 0 {
-		return ""
-	}
-	type agentSummary struct {
-		content string
-	}
-	latestByAgent := map[string]agentSummary{}
-	orderedAgents := make([]string, 0, len(events))
-	lastAnon := ""
-	allHaveAgentID := true
-	for _, ev := range events {
-		if strings.TrimSpace(ev.Content) == "" {
-			continue
-		}
-		agentID := strings.TrimSpace(ev.AgentID)
-		if agentID == "" {
-			allHaveAgentID = false
-			lastAnon = ev.Content
-			continue
-		}
-		if _, ok := latestByAgent[agentID]; !ok {
-			latestByAgent[agentID] = agentSummary{content: ev.Content}
-			orderedAgents = append(orderedAgents, agentID)
-			continue
-		}
-		entry := latestByAgent[agentID]
-		entry.content = ev.Content
-		latestByAgent[agentID] = entry
-	}
-	if len(latestByAgent) <= 1 {
-		if len(latestByAgent) == 1 {
-			summary := latestByAgent[orderedAgents[0]].content
-			if lastAnon != "" {
-				return summary + "\n\n" + lastAnon
-			}
-			return summary
-		}
-		return lastAnon
-	}
-	parts := make([]string, 0, len(orderedAgents))
-	for _, agentID := range orderedAgents {
-		parts = append(parts, agentID+":\n"+latestByAgent[agentID].content)
-	}
-	if !allHaveAgentID && lastAnon != "" {
-		parts = append(parts, lastAnon)
-	}
-	return strings.Join(parts, "\n\n")
 }
 
 // Message represents a row in the messages table.
@@ -2106,6 +2055,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if err != nil {
 		return false, err
 	}
+	if update.SessionTotal != nil {
+		if err := replaceSessionUsageTotalTx(tx, sessionID, update.SessionTotal, true); err != nil {
+			return false, err
+		}
+	}
 	if update.Checkpoint != nil && update.CheckpointBlobs != nil {
 		if err := db.upsertParserCheckpointTx(
 			ctx, tx, *update.Checkpoint, *update.CheckpointBlobs,
@@ -2452,6 +2406,20 @@ func replaceSessionMessagesFromTx(ctx context.Context,
 	if err != nil {
 		return err
 	}
+	if err := deleteSessionMessagesFromTx(ctx, tx, sessionID, fromOrdinal); err != nil {
+		return err
+	}
+	if err := writeMessagesTx(tx, msgs); err != nil {
+		return err
+	}
+	return restorePinsTx(tx, sessionID, pins)
+}
+
+// deleteSessionMessagesFromTx deletes the session's message rows at or after
+// fromOrdinal with their tool calls, result events, and agent state.
+func deleteSessionMessagesFromTx(ctx context.Context,
+	tx *sql.Tx, sessionID string, fromOrdinal int,
+) error {
 	for _, stmt := range []struct{ query, what string }{
 		{
 			`DELETE FROM tool_calls WHERE message_id IN (
@@ -2481,10 +2449,7 @@ func replaceSessionMessagesFromTx(ctx context.Context,
 			)
 		}
 	}
-	if err := writeMessagesTx(tx, msgs); err != nil {
-		return err
-	}
-	return restorePinsTx(tx, sessionID, pins)
+	return nil
 }
 
 // replaceSessionMessagesTx performs the full message-replace sequence within

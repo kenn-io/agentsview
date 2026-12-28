@@ -174,7 +174,7 @@ func eligibleExtractableSession() *db.Session {
 
 // TestExtractableSession_BackfilledEndedAtNoLongerRejectsLiveHermesSession
 // is proof row 10, a named intended consequence of the hermes state.db
-// EndedAt back-fill (internal/parser/hermes.go): explicit Recall extraction
+// EndedAt back-fill (internal/parser/hermes/hermes.go): explicit Recall extraction
 // no longer rejects a live hermes session with "has not ended" once its
 // EndedAt is back-filled from the newest message, matching what every other
 // provider's live sessions already pass. Every other predicate in the
@@ -492,7 +492,7 @@ func TestManagerActivatesOverTransientlyIneligibleUnfinishedSession(
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -2131,7 +2131,7 @@ func TestManagerRetriesContextSyncWhenItFails(t *testing.T) {
 
 	// A raw side connection installs a trigger that makes the context sync
 	// fail, standing in for any transient write failure at that point.
-	raw, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	raw, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening raw connection: %v", err)
 	}
@@ -2307,7 +2307,7 @@ func TestManagerBacksOffStableEvidenceFailures(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -2579,7 +2579,7 @@ func TestManagerCountMismatchDoesNotAdvanceCoverageStamp(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -2693,7 +2693,7 @@ func TestManagerScheduledPassSkipsSessionReendedWithinQuietPeriod(t *testing.T) 
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -2801,7 +2801,7 @@ func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -2888,7 +2888,7 @@ func TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection(t *testing.T)
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -3062,7 +3062,7 @@ func TestManagerRevisitRestoresRevokedProvenance(t *testing.T) {
 		require.FailNowf(t, "test failed", "RunPass: %v", err)
 	}
 
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}

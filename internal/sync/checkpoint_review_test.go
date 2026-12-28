@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -354,7 +355,7 @@ func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok, "full TraeX parse persists a traex checkpoint")
 
-	provider, ok := parser.NewProvider(parser.AgentTraeX, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentTraeX, parser.ProviderConfig{
 		Roots: []string{root}, Machine: "local",
 	})
 	require.True(t, ok)

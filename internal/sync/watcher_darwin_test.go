@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/fsevents"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -803,7 +804,7 @@ func TestDarwinWatchBackendConsumeFSEventsEnforcesMaxDepthAndExtraDirectories(t 
 	container := filepath.Join(t.TempDir(), ".t3", "userdata", "providers", "antigravity")
 	require.NoError(t, os.MkdirAll(container, 0o755))
 
-	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentAntigravityCLI, parser.ProviderConfig{
 		Roots: []string{container},
 	})
 	require.True(t, ok)

@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"path/filepath"
+
 	"go.kenn.io/agentsview/internal/pathutil"
 )
 
@@ -11,17 +13,45 @@ func ResolveProviderRoot(agent AgentType, path string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if def, ok := AgentByType(agent); ok {
-		factory := providerFactoryForDef(def)
-		if resolver, ok := factory.(interface{ ResolveMetadataDir(string) (string, error) }); ok {
-			dir, err := resolver.ResolveMetadataDir(path)
-			return root, dir, err
-		}
+	if def, ok := AgentByType(agent); ok && def.MetadataDirFunc != nil {
+		dir, err := def.MetadataDirFunc(path)
+		return root, dir, err
 	}
 	return root, "", nil
 }
 
-func cloneMetadataDirs(dirs map[string][]string) map[string][]string {
+// codexMetadataDir returns the Codex home that holds a sessions root.
+func codexMetadataDir(path string) (string, error) {
+	return pathutil.ResolveAbsolute(filepath.Dir(path))
+}
+
+// hermesMetadataDir records a Hermes root's configured spelling.
+// Configuration resolves symlinks before providers see a root, so raw sync
+// marks a linked profiles container from its recorded spelling and gives every
+// other role its own selector string. Local sync ignores the spelling and keeps
+// the resolved root.
+func hermesMetadataDir(path string) (string, error) {
+	return AbsoluteHermesPath(path), nil
+}
+
+// cursorMetadataDir returns the sibling .cursor/chats directory for a local
+// .cursor/projects root. Remote, rewritten and unrelated roots yield "".
+func cursorMetadataDir(path string) (string, error) {
+	root, err := pathutil.ResolveAbsolute(path)
+	if err != nil {
+		return "", err
+	}
+	key, err := pathutil.LocalComparisonKey(root)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Base(key) != "projects" || filepath.Base(filepath.Dir(key)) != ".cursor" {
+		return "", nil
+	}
+	return pathutil.ResolveAbsolute(filepath.Join(filepath.Dir(root), "chats"))
+}
+
+func CloneMetadataDirs(dirs map[string][]string) map[string][]string {
 	if dirs == nil {
 		return nil
 	}
@@ -43,7 +73,7 @@ func ConfigureProviderFactory(factory ProviderFactory, metadata map[string][]str
 	if len(metadata) == 0 {
 		return factory
 	}
-	return configuredProviderFactory{factory, cloneMetadataDirs(metadata)}
+	return configuredProviderFactory{factory, CloneMetadataDirs(metadata)}
 }
 
 func (f configuredProviderFactory) NewProvider(cfg ProviderConfig) Provider {

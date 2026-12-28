@@ -1871,6 +1871,11 @@ func normalizeProjectIdentityObservation(
 	if obs.ObservedAt.IsZero() {
 		obs.ObservedAt = time.Now().UTC()
 	}
+	if year := obs.ObservedAt.UTC().Year(); year < 1 || year > 9999 {
+		// The stored text of such a date cannot be read again, which stops every
+		// push. Another machine can send one.
+		obs.ObservedAt = time.Unix(0, 0).UTC()
+	}
 	if obs.WorktreeRelationship == "" {
 		obs.WorktreeRelationship = export.WorktreeUnknown
 	}

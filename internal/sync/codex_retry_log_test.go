@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -41,7 +42,7 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 
-	logPath := filepath.Join(home, parser.CodexRetryLogFilename)
+	logPath := filepath.Join(home, codex.CodexRetryLogFilename)
 	store := openCodexRetryTestStore(t, logPath)
 	_, err = store.ExecContext(ctx, `CREATE TABLE logs (id INTEGER PRIMARY KEY)`)
 	require.NoError(t, err)
@@ -70,7 +71,7 @@ func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
 	appendLog(ts, capacity)
 	// A same-named file outside Codex home is never read, and reading logs
 	// never parses a modified rollout.
-	unrelated := filepath.Join(t.TempDir(), parser.CodexRetryLogFilename)
+	unrelated := filepath.Join(t.TempDir(), codex.CodexRetryLogFilename)
 	unrelatedStore := openCodexRetryTestStore(t, unrelated)
 	createCodexRetryTestLogs(t, unrelatedStore)
 	addCodexRetryTestLog(t, unrelatedStore, checkpointTestUUID, "outside Codex home")
@@ -130,7 +131,7 @@ func TestCodexRetryLogDisabledProvider(t *testing.T) {
 	require.NoError(t, os.MkdirAll(root, 0o700))
 	rollout := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+checkpointTestUUID+".jsonl")
 	require.NoError(t, os.WriteFile(rollout, []byte(checkpointCodexInitial()), 0o600))
-	logPath := filepath.Join(home, parser.CodexRetryLogFilename)
+	logPath := filepath.Join(home, codex.CodexRetryLogFilename)
 	store := openCodexRetryTestStore(t, logPath)
 	createCodexRetryTestLogs(t, store)
 	addCodexRetryTestLog(t, store, checkpointTestUUID, "historical warning")
@@ -198,7 +199,7 @@ func TestCodexRetryLogWorkspaceAdmission(t *testing.T) {
 	)
 	writeRollout(allowID, allowed)
 	writeRollout(denyID, denied)
-	logPath := filepath.Join(home, parser.CodexRetryLogFilename)
+	logPath := filepath.Join(home, codex.CodexRetryLogFilename)
 	store := openCodexRetryTestStore(t, logPath)
 	createCodexRetryTestLogs(t, store)
 	addCodexRetryTestLog(t, store, lateID, "late arrival")
@@ -279,7 +280,7 @@ func TestCodexRetryLogRecoversAfterReadLock(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.MkdirAll(root, 0o700))
 	env := setupTestEnv(t, WithCodexDirs([]string{root}))
-	logPath := filepath.Join(filepath.Dir(root), parser.CodexRetryLogFilename)
+	logPath := filepath.Join(filepath.Dir(root), codex.CodexRetryLogFilename)
 	store, err := sql.Open("sqlite3", logPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -322,7 +323,7 @@ func TestCodexRetryLogSurvivesReopenAndRebuild(t *testing.T) {
 	t.Cleanup(engine.Close)
 	rollout := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+checkpointTestUUID+".jsonl")
 	require.NoError(t, os.WriteFile(rollout, []byte(checkpointCodexInitial()), 0o600))
-	store := openCodexRetryTestStore(t, filepath.Join(home, parser.CodexRetryLogFilename))
+	store := openCodexRetryTestStore(t, filepath.Join(home, codex.CodexRetryLogFilename))
 	createCodexRetryTestLogs(t, store)
 	addCodexRetryTestLog(t, store, checkpointTestUUID, "expired in Codex")
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)

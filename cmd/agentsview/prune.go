@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // PruneConfig holds parsed CLI options for the prune command.
@@ -279,7 +280,7 @@ func writeKeptFiles(w io.Writer, verb string, count int) {
 }
 
 func keepSourceFile(s db.Session, shared map[string]bool) bool {
-	return s.FilePath != nil && (shared[*s.FilePath] || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath))
+	return s.FilePath != nil && (shared[*s.FilePath] || providers.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath))
 }
 
 func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {
@@ -318,12 +319,12 @@ func transcriptChanged(s *db.Session, info os.FileInfo, err error) (bool, string
 	return parser.SQLiteWALInfoHasFrames(wal) && wal.ModTime().UnixNano() > *s.FileMtime, *s.FilePath
 }
 
-// companionChangedSince reports the first file of parser.SessionCompanionFiles that
+// companionChangedSince reports the first file of providers.SessionCompanionFiles that
 // changed after mtime, the time that sync stored for the session. That time is
 // the newest of all files that sync reads, so the copies that it does not read
 // are left out here.
 func companionChangedSince(agent parser.AgentType, storedPath string, mtime int64) (string, error) {
-	files, err := parser.SessionCompanionFiles(agent, storedPath)
+	files, err := providers.SessionCompanionFiles(agent, storedPath)
 	if err != nil {
 		return "", err
 	}
@@ -370,7 +371,7 @@ func pruneFilePaths(sessions []db.Session, shared map[string]bool) ([]pruneFile,
 			continue
 		}
 		seen[path] = true
-		companions, err := parser.SessionCompanionFiles(parser.AgentType(s.Agent), path)
+		companions, err := providers.SessionCompanionFiles(parser.AgentType(s.Agent), path)
 		if err != nil {
 			return nil, err
 		}

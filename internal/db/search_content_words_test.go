@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/searchtext"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +37,7 @@ func TestSearchContentWordsFallsBackWhenImportDropsFTS(t *testing.T) {
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj", [3]string{"exact", "invoice rounding decision", ""})
 	f := ContentSearchFilter{Pattern: "invoice rounding decision", Limit: 50, Sources: []string{"messages"}}
-	q, ok := contentWordsQuery(f.Pattern)
+	q, ok := contentWordsQuery(f.Pattern, searchtext.FoldFTSQuery)
 	require.True(t, ok)
 	require.NoError(t, d.DropFTS(t.Context()))
 
@@ -106,36 +108,6 @@ func TestSearchContentExplicitFTSKeepsFTS5(t *testing.T) {
 		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, Mode: "fts"})
 		require.NoError(t, err)
 		assert.ElementsMatch(t, want, wordHits(page), pattern)
-	}
-}
-
-func TestSearchContentNaturalPhrasesMatchText(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	seedWordSearch(t, d, "proj",
-		[3]string{"phrase", "rounding, of invoices decision", ""},
-		[3]string{"stemmed", "round of invoice decision", ""},
-		[3]string{"curly", "alpha beta gamma", ""},
-		[3]string{"separated", "alpha beta then gamma", ""},
-		[3]string{"both", "connection refused server.example", ""},
-		[3]string{"partial", "connection refused", ""},
-	)
-	for _, tc := range []struct {
-		pattern, mode string
-		want          []wordHit
-	}{
-		{`decision "rounding of invoices"`, "", []wordHit{{"phrase", "message", 4}}},
-		{`decision "rounding of invoices"`, "fts", []wordHit{{"phrase", "message", 4}}},
-		{`decision "rounding of invoices"`, "hybrid", []wordHit{{"phrase", "message", 4}}},
-		{`"rounding of invoices" decision`, "fts", []wordHit{{"phrase", "message", 4}}},
-		{`"connection refused" server.example`, "fts", []wordHit{{"both", "message", 3}, {"partial", "message", 2}}},
-		{`missing "rounding of invoices"`, "fts", []wordHit{{"phrase", "message", 3}}},
-		{"alpha “beta gamma”", "", []wordHit{{"curly", "message", 3}}},
-	} {
-		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: tc.pattern, Mode: tc.mode, KeywordOnly: tc.mode == "hybrid"})
-		require.NoError(t, err)
-		assert.Equal(t, tc.want, wordHits(page), "%s mode %q", tc.pattern, tc.mode)
 	}
 }
 
@@ -660,7 +632,7 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 				}
 				f := tc.filter
 				f.Mode = mode
-				q, ok := contentWordsQuery(f.Pattern)
+				q, ok := contentWordsQuery(f.Pattern, searchtext.FoldFTSQuery)
 				require.True(t, ok)
 				filter := lexicalMessageFilter(f)
 				if mode == "hybrid" {
@@ -789,7 +761,7 @@ func TestSearchContentWordTierStream(t *testing.T) {
 			}
 			f := tc.filter
 			f.Pattern, f.Mode = tc.pattern, tc.mode
-			q, ok := contentWordsQuery(f.Pattern)
+			q, ok := contentWordsQuery(f.Pattern, searchtext.FoldFTSQuery)
 			require.True(t, ok)
 			filter := lexicalMessageFilter(f)
 			if f.Mode == "hybrid" {

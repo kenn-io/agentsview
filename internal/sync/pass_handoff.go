@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 )
 
 type handoffPassKey struct{}
@@ -43,6 +44,11 @@ func (s *handoffPassState) turnLeft() time.Duration {
 func handoffPassFrom(ctx context.Context) *handoffPassState {
 	state, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
 	return state
+}
+
+// canHandoffLive reports whether the pass may yield to live work now.
+func canHandoffLive(ctx context.Context, state *handoffPassState) bool {
+	return state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0
 }
 
 // passTurnAfter returns how long a pass runs after a live handoff that took
@@ -116,7 +122,7 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 	if !drained && !yielded {
 		return false
 	}
-	parser.ResetClaudeSubagentIndex(ctx)
+	claude.ResetClaudeSubagentIndex(ctx)
 	parser.ResetReconciliationCache(ctx)
 	e.resumePass(s)
 	if state := handoffPassFrom(ctx); state != nil {

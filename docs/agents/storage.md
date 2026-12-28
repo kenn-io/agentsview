@@ -92,6 +92,11 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - To reparse only some sessions, add a SQL condition over stored rows to
   `dataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change.
+- A version that lists Claude or Codex needs such a condition. These two usually
+  hold most of an archive, so without one, installing the update rereads
+  nearly every transcript. If any of their sessions can change, leave the
+  condition out and give the reason in the pull request description. Reviewers
+  ask for one or the other.
 - Use `transcriptContains(text)` only when the text must appear in the session's
   own transcript file. Sources the scanner cannot cover remain eligible for
   reparse. Codex transcripts naming a parent remain eligible because their
@@ -135,11 +140,13 @@ separately as `writes_paused`. A failed pass can reopen the writer and clear
 writer receive HTTP 503 with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
-for the bulk load; the live writer keeps SQLite's 1,000-page default. The
-threshold only triggers a passive checkpoint after a commit, so a large
-transaction or a pinned reader can push the WAL past it (249 MiB was observed).
-Before closing the replacement, the build runs a checked truncate checkpoint.
-The swap installs only the main file, so a failed checkpoint or close aborts it.
+for the bulk load. The daemon's first import raises the live writer to the same
+size and its page cache to 64 MiB until the import ends; otherwise the live
+writer keeps SQLite's 1,000-page default. The threshold only triggers a passive
+checkpoint after a commit, so a large transaction or a pinned reader can push
+the WAL past it (249 MiB was observed). Before closing the replacement, the
+build runs a checked truncate checkpoint. The swap installs only the main file,
+so a failed checkpoint or close aborts it.
 
 Codex forks keep accepting available messages when their replay parent is
 unavailable. Each full fork write records parent turn membership and per-message
@@ -309,6 +316,11 @@ newest removed revision. Retention and compaction scan on a reader and raise the
 floor before deleting. The churn path raises it with each batch's delete.
 Deletes run in rowid batches, so the writer is held only briefly, the WAL stays
 small, and tombstones written meanwhile survive.
+
+A rewind marks archived messages as withdrawn instead of deleting them. A write
+that does so must also turn their export rows into tombstones
+(`withdrawConversationRowsTx`), because an archive refresh reads only messages
+that are still part of the conversation.
 
 Every change-stream cursor and export position records the floor it was issued
 under. A position restarts (`reset` or `ErrConversationReconciliationRequired`)
@@ -480,6 +492,19 @@ separate wiring. `internal/sync/engine.go`'s `reconcileProviderHistoryContext`
 checks cheaply, over the parsed messages and before any store read, whether
 anything is flagged before loading the archived session. Rebuilds read the old
 archive, and S3 Claude sessions follow the same rule.
+
+### Whole-transcript rewrites
+
+A Claude reparse saves the whole transcript through `writeOneSessionBatchTx`,
+even when only one message is new. `planSessionMessageRewrite` keeps each stored
+row that still holds the same message at the same ordinal and rewrites the rows
+from the first one that differs. Keep it that way: every rewritten message
+updates several search and usage indexes, so rewriting a long session for one
+new message costs hundreds of megabytes of writes and blocks other saves.
+`BenchmarkRereadSessionBatch` measures this. When a pinned message must be
+rewritten, its text changes, or its time changes without a unique source ID, the
+save replaces the whole session, because that path moves the pin or keeps a copy
+in Trash.
 
 ### Claude truncated rewrites
 
@@ -1003,9 +1028,11 @@ session's usage rows, and with `subagent_scope = 'included'` its subagents'
 rows, so no usage, cost, or rollup query reads it. Session usage loads it as
 `SessionTotal` beside the computed totals.
 
-- Only full-parse writes replace it: `SessionBatchWrite.ReplaceSessionTotal` and
-  the staged paths that call `ReplaceSessionUsageTotal`. Other batch writes
-  (repairs, replacements, artifact imports) leave it unchanged.
+- Full-parse writes replace it: `SessionBatchWrite.ReplaceSessionTotal` and the
+  staged paths that call `ReplaceSessionUsageTotal`. An append replaces it
+  only when the new lines record a total
+  (`IncrementalSessionUpdate.SessionTotal`). Other batch writes (repairs,
+  replacements, artifact imports) leave it unchanged.
 - Rebuilds copy it for retained orphan sessions. Artifact exports do not carry
   it yet, so a session imported from artifacts has none.
 - Every backend stores `db.SessionUsageTotalColumns` and pushes on
@@ -1562,8 +1589,9 @@ Edits and Recent Reads from one covering index. Triggers on `tool_calls` and
 `messages` keep it current. The one-time copy of existing calls commits in
 batches and saves its position, so it releases the writer between batches and
 resumes after a stop. Both views use the older query described above until it
-finishes and `idx_sessions_file_activity` exists. Requests with a project filter always use the older query so SQLite
-can narrow the sessions before reading their calls.
+finishes and `idx_sessions_file_activity` exists; project-filtered requests
+narrow sessions first and join `tool_call_files` through
+`idx_tool_calls_session_category` when that index also exists.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics
@@ -1574,6 +1602,23 @@ FTS5 segment deletes keep using rowid searches as an empty archive grows. Full
 resync defers this index during import and rebuilds it before the replacement
 archive is installed. Read-only opens do not create indexes or collect
 statistics.
+
+### Text matching rule
+
+In a local SQLite archive, the web UI's searches ignore letter case and accents:
+session search, session titles and project names, and the branch and Recent
+Edits path filters. They compare `textmatch.Fold` of the query and of the text.
+Only Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
+match `и`.
+
+The message, CJK message, and session title indexes store folded text. Content
+search folds the query words it looks up there. Its snippets for session search
+come from the text as stored, since FTS5's token positions belong to the folded
+text.
+
+When kit changes the fold, `TestTextFoldRuleMatchesIndexVersions` in
+`internal/searchtext` fails. Bump the index versions in the same change as the
+test's hash.
 
 ### Substring search index
 
@@ -1597,23 +1642,22 @@ narrows candidates. A search intersects the listed IDs for the pattern's
 sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
 Regex search intersects index lists for required literals and filters every
 source with NUL-safe `instr`; Go's regex engine decides the final match. The
-filter folds case only for case-insensitive literals. A regex with
-alternatives (`foo|bar`) uses the index only when every alternative requires
-literal text of at least three characters; otherwise the search scans. Each
-alternative uses up to 32 of its trigrams. The filter keeps at most eight
-literal combinations. A part that would push past eight is left out, while
-earlier parts still narrow: in `(foo|bar)(baz|qux|quux)(one|two)`, the first
-two groups make six combinations and the third group is dropped. The tokenizer
-folds case for every script while `LIKE` and `lower()` fold only ASCII, so the
-index returns a superset and results stay identical to a scan. Patterns shorter
-than three characters and single-session searches keep the scan. Message and
-thinking branches also scan when their index lists more than a quarter of the
-messages in the scope's sessions. A capped count of the listed IDs makes that
-choice; it stops as soon as the share is passed. Substring search also indexes
-tool input, call result, and result-event text in separate contentless-delete
-trigram tables. Each field scans when its global candidate count exceeds 4
-million or a quarter of the source rows in scope. Regex search continues to scan
-tool text.
+filter folds case only for case-insensitive literals. A regex with alternatives
+(`foo|bar`) uses the index only when every alternative requires literal text of
+at least three characters; otherwise the search scans. Each alternative uses up
+to 32 of its trigrams. The filter keeps at most eight literal combinations. A
+part that would push past eight is left out, while earlier parts still narrow:
+in `(foo|bar)(baz|qux|quux)(one|two)`, the first two groups make six
+combinations and the third group is dropped. The tokenizer folds case for every
+script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
+branches also scan when their index lists more than a quarter of the messages in
+the scope's sessions. A capped count of the listed IDs makes that choice; it
+stops as soon as the share is passed. Substring search also indexes tool input,
+call result, and result-event text in separate contentless-delete trigram
+tables. Each field scans when its global candidate count exceeds 4 million or a
+quarter of the source rows in scope. Regex search continues to scan tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its
@@ -1655,6 +1699,19 @@ so a search that chose index filters before the drop gets a missing-table error;
 it reruns once and scans.
 
 The first writable open builds missing message indexes for an existing archive.
+The daemon builds them in the background instead, in short transactions, so
+other writes wait for one batch. It fills tables under temporary names and
+renames them at the end, so a search sees no index or a complete one. The
+triggers on the temporary tables skip messages after the saved position, and a
+stopped build continues from there. Every message needs a row, even without
+text, because FTS5 reports corruption once more rows are deleted than were
+added.
+
+The daemon's first import drops the tool index and, while the archive has no
+sessions, the message and thinking indexes, and queues their build when it ends.
+Substring, terms, and regex searches scan until then. Word search uses
+`messages_fts`, which stays current. A killed import needs no other repair.
+
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse keeps an existing
 index and its triggers, and defers building a missing index until the reparse
@@ -1989,10 +2046,10 @@ own metadata, which is why the docs below call the database a mirror.
   by primary key. Keep the lookup's expression identical to the index's, keep
   every filter it applies looser than the exact search, and keep the scan as
   the fallback for text the index cannot look up and for parts without it. A
-  lookup on a table without its index misses matches.
-  Do not pass `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole
-  column. PostgreSQL has its trigram indexes and SQLite has FTS5, so neither
-  needs this.
+  lookup on a table without its index misses matches. Do not pass
+  `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole column.
+  PostgreSQL has its trigram indexes and SQLite has FTS5, so neither needs
+  this.
 - Read rows named by a CTE or external table with `WHERE key IN (SELECT ...)`
   inside a subquery. Joining a session-keyed table directly loads all of it,
   because the join's keys do not reach that read.

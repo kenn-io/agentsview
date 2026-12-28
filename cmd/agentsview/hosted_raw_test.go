@@ -88,7 +88,7 @@ func TestHostedServeReadinessPreservesImageTextSkipsSharedEmbeddingServerAndGuar
 
 	// Insert image text rows so a broken ClearImageText background task would
 	// either delete them or retry-fail against the read-only archive.
-	rawConn, err := sql.Open("sqlite3", dbPath)
+	rawConn, err := sql.Open("agentsview_archive_sqlite3", dbPath)
 	require.NoError(t, err)
 	_, err = rawConn.ExecContext(t.Context(),
 		`INSERT INTO image_text_cache(image_hash, processor, provider, model, revision, text, succeeded) VALUES ('img1', 'ocr', 'glm', 'm', '1', 'preserved ocr text', 1)`)
@@ -190,7 +190,7 @@ func TestHostedServeReadinessPreservesImageTextSkipsSharedEmbeddingServerAndGuar
 	deferredMu.Unlock()
 	assert.Empty(t, scheduled, "hosted startup must not schedule deferred archive maintenance or image-text cleanup")
 
-	verifyConn, err := sql.Open("sqlite3", dbPath)
+	verifyConn, err := sql.Open("agentsview_archive_sqlite3", dbPath)
 	require.NoError(t, err)
 	defer verifyConn.Close()
 	var ocrCount int
@@ -239,7 +239,7 @@ func TestHostedServeMissingArchiveArchiveOnlyNeedsResyncAndPendingCompaction(t *
 
 		dbPath := filepath.Join(dir, "sessions.db")
 		seedHostedArchive(t, dbPath)
-		conn, err := sql.Open("sqlite3", dbPath)
+		conn, err := sql.Open("agentsview_archive_sqlite3", dbPath)
 		require.NoError(t, err)
 		_, err = conn.ExecContext(t.Context(), `PRAGMA user_version = 1`)
 		require.NoError(t, err)
@@ -347,7 +347,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 
 		// Drop an export-upgradeable column so openExportReadOnlyDB would
 		// upgrade the archive in place if the hosted guard were missing.
-		conn, err := sql.Open("sqlite3", dbPath)
+		conn, err := sql.Open("agentsview_archive_sqlite3", dbPath)
 		require.NoError(t, err)
 		_, err = conn.ExecContext(t.Context(), `ALTER TABLE sessions DROP COLUMN start_cwd`)
 		require.NoError(t, err)
@@ -363,7 +363,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 		assert.Contains(t, err.Error(), "Disable [raw_sync] hosted")
 
 		// Verify the upgradeable column is still absent.
-		verifyConn, err := sql.Open("sqlite3", dbPath)
+		verifyConn, err := sql.Open("agentsview_archive_sqlite3", dbPath)
 		require.NoError(t, err)
 		defer verifyConn.Close()
 		var count int
@@ -454,7 +454,7 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 
 		// Empty model_pricing to confirm hosted reads use bundled pricing in memory
 		// without writing to model_pricing.
-		conn, err := sql.Open("sqlite3", dbPath)
+		conn, err := sql.Open("agentsview_archive_sqlite3", dbPath)
 		require.NoError(t, err)
 		_, err = conn.ExecContext(t.Context(), `DELETE FROM model_pricing`)
 		require.NoError(t, err)
@@ -475,7 +475,7 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 		require.NoError(t, err)
 		assert.Positive(t, report.Totals.TotalCost.Microdollars)
 
-		verifyConn, err := sql.Open("sqlite3", dbPath)
+		verifyConn, err := sql.Open("agentsview_archive_sqlite3", dbPath)
 		require.NoError(t, err)
 		defer verifyConn.Close()
 		var pricingRows int

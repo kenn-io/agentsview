@@ -41,6 +41,7 @@ const {
     range: { mode: "relative", days: 0 } as { mode: string; days?: number },
     setRange: vi.fn(),
     resetRange: vi.fn(),
+    note: null as string | null,
     endSession: vi.fn(),
     retain: vi.fn(),
     restore: vi.fn((): { query: string; project: string; selectedIndex: number } | null => null),
@@ -222,6 +223,7 @@ describe("CommandPalette", () => {
     mockSearchStore.moreFailed = false;
     mockSearchStore.loadMore.mockReset();
     mockSearchStore.error = null;
+    mockSearchStore.note = null;
     mockSearchStore.mode = "fulltext";
     mockSearchStore.sort = "relevance";
     mockSearchStore.range = { mode: "relative", days: 0 };
@@ -267,6 +269,56 @@ describe("CommandPalette", () => {
       }
     },
   );
+
+  it("filters recent sessions ignoring accents", async () => {
+    mockSessions.sessions = [
+      { ...makeSession("s1", "cursor"), project: "Müller" },
+      makeSession("s2", "unknown"),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("mu");
+
+    const names = Array.from(document.querySelectorAll(".item-agent"), (el) => el.textContent);
+    expect(names).toEqual(["Cursor"]);
+
+    unmount(component);
+  });
+
+  it.each(["plain-text", "highlighted-html"])(
+    "starts a %s snippet near a match deep in the message",
+    async (snippetFormat) => {
+      const lead = "The cart loader reads every image first. The slowest account is ";
+      const word = snippetFormat === "plain-text" ? "Müller" : "<mark>Müller</mark>";
+      mockSearchStore.results = [
+        makeSearchResult({ snippet: `${lead}${word}, with 400 lines.`, snippetFormat }),
+      ];
+      const component = mount(CommandPalette, { target: document.body });
+      await tick();
+      await enterSearchQuery("muller");
+
+      const text = document.querySelector(".item-snippet")?.textContent?.trim();
+      expect(text).toBe("...The slowest account is Müller, with 400 lines.");
+
+      unmount(component);
+    },
+  );
+
+  it.each([
+    ["Müller_GmbH", "Müller_GmbH"],
+    ["clients_archive_2024_Müller_GmbH", "…Müller_GmbH"],
+  ])("marks why the project %s matched", async (project, shown) => {
+    mockSearchStore.results = [makeSearchResult({ project })];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("muller");
+
+    const name = document.querySelector(".item-project")!;
+    expect(name.textContent?.trim()).toBe(shown);
+    expect(name.querySelector("mark")?.textContent).toBe("Müller");
+
+    unmount(component);
+  });
 
   it("names each recent session's agent in its agent ink, including fallback", async () => {
     const component = mount(CommandPalette, {
@@ -1406,6 +1458,31 @@ describe("CommandPalette", () => {
   );
 
   it.each([
+    ["offers Turn on when search is off", { action: "turn-on", enabled: false }, true],
+    ["hides Turn on when the index is unbuilt", { action: "", enabled: true }, false],
+  ] as const)("shows why hybrid fell back to keywords and %s", async (_name, setup, offers) => {
+    mockEmbeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
+      running: false,
+      done: 0,
+      total: 0,
+      eta_milliseconds: 0,
+      setup: { provider: "built-in", missing_bytes: 0, busy: false, installing: false, ...setup },
+    });
+    mockSearchStore.mode = "hybrid";
+    mockSearchStore.note = "Search by meaning is unavailable.";
+    mockSearchStore.results = [makeSearchResult()];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery();
+    for (let i = 0; i < 10; i++) await tick();
+    expect(document.querySelector('.palette-note [role="status"]')?.textContent).toContain(
+      "Search by meaning is unavailable.",
+    );
+    expect(document.querySelector(".palette-item")).not.toBeNull();
+    expect(document.body.textContent?.includes("Search by meaning is off")).toBe(offers);
+    unmount(component);
+  });
+
+  it.each([
     [
       "Build",
       () =>
@@ -1554,7 +1631,7 @@ describe("CommandPalette", () => {
   });
 
   it("warns about UTC date filtering only for bounded full-text search on a pre-79 server", async () => {
-    const note = ".palette-date-note";
+    const note = ".palette-note";
     const cases: Array<{
       api: number | null;
       range: { mode: string; days?: number };
@@ -1592,6 +1669,24 @@ describe("CommandPalette", () => {
 
     const mark = document.querySelector(".item-snippet mark");
     expect(mark?.textContent).toBe("needle");
+
+    unmount(component);
+  });
+
+  it("highlights matched project names when the query has outer whitespace or FTS quotes", async () => {
+    mockSearchStore.results = [
+      makeSearchResult({
+        project: "Müller_GmbH",
+        snippet: "matching content",
+      }),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+
+    for (const query of ["  muller  ", '"muller"']) {
+      await enterSearchQuery(query);
+      const mark = document.querySelector(".item-project mark");
+      expect(mark?.textContent, query).toBe("Müller");
+    }
 
     unmount(component);
   });

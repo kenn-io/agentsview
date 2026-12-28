@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 const (
@@ -161,7 +162,7 @@ func (e *Engine) codexCheckpointFingerprint(
 	rawMtime := info.ModTime().UnixNano()
 	effectiveMtime := rawMtime
 	if file.Agent == parser.AgentCodex {
-		effectiveMtime = parser.CodexEffectiveMtime(path, rawMtime)
+		effectiveMtime = codex.CodexEffectiveMtime(path, rawMtime)
 	}
 
 	if info.Size() == cp.Offset {

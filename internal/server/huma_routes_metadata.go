@@ -133,7 +133,8 @@ func (s *Server) humaGetSessionStats(
 ) (*jsonOutput[*service.SessionStats], error) {
 	githubToken := ""
 	if in.IncludeGitHubOutcomes {
-		githubToken = s.githubToken(ctx)
+		// The repositories can be on any host, so gh picks the login.
+		githubToken = s.githubToken(ctx, "")
 	}
 	stats, err := s.sessions.Stats(ctx, service.StatsFilter{
 		ApplyDefaultVisibility: true,
@@ -224,7 +225,7 @@ type branchNamesInput struct {
 	ProjectKey        string   `query:"project_key" doc:"Restrict to this opaque project key; combined with projects, only projects named by both remain"`
 	ExcludeProjects   []string `query:"exclude_projects,explode" doc:"Leave these projects out before deduplicating branch names"`
 	ExcludeProjectKey string   `query:"exclude_project_key" doc:"Comma-separated opaque project keys to leave out"`
-	Search            string   `query:"search" doc:"Case-insensitive branch name substring"`
+	Search            string   `query:"search" doc:"Case-insensitive branch name substring; a local archive also ignores accents"`
 	Limit             int      `query:"limit" minimum:"1" maximum:"100" default:"100" doc:"Maximum number of branch names"`
 }
 

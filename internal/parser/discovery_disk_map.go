@@ -15,10 +15,10 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// discoveryDiskMap is a short-lived, disk-backed lookup used when discovery
+// DiscoveryDiskMap is a short-lived, disk-backed lookup used when discovery
 // metadata scales with archive cardinality. It avoids retaining project or
 // membership maps in the daemon heap while preserving O(1) lookups.
-type discoveryDiskMap struct {
+type DiscoveryDiskMap struct {
 	path       string
 	db         *sql.DB
 	remove     func(string) error
@@ -54,7 +54,7 @@ func WithDiscoveryDiskMapCleanupError(ctx context.Context, err error) context.Co
 	return context.WithValue(ctx, discoveryDiskMapFaultsContextKey{}, faults)
 }
 
-func newDiscoveryDiskMapForContext(ctx context.Context) (*discoveryDiskMap, error) {
+func NewDiscoveryDiskMapForContext(ctx context.Context) (*DiscoveryDiskMap, error) {
 	index, err := newDiscoveryDiskMap(ctx)
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ func newDiscoveryDiskMapForContext(ctx context.Context) (*discoveryDiskMap, erro
 	return index, nil
 }
 
-func newDiscoveryDiskMap(ctx context.Context) (*discoveryDiskMap, error) {
+func newDiscoveryDiskMap(ctx context.Context) (*DiscoveryDiskMap, error) {
 	file, err := os.CreateTemp("", "agentsview-discovery-map-*.db")
 	if err != nil {
 		return nil, err
@@ -86,7 +86,7 @@ func newDiscoveryDiskMap(ctx context.Context) (*discoveryDiskMap, error) {
 		return nil, err
 	}
 	// Discovery lookups and reconciliation writes reuse a small set of SQL shapes.
-	database, err := sql.Open("sqlite3", "file:"+sqliteURIPath(path)+"?_journal_mode=OFF&_synchronous=OFF&_stmt_cache_size=64")
+	database, err := sql.Open("sqlite3", "file:"+SqliteURIPath(path)+"?_journal_mode=OFF&_synchronous=OFF&_stmt_cache_size=64")
 	if err != nil {
 		_ = os.Remove(path)
 		return nil, err
@@ -111,10 +111,10 @@ func newDiscoveryDiskMap(ctx context.Context) (*discoveryDiskMap, error) {
 		_ = os.Remove(path)
 		return nil, err
 	}
-	return &discoveryDiskMap{path: path, db: database, remove: os.Remove}, nil
+	return &DiscoveryDiskMap{path: path, db: database, remove: os.Remove}, nil
 }
 
-func (m *discoveryDiskMap) loadJSONL(
+func (m *DiscoveryDiskMap) LoadJSONL(
 	ctx context.Context, path, keyField, valueField string,
 ) error {
 	file, err := os.Open(path)
@@ -160,7 +160,7 @@ func (m *discoveryDiskMap) loadJSONL(
 	return tx.Commit()
 }
 
-func (m *discoveryDiskMap) get(
+func (m *DiscoveryDiskMap) Get(
 	ctx context.Context, key string,
 ) (string, bool, error) {
 	if m.queryError != nil {
@@ -198,7 +198,7 @@ func (m *discoveryDiskMap) get(
 	return value.String(), found, nil
 }
 
-func (m *discoveryDiskMap) put(ctx context.Context, key, value string, replace bool) error {
+func (m *DiscoveryDiskMap) Put(ctx context.Context, key, value string, replace bool) error {
 	if replace {
 		_, err := m.db.ExecContext(
 			ctx,
@@ -216,7 +216,7 @@ func (m *discoveryDiskMap) put(ctx context.Context, key, value string, replace b
 	return err
 }
 
-func (m *discoveryDiskMap) putIfAbsent(
+func (m *DiscoveryDiskMap) PutIfAbsent(
 	ctx context.Context, key, value string,
 ) (bool, error) {
 	result, err := m.db.ExecContext(
@@ -232,7 +232,7 @@ func (m *discoveryDiskMap) putIfAbsent(
 	return rows > 0, err
 }
 
-func (m *discoveryDiskMap) append(ctx context.Context, key, value string) error {
+func (m *DiscoveryDiskMap) append(ctx context.Context, key, value string) error {
 	_, err := m.db.ExecContext(ctx, `
 		INSERT INTO entries (key, ordinal, value)
 		VALUES (
@@ -250,7 +250,7 @@ func (m *discoveryDiskMap) append(ctx context.Context, key, value string) error 
 	return err
 }
 
-func (m *discoveryDiskMap) forEach(
+func (m *DiscoveryDiskMap) ForEach(
 	ctx context.Context, yield func(key, value string) error,
 ) error {
 	if m.queryError != nil {
@@ -266,7 +266,7 @@ func (m *discoveryDiskMap) forEach(
 	haveKey := false
 	havePart := false
 	yieldCurrent := func() error {
-		observeStreamingDiscoveryBuffer(ctx, 1)
+		ObserveStreamingDiscoveryBuffer(ctx, 1)
 		return yield(currentKey, value.String())
 	}
 	for rows.Next() {
@@ -300,19 +300,19 @@ func (m *discoveryDiskMap) forEach(
 	return yieldCurrent()
 }
 
-func (m *discoveryDiskMap) addGeminiPath(
+func (m *DiscoveryDiskMap) addGeminiPath(
 	ctx context.Context, absolutePath, name string, replace bool,
 ) error {
-	if err := m.put(ctx, geminiPathHash(absolutePath), absolutePath, replace); err != nil {
+	if err := m.Put(ctx, GeminiPathHash(absolutePath), absolutePath, replace); err != nil {
 		return err
 	}
 	if name != "" {
-		return m.put(ctx, name, absolutePath, replace)
+		return m.Put(ctx, name, absolutePath, replace)
 	}
 	return nil
 }
 
-func (m *discoveryDiskMap) loadGeminiConfig(ctx context.Context, root string) error {
+func (m *DiscoveryDiskMap) LoadGeminiConfig(ctx context.Context, root string) error {
 	// Trusted folders establish fallbacks; named projects overwrite them,
 	// matching BuildGeminiProjectMap's projects-first precedence.
 	if err := m.decodeGeminiTrustedFolders(ctx, filepath.Join(root, "trustedFolders.json")); err != nil {
@@ -321,7 +321,7 @@ func (m *discoveryDiskMap) loadGeminiConfig(ctx context.Context, root string) er
 	return m.decodeGeminiProjects(ctx, filepath.Join(root, "projects.json"))
 }
 
-func (m *discoveryDiskMap) decodeGeminiProjects(ctx context.Context, path string) error {
+func (m *DiscoveryDiskMap) decodeGeminiProjects(ctx context.Context, path string) error {
 	return decodeJSONObjectField(path, "projects", func(dec *jsontext.Decoder) error {
 		for dec.PeekKind() != jsontext.KindEndObject {
 			key, err := dec.ReadToken()
@@ -342,7 +342,7 @@ func (m *discoveryDiskMap) decodeGeminiProjects(ctx context.Context, path string
 	})
 }
 
-func (m *discoveryDiskMap) decodeGeminiTrustedFolders(ctx context.Context, path string) error {
+func (m *DiscoveryDiskMap) decodeGeminiTrustedFolders(ctx context.Context, path string) error {
 	return decodeJSONArrayField(path, "trustedFolders", func(dec *jsontext.Decoder) error {
 		for dec.PeekKind() != jsontext.KindEndArray {
 			var folder string
@@ -408,7 +408,7 @@ func decodeJSONField(
 	return nil
 }
 
-func (m *discoveryDiskMap) close() error {
+func (m *DiscoveryDiskMap) Close() error {
 	if m == nil {
 		return nil
 	}

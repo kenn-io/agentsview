@@ -143,6 +143,8 @@ The latest release is
 
 **Bug fixes**
 
+- Hosted raw upload no longer recopies unchanged Goose, Crush, or other
+  SQLite-backed databases every two seconds while the agent is closed.
 - Claude fast mode requests now cost what fast mode charges, including in
   sessions already in your archive. If a model has no fast price, the daily
   report names it and uses its standard price.

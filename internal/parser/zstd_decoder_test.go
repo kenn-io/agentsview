@@ -53,12 +53,12 @@ func TestZstdDecodersRejectCorruptHeaders(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var err error
 			if tt.stream {
-				decoder, newErr := newZstdStreamDecoder(bytes.NewReader(tt.frame))
+				decoder, newErr := NewZstdStreamDecoder(bytes.NewReader(tt.frame))
 				require.NoError(t, newErr)
 				defer decoder.Close()
 				_, err = io.Copy(io.Discard, decoder)
 			} else {
-				decoder, newErr := zstdBlobDecoder()
+				decoder, newErr := ZstdBlobDecoder()
 				require.NoError(t, newErr)
 				_, err = decoder.DecodeAll(tt.frame, nil)
 			}

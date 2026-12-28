@@ -18,10 +18,13 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/searchtext"
+
+	"golang.org/x/sync/errgroup"
+
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
-	"golang.org/x/sync/errgroup"
 )
 
 // ErrInvalidCursor is returned when a cursor cannot be decoded or verified.
@@ -35,6 +38,29 @@ var ErrSessionExcluded = errors.New("session excluded")
 // ErrSessionTrashed reports an exact session ID currently in the trash.
 // Upload/import callers should surface a conflict instead of overwriting it.
 var ErrSessionTrashed = errors.New("session trashed")
+
+// ErrLongerCopyStored reports that the archive holds more messages of the same
+// session from another copy of its file. The caller skips the shorter copy.
+var ErrLongerCopyStored = errors.New("session has a longer copy in the archive")
+
+// KeepLongerCopy makes a write of s fail with ErrLongerCopyStored when the
+// archive holds a copy that YieldsTo prefers.
+func (s *Session) KeepLongerCopy() { s.keepLongerCopy = true }
+
+// YieldsTo reports whether a write that keeps the longer copy leaves the stored
+// one in place: it has more messages and comes from a file with the same name
+// in another folder. Counts from another parser version are not comparable.
+func (s Session) YieldsTo(storedPath string, storedMessages, storedDataVersion int) bool {
+	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == dataVersion &&
+		storedMessages > s.MessageCount && storedPath != *s.FilePath &&
+		sourceFileName(storedPath) == sourceFileName(*s.FilePath)
+}
+
+// sourceFileName returns the last element of a path from any operating system.
+// Archives keep Windows paths of attached and remote sources as recorded.
+func sourceFileName(path string) string {
+	return path[strings.LastIndexAny(path, `/\`)+1:]
+}
 
 // legacyDeletionCauseSourceMissing identifies rows written before source
 // availability was separated from user deletion. It is used only to migrate
@@ -483,6 +509,9 @@ type Session struct {
 	TranscriptRevision   *string `json:"transcript_revision,omitempty"`
 	CreatedAt            string  `json:"created_at"`
 
+	// keepLongerCopy is transient write intent; see KeepLongerCopy. Hosted
+	// content revisions hash the exported fields of a session.
+	keepLongerCopy bool
 	// PreserveSessionName is transient write intent. Parser write paths set it
 	// when a provider supplied no authoritative title signal, so an upsert
 	// retains an existing session_name while a new row can still use the
@@ -2262,14 +2291,16 @@ func upsertSessionExec(
 	var previousParent sql.NullString
 	var previousRelationship, previousStructuredPRLinks string
 	var previousSpawnLinked bool
-	var previousDataVersion int
+	var previousDataVersion, previousMessageCount int
+	var previousFilePath string
 	var deletedAt, sourceMissingAt sql.NullString
 	err = tx.QueryRowContext(ctx,
-		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version "+
+		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version, message_count, COALESCE(file_path, '') "+
 			"FROM sessions WHERE id = ?", s.ID,
 	).Scan(
 		&previousProject, &previousSessionName, &deletedAt, &sourceMissingAt, &previousAutomated,
 		&previousParent, &previousRelationship, &previousStructuredPRLinks, &previousSpawnLinked, &previousDataVersion,
+		&previousMessageCount, &previousFilePath,
 	)
 	result := sessionUpsertResult{
 		inserted:                 errors.Is(err, sql.ErrNoRows),
@@ -2298,6 +2329,9 @@ func upsertSessionExec(
 	}
 	if deletedAt.Valid {
 		return sessionUpsertResult{}, ErrSessionTrashed
+	}
+	if s.YieldsTo(previousFilePath, previousMessageCount, previousDataVersion) {
+		return sessionUpsertResult{}, ErrLongerCopyStored
 	}
 	// Only page-shaped IDs can inherit a thread's trash. Ordinary writes
 	// retain the exact-row check above without another database query.
@@ -3825,6 +3859,8 @@ type IncrementalSessionUpdate struct {
 	SubagentLinks            []ToolCallSubagentLink
 	ToolCallResultUpdates    []ToolCallResultUpdate
 	MessageTokenUsageUpdates []MessageTokenUsageUpdate
+	// SessionTotal replaces the session's recorded total; nil keeps it.
+	SessionTotal *SessionUsageTotal
 	// Checkpoint/CheckpointBlobs are the machine-local parser checkpoint
 	// metadata and lazy payload to persist in the same transaction as this
 	// delta. nil keeps any existing checkpoint.
@@ -5080,12 +5116,13 @@ const sessionMachineBatchSize = 500
 // SessionWriteIdentity is the stored state used to preserve immutable source
 // attribution and parser-owned Codex titles across session writes and rebuilds.
 type SessionWriteIdentity struct {
-	Machine     string
-	Agent       string
-	Cwd         string
-	FilePath    string
-	FileHash    string
-	SessionName *string
+	Machine       string
+	Agent         string
+	Cwd           string
+	FilePath      string
+	FileHash      string
+	SessionName   *string
+	AntigravityT3 bool
 }
 
 // ListSessionWriteIdentitiesByID returns stored source attribution and parser
@@ -5124,7 +5161,13 @@ func (db *DB) ListSessionWriteIdentitiesByID(
 			rows, err := db.getReader().QueryContext(ctx, `
 			SELECT id, machine, agent, cwd,
 			       COALESCE(file_path, ''), COALESCE(file_hash, ''),
-			       session_name
+			       session_name,
+			       CASE WHEN agent IN ('antigravity', 'antigravity-cli') THEN COALESCE((
+			           SELECT source_subtype = 'accepted_plan' FROM messages
+			           WHERE session_id = sessions.id AND role = 'user' AND is_system = 0
+			             AND source_subtype <> 'tool_result' AND content_length > 0
+			           ORDER BY ordinal LIMIT 1
+			       ), 0) ELSE 0 END
 			FROM sessions
 			WHERE id IN (`+placeholders+`)
 			ORDER BY id`, args...)
@@ -5137,7 +5180,7 @@ func (db *DB) ListSessionWriteIdentitiesByID(
 				var identity SessionWriteIdentity
 				if err := rows.Scan(
 					&id, &identity.Machine, &identity.Agent, &identity.Cwd,
-					&identity.FilePath, &identity.FileHash, &identity.SessionName,
+					&identity.FilePath, &identity.FileHash, &identity.SessionName, &identity.AntigravityT3,
 				); err != nil {
 					_ = rows.Close()
 					return fmt.Errorf(
@@ -7013,8 +7056,9 @@ func (db *DB) SearchBranchNames(
 		args = append(args, projectArgs...)
 	}
 	if query.Search != "" {
-		q += ` AND git_branch LIKE ? ESCAPE '\'`
-		args = append(args, "%"+EscapeLikePattern(query.Search)+"%")
+		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		q += " AND " + searchtext.ContainsPredicate(b, "git_branch", query.Search)
+		args = append(args, b.Args()...)
 	}
 	q += ` GROUP BY git_branch
 		ORDER BY MAX(` + activityCoalesceSQLite + `) DESC,

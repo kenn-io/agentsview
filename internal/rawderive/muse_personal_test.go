@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -40,7 +41,7 @@ func musePersonalParitySetup(t *testing.T, body, index string) (parser.Provider,
 	if index != "" {
 		musePersonalParityWrite(t, filepath.Join(filepath.Dir(path), "sessions.json"), index)
 	}
-	p, ok := parser.NewProvider(parser.AgentMusePersonal,
+	p, ok := providers.New(parser.AgentMusePersonal,
 		parser.ProviderConfig{Roots: []string{root}, Machine: "hosted-worker"})
 	require.True(t, ok)
 	sources, err := p.Discover(t.Context())
@@ -80,7 +81,7 @@ func musePersonalParityHosted(t *testing.T, store *rawcheckpoint.Store,
 	}).Materialize(t.Context(), canonical)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tree.Cleanup()) }()
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 	result, err := dispatch.Parse(t.Context(), canonical, tree)
 	require.NoError(t, err)
