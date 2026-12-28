@@ -90,9 +90,9 @@ func TestOpenCodeLaunchSkipsUnchangedSessions(t *testing.T) {
 	before := openCodeLocalModifiedSnapshot(t, env.db, ids...)
 
 	oc.mustExec(t, "open project", "UPDATE project SET time_updated = 1779013000000")
-	lookups := parser.OpenCodeSessionChildLookups()
+	lookups := opencode.OpenCodeSessionChildLookups()
 	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{oc.path}))
-	assert.Equal(t, lookups, parser.OpenCodeSessionChildLookups())
+	assert.Equal(t, lookups, opencode.OpenCodeSessionChildLookups())
 	// With no candidates LastSyncStats still describes the initial import.
 	assert.Equal(t, before, openCodeLocalModifiedSnapshot(t, env.db, ids...))
 
