@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -56,12 +54,4 @@ func TestSyncZCodeTranscript(t *testing.T) {
 	assert.Contains(t, events[0].DedupKey, "model=claude-sonnet-4-6")
 
 	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 0, Synced: 0, Skipped: 0})
-}
-
-func runSyncAndAssert(t *testing.T, engine *Engine, want SyncStats) SyncStats {
-	t.Helper()
-	stats := engine.SyncAll(t.Context(), nil)
-	diff := cmp.Diff(want, stats, cmpopts.IgnoreUnexported(SyncStats{}))
-	require.Empty(t, diff, "SyncAll() mismatch (-want +got):\n%s", diff)
-	return stats
 }

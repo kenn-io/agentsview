@@ -11,6 +11,8 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,7 +21,7 @@ import (
 func TestAiderEmptiedTranscript(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	path := writeAiderHistory(t)
+	path := syncfixture.WriteAiderHistory(t)
 	d := dbtest.OpenTestDB(t)
 	e := NewEngine(ctx, d, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {filepath.Dir(filepath.Dir(path))}},
@@ -298,14 +300,14 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 
 	require.Equal(t, []parser.AgentType{parser.AgentAider}, db.ScopedDataVersionProviders(270, 271))
 	database := openTestDB(t)
-	path := writeAiderHistory(t)
+	path := syncfixture.WriteAiderHistory(t)
 	file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
-	before := newAiderProviderTestEngine(database, path, false).processFile(t.Context(), file)
-	require.NoError(t, before.err)
-	require.Len(t, before.results, 2)
-	persistAiderProviderResults(t, database, before.results, func(i int, session *db.Session, version *int) {
+	before := newAiderProviderTestEngine(database, path, false).files.Process(t.Context(), file)
+	require.NoError(t, before.Err)
+	require.Len(t, before.Results, 2)
+	persistAiderProviderResults(t, database, before.Results, func(i int, session *db.Session, version *int) {
 		*version = 270
-		session.StartedAt = strPtr([]string{"2026-06-09T14:01:00Z", "2026-06-09T15:30:00Z"}[i])
+		session.StartedAt = sessionwrite.StrPtr([]string{"2026-06-09T14:01:00Z", "2026-06-09T15:30:00Z"}[i])
 		session.EndedAt = session.StartedAt
 	})
 
@@ -316,7 +318,7 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
 	want := []string{"2026-06-09T05:01:00Z", "2026-06-09T06:30:00Z"}
-	for i, run := range before.results {
+	for i, run := range before.Results {
 		after, err := database.GetSessionFull(t.Context(), run.Session.ID)
 		require.NoError(t, err)
 		require.NotNil(t, after)

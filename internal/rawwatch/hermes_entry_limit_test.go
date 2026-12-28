@@ -10,13 +10,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/rawupload"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 // Boundary counts come from the shared limit, so these tests also pin the
@@ -207,7 +207,7 @@ func TestHermesRawWatchOverLimitProfileKeepsSiblingUploads(t *testing.T) {
 	// An event inside the over-limit profile falls back to an audit that
 	// captures and uploads the sibling instead of failing the batch, while
 	// recording a path-free capture warning on the worker.
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{alphaKey}}))
+	require.NoError(t, worker.HandleBatch(t.Context(), filewatch.WatchBatch{Paths: []string{alphaKey}}))
 	assert.NotEmpty(t, worker.CaptureWarning())
 	assert.NotContains(t, worker.CaptureWarning(), container)
 	manifests := hermesManifestsByKey(transport)
@@ -225,7 +225,7 @@ func TestHermesRawWatchOverLimitProfileKeepsSiblingUploads(t *testing.T) {
 	require.NoError(t, boundedWorker.AuditAll(t.Context()))
 	assert.Empty(t, boundedWorker.CaptureWarning())
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true})
+	err = worker.HandleBatch(t.Context(), filewatch.WatchBatch{FullSync: true})
 	require.ErrorIs(t, err, ErrFullSyncIncomplete, "a full audit reports the skipped home as incomplete")
 	assert.NotContains(t, hermesManifestsByKey(transport), alphaKey)
 

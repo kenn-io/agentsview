@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/hermes"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -31,7 +32,6 @@ import (
 	"go.kenn.io/agentsview/internal/rawclient"
 	"go.kenn.io/agentsview/internal/rawupload"
 	"go.kenn.io/agentsview/internal/rawwatch"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 const (
@@ -53,7 +53,7 @@ type rawSyncWatchConfig struct {
 }
 
 type rawSyncRootRegistrar interface {
-	RegisterRoots([]syncpkg.WatchRoot, int) []syncpkg.RecursiveWatchResult
+	RegisterRoots([]filewatch.WatchRoot, int) []filewatch.RecursiveWatchResult
 }
 
 type rawSyncLoopWorker interface {
@@ -138,7 +138,7 @@ type rawSyncRuntime struct {
 	auditor   *rawwatch.Auditor
 	worker    *rawwatch.Worker
 	providers []parser.Provider
-	roots     []syncpkg.WatchRoot
+	roots     []filewatch.WatchRoot
 }
 
 func (r *rawSyncRuntime) Close() error {
@@ -284,12 +284,12 @@ func runRawSyncWatch(ctx context.Context, watchCfg rawSyncWatchConfig) error {
 		return err
 	}
 	defer rt.Close()
-	watcher, err := syncpkg.NewWatcherWithCallback(
+	watcher, err := filewatch.NewWatcherWithCallback(
 		watchCfg.Debounce,
 		watchCfg.Debounce,
 		rawSyncWatchCallback(rt.worker.HandleBatch),
 		appCfg.WatchExcludePatterns,
-		syncpkg.WatcherOptions{},
+		filewatch.WatcherOptions{},
 	)
 	if err != nil {
 		return err
@@ -353,9 +353,9 @@ func runRawSyncLoop(
 
 func registerRawSyncRoots(
 	registrar rawSyncRootRegistrar,
-	roots []syncpkg.WatchRoot,
-) ([]syncpkg.WatchRoot, int) {
-	pending := make([]syncpkg.WatchRoot, 0, len(roots))
+	roots []filewatch.WatchRoot,
+) ([]filewatch.WatchRoot, int) {
+	pending := make([]filewatch.WatchRoot, 0, len(roots))
 	results := registrar.RegisterRoots(roots, recursiveWatchBudget)
 	for i, root := range roots {
 		if i >= len(results) ||
@@ -367,17 +367,17 @@ func registerRawSyncRoots(
 	return pending, len(pending)
 }
 
-func rawSyncRootUncovered(result syncpkg.RecursiveWatchResult) bool {
+func rawSyncRootUncovered(result filewatch.RecursiveWatchResult) bool {
 	return result.Err != nil || result.Unwatched != 0 ||
 		result.BudgetExhausted || result.ResourceExhausted || result.Watched == 0
 }
 
 func refreshRawSyncRoots(
 	registrar rawSyncRootRegistrar,
-	pending []syncpkg.WatchRoot,
-) ([]syncpkg.WatchRoot, error) {
-	var ready []syncpkg.WatchRoot
-	remaining := make([]syncpkg.WatchRoot, 0, len(pending))
+	pending []filewatch.WatchRoot,
+) ([]filewatch.WatchRoot, error) {
+	var ready []filewatch.WatchRoot
+	remaining := make([]filewatch.WatchRoot, 0, len(pending))
 	var errs []error
 	for _, root := range pending {
 		info, err := os.Stat(root.Path)
@@ -452,7 +452,7 @@ func rawSyncLoopbackHost(host string) bool {
 }
 
 type rawSyncWatchError struct {
-	retry  syncpkg.WatchBatch
+	retry  filewatch.WatchBatch
 	reason string
 }
 
@@ -463,18 +463,18 @@ func (e *rawSyncWatchError) Error() string {
 	return "raw-sync watcher work failed"
 }
 
-func (e *rawSyncWatchError) WatchRetryBatch() syncpkg.WatchBatch {
+func (e *rawSyncWatchError) WatchRetryBatch() filewatch.WatchBatch {
 	retry := e.retry
 	retry.Paths = append([]string(nil), retry.Paths...)
 	retry.ReconcileRoots = append([]string(nil), retry.ReconcileRoots...)
 	return retry
 }
 
-func rawSyncWatchRetryBatch(batch syncpkg.WatchBatch) syncpkg.WatchBatch {
+func rawSyncWatchRetryBatch(batch filewatch.WatchBatch) filewatch.WatchBatch {
 	if batch.FullSync || len(batch.Renames) != 0 {
-		return syncpkg.WatchBatch{FullSync: true, LostEvents: batch.LostEvents}
+		return filewatch.WatchBatch{FullSync: true, LostEvents: batch.LostEvents}
 	}
-	return syncpkg.WatchBatch{
+	return filewatch.WatchBatch{
 		Paths:          append([]string(nil), batch.Paths...),
 		ReconcileRoots: append([]string(nil), batch.ReconcileRoots...),
 		LostEvents:     batch.LostEvents,
@@ -482,9 +482,9 @@ func rawSyncWatchRetryBatch(batch syncpkg.WatchBatch) syncpkg.WatchBatch {
 }
 
 func rawSyncWatchCallback(
-	handle func(context.Context, syncpkg.WatchBatch) error,
-) func(context.Context, syncpkg.WatchBatch) error {
-	return func(ctx context.Context, batch syncpkg.WatchBatch) error {
+	handle func(context.Context, filewatch.WatchBatch) error,
+) func(context.Context, filewatch.WatchBatch) error {
+	return func(ctx context.Context, batch filewatch.WatchBatch) error {
 		if err := handle(ctx, batch); err != nil {
 			return &rawSyncWatchError{
 				retry:  rawSyncWatchRetryBatch(batch),
@@ -498,10 +498,10 @@ func rawSyncWatchCallback(
 func rawSyncProvidersAndRoots(
 	ctx context.Context,
 	cfg config.Config,
-) ([]parser.Provider, []syncpkg.WatchRoot, error) {
+) ([]parser.Provider, []filewatch.WatchRoot, error) {
 	var found []parser.Provider
 	rootIndex := make(map[string]int)
-	var roots []syncpkg.WatchRoot
+	var roots []filewatch.WatchRoot
 	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		if factory.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
@@ -528,7 +528,7 @@ func rawSyncProvidersAndRoots(
 			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 				return nil, nil, fmt.Errorf("raw-sync inspect watch root: %w", statErr)
 			}
-			scope := syncpkg.WatchScope{
+			scope := filewatch.WatchScope{
 				Agent:   string(def.Type),
 				SyncDir: rawSyncConfiguredRootForPath(configuredRoots, path),
 			}
@@ -537,10 +537,10 @@ func rawSyncProvidersAndRoots(
 					return nil, nil, errors.New("raw-sync watch root index is invalid")
 				}
 				root := &roots[index]
-				root.MaxDepth = syncpkg.MergeWatchDepth(
+				root.MaxDepth = filewatch.MergeWatchDepth(
 					root.Recursive, root.MaxDepth, planned.Recursive, planned.MaxDepth,
 				)
-				root.ExtraDirectories = syncpkg.MergeExtraDirectories(
+				root.ExtraDirectories = filewatch.MergeExtraDirectories(
 					root.ExtraDirectories, planned.ExtraDirectories,
 				)
 				root.Recursive = root.Recursive || planned.Recursive
@@ -551,13 +551,13 @@ func rawSyncProvidersAndRoots(
 				continue
 			}
 			rootIndex[path] = len(roots)
-			roots = append(roots, syncpkg.WatchRoot{
+			roots = append(roots, filewatch.WatchRoot{
 				Path: path, Recursive: planned.Recursive, Exists: exists,
-				MaxDepth: syncpkg.MergeWatchDepth(
+				MaxDepth: filewatch.MergeWatchDepth(
 					planned.Recursive, planned.MaxDepth, false, 0,
 				),
-				ExtraDirectories: syncpkg.MergeExtraDirectories(nil, planned.ExtraDirectories),
-				Scopes:           []syncpkg.WatchScope{scope},
+				ExtraDirectories: filewatch.MergeExtraDirectories(nil, planned.ExtraDirectories),
+				Scopes:           []filewatch.WatchScope{scope},
 			})
 		}
 	}

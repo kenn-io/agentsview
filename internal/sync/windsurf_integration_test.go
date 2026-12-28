@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/kit/stacktest"
 )
 
@@ -63,10 +64,10 @@ func TestReconcileWatchRootsWindsurfManyMembersUsesOneExactBoundedScan(t *testin
 		AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
 		Machine:   "local",
 	})
-	engine.workerCountOverride = 2
+	engine.writer.WorkerCountOverride = 2
 	t.Cleanup(engine.Close)
 
-	overlapTarget := min(4, engine.workerCount())
+	overlapTarget := min(4, engine.writer.WorkerCount())
 	require.Equal(t, 2, overlapTarget)
 	probe := newRetainedOverlapProbe(parser.AgentWindsurf, overlapTarget)
 	ctx := parser.WithReconciliationRetainedMemberObserver(t.Context(), probe.observe)
@@ -386,8 +387,8 @@ func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
 				"test must keep size stable so hash is the only freshness signal")
 
 			if tt.seedCache {
-				engine.cacheSkip(
-					providerProcessCacheKeyWithHash(
+				engine.writer.CacheSkip(
+					sourcefile.ProviderProcessCacheKeyWithHash(
 						virtualPath,
 						parser.SourceFingerprint{Hash: initialHash},
 						parser.ProviderSyncSemantics{
@@ -408,16 +409,16 @@ func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
 				defer engine.Close()
 			}
 
-			second := engine.processFile(t.Context(), parser.DiscoveredFile{
+			second := engine.files.Process(t.Context(), parser.DiscoveredFile{
 				Path:  virtualPath,
 				Agent: parser.AgentWindsurf,
 			})
-			require.NoError(t, second.err)
-			assert.False(t, second.skip)
-			require.Len(t, second.results, 1)
-			require.Len(t, second.results[0].Messages, 2)
-			assert.Equal(t, "Bravo reply", second.results[0].Messages[1].Content)
-			assert.NotEqual(t, initialHash, second.results[0].Session.File.Hash)
+			require.NoError(t, second.Err)
+			assert.False(t, second.Skip)
+			require.Len(t, second.Results, 1)
+			require.Len(t, second.Results[0].Messages, 2)
+			assert.Equal(t, "Bravo reply", second.Results[0].Messages[1].Content)
+			assert.NotEqual(t, initialHash, second.Results[0].Session.File.Hash)
 		})
 	}
 }
@@ -460,7 +461,7 @@ func syncInitialWindsurfSession(
 
 	stats := engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.Synced)
-	sess, err := engine.db.GetSessionFull(
+	sess, err := engine.writer.DB.GetSessionFull(
 		t.Context(), "windsurf:"+sessionID,
 	)
 	require.NoError(t, err)

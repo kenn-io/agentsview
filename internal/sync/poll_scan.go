@@ -196,7 +196,7 @@ func (e *Engine) PollProviderRootsGrouped(
 		}
 		if err := e.syncPollScanPaths(ctx, changed[key]); err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %w", key.agent, key.root, err))
-			if e.isSettledUnresolvedCodexForkOnlyError(err) {
+			if e.files.IsSettledUnresolvedCodexForkOnlyError(err) {
 				// Every changed file was processed; only tracked unresolved
 				// Codex forks whose parents are verified absent remain. Keeping
 				// the snapshot avoids re-syncing unchanged siblings while still
@@ -215,7 +215,7 @@ func (e *Engine) PollProviderRootsGrouped(
 		if epilogueErr == nil && ctx.Err() == nil {
 			keep := make(map[pollScanKey][]pollScanRow, len(afterRecon))
 			for i, group := range reconcile {
-				if groupErrs[i] != nil && !e.isSettledUnresolvedCodexForkOnlyError(groupErrs[i]) {
+				if groupErrs[i] != nil && !e.files.IsSettledUnresolvedCodexForkOnlyError(groupErrs[i]) {
 					continue
 				}
 				for _, root := range group.Roots {
@@ -297,15 +297,15 @@ func (e *Engine) pollScanPlan(
 	if agent == "" || isRemoteReconciliationRoot(root) {
 		return nil, false
 	}
-	factory := e.sources().providerFactories[agent]
+	factory := e.writer.Sources().ProviderFactories[agent]
 	if factory == nil ||
 		factory.Capabilities().Source.PollMetadataScan != parser.CapabilitySupported {
 		return nil, false
 	}
 	provider := factory.NewProvider(parser.ProviderConfig{
-		Roots: []string{root}, Machine: e.machine,
-		SourceMachines: e.sources().sourceMachines[agent],
-		PathRewriter:   e.pathRewriter,
+		Roots: []string{root}, Machine: e.writer.Machine,
+		SourceMachines: e.writer.Sources().SourceMachines[agent],
+		PathRewriter:   e.writer.PathRewriter,
 	})
 	plan, err := provider.WatchPlan(ctx)
 	if err != nil || len(plan.Roots) == 0 {
