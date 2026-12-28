@@ -105,8 +105,11 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 			prior: []db.Message{user("p1"), reply("a1"), user("continue"), {Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "one"}},
 			fresh: []db.Message{user("continue"), {Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "two"}, note("n1")},
 			want: []db.Message{
-				user("p1"), reply("a1"), user("continue"), {Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "one"},
-				user("continue"), {Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "two"}, note("n1"),
+				user("p1"), reply("a1"), user("continue"),
+				{Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "one"},
+				user("continue"),
+				{Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "two"},
+				note("n1"),
 			},
 		},
 		{
