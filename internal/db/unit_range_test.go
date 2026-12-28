@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -8,31 +8,27 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // unitMsg builds a minimal message row for unit-range corpus seeding.
-func unitMsg(sid string, ordinal int, role, content string) Message {
-	return Message{
+func unitMsg(sid string, ordinal int, role, content string) db.Message {
+	return db.Message{
 		SessionID: sid, Ordinal: ordinal, Role: role,
-		Content: content, ContentLength: len(content), Timestamp: tsZero,
+		Content: content, ContentLength: len(content), Timestamp: coretest.TsZero,
 	}
 }
 
 // asSidechain marks a corpus message as is_sidechain.
-func asSidechain(m Message) Message {
+func asSidechain(m db.Message) db.Message {
 	m.IsSidechain = true
-	return m
-}
-
-// asSystem marks a corpus message as is_system.
-func asSystem(m Message) Message {
-	m.IsSystem = true
 	return m
 }
 
 // messageIsSidechain reads a message row's is_sidechain flag, the way a
 // search enrichment pass carries the anchor's flag alongside the hit.
-func messageIsSidechain(t *testing.T, d *DB, sessionID string, ordinal int) bool {
+func messageIsSidechain(t *testing.T, d *db.DB, sessionID string, ordinal int) bool {
 	t.Helper()
 	var sidechain bool
 	err := d.Reader().QueryRowContext(t.Context(),
@@ -44,7 +40,7 @@ func messageIsSidechain(t *testing.T, d *DB, sessionID string, ordinal int) bool
 
 // unitMembers returns every member ordinal of a scanned unit: the Offsets
 // walk for runs, the single ordinal for user units (Offsets is nil there).
-func unitMembers(u EmbeddableUnit) []int {
+func unitMembers(u db.EmbeddableUnit) []int {
 	if u.Kind == "user" {
 		return []int{u.Ordinal}
 	}
@@ -59,14 +55,14 @@ func unitMembers(u EmbeddableUnit) []int {
 // member ordinal of a unit: role from the unit kind, sidechain from the
 // message row, embeddable by definition of unit membership.
 func unitAnchorForMember(
-	t *testing.T, d *DB, u EmbeddableUnit, ordinal int,
-) UnitAnchor {
+	t *testing.T, d *db.DB, u db.EmbeddableUnit, ordinal int,
+) db.UnitAnchor {
 	t.Helper()
 	role := "user"
 	if u.Kind == "run" {
 		role = "assistant"
 	}
-	return UnitAnchor{
+	return db.UnitAnchor{
 		SessionID:  u.SessionID,
 		Ordinal:    ordinal,
 		Role:       role,
@@ -78,7 +74,7 @@ func unitAnchorForMember(
 // countingUnitQuerier counts seam calls and probes while delegating to a
 // real backend, so tests can assert batching behavior.
 type countingUnitQuerier struct {
-	inner        UnitBoundsQuerier
+	inner        db.UnitBoundsQuerier
 	boundsCalls  int
 	boundsProbes int
 	extentCalls  int
@@ -86,15 +82,15 @@ type countingUnitQuerier struct {
 }
 
 func (c *countingUnitQuerier) NearestUserBoundaries(
-	ctx context.Context, probes []UnitProbe,
-) ([]UnitBounds, error) {
+	ctx context.Context, probes []db.UnitProbe,
+) ([]db.UnitBounds, error) {
 	c.boundsCalls++
 	c.boundsProbes += len(probes)
 	return c.inner.NearestUserBoundaries(ctx, probes)
 }
 
 func (c *countingUnitQuerier) RunExtents(
-	ctx context.Context, probes []ExtentProbe,
+	ctx context.Context, probes []db.ExtentProbe,
 ) ([][2]int, error) {
 	c.extentCalls++
 	c.extentProbes += len(probes)
@@ -106,13 +102,13 @@ func (c *countingUnitQuerier) RunExtents(
 type noQueryUnitQuerier struct{}
 
 func (noQueryUnitQuerier) NearestUserBoundaries(
-	context.Context, []UnitProbe,
-) ([]UnitBounds, error) {
+	context.Context, []db.UnitProbe,
+) ([]db.UnitBounds, error) {
 	return nil, errors.New("NearestUserBoundaries must not be called")
 }
 
 func (noQueryUnitQuerier) RunExtents(
-	context.Context, []ExtentProbe,
+	context.Context, []db.ExtentProbe,
 ) ([][2]int, error) {
 	return nil, errors.New("RunExtents must not be called")
 }
@@ -136,7 +132,7 @@ func TestSubordinateSession(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want,
-				SubordinateSession(tt.relationshipType, tt.parentSessionID))
+				db.SubordinateSession(tt.relationshipType, tt.parentSessionID))
 		})
 	}
 }
@@ -148,11 +144,11 @@ func TestSubordinateSession(t *testing.T) {
 // stays embeddable: SystemPrefixSQL only constrains user rows), single-message
 // runs, and automated/subagent/fork/continuation/parent-linked sessions.
 // It returns the expected total unit count.
-func seedUnitRangeCorpus(t *testing.T, d *DB) int {
+func seedUnitRangeCorpus(t *testing.T, d *db.DB) int {
 	t.Helper()
 
-	insertSession(t, d, "s-plain", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	insertMessages(t, d,
+	coretest.InsertSession(t, d, "s-plain", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	coretest.InsertMessages(t, d,
 		unitMsg("s-plain", 0, "user", "u0"),
 		unitMsg("s-plain", 1, "assistant", "a1"),
 		unitMsg("s-plain", 2, "assistant", "a2"),
@@ -164,8 +160,8 @@ func seedUnitRangeCorpus(t *testing.T, d *DB) int {
 	)
 	// Units: user[0], run[1,2], user[3], run members {4,6} -> [4,6], user[7].
 
-	insertSession(t, d, "s-edges", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	insertMessages(t, d,
+	coretest.InsertSession(t, d, "s-edges", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	coretest.InsertMessages(t, d,
 		unitMsg("s-edges", 0, "assistant", "a0"),
 		unitMsg("s-edges", 1, "assistant", "a1"),
 		unitMsg("s-edges", 2, "user", "u2"),
@@ -174,8 +170,8 @@ func seedUnitRangeCorpus(t *testing.T, d *DB) int {
 	)
 	// Units: run[0,1] at session start, user[2], run[3,4] at session end.
 
-	insertSession(t, d, "s-side", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	insertMessages(t, d,
+	coretest.InsertSession(t, d, "s-side", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	coretest.InsertMessages(t, d,
 		unitMsg("s-side", 0, "user", "u0"),
 		unitMsg("s-side", 1, "assistant", "a1"),
 		asSidechain(unitMsg("s-side", 2, "assistant", "a2")),
@@ -187,72 +183,72 @@ func seedUnitRangeCorpus(t *testing.T, d *DB) int {
 	// Units: user[0], run[1,1], sidechain run[2,3], run[4,4],
 	// sidechain user[5] (a user boundary regardless of sidechain), run[6,6].
 
-	insertSession(t, d, "s-system", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	insertMessages(t, d,
+	coretest.InsertSession(t, d, "s-system", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	coretest.InsertMessages(t, d,
 		unitMsg("s-system", 0, "user", "u0"),
-		asSystem(unitMsg("s-system", 1, "assistant", "sys adjacent to start")),
+		coretest.AsSystem(unitMsg("s-system", 1, "assistant", "sys adjacent to start")),
 		unitMsg("s-system", 2, "assistant", "a2"),
 		unitMsg("s-system", 3, "system", "system-role row"),
 		unitMsg("s-system", 4, "assistant", "a4"),
-		asSystem(unitMsg("s-system", 5, "assistant", "sys adjacent to end")),
+		coretest.AsSystem(unitMsg("s-system", 5, "assistant", "sys adjacent to end")),
 		unitMsg("s-system", 6, "user", "u6"),
 		unitMsg("s-system", 7, "assistant", "<command-message> prefixed assistant stays embeddable"),
 		unitMsg("s-system", 8, "assistant", "a8"),
 	)
 	// Units: user[0], run members {2,4} -> [2,4], user[6], run[7,8].
 
-	insertSession(t, d, "s-auto", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "s-auto", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 		s.IsAutomated = true
 	})
-	insertMessages(t, d,
+	coretest.InsertMessages(t, d,
 		unitMsg("s-auto", 0, "user", "u0"),
 		unitMsg("s-auto", 1, "assistant", "a1"),
 		unitMsg("s-auto", 2, "assistant", "a2"),
 	)
 	// Units: user[0], run[1,2].
 
-	insertSession(t, d, "s-subagent", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "s-subagent", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 		s.RelationshipType = "subagent"
 	})
-	insertMessages(t, d,
+	coretest.InsertMessages(t, d,
 		unitMsg("s-subagent", 0, "assistant", "a0"),
 		unitMsg("s-subagent", 1, "assistant", "a1"),
 	)
 	// Units: run[0,1].
 
-	insertSession(t, d, "s-fork", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "s-fork", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 		s.RelationshipType = "fork"
-		s.ParentSessionID = Ptr("s-plain")
+		s.ParentSessionID = coretest.Ptr("s-plain")
 	})
-	insertMessages(t, d, unitMsg("s-fork", 0, "user", "u0"))
+	coretest.InsertMessages(t, d, unitMsg("s-fork", 0, "user", "u0"))
 	// Units: user[0].
 
-	insertSession(t, d, "s-cont", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "s-cont", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 		s.RelationshipType = "continuation"
-		s.ParentSessionID = Ptr("s-plain")
+		s.ParentSessionID = coretest.Ptr("s-plain")
 	})
-	insertMessages(t, d,
+	coretest.InsertMessages(t, d,
 		unitMsg("s-cont", 0, "user", "u0"),
 		unitMsg("s-cont", 1, "assistant", "a1"),
 	)
 	// Units: user[0], run[1,1].
 
-	insertSession(t, d, "s-parent-linked", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
-		s.ParentSessionID = Ptr("s-plain")
+	coretest.InsertSession(t, d, "s-parent-linked", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
+		s.ParentSessionID = coretest.Ptr("s-plain")
 	})
-	insertMessages(t, d, unitMsg("s-parent-linked", 1, "assistant", "a1"))
+	coretest.InsertMessages(t, d, unitMsg("s-parent-linked", 1, "assistant", "a1"))
 	// Units: run[1,1].
 
-	insertSession(t, d, "s-sys-flip", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	insertMessages(t, d,
+	coretest.InsertSession(t, d, "s-sys-flip", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	coretest.InsertMessages(t, d,
 		unitMsg("s-sys-flip", 0, "user", "u0"),
 		unitMsg("s-sys-flip", 1, "assistant", "a1"),
-		asSystem(asSidechain(unitMsg("s-sys-flip", 2, "assistant", "sys+sidechain, not a flip"))),
+		coretest.AsSystem(asSidechain(unitMsg("s-sys-flip", 2, "assistant", "sys+sidechain, not a flip"))),
 		unitMsg("s-sys-flip", 3, "assistant", "a3"),
 		unitMsg("s-sys-flip", 4, "user", "u4"),
 	)
@@ -260,8 +256,8 @@ func seedUnitRangeCorpus(t *testing.T, d *DB) int {
 	// is_sidechain=1 assistant row at 2 is invisible: it must not act as a
 	// flip boundary despite its opposite sidechain flag), user[4].
 
-	insertSession(t, d, "s-dense", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	insertMessages(t, d,
+	coretest.InsertSession(t, d, "s-dense", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	coretest.InsertMessages(t, d,
 		unitMsg("s-dense", 0, "user", "u0"),
 		unitMsg("s-dense", 1, "assistant", "d1"),
 		unitMsg("s-dense", 2, "user", "<task-notification> not a boundary"),
@@ -269,7 +265,7 @@ func seedUnitRangeCorpus(t *testing.T, d *DB) int {
 		unitMsg("s-dense", 4, "assistant", "d4"),
 		unitMsg("s-dense", 5, "user", "u5"),
 		unitMsg("s-dense", 6, "assistant", "d6"),
-		asSystem(unitMsg("s-dense", 7, "assistant", "sys inside run")),
+		coretest.AsSystem(unitMsg("s-dense", 7, "assistant", "sys inside run")),
 		unitMsg("s-dense", 8, "assistant", "d8"),
 		unitMsg("s-dense", 9, "assistant", "d9"),
 		asSidechain(unitMsg("s-dense", 10, "assistant", "sc10")),
@@ -299,14 +295,14 @@ func seedUnitRangeCorpus(t *testing.T, d *DB) int {
 // exercise, each call trivially batches a single probe).
 func TestDeriveUnitRangesReducerEquivalence(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	wantUnits := seedUnitRangeCorpus(t, d)
 
-	units, _ := scanUnits(t, d, "", true)
+	units, _ := db.ScanUnitsForTest(t, d, "", true)
 	require.Len(t, units, wantUnits, "corpus produced an unexpected unit count")
 
 	ctx := t.Context()
-	var anchors []UnitAnchor
+	var anchors []db.UnitAnchor
 	var want [][2]int
 	for _, u := range units {
 		for _, member := range unitMembers(u) {
@@ -320,7 +316,7 @@ func TestDeriveUnitRangesReducerEquivalence(t *testing.T) {
 		}
 	}
 
-	got, err := DeriveUnitRanges(ctx, d, anchors)
+	got, err := db.DeriveUnitRanges(ctx, d, anchors)
 	require.NoError(t, err)
 	require.Len(t, got, len(anchors))
 	for i, a := range anchors {
@@ -329,7 +325,7 @@ func TestDeriveUnitRangesReducerEquivalence(t *testing.T) {
 	}
 
 	for i, a := range anchors {
-		single, err := DeriveUnitRanges(ctx, d, []UnitAnchor{a})
+		single, err := db.DeriveUnitRanges(ctx, d, []db.UnitAnchor{a})
 		require.NoError(t, err)
 		require.Len(t, single, 1)
 		assert.Equal(t, want[i], single[0],
@@ -346,12 +342,12 @@ func TestDeriveUnitRangesReducerEquivalence(t *testing.T) {
 // sparse per-anchor derivation.
 func TestDeriveUnitRangesReducerEquivalenceDenseFlow(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	seedUnitRangeCorpus(t, d)
-	units, _ := scanUnits(t, d, "", true)
+	units, _ := db.ScanUnitsForTest(t, d, "", true)
 
 	ctx := t.Context()
-	var anchors []UnitAnchor
+	var anchors []db.UnitAnchor
 	var want [][2]int
 	for _, u := range units {
 		if u.SessionID != "s-dense" || u.Kind != "run" {
@@ -362,12 +358,12 @@ func TestDeriveUnitRangesReducerEquivalenceDenseFlow(t *testing.T) {
 			want = append(want, [2]int{u.Ordinal, u.OrdinalEnd})
 		}
 	}
-	require.GreaterOrEqual(t, len(anchors), UnitBoundsFlowFactor,
+	require.GreaterOrEqual(t, len(anchors), db.UnitBoundsFlowFactor,
 		"s-dense must supply at least UnitBoundsFlowFactor distinct run anchors "+
 			"in one session; extend the corpus session if the factor grows")
 
 	q := &countingUnitQuerier{inner: d}
-	got, err := DeriveUnitRanges(ctx, q, anchors)
+	got, err := db.DeriveUnitRanges(ctx, q, anchors)
 	require.NoError(t, err)
 	require.Len(t, got, len(anchors))
 	for i, a := range anchors {
@@ -380,7 +376,7 @@ func TestDeriveUnitRangesReducerEquivalenceDenseFlow(t *testing.T) {
 	// The sparse flow must agree exactly: one probe per call stays under the
 	// flow gate and probes with sentinel bounds.
 	for i, a := range anchors {
-		single, err := DeriveUnitRanges(ctx, d, []UnitAnchor{a})
+		single, err := db.DeriveUnitRanges(ctx, d, []db.UnitAnchor{a})
 		require.NoError(t, err)
 		require.Len(t, single, 1)
 		assert.Equal(t, want[i], single[0],
@@ -393,29 +389,29 @@ func TestDeriveUnitRangesReducerEquivalenceDenseFlow(t *testing.T) {
 func TestDeriveUnitRangesLocalAnchors(t *testing.T) {
 	tests := []struct {
 		name   string
-		anchor UnitAnchor
+		anchor db.UnitAnchor
 	}{
-		{"EmbeddableUserRule1", UnitAnchor{
+		{"EmbeddableUserRule1", db.UnitAnchor{
 			SessionID: "s", Ordinal: 3, Role: "user", Embeddable: true,
 		}},
-		{"SystemRowInsideRun", UnitAnchor{
+		{"SystemRowInsideRun", db.UnitAnchor{
 			SessionID: "s", Ordinal: 4, Role: "assistant", Embeddable: false,
 		}},
-		{"ToolRoleRow", UnitAnchor{
+		{"ToolRoleRow", db.UnitAnchor{
 			SessionID: "s", Ordinal: 5, Role: "tool", Embeddable: true,
 		}},
-		{"PrefixedUserRow", UnitAnchor{
+		{"PrefixedUserRow", db.UnitAnchor{
 			SessionID: "s", Ordinal: 6, Role: "user", Embeddable: false,
 		}},
-		{"MissingAnchor", UnitAnchor{
+		{"MissingAnchor", db.UnitAnchor{
 			SessionID: "s", Ordinal: 42, Missing: true,
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := DeriveUnitRanges(
+			got, err := db.DeriveUnitRanges(
 				t.Context(), noQueryUnitQuerier{},
-				[]UnitAnchor{tt.anchor},
+				[]db.UnitAnchor{tt.anchor},
 			)
 			require.NoError(t, err)
 			require.Len(t, got, 1)
@@ -428,7 +424,7 @@ func TestDeriveUnitRangesLocalAnchors(t *testing.T) {
 // empty result without backend calls.
 func TestDeriveUnitRangesEmptyAnchors(t *testing.T) {
 	t.Parallel()
-	got, err := DeriveUnitRanges(
+	got, err := db.DeriveUnitRanges(
 		t.Context(), noQueryUnitQuerier{}, nil,
 	)
 	require.NoError(t, err)
@@ -446,22 +442,22 @@ func TestDeriveUnitRangesEmptyAnchors(t *testing.T) {
 // it covers with no second round.
 func TestDeriveUnitRangesBatchesRunAnchors(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	// Comfortably past the gate in one session, with the run extending on
 	// both sides of the anchored ordinals.
-	anchorCount := 2*UnitBoundsFlowFactor + 4
+	anchorCount := 2*db.UnitBoundsFlowFactor + 4
 	runLen := anchorCount + 5
-	insertSession(t, d, "s-batch", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	msgs := []Message{unitMsg("s-batch", 0, "user", "u0")}
+	coretest.InsertSession(t, d, "s-batch", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	msgs := []db.Message{unitMsg("s-batch", 0, "user", "u0")}
 	for i := 1; i <= runLen; i++ {
 		msgs = append(msgs, unitMsg("s-batch", i, "assistant", "a"))
 	}
 	msgs = append(msgs, unitMsg("s-batch", runLen+1, "user", "u-end"))
-	insertMessages(t, d, msgs...)
+	coretest.InsertMessages(t, d, msgs...)
 
-	anchors := make([]UnitAnchor, 0, anchorCount+1)
+	anchors := make([]db.UnitAnchor, 0, anchorCount+1)
 	for o := 2; o < 2+anchorCount; o++ {
-		anchors = append(anchors, UnitAnchor{
+		anchors = append(anchors, db.UnitAnchor{
 			SessionID: "s-batch", Ordinal: o, Role: "assistant",
 			Embeddable: true,
 		})
@@ -470,7 +466,7 @@ func TestDeriveUnitRangesBatchesRunAnchors(t *testing.T) {
 	anchors = append(anchors, anchors[0])
 
 	q := &countingUnitQuerier{inner: d}
-	got, err := DeriveUnitRanges(t.Context(), q, anchors)
+	got, err := db.DeriveUnitRanges(t.Context(), q, anchors)
 	require.NoError(t, err)
 	require.Len(t, got, len(anchors))
 	for i := range got {
@@ -491,9 +487,9 @@ func TestDeriveUnitRangesBatchesRunAnchors(t *testing.T) {
 // second RunExtents round, with correct per-run extents.
 func TestDeriveUnitRangesSecondRoundAcrossFlip(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s-flip2", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	insertMessages(t, d,
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s-flip2", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	coretest.InsertMessages(t, d,
 		unitMsg("s-flip2", 0, "user", "u0"),
 		unitMsg("s-flip2", 1, "assistant", "run1-a"),
 		unitMsg("s-flip2", 2, "assistant", "run1-b"),
@@ -503,7 +499,7 @@ func TestDeriveUnitRangesSecondRoundAcrossFlip(t *testing.T) {
 		unitMsg("s-flip2", 6, "user", "u6"),
 	)
 
-	anchors := []UnitAnchor{
+	anchors := []db.UnitAnchor{
 		{SessionID: "s-flip2", Ordinal: 1, Role: "assistant", Embeddable: true},
 		{SessionID: "s-flip2", Ordinal: 2, Role: "assistant", Embeddable: true},
 		{SessionID: "s-flip2", Ordinal: 4, Role: "assistant", Embeddable: true},
@@ -512,10 +508,10 @@ func TestDeriveUnitRangesSecondRoundAcrossFlip(t *testing.T) {
 	// This test pins the SPARSE flow: the page must stay under the gate so no
 	// NearestUserBoundaries round runs. Guard the coupling explicitly instead
 	// of letting a lowered UnitBoundsFlowFactor flip the flow silently.
-	require.Less(t, len(anchors), UnitBoundsFlowFactor,
+	require.Less(t, len(anchors), db.UnitBoundsFlowFactor,
 		"across-flip page must stay sparse; restructure the test if the flow factor shrinks")
 	q := &countingUnitQuerier{inner: d}
-	got, err := DeriveUnitRanges(t.Context(), q, anchors)
+	got, err := db.DeriveUnitRanges(t.Context(), q, anchors)
 	require.NoError(t, err)
 	require.Len(t, got, len(anchors))
 	assert.Equal(t, [2]int{1, 2}, got[0], "run 1 anchor 1")
@@ -537,22 +533,22 @@ func TestDeriveUnitRangesSecondRoundAcrossFlip(t *testing.T) {
 // widen the range past the first/last member.
 func TestDeriveUnitRangesNonMemberSpan(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s-span", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	insertMessages(t, d,
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s-span", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	coretest.InsertMessages(t, d,
 		unitMsg("s-span", 2, "user", "u2"),
-		asSystem(unitMsg("s-span", 3, "assistant", "sys3")),
-		asSystem(unitMsg("s-span", 4, "assistant", "sys4")),
+		coretest.AsSystem(unitMsg("s-span", 3, "assistant", "sys3")),
+		coretest.AsSystem(unitMsg("s-span", 4, "assistant", "sys4")),
 		unitMsg("s-span", 5, "assistant", "member5"),
-		asSystem(unitMsg("s-span", 6, "assistant", "sys6")),
+		coretest.AsSystem(unitMsg("s-span", 6, "assistant", "sys6")),
 		unitMsg("s-span", 7, "assistant", "member7"),
-		asSystem(unitMsg("s-span", 8, "assistant", "sys8")),
-		asSystem(unitMsg("s-span", 9, "assistant", "sys9")),
+		coretest.AsSystem(unitMsg("s-span", 8, "assistant", "sys8")),
+		coretest.AsSystem(unitMsg("s-span", 9, "assistant", "sys9")),
 		unitMsg("s-span", 10, "user", "u10"),
 	)
 
 	for _, ordinal := range []int{5, 7} {
-		got, err := DeriveUnitRanges(t.Context(), d, []UnitAnchor{{
+		got, err := db.DeriveUnitRanges(t.Context(), d, []db.UnitAnchor{{
 			SessionID: "s-span", Ordinal: ordinal, Role: "assistant",
 			Embeddable: true,
 		}})
@@ -570,9 +566,9 @@ func TestDeriveUnitRangesNonMemberSpan(t *testing.T) {
 // empty user row is still an embeddable boundary.
 func TestNearestUserBoundariesSentinels(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s-b", "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-	insertMessages(t, d,
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s-b", "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+	coretest.InsertMessages(t, d,
 		unitMsg("s-b", 0, "assistant", "a0"),
 		unitMsg("s-b", 1, "user", "u1"),
 		unitMsg("s-b", 2, "assistant", "a2"),
@@ -582,7 +578,7 @@ func TestNearestUserBoundariesSentinels(t *testing.T) {
 		unitMsg("s-b", 6, "assistant", "a6"),
 	)
 
-	got, err := d.NearestUserBoundaries(t.Context(), []UnitProbe{
+	got, err := d.NearestUserBoundaries(t.Context(), []db.UnitProbe{
 		{SessionID: "s-b", Ordinal: 0},
 		{SessionID: "s-b", Ordinal: 2},
 		{SessionID: "s-b", Ordinal: 4},
@@ -591,15 +587,15 @@ func TestNearestUserBoundariesSentinels(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, got, 5)
-	assert.Equal(t, UnitBounds{Prev: -1, Next: 1}, got[0],
+	assert.Equal(t, db.UnitBounds{Prev: -1, Next: 1}, got[0],
 		"no user row before session start")
-	assert.Equal(t, UnitBounds{Prev: 1, Next: 5}, got[1],
+	assert.Equal(t, db.UnitBounds{Prev: 1, Next: 5}, got[1],
 		"prefixed user row at 3 must not be a boundary; empty user row at 5 is")
-	assert.Equal(t, UnitBounds{Prev: 1, Next: 5}, got[2],
+	assert.Equal(t, db.UnitBounds{Prev: 1, Next: 5}, got[2],
 		"empty-content user row is an embeddable boundary")
-	assert.Equal(t, UnitBounds{Prev: -1, Next: 5}, got[3],
+	assert.Equal(t, db.UnitBounds{Prev: -1, Next: 5}, got[3],
 		"boundaries are exclusive of the probe ordinal itself")
-	assert.Equal(t, UnitBounds{Prev: 5, Next: UnitOrdinalMax}, got[4],
+	assert.Equal(t, db.UnitBounds{Prev: 5, Next: db.UnitOrdinalMax}, got[4],
 		"no user row after the last assistant")
 }
 
@@ -619,19 +615,19 @@ func TestNearestUserBoundariesSentinels(t *testing.T) {
 // that specific session.
 func TestUnitBoundsQuerierChunkingAlignment(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	// >1 chunk boundary crossed for both methods (unitExtentChunk is the
 	// smaller of the two).
-	const n = max(unitSessionChunk, unitExtentChunk) + 20
+	const n = max(db.UnitSessionChunkForTest, db.UnitExtentChunkForTest) + 20
 
 	sessionID := func(k int) string { return fmt.Sprintf("s-chunk-%d", k) }
 	base := func(k int) int { return k * 10 }
 
 	for k := range n {
 		b := base(k)
-		insertSession(t, d, sessionID(k), "proj", func(s *Session) { s.EndedAt = Ptr(tsHour1) })
-		insertMessages(t, d,
+		coretest.InsertSession(t, d, sessionID(k), "proj", func(s *db.Session) { s.EndedAt = coretest.Ptr(coretest.TsHour1) })
+		coretest.InsertMessages(t, d,
 			unitMsg(sessionID(k), b, "user", "u-before"),
 			unitMsg(sessionID(k), b+1, "assistant", "member1"),
 			unitMsg(sessionID(k), b+2, "assistant", "member2"),
@@ -639,32 +635,32 @@ func TestUnitBoundsQuerierChunkingAlignment(t *testing.T) {
 		)
 	}
 
-	boundProbes := make([]UnitProbe, n)
+	boundProbes := make([]db.UnitProbe, n)
 	for k := range boundProbes {
 		b := base(k)
 		ordinal := b + 1
 		if k%2 == 1 {
 			ordinal = b + 2
 		}
-		boundProbes[k] = UnitProbe{SessionID: sessionID(k), Ordinal: ordinal}
+		boundProbes[k] = db.UnitProbe{SessionID: sessionID(k), Ordinal: ordinal}
 	}
 	bounds, err := d.NearestUserBoundaries(ctx, boundProbes)
 	require.NoError(t, err)
 	require.Len(t, bounds, n)
 	for k, got := range bounds {
 		b := base(k)
-		assert.Equal(t, UnitBounds{Prev: b, Next: b + 3}, got,
+		assert.Equal(t, db.UnitBounds{Prev: b, Next: b + 3}, got,
 			"bound probe for session %s", sessionID(k))
 	}
 
-	extentProbes := make([]ExtentProbe, n)
+	extentProbes := make([]db.ExtentProbe, n)
 	for k := range extentProbes {
 		b := base(k)
 		ordinal := b + 1
 		if k%2 == 1 {
 			ordinal = b + 2
 		}
-		extentProbes[k] = ExtentProbe{
+		extentProbes[k] = db.ExtentProbe{
 			SessionID: sessionID(k), Ordinal: ordinal, Lo: b, Hi: b + 3,
 		}
 	}
@@ -683,10 +679,10 @@ func TestUnitBoundsQuerierChunkingAlignment(t *testing.T) {
 // not exist), instead of silently returning a zero range.
 func TestRunExtentsAnchorRowMissingErrors(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	_, err := d.RunExtents(t.Context(), []ExtentProbe{{
+	d := coretest.Open(t)
+	_, err := d.RunExtents(t.Context(), []db.ExtentProbe{{
 		SessionID: "no-such-session", Ordinal: 3,
-		Lo: -1, Hi: UnitOrdinalMax,
+		Lo: -1, Hi: db.UnitOrdinalMax,
 	}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no-such-session")

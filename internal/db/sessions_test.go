@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // TestSessionIDTail checks the Go tail against the SQLite expression that
@@ -13,7 +15,7 @@ import (
 // wrong index entry and miss sessions.
 func TestSessionIDTail(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, tc := range []struct{ id, want string }{
 		{"uuid", "uuid"},
 		{"codex:uuid", "uuid"},
@@ -29,10 +31,10 @@ func TestSessionIDTail(t *testing.T) {
 		{"wild_%_literal", "wild_%_literal"},
 		{"caf\u00e9:th\u00e9", "th\u00e9"},
 	} {
-		assert.Equal(t, tc.want, SessionIDTail(tc.id), "Go tail of %q", tc.id)
+		assert.Equal(t, tc.want, db.SessionIDTail(tc.id), "Go tail of %q", tc.id)
 		var got string
 		require.NoError(t, d.Reader().QueryRow(t.Context(),
-			`SELECT `+sqliteSessionIDTailExpr+` FROM (SELECT ? AS id)`, tc.id,
+			`SELECT `+db.SqliteSessionIDTailExprForTest+` FROM (SELECT ? AS id)`, tc.id,
 		).Scan(&got))
 		assert.Equal(t, tc.want, got, "SQLite tail of %q", tc.id)
 	}
@@ -40,9 +42,9 @@ func TestSessionIDTail(t *testing.T) {
 
 func TestFindSessionIDsByRawSuffixSeeksTailIndex(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	rows, err := d.Reader().QueryContext(t.Context(),
-		`EXPLAIN QUERY PLAN `+rawSuffixLookupSQL, "uuid", 5, "uuid")
+		`EXPLAIN QUERY PLAN `+db.RawSuffixLookupSQLForTest, "uuid", 5, "uuid")
 	require.NoError(t, err)
 	defer rows.Close()
 	var plan []string
@@ -58,11 +60,11 @@ func TestFindSessionIDsByRawSuffixSeeksTailIndex(t *testing.T) {
 
 func TestUpsertSession_DisplayNameUpdateBehavior(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	sessionName := "My Chat Title"
-	err := d.UpsertSession(ctx, Session{
+	err := d.UpsertSession(ctx, db.Session{
 		ID:           "claude-ai:dn-test",
 		Project:      "claude.ai",
 		Machine:      "local",
@@ -82,7 +84,7 @@ func TestUpsertSession_DisplayNameUpdateBehavior(t *testing.T) {
 	// Re-upsert with a different session_name: should overwrite (agent names
 	// are always refreshed on re-parse; only display_name is user-protected).
 	newName := "Updated Title"
-	err = d.UpsertSession(ctx, Session{
+	err = d.UpsertSession(ctx, db.Session{
 		ID:           "claude-ai:dn-test",
 		Project:      "claude.ai",
 		Machine:      "local",
@@ -112,26 +114,26 @@ func TestUpsertSession_DisplayNameUpdateBehavior(t *testing.T) {
 // messages.
 func TestUpsertSessionDoesNotAdvanceDataVersion(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// New session: data_version stays 0 even when the
 	// caller passes a non-zero value on the struct.
-	require.NoError(t, d.UpsertSession(t.Context(), Session{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:           "dv-1",
 		Project:      "p",
 		Machine:      "m",
 		Agent:        "claude",
 		MessageCount: 1,
-		DataVersion:  CurrentDataVersion(),
+		DataVersion:  db.CurrentDataVersion(),
 	}), "UpsertSession (insert)")
 	assert.Equal(t, 0, d.GetSessionDataVersion(t.Context(), "dv-1"),
 		"after insert, data_version")
 
 	// Stamp a current value to simulate a successful write.
 	require.NoError(t, d.SetSessionDataVersion(t.Context(),
-		"dv-1", CurrentDataVersion(),
+		"dv-1", db.CurrentDataVersion(),
 	), "SetSessionDataVersion")
-	assert.Equal(t, CurrentDataVersion(), d.GetSessionDataVersion(t.Context(), "dv-1"),
+	assert.Equal(t, db.CurrentDataVersion(), d.GetSessionDataVersion(t.Context(), "dv-1"),
 		"after Set, data_version")
 
 	// Re-upserting (e.g. as part of an incremental sync)
@@ -139,7 +141,7 @@ func TestUpsertSessionDoesNotAdvanceDataVersion(t *testing.T) {
 	// struct's value (here 0), and must NOT replace it
 	// with a future "current" value before the rewrite
 	// succeeds.
-	require.NoError(t, d.UpsertSession(t.Context(), Session{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:           "dv-1",
 		Project:      "p",
 		Machine:      "m",
@@ -147,15 +149,15 @@ func TestUpsertSessionDoesNotAdvanceDataVersion(t *testing.T) {
 		MessageCount: 5,
 		DataVersion:  0,
 	}), "UpsertSession (update)")
-	assert.Equal(t, CurrentDataVersion(), d.GetSessionDataVersion(t.Context(), "dv-1"),
+	assert.Equal(t, db.CurrentDataVersion(), d.GetSessionDataVersion(t.Context(), "dv-1"),
 		"after re-upsert, data_version (must be preserved across UpsertSession)")
 }
 
 func TestSetSessionDataVersionsIsAtomic(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, id := range []string{"source-main", "source-fork"} {
-		require.NoError(t, d.UpsertSession(t.Context(), Session{
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID: id, Project: "p", Machine: "m", Agent: "claude",
 		}))
 		require.NoError(t, d.SetSessionDataVersion(t.Context(), id, 1))
@@ -175,7 +177,7 @@ func TestSetSessionDataVersionsIsAtomic(t *testing.T) {
 	require.NoError(t, err)
 
 	err = d.SetSessionDataVersions(
-		[]string{"source-main", "source-fork"}, CurrentDataVersion(),
+		[]string{"source-main", "source-fork"}, db.CurrentDataVersion(),
 	)
 	require.ErrorContains(t, err, "injected fork promotion failure")
 	assert.Equal(t, 1, d.GetSessionDataVersion(t.Context(), "source-main"),
@@ -185,19 +187,19 @@ func TestSetSessionDataVersionsIsAtomic(t *testing.T) {
 	_, err = raw.ExecContext(t.Context(), `DROP TRIGGER fail_fork_promotion`)
 	require.NoError(t, err)
 	require.NoError(t, d.SetSessionDataVersions(
-		[]string{"source-main", "source-fork"}, CurrentDataVersion(),
+		[]string{"source-main", "source-fork"}, db.CurrentDataVersion(),
 	))
-	assert.Equal(t, CurrentDataVersion(),
+	assert.Equal(t, db.CurrentDataVersion(),
 		d.GetSessionDataVersion(t.Context(), "source-main"))
-	assert.Equal(t, CurrentDataVersion(),
+	assert.Equal(t, db.CurrentDataVersion(),
 		d.GetSessionDataVersion(t.Context(), "source-fork"))
 }
 
 func TestSessionTranscriptFidelityRoundTrips(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	s := Session{
+	s := db.Session{
 		ID:                 "antigravity-cli:fidelity-rt",
 		Agent:              "antigravity-cli",
 		TranscriptFidelity: "summary",
@@ -211,7 +213,7 @@ func TestSessionTranscriptFidelityRoundTrips(t *testing.T) {
 }
 
 func TestUpsertSessionTerminationStatus(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	clean := "clean"
@@ -229,7 +231,7 @@ func TestUpsertSessionTerminationStatus(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			id := "session_" + tc.name
-			s := Session{
+			s := db.Session{
 				ID:                id,
 				Project:           "p",
 				Machine:           "local",
@@ -254,50 +256,38 @@ func TestUpsertSessionTerminationStatus(t *testing.T) {
 	}
 }
 
-// getSessionRow reads display_name and session_name directly from the
-// sessions table without going through scanSessionRow.
-func getSessionRow(t *testing.T, d *DB, id string) Session {
-	t.Helper()
-	var s Session
-	s.ID = id
-	requireNoError(t, d.Writer().QueryRow(t.Context(),
-		"SELECT display_name, session_name FROM sessions WHERE id = ?", id).
-		Scan(&s.DisplayName, &s.SessionName), "get session row")
-	return s
-}
-
 func TestUpsertSessionNameOwnership(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Agent name lands on a fresh row via session_name.
-	requireNoError(t, d.UpsertSession(t.Context(), Session{
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "p", Machine: "local", Agent: "claude",
-		SessionName: Ptr("agent-one"),
+		SessionName: coretest.Ptr("agent-one"),
 	}), "insert agent name")
-	got := getSessionRow(t, d, "s1")
+	got := coretest.GetSessionRow(t, d, "s1")
 	require.NotNil(t, got.SessionName)
 	assert.Equal(t, "agent-one", *got.SessionName)
 	assert.Nil(t, got.DisplayName, "display_name not set by upsert")
 
 	// A newer agent name overwrites session_name.
-	requireNoError(t, d.UpsertSession(t.Context(), Session{
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "p", Machine: "local", Agent: "claude",
-		SessionName: Ptr("agent-two"),
+		SessionName: coretest.Ptr("agent-two"),
 	}), "update agent name")
-	got = getSessionRow(t, d, "s1")
+	got = coretest.GetSessionRow(t, d, "s1")
 	assert.Equal(t, "agent-two", *got.SessionName, "session_name updated on re-upsert")
 	assert.Nil(t, got.DisplayName, "display_name still not set by upsert")
 
 	// A manual rename sets display_name.
-	requireNoError(t, d.RenameSession(t.Context(), "s1", Ptr("user-name")), "rename")
+	coretest.RequireNoError(t, d.RenameSession(t.Context(), "s1", coretest.Ptr("user-name")), "rename")
 
 	// A subsequent agent name must NOT overwrite the user's display_name.
-	requireNoError(t, d.UpsertSession(t.Context(), Session{
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "p", Machine: "local", Agent: "claude",
-		SessionName: Ptr("agent-three"),
+		SessionName: coretest.Ptr("agent-three"),
 	}), "agent after user")
-	got = getSessionRow(t, d, "s1")
+	got = coretest.GetSessionRow(t, d, "s1")
 	assert.Equal(t, "user-name", *got.DisplayName, "user display_name must survive re-parse")
 	assert.Equal(t, "agent-three", *got.SessionName, "session_name always updated")
 }
@@ -311,16 +301,16 @@ func TestUpsertSessionNameOwnership(t *testing.T) {
 // via ListSessionsModifiedBetween, not GetSessionFull.
 func TestGetSessionFullPopulatesSessionName(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// Insert a session with an agent-provided session_name.
-	requireNoError(t, d.UpsertSession(ctx, Session{
+	coretest.RequireNoError(t, d.UpsertSession(ctx, db.Session{
 		ID:           "s-ns",
 		Project:      "p",
 		Machine:      "local",
 		Agent:        "claude",
-		SessionName:  Ptr("Agent Title"),
+		SessionName:  coretest.Ptr("Agent Title"),
 		MessageCount: 1,
 	}), "upsert agent-named session")
 
@@ -335,7 +325,7 @@ func TestGetSessionFullPopulatesSessionName(t *testing.T) {
 	assert.Equal(t, "Agent Title", *s.DisplayName, "visible name before rename")
 
 	// After a manual rename, display_name is set; session_name is unchanged.
-	requireNoError(t, d.RenameSession(ctx, "s-ns", Ptr("User Title")), "rename")
+	coretest.RequireNoError(t, d.RenameSession(ctx, "s-ns", coretest.Ptr("User Title")), "rename")
 	s, err = d.GetSessionFull(ctx, "s-ns")
 	require.NoError(t, err, "GetSessionFull after rename")
 	require.NotNil(t, s, "session not found after rename")
@@ -347,22 +337,22 @@ func TestGetSessionFullPopulatesSessionName(t *testing.T) {
 
 func TestSessionKindAndPromptSourcePersist(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "sk-persist", "sk-persist", func(s *Session) {
+	coretest.InsertSession(t, d, "sk-persist", "sk-persist", func(s *db.Session) {
 		s.Agent = "claude"
 		s.Entrypoint = "sdk-cli"
 		s.SessionKind = "bg"
 		s.MessageCount = 2
 		s.UserMessageCount = 2
 	})
-	insertMessages(t, d,
-		Message{
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "sk-persist", Ordinal: 0, Role: "user",
 			Content: "first", PromptSource: "typed",
 		},
-		Message{
+		db.Message{
 			SessionID: "sk-persist", Ordinal: 1, Role: "user",
 			Content: "second", PromptSource: "queued",
 		},
@@ -382,15 +372,15 @@ func TestSessionKindAndPromptSourcePersist(t *testing.T) {
 
 func TestSessionKindAndPromptSourceDefaultEmpty(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// A session/message written without the new fields reads back empty,
 	// so historical rows and other agents are unaffected.
-	insertSession(t, d, "sk-default", "sk-default", func(s *Session) {
+	coretest.InsertSession(t, d, "sk-default", "sk-default", func(s *db.Session) {
 		s.Agent = "codex"
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "sk-default", Ordinal: 0, Role: "user", Content: "x",
 	})
 
@@ -405,15 +395,15 @@ func TestSessionKindAndPromptSourceDefaultEmpty(t *testing.T) {
 }
 
 func TestGetSessionName(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	require.NoError(t, d.UpsertSession(ctx, Session{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{
 		ID: "null-name", Project: "p", Machine: "local", Agent: "codex",
 	}), "upsert session with null name")
-	require.NoError(t, d.UpsertSession(ctx, Session{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{
 		ID: "stored-name", Project: "p", Machine: "local", Agent: "codex",
-		SessionName: Ptr("Agent Title"),
+		SessionName: coretest.Ptr("Agent Title"),
 	}), "upsert session with stored name")
 
 	tests := []struct {
@@ -439,22 +429,22 @@ func TestGetSessionName(t *testing.T) {
 
 func TestRenameSessionSetsAndClears(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	requireNoError(t, d.UpsertSession(t.Context(), Session{
+	d := coretest.Open(t)
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "p", Machine: "local", Agent: "claude",
-		SessionName: Ptr("Agent Name"),
+		SessionName: coretest.Ptr("Agent Name"),
 	}), "upsert")
 
-	requireNoError(t, d.RenameSession(t.Context(), "s1", Ptr("User Name")), "rename")
-	got := getSessionRow(t, d, "s1")
+	coretest.RequireNoError(t, d.RenameSession(t.Context(), "s1", coretest.Ptr("User Name")), "rename")
+	got := coretest.GetSessionRow(t, d, "s1")
 	require.NotNil(t, got.DisplayName, "display_name set after rename")
 	assert.Equal(t, "User Name", *got.DisplayName)
 	// session_name is unchanged by RenameSession.
 	require.NotNil(t, got.SessionName, "session_name not cleared by rename")
 	assert.Equal(t, "Agent Name", *got.SessionName)
 
-	requireNoError(t, d.RenameSession(t.Context(), "s1", nil), "clear")
-	got = getSessionRow(t, d, "s1")
+	coretest.RequireNoError(t, d.RenameSession(t.Context(), "s1", nil), "clear")
+	got = coretest.GetSessionRow(t, d, "s1")
 	assert.Nil(t, got.DisplayName, "display_name cleared")
 	// session_name persists after clearing the user rename.
 	require.NotNil(t, got.SessionName, "session_name persists")
@@ -463,13 +453,13 @@ func TestRenameSessionSetsAndClears(t *testing.T) {
 
 func TestSessionNameCOALESCEInGetSession(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// Session with only session_name — GetSession should return it via COALESCE.
-	requireNoError(t, d.UpsertSession(ctx, Session{
+	coretest.RequireNoError(t, d.UpsertSession(ctx, db.Session{
 		ID: "s1", Project: "p", Machine: "local", Agent: "claude",
-		SessionName: Ptr("Agent Title"), MessageCount: 1,
+		SessionName: coretest.Ptr("Agent Title"), MessageCount: 1,
 	}), "upsert with session_name")
 	s, err := d.GetSession(ctx, "s1")
 	require.NoError(t, err)
@@ -477,14 +467,14 @@ func TestSessionNameCOALESCEInGetSession(t *testing.T) {
 	assert.Equal(t, "Agent Title", *s.DisplayName, "COALESCE returns session_name when no user rename")
 
 	// User renames — display_name wins.
-	requireNoError(t, d.RenameSession(ctx, "s1", Ptr("User Title")), "rename")
+	coretest.RequireNoError(t, d.RenameSession(ctx, "s1", coretest.Ptr("User Title")), "rename")
 	s, err = d.GetSession(ctx, "s1")
 	require.NoError(t, err)
 	require.NotNil(t, s.DisplayName)
 	assert.Equal(t, "User Title", *s.DisplayName, "display_name wins over session_name")
 
 	// Clear rename — session_name visible again.
-	requireNoError(t, d.RenameSession(ctx, "s1", nil), "clear rename")
+	coretest.RequireNoError(t, d.RenameSession(ctx, "s1", nil), "clear rename")
 	s, err = d.GetSession(ctx, "s1")
 	require.NoError(t, err)
 	require.NotNil(t, s.DisplayName)

@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"testing"
@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestDialogueFTSCorpusVersion(t *testing.T) {
@@ -16,7 +18,7 @@ func TestDialogueFTSCorpusVersion(t *testing.T) {
 	}{
 		{name: "older", marker: "0", rebuild: true},
 		{
-			name: "current", marker: SearchCorpusVersion,
+			name: "current", marker: db.SearchCorpusVersion,
 			trigger: `CREATE TRIGGER messages_au AFTER UPDATE ON messages BEGIN
  INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
  VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
@@ -34,22 +36,22 @@ END`,
 		{name: "invalid", marker: "invalid", rebuild: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
-			seedSearchSession(t, d, "version", "proj", nil)
-			insertMessages(t, d, Message{SessionID: "version", Role: "user", Content: "needle"})
-			_, err := d.Writer().Exec(t.Context(), "UPDATE stats SET value = ? WHERE key = ?", tc.marker, SearchCorpusVersionStatsKey)
+			d := coretest.Open(t)
+			coretest.SeedSearchSession(t, d, "version", "proj", nil)
+			coretest.InsertMessages(t, d, db.Message{SessionID: "version", Role: "user", Content: "needle"})
+			_, err := d.Writer().Exec(t.Context(), "UPDATE stats SET value = ? WHERE key = ?", tc.marker, db.SearchCorpusVersionStatsKey)
 			require.NoError(t, err)
 			if tc.trigger != "" {
 				_, err := d.Writer().Exec(t.Context(), "DROP TRIGGER messages_au;"+tc.trigger)
 				require.NoError(t, err)
 			}
-			needsRepair, err := refreshDialogueFTS(t.Context(), d.Writer())
+			needsRepair, err := db.RefreshDialogueFTSForTest(t.Context(), d.Writer())
 			require.NoError(t, err)
 			assert.Equal(t, tc.rebuild, needsRepair)
 			if tc.trigger != "" {
 				var triggerAfter string
 				require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT sql FROM sqlite_master WHERE name = 'messages_au'").Scan(&triggerAfter))
-				if tc.marker == SearchCorpusVersion {
+				if tc.marker == db.SearchCorpusVersion {
 					assert.Contains(t, triggerAfter, "WHEN", "upgrade the current corpus's trigger")
 				} else {
 					assert.Equal(t, tc.trigger, triggerAfter, "preserve the newer build's trigger")
@@ -57,7 +59,7 @@ END`,
 			}
 			if !tc.rebuild {
 				var marker string
-				require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", SearchCorpusVersionStatsKey).Scan(&marker))
+				require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", db.SearchCorpusVersionStatsKey).Scan(&marker))
 				assert.Equal(t, tc.marker, marker)
 			}
 		})
@@ -66,15 +68,15 @@ END`,
 
 func TestDialogueFTSRefreshImageText(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	seedSearchSession(t, d, "version", "proj", nil)
-	insertMessages(t, d, Message{SessionID: "version", Role: "user", Content: "existingneedle"})
+	d := coretest.Open(t)
+	coretest.SeedSearchSession(t, d, "version", "proj", nil)
+	coretest.InsertMessages(t, d, db.Message{SessionID: "version", Role: "user", Content: "existingneedle"})
 	var err error
 	_, err = d.Writer().Exec(t.Context(), `DROP TRIGGER image_text_ai; DROP TRIGGER image_text_ad; DROP TRIGGER image_text_au;
  DROP VIEW message_search_content;
  CREATE VIEW message_search_content AS SELECT id, session_id, content AS rendered, COALESCE(dialogue_text, content) AS content FROM messages;`)
 	require.NoError(t, err)
-	needsRepair, err := refreshDialogueFTS(t.Context(), d.Writer())
+	needsRepair, err := db.RefreshDialogueFTSForTest(t.Context(), d.Writer())
 	require.NoError(t, err)
 	require.False(t, needsRepair)
 	_, err = d.Writer().Exec(t.Context(), `INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text) VALUES(-1,'hash','processor','provider','model','revision','oldneedle')`)
@@ -95,7 +97,7 @@ func TestDialogueFTSRefreshImageText(t *testing.T) {
 
 func TestDropFTSInterruptedKeepsIndexConsistent(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	_, err := d.Writer().Exec(t.Context(), `CREATE TRIGGER stats_fail BEFORE DELETE ON stats
  BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
 	require.NoError(t, err)
@@ -106,7 +108,7 @@ func TestDropFTSInterruptedKeepsIndexConsistent(t *testing.T) {
 		`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('messages_fts', 'messages_ai', 'messages_ad', 'messages_au')`,
 	).Scan(&objects))
 	require.NoError(t, d.Reader().QueryRow(t.Context(),
-		"SELECT COUNT(*) FROM stats WHERE key = ?", SearchCorpusVersionStatsKey,
+		"SELECT COUNT(*) FROM stats WHERE key = ?", db.SearchCorpusVersionStatsKey,
 	).Scan(&marker))
 	assert.Equal(t, 4, objects)
 	assert.Equal(t, 1, marker)
@@ -114,10 +116,10 @@ func TestDropFTSInterruptedKeepsIndexConsistent(t *testing.T) {
 
 func TestProjectionOnlyReparsePreservesTranscriptFreshness(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "projection", "project")
-	messages := []Message{{SessionID: "projection", Role: "assistant", Content: "Answer [Thinking] reasoning"}}
-	insertMessages(t, d, messages...)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "projection", "project")
+	messages := []db.Message{{SessionID: "projection", Role: "assistant", Content: "Answer [Thinking] reasoning"}}
+	coretest.InsertMessages(t, d, messages...)
 	_, err := d.Writer().Exec(t.Context(), `UPDATE sessions SET
 		secrets_rules_version = 'secrets-current', friction_rules_version = 'friction-current',
 		local_modified_at = '2026-05-01T10:00:00Z' WHERE id = 'projection'`)
@@ -150,7 +152,7 @@ func TestProjectionOnlyReparsePreservesTranscriptFreshness(t *testing.T) {
 func TestRepairMessageFTSWaitsForWriter(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		d := testDB(t)
+		d := coretest.Open(t)
 		require.NoError(t, d.DropFTS(t.Context()))
 		d.MessageFTSRepairPending.Store(true)
 		require.NoError(t, d.CloseWriter())
@@ -170,9 +172,9 @@ func TestRepairMessageFTSWaitsForWriter(t *testing.T) {
 
 func TestDialogueDedupePreservesOlderFTSTrigger(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "legacy", "project")
-	insertMessages(t, d, Message{SessionID: "legacy", Role: "user", Content: "![image](asset://oldimage.png)\n\nlegacy prompt", DialogueText: new("legacy prompt")})
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "legacy", "project")
+	coretest.InsertMessages(t, d, db.Message{SessionID: "legacy", Role: "user", Content: "![image](asset://oldimage.png)\n\nlegacy prompt", DialogueText: new("legacy prompt")})
 	const oldTrigger = `CREATE TRIGGER messages_au AFTER UPDATE OF content, dialogue_text ON messages
  BEGIN
  INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
@@ -184,7 +186,7 @@ func TestDialogueDedupePreservesOlderFTSTrigger(t *testing.T) {
  INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
  INSERT INTO stats(key, value) VALUES('dialogue_dedupe_cursor', 0);`+oldTrigger)
 	require.NoError(t, err)
-	done, err := dedupeDialogueBatchLocked(t.Context(), d.Writer())
+	done, err := db.DedupeDialogueBatchLockedForTest(t.Context(), d.Writer())
 	require.NoError(t, err)
 	require.True(t, done)
 	_, err = d.Writer().Exec(t.Context(), `UPDATE messages SET content = 'updated prompt' WHERE session_id='legacy';

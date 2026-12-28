@@ -1,9 +1,11 @@
-package db
+package db_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestReplaceSessionSignalsIfInputsMatchRejectsMetadataOnlyRace(t *testing.T) {
@@ -12,28 +14,28 @@ func TestReplaceSessionSignalsIfInputsMatchRejectsMetadataOnlyRace(t *testing.T)
 		"termination_status = 'clean'",
 	} {
 		t.Run(mutation, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, "signal-metadata-race", "proj")
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "signal-metadata-race", "proj")
 
-			insertMessages(t, d, Message{SessionID: "signal-metadata-race", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Grep", ObservedOutcome: new("empty")}}})
+			coretest.InsertMessages(t, d, db.Message{SessionID: "signal-metadata-race", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Grep", ObservedOutcome: new("empty")}}})
 			sess, err := d.GetSessionFull(t.Context(), "signal-metadata-race")
 			require.NoError(t, err)
 			require.NotNil(t, sess)
-			expected, err := SignalInputSnapshot(*sess)
+			expected, err := db.SignalInputSnapshot(*sess)
 			require.NoError(t, err)
 			initialOutcome := sess.Outcome
 
 			_, err = d.Writer().Exec(t.Context(), "UPDATE sessions SET "+mutation+" WHERE id = ?", "signal-metadata-race")
 			require.NoError(t, err)
 
-			update := SessionSignalUpdate{
+			update := db.SessionSignalUpdate{
 				Outcome: "stale-result", OutcomeConfidence: "high",
-				ToolObservations:    []ToolObservation{{Outcome: "unknown", Repeat: "none"}},
+				ToolObservations:    []db.ToolObservation{{Outcome: "unknown", Repeat: "none"}},
 				SecretsRulesVersion: "rules-v1",
-				QualitySignals:      QualitySignals{Version: CurrentQualitySignalVersion},
+				QualitySignals:      db.QualitySignals{Version: db.CurrentQualitySignalVersion},
 			}
-			state := SessionSignalState{
-				State: []byte("stale-state"), SignalVersion: CurrentQualitySignalVersion,
+			state := db.SessionSignalState{
+				State: []byte("stale-state"), SignalVersion: db.CurrentQualitySignalVersion,
 			}
 			applied, err := d.ReplaceSessionSignalsIfInputsMatch(t.Context(),
 				"signal-metadata-race", expected, nil, update, state,
@@ -52,7 +54,7 @@ func TestReplaceSessionSignalsIfInputsMatchRejectsMetadataOnlyRace(t *testing.T)
 			require.NoError(t, err)
 			require.False(t, ok)
 
-			fresh, err := SignalInputSnapshot(*afterReject)
+			fresh, err := db.SignalInputSnapshot(*afterReject)
 			require.NoError(t, err)
 			update.Outcome = "fresh-result"
 			state.State = []byte("fresh-state")

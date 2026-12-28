@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -6,13 +6,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestOpenLegacyMoneyFailurePreservesPricingBandSchema(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	path := d.Path()
-	insertSession(t, d, "invalid-open-money-migration", "project")
+	coretest.InsertSession(t, d, "invalid-open-money-migration", "project")
 	_, err := d.RawWriter().ExecContext(t.Context(), `
 DROP TABLE model_pricing_bands;
 DROP TABLE model_pricing;
@@ -41,7 +43,7 @@ VALUES ('invalid-open-money-migration', 'provider', 'model', -0.01);`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	reopened, err := Open(t.Context(), path)
+	reopened, err := db.Open(t.Context(), path)
 	require.Error(t, err)
 	if reopened != nil {
 		require.NoError(t, reopened.Close())
@@ -64,7 +66,7 @@ SELECT input_per_mtok FROM model_pricing WHERE model_pattern = 'legacy-model'`,
 
 func TestMigrateMoneyColumnsRejectsInvalidLegacyValueWithoutChangingSchema(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	_, err := d.RawWriter().ExecContext(t.Context(), `
 DROP TABLE usage_events;
 CREATE TABLE usage_events (
@@ -77,24 +79,24 @@ CREATE TABLE usage_events (
  occurred_at TEXT, dedup_key TEXT NOT NULL DEFAULT ''
 );`)
 	require.NoError(t, err)
-	insertSession(t, d, "invalid-money-migration", "project")
+	coretest.InsertSession(t, d, "invalid-money-migration", "project")
 	_, err = d.RawWriter().ExecContext(t.Context(), `
 INSERT INTO usage_events (session_id, source, model, cost_usd)
 VALUES ('invalid-money-migration', 'provider', 'model', -0.01)`)
 	require.NoError(t, err)
 
-	err = MigrateMoneyColumnsLocked(t.Context(), d.Writer())
+	err = db.MigrateMoneyColumnsLocked(t.Context(), d.Writer())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "usage_events.cost_usd")
-	assertSQLiteMoneyColumn(t, d, "usage_events", "cost_usd", "REAL")
-	assertSQLiteColumnAbsent(t, d, "usage_events", "cost_microdollars")
+	coretest.AssertSQLiteMoneyColumn(t, d, "usage_events", "cost_usd", "REAL")
+	coretest.AssertSQLiteColumnAbsent(t, d, "usage_events", "cost_microdollars")
 }
 
 func TestMigrateMoneyColumnsRejectsMixedSchemaWithoutDiscardingMicrodollars(
 	t *testing.T,
 ) {
-	d := testDB(t)
-	insertSession(t, d, "mixed-money-migration", "project")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "mixed-money-migration", "project")
 	_, err := d.RawWriter().ExecContext(t.Context(), `
 ALTER TABLE usage_events ADD COLUMN cost_usd REAL;
 INSERT INTO usage_events (
@@ -104,7 +106,7 @@ INSERT INTO usage_events (
 )`)
 	require.NoError(t, err)
 
-	err = MigrateMoneyColumnsLocked(t.Context(), d.Writer())
+	err = db.MigrateMoneyColumnsLocked(t.Context(), d.Writer())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ambiguous money schema for usage_events")
@@ -133,34 +135,15 @@ func TestMigrateMoneyColumnsRejectsPartialLegacyColumnSets(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			_, err := d.RawWriter().ExecContext(t.Context(), tt.alter)
 			require.NoError(t, err)
 
-			err = MigrateMoneyColumnsLocked(t.Context(), d.Writer())
+			err = db.MigrateMoneyColumnsLocked(t.Context(), d.Writer())
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(),
 				"ambiguous money schema for "+tt.table)
 		})
 	}
-}
-
-func assertSQLiteMoneyColumn(t *testing.T, d *DB, table, column, wantType string) {
-	t.Helper()
-	var gotType string
-	err := d.RawWriter().QueryRowContext(t.Context(),
-		`SELECT type FROM pragma_table_info(?) WHERE name = ?`, table, column,
-	).Scan(&gotType)
-	require.NoError(t, err)
-	assert.Equal(t, wantType, gotType)
-}
-
-func assertSQLiteColumnAbsent(t *testing.T, d *DB, table, column string) {
-	t.Helper()
-	var count int
-	require.NoError(t, d.RawWriter().QueryRowContext(t.Context(),
-		`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column,
-	).Scan(&count))
-	assert.Zero(t, count)
 }
