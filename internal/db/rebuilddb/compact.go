@@ -415,7 +415,7 @@ func (store *Rebuild) Compact(ctx context.Context, options CompactOptions) (resu
 	// The backfill pass holds long read snapshots that would stall the final
 	// swap's drain and pin WAL frames during pruning; it is restarted by
 	// restoreCompactServices on every exit.
-	store.StopUsageCacheBackfill()
+	store.PauseBackground()
 	defer store.restoreCompactServices()
 	// Deleted conversation rows otherwise stay in the export index for good,
 	// and nothing frees their pages for the VACUUM below to reclaim.
@@ -986,8 +986,8 @@ func (store *Rebuild) restoreCompactServices() {
 		return
 	}
 	store.StartWALCheckpointLoop()
-	if err := store.RestartUsageCacheBackfillIfEnabled(); err != nil {
-		log.Printf("compact: restarting usage cache backfill: %v", err)
+	if err := store.ResumeBackground(); err != nil {
+		log.Printf("compact: restarting background work: %v", err)
 	}
 }
 

@@ -123,7 +123,9 @@ func NewUsageCacheReader(directory string, source UsageCacheSource) (*UsageCache
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		log.Printf("creating persistent usage cache directory: %v; using temporary storage", err)
 	}
-	engine := &DB{usageSource: source}
+	var engine *DB
+	engine = NewExternal(func(ctx context.Context) (string, error) { return engine.sourceDatabaseID(ctx) })
+	engine.usageSource = source
 	engine.UsageCache = newUsageCacheManager(filepath.Join(directory, "source"))
 	engine.UsageCache.attachArchive(engine)
 	// Warm passes belong to the reader, not to the request that queued them,

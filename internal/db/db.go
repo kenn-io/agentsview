@@ -314,12 +314,17 @@ END;
 // concurrent HTTP handler goroutines can safely read while
 // Reopen/CloseConnections swap the underlying *sql.DB.
 type DB struct {
-	path       string
-	writer     atomic.Pointer[sql.DB]
-	reader     atomic.Pointer[sql.DB]
-	reads      readRegistry
-	UsageCache *UsageCacheManager
-	followers  []Follower
+	path   string
+	writer atomic.Pointer[sql.DB]
+	reader atomic.Pointer[sql.DB]
+	reads  readRegistry
+	usageState
+	// externalDatabaseID identifies the database when no archive is open.
+	externalDatabaseID func(ctx context.Context) (string, error)
+	// TemporaryUsageCache keeps derived usage caches out of the archive directory.
+	TemporaryUsageCache bool
+	usageCachePath      string
+	followers           []Follower
 	// cacheGeneration advances when a pricing change or a reopen makes kept
 	// results stale.
 	cacheGeneration      atomic.Uint64
@@ -327,23 +332,10 @@ type DB struct {
 	repairBatchHook      func()
 	TrendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
-	usageKept            kept.Memo[DailyUsageResult]
-	usageFlights         kept.Flights[DailyUsageResult]
 	heldFills            ReaderLane // analytics fills running past their requests
 	usageRollupMu        sync.Mutex
 	usageRollupReaders   int
 	usageRollupIdle      chan struct{}
-	usageBackfillMu      sync.Mutex
-	usageBackfillCancel  context.CancelFunc
-	usageBackfillDone    chan struct{}
-	usageBackfillErr     error
-	usageBackfillStarted func()
-	usageBackfillRerun   bool // queues one more pass after the active one
-	// usageBackfillEnabled records that this process explicitly started
-	// background backfill (the daemon lifecycle). Reopen restarts a pass
-	// only then, so CLI resyncs never trigger an unrequested archive scan.
-	usageBackfillEnabled bool
-	usageNotifyWork      func() (func(), bool)
 	// Mu serializes writes. Hold it while you use Writer.
 	Mu        sync.Mutex
 	CompactMu sync.Mutex // serializes staged archive compactions
@@ -405,7 +397,6 @@ type DB struct {
 	// pricingConfigGen advances whenever the in-memory pricing above
 	// changes, so usagePricing never serves rows built from older inputs.
 	pricingConfigGen atomic.Uint64
-	usagePricing     atomic.Pointer[usagePricingEntry]
 
 	checkpointMu   sync.Mutex
 	checkpointStop chan struct{}
@@ -433,11 +424,6 @@ type DB struct {
 	// reuse prepared statements, so a SQLite authorizer sees one compilation
 	// per query shape rather than one per page.
 	memberFreshnessPages atomic.Int64
-
-	usageSource           UsageCacheSource
-	usageSourceIdentityMu sync.Mutex
-	// usageSourceDatabaseID holds the external source identity from the latest capture.
-	usageSourceDatabaseID atomic.Pointer[string]
 }
 
 // BeginReadTx borrows a guarded reader connection for a coherent read.
@@ -726,6 +712,20 @@ func (db *DB) Path() string {
 	return db.path
 }
 
+// UsageCachePath returns the archive path that names the usage caches.
+func (db *DB) UsageCachePath() string {
+	if db.usageCachePath != "" {
+		return db.usageCachePath
+	}
+	return db.path
+}
+
+// NewExternal returns a core without an archive, for queries that read a
+// database elsewhere. databaseID identifies that database.
+func NewExternal(databaseID func(ctx context.Context) (string, error)) *DB {
+	return &DB{externalDatabaseID: databaseID}
+}
+
 // ReadOnly reports whether this local SQLite store was opened read-only.
 func (db *DB) ReadOnly() bool { return db.readOnly }
 
@@ -740,7 +740,6 @@ func (db *DB) SetCustomPricing(p map[string]config.CustomModelRate) {
 	db.customPricing = p
 	db.effectivePricing = nil
 	db.pricingChanged()
-	db.usageKept.DeleteSlots(func(string) bool { return true })
 	db.pricingConfigGen.Add(1)
 }
 
@@ -756,7 +755,6 @@ func (db *DB) SetEffectivePricing(
 		db.effectivePricing[model] = rates
 	}
 	db.pricingChanged()
-	db.usageKept.DeleteSlots(func(string) bool { return true })
 	db.pricingConfigGen.Add(1)
 }
 
@@ -771,7 +769,6 @@ func (db *DB) SetEmptyCatalogPricing(
 		db.emptyCatalogPricing[model] = rates
 	}
 	db.pricingChanged()
-	db.usageKept.DeleteSlots(func(string) bool { return true })
 	db.pricingConfigGen.Add(1)
 }
 
@@ -1168,17 +1165,9 @@ func OpenEmptyReadOnly(ctx context.Context) (*DB, error) {
 		return nil, err
 	}
 	d.readOnly = true
+	d.TemporaryUsageCache = true
 	d.UseTemporaryUsageCache()
 	return d, nil
-}
-
-// UseTemporaryUsageCache directs derived usage caches into a temporary file
-// instead of creating cache databases or leases beside the archive. Call it
-// before the first usage query; generations already opened keep their storage.
-func (db *DB) UseTemporaryUsageCache() {
-	db.UsageCache.mu.Lock()
-	defer db.UsageCache.mu.Unlock()
-	db.UsageCache.temporaryOnly = true
 }
 
 var emptyArchiveSequence atomic.Uint64
@@ -1856,11 +1845,9 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 	}
 	db := &DB{
 		path: path, readOnly: true, scopedUpgradeReadable: pending && !fullRebuild,
-		UsageCache: newUsageCacheManager(path),
-		usageKept:  newDailyUsageMemo(),
 	}
+	db.followArchive()
 	db.dataStale.Store(dataStale)
-	db.UsageCache.attachArchive(db)
 	db.reader.Store(reader)
 	db.CursorSecret = make([]byte, 32)
 	if _, err := rand.Read(db.CursorSecret); err != nil {
@@ -5438,18 +5425,17 @@ func openAndInitDSN(
 	}
 
 	db := &DB{
-		path: path, UsageCache: newUsageCacheManager(path),
+		path:               path,
 		deferToolIndex:     options.deferToolIndex,
 		searchRepairQueued: make(chan struct{}, 1),
-		usageKept:          newDailyUsageMemo(),
 	}
+	db.followArchive()
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.OpenReaderDSN(readerDSN)
 	} else {
 		reader = db.openReader(path)
 	}
-	db.UsageCache.attachArchive(db)
 	db.writer.Store(writer)
 	db.reader.Store(reader)
 
@@ -6007,19 +5993,13 @@ func (db *DB) CloseContext(ctx context.Context) error {
 		ctx, cancel = context.WithTimeout(ctx, closeDrainTimeout)
 		defer cancel()
 	}
-	db.StopUsageCacheBackfill()
-	flightErr := db.usageFlights.Stop(ctx)
-	for _, f := range db.followers {
-		flightErr = errors.Join(flightErr, f.Stop(ctx))
-	}
+	db.PauseBackground()
+	flightErr := db.stopFollowers(ctx)
 	// A detached fill can reach the cache after its last query. Finish or
 	// prevent lazy initialization before disabling disk access.
 	db.trendsDiskOnce.Do(func() {})
 	db.TrendsDisk.Close()
-	var cacheErr error
-	if db.UsageCache != nil {
-		cacheErr = db.UsageCache.Close()
-	}
+	cacheErr := db.closeFollowers()
 	db.stopWALCheckpointLoop()
 	db.Mu.Lock()
 	db.ConnMu.Lock()
@@ -6146,7 +6126,7 @@ func (db *DB) WithArchiveSwap(
 	if db.readOnly {
 		return ErrReadOnly
 	}
-	db.StopUsageCacheBackfill()
+	db.PauseBackground()
 	db.stopWALCheckpointLoop()
 	db.Mu.Lock()
 	resumeReads := db.PauseReadsLocked()
@@ -6181,7 +6161,7 @@ func (db *DB) CloseConnections(ctx context.Context) error {
 	if db.readOnly {
 		return ErrReadOnly
 	}
-	db.StopUsageCacheBackfill()
+	db.PauseBackground()
 	db.stopWALCheckpointLoop()
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
@@ -6325,7 +6305,7 @@ func (db *DB) Reopen() error {
 	if db.readOnly {
 		return ErrReadOnly
 	}
-	db.StopUsageCacheBackfill()
+	db.PauseBackground()
 	db.Mu.Lock()
 	if err := db.reopenLocked(); err != nil {
 		db.Mu.Unlock()
@@ -6344,10 +6324,10 @@ func (db *DB) finishReopen() error {
 	if err != nil {
 		return fmt.Errorf("reading reopened database ID: %w", err)
 	}
-	if err := db.UsageCache.RetireExcept(databaseID); err != nil {
+	if err := db.retireOtherDatabases(databaseID); err != nil {
 		return fmt.Errorf("retiring old usage cache generation: %w", err)
 	}
-	return db.RestartUsageCacheBackfillIfEnabled()
+	return db.ResumeBackground()
 }
 
 // reopenLocked performs the reopen while db.Mu is already
@@ -6374,7 +6354,6 @@ func (db *DB) ReopenLockedWithBarrier(keepWriterBarrier bool) error {
 	retired := append([]*sql.DB(nil), db.retired...)
 	oldWriter := db.writer.Swap(writer)
 	var oldReader *sql.DB
-	db.usageKept.DeleteSlots(func(string) bool { return true })
 	db.swapReader(func() { oldReader = db.reader.Swap(reader) })
 	// Reopen fully restores the writer pool, so clear any writer-closed barrier
 	// a prior CloseWriter set unless the caller keeps it. Without the clear a

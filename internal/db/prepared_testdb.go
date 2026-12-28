@@ -31,10 +31,10 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 	}
 
 	db := &DB{
-		path: path, UsageCache: newUsageCacheManager(path),
-		usageKept:          newDailyUsageMemo(),
+		path:               path,
 		searchRepairQueued: make(chan struct{}, 1),
 	}
+	db.followArchive()
 	reader := db.openReader(path)
 	// Start the pool cleaner before a test makes its first read inside synctest.
 	if err := reader.PingContext(context.Background()); err != nil {
@@ -42,7 +42,6 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 		reader.Close()
 		return nil, fmt.Errorf("opening prepared test reader: %w", err)
 	}
-	db.UsageCache.attachArchive(db)
 	db.writer.Store(writer)
 	db.reader.Store(reader)
 
@@ -69,8 +68,8 @@ func (db *DB) SwapReaderForTest(reader *sql.DB) *sql.DB { return db.reader.Swap(
 // OpenReaderForTest reads the archive at path through reader alone, so nothing
 // can migrate or change it. Its usage cache belongs to cachePath.
 func OpenReaderForTest(path, cachePath string, reader *sql.DB) *DB {
-	db := &DB{path: path, UsageCache: newUsageCacheManager(cachePath)}
+	db := &DB{path: path, usageCachePath: cachePath}
+	db.followArchive()
 	db.reader.Store(reader)
-	db.UsageCache.attachArchive(db)
 	return db
 }

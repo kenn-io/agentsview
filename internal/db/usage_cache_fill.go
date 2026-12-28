@@ -1799,12 +1799,6 @@ func (m *UsageCacheManager) NotifyCursorUsage() {
 	}
 }
 
-func (db *DB) NotifyUsageSessions(sessionIDs []string) {
-	if db.UsageCache != nil && len(sessionIDs) > 0 {
-		db.UsageCache.NotifySessions(sessionIDs)
-	}
-}
-
 func (db *DB) notifyCursorUsage() {
 	if db.UsageCache != nil {
 		db.UsageCache.NotifyCursorUsage()
