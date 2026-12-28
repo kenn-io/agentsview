@@ -143,8 +143,9 @@ The latest release is
 
 **Bug fixes**
 
-- Keep saved chats, pins, stars, and names when a transcript is emptied.
-  Factory, CodeBuddy, Grok, Junie, Tau, and the Hermes database still follow
+- Keep saved chats, pins, stars, and names while a transcript holds no messages.
+  New messages Claude or Codex later write to that file can replace the saved
+  ones. Factory, CodeBuddy, Grok, Junie, Tau, and the Hermes database still follow
   their own rules.
 - Hosted raw upload no longer recopies unchanged Goose, Crush, or other
   SQLite-backed databases every two seconds while the agent is closed.

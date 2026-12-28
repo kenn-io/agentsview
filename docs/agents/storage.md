@@ -540,7 +540,8 @@ selection of an empty branch.
 Honor explicit rollbacks in the Hermes database.
 
 On refill, Claude and Codex can replace the saved transcript. Gemini, Pi, and
-OMP can append messages after the saved message count. A local Codex fork
+OMP append only messages beyond the saved message count; new messages up to
+that count aren't shown by that append. A local Codex fork
 keeps its own messages after removing parent replay. If the fork header
 survives, saved messages can remain alongside new ones. A zero-byte file
 loses that header, so a refill can replace the saved messages.
