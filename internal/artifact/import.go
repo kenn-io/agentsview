@@ -55,7 +55,7 @@ type retainedImportCheckpoint struct {
 	name     string
 	sha256   string
 	size     int64
-	header   importCheckpoint
+	sequence int
 	sessions importCheckpointSessionStream
 }
 
@@ -289,7 +289,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 			ctx, work, landingIdentity, sessionBudget, result,
 		)
 	}
-	checkpoint, sessionsRaw, err := c.loadImportCheckpoint(ctx, work, entry)
+	sequence, sessionsRaw, err := c.loadImportCheckpoint(ctx, work, entry)
 	if err != nil {
 		if future, ok := errors.AsType[*futureArtifactVersionError](err); ok {
 			return c.deferFutureCheckpoint(ctx, work, future, result)
@@ -307,7 +307,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 		}
 		return err
 	}
-	if checkpoint.Sequence != landingIdentity.Sequence {
+	if sequence != landingIdentity.Sequence {
 		return fmt.Errorf(
 			"%w: decoded checkpoint sequence changed",
 			db.ErrArtifactImportConflict,
@@ -415,32 +415,32 @@ func (c *StoreImportCoordinator) loadImportCheckpoint(
 	ctx context.Context,
 	work db.ArtifactImportWork,
 	entry Entry,
-) (importCheckpoint, importCheckpointSessionStream, error) {
+) (int, importCheckpointSessionStream, error) {
 	if cached := c.checkpoint; cached != nil &&
 		cached.origin == work.Origin &&
 		cached.name == work.Name &&
 		cached.sha256 == work.SHA256 &&
 		cached.size == work.Size {
-		return cached.header, cached.sessions, nil
+		return cached.sequence, cached.sessions, nil
 	}
 	c.checkpoint = nil
 	body, err := readVerifiedImportArtifact(
 		ctx, c.store, entry, checkpointDecodedLimit,
 	)
 	if err != nil {
-		return importCheckpoint{}, importCheckpointSessionStream{}, err
+		return 0, importCheckpointSessionStream{}, err
 	}
-	header, sessions, err := decodeImportCheckpointHeader(
+	sequence, sessions, err := decodeImportCheckpointHeader(
 		body, work.Origin, work.Name,
 	)
 	if err != nil {
-		return importCheckpoint{}, importCheckpointSessionStream{}, err
+		return 0, importCheckpointSessionStream{}, err
 	}
 	c.checkpoint = &retainedImportCheckpoint{
 		origin: work.Origin, name: work.Name, sha256: work.SHA256, size: work.Size,
-		header: header, sessions: sessions,
+		sequence: sequence, sessions: sessions,
 	}
-	return header, sessions, nil
+	return sequence, sessions, nil
 }
 
 func (c *StoreImportCoordinator) discardRetainedCheckpoint(
