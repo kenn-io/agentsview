@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/ingest"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -384,13 +382,10 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		}
 	}
 
-	if fileMtimeChangedAt.IsZero() {
-		return changed
-	}
-	// OpenCode's SQLite timestamp tracks this session alone. Don't wait
-	// for the next archive batch if a launch just used the previous one.
-	agent, ok := parser.AgentByPrefix(sessionID)
-	if (ok && ingest.IsOpenCodeFormatSQLiteVirtualPath(agent.Type, *sourcePath)) ||
+	// Fallback: if the file changed but the DB hasn't been
+	// updated within SyncFallbackDelay, trigger a direct
+	// sync.
+	if !fileMtimeChangedAt.IsZero() &&
 		time.Since(*fileMtimeChangedAt) >= syncFallbackDelay() {
 		*fileMtimeChangedAt = time.Time{}
 		if err := w.engine.SyncSingleSessionContext(

@@ -795,8 +795,7 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	assert.True(t, info.ModTime().Equal(old), "idle poll rewrote shared memory")
 	require.True(t, pending.IsZero())
 
-	// The archive watcher just handled OpenCode's launch. The first poll
-	// after a reply must import it without waiting for another batch.
+	// If the archive watcher misses the reply, polling imports it after the fallback delay.
 	writer, err = sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, writer.Close()) })
@@ -804,6 +803,9 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	seed.AddMessage("m2", "ses_watch", start+1000, start+1000, `{"role":"assistant"}`)
 	seed.AddPart("p2", "m2", "ses_watch", start+1000, start+1000, `{"type":"text","text":"Reply"}`)
 	require.NoError(t, writer.Close())
+	require.False(t, poll())
+	require.False(t, pending.IsZero())
+	pending = time.Now().Add(-SyncFallbackDelay)
 	require.True(t, poll())
 	require.Equal(t, 2, count)
 	require.False(t, poll())
