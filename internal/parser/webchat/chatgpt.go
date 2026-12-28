@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // AssetResolver resolves and copies image assets from exports.
@@ -434,20 +435,19 @@ func chatGPTRequest(msg *chatGPTMessage, content string) parser.ParsedToolCall {
 		content = msg.Content.Text
 	}
 	if !jsontext.Value(content).IsValid() {
-		input, _ := json.Marshal(map[string]string{"text": content})
-		content = string(input)
+		content = stringutil.JSONObject([2]string{"text", content})
 	}
 	return parser.ParsedToolCall{ToolName: msg.Recipient, Category: parser.NormalizeToolCategory(msg.Recipient), InputJSON: content}
 }
 
 func chatGPTProgram(program string) parser.ParsedToolCall {
-	var input []byte
+	input := ""
 	if program != "" {
-		input, _ = json.Marshal(map[string]string{"command": program})
+		input = stringutil.JSONObject([2]string{"command", program})
 	}
 	return parser.ParsedToolCall{
 		ToolName:  "code_interpreter",
-		InputJSON: string(input),
+		InputJSON: input,
 		Category:  parser.NormalizeToolCategory("code_interpreter"),
 	}
 }

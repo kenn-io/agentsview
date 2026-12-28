@@ -5349,7 +5349,7 @@ func TestSyncEngineProgress(t *testing.T) {
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
 		t, "progress-forge", "Forge Progress",
-		forgeTestContext("Forge prompt.", "Forge answer."),
+		forgeTestContext(t, "Forge prompt.", "Forge answer."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":100,"output_tokens":10,"cached_input_tokens":20}`,

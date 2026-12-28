@@ -267,8 +267,11 @@ func (s *Store) SetCursorSecret(secret []byte) {
 	s.cursorSecret = append([]byte(nil), secret...)
 }
 
-func (s *Store) EncodeCursor(c db.SessionCursor) string {
-	data, _ := json.Marshal(c)
+func (s *Store) EncodeCursor(c db.SessionCursor) (string, error) {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", fmt.Errorf("encode session cursor: %w", err)
+	}
 	s.cursorMu.RLock()
 	secret := append([]byte(nil), s.cursorSecret...)
 	s.cursorMu.RUnlock()
@@ -276,7 +279,7 @@ func (s *Store) EncodeCursor(c db.SessionCursor) string {
 	mac.Write(data)
 	sig := mac.Sum(nil)
 	return base64.RawURLEncoding.EncodeToString(data) + "." +
-		base64.RawURLEncoding.EncodeToString(sig)
+		base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 func (s *Store) DecodeCursor(raw string) (db.SessionCursor, error) {

@@ -310,8 +310,11 @@ func buildPGSessionBaseFilter(
 }
 
 // EncodeCursor returns a base64-encoded, HMAC-signed cursor.
-func (s *Store) EncodeCursor(c db.SessionCursor) string {
-	data, _ := json.Marshal(c)
+func (s *Store) EncodeCursor(c db.SessionCursor) (string, error) {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", fmt.Errorf("encode session cursor: %w", err)
+	}
 
 	s.runtimeState().cursorMu.RLock()
 	secret := make([]byte, len(s.runtimeState().cursorSecret))
@@ -323,7 +326,7 @@ func (s *Store) EncodeCursor(c db.SessionCursor) string {
 	sig := mac.Sum(nil)
 
 	return base64.RawURLEncoding.EncodeToString(data) + "." +
-		base64.RawURLEncoding.EncodeToString(sig)
+		base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 // DecodeCursor parses a base64-encoded cursor string.
@@ -475,7 +478,10 @@ func (s *Store) ListSessions(
 	}
 
 	exclusions.LoadChildren(ctx, s.pg, f, s.sessionDialect(), total)
-	page := listingdb.BuildSessionPage(sessions, total, f, rs, s.EncodeCursor)
+	page, err := listingdb.BuildSessionPage(sessions, total, f, rs, s.EncodeCursor)
+	if err != nil {
+		return listingdb.SessionPage{}, err
+	}
 	if err := listingdb.LoadSessionModels(ctx, s.pg, dialect, page.Sessions); err != nil {
 		return listingdb.SessionPage{}, err
 	}
@@ -718,11 +724,15 @@ func (s *Store) getSidebarSessionIndexPage(
 	if len(roots) > f.Limit {
 		selected = roots[:f.Limit]
 		last := selected[f.Limit-1]
-		index.NextCursor = s.EncodeCursor(db.SessionCursor{
+		next, err := s.EncodeCursor(db.SessionCursor{
 			EndedAt: FormatISO8601(last.activity),
 			ID:      last.id,
 			Total:   total,
 		})
+		if err != nil {
+			return db.SidebarSessionIndex{}, err
+		}
+		index.NextCursor = next
 	}
 
 	page := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)

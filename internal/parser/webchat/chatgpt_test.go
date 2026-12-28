@@ -2,7 +2,6 @@ package webchat
 
 import (
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 func writeChatGPTFixture(
@@ -872,8 +872,7 @@ func TestParseChatGPTExport_WebSearch(t *testing.T) {
 func rawParts(ss ...string) []jsontext.Value {
 	var parts []jsontext.Value
 	for _, s := range ss {
-		b, _ := json.Marshal(s)
-		parts = append(parts, b)
+		parts = append(parts, jsontext.Value(stringutil.QuoteJSON(s)))
 	}
 	return parts
 }
