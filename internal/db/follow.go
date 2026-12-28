@@ -3,7 +3,8 @@ package db
 import "context"
 
 // Follower lets a query area keep results in memory beside the archive. The
-// archive calls it when those results stop being valid. A nil step is skipped.
+// archive calls it when those results stop being valid. PricingChanged and
+// CancelHeld may be nil.
 type Follower struct {
 	// SwapReader drops results of the old reader pool. It calls swap, which
 	// installs the new pool, while no older result can be kept.
