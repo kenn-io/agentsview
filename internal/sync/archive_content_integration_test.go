@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -433,7 +434,7 @@ func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
 	assert.Nil(t, stored.FirstMessage)
 	assert.True(t, stored.HasTotalOutputTokens)
 	assert.Equal(t, 10, stored.TotalOutputTokens)
-	messages := fetchMessages(t, database, sessionID)
+	messages := syncenv.FetchMessages(t, database, sessionID)
 	require.NotEmpty(t, messages)
 	for _, message := range messages {
 		assert.Empty(t, message.Content)

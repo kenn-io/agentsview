@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestOpenClawSQLiteSyncOnlyChangedMember(t *testing.T) {
@@ -22,9 +23,9 @@ func TestOpenClawSQLiteSyncOnlyChangedMember(t *testing.T) {
 		t.Run(strconv.Itoa(members), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			dbPath := createOpenClawSyncSQLiteFixture(t, root, "changed")
+			dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "changed")
 			for i := 1; i < members; i++ {
-				addOpenClawSyncSQLiteSession(t, dbPath, fmt.Sprintf("unchanged-%d", i))
+				syncenv.AddOpenClawSyncSQLiteSession(t, dbPath, fmt.Sprintf("unchanged-%d", i))
 			}
 			database := dbtest.OpenTestDB(t)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -79,9 +80,9 @@ func TestSyncAllSinceOpenClawSQLiteKeepsTimestampPreservingChanges(t *testing.T)
 			t.Run(strconv.Itoa(members)+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				root := t.TempDir()
-				dbPath := createOpenClawSyncSQLiteFixture(t, root, "changed")
+				dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "changed")
 				for i := 1; i < members; i++ {
-					addOpenClawSyncSQLiteSession(t, dbPath, fmt.Sprintf("unchanged-%d", i))
+					syncenv.AddOpenClawSyncSQLiteSession(t, dbPath, fmt.Sprintf("unchanged-%d", i))
 				}
 				database := dbtest.OpenTestDB(t)
 				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{

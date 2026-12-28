@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
@@ -62,7 +63,7 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 			assertListed(database)
-			messages := fetchMessages(t, database, sessionID)
+			messages := syncenv.FetchMessages(t, database, sessionID)
 			require.Len(t, messages, 1)
 			oldName := strings.ReplaceAll(messages[0].Content, "\n", " ")[:300] + "..."
 			engine.Close()

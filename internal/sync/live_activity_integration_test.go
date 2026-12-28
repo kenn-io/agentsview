@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -39,7 +40,7 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 	base := t.TempDir()
 	sessions := filepath.Join(base, "sessions")
 	require.NoError(t, os.MkdirAll(sessions, 0o755))
-	env := setupSingleAgentTestEnvWithDirs(
+	env := syncenv.SetupAgentDirs(
 		t, parser.AgentCodex, []string{sessions},
 	)
 	initial := testjsonl.JoinJSONL(
@@ -59,7 +60,7 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 			firstAssistant.Format(time.RFC3339), 1_000, 100, 400,
 		),
 	)
-	rollout := env.writeCodexSession(
+	rollout := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "07", "29"),
 		"rollout-2026-07-29T14-55-00-"+uuid+".jsonl",
@@ -67,15 +68,15 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 	)
 	initialMTime := firstUser.Add(-time.Hour)
 	require.NoError(t, os.Chtimes(rollout, initialMTime, initialMTime))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{rollout}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{rollout}))
 
-	before, err := env.db.GetSessionFull(t.Context(), sessionID)
+	before, err := env.DB.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.NotNil(t, before.FileSize)
 	require.NotNil(t, before.FileMtime)
 	assert.Equal(t, 2, before.MessageCount)
-	initialUsage := requireDailyOutputTokens(t, env.db, "2026-07-29")
+	initialUsage := requireDailyOutputTokens(t, env.DB, "2026-07-29")
 	assert.Equal(t, 100, initialUsage)
 
 	appendDescriptor, err := os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0)
@@ -120,8 +121,8 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 			Hints:    hints,
 			Sources:  hintSources,
 		}},
-		liveactivity.DBLookup(env.db),
-		env.engine.SyncPathsContext,
+		liveactivity.DBLookup(env.DB),
+		env.Engine.SyncPathsContext,
 		nil,
 	)
 
@@ -131,7 +132,7 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 	assert.Equal(t, 1, stats.SourceStats)
 	assert.Equal(t, 1, stats.SyncPaths)
 
-	afterSecond, err := env.db.GetSessionFull(t.Context(), sessionID)
+	afterSecond, err := env.DB.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, afterSecond)
 	require.NotNil(t, afterSecond.FileSize)
@@ -141,10 +142,10 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 	assert.Equal(t, 4, afterSecond.MessageCount)
 	require.NotNil(t, afterSecond.EndedAt)
 	assert.Equal(t, secondAssistant.Format(time.RFC3339), *afterSecond.EndedAt)
-	secondUsage := requireDailyOutputTokens(t, env.db, "2026-07-29")
+	secondUsage := requireDailyOutputTokens(t, env.DB, "2026-07-29")
 	assert.Equal(t, 350, secondUsage)
 	requireActivityBucketMembership(
-		t, env.db, now, sessionID,
+		t, env.DB, now, sessionID,
 		secondUser.Truncate(5*time.Minute),
 		secondUser.Truncate(5*time.Minute).Add(5*time.Minute),
 	)
@@ -163,7 +164,7 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 	require.NoError(t, err)
 	_, err = poller.PollOnce(t.Context(), now.Add(time.Minute))
 	require.NoError(t, err)
-	afterThird, err := env.db.GetSessionFull(t.Context(), sessionID)
+	afterThird, err := env.DB.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, afterThird)
 	require.NotNil(t, afterThird.FileSize)
@@ -171,11 +172,11 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 	assert.Equal(t, 6, afterThird.MessageCount)
 	require.NotNil(t, afterThird.EndedAt)
 	assert.Equal(t, thirdAssistant.Format(time.RFC3339), *afterThird.EndedAt)
-	thirdUsage := requireDailyOutputTokens(t, env.db, "2026-07-29")
+	thirdUsage := requireDailyOutputTokens(t, env.DB, "2026-07-29")
 	assert.Equal(t, 425, thirdUsage)
 	assert.Greater(t, thirdUsage, secondUsage)
 	requireActivityBucketMembership(
-		t, env.db, now, sessionID,
+		t, env.DB, now, sessionID,
 		thirdUser.Truncate(5*time.Minute),
 		thirdUser.Truncate(5*time.Minute).Add(5*time.Minute),
 	)
@@ -197,10 +198,10 @@ func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testi
 	base := t.TempDir()
 	sessions := filepath.Join(base, "sessions")
 	require.NoError(t, os.MkdirAll(sessions, 0o755))
-	env := setupSingleAgentTestEnvWithDirs(
+	env := syncenv.SetupAgentDirs(
 		t, parser.AgentCodex, []string{sessions},
 	)
-	rollout := env.writeCodexSession(
+	rollout := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "07", "29"),
 		"rollout-2026-07-29T14-55-00-"+uuid+".jsonl",
@@ -216,7 +217,7 @@ func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testi
 	)
 	initialMTime := firstUser.Add(-time.Hour)
 	require.NoError(t, os.Chtimes(rollout, initialMTime, initialMTime))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{rollout}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{rollout}))
 
 	appendDescriptor, err := os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0)
 	require.NoError(t, err)
@@ -252,7 +253,7 @@ func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testi
 				require.FailNow(t, "no history hint exists, so no hinted lookup is expected")
 				return liveactivity.Source{}, false, nil
 			},
-			env.engine.SyncPathsContext,
+			env.Engine.SyncPathsContext,
 			nil,
 		)
 	}
@@ -261,16 +262,16 @@ func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, 0, hintOnly.SyncPaths,
 		"without stored recent activity the open rollout stays invisible")
-	assertSessionMessageCount(t, env.db, sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, sessionID, 2)
 
 	poller := newPoller()
-	poller.SetRecentLookup(liveactivity.DBRecentSessionLookup(env.db, "local", nil))
+	poller.SetRecentLookup(liveactivity.DBRecentSessionLookup(env.DB, "local", nil))
 	stats, err := poller.PollOnce(t.Context(), now)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.RecentSessions)
 	assert.Equal(t, 1, stats.SourceStats)
 	assert.Equal(t, 1, stats.SyncPaths)
-	assertSessionMessageCount(t, env.db, sessionID, 4)
+	syncenv.AssertSessionMessageCount(t, env.DB, sessionID, 4)
 
 	stats, err = poller.PollOnce(t.Context(), now.Add(30*time.Second))
 	require.NoError(t, err)
@@ -283,7 +284,7 @@ func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testi
 	stats, err = poller.PollOnce(t.Context(), now.Add(time.Minute))
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SyncPaths)
-	assertSessionMessageCount(t, env.db, sessionID, 5)
+	syncenv.AssertSessionMessageCount(t, env.DB, sessionID, 5)
 }
 
 // A configured source can label its sessions with a peer machine, such as a
@@ -347,7 +348,7 @@ func TestLiveActivityPollerRefreshesRecentSessionsFromPeerLabeledSource(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.RecentSessions)
 	assert.Equal(t, 1, stats.SyncPaths)
-	assertSessionMessageCount(t, database, sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
 }
 
 func TestLiveActivityIndexedLookupReturnsExactStoredMetadata(t *testing.T) {

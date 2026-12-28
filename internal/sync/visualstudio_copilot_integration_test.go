@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/visualstudio"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -275,9 +276,9 @@ func TestSyncEngineVisualStudioCopilotMultipleConversationsPerFile(t *testing.T)
 	assert.Equal(t, 2, stats.Synced,
 		"both conversations in the file should sync")
 
-	assertSessionMessageCount(t, database,
+	syncenv.AssertSessionMessageCount(t, database,
 		"visualstudio-copilot:"+dominant, 2)
-	assertSessionMessageCount(t, database,
+	syncenv.AssertSessionMessageCount(t, database,
 		"visualstudio-copilot:"+secondary, 1)
 
 	// The stored file_path is a virtual sync key, but `session export`
@@ -460,7 +461,7 @@ func TestSyncRootsSinceVisualStudioCopilotPollMarksDeletedVS2026SourceMissing(
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 
 	require.NoError(t, os.Remove(sessionPath))
 	engine.SyncRootsSince(t.Context(), []string{root}, time.Time{}, nil)
@@ -471,7 +472,7 @@ func TestSyncRootsSinceVisualStudioCopilotPollMarksDeletedVS2026SourceMissing(
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess, "unwatched polling must preserve the archived session")
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 }
 
 func TestSyncPathsVisualStudioCopilotMarksDeletedVS2026SourceMissing(t *testing.T) {
@@ -503,7 +504,7 @@ func TestSyncPathsVisualStudioCopilotMarksDeletedVS2026SourceMissing(t *testing.
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 
 	require.NoError(t, os.Remove(sessionPath))
 	engine.SyncPathsContext(t.Context(), []string{sessionPath})
@@ -515,7 +516,7 @@ func TestSyncPathsVisualStudioCopilotMarksDeletedVS2026SourceMissing(t *testing.
 	require.NoError(t, err)
 	require.NotNil(t, sess,
 		"an extensionless container event must preserve its archived virtual member")
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 }
 
 func TestSyncRootsSinceVisualStudioCopilotPollPreservesVS2026SessionWhenRootMissing(
@@ -550,7 +551,7 @@ func TestSyncRootsSinceVisualStudioCopilotPollPreservesVS2026SessionWhenRootMiss
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 
 	require.NoError(t, os.RemoveAll(root))
 	engine.SyncRootsSince(t.Context(), []string{root}, time.Time{}, nil)
@@ -559,7 +560,7 @@ func TestSyncRootsSinceVisualStudioCopilotPollPreservesVS2026SessionWhenRootMiss
 	require.NoError(t, err)
 	require.NotNil(t, preserved,
 		"polling must preserve archived VS 2026 sessions when the root is unavailable")
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 }
 
 func TestSyncRootsSinceVisualStudioCopilotRecanonicalizesDeletedVS2026SessionToOldLegacyTrace(
@@ -617,7 +618,7 @@ func TestSyncRootsSinceVisualStudioCopilotRecanonicalizesDeletedVS2026SessionToO
 		legacyPath, conversationID,
 	)
 	assert.Equal(t, legacyVirtualPath, database.GetSessionFilePath(t.Context(), sessionID))
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 }
 
 // TestSyncSingleSessionContextVisualStudioCopilotPreservesProject verifies that
@@ -754,7 +755,7 @@ func TestSyncSingleSessionVisualStudioCopilotReparsesWhenSiblingChanges(t *testi
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 
 	// A sibling trace file gains a second turn for the same conversation while
 	// the representative trace file (primary) is left untouched. The stored
@@ -774,7 +775,7 @@ func TestSyncSingleSessionVisualStudioCopilotReparsesWhenSiblingChanges(t *testi
 	require.NoError(t, engine.SyncSingleSessionContext(
 		t.Context(), sessionID,
 	))
-	assertSessionMessageCount(t, database, sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
 }
 
 // TestSourceMtimeVisualStudioCopilotReflectsSiblingChanges verifies that
@@ -874,7 +875,7 @@ func TestSyncSingleSessionVisualStudioCopilotDirReadErrorSurfaces(t *testing.T) 
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 
 	// Make the directory traversable but not readable: the stored trace file can
 	// still be stat'd and opened, but enumerating siblings via ReadDir fails.
@@ -930,7 +931,7 @@ func TestSyncEngineVisualStudioCopilotPreservesSessionWhenSiblingDeleted(t *test
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		sessionID, db.CurrentDataVersion()-1,
 	))
@@ -946,7 +947,7 @@ func TestSyncEngineVisualStudioCopilotPreservesSessionWhenSiblingDeleted(t *test
 	require.NoError(t, engine.SyncSingleSessionContext(
 		t.Context(), sessionID,
 	))
-	assertSessionMessageCount(t, database, sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
 	sess, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err, "GetSessionFull")
 	require.NotNil(t, sess)
@@ -992,14 +993,14 @@ func TestResyncAllVisualStudioCopilotPreservesMessagesWhenSiblingDeleted(t *test
 	})
 	t.Cleanup(engine.Close)
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
 
 	require.NoError(t, os.Remove(sibling))
 	stats := engine.ResyncAll(t.Context(), nil)
 	require.True(t, stats.ArchiveRebuilt, "warnings: %v", stats.Warnings)
 
-	assertSessionMessageCount(t, database, sessionID, 2)
-	messages := fetchMessages(t, database, sessionID)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
+	messages := syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, messages, 2)
 	assert.Equal(t, "First task.", messages[0].Content)
 	assert.Equal(t, "Second task.", messages[1].Content)
@@ -1045,7 +1046,7 @@ func TestSyncEngineVisualStudioCopilotPreservesToolResultsWhenTraceShrinks(t *te
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	msgs := fetchMessages(t, database, sessionID)
+	msgs := syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 1)
 	require.Len(t, msgs[0].ToolCalls, 1)
 	require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 1)
@@ -1057,7 +1058,7 @@ func TestSyncEngineVisualStudioCopilotPreservesToolResultsWhenTraceShrinks(t *te
 	require.NoError(t, engine.SyncSingleSessionContext(
 		t.Context(), sessionID,
 	))
-	msgs = fetchMessages(t, database, sessionID)
+	msgs = syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 1)
 	require.Len(t, msgs[0].ToolCalls, 1)
 	require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 1,
@@ -1123,7 +1124,7 @@ func TestSyncEngineVisualStudioCopilotMergesRicherMatchedMessageWhenTraceShrinks
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	msgs := fetchMessages(t, database, sessionID)
+	msgs := syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 3)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	require.Empty(t, msgs[1].ToolCalls[0].ResultEvents)
@@ -1141,7 +1142,7 @@ func TestSyncEngineVisualStudioCopilotMergesRicherMatchedMessageWhenTraceShrinks
 	require.NoError(t, engine.SyncSingleSessionContext(
 		t.Context(), sessionID,
 	))
-	msgs = fetchMessages(t, database, sessionID)
+	msgs = syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 3,
 		"archived-only sibling message must be retained")
 	assert.Equal(t, strings.TrimSpace(firstPrompt), msgs[0].Content)
@@ -1152,7 +1153,7 @@ func TestSyncEngineVisualStudioCopilotMergesRicherMatchedMessageWhenTraceShrinks
 		msgs[1].ToolCalls[0].ResultEvents[0].Content)
 	assert.Equal(t, strings.TrimSpace(lastPrompt), msgs[2].Content)
 
-	assertSessionState(t, database, sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, database, sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.FirstMessage)
 		assert.Equal(t, strings.TrimSpace(firstPrompt), *sess.FirstMessage)
 		require.NotNil(t, sess.StartedAt)
@@ -1213,7 +1214,7 @@ func TestSyncEngineVisualStudioCopilotMergesUpdateAndPreservesIncompleteSameCoun
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	msgs := fetchMessages(t, database, sessionID)
+	msgs := syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 2)
 	require.Empty(t, msgs[0].ToolCalls[0].ResultEvents)
 	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
@@ -1232,7 +1233,7 @@ func TestSyncEngineVisualStudioCopilotMergesUpdateAndPreservesIncompleteSameCoun
 	require.NoError(t, engine.SyncSingleSessionContext(
 		t.Context(), sessionID,
 	))
-	msgs = fetchMessages(t, database, sessionID)
+	msgs = syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 1,
 		"same-count richer message must be merged")
@@ -1288,7 +1289,7 @@ func TestSyncEngineVisualStudioCopilotMergeDerivesFirstMessageFromMergedRows(t *
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionState(t, database, sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, database, sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.FirstMessage)
 		assert.Equal(t, "Run command: dotnet bui", *sess.FirstMessage)
 	})
@@ -1303,13 +1304,13 @@ func TestSyncEngineVisualStudioCopilotMergeDerivesFirstMessageFromMergedRows(t *
 	require.NoError(t, engine.SyncSingleSessionContext(
 		t.Context(), sessionID,
 	))
-	msgs := fetchMessages(t, database, sessionID)
+	msgs := syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "[Bash: run_command_in_terminal]\n$ "+
 		"dotnet build --configuration Release",
 		msgs[0].Content)
 	assert.Equal(t, strings.TrimSpace(laterPrompt), msgs[1].Content)
-	assertSessionState(t, database, sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, database, sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.FirstMessage)
 		assert.Equal(t, "Run command: dotnet build --configuration Release",
 			*sess.FirstMessage,
@@ -1369,7 +1370,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenTraceShrinks(t *testin
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 3)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 3)
 
 	require.NoError(t, os.Remove(rotatedSibling))
 	newSibling := filepath.Join(
@@ -1388,7 +1389,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenTraceShrinks(t *testin
 	require.NoError(t, engine.SyncSingleSessionContext(
 		t.Context(), sessionID,
 	))
-	msgs := fetchMessages(t, database, sessionID)
+	msgs := syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 4)
 	assert.Equal(t, "[Bash: run_command_in_terminal]\n$ dotnet build",
 		msgs[0].Content)
@@ -1443,7 +1444,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenCompositeGrows(t *test
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
 
 	require.NoError(t, os.Remove(rotatedSibling))
 	newSibling := filepath.Join(
@@ -1466,7 +1467,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenCompositeGrows(t *test
 	require.NoError(t, engine.SyncSingleSessionContext(
 		t.Context(), sessionID,
 	))
-	msgs := fetchMessages(t, database, sessionID)
+	msgs := syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 3)
 	assert.Equal(t, "[Bash: run_command_in_terminal]\n$ dotnet build",
 		msgs[0].Content)
@@ -1521,7 +1522,7 @@ func TestSyncEngineVisualStudioCopilotDoesNotAppendRotatedDuplicateToolCall(t *t
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
 
 	require.NoError(t, os.Remove(rotatedSibling))
 	require.NoError(t, os.WriteFile(primary, []byte(
@@ -1533,7 +1534,7 @@ func TestSyncEngineVisualStudioCopilotDoesNotAppendRotatedDuplicateToolCall(t *t
 	require.NoError(t, engine.SyncSingleSessionContext(
 		t.Context(), sessionID,
 	))
-	msgs := fetchMessages(t, database, sessionID)
+	msgs := syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "[Bash: run_command_in_terminal]\n$ dotnet build",
 		msgs[0].Content)
@@ -1582,7 +1583,7 @@ func TestSyncAllVisualStudioCopilotSkipCacheUsesCompositeFingerprint(t *testing.
 		Machine: "local",
 	})
 	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 
 	// Trash the conversation and re-sync so its virtual path lands in the skip
 	// cache with the composite mtime (equal to the representative's mtime).
@@ -1617,5 +1618,5 @@ func TestSyncAllVisualStudioCopilotSkipCacheUsesCompositeFingerprint(t *testing.
 	require.NoError(t, os.Chtimes(sibling, olderTime, olderTime))
 
 	engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, database, sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 2)
 }

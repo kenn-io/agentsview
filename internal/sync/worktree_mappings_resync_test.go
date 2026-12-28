@@ -11,20 +11,21 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/worktree"
 )
 
 func TestResyncOrphansAfterRemovingConfiguredWorktreeMappings(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 	ctx := t.Context()
 	prefix := filepath.ToSlash(filepath.Join(t.TempDir(), "checkouts"))
 	// Leave one readable source so the rebuild runs with both unavailable
 	// transcripts present only in the old archive.
-	env.writeClaudeSession(t, "live", "live.jsonl", testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "live transcript").String())
+	env.WriteClaudeSession(t, "live", "live.jsonl", testjsonl.NewSessionBuilder().
+		AddClaudeUser(syncenv.TsEarly, "live transcript").String())
 
 	orphans := []struct {
 		id, cwd, project, snapshotProject string
@@ -33,7 +34,7 @@ func TestResyncOrphansAfterRemovingConfiguredWorktreeMappings(t *testing.T) {
 		{"without-snapshot", prefix + "/app.test", "branch", ""},
 	}
 	for _, tc := range orphans {
-		source := filepath.Join(env.claudeDir, "missing", tc.id+".jsonl")
+		source := filepath.Join(env.ClaudeDir, "missing", tc.id+".jsonl")
 		session := db.Session{ID: tc.id, Agent: "claude", Machine: "local", Cwd: tc.cwd, Project: tc.project, FilePath: new(source)}
 		obs := export.ProjectIdentityObservation{
 			SessionID: session.ID, Machine: session.Machine, RootPath: session.Cwd, Project: session.Project,
@@ -42,45 +43,45 @@ func TestResyncOrphansAfterRemovingConfiguredWorktreeMappings(t *testing.T) {
 		if tc.snapshotProject != "" {
 			obs = export.WithRecordedGitRemote(obs, "https://example.com/team/recorded.git")
 		}
-		require.NoError(t, env.db.UpsertSessionWithProjectIdentity(ctx, session, obs, tc.snapshotProject))
+		require.NoError(t, env.DB.UpsertSessionWithProjectIdentity(ctx, session, obs, tc.snapshotProject))
 	}
-	snapshots, err := env.db.ListSessionProjectIdentitySnapshots(ctx)
+	snapshots, err := env.DB.ListSessionProjectIdentitySnapshots(ctx)
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "with-snapshot", snapshots[0].SessionID)
 	assert.Equal(t, export.ProjectResolutionResolved, snapshots[0].RemoteResolution)
 
-	env.db.SetConfiguredWorktreeMappings("local", []worktree.Rule{
+	env.DB.SetConfiguredWorktreeMappings("local", []worktree.Rule{
 		{PathPrefix: prefix, Layout: worktree.LayoutPattern, Pattern: "{repo}.*"},
 	})
-	applied, err := env.db.ApplyWorktreeProjectMappings(ctx, "local")
+	applied, err := env.DB.ApplyWorktreeProjectMappings(ctx, "local")
 	require.NoError(t, err)
 	require.Equal(t, 2, applied.UpdatedSessions)
 	for _, tc := range orphans {
-		assertSessionProject(t, env.db, tc.id, "app")
+		assertSessionProject(t, env.DB, tc.id, "app")
 	}
 
-	env.db.SetConfiguredWorktreeMappings("local", nil)
-	stats := env.engine.ResyncAll(ctx, nil)
+	env.DB.SetConfiguredWorktreeMappings("local", nil)
+	stats := env.Engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
 	require.Equal(t, 1, stats.Synced)
 	require.Equal(t, 2, stats.OrphanedCopied)
-	assertSessionProject(t, env.db, "with-snapshot", "recorded")
-	assertSessionProject(t, env.db, "without-snapshot", "app")
+	assertSessionProject(t, env.DB, "with-snapshot", "recorded")
+	assertSessionProject(t, env.DB, "without-snapshot", "app")
 }
 
 func TestResyncNewSubagentInheritsMovedProject(t *testing.T) {
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 	ctx := t.Context()
-	parent := env.writeClaudeSession(t, "shop", "parent.jsonl", testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "delegate").String())
-	require.NoError(t, env.engine.SyncPathsContext(ctx, []string{parent}))
-	_, err := env.engine.AssignSessionProject(ctx, "parent", "billing")
+	parent := env.WriteClaudeSession(t, "shop", "parent.jsonl", testjsonl.NewSessionBuilder().
+		AddClaudeUser(syncenv.TsEarly, "delegate").String())
+	require.NoError(t, env.Engine.SyncPathsContext(ctx, []string{parent}))
+	_, err := env.Engine.AssignSessionProject(ctx, "parent", "billing")
 	require.NoError(t, err)
-	env.writeClaudeSession(t, filepath.Join("shop", "parent", "subagents"), "agent-worker.jsonl", testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "review").String())
-	stats := env.engine.ResyncAll(ctx, nil)
+	env.WriteClaudeSession(t, filepath.Join("shop", "parent", "subagents"), "agent-worker.jsonl", testjsonl.NewSessionBuilder().
+		AddClaudeUser(syncenv.TsEarly, "review").String())
+	stats := env.Engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
-	assertSessionProject(t, env.db, "agent-worker", "billing")
+	assertSessionProject(t, env.DB, "agent-worker", "billing")
 }
