@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // ForgeDBFilename is the Forge session store filename inside its data dir.
@@ -198,6 +199,7 @@ func buildForgeSession(
 		realUserCount int
 		firstMsg      string
 		cwd           string
+		usageErr      error
 	)
 
 	messagesRoot.ForEach(func(_, item gjson.Result) bool {
@@ -210,7 +212,11 @@ func buildForgeSession(
 			role := strings.ToLower(textMsg.Get("role").Str)
 			model := textMsg.Get("model").Str
 			ts := parser.ParseTimestamp(textMsg.Get("timestamp").Str)
-			usageRaw, ctxTokens, outTokens, hasCtx, hasOut := forgeUsageJSON(item.Get("usage"))
+			usageRaw, ctxTokens, outTokens, hasCtx, hasOut, err := forgeUsageJSON(item.Get("usage"))
+			if err != nil {
+				usageErr = err
+				return false
+			}
 
 			switch role {
 			case "system":
@@ -221,6 +227,19 @@ func buildForgeSession(
 					content = strings.TrimSpace(textMsg.Get("raw_content.Text").Str)
 				}
 				if content == "" {
+					return true
+				}
+				if isForgeSummary(content, textMsg) {
+					msg := parser.CompactBoundary(content, ts)
+					msg.Ordinal = ordinal
+					msg.Role = parser.RoleSystem
+					msg.Model = model
+					// The usage adds up the replaced messages, so its input is
+					// not the size of any context.
+					msg.TokenUsage, msg.OutputTokens, msg.HasOutputTokens = usageRaw, outTokens, hasOut
+					msg.TokenPresenceKnown = hasCtx || hasOut
+					messages = append(messages, msg)
+					ordinal++
 					return true
 				}
 				if firstMsg == "" {
@@ -294,7 +313,6 @@ func buildForgeSession(
 				return true
 			}
 			content := forgeToolOutputText(toolMsg.Get("output"))
-			quoted, _ := json.Marshal(content)
 			messages = append(messages, parser.ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          parser.RoleUser,
@@ -303,13 +321,16 @@ func buildForgeSession(
 				ToolResults: []parser.ParsedToolResult{{
 					ToolUseID:     callID,
 					ContentLength: len(content),
-					ContentRaw:    string(quoted),
+					ContentRaw:    stringutil.QuoteJSON(content),
 				}},
 			})
 			ordinal++
 		}
 		return true
 	})
+	if usageErr != nil {
+		return nil, nil, usageErr
+	}
 
 	if len(messages) == 0 {
 		return nil, nil, nil
@@ -360,6 +381,19 @@ func buildForgeSession(
 	return sess, messages, nil
 }
 
+// isForgeSummary reports whether a user message is the summary that Forge
+// puts in place of the messages it compacted. Forge stores no flag for it; a
+// typed prompt always has raw_content. The text comes from
+// templates/forge-partial-summary-frame.md, which said "summary" instead of
+// "summary frames" before 2025-11-07. Checked in the source, not in a real
+// database:
+// https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_app/src/compact.rs#L58-L176
+func isForgeSummary(content string, textMsg gjson.Result) bool {
+	return !textMsg.Get("raw_content").Exists() &&
+		(strings.HasPrefix(content, "Use the following summary frames as the authoritative reference") ||
+			strings.HasPrefix(content, "Use the following summary as the authoritative reference"))
+}
+
 func collectForgeReasoning(details gjson.Result) string {
 	if !details.IsArray() {
 		return ""
@@ -407,14 +441,14 @@ func collectForgeToolCalls(toolCalls gjson.Result) []parser.ParsedToolCall {
 	return parsed
 }
 
-func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool) {
+func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool, error) {
 	prompt := usage.Get("prompt_tokens.actual")
 	completion := usage.Get("completion_tokens.actual")
 	cached := usage.Get("cached_tokens.actual")
 
 	hasContext := prompt.Exists() || cached.Exists()
 	if !hasContext && !completion.Exists() {
-		return nil, 0, 0, false, false
+		return nil, 0, 0, false, false, nil
 	}
 
 	contextTokens := int(prompt.Int())
@@ -431,8 +465,11 @@ func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool) {
 	if completion.Exists() {
 		payload["output_tokens"] = int(completion.Int())
 	}
-	raw, _ := json.Marshal(payload, json.Deterministic(true))
-	return raw, contextTokens, int(completion.Int()), hasContext, completion.Exists()
+	raw, err := json.Marshal(payload, json.Deterministic(true))
+	if err != nil {
+		return nil, 0, 0, false, false, fmt.Errorf("encode forge token usage: %w", err)
+	}
+	return raw, contextTokens, int(completion.Int()), hasContext, completion.Exists(), nil
 }
 
 func applyForgeMetrics(sess *parser.ParsedSession, metricsRaw string) {

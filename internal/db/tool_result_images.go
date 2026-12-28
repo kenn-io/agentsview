@@ -15,12 +15,14 @@ import (
 	"mime"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // ToolImageStats describes inline image payloads found by the projection.
@@ -104,14 +106,9 @@ func stripToolResultImageArrayWithInline(
 		}
 		placeholderFields["type"] = jsontext.Value(`"agentsview_image"`)
 		placeholderFields["version"] = jsontext.Value(`1`)
-		textValue, _ := json.Marshal(
-			fmt.Sprintf("[Image: %s, %d bytes]", mediaType, decodedBytes),
-		)
-		placeholderFields["text"] = textValue
-		mediaValue, _ := json.Marshal(mediaType)
-		placeholderFields["media_type"] = mediaValue
-		byteSizeValue, _ := json.Marshal(decodedBytes)
-		placeholderFields["byte_size"] = byteSizeValue
+		placeholderFields["text"] = jsontext.Value(stringutil.QuoteJSON(fmt.Sprintf("[Image: %s, %d bytes]", mediaType, decodedBytes)))
+		placeholderFields["media_type"] = jsontext.Value(stringutil.QuoteJSON(mediaType))
+		placeholderFields["byte_size"] = jsontext.Value(strconv.FormatInt(decodedBytes, 10))
 		sha256Value := jsontext.Value(`""`)
 		if rawSHA, ok := fields["sha256"]; ok {
 			var sha256 string
@@ -402,18 +399,11 @@ func migrateToolResultImageArray(content string, put imagePutFunc) (string, erro
 		}
 		placeholderFields["type"] = jsontext.Value(`"agentsview_image"`)
 		placeholderFields["version"] = jsontext.Value(`1`)
-		textValue, _ := json.Marshal(
-			fmt.Sprintf("![Image: %s, %d bytes](%s)", mediaType, decodedBytes, ref),
-		)
-		placeholderFields["text"] = textValue
-		mediaValue, _ := json.Marshal(mediaType)
-		placeholderFields["media_type"] = mediaValue
-		byteSizeValue, _ := json.Marshal(decodedBytes)
-		placeholderFields["byte_size"] = byteSizeValue
-		sha256Value, _ := json.Marshal(sha256hex)
-		placeholderFields["sha256"] = sha256Value
-		imageRefValue, _ := json.Marshal(ref)
-		placeholderFields["image_ref"] = imageRefValue
+		placeholderFields["text"] = jsontext.Value(stringutil.QuoteJSON(fmt.Sprintf("![Image: %s, %d bytes](%s)", mediaType, decodedBytes, ref)))
+		placeholderFields["media_type"] = jsontext.Value(stringutil.QuoteJSON(mediaType))
+		placeholderFields["byte_size"] = jsontext.Value(strconv.FormatInt(decodedBytes, 10))
+		placeholderFields["sha256"] = jsontext.Value(stringutil.QuoteJSON(sha256hex))
+		placeholderFields["image_ref"] = jsontext.Value(stringutil.QuoteJSON(ref))
 
 		placeholder, err := json.Marshal(placeholderFields, json.Deterministic(true))
 		if err != nil {
@@ -1002,7 +992,7 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 					}
 				}
 				fields["type"] = jsontext.Value(`"input_image"`)
-				fields["image_url"], _ = json.Marshal(uri)
+				fields["image_url"] = jsontext.Value(stringutil.QuoteJSON(uri))
 				blocks[i], resultErr = json.Marshal(fields, json.Deterministic(true))
 				if resultErr != nil {
 					return
