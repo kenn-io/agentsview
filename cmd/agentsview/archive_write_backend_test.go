@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
@@ -612,7 +613,7 @@ type pushWatchOwnerHarness struct {
 	events       []string
 	attempts     chan pushWatchAttempt
 	opened       chan struct{}
-	callback     syncpkg.WatchCallback
+	callback     filewatch.WatchCallback
 	notify       func()
 	degraded     func([]string) error
 	loop         *pushLoop
@@ -655,8 +656,8 @@ func (h *pushWatchOwnerHarness) hooks() *archivePushWatchHooks {
 			}
 		},
 		startWatcher: func(
-			_ config.Config, _ *syncpkg.Engine, callback syncpkg.WatchCallback,
-			options syncpkg.WatcherOptions,
+			_ config.Config, _ *syncpkg.Engine, callback filewatch.WatchCallback,
+			options filewatch.WatcherOptions,
 		) (func(), func(), []string) {
 			h.record("collect")
 			h.mu.Lock()
@@ -673,7 +674,7 @@ func (h *pushWatchOwnerHarness) hooks() *archivePushWatchHooks {
 		},
 		newLoop: func(
 			label string, _ time.Duration, _ time.Duration,
-			push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+			push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 		) (*pushLoop, func()) {
 			h.loop = &pushLoop{
 				debounce: time.Hour,
@@ -779,7 +780,7 @@ func (h *pushWatchOwnerHarness) snapshot() ([]string, int, int) {
 	return append([]string(nil), h.events...), h.openCount, h.startupSyncs
 }
 
-func (h *pushWatchOwnerHarness) watcherCallback() syncpkg.WatchCallback {
+func (h *pushWatchOwnerHarness) watcherCallback() filewatch.WatchCallback {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.callback
@@ -986,12 +987,12 @@ func TestPushWatchCollectingCallbackAcknowledgesOnlyReconciliationBatches(t *tes
 	})
 
 	require.NoError(t, notifyPushForWatchBatch(
-		t.Context(), loop, syncpkg.WatchBatch{Paths: []string{"session.jsonl"}},
+		t.Context(), loop, filewatch.WatchBatch{Paths: []string{"session.jsonl"}},
 	), "ordinary changes only enqueue non-blocking work")
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := notifyPushForWatchBatch(ctx, loop, syncpkg.WatchBatch{FullSync: true})
+	err := notifyPushForWatchBatch(ctx, loop, filewatch.WatchBatch{FullSync: true})
 	require.ErrorIs(t, err, context.Canceled,
 		"authoritative batches wait with the watcher worker context")
 }
@@ -1012,7 +1013,7 @@ func TestDaemonPGPushWatchSuppressesRepeatedOpenCodeSHMOnlyBatches(t *testing.T)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	go loop.Run(ctx)
-	batch := syncpkg.WatchBatch{
+	batch := filewatch.WatchBatch{
 		Paths: []string{filepath.Join(root, "opencode.db-shm")},
 	}
 	for range 3 {
@@ -1045,7 +1046,7 @@ func TestDaemonPGPushWatchRelevancePreservesExplicitCurrentDirectoryRoot(t *test
 		return errors.New("explicit current-directory roots must suppress SHM-only batches")
 	})
 	require.NoError(t, notifyPushForWatchBatchWithConfig(
-		t.Context(), loop, cfg, syncpkg.WatchBatch{
+		t.Context(), loop, cfg, filewatch.WatchBatch{
 			Paths: []string{filepath.Join(workingDir, "opencode.db-shm")},
 		},
 	))
@@ -1068,7 +1069,7 @@ func TestDaemonPGPushWatchRetainsOpenCodeSHMWhenOverlappingUnsupportedProvider(t
 		return nil
 	})
 	require.NoError(t, notifyPushForWatchBatchWithConfig(
-		t.Context(), loop, cfg, syncpkg.WatchBatch{
+		t.Context(), loop, cfg, filewatch.WatchBatch{
 			Paths: []string{filepath.Join(root, "opencode.db-shm")},
 		},
 	))
@@ -1111,7 +1112,7 @@ func TestDaemonPGPushWatchSuppressesNonDataOpenCodeWALBatches(t *testing.T) {
 				return errors.New("non-data WAL batches must not schedule a push")
 			})
 			require.NoError(t, notifyPushForWatchBatchWithConfig(
-				t.Context(), loop, cfg, syncpkg.WatchBatch{Paths: []string{walPath}},
+				t.Context(), loop, cfg, filewatch.WatchBatch{Paths: []string{walPath}},
 			))
 			pending, _ := pushLoopPendingState(loop)
 			assert.False(t, pending,
@@ -1164,7 +1165,7 @@ func TestDaemonPGPushWatchRetainsDataBearingMixedBatches(t *testing.T) {
 				return nil
 			})
 			require.NoError(t, notifyPushForWatchBatchWithConfig(
-				t.Context(), loop, cfg, syncpkg.WatchBatch{Paths: tc.paths},
+				t.Context(), loop, cfg, filewatch.WatchBatch{Paths: tc.paths},
 			))
 			pending, _ := pushLoopPendingState(loop)
 			assert.True(t, pending,
@@ -1187,7 +1188,7 @@ func TestDaemonPGPushWatchRetainsAmbiguousOverlappingRootBatch(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, notifyPushForWatchBatchWithConfig(
-		t.Context(), loop, cfg, syncpkg.WatchBatch{
+		t.Context(), loop, cfg, filewatch.WatchBatch{
 			Paths: []string{filepath.Join(root, "opencode.db-shm")},
 		},
 	))
@@ -1222,7 +1223,7 @@ func TestDaemonPGPushWatchRelevanceSuppressesUnrelatedSHM(t *testing.T) {
 		return errors.New("bounded SHM classification must suppress the push")
 	})
 	require.NoError(t, notifyPushForWatchBatchWithConfig(
-		t.Context(), loop, cfg, syncpkg.WatchBatch{
+		t.Context(), loop, cfg, filewatch.WatchBatch{
 			Paths: []string{filepath.Join(root, "opencode.db-shm")},
 		},
 	))
@@ -1234,7 +1235,7 @@ func BenchmarkDaemonPGPushWatchRelevanceSHM(b *testing.B) {
 	for _, sessionFiles := range []int{1, 64} {
 		b.Run(fmt.Sprintf("sessions_%d", sessionFiles), func(b *testing.B) {
 			root, cfg := setupOpenCodeSHMRelevanceRoot(b, sessionFiles)
-			batch := syncpkg.WatchBatch{
+			batch := filewatch.WatchBatch{
 				Paths: []string{filepath.Join(root, "opencode.db-shm")},
 			}
 			b.ReportAllocs()
@@ -1262,26 +1263,26 @@ func TestPushWatchRelevancePreservesAuthoritativeBatches(t *testing.T) {
 	}
 	tests := []struct {
 		name        string
-		batch       syncpkg.WatchBatch
+		batch       filewatch.WatchBatch
 		waitForPush bool
 	}{
-		{name: "FullSync", batch: syncpkg.WatchBatch{
+		{name: "FullSync", batch: filewatch.WatchBatch{
 			FullSync: true,
 			Paths:    []string{filepath.Join(root, "opencode.db-shm")},
 		}, waitForPush: true},
-		{name: "LostEvents", batch: syncpkg.WatchBatch{
+		{name: "LostEvents", batch: filewatch.WatchBatch{
 			LostEvents: true,
 			Paths:      []string{filepath.Join(root, "opencode.db-shm")},
 		}},
-		{name: "ReconcileRoots", batch: syncpkg.WatchBatch{
+		{name: "ReconcileRoots", batch: filewatch.WatchBatch{
 			ReconcileRoots: []string{root},
 			Paths:          []string{filepath.Join(root, "opencode.db-shm")},
 		}, waitForPush: true},
-		{name: "rename", batch: syncpkg.WatchBatch{
+		{name: "rename", batch: filewatch.WatchBatch{
 			Paths: []string{filepath.Join(root, "opencode.db-shm")},
-			Renames: []syncpkg.WatchRename{{
+			Renames: []filewatch.WatchRename{{
 				Path: filepath.Join(root, "opencode.db-shm"),
-				Root: root, ItemType: syncpkg.ItemIsFile,
+				Root: root, ItemType: filewatch.ItemIsFile,
 			}},
 		}},
 	}
@@ -1409,7 +1410,7 @@ func TestLocalPGPushWatchGivesDeferredScopesAPollingOwner(t *testing.T) {
 	backend.watchHooks = &archivePushWatchHooks{
 		newLoop: func(
 			label string, _, _ time.Duration,
-			push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+			push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 		) (*pushLoop, func()) {
 			return &pushLoop{
 				debounce: time.Hour,
@@ -1574,7 +1575,7 @@ func TestDaemonPushWatchIgnoresCodexHomeFiles(t *testing.T) {
 	} {
 		loop, _, _ := newTestLoop(func(context.Context, pushReason) error { return nil })
 		require.NoError(t, notifyPushForWatchBatchWithConfig(
-			t.Context(), loop, cfg, syncpkg.WatchBatch{Paths: tc.paths},
+			t.Context(), loop, cfg, filewatch.WatchBatch{Paths: tc.paths},
 		))
 		pending, _ := pushLoopPendingState(loop)
 		assert.Equal(t, tc.push, pending, "paths %v", tc.paths)

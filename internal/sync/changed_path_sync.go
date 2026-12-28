@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // ChangedPathSyncResult describes bounded, non-destructive processing of a
@@ -53,8 +54,8 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	options ChangedPathSyncOptions,
 	onProgress ProgressFunc,
 ) (result ChangedPathSyncResult, retErr error) {
-	if e.sourceSyncErr != nil {
-		return ChangedPathSyncResult{}, e.sourceSyncErr
+	if e.files.SourceSyncErr != nil {
+		return ChangedPathSyncResult{}, e.files.SourceSyncErr
 	}
 	ctx = e.parsePolicyContext(ctx)
 	result = ChangedPathSyncResult{
@@ -145,8 +146,8 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}()
 	defer e.syncMu.Unlock()
 	defer e.clearCurrentProgress()
-	e.resetS3CodexIndexCache()
-	e.anomalies.reset()
+	e.files.ResetS3CodexIndexCache()
+	e.writer.Anomalies.Reset()
 	processErr := errors.Join(fallback.incomplete...)
 
 	physicalPaths := make([]string, 0, len(files))
@@ -165,16 +166,16 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		}
 	}()
 	preContainerStates := e.captureSQLiteContainerStates(physicalPaths)
-	if err := e.prepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
+	if err := e.files.PrepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
 		result.Stats = SyncStats{Aborted: true}
 		return result, err
 	}
-	e.beginSQLiteContainerPass(files, preContainerStates)
+	e.files.BeginSQLiteContainerPass(files, preContainerStates)
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	processingCtx = claude.WithClaudeSubagentIndex(processingCtx, claude.NewLazyClaudeSubagentIndex())
 	processingCtx = parser.WithProjectRootMemo(processingCtx)
 	processingCtx = codex.WithCodexParentInventoryBatch(processingCtx)
-	processingCtx = e.withPassGate(processingCtx, syncWriteDefault)
+	processingCtx = e.withPassGate(processingCtx, sessionwrite.ModeDefault)
 	results := e.startWorkers(processingCtx, files)
 	affectedSessionIDs := make(changedSessionLinks)
 	stats = e.collectAndBatchWithOptions(
@@ -184,16 +185,16 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			if onProgress != nil {
 				onProgress(progress)
 			}
-		}, syncWriteDefault, collectAndBatchOptions{
+		}, sessionwrite.ModeDefault, collectAndBatchOptions{
 			skipVanishedSources: true,
-			observeResult: func(job syncJob) {
+			observeResult: func(job FileResult) {
 				result.FilesProcessed++
-				affectedSessionIDs.observe(job, e.idPrefix)
-				if !job.cachedSkip {
+				affectedSessionIDs.observe(job, e.writer.IDPrefix)
+				if !job.CachedSkip {
 					return
 				}
 				key := changedPathSourceKey(parser.DiscoveredFile{
-					Agent: job.agent, Path: job.path,
+					Agent: job.agent, Path: job.Path,
 				})
 				if _, exact := exactKeys[key]; exact {
 					result.CachedSourceKeys[key] = struct{}{}
@@ -224,16 +225,16 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		result.Stats = stats
 		return result, processErr
 	}
-	e.anomalies.applyTo(&stats)
+	e.writer.Anomalies.MergeInto(&stats.Anomalies)
 	// Pass-level failures cannot be attributed to one container, so they
 	// poison the whole capture; a clean plan subset keeps its verification
 	// age and, being partial, never promotes.
 	if ctx.Err() != nil || processErr != nil || !stats.ProcessingComplete() {
-		e.poisonSQLiteContainerPass()
+		e.files.PoisonSQLiteContainerPass()
 	}
-	e.finishSQLiteContainerPass(ctx, true, false)
-	if !e.ephemeral {
-		e.persistSkipCache(ctx)
+	e.files.FinishSQLiteContainerPass(ctx, true, false)
+	if !e.files.Ephemeral {
+		e.files.PersistSkipCache(ctx)
 	}
 	processingComplete := stats.ProcessingComplete()
 	release()

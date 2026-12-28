@@ -20,8 +20,8 @@ import (
 // provider-authoritative agent whose source file is unchanged is skipped on a
 // second full sync rather than reparsed and rewritten. Before the generic
 // providerSourceUnchangedInDB freshness check, only Claude and Cowork had a
-// pre-parse DB skip in processProviderFile, so the other migrated agents
-// (OpenHands, Cursor, Hermes, Vibe) fell through to provider.Parse + writeBatch
+// pre-parse DB skip in ProcessProviderFile, so the other migrated agents
+// (OpenHands, Cursor, Hermes, Vibe) fell through to provider.Parse + WriteBatch
 // and rewrote unchanged sessions on every full/periodic sync. Vibe is used as a
 // representative of that group.
 func TestProviderAuthoritativeUnchangedSessionSkipsOnResync(t *testing.T) {

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -142,12 +143,12 @@ func doParseDiff(ctx context.Context, cfg ParseDiffConfig) (failed bool) {
 		ArchiveContent:          appCfg.ArchiveContent,
 	})
 
-	opts := sync.ParseDiffOptions{Agents: agents, Limit: cfg.Limit}
+	opts := parsediff.Options{Agents: agents, Limit: cfg.Limit}
 	if !cfg.JSON && cli.IsTerminalWriter(cfg.stderr()) {
 		opts.Progress = parseDiffProgress(cfg.stderr())
 	}
 
-	report, err := engine.ParseDiff(ctx, opts)
+	report, err := parsediff.Run(ctx, engine, opts)
 	if err != nil {
 		cli.Fatal("parse-diff: %v", err)
 	}
@@ -186,7 +187,7 @@ func doParseDiff(ctx context.Context, cfg ParseDiffConfig) (failed bool) {
 // stderr: the stdout warning is absent under --json and easy to miss in
 // CI logs.
 func parseDiffExitFailure(
-	report *sync.ParseDiffReport, failOnChange bool, stderr io.Writer,
+	report *parsediff.Report, failOnChange bool, stderr io.Writer,
 ) bool {
 	if !failOnChange {
 		return false
@@ -284,7 +285,7 @@ func parseDiffAgentSupported(def parser.AgentDef) bool {
 // SanitizeTerminal: session content can carry ESC/OSC sequences that
 // would otherwise reach the terminal. JSON output is left raw.
 func renderParseDiffReport(
-	w io.Writer, r *sync.ParseDiffReport, dbPath, agentsLabel string,
+	w io.Writer, r *parsediff.Report, dbPath, agentsLabel string,
 	verbose bool,
 ) {
 	fmt.Fprintf(w,
@@ -343,10 +344,10 @@ func renderParseDiffReport(
 // drift — a resync rewrites them — but showing the diffs lets an
 // operator see what would change, which is the only signal available
 // when the whole run is vacuous (data version ahead of the archive).
-func renderParseDiffPendingResync(w io.Writer, sessions []sync.SessionDiff) {
-	var pending []sync.SessionDiff
+func renderParseDiffPendingResync(w io.Writer, sessions []parsediff.SessionDiff) {
+	var pending []parsediff.SessionDiff
 	for _, s := range sessions {
-		if s.Class == sync.DiffPendingResync && len(s.Fields) > 0 {
+		if s.Class == parsediff.DiffPendingResync && len(s.Fields) > 0 {
 			pending = append(pending, s)
 		}
 	}
@@ -365,10 +366,10 @@ func renderParseDiffPendingResync(w io.Writer, sessions []sync.SessionDiff) {
 // parse, with the path and error. Parse errors trip --fail-on-change,
 // so the human report must explain why a run failed; the summary count
 // alone is not actionable.
-func renderParseDiffParseErrors(w io.Writer, sessions []sync.SessionDiff) {
-	var errs []sync.SessionDiff
+func renderParseDiffParseErrors(w io.Writer, sessions []parsediff.SessionDiff) {
+	var errs []parsediff.SessionDiff
 	for _, s := range sessions {
-		if s.Class == sync.DiffParseError {
+		if s.Class == parsediff.DiffParseError {
 			errs = append(errs, s)
 		}
 	}
@@ -391,7 +392,7 @@ func renderParseDiffParseErrors(w io.Writer, sessions []sync.SessionDiff) {
 // renderParseDiffSummary prints one line per non-zero total, with
 // short explanations for the non-obvious buckets. Examined always
 // prints so an empty archive still renders a summary.
-func renderParseDiffSummary(w io.Writer, t sync.ParseDiffTotals) {
+func renderParseDiffSummary(w io.Writer, t parsediff.Totals) {
 	fmt.Fprintln(w, "Summary")
 	var rows [][]string
 	line := func(name string, n int, note string) {
@@ -445,11 +446,11 @@ func renderParseDiffFieldCounts(w io.Writer, counts map[string]int) {
 // one compact line per session, capped unless verbose; verbose
 // prints a block per session with every field diff.
 func renderParseDiffChanged(
-	w io.Writer, sessions []sync.SessionDiff, verbose bool,
+	w io.Writer, sessions []parsediff.SessionDiff, verbose bool,
 ) {
-	var changed []sync.SessionDiff
+	var changed []parsediff.SessionDiff
 	for _, s := range sessions {
-		if s.Class == sync.DiffChanged {
+		if s.Class == parsediff.DiffChanged {
 			changed = append(changed, s)
 		}
 	}
@@ -484,11 +485,11 @@ func renderParseDiffChanged(
 // be repeated against a quiescent archive. Compact by default; verbose
 // shows the masked field diffs.
 func renderParseDiffRaced(
-	w io.Writer, sessions []sync.SessionDiff, verbose bool,
+	w io.Writer, sessions []parsediff.SessionDiff, verbose bool,
 ) {
-	var raced []sync.SessionDiff
+	var raced []parsediff.SessionDiff
 	for _, s := range sessions {
-		if s.Class == sync.DiffRaced {
+		if s.Class == parsediff.DiffRaced {
 			raced = append(raced, s)
 		}
 	}
@@ -524,11 +525,11 @@ func renderParseDiffRaced(
 // rows and a full resync gives a clean baseline. Compact by default;
 // verbose shows the masked field diffs.
 func renderParseDiffIncrementalSkew(
-	w io.Writer, sessions []sync.SessionDiff, verbose bool,
+	w io.Writer, sessions []parsediff.SessionDiff, verbose bool,
 ) {
-	var skew []sync.SessionDiff
+	var skew []parsediff.SessionDiff
 	for _, s := range sessions {
-		if s.Class == sync.DiffIncrementalSkew {
+		if s.Class == parsediff.DiffIncrementalSkew {
 			skew = append(skew, s)
 		}
 	}
@@ -559,7 +560,7 @@ func renderParseDiffIncrementalSkew(
 
 // writeParseDiffCompact prints one line per session: agent, short
 // ID, and field summary.
-func writeParseDiffCompact(w io.Writer, sessions []sync.SessionDiff) {
+func writeParseDiffCompact(w io.Writer, sessions []parsediff.SessionDiff) {
 	var rows [][]string
 	for _, s := range sessions {
 		rows = append(rows, []string{
@@ -572,7 +573,7 @@ func writeParseDiffCompact(w io.Writer, sessions []sync.SessionDiff) {
 // renderParseDiffSessionVerbose prints one changed session with
 // every field diff: Field, Stored -> Parsed, Detail, and an
 // [informational] tag where applicable.
-func renderParseDiffSessionVerbose(w io.Writer, s sync.SessionDiff) {
+func renderParseDiffSessionVerbose(w io.Writer, s parsediff.SessionDiff) {
 	fmt.Fprintf(w, "  %s  %s",
 		cli.SanitizeTerminal(s.Agent), cli.SanitizeTerminal(s.SessionID))
 	if s.FilePath != "" {
@@ -597,7 +598,7 @@ func renderParseDiffSessionVerbose(w io.Writer, s sync.SessionDiff) {
 // changed-session line: the non-informational field names in diff
 // order. If every diff is informational (defensive; such sessions
 // are classified identical), the names are tagged instead.
-func parseDiffFieldSummary(fields []sync.FieldDiff) string {
+func parseDiffFieldSummary(fields []parsediff.FieldDiff) string {
 	names := make([]string, 0, len(fields))
 	for _, f := range fields {
 		if !f.Informational {

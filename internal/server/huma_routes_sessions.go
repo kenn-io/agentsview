@@ -23,6 +23,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/launch"
 	"go.kenn.io/agentsview/internal/money"
@@ -38,7 +39,6 @@ import (
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/textcut"
 )
@@ -1698,7 +1698,7 @@ func (s *Server) humaEvents(ctx context.Context, in *eventsInput) (*huma.StreamR
 			var unsub func()
 			sub, unsub = s.broadcaster.Subscribe()
 			defer unsub()
-			defer s.holdSyncInterval(syncpkg.LiveInterval)()
+			defer s.holdSyncInterval(filewatch.LiveInterval)()
 		}
 		type tick struct {
 			id     string

@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/storage"
@@ -52,7 +53,7 @@ func TestReplicaWatchCollectsScheduledHostsBeforePush(t *testing.T) {
 	defer cancel()
 	pushed := make(chan bool, 1)
 	backend := &localArchiveWriteBackend{appCfg: cfg, database: database, watchHooks: &archivePushWatchHooks{
-		startWatcher: func(config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions) (func(), func(), []string) {
+		startWatcher: func(config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions) (func(), func(), []string) {
 			return func() {}, func() {}, nil
 		},
 		newReplicaPusher: func(*syncpkg.Engine) *replicaPusher {
@@ -125,7 +126,7 @@ func TestReplicaWatchJoinsRemoteWorkerOnShutdown(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		backend := &localArchiveWriteBackend{appCfg: cfg, database: database, watchHooks: &archivePushWatchHooks{
-			startWatcher: func(config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions) (func(), func(), []string) {
+			startWatcher: func(config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions) (func(), func(), []string) {
 				return func() {}, func() {}, nil
 			},
 			newReplicaPusher: func(*syncpkg.Engine) *replicaPusher {

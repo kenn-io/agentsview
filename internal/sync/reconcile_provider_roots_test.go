@@ -117,7 +117,7 @@ func TestReconcileProviderRootsDoesNotExpandAcrossProviders(t *testing.T) {
 	require.NoError(t, os.Remove(aiderPaths[2]))
 
 	rec := &lstatRecorder{}
-	engine.lstat = rec.stat
+	engine.files.Lstat = rec.stat
 
 	require.NoError(t, engine.ReconcileProviderRoots(
 		t.Context(), parser.AgentAider, []string{aiderRoot}))

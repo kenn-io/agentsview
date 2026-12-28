@@ -9,11 +9,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -64,7 +64,7 @@ func TestWorkerCodexRawCapturePrefersPlainRollout(t *testing.T) {
 			require.True(t, ok)
 			capturer := rawcapture.New(store)
 			worker := NewWorker([]parser.Provider{provider}, capturer, NewAuditor(store, capturer, 16), nil)
-			batch := syncpkg.WatchBatch{FullSync: tc.audit, Paths: []string{compressed}}
+			batch := filewatch.WatchBatch{FullSync: tc.audit, Paths: []string{compressed}}
 			require.NoError(t, worker.HandleBatch(t.Context(), batch))
 			configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentCodex, root)
 			require.NoError(t, err)

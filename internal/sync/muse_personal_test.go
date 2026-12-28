@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const (
@@ -162,14 +164,14 @@ func TestMusePersonalSyncAllSinceIncludesIndexOnlyChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(index, []byte(strings.ReplaceAll(indexText, "16:00:00", "17:00:00")), 0o600))
 	require.NoError(t, os.Chtimes(index, info.ModTime(), info.ModTime()))
-	if _, ok := fileChangeTime(index, info); !ok {
+	if _, ok := filestat.ChangeTime(index, info); !ok {
 		t.Skip("platform does not expose file change time")
 	}
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		require.NoError(c, os.Chtimes(index, info.ModTime(), info.ModTime()))
 		indexInfo, err := os.Stat(index)
 		require.NoError(c, err)
-		changeTime, ok := fileChangeTime(index, indexInfo)
+		changeTime, ok := filestat.ChangeTime(index, indexInfo)
 		require.True(c, ok)
 		assert.GreaterOrEqual(c, changeTime, cutoff.UnixNano())
 	}, 2*time.Second, time.Millisecond)
@@ -233,10 +235,10 @@ func TestMusePersonalIndexRefreshesOnlyChangedSession(t *testing.T) {
 			require.Zero(t, stats.Failed)
 			require.Equal(t, 2, stats.Synced)
 			written := 0
-			engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
+			engine.writeBatchOverride = func(batch []sessionwrite.PendingWrite, mode sessionwrite.Mode, force bool) (int, int, int, int) {
 				written += len(batch)
-				out := engine.writeBatchWithOutcomeContext(t.Context(), batch, mode, force)
-				return out.writtenSessions, out.writtenMessages, out.failedSessions, out.cwdFiltered
+				out := engine.writer.WriteBatchContext(t.Context(), batch, mode, force)
+				return out.WrittenSessions, out.WrittenMessages, out.FailedSessions, out.CwdFiltered
 			}
 			sibling, err := database.GetMessages(t.Context(), "muse-personal:"+secondID, 0, 100, true)
 			require.NoError(t, err)

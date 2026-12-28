@@ -17,8 +17,8 @@ import (
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/storage"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestResolvePushProjects(t *testing.T) {
@@ -290,9 +290,9 @@ func TestArchiveWriteBackendPGPushWatchRetriesStartupRequiringDaemon(t *testing.
 	backend.watchHooks = &archivePushWatchHooks{
 		newLoop: func(
 			label string, debounce, interval time.Duration,
-			push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+			push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 		) (*pushLoop, func()) {
-			loop, ticker := newPushLoopWithLabel(label, debounce, interval, func(ctx context.Context, reason pushReason, batch *syncpkg.WatchBatch) error {
+			loop, ticker := newPushLoopWithLabel(label, debounce, interval, func(ctx context.Context, reason pushReason, batch *filewatch.WatchBatch) error {
 				err := push(ctx, reason, batch)
 				if errors.Is(err, errNoWritableDaemon) && !retriedWithoutDaemon {
 					retriedWithoutDaemon = true
@@ -962,7 +962,7 @@ func TestArchiveWriteBackendPGWatchBacksOffAndResets(t *testing.T) {
 			},
 			newLoop: func(
 				label string, debounce, interval time.Duration,
-				push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+				push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 			) (*pushLoop, func()) {
 				loop, ticker := newPushLoopWithLabel(label, debounce, interval, push)
 				loopRef = loop
