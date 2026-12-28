@@ -231,12 +231,12 @@ func statsWindowSQL(col string, from, to time.Time) (string, []any) {
 	from, to = from.UTC(), to.UTC()
 	instant, bound := sqliteInstant(col), sqliteInstant("?")
 	return col + " >= ? AND " + col + " <= ? AND " +
-			instant + " >= " + bound + " AND " + instant + " < " + bound, []any{
-			from.Format("2006-01-02T15:04:05"),
-			to.Format(time.RFC3339),
-			from.Format(time.RFC3339Nano),
-			to.Format(time.RFC3339Nano),
-		}
+		instant + " >= " + bound + " AND " + instant + " < " + bound, []any{
+		from.Format("2006-01-02T15:04:05"),
+		to.Format(time.RFC3339),
+		from.Format(time.RFC3339Nano),
+		to.Format(time.RFC3339Nano),
+	}
 }
 
 func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents bool) (string, []any) {
