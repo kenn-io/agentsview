@@ -1024,6 +1024,46 @@ describe("ConcurrencyTimeline", () => {
     target.remove();
   });
 
+  it.each([
+    {
+      name: "a range that starts late in a month",
+      starts: ["2026-01-28", "2026-02-02", "2026-02-09", "2026-02-16", "2026-02-23", "2026-03-02"],
+      want: ["Feb 2", "Mar 2"],
+    },
+    {
+      name: "a range that starts the day before a month's first Monday",
+      starts: ["2026-02-01", "2026-02-02", "2026-02-09", "2026-02-16", "2026-02-23", "2026-03-02"],
+      want: ["Feb 1", "Mar 2"],
+    },
+  ])("labels one week per month for $name", ({ starts, want }) => {
+    const ends = [...starts.slice(1), "2026-03-09"];
+    render(ConcurrencyTimeline, {
+      report: makeReport({
+        bucket_unit: "week",
+        bucket_seconds: 604800,
+        range_start: `${starts[0]}T00:00:00Z`,
+        range_end: "2026-03-09T00:00:00Z",
+        effective_end: "2026-03-09T00:00:00Z",
+        bucket_count: starts.length,
+        elapsed_bucket_count: starts.length,
+        buckets: starts.map((start, i) => ({
+          start: `${start}T00:00:00Z`,
+          end: `${ends[i]}T00:00:00Z`,
+          max_agents: 1,
+          user_messages: 0,
+          assistant_messages: 0,
+          agent_minutes: 5,
+          output_tokens: 0,
+          cost: testMoney(0),
+        })),
+      }),
+    });
+    const labels = Array.from(document.querySelectorAll("text.x-label")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(labels).toEqual(want);
+  });
+
   it("labels minute-unit ticks with real local times", () => {
     render(ConcurrencyTimeline, { report: minuteReport() });
     const labels = Array.from(document.querySelectorAll("text.x-label")).map(
