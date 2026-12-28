@@ -188,18 +188,6 @@ func chExcludeWithdrawnCalls(sessionIn string) string {
 		SELECT session_id, ordinal FROM messages m WHERE ` + sessionIn + ` AND NOT (` + db.NotWithdrawnSQL("m") + `))`
 }
 
-func chAnalyticsToolMessageJoin(
-	toolAlias string, model string,
-) string {
-	if model == "" {
-		return ""
-	}
-	return `
-			JOIN messages m
-				ON m.session_id = ` + toolAlias + `.session_id
-				AND m.ordinal = ` + toolAlias + `.message_ordinal AND ` + db.NotWithdrawnSQL("m")
-}
-
 func (s analyticsSQL) Autonomy(ctx context.Context, _ []string, f db.AnalyticsFilter) (map[string]int, error) {
 	known, knownArgs, unknown := chAnalyticsFactSets(f)
 
