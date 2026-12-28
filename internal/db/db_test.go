@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,6 +22,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -30,16 +31,16 @@ func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := Open(ctx, path)
+	d, err := db.Open(ctx, path)
 	require.NoError(t, err)
-	insertSession(t, d, "existing", "project", func(s *Session) { s.Cwd = "/work/later" })
+	coretest.InsertSession(t, d, "existing", "project", func(s *db.Session) { s.Cwd = "/work/later" })
 	require.NoError(t, d.Close())
 	legacy, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = legacy.ExecContext(ctx, `ALTER TABLE sessions DROP COLUMN start_cwd`)
 	require.NoError(t, err)
 	require.NoError(t, legacy.Close())
-	migrated, err := Open(ctx, path)
+	migrated, err := db.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
 	var start, cwd string
@@ -90,7 +91,7 @@ func reflectedStringField(v any, name string) string {
 
 func callUpdateSessionIncrementalCompat(
 	t *testing.T,
-	d *DB,
+	d *db.DB,
 	id string,
 	endedAt *string,
 	msgCount, userMsgCount int,
@@ -101,7 +102,7 @@ func callUpdateSessionIncrementalCompat(
 	hasTotalOutputTokens, hasPeakContextTokens bool,
 ) error {
 	t.Helper()
-	return d.UpdateSessionIncremental(t.Context(), id, IncrementalSessionUpdate{
+	return d.UpdateSessionIncremental(t.Context(), id, db.IncrementalSessionUpdate{
 		EndedAt:              endedAt,
 		MsgCount:             msgCount,
 		UserMsgCount:         userMsgCount,
@@ -195,52 +196,12 @@ func openBlockingCloseDB(
 	return pool, state.started, release
 }
 
-// requireNoError fails the test if err is not nil. Wraps testify's
-// require.NoError to preserve the legacy helper signature used throughout
-// the package.
-func requireNoError(t *testing.T, err error, msg string) {
-	t.Helper()
-	require.NoError(t, err, msg)
-}
-
-// requireErrContains fails if err is nil or doesn't contain
-// substr.
-func requireErrContains(
-	t *testing.T, err error, substr string,
-) {
-	t.Helper()
-	require.Error(t, err, "expected error, got nil")
-	assert.Contains(t, err.Error(), substr,
-		"error %q does not contain %q", err.Error(), substr)
-}
-
-const (
-	defaultMachine = "local"
-	defaultAgent   = "claude"
-
-	// Timestamp constants for test data.
-	tsZero    = "2024-01-01T00:00:00Z"
-	tsZeroS1  = "2024-01-01T00:00:01Z"
-	tsZeroS2  = "2024-01-01T00:00:02Z"
-	tsHour1   = "2024-01-01T01:00:00Z"
-	tsMidYear = "2024-06-01T10:00:00Z"
-)
-
-func testDB(tb testing.TB) *DB {
-	tb.Helper()
-	routeBenchmarkLogs(tb)
-	dir := tb.TempDir()
-	path := filepath.Join(dir, "test.db")
-	d, err := openCopiedTestDB(tb, path)
-	require.NoError(tb, err, "opening test db")
-	tb.Cleanup(func() { require.NoError(tb, d.Close()) })
-	return d
-}
+const tsZeroS2 = "2024-01-01T00:00:02Z"
 
 func TestPreparedDBSignalsSearchRepair(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	d.queueToolIndexRepair()
+	d := coretest.Open(t)
+	db.QueueToolIndexRepairForTest(d)
 	select {
 	case <-d.SearchRepairQueued():
 	default:
@@ -248,304 +209,37 @@ func TestPreparedDBSignalsSearchRepair(t *testing.T) {
 	}
 }
 
-// routeBenchmarkLogs sends the package's global log output through the
-// benchmark's own output for its duration. go test prints a benchmark's
-// name before the timed loop and its numbers after, so a log line
-// written straight to stderr in between (the slow InsertMessages
-// warning during fixture seeding on a busy runner) splits the result
-// line and the bench gate rejects the capture. Output written through
-// b.Output is printed after the result line instead. Tests are left
-// alone: parallel tests share the one global logger, so a per-test swap
-// could point it at a test that has already finished.
-func routeBenchmarkLogs(tb testing.TB) {
-	tb.Helper()
-	b, ok := tb.(*testing.B)
-	if !ok {
-		return
-	}
-	prev := log.Writer()
-	log.SetOutput(b.Output())
-	b.Cleanup(func() { log.SetOutput(prev) })
-}
-
-func testDBAtPath(t *testing.T, path, label string) *DB {
-	t.Helper()
-	d, err := openCopiedTestDB(t, path)
-	require.NoError(t, err, "opening %s", label)
-	return d
-}
-
-var (
-	testDBTemplateOnce sync.Once
-	testDBTemplatePath string
-	testDBTemplateDir  string
-	errTestDBTemplate  error
-)
-
 func TestMain(m *testing.M) {
-	// Keep the limits that tests cross with real data small.
-	walJournalSizeLimitBytes = 4 << 20
-	prLinksBackfillBatchSize = 8
-	var err error
-	testDBFixtureTempDir, err = os.MkdirTemp("", "agentsview-db-fixtures-*")
-	if err != nil {
-		panic(err)
-	}
-	if err := os.Setenv("CACHE_DIRECTORY", filepath.Join(testDBFixtureTempDir, "cache")); err != nil {
-		panic(err)
-	}
-	code := m.Run()
-	_ = os.RemoveAll(testDBFixtureTempDir)
-	os.Exit(code)
-}
-
-var testDBFixtureTempDir string
-
-func openCopiedTestDB(tb testing.TB, path string) (*DB, error) {
-	tb.Helper()
-	return openTestDBWithTemplate(tb, path, func(dst string) error {
-		return copyTestDBTemplate(tb, dst)
-	})
-}
-
-func openTestDBWithTemplate(
-	tb testing.TB, path string, copyTemplate func(string) error,
-) (*DB, error) {
-	tb.Helper()
-	if err := copyTemplate(path); err != nil {
-		// The shared template is only a setup-cost optimization.
-		// Never let a template failure poison every test in the
-		// binary; build this database from scratch instead.
-		tb.Logf("db test: template unavailable, creating %s from scratch: %v",
-			path, err)
-		for _, suffix := range []string{"", "-wal", "-shm"} {
-			_ = os.Remove(path + suffix)
-		}
-		return Open(tb.Context(), path)
-	}
-	return OpenPreparedTestDB(path)
-}
-
-func copyTestDBTemplate(tb testing.TB, dst string) error {
-	tb.Helper()
-	testDBTemplateOnce.Do(func() {
-		testDBTemplateDir = filepath.Join(testDBFixtureTempDir, "db-template")
-		errTestDBTemplate = os.MkdirAll(testDBTemplateDir, 0o700)
-		if errTestDBTemplate != nil {
-			errTestDBTemplate = fmt.Errorf(
-				"creating db template dir: %w",
-				errTestDBTemplate,
-			)
-			return
-		}
-
-		testDBTemplatePath = filepath.Join(testDBTemplateDir, "test.db")
-		var template *DB
-		template, errTestDBTemplate = Open(tb.Context(), testDBTemplatePath)
-		if errTestDBTemplate != nil {
-			errTestDBTemplate = fmt.Errorf(
-				"opening db template: %w",
-				errTestDBTemplate,
-			)
-			return
-		}
-		// Checkpointing keeps the copied template compact, but it
-		// is best-effort: the copy below carries the -wal/-shm
-		// files along, so a checkpoint that cannot finish in time
-		// (slow Windows CI runners) must not fail the build. The
-		// timeout is generous because this runs once per binary.
-		ctx, cancel := context.WithTimeout(
-			tb.Context(), 30*time.Second,
-		)
-		defer cancel()
-		if err := template.CheckpointWALTruncate(ctx); err != nil {
-			tb.Logf("db test: template wal checkpoint failed, copying wal as-is: %v",
-				err)
-		}
-		if err := template.Close(); err != nil && errTestDBTemplate == nil {
-			errTestDBTemplate = fmt.Errorf(
-				"closing db template: %w",
-				err,
-			)
-		}
-	})
-	if errTestDBTemplate != nil {
-		return errTestDBTemplate
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return fmt.Errorf("creating test db dir: %w", err)
-	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := copyTemplateDBFile(
-			testDBTemplatePath+suffix,
-			dst+suffix,
-			suffix == "",
-		); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func copyTemplateDBFile(src, dst string, required bool) error {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		if !required && errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("reading test db template %s: %w", src, err)
-	}
-	if err := os.WriteFile(dst, data, 0o600); err != nil {
-		return fmt.Errorf("writing test db copy %s: %w", dst, err)
-	}
-	return nil
-}
-
-// Ptr returns a pointer to v.
-func Ptr[T any](v T) *T { return new(v) }
-
-func insertSession(
-	tb testing.TB, d *DB, id, project string,
-	opts ...func(*Session),
-) {
-	tb.Helper()
-	s := Session{
-		ID:           id,
-		Project:      project,
-		Machine:      defaultMachine,
-		Agent:        defaultAgent,
-		MessageCount: 1,
-	}
-	for _, opt := range opts {
-		opt(&s)
-	}
-	require.NoError(tb, d.UpsertSession(tb.Context(), s), "insertSession %s", id)
-}
-
-// updateSignals is a helper that updates session signal columns
-// and fails the test on error.
-func updateSignals(
-	t *testing.T, d *DB, id string, u SessionSignalUpdate,
-) {
-	t.Helper()
-	require.NoError(t, d.UpdateSessionSignals(t.Context(), id, u),
-		"updateSignals %s", id)
-}
-
-// insertMessages is a helper that inserts messages and fails
-// the test on error.
-func insertMessages(tb testing.TB, d *DB, msgs ...Message) {
-	tb.Helper()
-	require.NoError(tb, d.InsertMessages(tb.Context(), msgs), "insertMessages")
-}
-
-// userMsg creates a user message with the given content.
-func userMsg(sid string, ordinal int, content string) Message {
-	return Message{
-		SessionID:     sid,
-		Ordinal:       ordinal,
-		Role:          "user",
-		Content:       content,
-		ContentLength: len(content),
-		Timestamp:     tsZero,
-	}
-}
-
-// asstMsg creates an assistant message with the given content.
-func asstMsg(sid string, ordinal int, content string) Message {
-	return Message{
-		SessionID:     sid,
-		Ordinal:       ordinal,
-		Role:          "assistant",
-		Content:       content,
-		ContentLength: len(content),
-		Timestamp:     tsZero,
-	}
-}
-
-// userMsgAt creates a user message with the given content and
-// timestamp.
-func userMsgAt(
-	sid string, ordinal int, content, ts string,
-) Message {
-	m := userMsg(sid, ordinal, content)
-	m.Timestamp = ts
-	return m
-}
-
-// asstMsgAt creates an assistant message with the given content
-// and timestamp.
-func asstMsgAt(
-	sid string, ordinal int, content, ts string,
-) Message {
-	m := asstMsg(sid, ordinal, content)
-	m.Timestamp = ts
-	return m
+	db.UseSmallLimitsForTest()
+	coretest.Main(m)
 }
 
 type msgBuilder struct {
 	id   string
 	ord  int
-	msgs []Message
+	msgs []db.Message
 }
 
 func (b *msgBuilder) user(content string) {
-	b.msgs = append(b.msgs, userMsg(b.id, b.ord, content))
+	b.msgs = append(b.msgs, coretest.UserMsg(b.id, b.ord, content))
 	b.ord++
 }
 
 func (b *msgBuilder) asst(content string) {
-	b.msgs = append(b.msgs, asstMsg(b.id, b.ord, content))
+	b.msgs = append(b.msgs, coretest.AsstMsg(b.id, b.ord, content))
 	b.ord++
-}
-
-// requireFTS skips the test if FTS is not available.
-func requireFTS(tb testing.TB, d *DB) {
-	tb.Helper()
-	if !d.HasFTS(tb.Context()) {
-		tb.Skip("no FTS support")
-	}
-}
-
-// requireSessionExists asserts that a session exists and returns it.
-func requireSessionExists(t *testing.T, d *DB, id string) *Session {
-	t.Helper()
-	s, err := d.GetSession(t.Context(), id)
-	require.NoError(t, err, "GetSession %q", id)
-	require.NotNil(t, s, "session %q should exist", id)
-	return s
-}
-
-// requireSessionGone asserts that a session does not exist.
-func requireSessionGone(tb testing.TB, d *DB, id string) {
-	tb.Helper()
-	s, err := d.GetSession(tb.Context(), id)
-	require.NoError(tb, err, "GetSession %q", id)
-	require.Nil(tb, s, "session %q should be gone", id)
 }
 
 func TestOpenCreatesFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "subdir", "test.db")
-	d, err := Open(t.Context(), path)
-	requireNoError(t, err, "Open")
+	d, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "Open")
 	defer d.Close()
 
 	_, err = os.Stat(path)
 	require.NoError(t, err, "db file not created")
-}
-
-func TestOpenIsolatedStartsNoWALCheckpointLoop(t *testing.T) {
-	t.Parallel()
-	d, err := OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-
-	d.checkpointMu.Lock()
-	stop := d.checkpointStop
-	d.checkpointMu.Unlock()
-	assert.Nil(t, stop)
 }
 
 func TestMigration_ResultContentColumn(t *testing.T) {
@@ -555,17 +249,17 @@ func TestMigration_ResultContentColumn(t *testing.T) {
 
 	// Create a DB with the current schema then drop the
 	// result_content column to simulate a pre-migration DB.
-	d := testDBAtPath(t, path, "initial migration db")
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d,
-		userMsg("s1", 0, "hello"),
-		Message{
+	d := coretest.OpenUnmanaged(t, path, "initial migration db")
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d,
+		coretest.UserMsg("s1", 0, "hello"),
+		db.Message{
 			SessionID:  "s1",
 			Ordinal:    1,
 			Role:       "assistant",
 			Content:    "Let me read that.",
 			HasToolUse: true,
-			ToolCalls: []ToolCall{{
+			ToolCalls: []db.ToolCall{{
 				SessionID:           "s1",
 				ToolName:            "Read",
 				Category:            "Read",
@@ -580,7 +274,7 @@ func TestMigration_ResultContentColumn(t *testing.T) {
 	// without the column to simulate a legacy schema. Session triggers
 	// read tool_calls, so the rename must not check them while it is gone.
 	conn, err := sql.Open("sqlite3", path)
-	requireNoError(t, err, "raw open")
+	coretest.RequireNoError(t, err, "raw open")
 	_, err = conn.ExecContext(t.Context(), `
 		PRAGMA legacy_alter_table=ON;
 		CREATE TABLE tool_calls_old AS
@@ -592,7 +286,7 @@ func TestMigration_ResultContentColumn(t *testing.T) {
 		DROP TABLE tool_calls;
 		ALTER TABLE tool_calls_old RENAME TO tool_calls;
 	`)
-	requireNoError(t, err, "drop result_content column")
+	coretest.RequireNoError(t, err, "drop result_content column")
 
 	// Verify column is gone and tool_calls row exists.
 	var count int
@@ -600,20 +294,20 @@ func TestMigration_ResultContentColumn(t *testing.T) {
 		`SELECT count(*) FROM pragma_table_info('tool_calls')`+
 			` WHERE name = 'result_content'`,
 	).Scan(&count)
-	requireNoError(t, err, "verify column removed")
+	coretest.RequireNoError(t, err, "verify column removed")
 	require.Equal(t, 0, count,
 		"expected result_content column to be absent")
 	var tcCount int
 	err = conn.QueryRowContext(t.Context(),
 		`SELECT count(*) FROM tool_calls`,
 	).Scan(&tcCount)
-	requireNoError(t, err, "count tool_calls pre-migration")
+	coretest.RequireNoError(t, err, "count tool_calls pre-migration")
 	require.Equal(t, 1, tcCount, "expected 1 tool_call row, got")
 	conn.Close()
 
 	// Reopen with Open() — migration should add the column.
-	d2, err := Open(t.Context(), path)
-	requireNoError(t, err, "reopen after migration")
+	d2, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "reopen after migration")
 	defer d2.Close()
 
 	// Verify column exists.
@@ -621,7 +315,7 @@ func TestMigration_ResultContentColumn(t *testing.T) {
 		`SELECT count(*) FROM pragma_table_info('tool_calls')`+
 			` WHERE name = 'result_content'`,
 	).Scan(&count)
-	requireNoError(t, err, "verify column added")
+	coretest.RequireNoError(t, err, "verify column added")
 	require.Equal(t, 1, count,
 		"expected result_content column after migration")
 
@@ -629,7 +323,7 @@ func TestMigration_ResultContentColumn(t *testing.T) {
 	msgs, err := d2.GetMessages(
 		t.Context(), "s1", 0, 100, true,
 	)
-	requireNoError(t, err, "get messages")
+	coretest.RequireNoError(t, err, "get messages")
 	require.Len(t, msgs, 2, "expected 2 messages")
 	require.Len(t, msgs[1].ToolCalls, 1, "expected 1 tool call, got")
 	tc := msgs[1].ToolCalls[0]
@@ -641,8 +335,8 @@ func TestMigration_ResultContentColumn(t *testing.T) {
 
 func TestUpgradeExportSchemaInPlaceRejectsUnrelatedSchemaGap(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	err := UpgradeExportSchemaInPlace(t.Context(), d.Path(), &SchemaUpgradeRequiredError{
+	d := coretest.Open(t)
+	err := db.UpgradeExportSchemaInPlace(t.Context(), d.Path(), &db.SchemaUpgradeRequiredError{
 		Table:  "tool_calls",
 		Column: "file_path",
 	})
@@ -655,19 +349,19 @@ func TestUpgradeExportSchemaInPlaceRejectsUnsupportedExistingTableGap(t *testing
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d := testDBAtPath(t, path, "incomplete export table db")
-	requireNoError(t, d.Close(), "close incomplete export table db")
+	d := coretest.OpenUnmanaged(t, path, "incomplete export table db")
+	coretest.RequireNoError(t, d.Close(), "close incomplete export table db")
 
 	conn, err := sql.Open("sqlite3", path)
-	requireNoError(t, err, "open incomplete export table fixture")
+	coretest.RequireNoError(t, err, "open incomplete export table fixture")
 	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER conversation_project_update`)
-	requireNoError(t, err, "remove dependent conversation trigger from incomplete fixture")
+	coretest.RequireNoError(t, err, "remove dependent conversation trigger from incomplete fixture")
 	_, err = conn.ExecContext(t.Context(),
 		`ALTER TABLE session_project_identity_snapshots DROP COLUMN git_branch`)
-	requireNoError(t, err, "remove unsupported snapshot column")
-	requireNoError(t, conn.Close(), "close incomplete export table fixture")
+	coretest.RequireNoError(t, err, "remove unsupported snapshot column")
+	coretest.RequireNoError(t, conn.Close(), "close incomplete export table fixture")
 
-	err = UpgradeExportSchemaInPlace(t.Context(), path, &SchemaUpgradeRequiredError{
+	err = db.UpgradeExportSchemaInPlace(t.Context(), path, &db.SchemaUpgradeRequiredError{
 		Table:  "session_project_identity_snapshots",
 		Column: "git_branch",
 	})
@@ -680,34 +374,34 @@ func TestMigration_ToolResultEventsTable(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
-	d := testDBAtPath(t, path, "initial migration db")
-	insertSession(t, d, "s1", "proj")
+	d := coretest.OpenUnmanaged(t, path, "initial migration db")
+	coretest.InsertSession(t, d, "s1", "proj")
 	d.Close()
 
 	conn, err := sql.Open("sqlite3", path)
-	requireNoError(t, err, "raw open")
-	legacyVersion := DataVersion - 1
+	coretest.RequireNoError(t, err, "raw open")
+	legacyVersion := db.DataVersion - 1
 	_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`
 		DROP TABLE tool_result_events;
 		PRAGMA user_version = %d;
 	`, legacyVersion))
-	requireNoError(t, err, "drop tool_result_events")
+	coretest.RequireNoError(t, err, "drop tool_result_events")
 
 	var count int
 	err = conn.QueryRowContext(t.Context(),
 		`SELECT count(*) FROM sqlite_master
 		 WHERE type = 'table' AND name = 'tool_result_events'`,
 	).Scan(&count)
-	requireNoError(t, err, "verify table removed")
+	coretest.RequireNoError(t, err, "verify table removed")
 	require.Equal(t, 0, count,
 		"expected tool_result_events table to be absent")
-	requireNoError(t, conn.Close(), "close legacy db")
+	coretest.RequireNoError(t, conn.Close(), "close legacy db")
 
-	d2, err := Open(t.Context(), path)
-	requireNoError(t, err, "reopen after migration")
+	d2, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "reopen after migration")
 	defer d2.Close()
 
-	requireSessionExists(t, d2, "s1")
+	coretest.RequireSessionExists(t, d2, "s1")
 	require.True(t, d2.NeedsResync(),
 		"expected NeedsResync()=true after data version bump")
 
@@ -715,24 +409,24 @@ func TestMigration_ToolResultEventsTable(t *testing.T) {
 		`SELECT count(*) FROM sqlite_master
 		 WHERE type = 'table' AND name = 'tool_result_events'`,
 	).Scan(&count)
-	requireNoError(t, err, "verify table exists")
+	coretest.RequireNoError(t, err, "verify table exists")
 	require.Equal(t, 1, count,
 		"expected tool_result_events table after reopen")
 }
 
 func TestInsertMessages_PreservesToolResultEvents(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s-events", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s-events", "proj")
 
-	err := d.InsertMessages(t.Context(), []Message{
+	err := d.InsertMessages(t.Context(), []db.Message{
 		{
 			SessionID:  "s-events",
 			Ordinal:    0,
 			Role:       "assistant",
 			Content:    "tool use response",
 			HasToolUse: true,
-			ToolCalls: []ToolCall{
+			ToolCalls: []db.ToolCall{
 				{
 					SessionID:           "s-events",
 					ToolName:            "wait",
@@ -740,7 +434,7 @@ func TestInsertMessages_PreservesToolResultEvents(t *testing.T) {
 					ToolUseID:           "call_wait",
 					ResultContentLength: 9,
 					ResultContent:       "latest one",
-					ResultEvents: []ToolResultEvent{
+					ResultEvents: []db.ToolResultEvent{
 						{
 							ToolUseID:         "call_wait",
 							AgentID:           "agent-1",
@@ -768,10 +462,10 @@ func TestInsertMessages_PreservesToolResultEvents(t *testing.T) {
 			},
 		},
 	})
-	requireNoError(t, err, "InsertMessages")
+	coretest.RequireNoError(t, err, "InsertMessages")
 
 	msgs, err := d.GetMessages(t.Context(), "s-events", 0, 100, true)
-	requireNoError(t, err, "GetMessages")
+	coretest.RequireNoError(t, err, "GetMessages")
 	require.Len(t, msgs, 1, "len")
 	require.Len(t, msgs[0].ToolCalls, 1, "len")
 	tc := msgs[0].ToolCalls[0]
@@ -785,35 +479,35 @@ func TestOpenRejectsNewerDataVersion(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
-	d, err := Open(t.Context(), path)
-	requireNoError(t, err, "initial open")
+	d, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "initial open")
 
 	// Simulate a newer build by setting user_version higher
 	// than our DataVersion.
-	futureVersion := DataVersion + 10
+	futureVersion := db.DataVersion + 10
 	_, err = d.Writer().Exec(t.Context(),
 		fmt.Sprintf("PRAGMA user_version = %d", futureVersion),
 	)
-	requireNoError(t, err, "set future version")
+	coretest.RequireNoError(t, err, "set future version")
 	d.Close()
 
 	// Reopen with current (lower) DataVersion.
-	d2, openErr := Open(t.Context(), path)
+	d2, openErr := db.Open(t.Context(), path)
 	require.Nil(t, d2, "newer database must not open")
 	require.Error(t, openErr, "newer database must be rejected")
 
 	var version int
 	conn, err := sql.Open("sqlite3", path)
-	requireNoError(t, err, "raw sqlite open")
+	coretest.RequireNoError(t, err, "raw sqlite open")
 	defer conn.Close()
 	err = conn.QueryRowContext(t.Context(),
 		"PRAGMA user_version",
 	).Scan(&version)
-	requireNoError(t, err, "read version")
+	coretest.RequireNoError(t, err, "read version")
 
 	assert.Equal(t, futureVersion, version,
 		"user_version should not be mutated")
-	assert.True(t, IsDataVersionTooNew(openErr),
+	assert.True(t, db.IsDataVersionTooNew(openErr),
 		"expected too-new data version error")
 }
 
@@ -823,22 +517,22 @@ func TestArchiveResyncState(t *testing.T) {
 		version                                             int
 		pending, repair, archiveOnly, needs, full, additive bool
 	}{
-		{name: "current", version: DataVersion},
-		{name: "additive", version: DataVersion - 1, additive: true},
-		{name: "additive with pending scope", version: DataVersion - 1, additive: true, pending: true, needs: true},
+		{name: "current", version: db.DataVersion},
+		{name: "additive", version: db.DataVersion - 1, additive: true},
+		{name: "additive with pending scope", version: db.DataVersion - 1, additive: true, pending: true, needs: true},
 		{name: "data stale", version: 129, needs: true, full: true},
-		{name: "scoped version", version: DataVersion - 1, needs: true},
-		{name: "scoped pending", version: DataVersion, pending: true, needs: true},
-		{name: "schema repair", version: DataVersion, repair: true, needs: true},
-		{name: "archive only", version: DataVersion - 1, archiveOnly: true, needs: true, full: true},
+		{name: "scoped version", version: db.DataVersion - 1, needs: true},
+		{name: "scoped pending", version: db.DataVersion, pending: true, needs: true},
+		{name: "schema repair", version: db.DataVersion, repair: true, needs: true},
+		{name: "archive only", version: db.DataVersion - 1, archiveOnly: true, needs: true, full: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			scopes := map[int][]parser.AgentType{DataVersion: {parser.AgentClaude}}
+			scopes := map[int][]parser.AgentType{db.DataVersion: {parser.AgentClaude}}
 			if tc.additive {
-				scopes[DataVersion] = []parser.AgentType{}
+				scopes[db.DataVersion] = []parser.AgentType{}
 			}
-			t.Cleanup(InstallDataVersionScopesForTest(scopes))
-			d := testDB(t)
+			t.Cleanup(coretest.InstallDataVersionScopesForTest(scopes))
+			d := coretest.Open(t)
 			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version=%d", tc.version))
 				if err != nil {
@@ -857,7 +551,7 @@ func TestArchiveResyncState(t *testing.T) {
 			}
 			path := d.Path()
 			require.NoError(t, d.Close())
-			needs, full, repair, err := ArchiveResyncState(t.Context(), path)
+			needs, full, repair, err := db.ArchiveResyncState(t.Context(), path)
 			require.NoError(t, err)
 			assert.Equal(t, tc.needs, needs)
 			assert.Equal(t, tc.full, full)
@@ -880,8 +574,8 @@ func TestOpenProbeErrorPropagates(t *testing.T) {
 		require.NoError(t, os.Mkdir(sub, 0o755))
 		path := filepath.Join(sub, "test.db")
 
-		d, err := Open(t.Context(), path)
-		requireNoError(t, err, "setup")
+		d, err := db.Open(t.Context(), path)
+		coretest.RequireNoError(t, err, "setup")
 		d.Close()
 
 		// Remove execute on parent dir so os.Stat fails
@@ -891,7 +585,7 @@ func TestOpenProbeErrorPropagates(t *testing.T) {
 		}
 		t.Cleanup(func() { os.Chmod(sub, 0o755) })
 
-		_, err = Open(t.Context(), path)
+		_, err = db.Open(t.Context(), path)
 		require.Error(t, err, "expected error")
 		require.ErrorIs(t, err, fs.ErrPermission,
 			"expected permission error")
@@ -903,8 +597,8 @@ func TestOpenProbeErrorPropagates(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "test.db")
 
-		d, err := Open(t.Context(), path)
-		requireNoError(t, err, "setup")
+		d, err := db.Open(t.Context(), path)
+		coretest.RequireNoError(t, err, "setup")
 		d.Close()
 
 		// Remove read on the file so os.Stat succeeds
@@ -914,7 +608,7 @@ func TestOpenProbeErrorPropagates(t *testing.T) {
 		}
 		t.Cleanup(func() { os.Chmod(path, 0o644) })
 
-		_, err = Open(t.Context(), path)
+		_, err = db.Open(t.Context(), path)
 		require.Error(t, err, "expected error")
 		assert.True(t,
 			strings.Contains(err.Error(), "checking database") ||
@@ -925,23 +619,23 @@ func TestOpenProbeErrorPropagates(t *testing.T) {
 
 func TestSessionCRUD(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	s := Session{
+	s := db.Session{
 		ID:           "test-session-1",
 		Project:      "my_project",
-		Machine:      defaultMachine,
-		Agent:        defaultAgent,
+		Machine:      coretest.DefaultMachine,
+		Agent:        coretest.DefaultAgent,
 		FirstMessage: new("Hello world"),
-		StartedAt:    new(tsZero),
-		EndedAt:      new(tsHour1),
+		StartedAt:    new(coretest.TsZero),
+		EndedAt:      new(coretest.TsHour1),
 		MessageCount: 5,
 	}
 
 	err := d.UpsertSession(t.Context(), s)
 	require.NoError(t, err, "UpsertSession")
 
-	got := requireSessionExists(t, d, "test-session-1")
+	got := coretest.RequireSessionExists(t, d, "test-session-1")
 	assert.Equal(t, "my_project", got.Project, "project")
 	assert.Equal(t, 5, got.MessageCount, "message_count")
 
@@ -949,22 +643,22 @@ func TestSessionCRUD(t *testing.T) {
 	s.MessageCount = 10
 	err = d.UpsertSession(t.Context(), s)
 	require.NoError(t, err, "UpsertSession update")
-	got = requireSessionExists(t, d, "test-session-1")
+	got = coretest.RequireSessionExists(t, d, "test-session-1")
 	assert.Equal(t, 10, got.MessageCount, "after update: message_count")
 
 	// Get nonexistent
-	requireSessionGone(t, d, "nonexistent")
+	coretest.RequireSessionGone(t, d, "nonexistent")
 }
 
 func TestUpsertSessionRefreshesParserParentSessionID(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	s := Session{
+	d := coretest.Open(t)
+	s := db.Session{
 		ID:              "kid",
 		Project:         "proj",
-		Machine:         defaultMachine,
-		Agent:           defaultAgent,
-		ParentSessionID: Ptr("first-parent"),
+		Machine:         coretest.DefaultMachine,
+		Agent:           coretest.DefaultAgent,
+		ParentSessionID: coretest.Ptr("first-parent"),
 	}
 	require.NoError(t, d.UpsertSession(t.Context(), s), "insert session")
 
@@ -981,56 +675,56 @@ func TestUpsertSessionRefreshesParserParentSessionID(t *testing.T) {
 	}
 
 	assertParserParent("first-parent")
-	s.ParentSessionID = Ptr("second-parent")
+	s.ParentSessionID = coretest.Ptr("second-parent")
 	require.NoError(t, d.UpsertSession(t.Context(), s), "update session")
 	assertParserParent("second-parent")
 }
 
 func TestMessageCRUD(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "s1", "p", func(s *db.Session) {
 		s.MessageCount = 4
 	})
 
-	m1 := userMsg("s1", 0, "Hello")
-	m2 := asstMsgAt("s1", 1, "Hi there", tsZeroS1)
-	m3 := userMsgAt("s1", 2, "Thanks", tsZeroS2)
-	m4 := userMsgAt("s1", 3, "Empty TS", "")
+	m1 := coretest.UserMsg("s1", 0, "Hello")
+	m2 := coretest.AsstMsgAt("s1", 1, "Hi there", coretest.TsZeroS1)
+	m3 := coretest.UserMsgAt("s1", 2, "Thanks", tsZeroS2)
+	m4 := coretest.UserMsgAt("s1", 3, "Empty TS", "")
 
-	insertMessages(t, d, m1, m2, m3, m4)
+	coretest.InsertMessages(t, d, m1, m2, m3, m4)
 
 	got, err := d.GetAllMessages(t.Context(), "s1")
-	requireNoError(t, err, "GetAllMessages")
+	coretest.RequireNoError(t, err, "GetAllMessages")
 	require.Len(t, got, 4, "len")
 	assert.Equal(t, "Hello", got[0].Content, "first message")
 	assert.Empty(t, got[3].Timestamp, "expected empty timestamp")
 
 	// Paginated
 	got, err = d.GetMessages(t.Context(), "s1", 1, 2, true)
-	requireNoError(t, err, "GetMessages")
+	coretest.RequireNoError(t, err, "GetMessages")
 	require.Len(t, got, 2, "len")
 	assert.Equal(t, 1, got[0].Ordinal, "first ordinal")
 
 	// Descending
 	got, err = d.GetMessages(t.Context(), "s1", 2, 10, false)
-	requireNoError(t, err, "GetMessages desc")
+	coretest.RequireNoError(t, err, "GetMessages desc")
 	require.Len(t, got, 3, "len")
 	assert.Equal(t, 2, got[0].Ordinal, "desc first ordinal")
 }
 
 func TestReplaceSessionMessages(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
+	coretest.InsertSession(t, d, "s1", "p")
 
-	insertMessages(t, d, userMsg("s1", 0, "old"))
+	coretest.InsertMessages(t, d, coretest.UserMsg("s1", 0, "old"))
 
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", []Message{
-		userMsg("s1", 0, "new1"),
-		asstMsg("s1", 1, "new2"),
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", []db.Message{
+		coretest.UserMsg("s1", 0, "new1"),
+		coretest.AsstMsg("s1", 1, "new2"),
 	}), "ReplaceSessionMessages")
 
 	got, _ := d.GetAllMessages(t.Context(), "s1")
@@ -1041,20 +735,20 @@ func TestReplaceSessionMessages(t *testing.T) {
 func TestInsertMessagesClassifiesAutomationFromUserTranscript(
 	t *testing.T,
 ) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	title := "Generated review title"
-	insertSession(t, d, "insert-review-title", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "insert-review-title", "p", func(s *db.Session) {
 		s.FirstMessage = &title
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
 
-	require.NoError(t, d.InsertMessages(ctx, []Message{
-		userMsg("insert-review-title", 0,
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
+		coretest.UserMsg("insert-review-title", 0,
 			"You are a code reviewer. Review the code changes shown below."),
-		asstMsg("insert-review-title", 1, "Review complete."),
+		coretest.AsstMsg("insert-review-title", 1, "Review complete."),
 	}), "InsertMessages")
 
 	got, err := d.GetSession(ctx, "insert-review-title")
@@ -1066,27 +760,27 @@ func TestInsertMessagesClassifiesAutomationFromUserTranscript(
 
 func TestUpsertSessionPreservesTranscriptAutomation(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	title := "Generated review title"
-	insertSession(t, d, "upsert-review-title", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "upsert-review-title", "p", func(s *db.Session) {
 		s.FirstMessage = &title
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
 
-	require.NoError(t, d.InsertMessages(ctx, []Message{
-		userMsg("upsert-review-title", 0,
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
+		coretest.UserMsg("upsert-review-title", 0,
 			"You are a code reviewer. Review the code changes shown below."),
-		asstMsg("upsert-review-title", 1, "Review complete."),
+		coretest.AsstMsg("upsert-review-title", 1, "Review complete."),
 	}), "InsertMessages")
 
-	require.NoError(t, d.UpsertSession(ctx, Session{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{
 		ID:               "upsert-review-title",
 		Project:          "p",
-		Machine:          defaultMachine,
-		Agent:            defaultAgent,
+		Machine:          coretest.DefaultMachine,
+		Agent:            coretest.DefaultAgent,
 		FirstMessage:     &title,
 		MessageCount:     2,
 		UserMessageCount: 1,
@@ -1102,10 +796,10 @@ func TestUpsertSessionPreservesTranscriptAutomation(t *testing.T) {
 
 func TestGetSessionFilePath(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	fp := "/tmp/sessions/abc.jsonl"
-	insertSession(t, d, "zencoder:abc", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "zencoder:abc", "p", func(s *db.Session) {
 		s.FilePath = &fp
 	})
 
@@ -1119,15 +813,15 @@ func TestGetSessionFilePath(t *testing.T) {
 
 func TestLinkSubagentSessionsOverridesContinuation(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Parent session with a tool call referencing a child.
-	insertSession(t, d, "parent", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "parent", "p", func(s *db.Session) {
 		s.MessageCount = 1
 	})
 	// Child session initially classified as continuation
 	// (e.g. Zencoder header parentId).
-	insertSession(t, d, "child", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "child", "p", func(s *db.Session) {
 		s.MessageCount = 1
 		parentID := "header-parent"
 		s.ParentSessionID = &parentID
@@ -1135,24 +829,24 @@ func TestLinkSubagentSessionsOverridesContinuation(t *testing.T) {
 	})
 
 	// Insert a message with a tool call that references the child.
-	m := Message{
+	m := db.Message{
 		SessionID: "parent", Ordinal: 0,
 		Role: "assistant", Content: "spawning subagent",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			ToolName:          "subagent",
 			Category:          "Task",
 			SubagentSessionID: "child",
 		}},
 	}
-	insertMessages(t, d, m)
+	coretest.InsertMessages(t, d, m)
 
 	// Link should override continuation -> subagent.
 	err := d.LinkSubagentSessions()
 	require.NoError(t, err, "LinkSubagentSessions")
 
 	sess, err := d.GetSession(t.Context(), "child")
-	requireNoError(t, err, "GetSession")
+	coretest.RequireNoError(t, err, "GetSession")
 	assert.Equal(t, "subagent", sess.RelationshipType, "relationship_type")
 	if assert.NotNil(t, sess.ParentSessionID,
 		"parent_session_id want 'parent'") {
@@ -1163,20 +857,20 @@ func TestLinkSubagentSessionsOverridesContinuation(t *testing.T) {
 
 func TestIsSystemPersisted(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "s1", "p", func(s *db.Session) {
 		s.MessageCount = 2
 	})
 
-	m1 := userMsg("s1", 0, "normal user message")
-	m2 := userMsg("s1", 1, "system injected notice")
+	m1 := coretest.UserMsg("s1", 0, "normal user message")
+	m2 := coretest.UserMsg("s1", 1, "system injected notice")
 	m2.IsSystem = true
 
-	insertMessages(t, d, m1, m2)
+	coretest.InsertMessages(t, d, m1, m2)
 
 	msgs, err := d.GetAllMessages(t.Context(), "s1")
-	requireNoError(t, err, "GetAllMessages")
+	coretest.RequireNoError(t, err, "GetAllMessages")
 	require.Len(t, msgs, 2, "len")
 	assert.False(t, msgs[0].IsSystem,
 		"msgs[0].IsSystem want false")
@@ -1187,10 +881,10 @@ func TestIsSystemPersisted(t *testing.T) {
 // setupPruneData inserts the standard sessions used by the prune
 // candidate filter tests. Each session gets real message rows so
 // the user-message subquery in FindPruneCandidates works.
-func setupPruneData(t *testing.T, d *DB) {
+func setupPruneData(t *testing.T, d *db.DB) {
 	t.Helper()
 	// s1: 2 user messages
-	insertSession(t, d, "s1", "spicytakes", func(s *Session) {
+	coretest.InsertSession(t, d, "s1", "spicytakes", func(s *db.Session) {
 		s.Agent = "mimocode"
 		s.FirstMessage = new("You are a code reviewer")
 		s.EndedAt = new("2024-01-15T00:00:00Z")
@@ -1199,9 +893,9 @@ func setupPruneData(t *testing.T, d *DB) {
 	b1 := &msgBuilder{id: "s1"}
 	b1.user("You are a code reviewer")
 	b1.user("Review this")
-	insertMessages(t, d, b1.msgs...)
+	coretest.InsertMessages(t, d, b1.msgs...)
 	// s2: 2 user messages
-	insertSession(t, d, "s2", "spicytakes", func(s *Session) {
+	coretest.InsertSession(t, d, "s2", "spicytakes", func(s *db.Session) {
 		s.FirstMessage = new("Analyze this blog post")
 		s.EndedAt = new("2024-03-01T00:00:00Z")
 		s.MessageCount = 2
@@ -1209,9 +903,9 @@ func setupPruneData(t *testing.T, d *DB) {
 	b2 := &msgBuilder{id: "s2"}
 	b2.user("Analyze this blog post")
 	b2.user("More analysis")
-	insertMessages(t, d, b2.msgs...)
+	coretest.InsertMessages(t, d, b2.msgs...)
 	// s3: 2 user messages
-	insertSession(t, d, "s3", "roborev", func(s *Session) {
+	coretest.InsertSession(t, d, "s3", "roborev", func(s *db.Session) {
 		s.Agent = "mimocode"
 		s.FirstMessage = new("You are a code reviewer")
 		s.EndedAt = new("2024-03-01T00:00:00Z")
@@ -1220,9 +914,9 @@ func setupPruneData(t *testing.T, d *DB) {
 	b3 := &msgBuilder{id: "s3"}
 	b3.user("You are a code reviewer")
 	b3.user("Check this file")
-	insertMessages(t, d, b3.msgs...)
+	coretest.InsertMessages(t, d, b3.msgs...)
 	// s4: 5 user messages + 5 assistant messages = 10 total
-	insertSession(t, d, "s4", "spicytakes", func(s *Session) {
+	coretest.InsertSession(t, d, "s4", "spicytakes", func(s *db.Session) {
 		s.FirstMessage = new("Help me refactor")
 		s.EndedAt = new("2024-06-01T00:00:00Z")
 		s.MessageCount = 10
@@ -1238,73 +932,73 @@ func setupPruneData(t *testing.T, d *DB) {
 	b4.asst("Done with step 3")
 	b4.user("Looks good")
 	b4.asst("Thanks")
-	insertMessages(t, d, b4.msgs...)
+	coretest.InsertMessages(t, d, b4.msgs...)
 }
 
 func TestFindPruneCandidates(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	setupPruneData(t, d)
-	insertSession(t, d, "trashed", "test")
+	coretest.InsertSession(t, d, "trashed", "test")
 	_, err := d.SoftDeleteSessions(t.Context(), []string{"trashed"})
 	require.NoError(t, err)
 
 	tests := []struct {
 		name   string
-		filter PruneFilter
+		filter db.PruneFilter
 		want   []string
 	}{
-		{name: "IDsExactIncludingTrash", filter: PruneFilter{IDs: []string{"s1", "s2", "trashed"}}, want: []string{"s1", "s2", "trashed"}},
-		{name: "IDsNoSuffixMatch", filter: PruneFilter{IDs: []string{"1"}}, want: []string{}},
-		{name: "IDsWithAgent", filter: PruneFilter{IDs: []string{"s1", "s2"}, Agent: "mimocode"}, want: []string{"s1"}},
+		{name: "IDsExactIncludingTrash", filter: db.PruneFilter{IDs: []string{"s1", "s2", "trashed"}}, want: []string{"s1", "s2", "trashed"}},
+		{name: "IDsNoSuffixMatch", filter: db.PruneFilter{IDs: []string{"1"}}, want: []string{}},
+		{name: "IDsWithAgent", filter: db.PruneFilter{IDs: []string{"s1", "s2"}, Agent: "mimocode"}, want: []string{"s1"}},
 		{
 			name:   "AgentOnly",
-			filter: PruneFilter{Agent: "mimocode"},
+			filter: db.PruneFilter{Agent: "mimocode"},
 			want:   []string{"s1", "s3"},
 		},
 		{
 			name:   "CombinedAgentAndProject",
-			filter: PruneFilter{Agent: "mimocode", Project: "spicy"},
+			filter: db.PruneFilter{Agent: "mimocode", Project: "spicy"},
 			want:   []string{"s1"},
 		},
 		{
 			name:   "AgentExactMatch",
-			filter: PruneFilter{Agent: "mimo"},
+			filter: db.PruneFilter{Agent: "mimo"},
 			want:   []string{},
 		},
 		{
 			name:   "ProjectSubstring",
-			filter: PruneFilter{Project: "spicy"},
+			filter: db.PruneFilter{Project: "spicy"},
 			want:   []string{"s1", "s2", "s4"},
 		},
 		{
 			name:   "MaxMessages",
-			filter: PruneFilter{MaxMessages: new(2)},
+			filter: db.PruneFilter{MaxMessages: new(2)},
 			want:   []string{"s1", "s2", "s3"},
 		},
 		{
 			name: "BeforeDate",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				Before: "2024-02-01",
 			},
 			want: []string{"s1"},
 		},
 		{
 			name: "FirstMessagePrefix",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				FirstMessage: "You are a code reviewer",
 			},
 			want: []string{"s1", "s3"},
 		},
 		{
 			name: "CombinedProjectAndMaxMessages",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				Project: "spicytakes", MaxMessages: new(2),
 			},
 			want: []string{"s1", "s2"},
 		},
 		{
 			name: "AllFiltersNoMatch",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				Project:      "spicytakes",
 				MaxMessages:  new(2),
 				Before:       "2024-02-01",
@@ -1317,9 +1011,9 @@ func TestFindPruneCandidates(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
-			requireNoError(t, err, "FindPruneCandidates")
+			coretest.RequireNoError(t, err, "FindPruneCandidates")
 
-			gotIDs := collectIDs(got)
+			gotIDs := coretest.CollectIDs(got)
 			wantSorted := make([]string, len(tt.want))
 			copy(wantSorted, tt.want)
 			slices.Sort(wantSorted)
@@ -1336,10 +1030,10 @@ func TestFindPruneCandidates(t *testing.T) {
 
 	// The "before" case also checks the specific ID returned.
 	t.Run("BeforeDateReturnsCorrectID", func(t *testing.T) {
-		got, err := d.FindPruneCandidates(t.Context(), PruneFilter{
+		got, err := d.FindPruneCandidates(t.Context(), db.PruneFilter{
 			Before: "2024-02-01",
 		})
-		requireNoError(t, err, "FindPruneCandidates")
+		coretest.RequireNoError(t, err, "FindPruneCandidates")
 		require.Len(t, got, 1, "len")
 		assert.Equal(t, "s1", got[0].ID, "got ID")
 	})
@@ -1347,14 +1041,14 @@ func TestFindPruneCandidates(t *testing.T) {
 	// File metadata returned correctly.
 	t.Run("ReturnsFileMetadata", func(t *testing.T) {
 		fp := "/path/to/file.jsonl"
-		insertSession(t, d, "s5", "test", func(s *Session) {
+		coretest.InsertSession(t, d, "s5", "test", func(s *db.Session) {
 			s.FilePath = new(fp)
 			s.FileSize = new(int64(4096))
 		})
-		got, err := d.FindPruneCandidates(t.Context(), PruneFilter{
+		got, err := d.FindPruneCandidates(t.Context(), db.PruneFilter{
 			Project: "test",
 		})
-		requireNoError(t, err, "FindPruneCandidates")
+		coretest.RequireNoError(t, err, "FindPruneCandidates")
 		require.Len(t, got, 1, "len")
 		require.NotNil(t, got[0].FilePath, "file_path")
 		assert.Equal(t, fp, *got[0].FilePath, "file_path")
@@ -1365,94 +1059,85 @@ func TestFindPruneCandidates(t *testing.T) {
 
 func TestFindPruneCandidatesIDsLongList(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	setupPruneData(t, d)
-	forceReaderVarLimit(t, d, 16)
+	coretest.ForceReaderVarLimit(t, d, 16)
 	ids := make([]string, 20)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("missing-%d", i)
 	}
 	ids[0], ids[1] = "s1", "s2"
-	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{IDs: ids})
+	got, err := d.FindPruneCandidates(t.Context(), db.PruneFilter{IDs: ids})
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"s1", "s2"}, collectIDs(got))
-}
-
-// collectIDs extracts session IDs for error messages.
-func collectIDs(sessions []Session) []string {
-	ids := make([]string, len(sessions))
-	for i, s := range sessions {
-		ids[i] = s.ID
-	}
-	return ids
+	assert.ElementsMatch(t, []string{"s1", "s2"}, coretest.CollectIDs(got))
 }
 
 func TestFindPruneCandidatesSubagents(t *testing.T) {
-	d := testDB(t)
-	for _, s := range []Session{
+	d := coretest.Open(t)
+	for _, s := range []db.Session{
 		{ID: "parent"},
 		{ID: "child", ParentSessionID: new("parent"), RelationshipType: "subagent"},
 		{ID: "nested", ParentSessionID: new("child"), RelationshipType: "subagent"},
 		{ID: "short"},
 	} {
 		require.NoError(t, d.UpsertSession(t.Context(), s))
-		insertMessages(t, d, userMsg(s.ID, 0, "prompt"))
+		coretest.InsertMessages(t, d, coretest.UserMsg(s.ID, 0, "prompt"))
 	}
-	insertMessages(t, d, userMsg("parent", 1, "follow-up"))
+	coretest.InsertMessages(t, d, coretest.UserMsg("parent", 1, "follow-up"))
 
 	for _, tt := range []struct {
 		name   string
-		filter PruneFilter
+		filter db.PruneFilter
 		want   []string
 	}{
-		{"keep nested subagents", PruneFilter{MaxMessages: new(1)}, []string{"short"}},
-		{"explicit leaf", PruneFilter{IDs: []string{"nested"}}, []string{"nested"}},
-		{"complete tree", PruneFilter{MaxMessages: new(2)}, []string{"parent", "child", "nested", "short"}},
+		{"keep nested subagents", db.PruneFilter{MaxMessages: new(1)}, []string{"short"}},
+		{"explicit leaf", db.PruneFilter{IDs: []string{"nested"}}, []string{"nested"}},
+		{"complete tree", db.PruneFilter{MaxMessages: new(2)}, []string{"parent", "child", "nested", "short"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			require.NoError(t, err)
-			assert.ElementsMatch(t, tt.want, collectIDs(got))
+			assert.ElementsMatch(t, tt.want, coretest.CollectIDs(got))
 		})
 	}
 }
 
 func TestFindPruneCandidatesMissingParent(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, id := range []string{"short", "long"} {
-		s := Session{ID: id, ParentSessionID: new("missing"), RelationshipType: "subagent"}
+		s := db.Session{ID: id, ParentSessionID: new("missing"), RelationshipType: "subagent"}
 		require.NoError(t, d.UpsertSession(t.Context(), s))
-		insertMessages(t, d, userMsg(id, 0, "prompt"))
+		coretest.InsertMessages(t, d, coretest.UserMsg(id, 0, "prompt"))
 	}
-	insertMessages(t, d, userMsg("long", 1, "follow-up"))
+	coretest.InsertMessages(t, d, coretest.UserMsg("long", 1, "follow-up"))
 
-	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{MaxMessages: new(1)})
+	got, err := d.FindPruneCandidates(t.Context(), db.PruneFilter{MaxMessages: new(1)})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"short"}, collectIDs(got))
+	assert.Equal(t, []string{"short"}, coretest.CollectIDs(got))
 }
 
 func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
-		filter PruneFilter
+		filter db.PruneFilter
 		agent  string
 		trash  bool
 		cycle  bool
 		want   []string
 	}{
-		{"complete tree", PruneFilter{Agent: "mimocode"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}},
-		{"matching trash", PruneFilter{Agent: "mimocode"}, "mimocode", true, false, []string{"parent", "child", "grandchild", "sibling"}},
-		{"other agent protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", false, false, []string{"sibling"}},
-		{"other agent trash protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", true, false, []string{"sibling"}},
-		{"project protects ancestors", PruneFilter{Agent: "mimocode", Project: "selected"}, "mimocode", false, false, []string{"sibling"}},
-		{"protected cycle terminates", PruneFilter{Agent: "mimocode"}, "claude", false, true, []string{"sibling"}},
-		{"without agent excludes trash", PruneFilter{MaxMessages: new(2)}, "mimocode", true, false, []string{"sibling"}},
-		{"without agent complete tree", PruneFilter{Before: "2026-11-02"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}},
-		{"newer descendant protects ancestors", PruneFilter{Before: "2025-01-01"}, "mimocode", false, false, []string{"sibling"}},
+		{"complete tree", db.PruneFilter{Agent: "mimocode"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}},
+		{"matching trash", db.PruneFilter{Agent: "mimocode"}, "mimocode", true, false, []string{"parent", "child", "grandchild", "sibling"}},
+		{"other agent protects ancestors", db.PruneFilter{Agent: "mimocode"}, "claude", false, false, []string{"sibling"}},
+		{"other agent trash protects ancestors", db.PruneFilter{Agent: "mimocode"}, "claude", true, false, []string{"sibling"}},
+		{"project protects ancestors", db.PruneFilter{Agent: "mimocode", Project: "selected"}, "mimocode", false, false, []string{"sibling"}},
+		{"protected cycle terminates", db.PruneFilter{Agent: "mimocode"}, "claude", false, true, []string{"sibling"}},
+		{"without agent excludes trash", db.PruneFilter{MaxMessages: new(2)}, "mimocode", true, false, []string{"sibling"}},
+		{"without agent complete tree", db.PruneFilter{Before: "2026-11-02"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}},
+		{"newer descendant protects ancestors", db.PruneFilter{Before: "2025-01-01"}, "mimocode", false, false, []string{"sibling"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := testDB(t)
-			for _, s := range []Session{
+			d := coretest.Open(t)
+			for _, s := range []db.Session{
 				{ID: "parent"},
 				{ID: "child", ParentSessionID: new("parent")},
 				{ID: "grandchild", ParentSessionID: new("child")},
@@ -1468,71 +1153,71 @@ func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 					s.EndedAt, s.FirstMessage = new("2026-01-01"), new("other prompt")
 				}
 				require.NoError(t, d.UpsertSession(t.Context(), s))
-				insertMessages(t, d, userMsg(s.ID, 0, "prompt"))
+				coretest.InsertMessages(t, d, coretest.UserMsg(s.ID, 0, "prompt"))
 			}
-			insertMessages(t, d, userMsg("grandchild", 1, "second prompt"))
+			coretest.InsertMessages(t, d, coretest.UserMsg("grandchild", 1, "second prompt"))
 			if tt.trash {
 				_, err := d.SoftDeleteSessions(t.Context(), []string{"grandchild"})
 				require.NoError(t, err)
 			}
 			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			require.NoError(t, err)
-			assert.ElementsMatch(t, tt.want, collectIDs(got))
+			assert.ElementsMatch(t, tt.want, coretest.CollectIDs(got))
 		})
 	}
 }
 
 func TestFindPruneCandidatesLikeEscaping(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "e1", "my%project", func(s *Session) {
+	coretest.InsertSession(t, d, "e1", "my%project", func(s *db.Session) {
 		s.FirstMessage = new("100% complete")
 	})
-	insertSession(t, d, "e2", "my_project", func(s *Session) {
+	coretest.InsertSession(t, d, "e2", "my_project", func(s *db.Session) {
 		s.FirstMessage = new("100% complete")
 	})
-	insertSession(t, d, "e3", "myXproject")
-	insertSession(t, d, "e4", `my\project`, func(s *Session) {
+	coretest.InsertSession(t, d, "e3", "myXproject")
+	coretest.InsertSession(t, d, "e4", `my\project`, func(s *db.Session) {
 		s.FirstMessage = new(`path\to\file`)
 	})
 
 	tests := []struct {
 		name     string
-		filter   PruneFilter
+		filter   db.PruneFilter
 		wantN    int
 		wantOnly string
 	}{
 		{
 			name: "LiteralPercent",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				Project: "%",
 			},
 			wantN: 1, wantOnly: "e1",
 		},
 		{
 			name: "LiteralUnderscore",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				Project: "_",
 			},
 			wantN: 1, wantOnly: "e2",
 		},
 		{
 			name: "PercentInFirstMessage",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				FirstMessage: "100%",
 			},
 			wantN: 2,
 		},
 		{
 			name: "BackslashInProject",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				Project: `\`,
 			},
 			wantN: 1, wantOnly: "e4",
 		},
 		{
 			name: "BackslashInFirstMessage",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				FirstMessage: `path\to`,
 			},
 			wantN: 1, wantOnly: "e4",
@@ -1542,52 +1227,52 @@ func TestFindPruneCandidatesLikeEscaping(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
-			requireNoError(t, err, "FindPruneCandidates")
+			coretest.RequireNoError(t, err, "FindPruneCandidates")
 			require.Len(t, got, tt.wantN,
-				"got %v", collectIDs(got))
+				"got %v", coretest.CollectIDs(got))
 			if tt.wantOnly != "" {
 				assert.Equal(t, tt.wantOnly, got[0].ID,
-					"got %v", collectIDs(got))
+					"got %v", coretest.CollectIDs(got))
 			}
 		})
 	}
 }
 
 func TestFindPruneCandidatesMaxMessagesSentinel(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// m1: 0 user messages
-	insertSession(t, d, "m1", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "m1", "p", func(s *db.Session) {
 		s.MessageCount = 0
 	})
 	// m2: 1 user message (default from insertSession)
-	insertSession(t, d, "m2", "p")
-	insertMessages(t, d, userMsg("m2", 0, "hello"))
+	coretest.InsertSession(t, d, "m2", "p")
+	coretest.InsertMessages(t, d, coretest.UserMsg("m2", 0, "hello"))
 	// m3: 3 user messages + 2 assistant = 5 total
-	insertSession(t, d, "m3", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "m3", "p", func(s *db.Session) {
 		s.MessageCount = 5
 	})
-	insertMessages(t, d,
-		userMsg("m3", 0, "msg1"),
-		asstMsg("m3", 1, "reply1"),
-		userMsg("m3", 2, "msg2"),
-		asstMsg("m3", 3, "reply2"),
-		userMsg("m3", 4, "msg3"),
+	coretest.InsertMessages(t, d,
+		coretest.UserMsg("m3", 0, "msg1"),
+		coretest.AsstMsg("m3", 1, "reply1"),
+		coretest.UserMsg("m3", 2, "msg2"),
+		coretest.AsstMsg("m3", 3, "reply2"),
+		coretest.UserMsg("m3", 4, "msg3"),
 	)
 
 	tests := []struct {
 		name   string
-		filter PruneFilter
+		filter db.PruneFilter
 		want   int
 	}{
 		{
 			name:   "ZeroMatchesOnlyZero",
-			filter: PruneFilter{MaxMessages: new(0)},
+			filter: db.PruneFilter{MaxMessages: new(0)},
 			want:   1,
 		},
 		{
 			name: "NilDisablesFilter",
-			filter: PruneFilter{
+			filter: db.PruneFilter{
 				Project: "p",
 			},
 			want: 3,
@@ -1597,68 +1282,68 @@ func TestFindPruneCandidatesMaxMessagesSentinel(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
-			requireNoError(t, err, "FindPruneCandidates")
+			coretest.RequireNoError(t, err, "FindPruneCandidates")
 			assert.Len(t, got, tt.want, "got")
 		})
 	}
 
 	// Additional check: MaxMessages=0 returns m1 specifically.
-	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{MaxMessages: new(0)})
-	requireNoError(t, err, "FindPruneCandidates MaxMessages=0")
+	got, err := d.FindPruneCandidates(t.Context(), db.PruneFilter{MaxMessages: new(0)})
+	coretest.RequireNoError(t, err, "FindPruneCandidates MaxMessages=0")
 	require.Len(t, got, 1, "MaxMessages 0:")
 	assert.Equal(t, "m1", got[0].ID, "MaxMessages 0")
 }
 
 func TestFindPruneCandidatesIgnoresSystemMessages(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Session with 1 real user message and 2 system user
 	// messages (Zencoder skill/finish). Only the real one
 	// should count toward MaxMessages.
-	insertSession(t, d, "zen1", "proj")
-	realMsg := userMsg("zen1", 0, "real user msg")
-	sysMsg1 := userMsg("zen1", 1, "system init")
+	coretest.InsertSession(t, d, "zen1", "proj")
+	realMsg := coretest.UserMsg("zen1", 0, "real user msg")
+	sysMsg1 := coretest.UserMsg("zen1", 1, "system init")
 	sysMsg1.IsSystem = true
-	sysMsg2 := userMsg("zen1", 2, "skill finish")
+	sysMsg2 := coretest.UserMsg("zen1", 2, "skill finish")
 	sysMsg2.IsSystem = true
-	insertMessages(t, d, realMsg, sysMsg1, sysMsg2)
+	coretest.InsertMessages(t, d, realMsg, sysMsg1, sysMsg2)
 
 	// MaxMessages=1 should include zen1 (1 real user msg).
 	got, err := d.FindPruneCandidates(t.Context(),
-		PruneFilter{MaxMessages: new(1)},
+		db.PruneFilter{MaxMessages: new(1)},
 	)
-	requireNoError(t, err, "FindPruneCandidates")
+	coretest.RequireNoError(t, err, "FindPruneCandidates")
 	require.Len(t, got, 1, "expected 1 result")
 	assert.Equal(t, "zen1", got[0].ID, "got")
 
 	// MaxMessages=0 should NOT include zen1 (it has 1 real
 	// user message).
 	got, err = d.FindPruneCandidates(t.Context(),
-		PruneFilter{MaxMessages: new(0)},
+		db.PruneFilter{MaxMessages: new(0)},
 	)
-	requireNoError(t, err, "FindPruneCandidates")
+	coretest.RequireNoError(t, err, "FindPruneCandidates")
 	require.Empty(t, got, "expected 0 results")
 }
 
 func TestDeleteSessionNonExistentNoGhostExclusion(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Deleting a non-existent ID should not create an exclusion.
-	requireNoError(t, d.DeleteSession(t.Context(), "bogus"), "DeleteSession bogus")
+	coretest.RequireNoError(t, d.DeleteSession(t.Context(), "bogus"), "DeleteSession bogus")
 	assert.False(t, d.IsSessionExcluded(t.Context(), "bogus"),
 		"bogus should not be excluded (no row deleted)")
 }
 
 func TestDeleteSessionsMixedBatchNoGhostExclusion(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "real", "p")
+	coretest.InsertSession(t, d, "real", "p")
 
 	deleted, err := d.DeleteSessions(t.Context(), []string{"real", "bogus"})
-	requireNoError(t, err, "DeleteSessions mixed")
+	coretest.RequireNoError(t, err, "DeleteSessions mixed")
 	assert.Equal(t, 1, deleted, "deleted")
 	assert.True(t, d.IsSessionExcluded(t.Context(), "real"),
 		"real should be excluded after bulk delete")
@@ -1667,14 +1352,14 @@ func TestDeleteSessionsMixedBatchNoGhostExclusion(t *testing.T) {
 }
 
 func TestGetSessionFull(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	t.Run("AllMetadata", func(t *testing.T) {
-		insertSession(t, d, "full-1", "proj", func(s *Session) {
+		coretest.InsertSession(t, d, "full-1", "proj", func(s *db.Session) {
 			s.FirstMessage = new("hello")
-			s.StartedAt = new(tsZero)
-			s.EndedAt = new(tsHour1)
+			s.StartedAt = new(coretest.TsZero)
+			s.EndedAt = new(coretest.TsHour1)
 			s.MessageCount = 5
 			s.FilePath = new("/tmp/session.jsonl")
 			s.FileSize = new(int64(2048))
@@ -1683,9 +1368,9 @@ func TestGetSessionFull(t *testing.T) {
 		})
 
 		got, err := d.GetSessionFull(ctx, "full-1")
-		requireNoError(t, err, "GetSessionFull")
+		coretest.RequireNoError(t, err, "GetSessionFull")
 		require.NotNil(t, got, "expected non-nil session")
-		want := &Session{
+		want := &db.Session{
 			ID:                 "full-1",
 			Project:            "proj",
 			MessageCount:       5,
@@ -1695,67 +1380,63 @@ func TestGetSessionFull(t *testing.T) {
 			FileHash:           new("abc123"),
 			TranscriptRevision: new("0"),
 			FirstMessage:       new("hello"),
-			StartedAt:          new(tsZero),
-			EndedAt:            new(tsHour1),
-			Machine:            defaultMachine,
-			Agent:              defaultAgent,
+			StartedAt:          new(coretest.TsZero),
+			EndedAt:            new(coretest.TsHour1),
+			Machine:            coretest.DefaultMachine,
+			Agent:              coretest.DefaultAgent,
 			Outcome:            "unknown",
 			OutcomeConfidence:  "low",
 			CreatedAt:          got.CreatedAt,
-			// Reads carry the stored relationship provenance.
-			relationshipInferred:         new(false),
-			storedParserRelationshipType: new(""),
 		}
-		if diff := cmp.Diff(want, got, cmp.AllowUnexported(Session{})); diff != "" {
+		want.SetRelationshipProvenanceForTest(false, "")
+		if diff := cmp.Diff(want, got, cmp.AllowUnexported(db.Session{})); diff != "" {
 			assert.Failf(t, "GetSessionFull mismatch", "(-want +got):\n%s", diff)
 		}
 	})
 
 	t.Run("NullMetadata", func(t *testing.T) {
-		insertSession(t, d, "full-2", "proj", func(s *Session) {
+		coretest.InsertSession(t, d, "full-2", "proj", func(s *db.Session) {
 			s.MessageCount = 1
 		})
 
 		got, err := d.GetSessionFull(ctx, "full-2")
-		requireNoError(t, err, "GetSessionFull")
+		coretest.RequireNoError(t, err, "GetSessionFull")
 		require.NotNil(t, got, "expected non-nil session")
-		want := &Session{
+		want := &db.Session{
 			ID:                 "full-2",
 			Project:            "proj",
 			MessageCount:       1,
 			TranscriptRevision: new("0"),
-			Machine:            defaultMachine,
-			Agent:              defaultAgent,
+			Machine:            coretest.DefaultMachine,
+			Agent:              coretest.DefaultAgent,
 			Outcome:            "unknown",
 			OutcomeConfidence:  "low",
 			CreatedAt:          got.CreatedAt,
-			// Reads carry the stored relationship provenance.
-			relationshipInferred:         new(false),
-			storedParserRelationshipType: new(""),
 		}
-		if diff := cmp.Diff(want, got, cmp.AllowUnexported(Session{})); diff != "" {
+		want.SetRelationshipProvenanceForTest(false, "")
+		if diff := cmp.Diff(want, got, cmp.AllowUnexported(db.Session{})); diff != "" {
 			assert.Failf(t, "GetSessionFull mismatch", "(-want +got):\n%s", diff)
 		}
 	})
 
 	t.Run("NotFound", func(t *testing.T) {
 		got, err := d.GetSessionFull(ctx, "nonexistent")
-		requireNoError(t, err, "GetSessionFull")
+		coretest.RequireNoError(t, err, "GetSessionFull")
 		assert.Nil(t, got, "expected nil session")
 	})
 }
 
 func TestDeleteSession(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
-	insertMessages(t, d, userMsg("s1", 0, "test"))
+	coretest.InsertSession(t, d, "s1", "p")
+	coretest.InsertMessages(t, d, coretest.UserMsg("s1", 0, "test"))
 
 	err := d.DeleteSession(t.Context(), "s1")
 	require.NoError(t, err, "DeleteSession")
 
-	requireSessionGone(t, d, "s1")
+	coretest.RequireSessionGone(t, d, "s1")
 
 	msgs, _ := d.GetAllMessages(t.Context(), "s1")
 	assert.Empty(t, msgs, "expected 0 messages after cascade, got")
@@ -1769,8 +1450,8 @@ func TestMigrationRace(t *testing.T) {
 	// 1. Create a current schema so concurrent Opens exercise
 	// the normal init path (old schemas are now dropped and
 	// rebuilt, making concurrent migration less interesting).
-	db1, err := Open(t.Context(), path)
-	requireNoError(t, err, "setup")
+	db1, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "setup")
 	db1.Close()
 
 	// 2. Run concurrent Open.
@@ -1794,7 +1475,7 @@ func TestMigrationRace(t *testing.T) {
 			}
 			mu.Unlock()
 
-			db, err := Open(t.Context(), path)
+			db, err := db.Open(t.Context(), path)
 			if err != nil {
 				errCh <- err
 				return
@@ -1834,8 +1515,8 @@ func TestMigrationRace(t *testing.T) {
 	require.NotEqual(t, 0, successes, "both concurrent Opens failed")
 
 	// 3. Verify schema is intact
-	dbCheck, err := Open(t.Context(), path)
-	requireNoError(t, err, "re-open")
+	dbCheck, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "re-open")
 	defer dbCheck.Close()
 
 	_, err = dbCheck.Writer().Exec(t.Context(),
@@ -1846,33 +1527,33 @@ func TestMigrationRace(t *testing.T) {
 
 func TestToolCallsInsertedWithMessages(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "s1", "p", func(s *db.Session) {
 		s.MessageCount = 2
 	})
 
-	m1 := userMsg("s1", 0, "hello")
-	m2 := asstMsg("s1", 1, "[Read: main.go]")
+	m1 := coretest.UserMsg("s1", 0, "hello")
+	m2 := coretest.AsstMsg("s1", 1, "[Read: main.go]")
 	m2.HasToolUse = true
-	m2.ToolCalls = []ToolCall{
+	m2.ToolCalls = []db.ToolCall{
 		{SessionID: "s1", ToolName: "Read", Category: "Read"},
 		{SessionID: "s1", ToolName: "Grep", Category: "Grep"},
 	}
 
-	insertMessages(t, d, m1, m2)
+	coretest.InsertMessages(t, d, m1, m2)
 
 	// Query tool_calls directly
 	rows, err := d.Reader().Query(t.Context(),
 		`SELECT message_id, session_id, tool_name, category
 		 FROM tool_calls WHERE session_id = ?
 		 ORDER BY id`, "s1")
-	requireNoError(t, err, "query tool_calls")
+	coretest.RequireNoError(t, err, "query tool_calls")
 	defer rows.Close()
 
-	var calls []ToolCall
+	var calls []db.ToolCall
 	for rows.Next() {
-		var tc ToolCall
+		var tc db.ToolCall
 		require.NoError(t, rows.Scan(
 			&tc.MessageID, &tc.SessionID,
 			&tc.ToolName, &tc.Category,
@@ -1898,16 +1579,16 @@ func TestToolCallsInsertedWithMessages(t *testing.T) {
 
 func TestToolCallsCascadeOnSessionDelete(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
+	coretest.InsertSession(t, d, "s1", "p")
 
-	m := asstMsg("s1", 0, "[Bash]")
+	m := coretest.AsstMsg("s1", 0, "[Bash]")
 	m.HasToolUse = true
-	m.ToolCalls = []ToolCall{
+	m.ToolCalls = []db.ToolCall{
 		{SessionID: "s1", ToolName: "Bash", Category: "Bash"},
 	}
-	insertMessages(t, d, m)
+	coretest.InsertMessages(t, d, m)
 
 	err := d.DeleteSession(t.Context(), "s1")
 	require.NoError(t, err, "DeleteSession")
@@ -1922,32 +1603,32 @@ func TestToolCallsCascadeOnSessionDelete(t *testing.T) {
 
 func TestReplaceSessionMessagesReplacesToolCalls(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
+	coretest.InsertSession(t, d, "s1", "p")
 
-	m := asstMsg("s1", 0, "[Read: a.go]")
+	m := coretest.AsstMsg("s1", 0, "[Read: a.go]")
 	m.HasToolUse = true
-	m.ToolCalls = []ToolCall{
+	m.ToolCalls = []db.ToolCall{
 		{SessionID: "s1", ToolName: "Read", Category: "Read"},
 	}
-	insertMessages(t, d, m)
+	coretest.InsertMessages(t, d, m)
 
 	// Replace with different tool calls
-	m2 := asstMsg("s1", 0, "[Bash]")
+	m2 := coretest.AsstMsg("s1", 0, "[Bash]")
 	m2.HasToolUse = true
-	m2.ToolCalls = []ToolCall{
+	m2.ToolCalls = []db.ToolCall{
 		{SessionID: "s1", ToolName: "Bash", Category: "Bash"},
 		{SessionID: "s1", ToolName: "Write", Category: "Write"},
 	}
-	err := d.ReplaceSessionMessages(t.Context(), "s1", []Message{m2})
+	err := d.ReplaceSessionMessages(t.Context(), "s1", []db.Message{m2})
 	require.NoError(t, err, "ReplaceSessionMessages")
 
 	var names []string
 	rows, err := d.Reader().Query(t.Context(),
 		`SELECT tool_name FROM tool_calls
 		 WHERE session_id = ? ORDER BY id`, "s1")
-	requireNoError(t, err, "query")
+	coretest.RequireNoError(t, err, "query")
 	defer rows.Close()
 	for rows.Next() {
 		var name string
@@ -1965,20 +1646,20 @@ func TestReplaceSessionMessagesReplacesToolCalls(t *testing.T) {
 
 func TestReplaceSessionMessagesReplacesToolResultEvents(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
+	coretest.InsertSession(t, d, "s1", "p")
 
-	m1 := asstMsg("s1", 0, "[Wait]")
+	m1 := coretest.AsstMsg("s1", 0, "[Wait]")
 	m1.HasToolUse = true
-	m1.ToolCalls = []ToolCall{{
+	m1.ToolCalls = []db.ToolCall{{
 		SessionID:           "s1",
 		ToolName:            "wait",
 		Category:            "Other",
 		ToolUseID:           "call_wait",
 		ResultContent:       "old result",
 		ResultContentLength: len("old result"),
-		ResultEvents: []ToolResultEvent{{
+		ResultEvents: []db.ToolResultEvent{{
 			ToolUseID:     "call_wait",
 			AgentID:       "agent-1",
 			Source:        "wait_output",
@@ -1988,18 +1669,18 @@ func TestReplaceSessionMessagesReplacesToolResultEvents(t *testing.T) {
 			EventIndex:    0,
 		}},
 	}}
-	insertMessages(t, d, m1)
+	coretest.InsertMessages(t, d, m1)
 
-	m2 := asstMsg("s1", 0, "[Wait]")
+	m2 := coretest.AsstMsg("s1", 0, "[Wait]")
 	m2.HasToolUse = true
-	m2.ToolCalls = []ToolCall{{
+	m2.ToolCalls = []db.ToolCall{{
 		SessionID:           "s1",
 		ToolName:            "wait",
 		Category:            "Other",
 		ToolUseID:           "call_wait",
 		ResultContent:       "new result",
 		ResultContentLength: len("new result"),
-		ResultEvents: []ToolResultEvent{{
+		ResultEvents: []db.ToolResultEvent{{
 			ToolUseID:     "call_wait",
 			AgentID:       "agent-1",
 			Source:        "wait_output",
@@ -2009,11 +1690,11 @@ func TestReplaceSessionMessagesReplacesToolResultEvents(t *testing.T) {
 			EventIndex:    0,
 		}},
 	}}
-	err := d.ReplaceSessionMessages(t.Context(), "s1", []Message{m2})
+	err := d.ReplaceSessionMessages(t.Context(), "s1", []db.Message{m2})
 	require.NoError(t, err, "ReplaceSessionMessages")
 
 	msgs, err := d.GetAllMessages(t.Context(), "s1")
-	requireNoError(t, err, "GetAllMessages")
+	coretest.RequireNoError(t, err, "GetAllMessages")
 	require.Len(t, msgs, 1, "messages len =")
 	require.Len(t, msgs[0].ToolCalls, 1, "tool calls len =")
 	tc := msgs[0].ToolCalls[0]
@@ -2026,16 +1707,16 @@ func TestReplaceSessionMessagesReplacesToolResultEvents(t *testing.T) {
 		"SELECT COUNT(*) FROM tool_result_events WHERE session_id = ?",
 		"s1",
 	).Scan(&count)
-	requireNoError(t, err, "count tool_result_events")
+	coretest.RequireNoError(t, err, "count tool_result_events")
 	require.Equal(t, 1, count, "tool_result_events count")
 }
 
 func TestToolCallsNoToolCalls(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
-	insertMessages(t, d, userMsg("s1", 0, "hello"))
+	coretest.InsertSession(t, d, "s1", "p")
+	coretest.InsertMessages(t, d, coretest.UserMsg("s1", 0, "hello"))
 
 	var count int
 	require.NoError(t, d.Reader().QueryRow(t.Context(),
@@ -2047,24 +1728,24 @@ func TestToolCallsNoToolCalls(t *testing.T) {
 
 func TestToolCallsMixedSessionsOverlappingOrdinals(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
-	insertSession(t, d, "s2", "p")
+	coretest.InsertSession(t, d, "s1", "p")
+	coretest.InsertSession(t, d, "s2", "p")
 
 	// Both sessions have ordinal 0 with tool calls
-	m1 := asstMsg("s1", 0, "[Read]")
+	m1 := coretest.AsstMsg("s1", 0, "[Read]")
 	m1.HasToolUse = true
-	m1.ToolCalls = []ToolCall{
+	m1.ToolCalls = []db.ToolCall{
 		{SessionID: "s1", ToolName: "Read", Category: "Read"},
 	}
-	m2 := asstMsg("s2", 0, "[Bash]")
+	m2 := coretest.AsstMsg("s2", 0, "[Bash]")
 	m2.HasToolUse = true
-	m2.ToolCalls = []ToolCall{
+	m2.ToolCalls = []db.ToolCall{
 		{SessionID: "s2", ToolName: "Bash", Category: "Bash"},
 	}
 
-	insertMessages(t, d, m1, m2)
+	coretest.InsertMessages(t, d, m1, m2)
 
 	// Verify each tool_call.message_id joins to the correct
 	// session: Read→s1, Bash→s2.
@@ -2073,7 +1754,7 @@ func TestToolCallsMixedSessionsOverlappingOrdinals(t *testing.T) {
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		ORDER BY tc.tool_name`)
-	requireNoError(t, err, "query")
+	coretest.RequireNoError(t, err, "query")
 	defer rows.Close()
 
 	type row struct {
@@ -2101,36 +1782,18 @@ func TestToolCallsMixedSessionsOverlappingOrdinals(t *testing.T) {
 	assert.Equal(t, "s1", got[1].msgSession, "Read msgSession")
 }
 
-func TestResolveToolCallsPanicsOnLengthMismatch(t *testing.T) {
-	t.Parallel()
-	defer func() {
-		r := recover()
-		require.NotNil(t, r, "expected panic, got none")
-		msg, ok := r.(string)
-		assert.True(t, ok && strings.Contains(msg, "resolveToolCalls"),
-			"unexpected panic value: %v", r)
-	}()
-
-	msgs := []Message{
-		{SessionID: "s1", Ordinal: 0, Role: "user"},
-		{SessionID: "s1", Ordinal: 1, Role: "assistant"},
-	}
-	ids := []int64{1} // length mismatch
-	resolveToolCalls(msgs, ids)
-}
-
 func TestToolCallNewColumns(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s1",
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "[Read: main.go]",
 		ContentLength: 15,
-		Timestamp:     tsZero,
-		ToolCalls: []ToolCall{{
+		Timestamp:     coretest.TsZero,
+		ToolCalls: []db.ToolCall{{
 			SessionID:           "s1",
 			ToolName:            "Read",
 			Category:            "Read",
@@ -2146,7 +1809,7 @@ func TestToolCallNewColumns(t *testing.T) {
         SELECT tool_use_id, input_json, result_content_length
         FROM tool_calls WHERE session_id = 's1'
     `).Scan(&toolUseID, &inputJSON, &resultLen)
-	requireNoError(t, err, "query tool_calls")
+	coretest.RequireNoError(t, err, "query tool_calls")
 	require.True(t, toolUseID.Valid, "tool_use_id valid")
 	assert.Equal(t, "toolu_abc", toolUseID.String, "tool_use_id")
 	require.True(t, inputJSON.Valid, "input_json valid")
@@ -2157,16 +1820,16 @@ func TestToolCallNewColumns(t *testing.T) {
 
 func TestToolCallSkillName(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s1",
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "[Skill: superpowers:brainstorming]",
 		ContentLength: 34,
-		Timestamp:     tsZero,
-		ToolCalls: []ToolCall{{
+		Timestamp:     coretest.TsZero,
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "Skill",
 			Category:  "Tool",
@@ -2180,24 +1843,24 @@ func TestToolCallSkillName(t *testing.T) {
 	err := d.Reader().QueryRow(t.Context(), `
         SELECT skill_name FROM tool_calls WHERE session_id = 's1'
     `).Scan(&skillName)
-	requireNoError(t, err, "query")
+	coretest.RequireNoError(t, err, "query")
 	require.True(t, skillName.Valid, "skill_name valid")
 	assert.Equal(t, "superpowers:brainstorming", skillName.String, "skill_name")
 }
 
 func TestGetMessagesReturnsToolCalls(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s1",
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "[Skill: superpowers:brainstorming]",
 		ContentLength: 34,
-		Timestamp:     tsZero,
+		Timestamp:     coretest.TsZero,
 		HasToolUse:    true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID:           "s1",
 			ToolName:            "Skill",
 			Category:            "Tool",
@@ -2211,7 +1874,7 @@ func TestGetMessagesReturnsToolCalls(t *testing.T) {
 	msgs, err := d.GetMessages(
 		t.Context(), "s1", 0, 100, true,
 	)
-	requireNoError(t, err, "GetMessages")
+	coretest.RequireNoError(t, err, "GetMessages")
 	require.Len(t, msgs, 1, "len")
 	require.Len(t, msgs[0].ToolCalls, 1, "got")
 	tc := msgs[0].ToolCalls[0]
@@ -2226,15 +1889,15 @@ func TestGetMessagesReturnsToolCalls(t *testing.T) {
 // included, while sync rewrites the session.
 func TestMessageSnapshotIgnoresLaterWrites(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d,
-		Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "s1", Ordinal: 0, Role: "assistant", Content: "first",
-			Timestamp: tsZero, HasToolUse: true,
-			ToolCalls: []ToolCall{{SessionID: "s1", ToolName: "Read", Category: "Read", ToolUseID: "toolu_1"}},
+			Timestamp: coretest.TsZero, HasToolUse: true,
+			ToolCalls: []db.ToolCall{{SessionID: "s1", ToolName: "Read", Category: "Read", ToolUseID: "toolu_1"}},
 		},
-		Message{SessionID: "s1", Ordinal: 1, Role: "user", Content: "second", Timestamp: tsZero},
+		db.Message{SessionID: "s1", Ordinal: 1, Role: "user", Content: "second", Timestamp: coretest.TsZero},
 	)
 	snapshot, err := d.BeginMessageSnapshot(t.Context())
 	require.NoError(t, err)
@@ -2244,10 +1907,10 @@ func TestMessageSnapshotIgnoresLaterWrites(t *testing.T) {
 	require.Len(t, first, 1)
 	require.Len(t, first[0].ToolCalls, 1)
 
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", []Message{
-		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "rewritten", Timestamp: tsZero},
-		{SessionID: "s1", Ordinal: 1, Role: "user", Content: "rewritten too", Timestamp: tsZero},
-		{SessionID: "s1", Ordinal: 2, Role: "user", Content: "added", Timestamp: tsZero},
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", []db.Message{
+		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "rewritten", Timestamp: coretest.TsZero},
+		{SessionID: "s1", Ordinal: 1, Role: "user", Content: "rewritten too", Timestamp: coretest.TsZero},
+		{SessionID: "s1", Ordinal: 2, Role: "user", Content: "added", Timestamp: coretest.TsZero},
 	}))
 
 	rest, err := snapshot.GetMessages(t.Context(), "s1", 1, 100, true)
@@ -2261,19 +1924,19 @@ func TestMessageSnapshotIgnoresLaterWrites(t *testing.T) {
 
 func TestToolCallResultContent(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
-	sess := Session{
+	database := coretest.Open(t)
+	sess := db.Session{
 		ID: "sess-rc", Project: "p", Machine: "m", Agent: "claude",
 	}
 	err := database.UpsertSession(t.Context(), sess)
 	require.NoError(t, err, "upsert")
-	msgs := []Message{
+	msgs := []db.Message{
 		{
 			SessionID: "sess-rc",
 			Ordinal:   0,
 			Role:      "assistant",
 			Content:   "ok",
-			ToolCalls: []ToolCall{
+			ToolCalls: []db.ToolCall{
 				{
 					SessionID:     "sess-rc",
 					ToolName:      "Bash",
@@ -2299,22 +1962,22 @@ func TestToolCallResultContent(t *testing.T) {
 
 func TestGetAllMessagesReturnsToolCallsAcrossBatches(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
-	total := attachToolCallBatchSize + 25
-	msgs := make([]Message, 0, total)
+	total := db.AttachToolCallBatchSizeForTest + 25
+	msgs := make([]db.Message, 0, total)
 	for i := range total {
 		content := fmt.Sprintf("[Read: file-%d.txt]", i)
-		msgs = append(msgs, Message{
+		msgs = append(msgs, db.Message{
 			SessionID:     "s1",
 			Ordinal:       i,
 			Role:          "assistant",
 			Content:       content,
 			ContentLength: len(content),
-			Timestamp:     tsZero,
+			Timestamp:     coretest.TsZero,
 			HasToolUse:    true,
-			ToolCalls: []ToolCall{{
+			ToolCalls: []db.ToolCall{{
 				SessionID: "s1",
 				ToolName:  "Read",
 				Category:  "Read",
@@ -2322,10 +1985,10 @@ func TestGetAllMessagesReturnsToolCallsAcrossBatches(t *testing.T) {
 			}},
 		})
 	}
-	insertMessages(t, d, msgs...)
+	coretest.InsertMessages(t, d, msgs...)
 
 	got, err := d.GetAllMessages(t.Context(), "s1")
-	requireNoError(t, err, "GetAllMessages")
+	coretest.RequireNoError(t, err, "GetAllMessages")
 	require.Len(t, got, total, "got")
 
 	for i := range total {
@@ -2339,17 +2002,17 @@ func TestGetAllMessagesReturnsToolCallsAcrossBatches(t *testing.T) {
 
 func TestToolCallSubagentSessionID(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s1",
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "[Task: implement feature]",
 		ContentLength: 24,
-		Timestamp:     tsZero,
+		Timestamp:     coretest.TsZero,
 		HasToolUse:    true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID:         "s1",
 			ToolName:          "Task",
 			Category:          "Tool",
@@ -2364,7 +2027,7 @@ func TestToolCallSubagentSessionID(t *testing.T) {
 		SELECT subagent_session_id
 		FROM tool_calls WHERE session_id = 's1'
 	`).Scan(&subagentID)
-	requireNoError(t, err, "query tool_calls")
+	coretest.RequireNoError(t, err, "query tool_calls")
 	require.True(t, subagentID.Valid, "subagent_session_id valid")
 	assert.Equal(t, "agent-abc123", subagentID.String,
 		"subagent_session_id")
@@ -2373,23 +2036,23 @@ func TestToolCallSubagentSessionID(t *testing.T) {
 	msgs, err := d.GetMessages(
 		t.Context(), "s1", 0, 100, true,
 	)
-	requireNoError(t, err, "GetMessages")
+	coretest.RequireNoError(t, err, "GetMessages")
 	require.Len(t, msgs, 1, "len")
 	require.Len(t, msgs[0].ToolCalls, 1, "got")
 	tc := msgs[0].ToolCalls[0]
 	assert.Equal(t, "agent-abc123", tc.SubagentSessionID, "SubagentSessionID")
 
 	// Verify empty SubagentSessionID stores as NULL
-	insertSession(t, d, "s2", "proj")
-	insertMessages(t, d, Message{
+	coretest.InsertSession(t, d, "s2", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s2",
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "[Read: main.go]",
 		ContentLength: 15,
-		Timestamp:     tsZero,
+		Timestamp:     coretest.TsZero,
 		HasToolUse:    true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s2",
 			ToolName:  "Read",
 			Category:  "Read",
@@ -2402,7 +2065,7 @@ func TestToolCallSubagentSessionID(t *testing.T) {
 		SELECT subagent_session_id
 		FROM tool_calls WHERE session_id = 's2'
 	`).Scan(&nullSubagent)
-	requireNoError(t, err, "query tool_calls s2")
+	coretest.RequireNoError(t, err, "query tool_calls s2")
 	assert.False(t, nullSubagent.Valid,
 		"expected NULL subagent_session_id for s2, got %q",
 		nullSubagent.String)
@@ -2410,17 +2073,17 @@ func TestToolCallSubagentSessionID(t *testing.T) {
 
 func TestSetToolCallSubagentSession(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s1",
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "[Task: implement feature]",
 		ContentLength: 24,
-		Timestamp:     tsZero,
+		Timestamp:     coretest.TsZero,
 		HasToolUse:    true,
-		ToolCalls: []ToolCall{
+		ToolCalls: []db.ToolCall{
 			{
 				SessionID: "s1",
 				ToolName:  "Task",
@@ -2437,37 +2100,37 @@ func TestSetToolCallSubagentSession(t *testing.T) {
 		},
 	})
 
-	requireNoError(t, d.SetToolCallSubagentSession(t.Context(), "s1", "toolu_task1", "agent-new"), "set subagent session")
+	coretest.RequireNoError(t, d.SetToolCallSubagentSession(t.Context(), "s1", "toolu_task1", "agent-new"), "set subagent session")
 
 	rows, err := d.Reader().Query(t.Context(), `
 		SELECT tool_use_id, COALESCE(subagent_session_id, '')
 		FROM tool_calls
 		WHERE session_id = 's1'
 		ORDER BY tool_use_id`)
-	requireNoError(t, err, "query tool_calls")
+	coretest.RequireNoError(t, err, "query tool_calls")
 	defer rows.Close()
 
 	got := map[string]string{}
 	for rows.Next() {
 		var toolUseID, subagent string
-		requireNoError(t, rows.Scan(&toolUseID, &subagent), "scan tool_calls")
+		coretest.RequireNoError(t, rows.Scan(&toolUseID, &subagent), "scan tool_calls")
 		got[toolUseID] = subagent
 	}
-	requireNoError(t, rows.Err(), "rows")
+	coretest.RequireNoError(t, rows.Err(), "rows")
 	assert.Equal(t, "agent-new", got["toolu_task1"], "toolu_task1 subagent")
 	assert.Equal(t, "agent-existing", got["toolu_task2"], "toolu_task2 subagent")
 }
 
 func TestWriteSessionIncrementalBlocksLinkedResultContent(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "Agent",
 			Category:  "Task",
@@ -2480,10 +2143,10 @@ func TestWriteSessionIncrementalBlocksLinkedResultContent(t *testing.T) {
 	require.NotNil(t, before.TranscriptRevision)
 	assert.Equal(t, "1", *before.TranscriptRevision)
 
-	update := IncrementalSessionUpdate{
+	update := db.IncrementalSessionUpdate{
 		MsgCount:    1,
 		NextOrdinal: 1,
-		SubagentLinks: []ToolCallSubagentLink{{
+		SubagentLinks: []db.ToolCallSubagentLink{{
 			ToolUseID:         "toolu_blocked",
 			SubagentSessionID: "agent-child",
 			ResultContent:     "secret result",
@@ -2528,14 +2191,14 @@ func TestWriteSessionIncrementalBlocksLinkedResultContent(t *testing.T) {
 // subagent linkage, and no-op for unknown tool_use ids.
 func TestWriteSessionIncrementalResultOnlyLink(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID:         "s1",
 			ToolName:          "Task",
 			Category:          "Task",
@@ -2549,10 +2212,10 @@ func TestWriteSessionIncrementalResultOnlyLink(t *testing.T) {
 		}},
 	})
 
-	update := IncrementalSessionUpdate{
+	update := db.IncrementalSessionUpdate{
 		MsgCount:    1,
 		NextOrdinal: 1,
-		SubagentLinks: []ToolCallSubagentLink{{
+		SubagentLinks: []db.ToolCallSubagentLink{{
 			ToolUseID:        "toolu_bash",
 			ResultContent:    "late result",
 			ResultContentLen: len("late result"),
@@ -2592,14 +2255,14 @@ func TestWriteSessionIncrementalResultOnlyLink(t *testing.T) {
 
 func TestWriteSessionIncrementalToolCallResultUpdate(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "exec_command",
 			Category:  "Bash",
@@ -2607,13 +2270,13 @@ func TestWriteSessionIncrementalToolCallResultUpdate(t *testing.T) {
 		}},
 	})
 
-	update := IncrementalSessionUpdate{
+	update := db.IncrementalSessionUpdate{
 		MsgCount:    1,
 		NextOrdinal: 1,
-		ToolCallResultUpdates: []ToolCallResultUpdate{{
+		ToolCallResultUpdates: []db.ToolCallResultUpdate{{
 			ToolUseID: "call_cmd",
-			Position:  ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
-			Events: []ToolResultEvent{{
+			Position:  db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
+			Events: []db.ToolResultEvent{{
 				ToolUseID:     "call_cmd",
 				Source:        "function_call_output",
 				Content:       "command finished",
@@ -2674,15 +2337,15 @@ func TestWriteSessionIncrementalToolCallResultUpdate(t *testing.T) {
 
 func TestWriteSessionIncrementalTargetsDuplicateCallIDOccurrence(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 	for ordinal := range 2 {
-		insertMessages(t, d, Message{
+		coretest.InsertMessages(t, d, db.Message{
 			SessionID:  "s1",
 			Ordinal:    ordinal,
 			Role:       "assistant",
 			HasToolUse: true,
-			ToolCalls: []ToolCall{{
+			ToolCalls: []db.ToolCall{{
 				SessionID: "s1",
 				ToolName:  "exec_command",
 				Category:  "Bash",
@@ -2691,15 +2354,15 @@ func TestWriteSessionIncrementalTargetsDuplicateCallIDOccurrence(t *testing.T) {
 		})
 	}
 
-	write := func(position ToolCallPosition, content string) {
+	write := func(position db.ToolCallPosition, content string) {
 		t.Helper()
-		_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+		_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 			MsgCount:    2,
 			NextOrdinal: 2,
-			ToolCallResultUpdates: []ToolCallResultUpdate{{
+			ToolCallResultUpdates: []db.ToolCallResultUpdate{{
 				ToolUseID: "reused-call",
 				Position:  position,
-				Events: []ToolResultEvent{{
+				Events: []db.ToolResultEvent{{
 					ToolUseID:     "reused-call",
 					Source:        "function_call_output",
 					Content:       content,
@@ -2710,7 +2373,7 @@ func TestWriteSessionIncrementalTargetsDuplicateCallIDOccurrence(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	write(ToolCallPosition{MessageOrdinal: 1, CallIndex: 0}, "second")
+	write(db.ToolCallPosition{MessageOrdinal: 1, CallIndex: 0}, "second")
 
 	msgs, err := d.GetAllMessages(t.Context(), "s1")
 	require.NoError(t, err)
@@ -2728,7 +2391,7 @@ func TestWriteSessionIncrementalTargetsDuplicateCallIDOccurrence(t *testing.T) {
 		  AND call_index = ?`, "s1", 1, 0).Scan(&eventCount))
 	assert.Equal(t, 1, eventCount)
 
-	write(ToolCallPosition{MessageOrdinal: 0, CallIndex: 0}, "first")
+	write(db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0}, "first")
 	var stateOccurrences int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT COUNT(DISTINCT printf('%d/%d', message_ordinal, call_index))
@@ -2740,14 +2403,14 @@ func TestWriteSessionIncrementalTargetsDuplicateCallIDOccurrence(t *testing.T) {
 
 func TestWriteSessionIncrementalLateResultAndCommittedUsageAreAtomic(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "exec_command",
 			Category:  "Bash",
@@ -2755,20 +2418,20 @@ func TestWriteSessionIncrementalLateResultAndCommittedUsageAreAtomic(t *testing.
 		}},
 	})
 
-	update := IncrementalSessionUpdate{
+	update := db.IncrementalSessionUpdate{
 		MsgCount:    1,
 		NextOrdinal: 1,
-		ToolCallResultUpdates: []ToolCallResultUpdate{{
+		ToolCallResultUpdates: []db.ToolCallResultUpdate{{
 			ToolUseID: "call_cmd",
-			Position:  ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
-			Events: []ToolResultEvent{{
+			Position:  db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
+			Events: []db.ToolResultEvent{{
 				ToolUseID:     "call_cmd",
 				Source:        "function_call_output",
 				Content:       "command finished",
 				ContentLength: len("command finished"),
 			}},
 		}},
-		MessageTokenUsageUpdates: []MessageTokenUsageUpdate{{
+		MessageTokenUsageUpdates: []db.MessageTokenUsageUpdate{{
 			Ordinal:          0,
 			TokenUsage:       jsontext.Value(`{"input_tokens":100000,"output_tokens":250}`),
 			ContextTokens:    100000,
@@ -2813,14 +2476,14 @@ func TestWriteSessionIncrementalLateResultAndCommittedUsageAreAtomic(t *testing.
 
 func TestWriteSessionIncrementalResultEventIndexesAreMonotonic(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "exec_command",
 			Category:  "Bash",
@@ -2829,13 +2492,13 @@ func TestWriteSessionIncrementalResultEventIndexesAreMonotonic(t *testing.T) {
 	})
 
 	for _, content := range []string{"first output", "second output"} {
-		_, werr := d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+		_, werr := d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 			MsgCount:    1,
 			NextOrdinal: 1,
-			ToolCallResultUpdates: []ToolCallResultUpdate{{
+			ToolCallResultUpdates: []db.ToolCallResultUpdate{{
 				ToolUseID: "call_cmd",
-				Position:  ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
-				Events: []ToolResultEvent{{
+				Position:  db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
+				Events: []db.ToolResultEvent{{
 					ToolUseID:     "call_cmd",
 					Source:        "function_call_output",
 					Content:       content,
@@ -2876,14 +2539,14 @@ func TestWriteSessionIncrementalResultEventIndexesAreMonotonic(t *testing.T) {
 
 func TestWriteSessionIncrementalBlockedResultKeepsLength(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "exec_command",
 			Category:  "Bash",
@@ -2891,14 +2554,14 @@ func TestWriteSessionIncrementalBlockedResultKeepsLength(t *testing.T) {
 		}},
 	})
 
-	_, werr := d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+	_, werr := d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 		MsgCount:                1,
 		NextOrdinal:             1,
 		BlockedResultCategories: map[string]bool{"Bash": true},
-		ToolCallResultUpdates: []ToolCallResultUpdate{{
+		ToolCallResultUpdates: []db.ToolCallResultUpdate{{
 			ToolUseID: "call_cmd",
-			Position:  ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
-			Events: []ToolResultEvent{
+			Position:  db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
+			Events: []db.ToolResultEvent{
 				{
 					AgentID:       "a",
 					ToolUseID:     "call_cmd",
@@ -2940,14 +2603,14 @@ func TestWriteSessionIncrementalBlockedResultKeepsLength(t *testing.T) {
 // reflecting the original raw output size.
 func TestWriteSessionIncrementalBlockedResultKeepsRawLengthWithControlChars(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "exec_command",
 			Category:  "Bash",
@@ -2956,14 +2619,14 @@ func TestWriteSessionIncrementalBlockedResultKeepsRawLengthWithControlChars(t *t
 	})
 
 	const raw = "before\x00after\x1b[31mred\u0085done"
-	_, werr := d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+	_, werr := d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 		MsgCount:                1,
 		NextOrdinal:             1,
 		BlockedResultCategories: map[string]bool{"Bash": true},
-		ToolCallResultUpdates: []ToolCallResultUpdate{{
+		ToolCallResultUpdates: []db.ToolCallResultUpdate{{
 			ToolUseID: "call_cmd",
-			Position:  ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
-			Events: []ToolResultEvent{{
+			Position:  db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
+			Events: []db.ToolResultEvent{{
 				ToolUseID:     "call_cmd",
 				Source:        "function_call_output",
 				Content:       raw,
@@ -2999,14 +2662,14 @@ func TestWriteSessionIncrementalBlockedResultKeepsRawLengthWithControlChars(t *t
 // Distinct blocked outputs retain provider identity even at equal byte lengths.
 func TestWriteSessionIncrementalBlockedResultsDedupByRawContentAcrossBatches(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "exec_command",
 			Category:  "Bash",
@@ -3015,14 +2678,14 @@ func TestWriteSessionIncrementalBlockedResultsDedupByRawContentAcrossBatches(t *
 	})
 	write := func(content string) {
 		t.Helper()
-		_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+		_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 			MsgCount:                1,
 			NextOrdinal:             1,
 			BlockedResultCategories: map[string]bool{"Bash": true},
-			ToolCallResultUpdates: []ToolCallResultUpdate{{
+			ToolCallResultUpdates: []db.ToolCallResultUpdate{{
 				ToolUseID: "call_cmd",
-				Position:  ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
-				Events: []ToolResultEvent{{
+				Position:  db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
+				Events: []db.ToolResultEvent{{
 					ToolUseID:     "call_cmd",
 					Source:        "function_call_output",
 					Content:       content,
@@ -3071,14 +2734,14 @@ func TestWriteSessionIncrementalBlockedResultsDedupByRawContentAcrossBatches(t *
 
 func TestBackfillToolCallAgentStateTracksFirstAndLatest(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
 		HasToolUse: true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "exec_command",
 			Category:  "Bash",
@@ -3090,8 +2753,8 @@ func TestBackfillToolCallAgentStateTracksFirstAndLatest(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	for i, content := range []string{"old", "mid", "new"} {
-		event := ToolResultEvent{Content: content}
-		PrepareToolResultEvent(&event)
+		event := db.ToolResultEvent{Content: content}
+		db.PrepareToolResultEvent(&event)
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO tool_result_events
 				(session_id, tool_call_message_ordinal, call_index, tool_use_id,
@@ -3104,8 +2767,8 @@ func TestBackfillToolCallAgentStateTracksFirstAndLatest(t *testing.T) {
 		)
 		require.NoError(t, err)
 	}
-	require.NoError(t, backfillToolCallAgentStateTx(t.Context(),
-		tx, "s1", ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
+	require.NoError(t, db.BackfillToolCallAgentStateTxForTest(t.Context(),
+		tx, "s1", db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0},
 	))
 	require.NoError(t, tx.Commit())
 
@@ -3121,7 +2784,7 @@ func TestBackfillToolCallAgentStateTracksFirstAndLatest(t *testing.T) {
 	require.NoError(t, err)
 	tx, err = d.Writer().Begin(t.Context())
 	require.NoError(t, err)
-	require.NoError(t, EnsureToolCallAgentStateTx(t.Context(), tx, "s1", ToolCallPosition{}))
+	require.NoError(t, db.EnsureToolCallAgentStateTx(t.Context(), tx, "s1", db.ToolCallPosition{}))
 	require.NoError(t, tx.Commit())
 	var evidence int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT latest_evidence_event_index FROM tool_call_occurrence_agent_state WHERE session_id='s1'").Scan(&evidence))
@@ -3133,19 +2796,19 @@ func TestBackfillToolCallAgentStateTracksFirstAndLatest(t *testing.T) {
 
 func TestReplaceSessionContentDiffClearsStaleAgentState(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	msgs := []Message{{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	msgs := []db.Message{{
 		SessionID: "s1", Ordinal: 0, Role: "assistant", Content: "running",
-		HasToolUse: true, ToolCalls: []ToolCall{{
+		HasToolUse: true, ToolCalls: []db.ToolCall{{
 			SessionID: "s1", ToolName: "exec_command",
 			Category: "Bash", ToolUseID: "call_1",
 		}},
 	}}
-	require.NoError(t, d.ReplaceSessionContent(t.Context(), "s1", msgs, SessionSignalUpdate{}, nil))
-	_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
-		MsgCount: 1, NextOrdinal: 1, ToolCallResultUpdates: []ToolCallResultUpdate{{
-			ToolUseID: "call_1", Position: ToolCallPosition{}, Events: []ToolResultEvent{
+	require.NoError(t, d.ReplaceSessionContent(t.Context(), "s1", msgs, db.SessionSignalUpdate{}, nil))
+	_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
+		MsgCount: 1, NextOrdinal: 1, ToolCallResultUpdates: []db.ToolCallResultUpdate{{
+			ToolUseID: "call_1", Position: db.ToolCallPosition{}, Events: []db.ToolResultEvent{
 				{ToolUseID: "call_1", AgentID: "a", Content: "a1"},
 				{ToolUseID: "call_1", AgentID: "b", Content: "b1"},
 			},
@@ -3153,11 +2816,11 @@ func TestReplaceSessionContentDiffClearsStaleAgentState(t *testing.T) {
 	})
 	require.NoError(t, err)
 	msgs[0].Content = "done"
-	require.NoError(t, d.ReplaceSessionContent(t.Context(), "s1", msgs, SessionSignalUpdate{}, nil))
-	_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
-		MsgCount: 1, NextOrdinal: 1, ToolCallResultUpdates: []ToolCallResultUpdate{{
-			ToolUseID: "call_1", Position: ToolCallPosition{},
-			Events: []ToolResultEvent{{ToolUseID: "call_1", AgentID: "a", Content: "a2"}},
+	require.NoError(t, d.ReplaceSessionContent(t.Context(), "s1", msgs, db.SessionSignalUpdate{}, nil))
+	_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
+		MsgCount: 1, NextOrdinal: 1, ToolCallResultUpdates: []db.ToolCallResultUpdate{{
+			ToolUseID: "call_1", Position: db.ToolCallPosition{},
+			Events: []db.ToolResultEvent{{ToolUseID: "call_1", AgentID: "a", Content: "a2"}},
 		}},
 	})
 	require.NoError(t, err)
@@ -3174,10 +2837,10 @@ func TestReplaceSessionContentDiffClearsStaleAgentState(t *testing.T) {
 // carries no verdict.
 func TestClaudeLinearParseRoundTrip(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	linear := true
-	sess := Session{
+	sess := db.Session{
 		ID:                "s-linear",
 		Project:           "proj",
 		Machine:           "local",
@@ -3200,7 +2863,7 @@ func TestClaudeLinearParseRoundTrip(t *testing.T) {
 		"verdict-free upsert must keep the stored flag")
 	assert.True(t, *info.ClaudeLinearParse)
 
-	legacy := Session{
+	legacy := db.Session{
 		ID:       "s-legacy",
 		Project:  "proj",
 		Machine:  "local",
@@ -3215,8 +2878,8 @@ func TestClaudeLinearParseRoundTrip(t *testing.T) {
 
 func TestCheckFTSModuleLoadsDoesNotReadContent(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
+	d := coretest.Open(t)
+	coretest.RequireFTS(t, d)
 	w := d.Writer()
 	// Make any content scan fail, while leaving the FTS index available.
 	_, err := w.Exec(t.Context(), `DROP VIEW message_search_content;
@@ -3224,18 +2887,18 @@ func TestCheckFTSModuleLoadsDoesNotReadContent(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(t.Context(), "SELECT 1 FROM messages_fts LIMIT 1")
 	require.Error(t, err)
-	require.NoError(t, d.checkFTSModuleLoads(t.Context(), w))
+	require.NoError(t, db.CheckFTSModuleLoadsForTest(d, t.Context(), w))
 	assert.True(t, d.HasFTS(t.Context()), "FTS index should remain available without the content view")
 }
 
 func TestOpenRejectsArchiveWhoseFTSModuleIsUnavailable(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "Open with fts5 available")
-	requireFTS(t, d)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, userMsg("s1", 0, "indexed text"))
+	coretest.RequireFTS(t, d)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, coretest.UserMsg("s1", 0, "indexed text"))
 	require.NoError(t, d.Close())
 
 	// An archive created by an fts5 build stores messages_fts as
@@ -3244,7 +2907,7 @@ func TestOpenRejectsArchiveWhoseFTSModuleIsUnavailable(t *testing.T) {
 	// a trigger fires ("no such module: fts5"). This process cannot drop
 	// its own fts5 module, so point the stored definition at a module
 	// name nothing registers; SQLite reports the same failure mode.
-	raw, err := sql.Open("sqlite3", MakeDSN(path, false))
+	raw, err := sql.Open("sqlite3", db.MakeDSN(path, false))
 	require.NoError(t, err)
 	for _, stmt := range []string{
 		"PRAGMA writable_schema=ON",
@@ -3258,7 +2921,7 @@ func TestOpenRejectsArchiveWhoseFTSModuleIsUnavailable(t *testing.T) {
 	}
 	require.NoError(t, raw.Close())
 
-	_, err = Open(t.Context(), path)
+	_, err = db.Open(t.Context(), path)
 	require.Error(t, err, "Open must refuse an archive whose FTS index this executable cannot load")
 	require.ErrorContains(t, err, "no such module: fts5_absent")
 	require.ErrorContains(t, err, "-tags fts5")
@@ -3266,20 +2929,20 @@ func TestOpenRejectsArchiveWhoseFTSModuleIsUnavailable(t *testing.T) {
 
 func TestOpenConfiguresWALJournalSizeLimit(t *testing.T) {
 	t.Parallel()
-	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
 	var got int64
 	err = d.Writer().QueryRow(t.Context(), "PRAGMA journal_size_limit").Scan(&got)
-	requireNoError(t, err, "PRAGMA journal_size_limit")
-	assert.Equal(t, int64(walJournalSizeLimitBytes), got)
+	coretest.RequireNoError(t, err, "PRAGMA journal_size_limit")
+	assert.Equal(t, int64(db.WALJournalSizeLimitBytesForTest()), got)
 }
 
 func TestCanceledWriterShrinksReusedWAL(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
@@ -3288,53 +2951,43 @@ func TestCanceledWriterShrinksReusedWAL(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(t.Context(), "CREATE TABLE wal_size_test (data BLOB)")
 	require.NoError(t, err)
-	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (zeroblob(?))", 2*walJournalSizeLimitBytes)
+	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (zeroblob(?))", 2*db.WALJournalSizeLimitBytesForTest())
 	require.NoError(t, err)
 	info, err := os.Stat(path + "-wal")
 	require.NoError(t, err)
-	require.Greater(t, info.Size(), int64(walJournalSizeLimitBytes))
+	require.Greater(t, info.Size(), int64(db.WALJournalSizeLimitBytesForTest()))
 
 	_, err = w.Exec(t.Context(), "PRAGMA wal_checkpoint(PASSIVE)")
 	require.NoError(t, err)
-	cancelWriterTransaction(t, d)
+	coretest.CancelWriterTransaction(t, d)
 	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (x'01')")
 	require.NoError(t, err)
 	info, err = os.Stat(path + "-wal")
 	require.NoError(t, err)
-	assert.LessOrEqual(t, info.Size(), int64(walJournalSizeLimitBytes))
-}
-
-func cancelWriterTransaction(t *testing.T, d *DB) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	tx, err := d.Writer().BeginTx(ctx, nil)
-	require.NoError(t, err)
-	_, err = tx.ExecContext(ctx, "CREATE TEMP TABLE canceled_write_test (value INTEGER)")
-	require.NoError(t, err)
-	cancel()
+	assert.LessOrEqual(t, info.Size(), int64(db.WALJournalSizeLimitBytesForTest()))
 }
 
 func TestCheckpointWALTruncate(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := Open(t.Context(), path)
-	requireNoError(t, err, "Open")
+	d, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "Open")
 	defer d.Close()
 
 	_, err = d.Writer().Exec(t.Context(), `PRAGMA wal_autocheckpoint=0`)
-	requireNoError(t, err, "disable wal autocheckpoint")
+	coretest.RequireNoError(t, err, "disable wal autocheckpoint")
 
 	for i := range 100 {
-		insertSession(t, d, fmt.Sprintf("wal-session-%03d", i), "proj")
+		coretest.InsertSession(t, d, fmt.Sprintf("wal-session-%03d", i), "proj")
 	}
 	require.FileExists(t, path+"-wal")
 
 	err = d.CheckpointWALTruncateWithRetry(t.Context())
-	requireNoError(t, err, "CheckpointWALTruncateWithRetry")
+	coretest.RequireNoError(t, err, "CheckpointWALTruncateWithRetry")
 
 	if info, err := os.Stat(path + "-wal"); err == nil {
-		assert.LessOrEqual(t, info.Size(), int64(walJournalSizeLimitBytes))
+		assert.LessOrEqual(t, info.Size(), int64(db.WALJournalSizeLimitBytesForTest()))
 	} else {
 		require.True(t, os.IsNotExist(err), "stat wal: %v", err)
 	}
@@ -3344,30 +2997,30 @@ func TestReopen(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := Open(t.Context(), path)
-	requireNoError(t, err, "Open")
+	d, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "Open")
 	defer d.Close()
 
 	// Insert data before reopen.
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, userMsg("s1", 0, "hello"))
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, coretest.UserMsg("s1", 0, "hello"))
 
 	err = d.Reopen()
 	require.NoError(t, err, "Reopen")
 
 	// Data should still be accessible after reopen.
-	got := requireSessionExists(t, d, "s1")
+	got := coretest.RequireSessionExists(t, d, "s1")
 	assert.Equal(t, "proj", got.Project, "project")
 
 	msgs, err := d.GetAllMessages(t.Context(), "s1")
-	requireNoError(t, err, "GetAllMessages")
+	coretest.RequireNoError(t, err, "GetAllMessages")
 	require.Len(t, msgs, 1, "messages = %v, want [hello]", msgs)
 	assert.Equal(t, "hello", msgs[0].Content,
 		"messages = %v, want [hello]", msgs)
 
 	// Writes should work after reopen.
-	insertSession(t, d, "s2", "proj2")
-	requireSessionExists(t, d, "s2")
+	coretest.InsertSession(t, d, "s2", "proj2")
+	coretest.RequireSessionExists(t, d, "s2")
 }
 
 func TestReopenAfterSwap(t *testing.T) {
@@ -3377,15 +3030,15 @@ func TestReopenAfterSwap(t *testing.T) {
 	tempPath := filepath.Join(dir, "temp.db")
 
 	// Create original DB with data.
-	origDB, err := Open(t.Context(), origPath)
-	requireNoError(t, err, "Open orig")
+	origDB, err := db.Open(t.Context(), origPath)
+	coretest.RequireNoError(t, err, "Open orig")
 	defer origDB.Close()
-	insertSession(t, origDB, "old-session", "old-proj")
+	coretest.InsertSession(t, origDB, "old-session", "old-proj")
 
 	// Create temp DB with different data.
-	tempDB, err := Open(t.Context(), tempPath)
-	requireNoError(t, err, "Open temp")
-	insertSession(t, tempDB, "new-session", "new-proj")
+	tempDB, err := db.Open(t.Context(), tempPath)
+	coretest.RequireNoError(t, err, "Open temp")
+	coretest.InsertSession(t, tempDB, "new-session", "new-proj")
 	tempDB.Close()
 
 	// Close connections before rename (Windows-safe flow).
@@ -3407,15 +3060,15 @@ func TestReopenAfterSwap(t *testing.T) {
 	require.NoError(t, err, "Reopen")
 
 	// Original DB handle should now see the new data.
-	requireSessionGone(t, origDB, "old-session")
-	got := requireSessionExists(t, origDB, "new-session")
+	coretest.RequireSessionGone(t, origDB, "old-session")
+	got := coretest.RequireSessionExists(t, origDB, "new-session")
 	assert.Equal(t, "new-proj", got.Project, "project")
 }
 
 func TestCloseConnections(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	// Close connections.
 	err := d.CloseConnections(t.Context())
@@ -3442,15 +3095,15 @@ func TestCloseRenameReopen(t *testing.T) {
 	tempPath := filepath.Join(dir, "temp.db")
 
 	// Create original with old data.
-	origDB, err := Open(t.Context(), origPath)
-	requireNoError(t, err, "Open orig")
+	origDB, err := db.Open(t.Context(), origPath)
+	coretest.RequireNoError(t, err, "Open orig")
 	defer origDB.Close()
-	insertSession(t, origDB, "old", "old-proj")
+	coretest.InsertSession(t, origDB, "old", "old-proj")
 
 	// Create replacement with new data.
-	tempDB, err := Open(t.Context(), tempPath)
-	requireNoError(t, err, "Open temp")
-	insertSession(t, tempDB, "new", "new-proj")
+	tempDB, err := db.Open(t.Context(), tempPath)
+	coretest.RequireNoError(t, err, "Open temp")
+	coretest.InsertSession(t, tempDB, "new", "new-proj")
 	tempDB.Close()
 
 	// Simulate the ResyncAll sequence:
@@ -3467,8 +3120,8 @@ func TestCloseRenameReopen(t *testing.T) {
 	require.NoError(t, err, "Reopen")
 
 	// Verify swap succeeded.
-	requireSessionGone(t, origDB, "old")
-	got := requireSessionExists(t, origDB, "new")
+	coretest.RequireSessionGone(t, origDB, "old")
+	got := coretest.RequireSessionExists(t, origDB, "new")
 	assert.Equal(t, "new-proj", got.Project, "project")
 }
 
@@ -3477,10 +3130,10 @@ func TestCloseRecoveryOnRenameFail(t *testing.T) {
 	dir := t.TempDir()
 	origPath := filepath.Join(dir, "orig.db")
 
-	origDB, err := Open(t.Context(), origPath)
-	requireNoError(t, err, "Open orig")
+	origDB, err := db.Open(t.Context(), origPath)
+	coretest.RequireNoError(t, err, "Open orig")
 	defer origDB.Close()
-	insertSession(t, origDB, "s1", "proj")
+	coretest.InsertSession(t, origDB, "s1", "proj")
 
 	// Close connections as ResyncAll would.
 	err = origDB.CloseConnections(t.Context())
@@ -3503,8 +3156,8 @@ func TestCloseRecoveryOnRenameFail(t *testing.T) {
 
 func TestConcurrentReadsWhileReopen(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	// Spin up readers that continuously query.
 	ctx, cancel := context.WithCancel(t.Context())
@@ -3545,8 +3198,8 @@ func TestConcurrentReadsWhileReopen(t *testing.T) {
 
 func TestExportedReaderAcquiredBeforeReopenStaysUsable(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	reader := d.Reader()
 	for range 2 {
@@ -3563,13 +3216,11 @@ func TestExportedReaderAcquiredBeforeReopenStaysUsable(t *testing.T) {
 }
 
 func TestReopenDoesNotBlockNewReadsWhileClosingRetiredPool(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	blockingPool, closeStarted, releaseClose := openBlockingCloseDB(t)
-	d.ConnMu.Lock()
-	d.retired = append(d.retired, blockingPool)
-	d.ConnMu.Unlock()
+	d.RetirePoolForTest(blockingPool)
 
 	reopenDone := make(chan error, 1)
 	go func() {
@@ -3605,8 +3256,8 @@ func TestReopenDoesNotBlockNewReadsWhileClosingRetiredPool(t *testing.T) {
 
 func TestRepeatedReopenBoundsRetiredPools(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	// Reopen many times; retired pools from earlier rounds
 	// should be closed by subsequent reopens, keeping only
@@ -3618,9 +3269,7 @@ func TestRepeatedReopenBoundsRetiredPools(t *testing.T) {
 
 	// After 20 reopens the retired slice should hold at most
 	// the last pair (2 entries), not 40.
-	d.Mu.Lock()
-	n := len(d.retired)
-	d.Mu.Unlock()
+	n := d.RetiredPoolCountForTest()
 	assert.LessOrEqual(t, n, 2,
 		"retired pool count = %d, want <= 2", n)
 
@@ -3632,8 +3281,8 @@ func TestRepeatedReopenBoundsRetiredPools(t *testing.T) {
 
 func TestCloseConnectionsBlocksConcurrentReopen(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	rows, err := d.Reader().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
@@ -3695,14 +3344,14 @@ func TestCloseConnectionsBlocksConcurrentReopen(t *testing.T) {
 
 func TestPauseReadsHoldsQueriesAcrossCloseAndReopen(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	closed := make(chan struct{})
 	allowReopen := make(chan struct{})
 	swapDone := make(chan error, 1)
 	go func() {
-		swapDone <- d.WithArchiveSwap(t.Context(), func(swap *ArchiveSwap) error {
+		swapDone <- d.WithArchiveSwap(t.Context(), func(swap *db.ArchiveSwap) error {
 			if err := swap.Close(t.Context()); err != nil {
 				return err
 			}
@@ -3724,7 +3373,7 @@ func TestPauseReadsHoldsQueriesAcrossCloseAndReopen(t *testing.T) {
 	// A live read blocks while connections are closed and completes against the
 	// replacement pool as soon as Reopen installs it.
 	type readResult struct {
-		session *Session
+		session *db.Session
 		err     error
 	}
 	readDone := make(chan readResult, 1)
@@ -3759,8 +3408,8 @@ func TestPauseReadsHoldsQueriesAcrossCloseAndReopen(t *testing.T) {
 
 func TestCloseWriterWaitsForInFlightWriterQuery(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	rows, err := d.Writer().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
@@ -3796,12 +3445,10 @@ func TestCloseWriterWaitsForInFlightWriterQuery(t *testing.T) {
 }
 
 func TestCloseWriterDrainTimeoutIsAnError(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
-	prev := closeDrainTimeout
-	closeDrainTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { closeDrainTimeout = prev })
+	t.Cleanup(db.SetCloseDrainTimeoutForTest(100 * time.Millisecond))
 
 	rows, err := d.Writer().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
@@ -3836,12 +3483,10 @@ func TestCloseWriterDrainTimeoutIsAnError(t *testing.T) {
 // restores service; the undrained pool stays retained, and a later CloseWriter
 // still refuses to succeed until that connection actually drains.
 func TestReopenWriterAfterFailedCloseRestoresWrites(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
-	prev := closeDrainTimeout
-	closeDrainTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { closeDrainTimeout = prev })
+	t.Cleanup(db.SetCloseDrainTimeoutForTest(100 * time.Millisecond))
 
 	rows, err := d.Writer().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
@@ -3850,10 +3495,10 @@ func TestReopenWriterAfterFailedCloseRestoresWrites(t *testing.T) {
 	require.Error(t, d.CloseWriter(),
 		"CloseWriter must fail while a writer connection is held")
 	require.ErrorIs(t, d.Update(t.Context(), func(*sql.Tx) error { return nil }),
-		ErrWriterClosed, "the barrier stays active after the failed close")
+		db.ErrWriterClosed, "the barrier stays active after the failed close")
 
 	require.NoError(t, d.ReopenWriter(), "ReopenWriter")
-	insertSession(t, d, "s2", "proj")
+	coretest.InsertSession(t, d, "s2", "proj")
 
 	// The retained pool still holds a live connection: a later CloseWriter
 	// must keep failing so ownership is never released alongside it.
@@ -3869,12 +3514,10 @@ func TestReopenWriterAfterFailedCloseRestoresWrites(t *testing.T) {
 }
 
 func TestCloseConnectionsDrainTimeoutIsAnError(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
-	prev := closeDrainTimeout
-	closeDrainTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { closeDrainTimeout = prev })
+	t.Cleanup(db.SetCloseDrainTimeoutForTest(100 * time.Millisecond))
 
 	rows, err := d.Reader().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
@@ -3906,12 +3549,10 @@ func TestCloseConnectionsDrainTimeoutIsAnError(t *testing.T) {
 }
 
 func TestCloseDrainsUndrainedPoolsBeforeSuccess(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
-	prev := closeDrainTimeout
-	closeDrainTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { closeDrainTimeout = prev })
+	t.Cleanup(db.SetCloseDrainTimeoutForTest(100 * time.Millisecond))
 
 	rows, err := d.Writer().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
@@ -3941,12 +3582,10 @@ func TestCloseDrainsUndrainedPoolsBeforeSuccess(t *testing.T) {
 }
 
 func TestCloseDrainTimeoutIsAnError(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
-	prev := closeDrainTimeout
-	closeDrainTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { closeDrainTimeout = prev })
+	t.Cleanup(db.SetCloseDrainTimeoutForTest(100 * time.Millisecond))
 
 	rows, err := d.Reader().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
@@ -3967,8 +3606,8 @@ func TestCloseDrainTimeoutIsAnError(t *testing.T) {
 
 func TestCloseAfterCloseConnectionsReopen(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	// CloseConnections + Reopen is the normal resync lifecycle.
 	err := d.CloseConnections(t.Context())
@@ -3985,18 +3624,18 @@ func TestCloseAfterCloseConnectionsReopen(t *testing.T) {
 
 func TestInsertSessionIfAbsentDoesNotOverwriteRealSession(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// A real session already synced from source files.
-	insertSession(t, d, "s1", "agentsview", func(s *Session) {
+	coretest.InsertSession(t, d, "s1", "agentsview", func(s *db.Session) {
 		s.Machine = "laptop"
 		s.MessageCount = 7
 	})
 
 	now := "2026-01-01T00:00:00Z"
 	first := "Recall import placeholder for s1"
-	placeholder := Session{
+	placeholder := db.Session{
 		ID: "s1", Project: "agentsview", Machine: "recall-import",
 		FirstMessage: &first, DisplayName: &first,
 		StartedAt: &now, EndedAt: &now, MessageCount: 0,
@@ -4023,18 +3662,18 @@ func TestInsertSessionIfAbsentDoesNotOverwriteRealSession(t *testing.T) {
 
 func TestInsertSessionIfAbsentRejectsTrashedSession(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// A real session that the user later trashed (soft-deleted).
-	insertSession(t, d, "s1", "agentsview", func(s *Session) {
+	coretest.InsertSession(t, d, "s1", "agentsview", func(s *db.Session) {
 		s.MessageCount = 7
 	})
 	require.NoError(t, d.SoftDeleteSession(ctx, "s1"))
 
 	now := "2026-01-01T00:00:00Z"
 	first := "Recall import placeholder for s1"
-	placeholder := Session{
+	placeholder := db.Session{
 		ID: "s1", Project: "agentsview", Machine: "recall-import",
 		FirstMessage: &first, DisplayName: &first,
 		StartedAt: &now, EndedAt: &now, MessageCount: 0,
@@ -4044,7 +3683,7 @@ func TestInsertSessionIfAbsentRejectsTrashedSession(t *testing.T) {
 	// A trashed row satisfies ON CONFLICT DO NOTHING, so without the guard the
 	// import would silently attach to a hidden session. It must be rejected.
 	err := d.InsertSessionIfAbsent(ctx, placeholder)
-	require.ErrorIs(t, err, ErrSessionTrashed)
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
 
 	// The session stays trashed; the placeholder did not resurrect it.
 	var deletedAt sql.NullString
@@ -4056,7 +3695,7 @@ func TestInsertSessionIfAbsentRejectsTrashedSession(t *testing.T) {
 
 func TestDeleteSyncStateByPrefix(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	require.NoError(t, d.SetSyncState(t.Context(), "legacy_last_push_at", "t1"))
 	require.NoError(t, d.SetSyncState(t.Context(), "legacy_last_push_at:work", "t2"))
@@ -4080,7 +3719,7 @@ func TestDeleteSyncStateByPrefix(t *testing.T) {
 
 func TestDeleteSyncStateByPrefixEscapesLikeMetacharacters(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Keys containing literal LIKE metacharacters (% and _) must only match
 	// as literal characters, not as wildcards: a prefix of "a_b" must not
@@ -4101,27 +3740,27 @@ func TestDeleteSyncStateByPrefixEscapesLikeMetacharacters(t *testing.T) {
 
 func TestDeleteSessionExcludes(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
+	coretest.InsertSession(t, d, "s1", "p")
 
 	err := d.DeleteSession(t.Context(), "s1")
 	require.NoError(t, err, "DeleteSession")
 
 	// Session should be gone.
-	requireSessionGone(t, d, "s1")
+	coretest.RequireSessionGone(t, d, "s1")
 
 	// Session should be excluded.
 	assert.True(t, d.IsSessionExcluded(t.Context(), "s1"),
 		"session should be excluded after permanent delete")
 
 	// UpsertSession should return ErrSessionExcluded.
-	err = d.UpsertSession(t.Context(), Session{
+	err = d.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "p", Machine: "m", Agent: "claude",
 	})
-	require.ErrorIs(t, err, ErrSessionExcluded,
+	require.ErrorIs(t, err, db.ErrSessionExcluded,
 		"UpsertSession = %v, want ErrSessionExcluded", err)
-	requireSessionGone(t, d, "s1")
+	coretest.RequireSessionGone(t, d, "s1")
 }
 
 func TestVibeCanonicalDeleteExcludesFallbackAlias(t *testing.T) {
@@ -4130,14 +3769,14 @@ func TestVibeCanonicalDeleteExcludesFallbackAlias(t *testing.T) {
 		id         string
 		filePath   string
 		fallbackID string
-		delete     func(*testing.T, *DB, string) error
+		delete     func(*testing.T, *db.DB, string) error
 	}{
 		{
 			name:       "single delete",
 			id:         "vibe:abc123def-0000-0000-0000-000000000000",
 			filePath:   "/tmp/vibe/session_20260616_083518_abc123/messages.jsonl",
 			fallbackID: "vibe:session_20260616_083518_abc123",
-			delete: func(t *testing.T, d *DB, id string) error {
+			delete: func(t *testing.T, d *db.DB, id string) error {
 				t.Helper()
 
 				return d.DeleteSession(t.Context(), id)
@@ -4148,7 +3787,7 @@ func TestVibeCanonicalDeleteExcludesFallbackAlias(t *testing.T) {
 			id:         "host~vibe:abc123def-0000-0000-0000-000000000000",
 			filePath:   "host:/remote/vibe/session_20260616_083518_abc123/messages.jsonl",
 			fallbackID: "host~vibe:session_20260616_083518_abc123",
-			delete: func(t *testing.T, d *DB, id string) error {
+			delete: func(t *testing.T, d *db.DB, id string) error {
 				t.Helper()
 
 				return d.DeleteSession(t.Context(), id)
@@ -4159,10 +3798,10 @@ func TestVibeCanonicalDeleteExcludesFallbackAlias(t *testing.T) {
 			id:         "vibe:abc123def-0000-0000-0000-000000000001",
 			filePath:   "/tmp/vibe/session_20260616_083518_def456/messages.jsonl",
 			fallbackID: "vibe:session_20260616_083518_def456",
-			delete: func(t *testing.T, d *DB, id string) error {
+			delete: func(t *testing.T, d *db.DB, id string) error {
 				t.Helper()
 
-				requireNoError(t, d.SoftDeleteSession(t.Context(), id), "SoftDeleteSession")
+				coretest.RequireNoError(t, d.SoftDeleteSession(t.Context(), id), "SoftDeleteSession")
 				n, err := d.DeleteSessionIfTrashed(t.Context(), id)
 				require.Equal(t, int64(1), n, "DeleteSessionIfTrashed rows")
 				return err
@@ -4173,7 +3812,7 @@ func TestVibeCanonicalDeleteExcludesFallbackAlias(t *testing.T) {
 			id:         "vibe:abc123def-0000-0000-0000-000000000002",
 			filePath:   "/tmp/vibe/session_20260616_083518_ghi789/messages.jsonl",
 			fallbackID: "vibe:session_20260616_083518_ghi789",
-			delete: func(t *testing.T, d *DB, id string) error {
+			delete: func(t *testing.T, d *db.DB, id string) error {
 				t.Helper()
 
 				n, err := d.DeleteSessions(t.Context(), []string{id})
@@ -4186,10 +3825,10 @@ func TestVibeCanonicalDeleteExcludesFallbackAlias(t *testing.T) {
 			id:         "vibe:abc123def-0000-0000-0000-000000000003",
 			filePath:   "/tmp/vibe/session_20260616_083518_jkl012/messages.jsonl",
 			fallbackID: "vibe:session_20260616_083518_jkl012",
-			delete: func(t *testing.T, d *DB, id string) error {
+			delete: func(t *testing.T, d *db.DB, id string) error {
 				t.Helper()
 
-				requireNoError(t, d.SoftDeleteSession(t.Context(), id), "SoftDeleteSession")
+				coretest.RequireNoError(t, d.SoftDeleteSession(t.Context(), id), "SoftDeleteSession")
 				n, err := d.EmptyTrash(t.Context())
 				require.Equal(t, 1, n, "EmptyTrash rows")
 				return err
@@ -4199,50 +3838,50 @@ func TestVibeCanonicalDeleteExcludesFallbackAlias(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, tc.id, "p", func(s *Session) {
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, tc.id, "p", func(s *db.Session) {
 				s.Agent = "vibe"
 				s.FilePath = &tc.filePath
 			})
 
-			requireNoError(t, tc.delete(t, d, tc.id), "delete")
+			coretest.RequireNoError(t, tc.delete(t, d, tc.id), "delete")
 
 			assert.True(t, d.IsSessionExcluded(t.Context(), tc.id),
 				"canonical ID should be excluded")
 			assert.True(t, d.IsSessionExcluded(t.Context(), tc.fallbackID),
 				"fallback alias should be excluded")
-			requireSessionGone(t, d, tc.id)
+			coretest.RequireSessionGone(t, d, tc.id)
 		})
 	}
 }
 
 func TestUpsertSessionTrashedReturnsErrSessionTrashed(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
-	requireNoError(t, d.SoftDeleteSession(t.Context(), "s1"), "SoftDeleteSession")
+	coretest.InsertSession(t, d, "s1", "p")
+	coretest.RequireNoError(t, d.SoftDeleteSession(t.Context(), "s1"), "SoftDeleteSession")
 
-	err := d.UpsertSession(t.Context(), Session{
+	err := d.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "p", Machine: "m", Agent: "claude",
 	})
-	require.ErrorIs(t, err, ErrSessionTrashed,
+	require.ErrorIs(t, err, db.ErrSessionTrashed,
 		"UpsertSession = %v, want ErrSessionTrashed", err)
 }
 
 func TestEmptyTrashExcludes(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "p")
-	insertSession(t, d, "s2", "p")
-	insertSession(t, d, "s3", "p")
+	coretest.InsertSession(t, d, "s1", "p")
+	coretest.InsertSession(t, d, "s2", "p")
+	coretest.InsertSession(t, d, "s3", "p")
 
-	requireNoError(t, d.SoftDeleteSession(t.Context(), "s1"), "SoftDeleteSession s1")
-	requireNoError(t, d.SoftDeleteSession(t.Context(), "s2"), "SoftDeleteSession s2")
+	coretest.RequireNoError(t, d.SoftDeleteSession(t.Context(), "s1"), "SoftDeleteSession s1")
+	coretest.RequireNoError(t, d.SoftDeleteSession(t.Context(), "s2"), "SoftDeleteSession s2")
 
 	n, err := d.EmptyTrash(t.Context())
-	requireNoError(t, err, "EmptyTrash")
+	coretest.RequireNoError(t, err, "EmptyTrash")
 	assert.Equal(t, 2, n, "EmptyTrash deleted")
 
 	// Both should be excluded.
@@ -4254,12 +3893,12 @@ func TestEmptyTrashExcludes(t *testing.T) {
 		"s3 should not be excluded")
 
 	// Re-upsert should return ErrSessionExcluded.
-	err = d.UpsertSession(t.Context(), Session{
+	err = d.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "p", Machine: "m", Agent: "claude",
 	})
-	require.ErrorIs(t, err, ErrSessionExcluded,
+	require.ErrorIs(t, err, db.ErrSessionExcluded,
 		"UpsertSession s1 = %v, want ErrSessionExcluded", err)
-	requireSessionGone(t, d, "s1")
+	coretest.RequireSessionGone(t, d, "s1")
 
 	// s3 should still be upsertable.
 	s, _ := d.GetSession(t.Context(), "s3")
@@ -4268,8 +3907,8 @@ func TestEmptyTrashExcludes(t *testing.T) {
 
 func TestDeleteSessionIfTrashed(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	// Delete a non-trashed session should return 0.
 	n, err := d.DeleteSessionIfTrashed(t.Context(), "s1")
@@ -4277,7 +3916,7 @@ func TestDeleteSessionIfTrashed(t *testing.T) {
 	assert.Equal(t, int64(0), n, "non-trashed: rows=")
 
 	// Soft-delete, then permanent delete should succeed.
-	requireNoError(t, d.SoftDeleteSession(t.Context(), "s1"), "soft delete")
+	coretest.RequireNoError(t, d.SoftDeleteSession(t.Context(), "s1"), "soft delete")
 	n, err = d.DeleteSessionIfTrashed(t.Context(), "s1")
 	require.NoError(t, err, "DeleteSessionIfTrashed trashed")
 	assert.Equal(t, int64(1), n, "trashed: rows=")
@@ -4300,12 +3939,12 @@ func TestDeleteSessionIfTrashed(t *testing.T) {
 
 func TestSoftDeleteSessions(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "proj")
-	insertSession(t, d, "s2", "proj")
-	insertSession(t, d, "s3", "proj")
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertSession(t, d, "s2", "proj")
+	coretest.InsertSession(t, d, "s3", "proj")
 
 	// Pre-trash s3 so we can verify it's not double-counted.
 	require.NoError(t, d.SoftDeleteSession(ctx, "s3"), "pre-trash s3")
@@ -4329,25 +3968,25 @@ func TestSoftDeleteSessions(t *testing.T) {
 
 func TestGetSessionExcludesTrashed(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "proj")
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	// Before trashing: GetSession returns the session.
 	s, err := d.GetSession(ctx, "s1")
-	requireNoError(t, err, "GetSession before trash")
+	coretest.RequireNoError(t, err, "GetSession before trash")
 	require.NotNil(t, s, "session should exist before trash")
 
 	// After trashing: GetSession returns nil.
-	requireNoError(t, d.SoftDeleteSession(ctx, "s1"), "soft delete")
+	coretest.RequireNoError(t, d.SoftDeleteSession(ctx, "s1"), "soft delete")
 	s, err = d.GetSession(ctx, "s1")
-	requireNoError(t, err, "GetSession after trash")
+	coretest.RequireNoError(t, err, "GetSession after trash")
 	assert.Nil(t, s, "GetSession should return nil for trashed session")
 
 	// GetSessionFull still returns it.
 	sf, err := d.GetSessionFull(ctx, "s1")
-	requireNoError(t, err, "GetSessionFull after trash")
+	coretest.RequireNoError(t, err, "GetSessionFull after trash")
 	assert.NotNil(t, sf,
 		"GetSessionFull should still return trashed session")
 }
@@ -4359,8 +3998,8 @@ func TestOpenMigratesColumnsWithoutDrop(t *testing.T) {
 
 	// Create a database with the pre-branch schema: sessions
 	// table lacks display_name and deleted_at columns.
-	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
-	requireNoError(t, err, "opening legacy db")
+	conn, err := sql.Open("sqlite3", db.MakeDSN(path, false))
+	coretest.RequireNoError(t, err, "opening legacy db")
 	conn.SetMaxOpenConns(1)
 
 	oldSchema := `
@@ -4439,13 +4078,13 @@ CREATE TABLE IF NOT EXISTS insights (
 );`
 
 	_, err = conn.ExecContext(t.Context(), oldSchema)
-	requireNoError(t, err, "creating legacy schema")
+	coretest.RequireNoError(t, err, "creating legacy schema")
 
 	// Stamp data version to current so we don't trigger resync.
 	_, err = conn.ExecContext(t.Context(),
-		fmt.Sprintf("PRAGMA user_version = %d", DataVersion),
+		fmt.Sprintf("PRAGMA user_version = %d", db.DataVersion),
 	)
-	requireNoError(t, err, "setting user_version")
+	coretest.RequireNoError(t, err, "setting user_version")
 
 	// Insert a session that must survive migration.
 	_, err = conn.ExecContext(t.Context(),
@@ -4453,12 +4092,12 @@ CREATE TABLE IF NOT EXISTS insights (
 			message_count)
 		VALUES ('keep-me', 'myproj', 'local', 'claude', 3)`,
 	)
-	requireNoError(t, err, "inserting legacy session")
-	requireNoError(t, conn.Close(), "closing legacy db")
+	coretest.RequireNoError(t, err, "inserting legacy session")
+	coretest.RequireNoError(t, conn.Close(), "closing legacy db")
 
 	// Open via the normal path — should migrate, not drop.
-	d, err := Open(t.Context(), path)
-	requireNoError(t, err, "Open with legacy schema")
+	d, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "Open with legacy schema")
 	defer d.Close()
 
 	var coordinate int
@@ -4467,7 +4106,7 @@ CREATE TABLE IF NOT EXISTS insights (
 	// Session data must survive.
 	ctx := t.Context()
 	s, err := d.GetSession(ctx, "keep-me")
-	requireNoError(t, err, "GetSession after migration")
+	coretest.RequireNoError(t, err, "GetSession after migration")
 	require.NotNil(t, s, "session lost during migration")
 	assert.Equal(t, "myproj", s.Project, "project")
 	assert.Equal(t, 3, s.MessageCount, "message_count")
@@ -4476,11 +4115,11 @@ CREATE TABLE IF NOT EXISTS insights (
 	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET display_name = 'test' WHERE id = 'keep-me'",
 	)
-	requireNoError(t, err, "writing display_name")
+	coretest.RequireNoError(t, err, "writing display_name")
 	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET deleted_at = '2024-01-01' WHERE id = 'keep-me'",
 	)
-	requireNoError(t, err, "writing deleted_at")
+	coretest.RequireNoError(t, err, "writing deleted_at")
 }
 
 func TestOpenBackfillsLegacyTokenCoverageFlags(t *testing.T) {
@@ -4488,8 +4127,8 @@ func TestOpenBackfillsLegacyTokenCoverageFlags(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy-token-flags.db")
 
-	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
-	requireNoError(t, err, "opening legacy db")
+	conn, err := sql.Open("sqlite3", db.MakeDSN(path, false))
+	coretest.RequireNoError(t, err, "opening legacy db")
 	conn.SetMaxOpenConns(1)
 
 	legacySchema := `
@@ -4562,11 +4201,11 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 );`
 
 	_, err = conn.ExecContext(t.Context(), legacySchema)
-	requireNoError(t, err, "creating legacy schema")
+	coretest.RequireNoError(t, err, "creating legacy schema")
 	_, err = conn.ExecContext(t.Context(),
-		fmt.Sprintf("PRAGMA user_version = %d", DataVersion),
+		fmt.Sprintf("PRAGMA user_version = %d", db.DataVersion),
 	)
-	requireNoError(t, err, "setting user_version")
+	coretest.RequireNoError(t, err, "setting user_version")
 
 	_, err = conn.ExecContext(t.Context(),
 		`INSERT INTO sessions (
@@ -4576,7 +4215,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 			('legacy-nonzero', 'proj', 'local', 'claude', 0, 200, 600),
 			('legacy-zero', 'proj', 'local', 'claude', 1, 0, 0)`,
 	)
-	requireNoError(t, err, "inserting legacy sessions")
+	coretest.RequireNoError(t, err, "inserting legacy sessions")
 	_, err = conn.ExecContext(t.Context(),
 		`INSERT INTO messages (
 			session_id, ordinal, role, content, timestamp,
@@ -4588,28 +4227,28 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 			 'claude-sonnet-4-20250514',
 			 '{"input_tokens":0,"output_tokens":0}', 0, 0)`,
 	)
-	requireNoError(t, err, "inserting legacy message")
-	requireNoError(t, conn.Close(), "closing legacy db")
+	coretest.RequireNoError(t, err, "inserting legacy message")
+	coretest.RequireNoError(t, conn.Close(), "closing legacy db")
 
-	d, err := Open(t.Context(), path)
-	requireNoError(t, err, "Open with legacy token schema")
+	d, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "Open with legacy token schema")
 	defer d.Close()
 
 	ctx := t.Context()
 	nonzero, err := d.GetSession(ctx, "legacy-nonzero")
-	requireNoError(t, err, "GetSession legacy-nonzero")
+	coretest.RequireNoError(t, err, "GetSession legacy-nonzero")
 	require.NotNil(t, nonzero, "legacy-nonzero missing")
 	assert.True(t, nonzero.HasTotalOutputTokens, "legacy-nonzero HasTotalOutputTokens = false, want true")
 	assert.True(t, nonzero.HasPeakContextTokens, "legacy-nonzero HasPeakContextTokens = false, want true")
 
 	zero, err := d.GetSession(ctx, "legacy-zero")
-	requireNoError(t, err, "GetSession legacy-zero")
+	coretest.RequireNoError(t, err, "GetSession legacy-zero")
 	require.NotNil(t, zero, "legacy-zero missing")
 	assert.True(t, zero.HasTotalOutputTokens, "legacy-zero HasTotalOutputTokens = false, want true")
 	assert.True(t, zero.HasPeakContextTokens, "legacy-zero HasPeakContextTokens = false, want true")
 
 	msgs, err := d.GetMessages(ctx, "legacy-zero", 0, 10, true)
-	requireNoError(t, err, "GetMessages legacy-zero")
+	coretest.RequireNoError(t, err, "GetMessages legacy-zero")
 	require.Len(t, msgs, 1, "legacy-zero messages =")
 	assert.True(t, msgs[0].HasContextTokens,
 		"legacy-zero message HasContextTokens = false, want true")
@@ -4622,8 +4261,8 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "current-token-flags.db")
 
-	d, err := Open(t.Context(), path)
-	requireNoError(t, err, "Open initial")
+	d, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "Open initial")
 	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO sessions (
 			id, project, machine, agent, message_count,
@@ -4633,7 +4272,7 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 		"current", "proj", "local", "claude", 1,
 		0, 0, false, false,
 	)
-	requireNoError(t, err, "insert session")
+	coretest.RequireNoError(t, err, "insert session")
 	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO messages (
 			session_id, ordinal, role, content, timestamp,
@@ -4641,10 +4280,10 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 			has_context_tokens, has_output_tokens
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		"current", 0, "assistant", "hello",
-		tsZero, `{"input_tokens":0,"output_tokens":0}`, 0, 0,
+		coretest.TsZero, `{"input_tokens":0,"output_tokens":0}`, 0, 0,
 		false, false,
 	)
-	requireNoError(t, err, "insert message")
+	coretest.RequireNoError(t, err, "insert message")
 	// Backdate the marker signals so the repair's sync_marker advancement
 	// is observable: has_total_output_tokens/has_peak_context_tokens are
 	// mirrored by the push targets but are not sync_marker signals, so the
@@ -4655,36 +4294,36 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 			local_modified_at = '2026-07-01T10:00:00.000Z'
 		 WHERE id = 'current'`,
 	)
-	requireNoError(t, err, "backdate session")
+	coretest.RequireNoError(t, err, "backdate session")
 	_, err = d.Writer().Exec(t.Context(),
 		`DELETE FROM stats WHERE key = ?`,
-		TokenCoverageRepairStatsKey,
+		db.TokenCoverageRepairStatsKey,
 	)
-	requireNoError(t, err, "clear token coverage repair marker")
-	requireNoError(t, d.Close(), "Close initial")
+	coretest.RequireNoError(t, err, "clear token coverage repair marker")
+	coretest.RequireNoError(t, d.Close(), "Close initial")
 
-	d, err = Open(t.Context(), path)
-	requireNoError(
+	d, err = db.Open(t.Context(), path)
+	coretest.RequireNoError(
 		t, err,
 		"Open should repair legacy current-schema token coverage once",
 	)
 
 	ctx := t.Context()
 	sess, err := d.GetSession(ctx, "current")
-	requireNoError(t, err, "GetSession current")
+	coretest.RequireNoError(t, err, "GetSession current")
 	require.NotNil(t, sess, "current session missing")
 	assert.True(t, sess.HasTotalOutputTokens, "HasTotalOutputTokens = false, want true")
 	assert.True(t, sess.HasPeakContextTokens, "HasPeakContextTokens = false, want true")
 
 	msgs, err := d.GetMessages(ctx, "current", 0, 10, true)
-	requireNoError(t, err, "GetMessages current")
+	coretest.RequireNoError(t, err, "GetMessages current")
 	require.Len(t, msgs, 1, "messages len =")
 	assert.True(t, msgs[0].HasContextTokens,
 		"HasContextTokens = false, want true")
 	assert.True(t, msgs[0].HasOutputTokens,
 		"HasOutputTokens = false, want true")
 	var marker string
-	requireNoError(t, d.Reader().QueryRowContext(ctx,
+	coretest.RequireNoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT sync_marker FROM sessions WHERE id = 'current'`).Scan(&marker),
 		"read sync_marker after repair")
 	assert.Greater(t, marker, "2026-07-01T10:00:00.000Z",
@@ -4696,7 +4335,7 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 		 WHERE id = ?`,
 		"current",
 	)
-	requireNoError(t, err, "reset session flags")
+	coretest.RequireNoError(t, err, "reset session flags")
 	_, err = d.Writer().Exec(ctx,
 		`UPDATE messages
 		 SET has_context_tokens = 0,
@@ -4704,24 +4343,24 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 		 WHERE session_id = ?`,
 		"current",
 	)
-	requireNoError(t, err, "reset message flags")
-	requireNoError(t, d.Close(), "Close repaired db")
+	coretest.RequireNoError(t, err, "reset message flags")
+	coretest.RequireNoError(t, d.Close(), "Close repaired db")
 
-	d, err = Open(ctx, path)
-	requireNoError(
+	d, err = db.Open(ctx, path)
+	coretest.RequireNoError(
 		t, err,
 		"Open should skip token coverage repair after marker is stored",
 	)
 	defer d.Close()
 
 	sess, err = d.GetSession(ctx, "current")
-	requireNoError(t, err, "GetSession current after marker")
+	coretest.RequireNoError(t, err, "GetSession current after marker")
 	require.NotNil(t, sess, "current session missing after marker")
 	assert.False(t, sess.HasTotalOutputTokens, "HasTotalOutputTokens = true after marker, want false")
 	assert.False(t, sess.HasPeakContextTokens, "HasPeakContextTokens = true after marker, want false")
 
 	msgs, err = d.GetMessages(ctx, "current", 0, 10, true)
-	requireNoError(t, err, "GetMessages current after marker")
+	coretest.RequireNoError(t, err, "GetMessages current after marker")
 	require.Len(t, msgs, 1, "messages len after marker =")
 	assert.False(t, msgs[0].HasContextTokens,
 		"HasContextTokens = true after marker, want false")
@@ -4732,7 +4371,7 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 func TestBackfillMessageTokenCoverageSkipsRowsWithoutTokenSignals(
 	t *testing.T,
 ) {
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	_, err := d.Writer().Exec(t.Context(),
 		`INSERT INTO sessions (
@@ -4740,22 +4379,22 @@ func TestBackfillMessageTokenCoverageSkipsRowsWithoutTokenSignals(
 		) VALUES (?, ?, ?, ?, ?)`,
 		"no-signal", "proj", "local", "claude", 1,
 	)
-	requireNoError(t, err, "insert session")
+	coretest.RequireNoError(t, err, "insert session")
 	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO messages (
 			session_id, ordinal, role, content, timestamp,
 			token_usage, context_tokens, output_tokens,
 			has_context_tokens, has_output_tokens
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		"no-signal", 0, "assistant", "hello", tsZero, "", 0, 0,
+		"no-signal", 0, "assistant", "hello", coretest.TsZero, "", 0, 0,
 		false, false,
 	)
-	requireNoError(t, err, "insert message")
+	coretest.RequireNoError(t, err, "insert message")
 
-	candidates, err := d.messageTokenCoverageBackfillCandidatesLocked(t.Context(),
+	candidates, err := db.MessageTokenCoverageBackfillCandidatesLockedForTest(d, t.Context(),
 		d.Writer(),
 	)
-	requireNoError(t, err, "messageTokenCoverageBackfillCandidatesLocked")
+	coretest.RequireNoError(t, err, "messageTokenCoverageBackfillCandidatesLocked")
 	require.Empty(t, candidates, "candidate count =")
 }
 
@@ -4765,8 +4404,8 @@ func TestOpenBackfillSessionTokenCoverageSkipsMessageScanWithoutCandidates(
 	dir := t.TempDir()
 	path := filepath.Join(dir, "no-session-backfill-candidates.db")
 
-	d, err := Open(t.Context(), path)
-	requireNoError(t, err, "Open")
+	d, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "Open")
 	defer d.Close()
 
 	_, err = d.Writer().Exec(t.Context(),
@@ -4776,7 +4415,7 @@ func TestOpenBackfillSessionTokenCoverageSkipsMessageScanWithoutCandidates(
 		) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		"done", "proj", "local", "claude", 1, 1, 1,
 	)
-	requireNoError(t, err, "insert session")
+	coretest.RequireNoError(t, err, "insert session")
 
 	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO messages (
@@ -4785,19 +4424,19 @@ func TestOpenBackfillSessionTokenCoverageSkipsMessageScanWithoutCandidates(
 		) VALUES (?, ?, ?, ?, ?, ?)`,
 		"done", 0, "assistant", "hello", "not-a-bool", "not-a-bool",
 	)
-	requireNoError(t, err, "insert message")
+	coretest.RequireNoError(t, err, "insert message")
 
-	updates, err := d.backfillSessionTokenCoverageLocked(t.Context(),
+	updates, err := db.BackfillSessionTokenCoverageLockedForTest(d, t.Context(),
 		d.Writer(),
 	)
-	requireNoError(t, err, "backfillSessionTokenCoverageLocked")
+	coretest.RequireNoError(t, err, "backfillSessionTokenCoverageLocked")
 	require.Equal(t, 0, updates, "updates")
 }
 
 func TestGetSessionForIncremental(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	s := Session{
+	s := db.Session{
 		ID:                   "codex:inc-test",
 		Project:              "my-project",
 		Machine:              "test",
@@ -4818,7 +4457,7 @@ func TestGetSessionForIncremental(t *testing.T) {
 		FileSize:             new(int64(4096)),
 		FileMtime:            new(int64(999)),
 	}
-	requireNoError(t, d.UpsertSession(t.Context(), s), "upsert")
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), s), "upsert")
 
 	t.Run("found", func(t *testing.T) {
 		info, ok := d.GetSessionForIncremental(t.Context(),
@@ -4860,7 +4499,7 @@ func TestGetSessionForIncremental(t *testing.T) {
 		// DAG fork) should prevent incremental parsing.
 		path := "/tmp/sessions/forked.jsonl"
 		for _, id := range []string{"fork-main", "fork-1"} {
-			requireNoError(t, d.UpsertSession(t.Context(), Session{
+			coretest.RequireNoError(t, d.UpsertSession(t.Context(), db.Session{
 				ID:       id,
 				Agent:    "claude",
 				FilePath: new(path),
@@ -4885,7 +4524,7 @@ func TestGetSessionForIncremental(t *testing.T) {
 			"legacy-flags", "proj", "local", "claude",
 			2, 1, path, 1024, 100, 400, 900,
 		)
-		requireNoError(t, err, "insert legacy false flags")
+		coretest.RequireNoError(t, err, "insert legacy false flags")
 
 		info, ok := d.GetSessionForIncremental(t.Context(), path, "claude")
 		require.True(t, ok, "expected legacy session for incremental")
@@ -4908,10 +4547,10 @@ func TestGetSessionForIncremental(t *testing.T) {
 			info.HasTotalOutputTokens,
 			info.HasPeakContextTokens,
 		)
-		requireNoError(t, err, "UpdateSessionIncremental legacy")
+		coretest.RequireNoError(t, err, "UpdateSessionIncremental legacy")
 
 		got, err := d.GetSessionFull(t.Context(), info.ID)
-		requireNoError(t, err, "GetSessionFull legacy")
+		coretest.RequireNoError(t, err, "GetSessionFull legacy")
 		require.NotNil(t, got, "legacy session missing after incremental")
 		assert.Equal(t, 3, reflectedIntField(got, "NextOrdinal"), "NextOrdinal")
 		assert.Equal(t, "entry-3", reflectedStringField(got, "LastEntryUUID"), "LastEntryUUID")
@@ -4922,17 +4561,17 @@ func TestGetSessionForIncremental(t *testing.T) {
 
 func TestFileIdentityChanged(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	path := "/tmp/sessions/forked.jsonl"
 
-	requireNoError(t, d.UpsertSession(t.Context(), Session{
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:         "fork-main",
 		Agent:      "claude",
 		FilePath:   new(path),
 		FileInode:  new(int64(10)),
 		FileDevice: new(int64(20)),
 	}), "upsert fork-main")
-	requireNoError(t, d.UpsertSession(t.Context(), Session{
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:         "fork-side",
 		Agent:      "claude",
 		FilePath:   new(path),
@@ -4948,7 +4587,7 @@ func TestFileIdentityChanged(t *testing.T) {
 	assert.False(t, d.FileIdentityChanged(t.Context(), "/tmp/sessions/missing.jsonl", 11, 20), "missing path changed")
 
 	legacyPath := "/tmp/sessions/legacy.jsonl"
-	requireNoError(t, d.UpsertSession(t.Context(), Session{
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:       "legacy",
 		Agent:    "claude",
 		FilePath: new(legacyPath),
@@ -4958,10 +4597,10 @@ func TestFileIdentityChanged(t *testing.T) {
 
 func TestUpdateSessionIncremental(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Insert a session with all fields populated.
-	s := Session{
+	s := db.Session{
 		ID:                   "inc-update",
 		Project:              "my-project",
 		Machine:              "test",
@@ -4981,7 +4620,7 @@ func TestUpdateSessionIncremental(t *testing.T) {
 		HasTotalOutputTokens: true,
 		HasPeakContextTokens: true,
 	}
-	requireNoError(t, d.UpsertSession(t.Context(), s), "upsert")
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), s), "upsert")
 
 	// Incremental update: bump counts and file metadata.
 	ended := "2024-01-15T10:30:00Z"
@@ -5001,13 +4640,13 @@ func TestUpdateSessionIncremental(t *testing.T) {
 		true,
 		true,
 	)
-	requireNoError(t, err, "incremental update")
+	coretest.RequireNoError(t, err, "incremental update")
 
 	// Verify updated fields changed.
 	got, err := d.GetSessionFull(
 		t.Context(), "inc-update",
 	)
-	requireNoError(t, err, "get session")
+	coretest.RequireNoError(t, err, "get session")
 	assert.Equal(t, 7, got.MessageCount, "MessageCount")
 	assert.Equal(t, 3, got.UserMessageCount, "UserMessageCount")
 	require.NotNil(t, got.EndedAt, "EndedAt nil")
@@ -5061,14 +4700,14 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := testDB(t)
-			require.NoError(t, d.UpsertSession(t.Context(), Session{
+			d := coretest.Open(t)
+			require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 				ID:                "incremental-status",
 				Agent:             "claude",
 				TerminationStatus: new(tt.seed),
 			}), "seed session")
 
-			update := IncrementalSessionUpdate{
+			update := db.IncrementalSessionUpdate{
 				TerminationStatus: tt.terminationStatus,
 			}
 			require.NoError(t, d.UpdateSessionIncremental(t.Context(),
@@ -5098,9 +4737,9 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 // skew, so its set/reset behavior across these write paths must hold.
 func TestLastWriteIncrementalMarker(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	base := Session{
+	base := db.Session{
 		ID:               "inc-marker",
 		Project:          "proj",
 		Machine:          "test",
@@ -5113,18 +4752,18 @@ func TestLastWriteIncrementalMarker(t *testing.T) {
 		FileSize:         new(int64(512)),
 		FileMtime:        new(int64(100)),
 	}
-	requireNoError(t, d.UpsertSession(t.Context(), base), "initial full upsert")
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), base), "initial full upsert")
 
 	got, err := d.GetSessionFull(t.Context(), "inc-marker")
-	requireNoError(t, err, "get after full upsert")
+	coretest.RequireNoError(t, err, "get after full upsert")
 	require.NotNil(t, got, "session after full upsert")
 	assert.False(t, got.LastWriteIncremental,
 		"full write path must leave last_write_incremental false")
 
 	_, werr := d.WriteSessionIncremental(t.Context(),
 		"inc-marker",
-		[]Message{asstMsg("inc-marker", 1, "appended reply")},
-		IncrementalSessionUpdate{
+		[]db.Message{coretest.AsstMsg("inc-marker", 1, "appended reply")},
+		db.IncrementalSessionUpdate{
 			MsgCount:     2,
 			UserMsgCount: 1,
 			FileSize:     1024,
@@ -5132,10 +4771,10 @@ func TestLastWriteIncrementalMarker(t *testing.T) {
 			NextOrdinal:  2,
 		},
 	)
-	requireNoError(t, werr, "incremental write")
+	coretest.RequireNoError(t, werr, "incremental write")
 
 	got, err = d.GetSessionFull(t.Context(), "inc-marker")
-	requireNoError(t, err, "get after incremental write")
+	coretest.RequireNoError(t, err, "get after incremental write")
 	require.NotNil(t, got, "session after incremental write")
 	assert.True(t, got.LastWriteIncremental,
 		"incremental append must set last_write_incremental true")
@@ -5146,21 +4785,21 @@ func TestLastWriteIncrementalMarker(t *testing.T) {
 	// implementation did) would make parse-diff report that still-present
 	// benign skew as real drift after any routine append-only full-parse
 	// sync (Claude/Codex take ReplaceMessages=false).
-	requireNoError(t, d.UpsertSession(t.Context(), base), "second full upsert")
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), base), "second full upsert")
 	got, err = d.GetSessionFull(t.Context(), "inc-marker")
-	requireNoError(t, err, "get after second full upsert")
+	coretest.RequireNoError(t, err, "get after second full upsert")
 	require.NotNil(t, got, "session after second full upsert")
 	assert.True(t, got.LastWriteIncremental,
 		"a bare session upsert must preserve the marker (messages not re-normalized)")
 
 	// A full message re-normalization clears it: this is the self-heal a
 	// full resync relies on to restore parse-diff scrutiny.
-	requireNoError(t, d.ReplaceSessionMessages(t.Context(),
+	coretest.RequireNoError(t, d.ReplaceSessionMessages(t.Context(),
 		"inc-marker",
-		[]Message{asstMsg("inc-marker", 1, "renormalized reply")},
+		[]db.Message{coretest.AsstMsg("inc-marker", 1, "renormalized reply")},
 	), "full message replace")
 	got, err = d.GetSessionFull(t.Context(), "inc-marker")
-	requireNoError(t, err, "get after full message replace")
+	coretest.RequireNoError(t, err, "get after full message replace")
 	require.NotNil(t, got, "session after full message replace")
 	assert.False(t, got.LastWriteIncremental,
 		"a full message re-normalization must clear last_write_incremental")
@@ -5176,56 +4815,56 @@ func TestLastWriteIncrementalMarker(t *testing.T) {
 // incremental_skew session into a spurious DiffChanged.
 func TestBatchWriteIncrementalMarkerReplaceMode(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	base := Session{
+	base := db.Session{
 		ID:               "batch-marker",
 		Project:          "proj",
-		Machine:          defaultMachine,
+		Machine:          coretest.DefaultMachine,
 		Agent:            "claude",
 		FirstMessage:     new("hello"),
 		StartedAt:        new("2024-01-15T10:00:00Z"),
 		MessageCount:     1,
 		UserMessageCount: 1,
 	}
-	requireNoError(t, d.UpsertSession(t.Context(), base), "initial upsert")
+	coretest.RequireNoError(t, d.UpsertSession(t.Context(), base), "initial upsert")
 	_, werr := d.WriteSessionIncremental(t.Context(),
 		"batch-marker",
-		[]Message{asstMsg("batch-marker", 1, "appended reply")},
-		IncrementalSessionUpdate{MsgCount: 2, UserMsgCount: 1, NextOrdinal: 2},
+		[]db.Message{coretest.AsstMsg("batch-marker", 1, "appended reply")},
+		db.IncrementalSessionUpdate{MsgCount: 2, UserMsgCount: 1, NextOrdinal: 2},
 	)
-	requireNoError(t, werr, "incremental write")
+	coretest.RequireNoError(t, werr, "incremental write")
 
 	got, err := d.GetSessionFull(t.Context(), "batch-marker")
-	requireNoError(t, err, "get after incremental write")
+	coretest.RequireNoError(t, err, "get after incremental write")
 	require.NotNil(t, got, "session after incremental write")
 	require.True(t, got.LastWriteIncremental, "marker set by incremental write")
 
 	// Append-only full-parse batch (ReplaceMessages=false): must preserve.
-	appendOnly := []Message{userMsg("batch-marker", 0, "hello"), asstMsg("batch-marker", 2, "next")}
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{{
+	appendOnly := []db.Message{coretest.UserMsg("batch-marker", 0, "hello"), coretest.AsstMsg("batch-marker", 2, "next")}
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{{
 		Session:         base,
 		Messages:        appendOnly,
-		DataVersion:     CurrentDataVersion(),
+		DataVersion:     db.CurrentDataVersion(),
 		ReplaceMessages: false,
 	}})
-	requireNoError(t, err, "append-only batch write")
+	coretest.RequireNoError(t, err, "append-only batch write")
 	got, err = d.GetSessionFull(t.Context(), "batch-marker")
-	requireNoError(t, err, "get after append-only batch")
+	coretest.RequireNoError(t, err, "get after append-only batch")
 	require.NotNil(t, got, "session after append-only batch")
 	assert.True(t, got.LastWriteIncremental,
 		"append-only batch (ReplaceMessages=false) must preserve the marker")
 
 	// Full-replace batch (ReplaceMessages=true): must clear.
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{{
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{{
 		Session:         base,
-		Messages:        []Message{userMsg("batch-marker", 0, "hello")},
-		DataVersion:     CurrentDataVersion(),
+		Messages:        []db.Message{coretest.UserMsg("batch-marker", 0, "hello")},
+		DataVersion:     db.CurrentDataVersion(),
 		ReplaceMessages: true,
 	}})
-	requireNoError(t, err, "full-replace batch write")
+	coretest.RequireNoError(t, err, "full-replace batch write")
 	got, err = d.GetSessionFull(t.Context(), "batch-marker")
-	requireNoError(t, err, "get after full-replace batch")
+	coretest.RequireNoError(t, err, "get after full-replace batch")
 	require.NotNil(t, got, "session after full-replace batch")
 	assert.False(t, got.LastWriteIncremental,
 		"full-replace batch (ReplaceMessages=true) must clear the marker")
@@ -5233,8 +4872,8 @@ func TestBatchWriteIncrementalMarkerReplaceMode(t *testing.T) {
 
 func TestIncrementalWriteAtomicityRollsBackMessages(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "atomic-target", "proj")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "atomic-target", "proj")
 
 	_, err := d.Writer().Exec(t.Context(), `
 		CREATE TRIGGER sessions_incremental_atomicity_abort
@@ -5246,9 +4885,9 @@ func TestIncrementalWriteAtomicityRollsBackMessages(t *testing.T) {
 	`)
 	require.NoError(t, err, "create trigger")
 
-	msgsToWrite := []Message{asstMsg("atomic-target", 0, "should rollback")}
+	msgsToWrite := []db.Message{coretest.AsstMsg("atomic-target", 0, "should rollback")}
 	_, err = d.WriteSessionIncremental(t.Context(), "atomic-target", msgsToWrite,
-		IncrementalSessionUpdate{
+		db.IncrementalSessionUpdate{
 			MsgCount: 1, FileSize: 128, FileMtime: 10, NextOrdinal: 1,
 		},
 	)
@@ -5263,35 +4902,35 @@ func TestIncrementalWriteAtomicityRollsBackMessages(t *testing.T) {
 
 func TestSyncState_GetSetRoundtrip(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Initially empty.
 	val, err := d.GetSyncState(t.Context(), "last_push_at")
-	requireNoError(t, err, "get initial")
+	coretest.RequireNoError(t, err, "get initial")
 	require.Empty(t, val, "initial value")
 
 	// Set and read back.
 	err = d.SetSyncState(t.Context(), "last_push_at", "2026-03-11T12:00:00.000Z")
 	require.NoError(t, err, "set")
 	val, err = d.GetSyncState(t.Context(), "last_push_at")
-	requireNoError(t, err, "get after set")
+	coretest.RequireNoError(t, err, "get after set")
 	require.Equal(t, "2026-03-11T12:00:00.000Z", val, "value")
 
 	// Update.
 	err = d.SetSyncState(t.Context(), "last_push_at", "2026-03-11T13:00:00.000Z")
 	require.NoError(t, err, "update")
 	val, err = d.GetSyncState(t.Context(), "last_push_at")
-	requireNoError(t, err, "get after update")
+	coretest.RequireNoError(t, err, "get after update")
 	require.Equal(t, "2026-03-11T13:00:00.000Z", val, "value")
 }
 
 func TestListSessionsModifiedBetween(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// Insert sessions with different timestamps.
-	sessions := []Session{
+	sessions := []db.Session{
 		{ID: "s1", Project: "p", Machine: "local", Agent: "claude", CreatedAt: "2026-03-10T12:00:00.000Z"},
 		{ID: "s2", Project: "p", Machine: "local", Agent: "claude", CreatedAt: "2026-03-11T12:00:00.000Z"},
 		{ID: "s3", Project: "p", Machine: "local", Agent: "claude", CreatedAt: "2026-03-12T12:00:00.000Z"},
@@ -5334,11 +4973,11 @@ func TestListSessionsModifiedBetween(t *testing.T) {
 
 func TestMessageContentFingerprint(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	sess := Session{ID: "fp-sess", Project: "p", Machine: "local", Agent: "claude"}
+	d := coretest.Open(t)
+	sess := db.Session{ID: "fp-sess", Project: "p", Machine: "local", Agent: "claude"}
 	err := d.UpsertSession(t.Context(), sess)
 	require.NoError(t, err, "upsert")
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "fp-sess", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5},
 		{SessionID: "fp-sess", Ordinal: 1, Role: "assistant", Content: "hi there!", ContentLength: 9},
 	}), "insert")
@@ -5352,12 +4991,12 @@ func TestMessageContentFingerprint(t *testing.T) {
 
 func TestSystemMessageFingerprint(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	sess := Session{ID: "sys-fp", Project: "p", Machine: "local", Agent: "claude"}
+	d := coretest.Open(t)
+	sess := db.Session{ID: "sys-fp", Project: "p", Machine: "local", Agent: "claude"}
 	err := d.UpsertSession(t.Context(), sess)
 	require.NoError(t, err, "upsert")
 	// System ordinals: 0 and 2 → "0,2".
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "sys-fp", Ordinal: 0, Role: "user", Content: "sys", ContentLength: 3, IsSystem: true},
 		{SessionID: "sys-fp", Ordinal: 1, Role: "assistant", Content: "hi", ContentLength: 2},
 		{SessionID: "sys-fp", Ordinal: 2, Role: "user", Content: "sys2", ContentLength: 4, IsSystem: true},
@@ -5380,7 +5019,7 @@ func TestSystemMessageFingerprint(t *testing.T) {
 		{"fp-045", []int{0, 4, 5}, "0,4,5"},
 		{"fp-126", []int{1, 2, 6}, "1,2,6"},
 	} {
-		s := Session{ID: tc.id, Project: "p", Machine: "local", Agent: "claude"}
+		s := db.Session{ID: tc.id, Project: "p", Machine: "local", Agent: "claude"}
 		require.NoError(t, d.UpsertSession(t.Context(), s), "upsert %s", tc.id)
 		maxOrd := 0
 		for _, o := range tc.ordinals {
@@ -5388,13 +5027,13 @@ func TestSystemMessageFingerprint(t *testing.T) {
 				maxOrd = o
 			}
 		}
-		msgs := make([]Message, maxOrd+1)
+		msgs := make([]db.Message, maxOrd+1)
 		systemSet := make(map[int]bool)
 		for _, o := range tc.ordinals {
 			systemSet[o] = true
 		}
 		for i := range maxOrd + 1 {
-			msgs[i] = Message{
+			msgs[i] = db.Message{
 				SessionID: tc.id, Ordinal: i, Role: "user",
 				Content: "x", ContentLength: 1,
 				IsSystem: systemSet[i],
@@ -5410,14 +5049,14 @@ func TestSystemMessageFingerprint(t *testing.T) {
 
 func TestToolCallCountAndFingerprint(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	sess := Session{ID: "tc-sess", Project: "p", Machine: "local", Agent: "claude"}
+	d := coretest.Open(t)
+	sess := db.Session{ID: "tc-sess", Project: "p", Machine: "local", Agent: "claude"}
 	err := d.UpsertSession(t.Context(), sess)
 	require.NoError(t, err, "upsert")
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{
 			SessionID: "tc-sess", Ordinal: 0, Role: "assistant", Content: "tool",
-			ToolCalls: []ToolCall{
+			ToolCalls: []db.ToolCall{
 				{ToolName: "Read", Category: "Read", ResultContentLength: 100},
 				{ToolName: "Write", Category: "Write", ResultContentLength: 50},
 			},
@@ -5435,17 +5074,17 @@ func TestToolCallCountAndFingerprint(t *testing.T) {
 
 func TestToolCallFingerprintIncludesStableFields(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, id := range []string{"tc-old", "tc-new"} {
-		err := d.UpsertSession(t.Context(), Session{
+		err := d.UpsertSession(t.Context(), db.Session{
 			ID: id, Project: "p", Machine: "local", Agent: "cursor",
 		})
 		require.NoError(t, err, "upsert %s", id)
 	}
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{
 			SessionID: "tc-old", Ordinal: 0, Role: "assistant", Content: "tool",
-			ToolCalls: []ToolCall{
+			ToolCalls: []db.ToolCall{
 				{
 					ToolName:            "ApplyPatch",
 					Category:            "ApplyPatch",
@@ -5456,7 +5095,7 @@ func TestToolCallFingerprintIncludesStableFields(t *testing.T) {
 		},
 		{
 			SessionID: "tc-new", Ordinal: 0, Role: "assistant", Content: "tool",
-			ToolCalls: []ToolCall{
+			ToolCalls: []db.ToolCall{
 				{
 					ToolName:            "ApplyPatch",
 					Category:            "Edit",
@@ -5480,16 +5119,16 @@ func TestToolCallFingerprintIncludesStableFields(t *testing.T) {
 
 func TestToolCallFingerprintHandlesEmptyToolUseID(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	err := d.UpsertSession(t.Context(), Session{
+	d := coretest.Open(t)
+	err := d.UpsertSession(t.Context(), db.Session{
 		ID: "tc-empty-id", Project: "p", Machine: "local", Agent: "cursor",
 	})
 	require.NoError(t, err, "upsert")
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{
 			SessionID: "tc-empty-id", Ordinal: 0, Role: "assistant",
 			Content: "tool",
-			ToolCalls: []ToolCall{
+			ToolCalls: []db.ToolCall{
 				{
 					ToolName:  "ApplyPatch",
 					Category:  "Edit",
@@ -5508,23 +5147,23 @@ func TestToolCallFingerprintHandlesEmptyToolUseID(t *testing.T) {
 
 func TestToolCallFingerprintIncludesFilePath(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, id := range []string{"fp-nofile", "fp-file"} {
-		require.NoError(t, d.UpsertSession(t.Context(), Session{
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID: id, Project: "p", Machine: "local", Agent: "cursor",
 		}), "upsert %s", id)
 	}
-	base := ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "toolu_1"}
+	base := db.ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "toolu_1"}
 	withFile := base
 	withFile.FilePath = "internal/db/messages.go"
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{
 			SessionID: "fp-nofile", Ordinal: 0, Role: "assistant",
-			Content: "tool", ToolCalls: []ToolCall{base},
+			Content: "tool", ToolCalls: []db.ToolCall{base},
 		},
 		{
 			SessionID: "fp-file", Ordinal: 0, Role: "assistant",
-			Content: "tool", ToolCalls: []ToolCall{withFile},
+			Content: "tool", ToolCalls: []db.ToolCall{withFile},
 		},
 	}), "insert")
 
@@ -5541,18 +5180,18 @@ func TestToolCallFingerprintIncludesFilePath(t *testing.T) {
 
 func TestResolveToolCallsDerivesPositionalCallIndex(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{
 		ID: "ci", Project: "p", Machine: "local", Agent: "cursor",
 	}), "upsert")
 	// Three tool calls in one message with no explicit CallIndex, mirroring
 	// the importer write path. resolveToolCalls must number them by position.
-	require.NoError(t, d.InsertMessages(ctx, []Message{
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
 		{
 			SessionID: "ci", Ordinal: 0, Role: "assistant", Content: "tools",
 			HasToolUse: true,
-			ToolCalls: []ToolCall{
+			ToolCalls: []db.ToolCall{
 				{ToolName: "Read", Category: "Read", FilePath: "a.go"},
 				{ToolName: "Edit", Category: "Edit", FilePath: "b.go"},
 				{ToolName: "Write", Category: "Write", FilePath: "c.go"},
@@ -5576,23 +5215,23 @@ func TestResolveToolCallsDerivesPositionalCallIndex(t *testing.T) {
 
 func TestToolCallParseDiffFingerprintIncludesFilePath(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, id := range []string{"pd-nofile", "pd-file"} {
-		require.NoError(t, d.UpsertSession(t.Context(), Session{
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID: id, Project: "p", Machine: "local", Agent: "cursor",
 		}), "upsert %s", id)
 	}
-	base := ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "t1"}
+	base := db.ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "t1"}
 	withFile := base
 	withFile.FilePath = "internal/db/messages.go"
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{
 			SessionID: "pd-nofile", Ordinal: 0, Role: "assistant",
-			Content: "tool", ToolCalls: []ToolCall{base},
+			Content: "tool", ToolCalls: []db.ToolCall{base},
 		},
 		{
 			SessionID: "pd-file", Ordinal: 0, Role: "assistant",
-			Content: "tool", ToolCalls: []ToolCall{withFile},
+			Content: "tool", ToolCalls: []db.ToolCall{withFile},
 		},
 	}), "insert")
 
@@ -5608,10 +5247,10 @@ func TestToolCallParseDiffFingerprintIncludesFilePath(t *testing.T) {
 }
 
 func TestListSessionsModifiedBetween_ProjectFilter(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	sessions := []Session{
+	sessions := []db.Session{
 		{ID: "s1", Project: "alpha", Machine: "local", Agent: "claude", CreatedAt: "2026-03-10T12:00:00.000Z"},
 		{ID: "s2", Project: "beta", Machine: "local", Agent: "claude", CreatedAt: "2026-03-10T12:00:00.000Z"},
 		{ID: "s3", Project: "gamma", Machine: "local", Agent: "claude", CreatedAt: "2026-03-10T12:00:00.000Z"},
@@ -5686,30 +5325,30 @@ func TestListSessionsModifiedBetween_ProjectFilter(t *testing.T) {
 // a migration helper that no longer exists.
 func TestDisplayNameNotOverwrittenByUpsert(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	fp := "/home/user/.claude/sessions/s1.jsonl"
 	// Fresh session with a session_name from the parser.
-	requireNoError(t, d.UpsertSession(ctx, Session{
+	coretest.RequireNoError(t, d.UpsertSession(ctx, db.Session{
 		ID:          "s1",
 		Project:     "p",
 		Machine:     "local",
 		Agent:       "claude",
-		SessionName: Ptr("Agent Name"),
+		SessionName: coretest.Ptr("Agent Name"),
 		FilePath:    &fp,
 	}), "initial upsert")
 
 	// User renames it.
-	requireNoError(t, d.RenameSession(ctx, "s1", Ptr("Manual Name")), "RenameSession")
+	coretest.RequireNoError(t, d.RenameSession(ctx, "s1", coretest.Ptr("Manual Name")), "RenameSession")
 
 	// Re-parse with a new agent name: display_name must NOT be overwritten.
-	requireNoError(t, d.UpsertSession(ctx, Session{
+	coretest.RequireNoError(t, d.UpsertSession(ctx, db.Session{
 		ID:          "s1",
 		Project:     "p",
 		Machine:     "local",
 		Agent:       "claude",
-		SessionName: Ptr("New Agent Name"),
+		SessionName: coretest.Ptr("New Agent Name"),
 		FilePath:    &fp,
 	}), "re-upsert with new agent name")
 
@@ -5723,16 +5362,16 @@ func TestDisplayNameNotOverwrittenByUpsert(t *testing.T) {
 
 func TestUpsertSessionPersistsSessionName(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// Simulate what a converter should produce: SessionName set, DisplayName nil.
-	require.NoError(t, d.UpsertSession(ctx, Session{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{
 		ID:           "conv-test-1",
 		Project:      "p",
 		Machine:      "local",
 		Agent:        "claude",
-		SessionName:  Ptr("My /rename Title"),
+		SessionName:  coretest.Ptr("My /rename Title"),
 		MessageCount: 1,
 	}), "upsert")
 
@@ -5746,18 +5385,18 @@ func TestUpsertSessionPersistsSessionName(t *testing.T) {
 
 func TestUpsertWithDisplayNameInsteadOfSessionNameDropsName(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// Bug: converter sets DisplayName instead of SessionName.
 	// The upsert only writes session_name from SessionName field,
 	// so setting DisplayName is silently dropped.
-	require.NoError(t, d.UpsertSession(ctx, Session{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{
 		ID:           "conv-test-2",
 		Project:      "p",
 		Machine:      "local",
 		Agent:        "claude",
-		DisplayName:  Ptr("Wrongly set in DisplayName"),
+		DisplayName:  coretest.Ptr("Wrongly set in DisplayName"),
 		MessageCount: 1,
 	}), "upsert")
 
@@ -5771,26 +5410,26 @@ func TestUpsertWithDisplayNameInsteadOfSessionNameDropsName(t *testing.T) {
 
 // seedSessionWithMessage inserts a session and one user message (ordinal 0)
 // into d. The inserted message gets the next auto-assigned integer id.
-func seedSessionWithMessage(t *testing.T, d *DB, sessionID string) {
+func seedSessionWithMessage(t *testing.T, d *db.DB, sessionID string) {
 	t.Helper()
-	insertSession(t, d, sessionID, "proj")
-	insertMessages(t, d, userMsg(sessionID, 0, "hello"))
+	coretest.InsertSession(t, d, sessionID, "proj")
+	coretest.InsertMessages(t, d, coretest.UserMsg(sessionID, 0, "hello"))
 }
 
 // clearToolCallFieldBackfillSentinel removes the one-time backfill marker so a
 // test can drive backfillToolCallFieldsLocked as a first run against rows it
 // inserts after Open.
-func clearToolCallFieldBackfillSentinel(t *testing.T, d *DB) {
+func clearToolCallFieldBackfillSentinel(t *testing.T, d *db.DB) {
 	t.Helper()
 	_, err := d.Writer().Exec(t.Context(),
-		`DELETE FROM stats WHERE key = ?`, toolCallFieldBackfillStatsKey)
+		`DELETE FROM stats WHERE key = ?`, db.ToolCallFieldBackfillStatsKeyForTest)
 	require.NoError(t, err, "clear tool_call backfill sentinel")
 }
 
 func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := testDB(t)
+	d := coretest.Open(t)
 	path := d.Path()
 	seedSessionWithMessage(t, d, "archive")
 	seedSessionWithMessage(t, d, "unchanged")
@@ -5842,26 +5481,26 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(ctx, `UPDATE sessions SET sync_marker = ?`, watermark)
 	require.NoError(t, err)
-	_, err = w.Exec(ctx, `UPDATE stats SET key = 'tool_call_read_file_path_backfill_v1' WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
+	_, err = w.Exec(ctx, `UPDATE stats SET key = 'tool_call_read_file_path_backfill_v1' WHERE key = ?`, db.ToolCallReadFilePathBackfillStatsKeyForTest)
 	require.NoError(t, err)
-	checkMarker := func(d *DB, key string) {
+	checkMarker := func(d *db.DB, key string) {
 		t.Helper()
 		var value int
 		require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, key).Scan(&value))
 		require.Equal(t, 1, value)
 	}
-	checkMarker(d, toolCallFieldBackfillStatsKey)
+	checkMarker(d, db.ToolCallFieldBackfillStatsKeyForTest)
 	checkMarker(d, "tool_call_read_file_path_backfill_v1")
-	reopen := func(d *DB) *DB {
+	reopen := func(d *db.DB) *db.DB {
 		t.Helper()
 		require.NoError(t, d.Close())
-		next, err := Open(ctx, path)
+		next, err := db.Open(ctx, path)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, next.Close()) })
 		return next
 	}
 	d = reopen(d)
-	checkMarker(d, toolCallReadFilePathBackfillStatsKey)
+	checkMarker(d, db.ToolCallReadFilePathBackfillStatsKeyForTest)
 	for _, id := range []string{"archive", "literal", "unchanged"} {
 		var local, marker string
 		require.NoError(t, d.Reader().QueryRowContext(ctx,
@@ -5896,7 +5535,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 
 func TestBackfillToolCallFields(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedSessionWithMessage(t, d, "sess-bf") // message id = 1
 
@@ -5923,7 +5562,7 @@ func TestBackfillToolCallFields(t *testing.T) {
 	// testDB setup; clear the sentinel so it runs against these legacy rows
 	// the way it would when columns are first added to a populated database.
 	clearToolCallFieldBackfillSentinel(t, d)
-	require.NoError(t, d.backfillToolCallFieldsLocked(ctx, w), "backfill")
+	require.NoError(t, db.BackfillToolCallFieldsLockedForTest(d, ctx, w), "backfill")
 
 	type row struct {
 		fp sql.NullString
@@ -5952,7 +5591,7 @@ func TestBackfillToolCallFields(t *testing.T) {
 
 func TestBackfillToolCallFieldsRunsOnce(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedSessionWithMessage(t, d, "sess-once")
 
@@ -5979,9 +5618,9 @@ func TestBackfillToolCallFieldsRunsOnce(t *testing.T) {
 
 	// First run backfills the legacy row and records the sentinel.
 	insertNullEdit("first", `{"file_path":"/first.go"}`)
-	require.NoError(t, d.backfillToolCallFieldsLocked(ctx, w), "first backfill")
+	require.NoError(t, db.BackfillToolCallFieldsLockedForTest(d, ctx, w), "first backfill")
 
-	should, err := d.shouldRunToolCallFieldBackfillLocked(ctx, w)
+	should, err := db.ShouldRunToolCallFieldBackfillLockedForTest(d, ctx, w)
 	require.NoError(t, err, "probe sentinel")
 	assert.False(t, should, "sentinel should be set after first backfill")
 
@@ -5989,7 +5628,7 @@ func TestBackfillToolCallFieldsRunsOnce(t *testing.T) {
 	// gate skips the rerun instead of rescanning tool_calls. This is what
 	// distinguishes one-time gating from plain per-Open idempotency.
 	insertNullEdit("second", `{"file_path":"/second.go"}`)
-	require.NoError(t, d.backfillToolCallFieldsLocked(ctx, w), "second backfill")
+	require.NoError(t, db.BackfillToolCallFieldsLockedForTest(d, ctx, w), "second backfill")
 
 	fp := map[string]sql.NullString{}
 	r, err := w.QueryContext(ctx,
@@ -6011,16 +5650,16 @@ func TestBackfillToolCallFieldsRunsOnce(t *testing.T) {
 func TestSessionGroupColumnsMigrateWithoutLosingRuns(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	database, err := Open(t.Context(), path)
+	database, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{ID: "retained-run", Project: "hermes-cron", Agent: "hermes"}))
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "retained-run", Project: "hermes-cron", Agent: "hermes"}))
 	require.NoError(t, database.Close())
 	conn, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), UsageChangeJournalTriggerDropsSQL+`DROP TRIGGER IF EXISTS artifact_sessions_update_queue; ALTER TABLE sessions DROP COLUMN group_key`)
+	_, err = conn.ExecContext(t.Context(), db.UsageChangeJournalTriggerDropsSQL+`DROP TRIGGER IF EXISTS artifact_sessions_update_queue; ALTER TABLE sessions DROP COLUMN group_key`)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	database, err = Open(t.Context(), path)
+	database, err = db.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer database.Close()
 	session, err := database.GetSession(t.Context(), "retained-run")
@@ -6056,9 +5695,9 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 		{"user boundary", []usageRow{{"assistant", false, "", ""}, {"user", false, "", ""}}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			path := "/tmp/usage-target.jsonl"
-			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "target", Agent: "codex", FilePath: &path}))
+			require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "target", Agent: "codex", FilePath: &path}))
 			for i, row := range tc.rows {
 				_, err := d.Writer().Exec(t.Context(), `INSERT INTO messages (session_id, ordinal, role, content, content_length, has_thinking, token_usage, source_subtype) VALUES (?, ?, ?, '', 0, ?, ?, ?)`, "target", i, row.role, row.thinking, row.usage, row.subtype)
 				require.NoError(t, err)
@@ -6072,16 +5711,16 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 }
 
 func TestTrashSubagentTree(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, d, "root", "proj")
+	coretest.InsertSession(t, d, "root", "proj")
 	for _, edge := range []struct{ id, parent, relation string }{
 		{"child", "root", "subagent"},
 		{"leaf", "child", "subagent"},
 		{"prior", "root", "subagent"},
 		{"fork", "root", "fork"},
 	} {
-		insertSession(t, d, edge.id, "proj", func(s *Session) {
+		coretest.InsertSession(t, d, edge.id, "proj", func(s *db.Session) {
 			s.ParentSessionID = &edge.parent
 			s.RelationshipType = edge.relation
 		})
@@ -6118,10 +5757,10 @@ func TestTrashSubagentTree(t *testing.T) {
 func TestSyncSubagentAfterParentDeletion(t *testing.T) {
 	for _, state := range []string{"trashed", "purged"} {
 		t.Run(state, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			ctx := t.Context()
 			parent := "root"
-			insertSession(t, d, parent, "proj")
+			coretest.InsertSession(t, d, parent, "proj")
 			require.NoError(t, d.SoftDeleteSession(ctx, parent))
 			if state == "purged" {
 				_, err := d.DeleteSessionIfTrashed(ctx, parent)
@@ -6129,7 +5768,7 @@ func TestSyncSubagentAfterParentDeletion(t *testing.T) {
 			}
 
 			// A rebuild also inserts surviving subagents into an empty archive.
-			insertSession(t, d, "child", "proj", func(s *Session) {
+			coretest.InsertSession(t, d, "child", "proj", func(s *db.Session) {
 				s.ParentSessionID = &parent
 				s.RelationshipType = "subagent"
 			})

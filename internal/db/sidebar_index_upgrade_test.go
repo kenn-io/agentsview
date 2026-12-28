@@ -1,48 +1,37 @@
-package db
+package db_test
 
 import (
-	"bytes"
-	"log"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-const sidebarParentIndexRebuildLog = "rebuilding stale SQLite index idx_sessions_parent"
-
-func captureLog(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var output bytes.Buffer
-	previousWriter := log.Writer()
-	log.SetOutput(&output)
-	t.Cleanup(func() { log.SetOutput(previousWriter) })
-	return &output
-}
-
 func TestSidebarParentIndexOnFreshArchiveIsQuiet(t *testing.T) {
-	output := captureLog(t)
-	d, err := OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "fresh.db"))
+	output := coretest.CaptureLog(t)
+	d, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "fresh.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
-	requireIndexColumns(t, d, "idx_sessions_parent", []string{"parent_session_id", "is_automated"})
-	assert.NotContains(t, output.String(), sidebarParentIndexRebuildLog)
+	coretest.RequireIndexColumns(t, d, "idx_sessions_parent", []string{"parent_session_id", "is_automated"})
+	assert.NotContains(t, output.String(), coretest.SidebarParentIndexRebuildLog)
 }
 
 func TestSidebarMessageCountIndexUpgrade(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "root", "project")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "root", "project")
 	_, err := d.Writer().Exec(t.Context(), `DROP INDEX idx_sessions_message_count;
 		CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
 	require.NoError(t, err)
 	path := d.Path()
 	require.NoError(t, d.Close())
-	output := captureLog(t)
-	d, err = OpenIsolated(t.Context(), path)
+	output := coretest.CaptureLog(t)
+	d, err = db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	requireIndexColumns(t, d, "idx_sessions_message_count", sessionMessageCountIndexColumns)
+	coretest.RequireIndexColumns(t, d, "idx_sessions_message_count", db.SessionMessageCountIndexColumnsForTest)
 	assert.Contains(t, output.String(), "rebuilding stale SQLite index idx_sessions_message_count")
 }
