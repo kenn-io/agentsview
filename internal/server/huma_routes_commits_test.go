@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -25,7 +25,7 @@ func TestCommitLinksRoutes(t *testing.T) {
 	require.NoError(t, err)
 	w := te.post(t, "/api/v1/commits/sessions", string(body))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	commits := decode[db.CommitSessionList](t, w).Commits
+	commits := decode[annotationdb.CommitSessionList](t, w).Commits
 	require.Len(t, commits, 200)
 	for _, commit := range commits {
 		assert.Equal(t, "abc1234", commit.SHA)
@@ -51,10 +51,10 @@ func TestCommitLinksRoutesUnavailable(t *testing.T) {
 	store := readOnlyTestStore{Store: te.db}
 	backend := service.NewReadOnlyBackend(store)
 	commits, err := backend.SessionCommits(t.Context(), "s1")
-	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+	require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 	assert.Nil(t, commits)
 	matches, err := backend.CommitSessions(t.Context(), []string{"abc1234"}, "")
-	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+	require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 	assert.Nil(t, matches)
 	cfg := config.Config{Host: "127.0.0.1"}
 	te.handler = wrapTestHandler(cfg, server.New(cfg, store, nil).Handler())

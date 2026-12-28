@@ -14,9 +14,13 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
-func dedupeDiscoveredFiles(
+func DedupeDiscoveredFiles(
 	files []parser.DiscoveredFile,
 ) []parser.DiscoveredFile {
 	return dedupeDiscoveredFilesByPreference(files, preferDiscoveredFile)
@@ -56,7 +60,7 @@ func dedupeDiscoveredFilesByPreference(
 }
 
 func discoveredFileKey(file parser.DiscoveredFile) string {
-	if isCodexFormatAgent(file.Agent) {
+	if sessionwrite.IsCodexFormatAgent(file.Agent) {
 		if id := parser.CodexSessionUUIDFromFilename(filepath.Base(file.Path)); id != "" {
 			return string(file.Agent) + "\x00" +
 				discoveredFileIDPrefix(file) + "\x00" + id
@@ -66,8 +70,8 @@ func discoveredFileKey(file parser.DiscoveredFile) string {
 }
 
 func discoveredFileIDPrefix(file parser.DiscoveredFile) string {
-	if isS3SourcePath(file.Path) {
-		return s3SessionIDPrefix(file.Machine)
+	if sessionwrite.IsS3SourcePath(file.Path) {
+		return sourcefile.S3SessionIDPrefix(file.Machine)
 	}
 	return ""
 }
@@ -75,9 +79,9 @@ func discoveredFileIDPrefix(file parser.DiscoveredFile) string {
 func preferDiscoveredFile(
 	candidate, current parser.DiscoveredFile,
 ) bool {
-	if candidate.Agent == current.Agent && isCodexFormatAgent(candidate.Agent) {
+	if candidate.Agent == current.Agent && sessionwrite.IsCodexFormatAgent(candidate.Agent) {
 		if candidate.Agent == parser.AgentCodex && candidate.ProviderSource != nil && current.ProviderSource != nil {
-			if preferred, compared := parser.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
+			if preferred, compared := codex.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
 				return preferred
 			}
 		}
@@ -137,8 +141,8 @@ func (e *Engine) discoverProviderSources(
 	var failures []providerDiscoveryFailure
 	var permDenials []providerPermissionDenial
 
-	agents := make([]parser.AgentType, 0, len(e.sources().providerFactories))
-	for agent := range e.sources().providerFactories {
+	agents := make([]parser.AgentType, 0, len(e.writer.Sources().ProviderFactories))
+	for agent := range e.writer.Sources().ProviderFactories {
 		agents = append(agents, agent)
 	}
 	slices.SortFunc(agents, func(a, b parser.AgentType) int {
@@ -147,14 +151,14 @@ func (e *Engine) discoverProviderSources(
 
 	reqs := make([]discoveryRequest, 0, len(agents))
 	for _, agentType := range agents {
-		mode := e.providerMigrationModes[agentType]
+		mode := e.files.ProviderMigrationModes[agentType]
 		if mode != parser.ProviderMigrationProviderAuthoritative {
 			continue
 		}
 		if !scope.matchesAgent(agentType) {
 			continue
 		}
-		roots := e.sources().agentDirs[agentType]
+		roots := e.writer.Sources().AgentDirs[agentType]
 		if len(roots) == 0 {
 			continue
 		}
@@ -167,7 +171,7 @@ func (e *Engine) discoverProviderSources(
 		if len(filteredRoots) == 0 {
 			continue
 		}
-		factory, ok := e.sources().providerFactories[agentType]
+		factory, ok := e.writer.Sources().ProviderFactories[agentType]
 		if !ok || factory == nil {
 			continue
 		}
@@ -180,18 +184,18 @@ func (e *Engine) discoverProviderSources(
 		// Shared-database providers are streamed source-by-source by their
 		// dedicated sync phase. Calling Discover here would build an archive-sized
 		// slice only to discard it, then traverse the same database again.
-		if processFileUsesProvider(agentType) {
+		if sourcefile.ProcessFileUsesProvider(agentType) {
 			continue
 		}
 		cfg := parser.ProviderConfig{
-			Roots: providerRoots, Machine: e.machine,
-			SourceMachines: e.sources().sourceMachines[agentType], PathRewriter: e.pathRewriter,
+			Roots: providerRoots, Machine: e.writer.Machine,
+			SourceMachines: e.writer.Sources().SourceMachines[agentType], PathRewriter: e.writer.PathRewriter,
 		}
 		var plan discoveryPlan
 		if agentType == parser.AgentKiro && scope != nil {
 			plan.scope = scope.roots
 		}
-		if !e.forceParse && slices.Contains(openCodeFamilySQLiteAgents, agentType) {
+		if !e.writer.ForceParse && slices.Contains(sourcefile.OpenCodeFamilySQLiteAgents, agentType) {
 			plan.capture = func() map[string]parser.SQLiteContainerState {
 				states := make(map[string]parser.SQLiteContainerState)
 				captureAgentSQLiteContainerStates(agentType, providerRoots, nil, states)
@@ -199,10 +203,10 @@ func (e *Engine) discoverProviderSources(
 			}
 		}
 		plan.prepare = func(states map[string]parser.SQLiteContainerState) error {
-			if err := e.prepareSQLiteContainerVerification(ctx, states); err != nil {
+			if err := e.files.PrepareSQLiteContainerVerification(ctx, states); err != nil {
 				return err
 			}
-			cfg.SQLiteContainerListsWatermarkOnly = e.sqliteContainerListsWatermarkOnly(states)
+			cfg.SQLiteContainerListsWatermarkOnly = e.files.SqliteContainerListsWatermarkOnly(states)
 			return nil
 		}
 		plan.list = func(ctx context.Context, result *discoveryResult) {
@@ -270,7 +274,7 @@ func (e *Engine) discoverProviderSources(
 		}
 		def := provider.Definition()
 		for _, source := range sources {
-			sourcePath := providerDiscoveredPath(source)
+			sourcePath := sourcefile.ProviderDiscoveredPath(source)
 			if sourcePath == "" {
 				continue
 			}
@@ -286,8 +290,8 @@ func (e *Engine) discoverProviderSources(
 				ProviderSource:  &sourceCopy,
 				ProviderProcess: true,
 			}
-			if !isS3SourcePath(sourcePath) {
-				discovered.Machine = e.machineForProviderSource(
+			if !sessionwrite.IsS3SourcePath(sourcePath) {
+				discovered.Machine = e.files.MachineForProviderSource(
 					agent, source, sourcePath,
 				)
 			}
@@ -299,8 +303,8 @@ func (e *Engine) discoverProviderSources(
 			// path (object fetch, fingerprinting, machine-ID namespacing) and the
 			// freshness/dedup/mtime-cutoff logic see the same source identity the
 			// legacy s3:// discovery emitted directly. Providers read local files,
-			// so clear ProviderProcess for s3:// objects: processProviderFile must
-			// decline them so they route through processS3Session rather than the
+			// so clear ProviderProcess for s3:// objects: ProcessProviderFile must
+			// decline them so they route through ProcessS3Session rather than the
 			// provider Fingerprint/Parse path, which cannot read a remote object.
 			if s3, ok := source.Opaque.(parser.S3DiscoveredSource); ok {
 				discovered.Machine = s3.Machine
@@ -329,8 +333,8 @@ func filterProviderSourcesToScope(
 		// Overlapping roots can attribute a winner to an out-of-scope
 		// ancestor; a physically in-scope source stays admitted.
 		if scope.includes(source.ConfiguredRoot) ||
-			scope.includes(validatedProviderSourceStatPath(
-				providerDiscoveredPath(source),
+			scope.includes(sourcefile.ValidatedProviderSourceStatPath(
+				sourcefile.ProviderDiscoveredPath(source),
 			)) {
 			filtered = append(filtered, source)
 		}
@@ -341,7 +345,7 @@ func filterProviderSourcesToScope(
 func providerSourcePathSet(sources []parser.SourceRef) map[string]struct{} {
 	seen := make(map[string]struct{}, len(sources))
 	for _, source := range sources {
-		path := providerDiscoveredPath(source)
+		path := sourcefile.ProviderDiscoveredPath(source)
 		if path == "" {
 			continue
 		}
@@ -371,7 +375,7 @@ func (e *Engine) visualStudioCopilotMissingVS2026PollSources(
 		watchRoots = roots
 	}
 	for _, watchRoot := range watchRoots {
-		hints, err := e.db.ListStoredSourcePathHintsContext(ctx,
+		hints, err := e.writer.DB.ListStoredSourcePathHintsContext(ctx,
 			string(parser.AgentVSCopilot), []db.StoredSourcePathHintScope{{Path: watchRoot}},
 		)
 		if err != nil {
@@ -387,9 +391,9 @@ func (e *Engine) visualStudioCopilotMissingVS2026PollSources(
 				continue
 			}
 			seenHints[hint] = struct{}{}
-			container, conversationID, ok := parser.SplitVisualStudioCopilotVirtualPath(hint)
+			container, conversationID, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(hint)
 			if !ok ||
-				!parser.IsVisualStudioCopilotVS2026SessionPath(container) {
+				!visualstudio.IsVisualStudioCopilotVS2026SessionPath(container) {
 				continue
 			}
 			if _, ok := currentSources[hint]; ok {
@@ -398,7 +402,7 @@ func (e *Engine) visualStudioCopilotMissingVS2026PollSources(
 			if current, ok := e.visualStudioCopilotCurrentPollSource(
 				ctx, provider, conversationID,
 			); ok {
-				sourcePath := providerDiscoveredPath(current)
+				sourcePath := sourcefile.ProviderDiscoveredPath(current)
 				if sourcePath == "" {
 					continue
 				}
@@ -432,7 +436,7 @@ func (e *Engine) visualStudioCopilotMissingVS2026PollSources(
 				continue
 			}
 			for _, tombstone := range tombstones {
-				sourcePath := providerDiscoveredPath(tombstone)
+				sourcePath := sourcefile.ProviderDiscoveredPath(tombstone)
 				if sourcePath == "" {
 					continue
 				}

@@ -1,16 +1,17 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Button, EmptyState, VirtualList } from "@kenn-io/kit-ui";
-  import { messages } from "../../stores/messages.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { inSessionSearch } from "../../stores/inSessionSearch.svelte.js";
   import { collectSearchBlocks } from "../../search/block-text.js";
   import { groupFindResults, resultRows, type FindResultRow } from "../../search/results.js";
   import { formatTimestamp } from "../../utils/format.js";
+  import { systemBoundarySubtype } from "../../utils/messages.js";
+  import { systemBoundaryLabel } from "../system/SystemBoundaryCard.svelte";
   import { m } from "../../i18n/index.js";
 
   let activeIndex = $state(-1);
-  let groups = $derived(groupFindResults(messages.messages, inSessionSearch.matches, (message) => collectSearchBlocks(message, { renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted }), ui.sortNewestFirst));
+  let groups = $derived(groupFindResults(inSessionSearch.scope?.messages ?? [], inSessionSearch.matches, (message) => collectSearchBlocks(message, { renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted }), ui.sortNewestFirst));
   let rows = $derived(resultRows(groups));
   $effect(() => {
     const current = inSessionSearch.resolvedCurrent;
@@ -34,8 +35,10 @@
       bind:activeIndex ariaLabel={m.session_find_results_title()} onactivate={activate}>
       {#snippet row(result)}
         {#if result.kind === "group"}
+          {@const cardSubtype = systemBoundarySubtype(result.group.message)}
           <div class="result-group">
-            <span>{result.group.message.role === "tool" ? m.message_content_role_tool()
+            <span>{cardSubtype ? systemBoundaryLabel(cardSubtype)
+              : result.group.message.role === "tool" ? m.message_content_role_tool()
               : result.group.message.role === "user" ? m.message_content_role_user()
               : m.message_content_role_assistant()}</span>
             <time>{formatTimestamp(result.group.message.timestamp, ui.alwaysShowYear)}</time>

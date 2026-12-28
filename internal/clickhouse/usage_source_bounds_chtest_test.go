@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // Filtering before the session join must retain fallback timestamps and the
@@ -42,7 +42,7 @@ func TestDailyUsageSourceBounds(t *testing.T) {
 	 (session_id,ordinal,role,timestamp,model,token_usage,push_version)
 	 VALUES (?,5,'assistant',toDateTime64('2026-04-08 12:01:00',6,'UTC'),'gpt-4o',?,2)`, id, `{"output_tokens":6}`)
 	require.NoError(t, err)
-	got, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	got, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-03-08", To: "2026-03-08", Timezone: "America/New_York",
 		Project: "source-bounds", Agent: "claude",
 	})

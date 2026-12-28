@@ -167,12 +167,26 @@ configure_path() {
                 if [ -f "$HOME/$profile" ] && [ -r "$HOME/$profile" ]; then break; fi
             done
             set -- "$HOME/.bashrc" "$HOME/$profile" ;;
-        zsh) set -- "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "${ZDOTDIR:-$HOME}/.zshrc" "${ZDOTDIR:-$HOME}/.zlogin" ;;
+        zsh)
+            # .zshenv can set ZDOTDIR without exporting it, so ask zsh. The answer
+            # goes into a file, since .zshenv can print things or run "set --", and so
+            # a program .zshenv leaves running can't stall the installer.
+            # /dev/null keeps .zshenv from reading the rest of this script.
+            [ -n "$tmpdir" ] || tmpdir=$(mktemp -d)
+            zdotdir=
+            if [ -n "$tmpdir" ] && kit_zdotdir_out="$(cd "$tmpdir" && pwd)/zdotdir" "$SHELL" -c '\builtin print -r -- "${ZDOTDIR:-$HOME}" >|"$kit_zdotdir_out"' >/dev/null 2>&1 </dev/null; then
+                zdotdir=$(cat "$tmpdir/zdotdir" 2>/dev/null)
+            fi
+            zdotdir=${zdotdir:-${ZDOTDIR:-$HOME}}
+            set -- "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "$zdotdir/.zshenv" "$zdotdir/.zshrc" "$zdotdir/.zlogin" ;;
         fish)
             quoted=$(printf '%s' "$install_dir" | sed "s/\\\\/\\\\\\\\/g; s/'/\\\\'/g")
             line="fish_add_path --append --path '$quoted'"
             set -- "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" ;;
-        *) printf 'Add agentsview to PATH in your shell startup file. For POSIX shells, add:\n  %s\n' "$line"; return 0 ;;
+        *)
+            printf "In sh, ksh, and similar shells, run this line to use agentsview in this terminal, and add it to your shell's startup file for new terminals:\n  %s\n" "$line"
+            printf "In other shells, such as tcsh, add %s to PATH both in this terminal and in your shell's startup file.\n" "$install_dir"
+            return 0 ;;
     esac
     manual=
     if [ -z "$HOME" ]; then
@@ -237,10 +251,13 @@ INSTALL_FAILURE
     [ -f "$dest" ] && [ -x "$dest" ] || fail "Missing or not executable: $dest"
     printf 'Installed agentsview in %s\n' "$install_dir"
     configure_path
+    if pgrep -a -x "$binary" >/dev/null 2>&1; then
+        printf '%s\n' 'To use the installed version, stop AgentsView (background server: agentsview serve stop) and start it again from the folder named above. The desktop app updates separately, from its Check for Updates menu item.'
+    fi
     printf '%s\n' 'Get started:'
     printf '%s\n' '  agentsview serve    # Start the server; open the URL it prints'
     printf '%s\n' '  agentsview update   # Check for and install updates'
-    printf '%s\n' '  To enable search by meaning, choose Settings -> Embeddings -> Turn on.'
+    printf '%s\n' '  To enable search by meaning, choose Settings -> Search by meaning -> Turn on.'
 }
 
 main "$@"

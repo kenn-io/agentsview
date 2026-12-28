@@ -5533,7 +5533,7 @@ components:
       additionalProperties: false
       properties:
         approved_bytes:
-          description: Download size the user saw; a larger download is declined
+          description: Estimated download size shown to the user; ignored by the server
           format: int64
           minimum: 0
           type: integer
@@ -10177,6 +10177,8 @@ components:
           type: string
         busy:
           type: boolean
+        can_turn_off:
+          type: boolean
         downloaded_bytes:
           format: int64
           type: integer
@@ -13798,12 +13800,12 @@ paths:
           schema:
             description: Comma-separated opaque project keys to leave out
             type: string
-        - description: Case-insensitive branch name substring
+        - description: Case-insensitive branch name substring; a local archive also ignores accents
           explode: false
           in: query
           name: search
           schema:
-            description: Case-insensitive branch name substring
+            description: Case-insensitive branch name substring; a local archive also ignores accents
             type: string
         - description: Maximum number of branch names
           explode: false
@@ -16185,6 +16187,74 @@ paths:
       tags:
         - Embeddings
   /api/v1/embeddings/setup:
+    delete:
+      operationId: delete-api-v1-embeddings-setup
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Turn off search by meaning
+      tags:
+        - Embeddings
     post:
       operationId: post-api-v1-embeddings-setup
       requestBody:
@@ -21495,12 +21565,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by file path substring (case-insensitive)
+        - description: Case-insensitive file path substring; a local archive also ignores accents
           explode: false
           in: query
           name: search
           schema:
-            description: Filter by file path substring (case-insensitive)
+            description: Case-insensitive file path substring; a local archive also ignores accents
             type: string
         - description: Exact tool call category (e.g. Read); omit to include Edit and Write
           explode: false

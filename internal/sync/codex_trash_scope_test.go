@@ -8,7 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestLegacyCodexTrashScopeSurvivesReturningPage(t *testing.T) {
@@ -22,9 +25,9 @@ func TestLegacyCodexTrashScopeSurvivesReturningPage(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			root, archived := t.TempDir(), t.TempDir()
-			headPath := writeCodexUsagePage(t, root, 0, true, true)
-			writeCodexUsagePage(t, root, 1, true, true)
-			missingPath := writeCodexUsagePage(t, root, 2, true, true)
+			headPath := syncfixture.WriteCodexUsagePage(t, root, 0, true, true)
+			syncfixture.WriteCodexUsagePage(t, root, 1, true, true)
+			missingPath := syncfixture.WriteCodexUsagePage(t, root, 2, true, true)
 			missingBytes, err := os.ReadFile(missingPath)
 			require.NoError(t, err)
 			require.NoError(t, os.Remove(missingPath))
@@ -40,7 +43,7 @@ func TestLegacyCodexTrashScopeSurvivesReturningPage(t *testing.T) {
 			_, err = raw.ExecContext(ctx, "PRAGMA user_version=130")
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
-			reopened, err := db.OpenIsolated(ctx, path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			engine := newCodexRevertEngine(t, reopened, root, archived)
@@ -79,8 +82,8 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			root := t.TempDir()
-			writeCodexUsagePage(t, root, 0, true, true)
-			missingPath := writeCodexUsagePage(t, root, 2, true, true)
+			syncfixture.WriteCodexUsagePage(t, root, 0, true, true)
+			missingPath := syncfixture.WriteCodexUsagePage(t, root, 2, true, true)
 			require.NoError(t, os.Remove(missingPath))
 			database := openTestDB(t)
 			thread, page := paginationSessionID(0), paginationSessionID(2)
@@ -102,7 +105,7 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			require.Len(t, messages, 1)
 			_, err = database.PinMessage(ctx, thread, messages[0].ID, new("Keep this answer"))
 			require.NoError(t, err)
-			changes, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			changes, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, changes.Changes, 1)
 			messageID := changes.Changes[0].MessageID
@@ -114,7 +117,7 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			_, err = raw.ExecContext(ctx, "PRAGMA user_version=124")
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
-			reopened, err := db.OpenIsolated(ctx, path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			engine := newCodexRevertEngine(t, reopened, root)
@@ -122,7 +125,7 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, stats.Aborted)
 			require.Zero(t, stats.Failed)
-			assert.Equal(t, []string{"Saved page answer"}, messageContents(t, reopened, page))
+			assert.Equal(t, []string{"Saved page answer"}, syncfixture.MessageContents(t, reopened, page))
 			assert.True(t, reopened.IsSessionTrashed(ctx, thread))
 			assert.True(t, reopened.IsSessionTrashed(ctx, paginationSessionID(1)), "retain the thread-wide trash scope")
 
@@ -137,9 +140,9 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, stats.Aborted)
 			require.Zero(t, stats.Failed)
-			assert.Equal(t, []string{"Saved page answer"}, messageContents(t, reopened, page))
+			assert.Equal(t, []string{"Saved page answer"}, syncfixture.MessageContents(t, reopened, page))
 			if !restorePage {
-				assert.Equal(t, []string{"Request 0", "Response 0"}, messageContents(t, reopened, thread))
+				assert.Equal(t, []string{"Request 0", "Response 0"}, syncfixture.MessageContents(t, reopened, thread))
 				_, err = reopened.RestoreSession(ctx, page)
 				require.NoError(t, err)
 			}
@@ -159,13 +162,13 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, usage, 1)
 			assert.Equal(t, 30, usage[0].OutputTokens)
-			changes, err = reopened.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			changes, err = reopened.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			var exported []string
 			for _, change := range changes.Changes {
 				if change.SessionID == page && change.MessageID != "" {
 					assert.Equal(t, messageID, change.MessageID)
-					body, err := reopened.GetConversationMessage(ctx, db.ConversationMessageOptions{
+					body, err := reopened.GetConversationMessage(ctx, conversationdb.ConversationMessageOptions{
 						DatabaseID: changes.DatabaseID, SessionID: page, MessageID: change.MessageID, Revision: change.Revision,
 					})
 					require.NoError(t, err)

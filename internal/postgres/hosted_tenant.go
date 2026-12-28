@@ -79,7 +79,7 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		if err = installRawProjectionUpgrade(ctx, tx, schema, tenant); err != nil {
 			return err
 		}
-		if err = migrateAccountUsageCountersPG(ctx, tx); err != nil {
+		if err = widenTokenColumnsPG(ctx, tx); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, hostedLegacyRevisionDDL); err != nil {
@@ -124,7 +124,7 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 	if _, err = ensureColumns(ctx, tx, columns, migrations); err != nil {
 		return err
 	}
-	if err = migrateAccountUsageCountersPG(ctx, tx); err != nil {
+	if err = widenTokenColumnsPG(ctx, tx); err != nil {
 		return err
 	}
 	if err = migratePricingLayoutPG(ctx, tx); err != nil {

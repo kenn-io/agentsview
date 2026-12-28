@@ -14,7 +14,7 @@ func TestRemoteSyncStatusHonorsCanceledWriter(t *testing.T) {
 	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	database.mu.Lock()
+	database.Mu.Lock()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	done := make(chan error, 1)
@@ -23,11 +23,11 @@ func TestRemoteSyncStatusHonorsCanceledWriter(t *testing.T) {
 	case err := <-done:
 		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(time.Second):
-		database.mu.Unlock()
+		database.Mu.Unlock()
 		<-done
 		require.FailNow(t, "status write waited on the lock after cancellation")
 	}
-	database.mu.Unlock()
+	database.Mu.Unlock()
 }
 
 func TestRemoteSyncStatusPersistsAndRecovers(t *testing.T) {

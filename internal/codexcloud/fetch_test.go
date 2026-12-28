@@ -13,7 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/codexcloud/codexcloudtest"
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 var fetchNow = time.Date(2027, 1, 15, 12, 0, 0, 0, time.UTC)
@@ -358,7 +358,7 @@ func TestCrashBetweenAppendAndSave(t *testing.T) {
 	assert.Equal(t, afterCrash, env.mirrorBytes(t, "t"), "recovered records are not appended again")
 	assert.Equal(t, fetchNow.Add(time.Minute), recovered.changedAt(),
 		"the recovered items are the chat's newest change, though the listing time did not move")
-	result, ok, err := parser.ParseCodexCloudFile(t.Context(), path, "m")
+	result, ok, err := codex.ParseCodexCloudFile(t.Context(), path, "m")
 	require.NoError(t, err)
 	require.True(t, ok)
 	var texts []string

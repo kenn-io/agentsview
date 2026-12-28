@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // A range still in progress keeps its usage sums until a push: a later
@@ -180,10 +181,10 @@ func TestHostWithoutSnapshotsIsReadRaw(t *testing.T) {
 	}, now)
 	require.NoError(t, err)
 	filter := db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true}
-	usageFilter := db.UsageFilter{Timezone: "UTC", Breakdowns: true}
+	usageFilter := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 	type reads struct {
 		day, partial activity.Report
-		daily        db.DailyUsageResult
+		daily        usagedb.DailyUsageResult
 	}
 	read := func() reads {
 		t.Helper()

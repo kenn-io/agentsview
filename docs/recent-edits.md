@@ -47,8 +47,8 @@ If the edit changed after the list loaded, a notice appears instead. Select
 ## Filter and page
 
 Enter any part of a directory or filename in **Filter by file path**. The
-filter ignores case, so `CAFÉ` finds `café.md` in a local archive. It treats
-`%` and `_` as literal characters.
+filter ignores case, so `CAFÉ` finds `café.md`. In a local archive it also
+ignores accents. It treats `%` and `_` as literal characters.
 
 The feed honors the header's **project filter**. Pick a project to limit the
 feed to files in that project, or clear the filter to see files across all

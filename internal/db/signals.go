@@ -206,7 +206,7 @@ func usageOnlySignalUpdate() SessionSignalUpdate {
 	}
 }
 
-func settleUsageOnlySignalsTx(
+func SettleUsageOnlySignalsTx(
 	tx transactionQueries, sessionID string,
 ) error {
 	if err := updateSessionSignalsTx(
@@ -220,29 +220,29 @@ func settleUsageOnlySignalsTx(
 	if _, err := tx.Exec(`DELETE FROM session_frustration_markers WHERE session_id = ?`, sessionID); err != nil {
 		return fmt.Errorf("clearing usage-only frustration markers: %w", err)
 	}
-	return replaceSecretFindingsTx(tx, sessionID, nil, 0, "")
+	return ReplaceSecretFindingsTx(tx, sessionID, nil, 0, "")
 }
 
 // SettleUsageOnlySignals atomically clears transcript-derived signal state and
 // records the current signal version. It also heals compact archives created
 // before usage-only writes persisted that terminal state.
 func (db *DB) SettleUsageOnlySignals(ctx context.Context, sessionID string) error {
-	if !db.usageOnlyStorage() {
+	if !db.UsageOnlyStorage() {
 		return fmt.Errorf(
 			"settling usage-only signals for %s on a full-content database",
 			sessionID,
 		)
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning usage-only signal tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := settleUsageOnlySignalsTx(tx, sessionID); err != nil {
+	if err := SettleUsageOnlySignalsTx(tx, sessionID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -257,16 +257,16 @@ func (db *DB) SettleUsageOnlySignals(ctx context.Context, sessionID string) erro
 func (db *DB) UpdateSessionSignals(ctx context.Context,
 	sessionID string, u SessionSignalUpdate,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if db.usageOnlyStorage() {
-		err = settleUsageOnlySignalsTx(tx, sessionID)
+	if db.UsageOnlyStorage() {
+		err = SettleUsageOnlySignalsTx(tx, sessionID)
 	} else {
 		if db.ArchiveContent().OmitsToolContent() {
 			u.ToolObservations = []ToolObservation{}
@@ -282,10 +282,10 @@ func (db *DB) UpdateSessionSignals(ctx context.Context,
 // updateSessionSignalsTx writes signal columns within an existing transaction.
 // Caller owns the lock and transaction lifecycle. It deliberately does NOT
 // write secret_leak_count/secrets_rules_version: those are owned solely by the
-// secret-finding replacement path (replaceSecretFindingsTx), so a signals-only
+// secret-finding replacement path (ReplaceSecretFindingsTx), so a signals-only
 // recompute cannot reset them while findings still exist. The two secret fields
 // on SessionSignalUpdate are carried here only so callers can forward them to
-// replaceSecretFindingsTx alongside the findings.
+// ReplaceSecretFindingsTx alongside the findings.
 func updateSessionSignalsTx(
 	tx transactionQueries, sessionID string, u SessionSignalUpdate,
 ) error {
@@ -466,7 +466,7 @@ func changedToolObservationsTx(tx transactionQueries, sessionID string, wanted m
 func (db *DB) PendingSignalSessions(
 	ctx context.Context, cutoff string,
 ) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT id FROM sessions
 		WHERE signals_pending_since IS NOT NULL
 		  AND signals_pending_since < ?`, cutoff)
@@ -505,7 +505,7 @@ func (db *DB) BackfillSignals(
 	computeFn func(ctx context.Context, sessionID string) error,
 ) error {
 	var done int
-	if err := db.getReader().QueryRowContext(ctx,
+	if err := db.Reader().QueryRowContext(ctx,
 		`SELECT count(*)
 		 FROM stats
 		 WHERE key = ? AND value != 0`,
@@ -534,7 +534,7 @@ func (db *DB) BackfillSignals(
 	// every session. Healing them automatically would mean either
 	// permanent grandfathering state or a full-archive recompute at
 	// upgrade -- both worse than the edge.
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		`SELECT id FROM sessions
 		 WHERE message_count > 0 AND quality_signal_version < ?`,
 		CurrentQualitySignalVersion,
@@ -616,9 +616,9 @@ func (db *DB) BackfillSignals(
 // where every session is rewritten through the inline signal
 // path, so the post-resync BackfillSignals call is a no-op.
 func (db *DB) MarkSignalsBackfillDone(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().Exec(ctx,
 		`INSERT INTO stats (key, value) VALUES (?, 1)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		signalsBackfillMarker,

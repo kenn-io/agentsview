@@ -369,6 +369,7 @@ describe("SettingsPage", () => {
   );
 
   it.each([
+    { query: "ａｐｐｅａｒａｎｃｅ", panel: "Appearance", content: null },
     { query: "Reading width", panel: "Appearance", content: null },
     { query: "message layout", panel: "Appearance", content: null },
     { query: "sync interval", panel: "Sync", content: "While open" },

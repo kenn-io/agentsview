@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
@@ -49,7 +51,7 @@ const (
 	subagentNaiveOutput = 2100
 )
 
-func seedSubagentUsageFixture(t *testing.T, d *db.DB) {
+func seedSubagentUsageFixture(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
@@ -78,7 +80,7 @@ func seedSubagentUsageFixture(t *testing.T, d *db.DB) {
 }
 
 func seedSubagentSession(
-	t *testing.T, d *db.DB, id string, parentID *string,
+	t *testing.T, d *archivedb.DB, id string, parentID *string,
 	relationship string, outputTokens int,
 ) {
 	t.Helper()
@@ -560,7 +562,7 @@ func TestSubagentRollupLeavesDayAggregatesUnchanged(t *testing.T) {
 	ctx := t.Context()
 	seedSubagentUsageFixture(t, d)
 
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From:     subagentUsageDay,
 		To:       subagentUsageDay,
 		Timezone: "UTC",
@@ -683,7 +685,7 @@ func TestSessionUsageWithSubagentsSumsCaptureCoverage(t *testing.T) {
 
 // planLookups counts plan usage reads by session.
 type planLookups struct {
-	db.Store
+	archivedb.Store
 	ids []string
 }
 

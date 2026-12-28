@@ -8,9 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 const codexPatchHealthUUID = "019eb791-cf7d-75c1-8439-9ed74c122c01"
@@ -41,7 +44,7 @@ func codexPatchHealthLines(outputs ...string) []string {
 	return append(lines, testjsonl.CodexMsgJSON("assistant", "That is where the files stand.", "2024-01-01T10:00:30Z"))
 }
 
-func codexPatchOutcomes(t *testing.T, database *db.DB, sessionID string) (outcomes, endings []string) {
+func codexPatchOutcomes(t *testing.T, database *archivedb.DB, sessionID string) (outcomes, endings []string) {
 	t.Helper()
 	messages, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -77,7 +80,7 @@ func TestCodexPatchFailuresCountInToolHealth(t *testing.T) {
 			t.Run(tc.name+"/"+path, func(t *testing.T) {
 				t.Parallel()
 				database := openTestDB(t)
-				root := writeCodexTranscriptRoot(t, codexPatchHealthUUID, testjsonl.JoinJSONL(codexPatchHealthLines(tc.outputs...)...))
+				root := syncfixture.WriteCodexTranscriptRoot(t, codexPatchHealthUUID, testjsonl.JoinJSONL(codexPatchHealthLines(tc.outputs...)...))
 				syncCodexParityEngine(t, database, root, stagedMin)
 
 				sessionID := "codex:" + codexPatchHealthUUID
@@ -98,16 +101,16 @@ func TestCodexLatePatchFailureCountsInToolHealth(t *testing.T) {
 	t.Parallel()
 	lines := codexPatchHealthLines(codexPatchWriteFailed)
 	// The call is already archived when its result arrives.
-	root := writeCodexTranscriptRoot(t, codexPatchHealthUUID, testjsonl.JoinJSONL(lines[:3]...))
+	root := syncfixture.WriteCodexTranscriptRoot(t, codexPatchHealthUUID, testjsonl.JoinJSONL(lines[:3]...))
 	database := openTestDB(t)
 	engine := syncCodexParityEngine(t, database, root, 0)
 
 	path := filepath.Join(root, "2024", "01", "01", "rollout-2024-01-01T10-00-00-"+codexPatchHealthUUID+".jsonl")
-	appendFile(t, path, testjsonl.JoinJSONL(lines[3:]...))
-	loads := database.MessagesLoadCount()
+	testutil.AppendFile(t, path, testjsonl.JoinJSONL(lines[3:]...))
+	loads := database.MessagesLoads.Load()
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	engine.FlushSignals()
-	require.Equal(t, loads, database.MessagesLoadCount(), "the late result must take the incremental signal path")
+	require.Equal(t, loads, database.MessagesLoads.Load(), "the late result must take the incremental signal path")
 
 	sessionID := "codex:" + codexPatchHealthUUID
 	session, err := database.GetSessionFull(t.Context(), sessionID)
@@ -145,7 +148,7 @@ func TestBackfillSignalsVersion14CodexPatchFailures(t *testing.T) {
 	ctx := t.Context()
 	database := openTestDB(t)
 	lines := codexPatchHealthLines(codexPatchWriteFailed, codexPatchWriteFailed, codexPatchWriteFailed)
-	root := writeCodexTranscriptRoot(t, codexPatchHealthUUID, testjsonl.JoinJSONL(lines...))
+	root := syncfixture.WriteCodexTranscriptRoot(t, codexPatchHealthUUID, testjsonl.JoinJSONL(lines...))
 	engine := syncCodexParityEngine(t, database, root, 0)
 	const id = "codex:" + codexPatchHealthUUID
 	require.NoError(t, database.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{

@@ -16,7 +16,8 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"go.kenn.io/kit/httpencoding"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/remotesync"
 )
 
@@ -49,7 +50,7 @@ func (s *Server) humaRemoteSyncTargets(
 	if err := remotesync.ValidateProtocolHeader(requestHeader); err != nil {
 		return nil, apiError(http.StatusUpgradeRequired, err.Error())
 	}
-	if _, ok := s.db.(*db.DB); !ok {
+	if _, ok := s.db.(*archivedb.DB); !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
 	targets, err := remotesync.ResolveTargets(ctx, s.ingestionConfig())
@@ -79,7 +80,7 @@ func (s *Server) remoteSyncManifestHTTP(w http.ResponseWriter, r *http.Request) 
 	if !requireRemoteSyncProtocol(w, r) {
 		return
 	}
-	if _, ok := s.db.(*db.DB); !ok {
+	if _, ok := s.db.(*archivedb.DB); !ok {
 		http.Error(w, "not available in remote mode", http.StatusNotImplemented)
 		return
 	}
@@ -122,7 +123,7 @@ func (s *Server) remoteSyncOriginMetadataHTTP(w http.ResponseWriter, r *http.Req
 	if !requireRemoteSyncProtocol(w, r) {
 		return
 	}
-	localDB, ok := s.db.(*db.DB)
+	localDB, ok := s.db.(*archivedb.DB)
 	if !ok {
 		http.Error(w, "not available in remote mode", http.StatusNotImplemented)
 		return
@@ -158,7 +159,7 @@ func (s *Server) remoteSyncArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 	if !requireRemoteSyncProtocol(w, r) {
 		return
 	}
-	if _, ok := s.db.(*db.DB); !ok {
+	if _, ok := s.db.(*archivedb.DB); !ok {
 		http.Error(w, "not available in remote mode", http.StatusNotImplemented)
 		return
 	}
@@ -178,7 +179,7 @@ func (s *Server) remoteSyncArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-tar")
-	addVaryHeader(w.Header(), "Accept-Encoding")
+	httputil.AddVaryHeader(w.Header(), "Accept-Encoding")
 	archiveWriter := &streamErrorAwareResponseWriter{ResponseWriter: w}
 	out := io.Writer(archiveWriter)
 	var compressor io.WriteCloser

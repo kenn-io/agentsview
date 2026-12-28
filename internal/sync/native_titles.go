@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"log"
 	"maps"
 	"path/filepath"
@@ -10,13 +11,18 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/qoder"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 type appliedNativeTitleStore struct {
 	state         parser.SQLiteContainerState
 	primaryExists bool
-	annState      parser.AntigravityAnnotationsState
+	annState      antigravity.AntigravityAnnotationsState
 	readAt        time.Time
 	// pendingAnnotationIDs names annotation files changed since the titles
 	// were applied. While the primary store is unchanged, only these are read.
@@ -43,14 +49,14 @@ type nativeTitleSource struct {
 var nativeTitleSources = []nativeTitleSource{
 	{
 		agent:       parser.AgentAntigravity,
-		expandRoots: parser.ExpandAntigravityRoot,
-		ownsStore:   parser.AntigravityTitleStoreOwner,
+		expandRoots: antigravity.ExpandAntigravityRoot,
+		ownsStore:   antigravity.AntigravityTitleStoreOwner,
 		storePath: func(root string) (string, bool) {
 			return filepath.Join(root, parser.AntigravitySummariesDBName), true
 		},
-		read:                parser.AntigravityResolvedTitles,
-		readIDs:             parser.AntigravityResolvedTitlesFor,
-		sessionRoot:         parser.AntigravitySessionRoot,
+		read:                antigravity.AntigravityResolvedTitles,
+		readIDs:             antigravity.AntigravityResolvedTitlesFor,
+		sessionRoot:         antigravity.AntigravitySessionRoot,
 		hasAnnotations:      true,
 		blankClears:         true,
 		ignoreFramelessWAL:  true,
@@ -58,14 +64,14 @@ var nativeTitleSources = []nativeTitleSource{
 	},
 	{
 		agent:       parser.AgentAntigravityCLI,
-		expandRoots: parser.ExpandAntigravityCLIRoot,
+		expandRoots: antigravity.ExpandAntigravityCLIRoot,
 		storePath: func(root string) (string, bool) {
 			return filepath.Join(root, parser.AntigravitySummariesDBName), true
 		},
-		ownsStore:           parser.AntigravityTitleStoreOwner,
-		read:                parser.AntigravityResolvedTitles,
-		readIDs:             parser.AntigravityResolvedTitlesFor,
-		sessionRoot:         parser.AntigravityCLISessionRoot,
+		ownsStore:           antigravity.AntigravityTitleStoreOwner,
+		read:                antigravity.AntigravityResolvedTitles,
+		readIDs:             antigravity.AntigravityResolvedTitlesFor,
+		sessionRoot:         antigravity.AntigravityCLISessionRoot,
 		hasAnnotations:      true,
 		blankClears:         true,
 		ignoreFramelessWAL:  true,
@@ -73,12 +79,12 @@ var nativeTitleSources = []nativeTitleSource{
 	},
 	{
 		agent:     parser.AgentQoder,
-		storePath: parser.QoderTitleDatabase,
+		storePath: qoder.QoderTitleDatabase,
 		read: func(ctx context.Context, path string) (map[string]string, parser.SQLiteContainerState, error, error) {
-			titles, state, err := parser.QoderStoreTitles(ctx, path)
+			titles, state, err := qoder.QoderStoreTitles(ctx, path)
 			return titles, state, nil, err
 		},
-		sessionRoot:         parser.QoderSessionRoot,
+		sessionRoot:         qoder.QoderSessionRoot,
 		blankClears:         false,
 		outsideWatchedRoots: true,
 	},
@@ -86,19 +92,19 @@ var nativeTitleSources = []nativeTitleSource{
 
 // Reconcile after parsing so an older parsed title cannot win.
 func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncStats) map[string]bool {
-	if e.db.ArchiveContent().UsageOnly() {
+	if e.writer.DB.ArchiveContent().UsageOnly() {
 		return nil
 	}
-	sources := e.sources()
+	sources := e.writer.Sources()
 	if e.appliedNativeTitles == nil {
 		e.appliedNativeTitles = make(map[string]appliedNativeTitleStore)
 	}
 	var failedStores map[string]bool
 	for _, source := range nativeTitleSources {
-		if _, enabled := sources.providerFactories[source.agent]; !enabled {
+		if _, enabled := sources.ProviderFactories[source.agent]; !enabled {
 			continue
 		}
-		if e.discovery.pending(source.agent, sources.agentDirs[source.agent]) {
+		if e.discovery.pending(source.agent, sources.AgentDirs[source.agent]) {
 			// Its roots are not answering; reading titles would block the
 			// sync lock on the same volume. Stored titles stay as they are.
 			continue
@@ -106,7 +112,7 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 		_, staleStores := e.nativeTitleStoresStale[source.agent]
 		delete(e.nativeTitleStoresStale, source.agent)
 		seen := make(map[string]bool)
-		for _, configuredRoot := range sources.agentDirs[source.agent] {
+		for _, configuredRoot := range sources.AgentDirs[source.agent] {
 			roots := []string{configuredRoot}
 			if source.expandRoots != nil {
 				var expandErr error
@@ -126,12 +132,12 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 				}
 				seen[store] = true
 				if staleStores {
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 				}
 				state, exists := parser.StatSQLiteContainerState(store)
-				var annState parser.AntigravityAnnotationsState
+				var annState antigravity.AntigravityAnnotationsState
 				if source.hasAnnotations {
-					annState = parser.StatAntigravityAnnotationsState(root)
+					annState = antigravity.StatAntigravityAnnotationsState(root)
 				}
 				now := time.Now()
 				prior, cached := e.appliedNativeTitles[store]
@@ -157,12 +163,14 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					titles, fallbackErr, err = source.readIDs(ctx, store, prior.pendingAnnotationIDs)
 				} else {
 					delete(e.appliedNativeTitles, store)
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 					titles, state, fallbackErr, err = source.read(ctx, store)
 				}
 				if err == nil {
 					var n int
-					n, err = e.applyNativeStoreTitles(ctx, source, root, titles)
+					var readErr error
+					n, readErr, err = e.applyNativeStoreTitles(ctx, source, root, titles)
+					fallbackErr = errors.Join(fallbackErr, readErr)
 					stats.TitlesUpdated += n
 				}
 				if err != nil {
@@ -173,10 +181,10 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					failedStores[store] = true
 					stats.RecordFailed()
 					// Stores outside watched roots are retried by the next sync.
-					if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch); ok && !source.outsideWatchedRoots {
+					if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*filewatch.WatchBatch); ok && !source.outsideWatchedRoots {
 						retry.Paths = watchAppendUniqueString(retry.Paths, store)
 					}
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 					log.Printf("%s titles %s: %v", source.agent, store, err)
 					continue
 				}
@@ -214,7 +222,7 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 		clear(e.appliedNativeTitles)
 	}
 	for _, source := range nativeTitleSources {
-		configuredRoots := e.sources().agentDirs[source.agent]
+		configuredRoots := e.writer.Sources().AgentDirs[source.agent]
 		if paths == nil {
 			// Listing the roots here would run before this pass's bounded
 			// discovery and could hang the sync lock on a volume that is not
@@ -238,7 +246,7 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 		for _, path := range paths {
 			if source.hasAnnotations {
 				for _, root := range configuredRoots {
-					store, id, ok := parser.AntigravityAnnotationTitleStore(source.agent, root, path)
+					store, id, ok := antigravity.AntigravityAnnotationTitleStore(source.agent, root, path)
 					if !ok {
 						continue
 					}
@@ -269,12 +277,12 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 				continue
 			}
 			if source.ignoreFramelessWAL {
-				if _, ok := parser.SQLiteContainerPathForEvent(filepath.Dir(store), path, parser.AntigravitySummariesDBName, true); !ok {
+				if _, ok := sourceset.SQLiteContainerPathForEvent(filepath.Dir(store), path, parser.AntigravitySummariesDBName, true); !ok {
 					continue
 				}
 			}
 			delete(e.appliedNativeTitles, store)
-			parser.InvalidateSQLiteTitles(store)
+			sourceset.InvalidateSQLiteTitles(store)
 		}
 	}
 }
@@ -294,25 +302,25 @@ func (e *Engine) recordNativeTitleUpdates(stats SyncStats) {
 	}
 }
 
-func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleSource, root string, titles map[string]string) (updated int, err error) {
+func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleSource, root string, titles map[string]string) (updated int, annotationErr, err error) {
 	if len(titles) == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
-	prefix := e.idPrefix + string(source.agent) + ":"
+	prefix := e.writer.IDPrefix + string(source.agent) + ":"
 	ids := make([]string, 0, len(titles))
 	for id := range maps.Keys(titles) {
 		ids = append(ids, prefix+id)
 	}
 	slices.Sort(ids)
-	stored, err := e.db.ListSessionWriteIdentitiesByID(ctx, ids)
+	stored, err := e.writer.DB.ListSessionWriteIdentitiesByID(ctx, ids)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	var archived map[string]db.SessionWriteIdentity
-	if reader, ok := e.archiveStore.(sessionWriteIdentityReader); ok && e.deferredNativeTitles != nil {
+	if reader, ok := e.writer.ArchiveStore.(sessionwrite.SessionWriteIdentityReader); ok && e.deferredNativeTitles != nil {
 		// A rebuild copies archived sessions without sources only after this pass.
 		if archived, err = reader.ListSessionWriteIdentitiesByID(ctx, ids); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
 	for _, id := range ids {
@@ -324,7 +332,16 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 		if !ok && !deferred {
 			continue
 		}
-		title := titles[strings.TrimPrefix(id, prefix)]
+		conversationID := strings.TrimPrefix(id, prefix)
+		title := titles[conversationID]
+		if session.AntigravityT3 {
+			var readErr error
+			title, readErr = antigravity.AntigravityT3Title(root, conversationID, title)
+			if readErr != nil {
+				annotationErr = errors.Join(annotationErr, readErr)
+				continue
+			}
+		}
 		if title == "" && !source.blankClears {
 			continue
 		}
@@ -332,7 +349,7 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 			session.SessionName == nil && title == "" {
 			continue
 		}
-		if !e.nativeRootOwns(source, root, session.FilePath) || !e.cwdFilter.allows(session.Cwd) {
+		if !e.nativeRootOwns(source, root, session.FilePath) || !e.writer.CwdFilter.Allows(session.Cwd) {
 			continue
 		}
 		var name *string
@@ -346,16 +363,16 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 		// Trashed sessions take the title too, so restoring one needs no store change.
 		release, err := HoldWriteTurn(ctx)
 		if err != nil {
-			return updated, err
+			return updated, annotationErr, err
 		}
-		err = e.db.RefreshNativeSessionName(ctx, id, name)
+		err = e.writer.DB.RefreshNativeSessionName(ctx, id, name)
 		release()
 		if err != nil {
-			return updated, err
+			return updated, annotationErr, err
 		}
 		updated++
 	}
-	return updated, nil
+	return updated, annotationErr, nil
 }
 
 // nativeRootOwns keeps a store from renaming a same-ID session that
@@ -366,15 +383,15 @@ func (e *Engine) nativeRootOwns(source nativeTitleSource, root, storedPath strin
 		return false
 	}
 	owner, ok := source.sessionRoot(resolved)
-	return ok && sameReconciliationSourcePath(owner, root)
+	return ok && sessionwrite.SameReconciliationSourcePath(owner, root)
 }
 
 func (e *Engine) resolveStoredNativePath(storedPath string) (string, bool) {
-	if e.pathRewriter != nil {
-		if e.storedPathResolver == nil {
+	if e.writer.PathRewriter != nil {
+		if e.files.StoredPathResolver == nil {
 			return "", false
 		}
-		return e.storedPathResolver(storedPath)
+		return e.files.StoredPathResolver(storedPath)
 	}
 	return storedPath, true
 }

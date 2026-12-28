@@ -173,6 +173,11 @@ case, the hook treats lines starting with any of `#;@!$%^&|:` as possible
 comments, so a message made only of those lines gets no trailer, and commits
 that start from a commit template get none either.
 
+If you already have your own version of either hook, the command changes nothing
+and prints the steps to add AgentsView to it. For a hook that isn't a shell
+script, such as one in Python, the steps rename it and call it from a small shell
+wrapper. If that hook checks its own file name, update the check to the new name.
+
 The hooks record the absolute path of the executable that ran `git-hook install`.
 Update the hooks if the executable moves. If the binary is missing or fails, or
 if the session is missing, invalid, or ambiguous, the hook leaves your commit
@@ -1196,7 +1201,9 @@ agentsview session prune --first-message "test" --yes
 agentsview session prune --project "old-project" --max-messages 5 --before 2025-06-01
 ```
 
-Prune removes transcript files that belong only to the deleted sessions. Shared
+Prune removes transcript files that belong only to the deleted sessions. For Roo
+Code, Kilo (legacy), CodeBuddy, Cline CLI, Cortex, and Grok Build, that includes
+the separate files that hold the session's messages. Shared
 files, such as Aider history and the `state.db` used by Hermes and Augure
 Desktop, stay in place. The summary reports how many sessions and files were
 deleted and how much disk space was reclaimed. Run with `--dry-run` first to
@@ -1391,6 +1398,9 @@ agentsview db strip --images [flags]
 | `--dry-run` | `false` | Preview selected sessions and byte counts                                                                            |
 | `--yes`     | `false` | Skip confirmation                                                                                                    |
 | `--format`  | `human` | Use `json` for machine-readable output                                                                               |
+
+An empty `--project` or `--before`, such as one from an unset shell variable, is
+refused. `db migrate --images` refuses them too.
 
 Applying in JSON mode requires `--yes`. Both `--dry-run` and a declined
 confirmation leave the archive unchanged. The reported stored-content bytes and

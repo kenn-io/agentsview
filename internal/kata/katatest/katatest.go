@@ -533,7 +533,11 @@ func (s *Server) createLocked(w http.ResponseWriter, r *http.Request, pid int64,
 	fingerprintReq.ForceNew = nil // force_new affects look-alike checks, not idempotency
 	fingerprintReq.Labels = slices.Clone(req.Labels)
 	slices.Sort(fingerprintReq.Labels)
-	canon, _ := json.Marshal(fingerprintReq, json.Deterministic(true))
+	canon, err := json.Marshal(fingerprintReq, json.Deterministic(true))
+	if err != nil {
+		writeErr(w, 500, "internal", err.Error(), nil)
+		return
+	}
 	sum := sha256.Sum256(canon)
 	digest := hex.EncodeToString(sum[:])
 	if key != "" {
@@ -632,7 +636,12 @@ func writeErr(w http.ResponseWriter, status int, code, message string, data map[
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.MarshalWrite(w, v)
+	_, _ = w.Write(body)
 }

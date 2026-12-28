@@ -11,8 +11,10 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func newAgentsCommand() *cobra.Command {
@@ -23,14 +25,14 @@ func newAgentsCommand() *cobra.Command {
 			"agent's sessions, and which session details its parser extracts.\n" +
 			"Pass agent types to show only those agents. It does not need a\n" +
 			"running daemon, configuration, or database.",
-		GroupID:      groupMeta,
+		GroupID:      cli.GroupMeta,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			agents, err := listAgents(args)
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalWrite(cmd.OutOrStdout(), agentsJSON{
 					SchemaVersion: 1,
 					Agents:        agents,
@@ -40,7 +42,7 @@ func newAgentsCommand() *cobra.Command {
 			return nil
 		},
 	}
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }
 
@@ -70,7 +72,7 @@ func listAgents(filter []string) ([]agentInfo, error) {
 	modes := parser.ProviderMigrationModes()
 	byType := make(map[parser.AgentType]agentInfo, len(parser.Registry))
 	var agents []agentInfo
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		def := factory.Definition()
 		envVar := def.EnvVar
 		if envVar == "" {

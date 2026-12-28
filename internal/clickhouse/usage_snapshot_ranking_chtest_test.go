@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -72,7 +73,7 @@ func TestUsageSnapshotRanking(t *testing.T) {
 				require.True(t, state.ready)
 				require.Contains(t, state.changed, b)
 			}
-			query := usageCTEFor(state, db.UsageFilter{Timezone: "UTC"}, "")
+			query := usageCTEFor(state, usagedb.UsageFilter{Timezone: "UTC"}, "")
 			readCtx, err := withUsageDeltaTables(t.Context(), state)
 			require.NoError(t, err)
 			rows, err := store.DB().QueryContext(readCtx, query.cte+` SELECT session_id, message_ordinal, output_tokens_norm, snapshot_deduplicated_output_tokens, web_search_requests_norm FROM usage_localized WHERE claude_message_id = 'ranking-message' AND claude_request_id = 'ranking-request'`, query.args...)
@@ -97,7 +98,7 @@ func TestUsageSnapshotRanking(t *testing.T) {
 			assert.EqualValues(t, 41, inputTotal)
 			assert.EqualValues(t, 56, outputTotal)
 			// Parity also checks that the shared source UUID contributes once across sessions.
-			filter := db.UsageFilter{Timezone: "UTC"}
+			filter := usagedb.UsageFilter{Timezone: "UTC"}
 			want, err := local.GetDailyUsage(t.Context(), filter)
 			require.NoError(t, err)
 			got, err := store.GetDailyUsage(t.Context(), filter)

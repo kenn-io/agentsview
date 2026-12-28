@@ -62,6 +62,7 @@
     filterParamsEqual,
     hasFilterParams,
     hasSessionDateIntent,
+    replaceSessionFilterParams,
     SESSION_ANALYTICS_WINDOW_PARAM,
     sessionDateIntentCleared,
     sessionRouteParamsForDetailExit,
@@ -726,7 +727,7 @@
             !filterParamsEqual(router.params, nextParams)
           ) {
             clearYokeForClearedSessionDates(nextParams);
-            router.replaceParams(nextParams);
+            router.replaceParams(replaceSessionFilterParams(router.params, nextParams));
           }
           lastDetailFilterParamsSignature = filterParamsSignature;
           return;

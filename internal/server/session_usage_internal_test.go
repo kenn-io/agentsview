@@ -10,12 +10,14 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
 type rawUsageStore struct {
-	db.Store
+	archivedb.Store
 	t                       *testing.T
 	exactErr, suffixErr     error
 	lookupErr               error
@@ -24,7 +26,7 @@ type rawUsageStore struct {
 	retryErr                error
 	retry                   bool
 	rawID, canonicalID      string
-	retryUsage              *db.SessionUsage
+	retryUsage              *usagedb.SessionUsage
 	wantBreakdown           bool
 }
 
@@ -32,7 +34,7 @@ func (s *rawUsageStore) GetSessionFull(context.Context, string) (*db.Session, er
 	return nil, s.lookupErr
 }
 
-func (s *rawUsageStore) GetSessionUsage(ctx context.Context, id string, breakdown bool) (*db.SessionUsage, error) {
+func (s *rawUsageStore) GetSessionUsage(ctx context.Context, id string, breakdown bool) (*usagedb.SessionUsage, error) {
 	s.usageCalls++
 	require.LessOrEqual(s.t, s.usageCalls, 2)
 	assert.Equal(s.t, s.wantBreakdown, breakdown)
@@ -75,7 +77,7 @@ func FuzzSessionUsageRawFallback(f *testing.F) {
 		store := &rawUsageStore{
 			t: t, rawID: rawID, canonicalID: canonicalID,
 			matches: []string{canonicalID}, retry: true, wantBreakdown: true,
-			retryUsage: &db.SessionUsage{SessionID: canonicalID, Agent: "codex", TotalOutputTokens: 123, HasTokenData: true},
+			retryUsage: &usagedb.SessionUsage{SessionID: canonicalID, Agent: "codex", TotalOutputTokens: 123, HasTokenData: true},
 		}
 		srv := &Server{db: store, sessions: service.NewReadOnlyBackend(store)}
 		input := &sessionUsageInput{ID: rawID, Breakdown: true}
@@ -137,13 +139,13 @@ func TestSessionUsageRawAmbiguousHostedAliasUsesLiveServiceMatches(t *testing.T)
 }
 
 type canonicalUsageStore struct {
-	db.Store
+	archivedb.Store
 	t        *testing.T
 	id       string
 	exactErr error
 }
 
-func (s canonicalUsageStore) GetSessionUsage(_ context.Context, id string, _ bool) (*db.SessionUsage, error) {
+func (s canonicalUsageStore) GetSessionUsage(_ context.Context, id string, _ bool) (*usagedb.SessionUsage, error) {
 	assert.Equal(s.t, s.id, id)
 	return nil, s.exactErr
 }

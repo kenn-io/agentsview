@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -442,7 +443,7 @@ func fetchSessionToolSequences(
 
 func seedSequenceSession(
 	t *testing.T,
-	d *db.DB,
+	d *archivedb.DB,
 	sessionID string,
 	termination *string,
 	calls []db.ToolCall,
@@ -490,7 +491,7 @@ func containsCostKey(value any) bool {
 }
 
 type toolSequenceFailureStore struct {
-	db.Store
+	archivedb.Store
 	fail      string
 	called    map[string]int
 	cancelled bool
@@ -527,7 +528,7 @@ func (s *toolSequenceFailureStore) count(key string) {
 
 // toolSequenceChangingStore runs change after the transcript read, the way a sync lands mid-read.
 type toolSequenceChangingStore struct {
-	db.Store
+	archivedb.Store
 	change   func(read int)
 	metadata func(*db.Session)
 	reads    int
@@ -640,7 +641,7 @@ func TestHandleToolSequences_ReadBinding(t *testing.T) {
 
 // toolSequenceBinderStore resolves its session to a source that moves on the listed lookups.
 type toolSequenceBinderStore struct {
-	db.Store
+	archivedb.Store
 	moves   map[int]bool
 	fail    bool
 	lookups int

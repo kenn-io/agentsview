@@ -7,12 +7,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 // HostedPublicFixture is shared only with the external service/HTTP tests.
-func HostedPublicFixture(t *testing.T) (db.Store, func(), func()) {
+func HostedPublicFixture(t *testing.T) (archivedb.Store, func(), func()) {
 	t.Helper()
 	f := newProjectionFixture(t)
 	a, _ := f.accept(t, "device-a", "capture-a", "")
@@ -32,7 +32,7 @@ func HostedPublicFixture(t *testing.T) (db.Store, func(), func()) {
 }
 
 // HostedClaudeUsageFixture projects distinct transcripts with the same native ID.
-func HostedClaudeUsageFixture(t *testing.T, rawID string, branches int) db.Store {
+func HostedClaudeUsageFixture(t *testing.T, rawID string, branches int) archivedb.Store {
 	t.Helper()
 	f := newProjectionFixture(t)
 	for i := range branches {

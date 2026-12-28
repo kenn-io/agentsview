@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -141,7 +142,7 @@ func (s *Store) getMessagesAroundAnchor(
 	anchor := *w.Around
 	roleClause, roleArgs := pgRoleFilterClause(w.Roles, 4)
 	if w.ExcludeSystem {
-		roleClause += " AND is_system = FALSE AND " + db.PostgresSystemPrefixSQL("content", "role")
+		roleClause += " AND is_system = FALSE AND " + searchdb.PostgresSystemPrefixSQL("content", "role")
 	}
 	query := fmt.Sprintf(`
 		SELECT %s, w.*
@@ -269,7 +270,7 @@ func (s *Store) SearchSession(
 			AND tre.call_index = tc.call_index
 		WHERE m.session_id = $1
 			AND m.is_system = FALSE
-			AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
+			AND `+searchdb.PostgresSystemPrefixSQL("m.content", "m.role")+`
 			AND ((CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END) ILIKE $2
 				OR tc.result_content ILIKE $2
 				OR tre.content ILIKE $2)
@@ -325,14 +326,14 @@ func escapeLike(v string) string {
 // session name (display_name / first_message) branch.
 func (s *Store) Search(
 	ctx context.Context, f db.SearchFilter,
-) (db.SearchPage, error) {
-	if f.Limit <= 0 || f.Limit > db.MaxSearchLimit {
-		f.Limit = db.DefaultSearchLimit
+) (searchdb.SearchPage, error) {
+	if f.Limit <= 0 || f.Limit > searchdb.MaxSearchLimit {
+		f.Limit = searchdb.DefaultSearchLimit
 	}
 
 	runtime := s.runtimeState()
-	page, handled, err := snapshotRetained(ctx, s, "search|"+f.Slot(), &runtime.search, &runtime.standbySearch, func(ctx context.Context, view *Store, version string) (db.SearchPage, error) {
-		page, _, err := kept.LoadJSON(&s.trendsDisk, "search-v2|"+f.Slot(), version, nil, func() (db.SearchPage, error) { return s.searchKept(ctx, view, f) })
+	page, handled, err := snapshotRetained(ctx, s, "search|"+f.Slot(), &runtime.search, &runtime.standbySearch, func(ctx context.Context, view *Store, version string) (searchdb.SearchPage, error) {
+		page, _, err := kept.LoadJSON(&s.trendsDisk, "search-v3|"+f.Slot(), version, nil, func() (searchdb.SearchPage, error) { return s.searchKept(ctx, view, f) })
 		return page, err
 	})
 	if handled && err == nil {
@@ -361,7 +362,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 	// (user-supplied leading quote) collapses to a single term, preserving the
 	// exact-phrase opt-in.
 	f.Query = db.PrepareFTSQuery(f.Query)
-	plainTerm := db.StripFTSQuotes(f.Query)
+	plainTerm := searchdb.StripFTSQuotes(f.Query)
 	terms := db.FTSTerms(f.Query)
 	if plainTerm == "" || len(terms) == 0 {
 		return "", nil
@@ -446,7 +447,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 			WHERE %s
 				AND s.deleted_at IS NULL
 				AND m.is_system = FALSE
-				AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
+				AND `+searchdb.PostgresSystemPrefixSQL("m.content", "m.role")+`
 				%s
 			ORDER BY m.session_id,
 				(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) * CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN -1 ELSE 1 END) < 0 ASC, ABS(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END))) ASC,
@@ -470,7 +471,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 			WHERE %s
 				AND s.deleted_at IS NULL
 				AND im.is_system = FALSE
-				AND `+db.PostgresSystemPrefixSQL("im.content", "im.role")+`
+				AND `+searchdb.PostgresSystemPrefixSQL("im.content", "im.role")+`
 				AND s.id NOT IN (SELECT session_id FROM msg_matches)
 				%s
 			ORDER BY s.id, it.message_ordinal, it.call_index,
@@ -487,13 +488,14 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				NULL::integer AS event_index, NULL::integer AS image_index, NULL::text AS processor
 			FROM sessions s
 			WHERE (COALESCE(s.display_name, s.session_name) ILIKE '%%' || $1 || '%%' ESCAPE E'\\'
-				OR s.first_message ILIKE '%%' || $1 || '%%' ESCAPE E'\\')
+				OR s.first_message ILIKE '%%' || $1 || '%%' ESCAPE E'\\'
+				OR s.project ILIKE '%%' || $1 || '%%' ESCAPE E'\\')
 				AND s.deleted_at IS NULL
 				AND EXISTS (
 					SELECT 1 FROM messages mx
 					WHERE mx.session_id = s.id
 					  AND mx.is_system = FALSE
-					  AND `+db.PostgresSystemPrefixSQL("mx.content", "mx.role")+`
+					  AND `+searchdb.PostgresSystemPrefixSQL("mx.content", "mx.role")+`
 				)
 				AND s.id NOT IN (SELECT session_id FROM msg_matches)
 				AND s.id NOT IN (SELECT session_id FROM image_matches)
@@ -544,25 +546,25 @@ func searchRowsTail(orderBy string) string {
 		ORDER BY ` + orderBy
 }
 
-func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error) {
+func (s *Store) search(ctx context.Context, f db.SearchFilter) (searchdb.SearchPage, error) {
 	query, args := s.searchQuery(f, nil, false)
 	if query == "" {
-		return db.SearchPage{}, nil
+		return searchdb.SearchPage{}, nil
 	}
 
 	rows, err := s.pg.QueryContext(ctx, query, args...)
 	if err != nil {
-		return db.SearchPage{},
+		return searchdb.SearchPage{},
 			fmt.Errorf("searching: %w", err)
 	}
 	defer rows.Close()
 	return scanSearchRows(rows, f)
 }
 
-func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (db.SearchPage, error) {
-	results := []db.SearchResult{}
+func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (searchdb.SearchPage, error) {
+	results := []searchdb.SearchResult{}
 	for rows.Next() {
-		var r db.SearchResult
+		var r searchdb.SearchResult
 		var endedAt *time.Time
 		var matchPos, lead int
 		if err := rows.Scan(
@@ -570,7 +572,7 @@ func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (db.SearchPage, error) {
 			&endedAt, &r.Ordinal,
 			&r.Snippet, &r.Rank, &matchPos, &lead,
 		); err != nil {
-			return db.SearchPage{},
+			return searchdb.SearchPage{},
 				fmt.Errorf(
 					"scanning search result: %w", err,
 				)
@@ -590,10 +592,10 @@ func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (db.SearchPage, error) {
 		results = append(results, r)
 	}
 	if err := rows.Err(); err != nil {
-		return db.SearchPage{}, err
+		return searchdb.SearchPage{}, err
 	}
 
-	page := db.SearchPage{Results: results}
+	page := searchdb.SearchPage{Results: results}
 	if len(results) > f.Limit {
 		page.Results = results[:f.Limit]
 		page.NextCursor = f.Cursor + f.Limit

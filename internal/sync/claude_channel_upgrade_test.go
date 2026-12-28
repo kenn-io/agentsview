@@ -8,9 +8,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
@@ -43,12 +45,12 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(path, content, 0o600))
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(ctx, archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
 			engine := sync.NewEngine(ctx, database, cfg)
 			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
-			before := fetchMessages(t, database, tt.name)
+			before := syncenv.FetchMessages(t, database, tt.name)
 			require.Len(t, before, tt.messageCount)
 			_, err = database.PinMessage(ctx, tt.name, before[tt.pinIndex].ID, new("saved message"))
 			require.NoError(t, err)
@@ -57,7 +59,7 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 
 			// Model version 144's discarded branch or missing question without
 			// changing the source fingerprint.
-			raw, err := sql.Open("sqlite3", archivePath)
+			raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			_, err = raw.ExecContext(ctx, tt.seedSQL)
 			require.NoError(t, err)
@@ -74,7 +76,7 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
 
-			reopened, err := db.OpenIsolated(ctx, archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, reopened.Close()) }()
 			assert.False(t, reopened.NeedsResync(), "the archive upgrades in place")
@@ -83,7 +85,7 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 			stats := upgraded.SyncAll(ctx, nil)
 			require.Zero(t, stats.Failed)
 			assert.Positive(t, stats.Synced)
-			after := fetchMessages(t, reopened, tt.name)
+			after := syncenv.FetchMessages(t, reopened, tt.name)
 			require.Len(t, after, tt.messageCount)
 			if tt.name == "rewind" {
 				fork, err := reopened.GetSessionFull(ctx, "rewind-c0")

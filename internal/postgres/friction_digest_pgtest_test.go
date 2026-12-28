@@ -14,7 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -52,12 +54,16 @@ func TestFrictionSessionVersionPreventsStaleSave(t *testing.T) {
 	require.Len(t, subjects, 1)
 	_, err = pg.ExecContext(ctx, `UPDATE sessions SET ended_at = '2026-09-16T12:00:00Z' WHERE id = 'session'`)
 	require.NoError(t, err)
-	digest := db.FrictionDigest{Date: "2026-09-15", Timezone: "UTC", BuiltAt: time.Now(), Revision: 1,
-		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"), Markdown: []byte("digest"), SessionsScanned: 1}
-	members := []db.FrictionDigestSubject{{SubjectID: "session", Date: digest.Date,
-		SubjectKind: friction.SubjectSession, SessionVersion: subjects[0].SessionVersion}}
+	digest := frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", BuiltAt: time.Now(), Revision: 1,
+		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"), Markdown: []byte("digest"), SessionsScanned: 1,
+	}
+	members := []frictiondb.FrictionDigestSubject{{
+		SubjectID: "session", Date: digest.Date,
+		SubjectKind: friction.SubjectSession, SessionVersion: subjects[0].SessionVersion,
+	}}
 	err = store.SaveFrictionDigest(ctx, digest, members, nil)
-	require.ErrorIs(t, err, db.ErrFrictionSubjectsChanged)
+	require.ErrorIs(t, err, frictiondb.ErrFrictionSubjectsChanged)
 	stored, err := store.GetFrictionDigest(ctx, digest.Date)
 	require.NoError(t, err)
 	assert.Nil(t, stored)
@@ -74,18 +80,18 @@ func TestFrictionSessionVersionPreventsStaleSave(t *testing.T) {
 }
 
 type frictionReviewStore interface {
-	ListFrictionPatterns(context.Context, db.FrictionPatternFilter) ([]db.FrictionPattern, string, error)
-	FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]db.FrictionSubject, error)
+	ListFrictionPatterns(context.Context, frictiondb.FrictionPatternFilter) ([]frictiondb.FrictionPattern, string, error)
+	FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]frictiondb.FrictionSubject, error)
 	FrictionFindingsForSubjects(ctx context.Context, ids []string) ([]db.FrictionFinding, error)
-	SaveFrictionDigest(ctx context.Context, d db.FrictionDigest, s []db.FrictionDigestSubject, p []db.FrictionPatternUpdate) error
-	GetFrictionDigest(ctx context.Context, date string) (*db.FrictionDigest, error)
+	SaveFrictionDigest(ctx context.Context, d frictiondb.FrictionDigest, s []frictiondb.FrictionDigestSubject, p []frictiondb.FrictionPatternUpdate) error
+	GetFrictionDigest(ctx context.Context, date string) (*frictiondb.FrictionDigest, error)
 	LatestFrictionDigestDate(ctx context.Context) (string, error)
 	FrictionDigestDates(ctx context.Context, first, last string) ([]string, error)
 	EarliestSessionDate(ctx context.Context, loc *time.Location) (string, error)
 	UpdateFrictionDigestRender(ctx context.Context, date string, md, summary []byte, revision int) error
 }
 
-func openFrictionParityStores(t *testing.T) (*db.DB, *Store) {
+func openFrictionParityStores(t *testing.T) (*archivedb.DB, *Store) {
 	t.Helper()
 	const schema = "agentsview_friction_digest_test"
 	pgURL := testPGSchemaURL(t, schema)
@@ -101,7 +107,7 @@ func openFrictionParityStores(t *testing.T) (*db.DB, *Store) {
 		require.NoError(t, EnsureSchema(ctx, pg, schema))
 	}
 
-	local, err := db.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	seed := func(id, ended string, parent *string) {
@@ -173,18 +179,18 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "2026-09-15", earliest)
 
-			d := db.FrictionDigest{
+			d := frictiondb.FrictionDigest{
 				Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v1",
 				BuiltAt: time.Date(2026, 9, 22, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
 				SnapshotJSON: []byte(`{"date":"2026-09-15"}`), SummaryJSON: []byte("{}\n"),
 				Markdown: []byte("md\n"), MarkdownSHA256: "abc", RunID: "run-1",
 			}
-			pats := []db.FrictionPatternUpdate{
+			pats := []frictiondb.FrictionPatternUpdate{
 				{Fingerprint: "fl1:a", Kind: "deferral", Title: "t", Date: "2026-09-15", SubjectID: "a", Ordinal: new(0), Occurrences: 1},
 			}
 			require.NoError(t, s.SaveFrictionDigest(ctx, d,
-				[]db.FrictionDigestSubject{{SubjectID: "a", Date: "2026-09-15", SubjectKind: friction.SubjectSession}}, pats))
-			require.ErrorIs(t, s.SaveFrictionDigest(ctx, d, nil, pats), db.ErrFrictionDigestConflict)
+				[]frictiondb.FrictionDigestSubject{{SubjectID: "a", Date: "2026-09-15", SubjectKind: friction.SubjectSession}}, pats))
+			require.ErrorIs(t, s.SaveFrictionDigest(ctx, d, nil, pats), frictiondb.ErrFrictionDigestConflict)
 			got, err := s.GetFrictionDigest(ctx, "2026-09-15")
 			require.NoError(t, err)
 			require.NotNil(t, got)
@@ -193,10 +199,10 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			otherDate := d
 			otherDate.Date = "2026-09-16"
 			require.ErrorIs(t, s.SaveFrictionDigest(ctx, otherDate,
-				[]db.FrictionDigestSubject{
+				[]frictiondb.FrictionDigestSubject{
 					{SubjectID: "b", Date: "2026-09-16", SubjectKind: friction.SubjectSession},
 					{SubjectID: "a", Date: "2026-09-16", SubjectKind: friction.SubjectSession},
-				}, pats), db.ErrFrictionMembershipConflict)
+				}, pats), frictiondb.ErrFrictionMembershipConflict)
 			loser, err := s.GetFrictionDigest(ctx, "2026-09-16")
 			require.NoError(t, err)
 			assert.Nil(t, loser, "the cross-date conflict rolls back the digest and all memberships")
@@ -216,7 +222,7 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, dates)
 			require.NoError(t, s.UpdateFrictionDigestRender(ctx, "2026-09-15", []byte("md2\n"), []byte("{}\n"), 2))
-			require.ErrorIs(t, s.UpdateFrictionDigestRender(ctx, "2026-09-15", []byte("x"), []byte("{}"), 2), db.ErrFrictionDigestConflict)
+			require.ErrorIs(t, s.UpdateFrictionDigestRender(ctx, "2026-09-15", []byte("x"), []byte("{}"), 2), frictiondb.ErrFrictionDigestConflict)
 			missing, err := s.GetFrictionDigest(ctx, "2020-01-01")
 			require.NoError(t, err)
 			assert.Nil(t, missing)
@@ -224,8 +230,8 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 			d.Revision = 3
 			pats[0].Occurrences, pats[0].Ordinal = 0, new(11)
 			require.NoError(t, s.SaveFrictionDigest(ctx, d,
-				[]db.FrictionDigestSubject{{SubjectID: "a", Date: d.Date, SubjectKind: friction.SubjectSession}}, pats))
-			rows, _, err := s.ListFrictionPatterns(ctx, db.FrictionPatternFilter{})
+				[]frictiondb.FrictionDigestSubject{{SubjectID: "a", Date: d.Date, SubjectKind: friction.SubjectSession}}, pats))
+			rows, _, err := s.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{})
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			assert.Equal(t, new(11), rows[0].LastOrdinal)

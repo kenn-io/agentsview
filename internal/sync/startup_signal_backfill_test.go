@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestStartupSignalBackfillLetsWaitersRun(t *testing.T) {
@@ -41,7 +42,7 @@ func TestStartupSignalBackfillLetsWaitersRun(t *testing.T) {
 		})
 	}()
 	<-writerHeld
-	t.Cleanup(func() { require.NoError(t, requireReceiveWithin(t, writerDone, 10*time.Second)) })
+	t.Cleanup(func() { require.NoError(t, testutil.RequireReceiveWithin(t, writerDone, 10*time.Second)) })
 	released := false
 	t.Cleanup(func() {
 		if !released {
@@ -66,10 +67,10 @@ func TestStartupSignalBackfillLetsWaitersRun(t *testing.T) {
 	require.Eventually(t, func() bool { return engine.syncMu.waiting() == 1 }, 10*time.Second, time.Millisecond)
 	close(releaseWriter)
 	released = true
-	got := requireReceiveWithin(t, order, 10*time.Second)
+	got := testutil.RequireReceiveWithin(t, order, 10*time.Second)
 	require.NoError(t, got.err)
 	assert.Positive(t, got.stale)
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	require.NoError(t, testutil.RequireReceiveWithin(t, done, 10*time.Second))
 }
 
 func TestStartupSignalBackfillCurrentDoesNotWaitForSyncLock(t *testing.T) {
@@ -82,7 +83,7 @@ func TestStartupSignalBackfillCurrentDoesNotWaitForSyncLock(t *testing.T) {
 	defer engine.syncMu.Unlock()
 	done := make(chan error, 1)
 	go func() { done <- engine.RunStartupSignalBackfill(t.Context(), database) }()
-	err := requireReceiveWithin(t, done, 10*time.Second)
+	err := testutil.RequireReceiveWithin(t, done, 10*time.Second)
 	require.NoError(t, err)
 }
 
@@ -114,5 +115,5 @@ func TestStartupSignalBackfillDuringWriterHandoff(t *testing.T) {
 	require.NoError(t, database.ReopenWriter())
 	engine.syncMu.Unlock()
 	locked = false
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	require.NoError(t, testutil.RequireReceiveWithin(t, done, 10*time.Second))
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // revisionCol selects the session transcript revision as a window
@@ -71,7 +72,7 @@ func (s *Store) queryTurnRows(ctx context.Context, sess *db.Session) ([]db.TurnR
 	rows, err := s.pageQueryContext(ctx, `
 		SELECT id, ordinal, timestamp, has_tool_use,
 			role, is_system,
-			CASE WHEN `+db.ClickHouseSystemPrefixSQL("content", "role")+` THEN false ELSE true END,
+			CASE WHEN `+searchdb.ClickHouseSystemPrefixSQL("content", "role")+` THEN false ELSE true END,
 			source_subtype, content_length, direct_skills
 		FROM messages
 		WHERE session_id = ?

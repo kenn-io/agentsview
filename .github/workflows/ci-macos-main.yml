@@ -65,7 +65,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
@@ -106,7 +106,7 @@ jobs:
           GOBIN: ${{ runner.temp }}/golangci-lint/bin
 
       - name: Run focused macOS FSEvents deadline linters
-        run: '"$GOBIN/custom-gcl" run --enable-only kennlint,kennnolint,nolintlint ./internal/fsevents ./internal/sync'
+        run: '"$GOBIN/custom-gcl" run --enable-only kennlint,kennnolint,nolintlint ./internal/fsevents ./internal/filewatch ./internal/sync ./internal/sync/sessionwrite ./internal/sync/sourcefile'
         env:
           CGO_ENABLED: "1"
           GOBIN: ${{ runner.temp }}/golangci-lint/bin
@@ -122,7 +122,7 @@ jobs:
       - name: Run focused macOS FSEvents tests
         if: github.event_name == 'push'
         timeout-minutes: 24
-        run: CGO_ENABLED=1 go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/sync ./internal/db ./cmd/agentsview" -- -tags "fts5" -count=1 -timeout=20m
+        run: CGO_ENABLED=1 go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/filewatch ./internal/sync ./internal/sync/sessionwrite ./internal/sync/sourcefile ./internal/db/... ./cmd/agentsview" -- -tags "fts5" -count=1 -timeout=20m
 
       # Pull requests also run project identity tests that depend on macOS
       # temporary path symlinks. Pushes to main run the full packages.
@@ -130,9 +130,9 @@ jobs:
         if: github.event_name == 'pull_request'
         timeout-minutes: 10
         run: |
-          pattern=$(GOFLAGS="$GOFLAGS -tags=fts5" scripts/macos-watcher-tests.sh ./internal/fsevents ./internal/sync)
+          pattern=$(GOFLAGS="$GOFLAGS -tags=fts5" scripts/macos-watcher-tests.sh ./internal/fsevents ./internal/filewatch ./internal/sync ./internal/sync/sessionwrite ./internal/sync/sourcefile)
           pattern="$pattern|^(TestProjectIdentityObservationKeepsTrailingSpaceInFolderName|TestCodexIncrementalAppendKeepsRecordedRepository|TestSourcePathEvidenceThroughSymlink|TestCodexSymlinkCheckoutUpgrade|TestGrokSymlinkCheckoutUpgrade)$"
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/sync" -- -tags "fts5" -run "$pattern" -count=1 -timeout=5m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/filewatch ./internal/sync ./internal/sync/sessionwrite ./internal/sync/sourcefile" -- -tags "fts5" -run "$pattern" -count=1 -timeout=5m
         env:
           CGO_ENABLED: "1"
 

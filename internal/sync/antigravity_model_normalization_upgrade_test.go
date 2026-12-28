@@ -8,9 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestAntigravityModelNormalizationUpgradeReparsesInPlace(t *testing.T) {
@@ -45,7 +48,7 @@ func TestAntigravityModelNormalizationUpgradeReparsesInPlace(t *testing.T) {
 
 			sessionID := string(agent) + ":" + id
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{agent: {root}},
@@ -84,7 +87,7 @@ func TestAntigravityModelNormalizationUpgradeReparsesInPlace(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, fullRebuild, "version 186 must reparse Antigravity in place")
 
-			reopened, err := db.OpenIsolated(t.Context(), archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 			upgraded := sync.NewEngine(t.Context(), reopened, cfg)
@@ -92,14 +95,14 @@ func TestAntigravityModelNormalizationUpgradeReparsesInPlace(t *testing.T) {
 			require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced)
 
 			assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), sessionID))
-			msgs := fetchMessages(t, reopened, sessionID)
+			msgs := syncenv.FetchMessages(t, reopened, sessionID)
 			require.Len(t, msgs, 4)
 			assert.Equal(t, "gemini-4-neon", msgs[1].Model)
 			assert.Equal(t, "high", msgs[1].ReasoningEffort)
 			assert.Equal(t, "gemini-4-neon", msgs[3].Model)
 			assert.Equal(t, "low", msgs[3].ReasoningEffort)
 
-			daily, err := reopened.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+			daily, err := reopened.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 			require.NoError(t, err)
 			require.Len(t, daily.Daily, 1)
 			assert.Equal(t, []string{"gemini-4-neon"}, daily.Daily[0].ModelsUsed)
@@ -144,7 +147,7 @@ func TestAntigravityVersionlessDisplayModelUpgradeReparsesInPlace(t *testing.T) 
 
 			sessionID := string(agent) + ":" + id
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{agent: {root}},
@@ -184,7 +187,7 @@ func TestAntigravityVersionlessDisplayModelUpgradeReparsesInPlace(t *testing.T) 
 			require.NoError(t, err)
 			assert.False(t, fullRebuild, "version 235 must reparse Antigravity in place")
 
-			reopened, err := db.OpenIsolated(t.Context(), archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 			upgraded := sync.NewEngine(t.Context(), reopened, cfg)
@@ -192,14 +195,14 @@ func TestAntigravityVersionlessDisplayModelUpgradeReparsesInPlace(t *testing.T) 
 			require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced)
 
 			assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), sessionID))
-			msgs := fetchMessages(t, reopened, sessionID)
+			msgs := syncenv.FetchMessages(t, reopened, sessionID)
 			require.Len(t, msgs, 4)
 			assert.Equal(t, "gemini-4-neon", msgs[1].Model)
 			assert.Equal(t, "high", msgs[1].ReasoningEffort)
 			assert.Equal(t, "gemini-4-carbon", msgs[3].Model)
 			assert.Equal(t, "medium", msgs[3].ReasoningEffort)
 
-			daily, err := reopened.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+			daily, err := reopened.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 			require.NoError(t, err)
 			require.Len(t, daily.Daily, 1)
 			assert.ElementsMatch(t, []string{"gemini-4-neon", "gemini-4-carbon"}, daily.Daily[0].ModelsUsed)

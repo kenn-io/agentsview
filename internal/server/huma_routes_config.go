@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/shlex"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/publish"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -89,7 +90,7 @@ func (s *Server) humaGetGithubConfig(
 	_ *emptyInput,
 ) (*jsonOutput[githubConfigResponse], error) {
 	return &jsonOutput[githubConfigResponse]{
-		Body: githubConfigResponse{Configured: s.githubToken(ctx) != ""},
+		Body: githubConfigResponse{Configured: s.githubToken(ctx, "github.com") != ""},
 	}, nil
 }
 
@@ -101,7 +102,7 @@ func (s *Server) humaSetGithubConfig(
 	if token == "" {
 		return nil, apiError(http.StatusBadRequest, "token required")
 	}
-	username, err := validateGithubToken(ctx, token)
+	username, err := publish.ValidateGitHubToken(ctx, token)
 	if err != nil {
 		return nil, apiError(http.StatusUnauthorized, err.Error())
 	}

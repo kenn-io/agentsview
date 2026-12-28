@@ -38,7 +38,8 @@ on:
       - "scripts/build-simple-fts.sh"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # github.ref names the pull request, so one never cancels the run of another.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -65,7 +66,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       # Match the flags of the Linux test job that saves this Go cache.
       - name: Prepare SQLite header
@@ -83,7 +84,7 @@ jobs:
         env:
           AGENTSVIEW_SIMPLE_DIR: ${{ github.workspace }}/dist/agentsview-simple
           CGO_ENABLED: "1"
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/cjk-fts.json --packages "./internal/db ./internal/service ./internal/mcp" -- -tags "fts5" -count=1 -timeout=20m
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/cjk-fts.json --packages "./internal/db/... ./internal/archivedb ./internal/service ./internal/mcp" -- -tags "fts5" -count=1 -timeout=20m
 
       - name: Upload gotestsum cjk-fts results
         if: failure() || github.run_attempt > 1

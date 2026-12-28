@@ -14,41 +14,42 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 const (
-	sqliteUsageDriverName   = "agentsview_sqlite3"
-	sqliteArchiveDriverName = "agentsview_archive_sqlite3"
+	SQLiteUsageDriverName   = "agentsview_sqlite3"
+	SQLiteArchiveDriverName = "agentsview_archive_sqlite3"
 )
 
-// simpleFTSJiebaMu serializes the two upstream entry points that share
+// SimpleFTSJiebaMu serializes the two upstream entry points that share
 // cppjieba's module-global dictionary state: jieba_dict and jieba_query.
 // The simple FTS tokenizer used by MATCH, trigger maintenance, and rebuilds
 // does not read that state; it tokenizes documents directly by code point.
-var simpleFTSJiebaMu sync.Mutex
+var SimpleFTSJiebaMu sync.Mutex
 
-var archiveSQLiteDriver *sqlite3.SQLiteDriver
+var ArchiveSQLiteDriver *sqlite3.SQLiteDriver
 
 func init() {
-	sql.Register(sqliteUsageDriverName, &sqlite3.SQLiteDriver{
+	sql.Register(SQLiteUsageDriverName, &sqlite3.SQLiteDriver{
 		ConnectHook: configureSQLiteConnection,
 	})
 	drv := &sqlite3.SQLiteDriver{ConnectHook: configureArchiveSQLiteConnection}
-	if simpleFTSRuntimeConfig.available() {
-		drv.Extensions = []string{simpleFTSRuntimeConfig.libraryPath}
+	if SimpleFTSRuntimeConfig.Available() {
+		drv.Extensions = []string{SimpleFTSRuntimeConfig.libraryPath}
 	}
-	sql.Register(sqliteArchiveDriverName, drv)
-	archiveSQLiteDriver = drv
+	sql.Register(SQLiteArchiveDriverName, drv)
+	ArchiveSQLiteDriver = drv
 }
 
 type archiveWriterConnector struct {
 	dsn string
 }
 
-func (c *archiveWriterConnector) Driver() driver.Driver { return archiveSQLiteDriver }
+func (c *archiveWriterConnector) Driver() driver.Driver { return ArchiveSQLiteDriver }
 
 func (c *archiveWriterConnector) Connect(context.Context) (driver.Conn, error) {
-	conn, err := archiveSQLiteDriver.Open(c.dsn)
+	conn, err := ArchiveSQLiteDriver.Open(c.dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +65,7 @@ func configureArchiveWriterConnection(conn *sqlite3.SQLiteConn) error {
 	if _, err := conn.Exec(fmt.Sprintf("PRAGMA journal_size_limit = %d", walJournalSizeLimitBytes), nil); err != nil {
 		return fmt.Errorf("setting journal_size_limit: %w", err)
 	}
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		return nil
 	}
 	// A new archive has no schema yet. Initialization installs the triggers
@@ -88,7 +89,7 @@ func configureArchiveWriterConnection(conn *sqlite3.SQLiteConn) error {
 }
 
 func openArchiveWriter(path string) *sql.DB {
-	return openArchiveWriterDSN(makeDSN(path, false))
+	return openArchiveWriterDSN(MakeDSN(path, false))
 }
 
 func openArchiveWriterDSN(dsn string) *sql.DB {
@@ -104,22 +105,22 @@ type archiveReaderConnector struct {
 	reads *readRegistry
 }
 
-func (c *archiveReaderConnector) Driver() driver.Driver { return archiveSQLiteDriver }
+func (c *archiveReaderConnector) Driver() driver.Driver { return ArchiveSQLiteDriver }
 
 func (c *archiveReaderConnector) Connect(context.Context) (driver.Conn, error) {
-	conn, err := archiveSQLiteDriver.Open(c.dsn)
+	conn, err := ArchiveSQLiteDriver.Open(c.dsn)
 	if err != nil {
 		return nil, err
 	}
-	return &diagnosticReaderConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), reads: c.reads}, nil
+	return &DiagnosticReaderConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), reads: c.reads}, nil
 }
 
 func (db *DB) openReader(path string) *sql.DB {
 	// Serving readers repeatedly execute the same session and transcript SQL.
-	return db.openReaderDSN(makeDSN(path, true) + "&_stmt_cache_size=64")
+	return db.OpenReaderDSN(MakeDSN(path, true) + "&_stmt_cache_size=64")
 }
 
-func (db *DB) openReaderDSN(dsn string) *sql.DB {
+func (db *DB) OpenReaderDSN(dsn string) *sql.DB {
 	reader := sql.OpenDB(&archiveReaderConnector{dsn: dsn, reads: &db.reads})
 	configureReaderPool(reader)
 	return reader
@@ -139,6 +140,15 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}, true); err != nil {
 		return err
 	}
+	// The search indexes hold this fold, so every writer needs it.
+	if err := conn.RegisterFunc("agentsview_fold_text", textmatch.Fold, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_text_contains", func(text, folded string) bool {
+		return strings.Contains(textmatch.Fold(text), folded)
+	}, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
 		return err
 	}
@@ -149,7 +159,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_trend_timestamp", func(message, started, created string) string {
-		_, value := trendTimestamp(message, started, created)
+		_, value := TrendTimestamp(message, started, created)
 		return value
 	}, true); err != nil {
 		return err
@@ -173,7 +183,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}
 	if err := conn.RegisterFunc(
 		"agentsview_usage_web_search_requests",
-		parseUsageWebSearchRequests,
+		ParseUsageWebSearchRequests,
 		true,
 	); err != nil {
 		return err
@@ -199,17 +209,17 @@ func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	if err := configureSQLiteConnection(conn); err != nil {
 		return err
 	}
-	if err := conn.RegisterFunc("agentsview_fold_path", foldFilePath, true); err != nil {
+	if err := conn.RegisterFunc("agentsview_fold_path", FoldFilePath, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc(
 		"agentsview_cjk_fts_fingerprint",
-		func() string { return simpleFTSRuntimeConfig.fingerprint },
+		func() string { return SimpleFTSRuntimeConfig.Fingerprint },
 		true,
 	); err != nil {
 		return fmt.Errorf("registering CJK FTS fingerprint: %w", err)
 	}
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		return nil
 	}
 
@@ -217,11 +227,11 @@ func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	// jieba_query's process-global cppjieba instance. Serialize the setter
 	// with every internal jieba_query call. MATCH and index maintenance use
 	// SimpleTokenizer::tokenize and do not consult this path.
-	simpleFTSJiebaMu.Lock()
-	defer simpleFTSJiebaMu.Unlock()
+	SimpleFTSJiebaMu.Lock()
+	defer SimpleFTSJiebaMu.Unlock()
 	if _, err := conn.Exec(
 		"SELECT jieba_dict(?)",
-		[]driver.Value{simpleFTSRuntimeConfig.dictionaryPath},
+		[]driver.Value{SimpleFTSRuntimeConfig.dictionaryPath},
 	); err != nil {
 		return fmt.Errorf("configuring simple FTS5 dictionaries: %w", err)
 	}
@@ -237,6 +247,6 @@ func sqliteTimestampUnixMicro(raw string) any {
 }
 
 func sqliteUsageOutputTokens(tokenJSON string) int {
-	_, outputTokens, _, _ := parseUsageTokenCounters(tokenJSON)
+	_, outputTokens, _, _ := ParseUsageTokenCounters(tokenJSON)
 	return outputTokens
 }

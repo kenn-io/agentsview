@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -115,8 +116,8 @@ type cursorIDECounters struct{ parses, digests int64 }
 
 func readCursorIDECounters() cursorIDECounters {
 	return cursorIDECounters{
-		parses:  parser.CursorIDEComposerParses(),
-		digests: parser.CursorIDEComposerDigests(),
+		parses:  cursor.CursorIDEComposerParses(),
+		digests: cursor.CursorIDEComposerDigests(),
 	}
 }
 

@@ -13,7 +13,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -138,12 +141,15 @@ func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
 	require.NotNil(t, child.ParentSessionID)
 	parent := *child.ParentSessionID
 	path := filepath.Join(t.TempDir(), "parent.jsonl")
-	results := make(chan syncJob, 2)
-	job := syncJob{agent: parser.AgentZencoder, path: path, machine: "remote"}
-	result := processResult{forceReplace: true, results: []parser.ParseResult{{Session: parser.ParsedSession{ID: parent, Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}}
-	job.processResult = result
+	results := make(chan FileResult, 2)
+	job := FileResult{agent: parser.AgentZencoder, Path: path, machine: "remote"}
+	result := sourcefile.Result{ForceReplace: true, Results: []parser.ParseResult{{
+		Session:  parser.ParsedSession{ID: parent, Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}},
+		Messages: []parser.ParsedMessage{{Role: parser.RoleAssistant, Content: "Finished without a subagent."}},
+	}}}
+	job.Result = result
 	results <- job
-	results <- syncJob{skip: true}
+	results <- FileResult{Skip: true}
 	close(results)
 	attempts := 0
 	turnCtx := WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
@@ -161,7 +167,7 @@ func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
 		return release, err
 	})
 	turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
-	stats := remote.collectAndBatch(turnCtx, results, 2, 2, nil, syncWriteDefault)
+	stats := remote.collectAndBatch(turnCtx, results, 2, 2, nil, sessionwrite.ModeDefault)
 	require.True(t, stats.ProcessingComplete())
 	child, err = database.GetSession(ctx, "child")
 	require.NoError(t, err)
@@ -181,10 +187,10 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "parent", Agent: "zencoder", Project: "project", Machine: "remote"}))
 			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "child"}}}}))
 			path := filepath.Join(t.TempDir(), "child.jsonl")
-			results := make(chan syncJob, 1)
-			job := syncJob{agent: parser.AgentZencoder, path: path, machine: "remote"}
-			result := processResult{results: []parser.ParseResult{{Session: parser.ParsedSession{ID: "child", Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}}
-			job.processResult = result
+			results := make(chan FileResult, 1)
+			job := FileResult{agent: parser.AgentZencoder, Path: path, machine: "remote"}
+			result := sourcefile.Result{Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: "child", Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}}
+			job.Result = result
 			results <- job
 			close(results)
 			pass, cancel := context.WithCancel(ctx)
@@ -211,7 +217,7 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 			})
 			writeTurnFrom(turnCtx).grace = 50 * time.Millisecond
 			turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
-			stats := remote.collectAndBatchWithOptions(turnCtx, results, 1, 1, nil, syncWriteDefault, collectAndBatchOptions{afterWrite: func() { written = true }})
+			stats := remote.collectAndBatchWithOptions(turnCtx, results, 1, 1, nil, sessionwrite.ModeDefault, collectAndBatchOptions{afterWrite: func() { written = true }})
 			require.True(t, written)
 			if abort {
 				require.True(t, stats.Aborted)
@@ -274,7 +280,7 @@ func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 				if p.Detail == finalizingParentRepairDetail && p.SessionsDone == 250 {
 					go func() {
 						localDone <- owner.RunExclusive(func() error {
-							_, err := database.InsertInsight(ctx, db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+							_, err := database.InsertInsight(ctx, annotationdb.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
 							return err
 						})
 					}()
@@ -289,7 +295,7 @@ func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 						}
 					}
 				}
-			}, syncWriteBulk)
+			}, sessionwrite.ModeBulk)
 			select {
 			case err := <-localDone:
 				require.NoError(t, err)

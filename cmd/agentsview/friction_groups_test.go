@@ -14,7 +14,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/querytest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 )
@@ -59,7 +64,7 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 	var report string
 	for _, order := range []string{"forward", "reverse"} {
 		t.Run(order, func(t *testing.T) {
-			dataDir := testDataDir(t)
+			dataDir := clitest.DataDir(t)
 			archive := dbtest.OpenTestDB(t)
 			calls := slices.Clone(fixture.Calls)
 			if order == "reverse" {
@@ -96,9 +101,9 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 			require.Len(t, bucketOf, len(fixture.Calls)-len(fixture.Excluded))
 
 			ts := localServerProxy(t, archive, dataDir)
-			registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+			runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 			out := runFrictionGroupsJSON(t)
-			var got []db.FrictionErrorGroup
+			var got []frictiondb.FrictionErrorGroup
 			require.NoError(t, json.Unmarshal([]byte(out), &got))
 			require.Len(t, got, len(fixture.ExpectedGroups))
 			require.Len(t, members, len(fixture.ExpectedGroups))
@@ -106,7 +111,7 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 				bucket := bucketOf[want.Members[0]]
 				assert.ElementsMatch(t, want.Members, members[bucket], want.Name)
 				assert.Equal(t, want.NoSharedKey, !strings.HasPrefix(bucket, "fg1:"), want.Name)
-				i := slices.IndexFunc(got, func(g db.FrictionErrorGroup) bool {
+				i := slices.IndexFunc(got, func(g frictiondb.FrictionErrorGroup) bool {
 					return slices.Contains(want.Members, labels[groupedCallLocation{g.SessionID, g.MessageOrdinal, g.CallIndex}])
 				})
 				require.GreaterOrEqual(t, i, 0, "missing group: %s", want.Name)
@@ -123,7 +128,7 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 }
 
 func TestFrictionGroupsCommandLimitAndScope(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	archive := dbtest.OpenTestDB(t)
 	const body = "linker rejected the object file"
 	calls := []groupedCallFixture{
@@ -139,7 +144,7 @@ func TestFrictionGroupsCommandLimitAndScope(t *testing.T) {
 	require.NoError(t, archive.SoftDeleteSession(t.Context(), "trash"))
 
 	ts := localServerProxy(t, archive, dataDir)
-	var got []db.FrictionErrorGroup
+	var got []frictiondb.FrictionErrorGroup
 	require.NoError(t, json.Unmarshal([]byte(runFrictionGroupsJSON(t, "--server", ts.URL, "--limit", "1")), &got))
 	require.Len(t, got, 1)
 	assert.Equal(t, 5, got[0].OccurrenceCount)
@@ -161,7 +166,7 @@ func TestFrictionGroupsCommandLimitAndScope(t *testing.T) {
 }
 
 func TestFrictionGroupsCommandOldServer(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !assert.Equal(t, "/api/v1/version", r.URL.Path) {
 			http.NotFound(w, r)
@@ -182,13 +187,13 @@ func TestFrictionGroupsCommandPostgresTargets(t *testing.T) {
 			name = "hosted"
 		}
 		t.Run(name, func(t *testing.T) {
-			dataDir := testDataDir(t)
+			dataDir := clitest.DataDir(t)
 			p := "[pg.primary]\nurl = 'postgres://localhost/test'\n"
 			if hosted {
 				p += "raw_tenant = 'test-tenant'\n"
 			}
-			writeTestConfig(t, dataDir, p)
-			stub := stubPGReadStore(t, dbtest.OpenTestDB(t))
+			clitest.WriteTestConfig(t, dataDir, p)
+			stub := querytest.StubPGReadStore(t, dbtest.OpenTestDB(t))
 			out, _, err := runInsightCommand(t, "friction", "groups", "--pg", "--json")
 			if hosted {
 				require.ErrorContains(t, err, "friction groups does not support hosted PostgreSQL tenants")
@@ -209,7 +214,7 @@ func runFrictionGroupsJSON(t *testing.T, args ...string) string {
 	return stdout
 }
 
-func seedGroupedCalls(t *testing.T, archive *db.DB, calls []groupedCallFixture) {
+func seedGroupedCalls(t *testing.T, archive *archivedb.DB, calls []groupedCallFixture) {
 	t.Helper()
 	ctx := t.Context()
 	bySession := make(map[string][]db.Message)

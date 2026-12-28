@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/rawarchive"
@@ -19,9 +21,9 @@ import (
 func TestArchiveCommandsRequireDedicatedTargetBeforeOpening(t *testing.T) {
 	ctx := t.Context()
 	const owner = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	sourceData := testDataDir(t)
+	sourceData := clitest.DataDir(t)
 	dbtest.WriteTestFile(t, filepath.Join(sourceData, "telemetry-install-id"), []byte(owner))
-	source, err := db.OpenIsolatedContext(ctx, filepath.Join(sourceData, "sessions.db"))
+	source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(sourceData, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	providerRoot := t.TempDir()
@@ -38,7 +40,7 @@ func TestArchiveCommandsRequireDedicatedTargetBeforeOpening(t *testing.T) {
 			var before []byte
 			if mode != "missing" {
 				dbtest.WriteTestFile(t, filepath.Join(target, "telemetry-install-id"), []byte(owner))
-				database, err := db.OpenIsolatedContext(ctx, path)
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, path))
 				require.NoError(t, err)
 				if mode == "dedicated" {
 					require.NoError(t, database.EnableArchiveOnly(ctx))
@@ -78,7 +80,7 @@ func TestArchiveCommandsRequireDedicatedTargetBeforeOpening(t *testing.T) {
 				}
 			}
 			if mode == "dedicated" {
-				database, err := db.OpenReadOnly(ctx, path)
+				database, err := archivedb.Wrap(db.OpenReadOnly(ctx, path))
 				require.NoError(t, err)
 				defer database.Close()
 				messages, err := database.GetAllMessages(ctx, "saved")

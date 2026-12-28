@@ -513,7 +513,7 @@ func TestPGSearchSessionNameMatch(t *testing.T) {
 			(id, machine, project, agent, first_message, display_name,
 			 started_at, message_count, user_message_count)
 		VALUES
-			('name-match-001', 'test-machine', 'test-project', 'claude',
+			('name-match-001', 'test-machine', 'uniqueprojectterm', 'claude',
 			 'first msg text', 'uniquedisplayterm session',
 			 '2026-03-15T10:00:00Z'::timestamptz, 1, 1)
 		ON CONFLICT (id) DO NOTHING`)
@@ -540,6 +540,13 @@ func TestPGSearchSessionNameMatch(t *testing.T) {
 	assert.Equal(t, "name-match-001", r.SessionID)
 	assert.Equal(t, -1, r.Ordinal, "name-only match")
 	assert.NotEmpty(t, r.Name, "Name field is empty")
+
+	page, err = store.Search(t.Context(), db.SearchFilter{
+		Query: "uniqueprojectterm", Limit: 10,
+	})
+	require.NoError(t, err, "Search by project name")
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "name-match-001", page.Results[0].SessionID)
 }
 
 func TestPGSearchRecencyNameOnlyBeatsOlderContent(t *testing.T) {

@@ -43,34 +43,34 @@ func isPermissionErrno(errno syscall.Errno) bool {
 		errno == syscall.EACCES
 }
 
-type sqliteReadOptions struct {
+type SqliteReadOptions struct {
 	// Only archive copies that cannot change may skip SQLite locking and WAL reads.
-	stableSnapshot bool
+	StableSnapshot bool
 	// Zero preserves the driver's busy timeout rather than overriding it.
-	busyTimeoutMS int
+	BusyTimeoutMS int
 }
 
-// liveStoreBusyTimeoutMS is how long a read of the Copilot or Antigravity store
+// LiveStoreBusyTimeoutMS is how long a read of the Copilot or Antigravity store
 // waits for a lock the running application holds. It is a variable so tests of
 // a locked store do not wait it out.
-var liveStoreBusyTimeoutMS = 3000
+var LiveStoreBusyTimeoutMS = 3000
 
-// SetLiveStoreBusyTimeoutForTest overrides liveStoreBusyTimeoutMS and returns a
+// SetLiveStoreBusyTimeoutForTest overrides LiveStoreBusyTimeoutMS and returns a
 // function that restores it. Tests that call it must not run in parallel.
 func SetLiveStoreBusyTimeoutForTest(ms int) (restore func()) {
-	prev := liveStoreBusyTimeoutMS
-	liveStoreBusyTimeoutMS = ms
-	return func() { liveStoreBusyTimeoutMS = prev }
+	prev := LiveStoreBusyTimeoutMS
+	LiveStoreBusyTimeoutMS = ms
+	return func() { LiveStoreBusyTimeoutMS = prev }
 }
 
-// openSQLiteReadOnly shares source-database URI and read policies. Opening is
+// OpenSQLite shares source-database URI and read policies. Opening is
 // lazy, as with sql.Open; callers retain ownership of queries and Close.
-func openSQLiteReadOnly(path string, options sqliteReadOptions) (*sql.DB, error) {
-	dsn := "file:" + sqliteURIPath(path) + "?mode=ro"
-	if options.busyTimeoutMS != 0 {
-		dsn += "&_busy_timeout=" + strconv.Itoa(options.busyTimeoutMS)
+func OpenSQLite(path string, options SqliteReadOptions) (*sql.DB, error) {
+	dsn := "file:" + SqliteURIPath(path) + "?mode=ro"
+	if options.BusyTimeoutMS != 0 {
+		dsn += "&_busy_timeout=" + strconv.Itoa(options.BusyTimeoutMS)
 	}
-	if options.stableSnapshot {
+	if options.StableSnapshot {
 		return sql.Open("sqlite3", dsn+sqliteImmutableParam)
 	}
 	return sql.OpenDB(sqliteReadConnector{path: path, dsn: dsn}), nil
@@ -101,7 +101,7 @@ func (c sqliteReadConnector) Connect(context.Context) (driver.Conn, error) {
 	}
 	for _, path := range []string{c.path, target} {
 		_, statErr := os.Stat(path + "-journal")
-		if sqliteWALHasFrames(path+"-wal") || !errors.Is(statErr, os.ErrNotExist) {
+		if SqliteWALHasFrames(path+"-wal") || !errors.Is(statErr, os.ErrNotExist) {
 			return conn, err
 		}
 	}
@@ -111,15 +111,15 @@ func (c sqliteReadConnector) Connect(context.Context) (driver.Conn, error) {
 // OpenSQLiteReadOnly opens another application's live SQLite database
 // read-only with the given busy timeout. Callers own Close.
 func OpenSQLiteReadOnly(path string, busyTimeoutMS int) (*sql.DB, error) {
-	return openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: busyTimeoutMS})
+	return OpenSQLite(path, SqliteReadOptions{BusyTimeoutMS: busyTimeoutMS})
 }
 
-// sqliteURIPath escapes a filesystem path for use in a SQLite file: URI.
+// SqliteURIPath escapes a filesystem path for use in a SQLite file: URI.
 // SQLite percent-decodes URI paths and stops parsing them at '?' or '#',
 // and go-sqlite3 splits its driver parameters at the first '?', so these
 // characters in a real path would open the wrong file or silently drop
 // options such as mode=ro.
-func sqliteURIPath(path string) string {
+func SqliteURIPath(path string) string {
 	return strings.NewReplacer(
 		"%", "%25",
 		"?", "%3F",

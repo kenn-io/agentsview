@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
@@ -18,7 +19,7 @@ import (
 )
 
 func BenchmarkFileReferences20000Messages(b *testing.B) {
-	d, err := db.Open(b.Context(), filepath.Join(b.TempDir(), "archive.db"))
+	d, err := archivedb.Wrap(db.Open(b.Context(), filepath.Join(b.TempDir(), "archive.db")))
 	require.NoError(b, err)
 	b.Cleanup(func() { require.NoError(b, d.Close()) })
 	const id = "long-session"

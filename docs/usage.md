@@ -435,12 +435,12 @@ directory, AgentsView does not find it. Names take precedence in this order:
 2. A non-blank database title.
 3. A file-side name, with a sidecar title ahead of an in-chat rename.
 
-Renames appear at the next sync pass: a watched change in any agent root, a
-manual `agentsview source sync`, or startup. For these two roots, blank database
-titles or read errors preserve the archived name. A missing database, schema, or
-session row falls back to non-empty file-side names, while an empty file-side
-name preserves the archived title. Other Qoder roots use file-side names and
-clear the archived title when empty.
+Renames appear at the next sync pass: a watched change to session data in any
+agent root, a manual `agentsview source sync`, or startup. For these two roots,
+blank database titles or read errors preserve the archived name. A missing
+database, schema, or session row falls back to non-empty file-side names, while
+an empty file-side name preserves the archived title. Other Qoder roots use
+file-side names and clear the archived title when empty.
 
 When a session has a native resume target, the sidebar also shows a direct
 native session link so supported agents can reopen their own session instead of
@@ -760,7 +760,8 @@ Claude Code sessions also include a fork action in each message header when the
 local server can launch or return a command. Click it to start a new Claude run
 from that point: AgentsView renders the transcript up through that message
 ordinal into a temporary prompt, starts `claude` in the session working
-directory, and deletes the temporary prompt after launch. In read-only local
+directory, and deletes the temporary prompt after launch. When you start from a
+fork session, the prompt also holds the messages before the branch. In read-only local
 mode, the action copies the command instead of launching it. Remote sessions
 cannot be forked from the browser.
 
@@ -880,18 +881,23 @@ in-session search until you turn **Code blocks** back on.
 
 System boundary cards are the compact rows that mark a session continuation or
 resume, an interrupted request, a task notification, or stop hook feedback.
-Hiding **System boundaries** removes all of them without affecting the rest of
-the transcript.
+Messages that T3 Code writes into a session also show as cards: task reports,
+pull request updates, subagent and background command notices, messages from
+other agents, and scheduled prompts. Open a card to read its full text. The
+session's first prompt, any message with an image, and typed text that T3 Code
+joined to another agent's message stay user messages. Text you type while a
+scheduled prompt's turn is still starting is stored joined to that prompt, so it
+shows inside the **Scheduled prompt** card. Hiding **System boundaries** removes
+all of these cards without affecting the rest of the transcript.
 
 T3 Code writes its own agent instructions into user messages for Antigravity
-CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
-`<runtime_info>`, and `<pull_request_linking>` elements. These blocks show
+CLI, Copilot, fx, Grok, Kiro, Muse, and ACP Registry agents. AgentsView folds
+these instructions whether they come before or after your request. The
+`<t3_code_instructions>`, `<runtime_info>`, and `<pull_request_linking>` blocks show
 folded, as `<t3_code_instructions ... />`. Click one to read its raw text
 between its opening and closing tags, and click the opening tag to fold it
 again. In-session search skips them. Turning off **System boundaries** hides
 them, and turning off **User messages** hides them with the rest of the turn.
-Only the exact layout T3 Code writes folds, so the same tags typed or pasted
-into a message stay ordinary text.
 
 All categories are visible by default. To restore them all at once, click **Show
 all** in the menu.
@@ -1227,10 +1233,12 @@ sessions are hidden from all listings and analytics.
 
 Click **Trash** in the header navigation to view trashed sessions. From the
 trash page, you can restore individual sessions or delete them permanently.
-Click **Empty Trash** to permanently delete every trashed session at once.
-After restoring a Claude session in a watched local root, ordinary sync picks
-up changes made while it was in Trash. For polled roots, the next fallback poll
-picks up those changes. If the source is gone, the saved copy remains.
+Click **Empty Trash** to permanently delete every trashed session at once. If
+Trash has gained sessions since the page listed them, the first click shows them
+and deletes nothing. After restoring a session that has a file of its own in a
+watched local root, ordinary sync picks up changes made while it was in Trash.
+For polled roots, the next fallback poll picks up those changes. If the source
+is gone, the saved copy remains.
 
 ### Batch selection
 
@@ -1450,7 +1458,8 @@ AgentsView UI.
 HTML and Markdown exports mask detected secrets such as API keys, tokens, and
 private keys. They use the same detector and masked format as search results,
 for example `AKIA…PLJM` for an AWS access key. Message text, thinking text, and
-tool input and output are all masked. Detection is best-effort; see
+tool input and output are all masked, and so is the text of an exported insight.
+Detection is best-effort; see
 [SECURITY.md](https://github.com/kenn-io/agentsview/blob/main/SECURITY.md#secrets-subsystem)
 for its limits.
 
@@ -1525,6 +1534,10 @@ files. Database rows follow the selected archive content policy.
 
 Uploading a file with no Claude Code messages, such as an empty file or a Codex
 session, returns `400 Bad Request` and saves nothing.
+
+An upload can replace an earlier upload of the same session. When the archive
+already has the session from another source, such as this machine's own agent
+folder, the upload returns `409 Conflict` and changes nothing.
 
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add

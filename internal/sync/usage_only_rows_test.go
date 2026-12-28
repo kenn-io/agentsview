@@ -9,11 +9,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -65,20 +67,20 @@ func usageOnlyCases() []usageOnlyCase {
 			sessionID: "opencode:ses_usage_only",
 			write: func(t *testing.T, dir string) {
 				t.Helper()
-				oc := createOpenCodeDB(t, dir)
-				oc.addProject(t, "prj_usage", "/workspace/project-a")
-				oc.addSession(t, "ses_usage_only", "prj_usage", 1_000, 5_000)
-				oc.addMessage(t, "msg_1", "ses_usage_only", "user", 1_000)
-				oc.addTextPart(t, "prt_1", "ses_usage_only", "msg_1", "check the build", 1_000)
-				oc.addMessage(t, "msg_2", "ses_usage_only", "assistant", 2_000)
-				oc.updateMessageData(t, "msg_2", map[string]any{
+				oc := syncenv.CreateOpenCodeDB(t, dir)
+				oc.AddProject(t, "prj_usage", "/workspace/project-a")
+				oc.AddSession(t, "ses_usage_only", "prj_usage", 1_000, 5_000)
+				oc.AddMessage(t, "msg_1", "ses_usage_only", "user", 1_000)
+				oc.AddTextPart(t, "prt_1", "ses_usage_only", "msg_1", "check the build", 1_000)
+				oc.AddMessage(t, "msg_2", "ses_usage_only", "assistant", 2_000)
+				oc.UpdateMessageData(t, "msg_2", map[string]any{
 					"role": "assistant", "modelID": usageOnlyModel,
 					"tokens": map[string]any{"input": 10, "output": visibleOutputTokens},
 				})
-				oc.addTextPart(t, "prt_2", "ses_usage_only", "msg_2", "the build passes", 2_000)
+				oc.AddTextPart(t, "prt_2", "ses_usage_only", "msg_2", "the build passes", 2_000)
 				// A step that produced no text, reasoning text, or tool part.
-				oc.addMessage(t, "msg_3", "ses_usage_only", "assistant", 3_000)
-				oc.updateMessageData(t, "msg_3", map[string]any{
+				oc.AddMessage(t, "msg_3", "ses_usage_only", "assistant", 3_000)
+				oc.UpdateMessageData(t, "msg_3", map[string]any{
 					"role": "assistant", "modelID": usageOnlyModel,
 					"tokens": map[string]any{
 						"input": usageOnlyInputTokens, "output": usageOnlyOutputTokens,
@@ -127,8 +129,8 @@ func usageOnlyCases() []usageOnlyCase {
 					},
 				})
 				require.NoError(t, err)
-				forge := createForgeDB(t, dir)
-				forge.addConversation(t, "usage-only", "Usage only", string(context),
+				forge := syncenv.CreateForgeDB(t, dir)
+				forge.AddConversation(t, "usage-only", "Usage only", string(context),
 					"2026-05-02 09:58:15", "2026-05-02 10:00:16", "")
 			},
 		},
@@ -287,7 +289,7 @@ func TestUsageOnlyRecordsReachStoredUsage(t *testing.T) {
 			require.Zero(t, stats.Failed)
 			require.Equal(t, 1, stats.Synced)
 
-			messages := fetchMessages(t, database, tc.sessionID)
+			messages := syncenv.FetchMessages(t, database, tc.sessionID)
 			var hidden []db.Message
 			for _, m := range messages {
 				if m.Role == "assistant" && m.Content == "" && !m.HasToolUse {
@@ -327,7 +329,7 @@ func TestUsageOnlyUpgradeRestoresUsageInPlace(t *testing.T) {
 			dir := t.TempDir()
 			tc.write(t, dir)
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(ctx, archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{tc.agent: {dir}},
@@ -335,14 +337,14 @@ func TestUsageOnlyUpgradeRestoresUsageInPlace(t *testing.T) {
 			}
 			engine := sync.NewEngine(ctx, database, cfg)
 			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
-			before := fetchMessages(t, database, tc.sessionID)
+			before := syncenv.FetchMessages(t, database, tc.sessionID)
 			require.Len(t, before, 3)
 			_, err = database.PinMessage(ctx, tc.sessionID, before[1].ID, new("saved reply"))
 			require.NoError(t, err)
 			engine.Close()
 			require.NoError(t, database.Close())
 
-			raw, err := sql.Open("sqlite3", archivePath)
+			raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			_, err = raw.ExecContext(ctx, `
 				DELETE FROM messages WHERE session_id = ? AND ordinal = 2;
@@ -351,7 +353,7 @@ func TestUsageOnlyUpgradeRestoresUsageInPlace(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
 
-			reopened, err := db.OpenIsolated(ctx, archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, reopened.Close()) }()
 			assert.False(t, reopened.NeedsResync(), "the archive upgrades in place")
@@ -361,7 +363,7 @@ func TestUsageOnlyUpgradeRestoresUsageInPlace(t *testing.T) {
 			require.Zero(t, stats.Failed)
 			assert.Positive(t, stats.Synced)
 
-			after := fetchMessages(t, reopened, tc.sessionID)
+			after := syncenv.FetchMessages(t, reopened, tc.sessionID)
 			require.Len(t, after, 3)
 			assert.True(t, after[2].IsSystem)
 			assert.Equal(t, usageOnlyOutputTokens, after[2].OutputTokens)

@@ -14,12 +14,15 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
 
 func TestDBMigrateJSONRequiresYes(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 
 	cmd := newDBMigrateCommand()
 	cmd.SetArgs(nil)
@@ -33,7 +36,7 @@ func TestDBMigrateJSONRequiresYes(t *testing.T) {
 }
 
 func TestDBMigratePreviewClassifies(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	seedMigrateCommandArchive(t)
 
 	cmd := newDBMigrateCommand()
@@ -42,7 +45,7 @@ func TestDBMigratePreviewClassifies(t *testing.T) {
 	cmd.SetOut(&preview)
 	require.NoError(t, cmd.Execute())
 
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	require.NoError(t, json.Unmarshal(preview.Bytes(), &report))
 	assert.Equal(t, 1, report.Sessions)
 	assert.Equal(t, 1, report.Changed)
@@ -61,7 +64,7 @@ func TestDBMigratePreviewClassifies(t *testing.T) {
 // report decodes with the expected session and payload counts, and the archive
 // really carries an asset:// reference afterward.
 func TestDBMigrateJSONApply(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	seedMigrateCommandArchive(t)
 
 	cmd := newDBMigrateCommand()
@@ -70,7 +73,7 @@ func TestDBMigrateJSONApply(t *testing.T) {
 	cmd.SetOut(&output)
 	require.NoError(t, cmd.Execute())
 
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	require.NoError(t, json.Unmarshal(output.Bytes(), &report))
 	assert.Equal(t, 1, report.Sessions)
 	assert.Equal(t, 1, report.Changed)
@@ -88,7 +91,7 @@ func TestDBMigrateJSONApply(t *testing.T) {
 // Declining leaves the archive and the assets directory untouched, which is what
 // docs/commands.md promises, and both runs state the backup obligation.
 func TestDBMigrateInteractiveConfirmation(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	seedMigrateCommandArchive(t)
 	assetsDir := filepath.Join(dataDir, "assets")
 	const backupLine = "Migrated images require a backup of the assets directory beside the archive."
@@ -132,10 +135,10 @@ func TestDBStripAndMigratePartialFailureReportsCommittedWork(t *testing.T) {
 		{"migrate", newDBMigrateCommand, "Image migration"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			testDataDir(t)
+			clitest.DataDir(t)
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
-			database, err := db.Open(t.Context(), cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			for _, id := range []string{"mig-pf-a", "mig-pf-b"} {
 				insertSessionForStripTest(t, database, id)
@@ -169,7 +172,7 @@ func TestDBStripAndMigratePartialFailureReportsCommittedWork(t *testing.T) {
 			assert.NotContains(t, errOutput.String(), "Run db compact separately")
 			assert.NotContains(t, output.String(), tt.title+" completed.")
 			t.Logf("partial report:\n%s", errOutput.String())
-			database, err = db.Open(cmd.Context(), cfg.DBPath)
+			database, err = archivedb.Wrap(db.Open(cmd.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, database.Close()) }()
 			committed, err := database.GetAllMessages(t.Context(), "mig-pf-a")
@@ -186,7 +189,7 @@ func TestDBStripAndMigratePartialFailureReportsCommittedWork(t *testing.T) {
 
 // The archive reference and digest must identify the bytes in the asset store.
 func TestDBMigrateReferenceMatchesAssetsPut(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	seedMigrateCommandArchive(t)
 
 	cmd := newDBMigrateCommand()
@@ -217,10 +220,10 @@ func TestDBMigrateReferenceMatchesAssetsPut(t *testing.T) {
 // sessions regardless of deletion state, and that a true orphan tool_result_events
 // row (no matching tool_calls row) is also migrated and counted.
 func TestDBMigrateReachesTrashedAndOrphanRows(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 
 	// Session A: active.
@@ -268,7 +271,7 @@ func TestDBMigrateReachesTrashedAndOrphanRows(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, entries, 2)
 
-	database2, err := db.Open(cmd.Context(), cfg.DBPath)
+	database2, err := archivedb.Wrap(db.Open(cmd.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database2.Close()) }()
 	for _, id := range []string{"mig-active", "mig-trashed"} {
@@ -302,7 +305,7 @@ func seedMigrateCommandArchive(t *testing.T) {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	insertSessionForStripTest(t, database, "mig-cmd")
@@ -314,7 +317,7 @@ func assertMigrateCommandArchiveStillContainsImage(t *testing.T) {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	messages, err := database.GetAllMessages(t.Context(), "mig-cmd")
@@ -330,7 +333,7 @@ func assertMigrateCommandArchiveHasAssetRef(t *testing.T) {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	messages, err := database.GetAllMessages(t.Context(), "mig-cmd")
@@ -349,7 +352,7 @@ func migrateCommandImageBlock(t *testing.T) map[string]json.RawMessage {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	messages, err := database.GetAllMessages(t.Context(), "mig-cmd")

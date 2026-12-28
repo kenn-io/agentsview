@@ -11,10 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 type coworkSyncFixture struct {
@@ -89,7 +91,7 @@ func TestSyncAllSinceCoworkMetaUpdateTriggersResync(t *testing.T) {
 	})
 
 	engine.SyncPaths([]string{transcriptPath})
-	assertSessionState(t, testDB, "cowork:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "cowork:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Before rename", *sess.DisplayName)
 	})
@@ -107,7 +109,7 @@ func TestSyncAllSinceCoworkMetaUpdateTriggersResync(t *testing.T) {
 	stats := engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "synced = %d, want 1", stats.Synced)
 
-	assertSessionState(t, testDB, "cowork:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "cowork:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "After rename", *sess.DisplayName)
 	})
@@ -182,7 +184,7 @@ func TestSyncPathsCoworkReplacesUpdatedMessageOrdinal(t *testing.T) {
 }
 
 func assertCoworkAssistantContent(
-	t *testing.T, database *db.DB, rawSessionID, want string,
+	t *testing.T, database *archivedb.DB, rawSessionID, want string,
 ) {
 	t.Helper()
 

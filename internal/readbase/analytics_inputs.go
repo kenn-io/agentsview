@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // MaxSQLVars bounds mirror ID batches below driver parameter limits.
@@ -33,10 +35,10 @@ func AnalyticsWindowBounds(f db.AnalyticsFilter) (string, string) {
 // PaddedDateBounds expands inclusive UTC dates for timezone filtering.
 func PaddedDateBounds(from, to string) (string, string) {
 	if from != "" {
-		from = db.PaddedUTCBound(from+"T00:00:00Z", -14)
+		from = usagedb.PaddedUTCBound(from+"T00:00:00Z", -14)
 	}
 	if to != "" {
-		to = db.PaddedUTCBound(to+"T23:59:59Z", 14)
+		to = usagedb.PaddedUTCBound(to+"T23:59:59Z", 14)
 	}
 	return from, to
 }
@@ -71,7 +73,7 @@ func (s *Analytics) filteredModels(ctx context.Context, ids []string, f db.Analy
 	if len(ids) == 0 {
 		return []string{}, nil
 	}
-	unique := db.UniqueAnalyticsIDs(ids)
+	unique := analyticsdb.UniqueAnalyticsIDs(ids)
 	filter := f.MessageScopeFilter()
 	loc := analyticsLocation(f.Timezone)
 	models := map[string]bool{}
@@ -137,8 +139,8 @@ func analyticsMessageTimeMatches(timestamp string, filter db.ScopeFilter, loc *t
 	return filter.MatchesDayHour(t.In(loc), ok)
 }
 
-func (s *Analytics) signalMessages(ctx context.Context, rows []db.SignalRow, f db.AnalyticsFilter) (map[string][]db.SignalMessage, error) {
-	out := make(map[string][]db.SignalMessage, len(rows))
+func (s *Analytics) signalMessages(ctx context.Context, rows []analyticsdb.SignalRow, f db.AnalyticsFilter) (map[string][]analyticsdb.SignalMessage, error) {
+	out := make(map[string][]analyticsdb.SignalMessage, len(rows))
 	if len(rows) == 0 {
 		return out, nil
 	}
@@ -153,7 +155,7 @@ func (s *Analytics) signalMessages(ctx context.Context, rows []db.SignalRow, f d
 		}
 		for id, scopedRows := range scope {
 			for _, row := range scopedRows {
-				out[id] = append(out[id], db.SignalMessage{
+				out[id] = append(out[id], analyticsdb.SignalMessage{
 					SessionID:     row.SessionID,
 					Ordinal:       row.Ordinal,
 					Role:          row.Role,
@@ -167,7 +169,7 @@ func (s *Analytics) signalMessages(ctx context.Context, rows []db.SignalRow, f d
 		}
 		return out, nil
 	}
-	err := s.visitSignalMessages(ctx, ids, func(row db.SignalMessage) {
+	err := s.visitSignalMessages(ctx, ids, func(row analyticsdb.SignalMessage) {
 		out[row.SessionID] = append(out[row.SessionID], row)
 	})
 	if err != nil {
@@ -176,7 +178,7 @@ func (s *Analytics) signalMessages(ctx context.Context, rows []db.SignalRow, f d
 	return out, nil
 }
 
-func (s *Analytics) visitSignalMessages(ctx context.Context, ids []string, emit func(db.SignalMessage)) error {
+func (s *Analytics) visitSignalMessages(ctx context.Context, ids []string, emit func(analyticsdb.SignalMessage)) error {
 	query, args := analyticsSignalMessagesSQL(ids)
 	rows, err := s.backend.QueryContext(ctx, query, args...)
 	if err != nil {

@@ -1,4 +1,4 @@
-package parser
+package parser_test
 
 import (
 	"encoding/json/jsontext"
@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -40,7 +41,7 @@ func TestSetRecordedCostKeepsTokenCounters(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msg := ParsedMessage{TokenUsage: jsontext.Value(tt.usage)}
+			msg := parser.ParsedMessage{TokenUsage: jsontext.Value(tt.usage)}
 			msg.SetRecordedCost(money.Money{Microdollars: tt.cost})
 
 			require.True(t, msg.TokenUsage.IsValid(), "usage %s", msg.TokenUsage)
@@ -58,7 +59,7 @@ func TestSetRecordedCostKeepsTokenCounters(t *testing.T) {
 
 func TestSetRecordedCostIgnoresNegativeCost(t *testing.T) {
 	t.Parallel()
-	msg := ParsedMessage{TokenUsage: jsontext.Value(`{"output_tokens":1}`)}
+	msg := parser.ParsedMessage{TokenUsage: jsontext.Value(`{"output_tokens":1}`)}
 	msg.SetRecordedCost(money.Money{Microdollars: -1})
 	assert.JSONEq(t, `{"output_tokens":1}`, string(msg.TokenUsage))
 	_, ok := msg.RecordedCost()
