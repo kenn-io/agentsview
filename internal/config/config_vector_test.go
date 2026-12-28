@@ -1454,7 +1454,7 @@ func TestReviewSharedServerPreservesExplicitGranite(t *testing.T) {
 				cfg.Vector.Embeddings.Model = ""
 			}
 			named := &embedlocal.Server{URL: "https://embed.example/v1", Model: "other-model", Dimensions: 4}
-			_, eligible, err := cfg.SharedVectorSetup(named)
+			_, eligible, err := cfg.SharedVectorSetup(named, false)
 			require.NoError(t, err)
 			assert.False(t, eligible, "an explicit Granite model must not be replaced by the shared server")
 		})
@@ -1465,7 +1465,7 @@ func TestSharedVectorSetupAcceptsImplicitNomicRecipe(t *testing.T) {
 	cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
 		"embeddings": map[string]any{"dimension": 512, "request_dimensions": true},
 	}})
-	_, eligible, err := cfg.SharedVectorSetup(nil)
+	_, eligible, err := cfg.SharedVectorSetup(nil, false)
 	require.NoError(t, err)
 	assert.True(t, eligible)
 }
@@ -1480,7 +1480,7 @@ func TestSharedVectorSetupBuiltInModelPrefixes(t *testing.T) {
 	} {
 		t.Run(tt.model, func(t *testing.T) {
 			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{}})
-			got, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "https://embed.example/v1", Model: tt.model, Dimensions: tt.dimensions})
+			got, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "https://embed.example/v1", Model: tt.model, Dimensions: tt.dimensions}, false)
 			require.NoError(t, err)
 			require.True(t, eligible)
 			assert.Equal(t, tt.query, got.Vector.Embeddings.QueryPrefix)

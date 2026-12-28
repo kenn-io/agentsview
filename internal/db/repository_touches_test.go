@@ -58,6 +58,16 @@ func TestMergeRepositoryTouchEvidencePreservesFreshOrderAndAmbiguity(t *testing.
 	local.Identity = &localIdentity
 	assert.Equal(t, []export.ProjectReference{a, b}, MergeRepositoryTouchEvidence([]export.ProjectReference{local, b}, []export.ProjectReference{a}))
 	assert.Equal(t, []export.ProjectReference{a, b}, MergeRepositoryTouchEvidence([]export.ProjectReference{a, b}, []export.ProjectReference{a}))
+
+	workdir, payments := testTouch("workdir")[0], testTouch("payments")[0]
+	workdir.Identity.RootKey, payments.Identity.RootKey = "worktree", "payments"
+	payments.Shell = true
+	saved := []export.ProjectReference{workdir}
+	fresh := []export.ProjectReference{payments}
+	want := []export.ProjectReference{workdir, payments}
+	assert.Equal(t, want, MergeRepositoryTouchEvidence(saved, fresh))
+	payments.LocalAncestorRootKeys = []string{"worktree"}
+	assert.Equal(t, []export.ProjectReference{workdir, payments}, MergeRepositoryTouchEvidence(saved, []export.ProjectReference{payments}))
 }
 
 // savedTouchLabels returns the final touch label of each call with evidence,
