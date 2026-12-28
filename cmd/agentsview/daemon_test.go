@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/kit/daemon"
 )
@@ -1196,7 +1197,7 @@ func TestDaemonRestartInvalidServeConfigDoesNotStopOrStart(t *testing.T) {
 				return nil
 			}
 			deps.loadConfig = func() (config.Config, error) { return tt.cfg, nil }
-			deps.validateConfig = validateServeConfig
+			deps.validateConfig = managedcaddy.ValidateServeConfig
 			deps.writableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 				return []daemon.RuntimeRecord{testWritableRecord(121, "/runtime/121.json")}, nil
 			}

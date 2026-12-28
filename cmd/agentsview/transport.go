@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -525,8 +526,8 @@ func guardDaemonAutoStartConfig(cfg config.Config) error {
 		return fmt.Errorf("loading daemon configuration: %w", err)
 	}
 	host := strings.TrimSpace(effective.Host)
-	if host == "" || effective.RequireAuth || isLoopbackHost(host) {
-		return validateServeConfig(effective)
+	if host == "" || effective.RequireAuth || managedcaddy.IsLoopbackHost(host) {
+		return managedcaddy.ValidateServeConfig(effective)
 	}
 	return fmt.Errorf(
 		"refusing to auto-start an unauthenticated daemon on non-loopback "+

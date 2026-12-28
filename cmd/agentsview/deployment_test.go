@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/mcpdiscovery"
 )
 
@@ -135,7 +136,7 @@ func TestValidateServeConfigDeploymentHostRequiresAuth(t *testing.T) {
 		cfg, err := config.LoadPFlags(parseCommand(t, []string{"serve"}).Flags())
 		require.NoError(t, err)
 		assert.False(t, cfg.HostExplicit)
-		err = validateServeConfig(cfg)
+		err = managedcaddy.ValidateServeConfig(cfg)
 		require.ErrorContains(t, err, "AGENTSVIEW_REQUIRE_AUTH=true")
 		assert.Contains(t, err.Error(), "192.0.2.10")
 	})
@@ -147,7 +148,7 @@ func TestValidateServeConfigDeploymentHostRequiresAuth(t *testing.T) {
 		t.Setenv("AGENTSVIEW_REQUIRE_AUTH", "true")
 		cfg, err := config.LoadPFlags(parseCommand(t, []string{"serve"}).Flags())
 		require.NoError(t, err)
-		require.NoError(t, validateServeConfig(cfg))
+		require.NoError(t, managedcaddy.ValidateServeConfig(cfg))
 	})
 
 	t.Run("explicit host flag", func(t *testing.T) {
@@ -157,7 +158,7 @@ func TestValidateServeConfigDeploymentHostRequiresAuth(t *testing.T) {
 			parseCommand(t, []string{"serve", "--host", "192.0.2.10"}).Flags())
 		require.NoError(t, err)
 		assert.True(t, cfg.HostExplicit)
-		require.NoError(t, validateServeConfig(cfg))
+		require.NoError(t, managedcaddy.ValidateServeConfig(cfg))
 	})
 }
 

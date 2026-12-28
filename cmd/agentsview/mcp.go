@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	mcpserver "go.kenn.io/agentsview/internal/mcp"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -726,7 +727,7 @@ func mcpListenerAuth(addr, configuredToken string, requireAuth bool) (string, er
 	if err != nil {
 		return "", fmt.Errorf("parsing --http address %q: %w", addr, err)
 	}
-	if isLoopbackHost(host) && !requireAuth {
+	if managedcaddy.IsLoopbackHost(host) && !requireAuth {
 		return "", nil
 	}
 	if configuredToken == "" {
@@ -774,10 +775,10 @@ func normalizeMCPHTTPAddr(addr string, allowInsecure bool) (string, error) {
 		return "", fmt.Errorf("--http %q: %w", trimmed, splitErr)
 	}
 
-	// isLoopbackHost (shared with managed_caddy.go) treats an empty host as
+	// managedcaddy.IsLoopbackHost treats an empty host as
 	// NOT loopback, which guards the "[]:8085" footgun where an empty host
 	// passes net.SplitHostPort yet binds to all interfaces.
-	if isLoopbackHost(host) {
+	if managedcaddy.IsLoopbackHost(host) {
 		return trimmed, nil
 	}
 	if !allowInsecure {

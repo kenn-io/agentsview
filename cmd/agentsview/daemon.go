@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -115,7 +116,7 @@ func defaultDaemonCommandDeps() daemonCommandDeps {
 		stopTargetConfirmed: stopTargetConfirmed,
 		stopProcess:         stopDaemonProcess,
 		stopCaddy:           stopOrphanedCaddyChildWithWriter,
-		validateConfig:      validateServeConfig,
+		validateConfig:      managedcaddy.ValidateServeConfig,
 		checkDataVersion:    db.CheckDataVersion,
 		probeRecord:         probeDaemonRecord,
 		rawSyncStatusLines:  rawSyncStatusLines,

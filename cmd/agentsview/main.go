@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/insight"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/poller"
@@ -202,7 +203,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	start := time.Now()
 	applyServeMemoryLimit(debug.SetMemoryLimit)
 
-	if err := validateServeConfig(cfg); err != nil {
+	if err := managedcaddy.ValidateServeConfig(cfg); err != nil {
 		fatal("invalid serve config: %v", err)
 	}
 

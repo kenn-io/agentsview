@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/kit/daemon"
 )
@@ -1463,7 +1464,7 @@ func TestServicePreservesIPv6BrowserURL(t *testing.T) {
 		fmt.Fprint(w, `{"id":"codex:session:42"}`)
 	}))
 	defer server.Close()
-	browser := browserURLWithPlatform(config.Config{Host: "::1", Port: 8080}, nil, nil)
+	browser := managedcaddy.BrowserURLWithPlatform(config.Config{Host: "::1", Port: 8080}, nil, nil)
 	svc, cleanup, err := newService(t.Context(), config.Config{}, transport{
 		Mode: transportHTTP, URL: server.URL, BrowserURL: browser,
 	})

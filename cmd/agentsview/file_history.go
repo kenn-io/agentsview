@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -66,7 +67,7 @@ func newFileCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		base := browserURL(cfg)
+		base := managedcaddy.BrowserURL(cfg)
 		rt := FindWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
 		if rt == nil {
 			rt, _ = findIncompatibleWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)

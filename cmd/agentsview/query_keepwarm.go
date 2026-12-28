@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/kit/embedconfig"
 	kitvec "go.kenn.io/kit/vector"
@@ -121,7 +122,7 @@ func (t embeddingTouchTransport) RoundTrip(req *http.Request) (*http.Response, e
 
 func warmEmbeddingClient(endpoint, model string, timeout time.Duration) *http.Client {
 	u, err := url.Parse(endpoint)
-	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
+	if err != nil || !managedcaddy.IsLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
 		return nil
 	}
 	path := strings.TrimSuffix(u.Path, "/")
@@ -287,7 +288,7 @@ var ollamaWarmClient = &http.Client{}
 // later tick it refreshes a loaded model using the server's own retention.
 func warmOllama(ctx context.Context, endpoint, model, key string, lastTouch func() (time.Time, bool)) warmCheck {
 	u, err := url.Parse(endpoint)
-	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
+	if err != nil || !managedcaddy.IsLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
 		return warmCheck{}
 	}
 	base := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/v1")

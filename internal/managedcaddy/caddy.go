@@ -1,4 +1,6 @@
-package main
+// Package managedcaddy runs a Caddy reverse proxy in front of the server, checks
+// the listen and proxy settings, and works out the URL that a browser opens.
+package managedcaddy
 
 import (
 	"context"
@@ -20,7 +22,8 @@ import (
 
 const managedCaddyStartGrace = 300 * time.Millisecond
 
-type managedCaddy struct {
+// Process is a Caddy child process that belongs to this server.
+type Process struct {
 	cancel context.CancelFunc
 	errCh  chan error
 	guard  caddyGuard
@@ -30,7 +33,7 @@ type managedCaddy struct {
 // Pid returns the managed Caddy process id, or 0 when no Caddy is running.
 // `serve stop` records it so it can terminate an orphaned Caddy if the server
 // is force-killed before it can stop Caddy itself.
-func (m *managedCaddy) Pid() int {
+func (m *Process) Pid() int {
 	if m == nil {
 		return 0
 	}
@@ -48,11 +51,13 @@ type noopCaddyGuard struct{}
 
 func (noopCaddyGuard) Close() error { return nil }
 
-func browserURL(cfg config.Config) string {
-	return browserURLWithPlatform(cfg, runningInWSL, interfaceIPv4)
+// BrowserURL returns the address that a browser on this machine should open.
+func BrowserURL(cfg config.Config) string {
+	return BrowserURLWithPlatform(cfg, runningInWSL, interfaceIPv4)
 }
 
-func browserURLWithPlatform(
+// BrowserURLWithPlatform is BrowserURL with the platform checks passed in.
+func BrowserURLWithPlatform(
 	cfg config.Config,
 	isWSL func() bool,
 	ifaceIPv4 func(string) (string, bool),
@@ -114,7 +119,9 @@ func interfaceIPv4(name string) (string, bool) {
 	return "", false
 }
 
-func rewriteConfiguredPublicURLPort(
+// RewriteConfiguredPublicURLPort moves publicURL, and the origins that repeat it,
+// from fromPort to toPort. It reports whether the URL used fromPort.
+func RewriteConfiguredPublicURLPort(
 	publicURL string,
 	publicOrigins []string,
 	fromPort int,
@@ -164,12 +171,14 @@ func rewriteConfiguredPublicURLPort(
 	return updatedURL, updatedOrigins, true, nil
 }
 
-func validateServeConfig(cfg config.Config) error {
+// ValidateServeConfig rejects listen and proxy settings that are unsafe or that
+// Caddy cannot serve.
+func ValidateServeConfig(cfg config.Config) error {
 	// A persistent non-loopback bind from config.toml or the environment
 	// exposes the API on every restart, so it must not silently ship without
 	// authentication. An explicit --host flag stays exempt: it is a deliberate,
 	// per-invocation choice and existing behavior.
-	if !cfg.HostExplicit && !isLoopbackHost(cfg.Host) &&
+	if !cfg.HostExplicit && !IsLoopbackHost(cfg.Host) &&
 		!cfg.RequireAuth {
 		return fmt.Errorf(
 			"host = %q exposes the API beyond this machine; set "+
@@ -189,7 +198,7 @@ func validateServeConfig(cfg config.Config) error {
 	if cfg.PublicURL == "" {
 		return errors.New("managed caddy requires public_url")
 	}
-	if !isLoopbackHost(cfg.Host) {
+	if !IsLoopbackHost(cfg.Host) {
 		return fmt.Errorf(
 			"managed caddy requires a loopback backend host, got %q",
 			cfg.Host,
@@ -199,7 +208,7 @@ func validateServeConfig(cfg config.Config) error {
 	if strings.TrimSpace(bindHost) == "" {
 		bindHost = "127.0.0.1"
 	}
-	if !isLoopbackHost(bindHost) &&
+	if !IsLoopbackHost(bindHost) &&
 		len(cfg.Proxy.AllowedSubnets) == 0 {
 		return errors.New("managed caddy non-loopback binds require at least one allowed_subnet")
 	}
@@ -239,7 +248,8 @@ func validateServeConfig(cfg config.Config) error {
 	return nil
 }
 
-func isLoopbackHost(host string) bool {
+// IsLoopbackHost reports whether host names this machine only.
+func IsLoopbackHost(host string) bool {
 	switch host {
 	case "127.0.0.1", "localhost", "::1":
 		return true
@@ -289,12 +299,14 @@ func prepareManagedCaddyConfig(
 	return path, content, nil
 }
 
-func startManagedCaddy(
+// Start validates the generated configuration and runs Caddy with it. onStarted
+// receives the process ID as soon as Caddy runs.
+func Start(
 	parent context.Context,
 	cfg config.Config,
 	mode string,
 	onStarted func(int),
-) (*managedCaddy, error) {
+) (*Process, error) {
 	configPath, content, err := prepareManagedCaddyConfig(
 		cfg,
 		mode,
@@ -328,7 +340,7 @@ func startManagedCaddy(
 		return nil, fmt.Errorf("validating managed caddy config: %w", err)
 	}
 
-	// Caddy outlives parent's cancellation on purpose: managedCaddy.Stop owns
+	// Caddy outlives parent's cancellation on purpose: Process.Stop owns
 	// its lifetime, so the serve runtime stops it in order with the HTTP
 	// server shutdown and also releases the process guard.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
@@ -380,7 +392,7 @@ func startManagedCaddy(
 		return nil, parent.Err()
 	}
 
-	return &managedCaddy{
+	return &Process{
 		cancel: cancel,
 		errCh:  errCh,
 		guard:  guard,
@@ -388,7 +400,8 @@ func startManagedCaddy(
 	}, nil
 }
 
-func (m *managedCaddy) Stop() {
+// Stop ends Caddy. It is safe on a nil Process.
+func (m *Process) Stop() {
 	if m == nil {
 		return
 	}
@@ -400,7 +413,8 @@ func (m *managedCaddy) Stop() {
 	}
 }
 
-func (m *managedCaddy) Err() <-chan error {
+// Err delivers the result when Caddy exits.
+func (m *Process) Err() <-chan error {
 	if m == nil {
 		return nil
 	}
@@ -462,7 +476,9 @@ func buildManagedCaddyfile(
 	return b.String()
 }
 
-func waitForLocalPort(
+// WaitForLocalPort waits until the port accepts connections, or until errCh
+// reports that the service exited.
+func WaitForLocalPort(
 	ctx context.Context,
 	host string,
 	port int,
@@ -562,7 +578,8 @@ func hostLiteral(host string) string {
 	return host
 }
 
-func publicURLPort(publicURL string) (int, error) {
+// PublicURLPort returns the port of publicURL, or the default for its scheme.
+func PublicURLPort(publicURL string) (int, error) {
 	u, err := url.Parse(publicURL)
 	if err != nil {
 		return 0, err

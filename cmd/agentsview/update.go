@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/update"
 	"go.kenn.io/kit/consolewindow"
 )
@@ -262,7 +263,7 @@ func restartDaemonAfterUpdateArgs(
 func shouldForceLoopbackUpdateRestartHost(
 	cfg config.Config, stopResult updateDaemonStopResult,
 ) bool {
-	if stopResult.Host == "" || isLoopbackHost(stopResult.Host) {
+	if stopResult.Host == "" || managedcaddy.IsLoopbackHost(stopResult.Host) {
 		return false
 	}
 	if stopResult.RequireAuthKnown {
@@ -277,7 +278,7 @@ func shouldPreserveUpdateRestartHost(
 	if stopResult.Host == "" {
 		return false
 	}
-	if isLoopbackHost(stopResult.Host) {
+	if managedcaddy.IsLoopbackHost(stopResult.Host) {
 		return true
 	}
 	if stopResult.RequireAuthKnown {
