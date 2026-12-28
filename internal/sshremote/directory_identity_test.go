@@ -124,6 +124,7 @@ func TestSSHSourceNamesProjectsAfterRemoteRepositories(t *testing.T) {
 	assert.Equal(t, worktree, snapshot.WorktreeRootPath)
 	assert.Equal(t, export.WorktreeLinked, snapshot.WorktreeRelationship)
 	assert.Empty(t, snapshot.GitBranch, "the session recorded no branch")
+	env.requireProvenPath(t, worktreeSession)
 
 	codex := env.sessionAt(t, codexSession)
 	assert.Equal(t, "widgets", codex.Project)
@@ -301,13 +302,19 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 		env.sessionAt(t, codexPath).ID).Scan(&recorded))
 	assert.Equal(t, widgetsRemote, recorded)
 	// One session ran in a subfolder of the worktree, one in a main checkout.
-	for _, path := range []string{codexPath, mainPath} {
-		var exact bool
-		require.NoError(t, env.database.Reader().QueryRow(t.Context(),
-			`SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`,
-			env.sessionAt(t, path).ID).Scan(&exact))
-		assert.True(t, exact, path)
-	}
+	env.requireProvenPath(t, codexPath)
+	env.requireProvenPath(t, mainPath)
+}
+
+// requireProvenPath checks that the transcript still counts as proof of the
+// session's checkout, without which exports leave out its paths.
+func (e sourceEnv) requireProvenPath(t *testing.T, path string) {
+	t.Helper()
+	var exact bool
+	require.NoError(t, e.database.Reader().QueryRow(t.Context(),
+		`SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`,
+		e.sessionAt(t, path).ID).Scan(&exact))
+	assert.True(t, exact, path)
 }
 
 // requireOnlyFolder checks the folders that exports and replica pushes read

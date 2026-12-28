@@ -723,7 +723,8 @@ func applyOriginSessionTx(
 				normalized_remote = excluded.normalized_remote,
 				key_source = excluded.key_source,
 				key = excluded.key,
-				path_exact = CASE WHEN root_path != excluded.root_path OR repository_path != excluded.repository_path OR worktree_root_path != excluded.worktree_root_path OR machine != excluded.machine THEN 0 ELSE path_exact END`,
+				-- A folder that the transcript proved also proves the checkout around it.
+				path_exact = CASE WHEN machine != excluded.machine OR NOT agentsview_stored_root_within(root_path, excluded.root_path) THEN 0 ELSE path_exact END`,
 			obs.SessionID, obs.Project, obs.Machine, obs.RootPath,
 			obs.GitRemote, obs.GitRemoteName, recordedRemote, obs.RepositoryPath,
 			obs.WorktreeName, obs.WorktreeRootPath, obs.WorktreeRelationship,
