@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type grokSummaryFields struct {
@@ -565,8 +566,7 @@ func grokToolResultMessage(root gjson.Result) (parser.ParsedMessage, bool) {
 	if content.Type == gjson.String {
 		// Preserve tool output as JSON-quoted string so
 		// pairToolResults / DecodeContent can surface it.
-		quoted, _ := json.Marshal(content.Str)
-		contentRaw = string(quoted)
+		contentRaw = stringutil.QuoteJSON(content.Str)
 		contentLen = len(content.Str)
 	}
 	return parser.ParsedMessage{

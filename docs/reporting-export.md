@@ -45,8 +45,10 @@ reply. A reply without an attributing touch stays under the session's starting
 project.
 
 - A tool call's working directory counts before its file target, and a relative
-  file target resolves against that working directory. A directory change in
-  command text alone does not count.
+  file target resolves against that working directory. Paths in command text,
+  including `cd`, never move usage or agent time to another repository, even
+  when the [conversation export](conversation-export.md) lists that
+  repository.
 - Sync saves the branch, remote, and worktree it finds in a session's checkout,
   and repository evidence with each tool call while the checkout exists. A
   saved remote can remain available after the checkout is deleted.
