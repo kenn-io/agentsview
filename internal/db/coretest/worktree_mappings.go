@@ -13,6 +13,7 @@ func AssertSessionProject(t *testing.T, d *db.DB, id, want string) {
 	t.Helper()
 	got, err := d.GetSession(t.Context(), id)
 	require.NoError(t, err, "GetSession %s", id)
+	require.NotNil(t, got, "GetSession %s", id)
 	assert.Equal(t, want, got.Project, "session %s project", id)
 }
 
