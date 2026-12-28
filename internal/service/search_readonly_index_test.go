@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/service"
 )
 
 // A read-only open cannot rebuild the word indexes of an archive written before
@@ -57,4 +58,16 @@ func TestSearchReadOnlyUnfoldedWordIndexes(t *testing.T) {
 			assert.Len(t, page.Matches, 1)
 		})
 	}
+}
+
+// A read-only backend has no local archive to ask about a pending rebuild.
+func TestSearchReadOnlyBackendWithoutWordIndex(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	require.NoError(t, d.DropFTS(t.Context()))
+
+	result, err := service.NewReadOnlyBackend(d).Search(t.Context(), service.SearchRequest{Query: "word"})
+
+	require.ErrorIs(t, err, service.ErrSearchUnavailable)
+	assert.Nil(t, result)
 }
