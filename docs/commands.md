@@ -3031,6 +3031,11 @@ archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` where the
 agent starts the MCP server, and point the skill at the same server with
 [`agentsview skills install --server`](#agentsview-skills).
 
+When `AGENTSVIEW_DATA_DIR` is set, setup records that folder in the agent's MCP
+entry so its tools read the same sessions, and rerunning setup without the
+variable keeps it. To go back to the default folder, rerun setup with
+`AGENTSVIEW_DATA_DIR=~/.agentsview`.
+
 ______________________________________________________________________
 
 ### `agentsview doctor memory`
