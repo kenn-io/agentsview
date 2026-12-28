@@ -31,7 +31,7 @@ func TestMessageVelocityIndexWidensOnPopulatedArchive(t *testing.T) {
 			ON messages(session_id, ordinal, role, timestamp, content_length, model, is_system, source_subtype);
 		ANALYZE`)
 	require.NoError(t, err)
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC"}
 	before, err := d.GetActivityReport(t.Context(), f, q)
 	require.NoError(t, err)

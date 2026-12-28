@@ -144,10 +144,10 @@ func TestSQLiteActivityReportPairingMatchesSQLPairing(t *testing.T) {
 			coretest.SeedMessage(t, d.DB, id, ordinal*3, m.role, m.ts, m.model)
 		}
 	}
-	day := dayQuery(t, "2026-06-16", "UTC")
+	day := coretest.DayQuery(t, "2026-06-16", "UTC")
 	partial := day
 	partial.EffectiveEnd = time.Date(2026, 6, 16, 9, 30, 0, 123456500, time.UTC)
-	tokyo := dayQuery(t, "2026-06-16", "Asia/Tokyo")
+	tokyo := coretest.DayQuery(t, "2026-06-16", "Asia/Tokyo")
 	for _, tt := range []struct {
 		name string
 		q    activity.Query
@@ -196,7 +196,7 @@ func TestSQLiteActivityReportMemoCountsMatchSQLCounts(t *testing.T) {
 		}
 		coretest.InsertMessages(t, d.DB, messages...)
 	}
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	q.EffectiveEnd = time.Date(2026, 6, 16, 9, 30, 0, 123456600, time.UTC)
 	counts := func(t *testing.T, keep bool) []int {
 		t.Helper()
