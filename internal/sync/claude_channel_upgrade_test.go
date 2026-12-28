@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
@@ -48,7 +49,7 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
 			engine := sync.NewEngine(ctx, database, cfg)
 			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
-			before := fetchMessages(t, database, tt.name)
+			before := syncenv.FetchMessages(t, database, tt.name)
 			require.Len(t, before, tt.messageCount)
 			_, err = database.PinMessage(ctx, tt.name, before[tt.pinIndex].ID, new("saved message"))
 			require.NoError(t, err)
@@ -83,7 +84,7 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 			stats := upgraded.SyncAll(ctx, nil)
 			require.Zero(t, stats.Failed)
 			assert.Positive(t, stats.Synced)
-			after := fetchMessages(t, reopened, tt.name)
+			after := syncenv.FetchMessages(t, reopened, tt.name)
 			require.Len(t, after, tt.messageCount)
 			if tt.name == "rewind" {
 				fork, err := reopened.GetSessionFull(ctx, "rewind-c0")

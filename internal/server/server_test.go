@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -6279,7 +6280,7 @@ func TestEvents_StreamsSessionsAndArchive(t *testing.T) {
 
 func TestEvents_HoldsLiveSyncIntervalWhileConnected(t *testing.T) {
 	t.Parallel()
-	override := &sync.IntervalOverride{}
+	override := &filewatch.IntervalOverride{}
 	te := setupWithServerOpts(t,
 		[]server.Option{server.WithSyncIntervalOverride(override)},
 		func(c *config.Config) { c.SyncInterval = 5 * time.Second },
@@ -6296,7 +6297,7 @@ func TestEvents_HoldsLiveSyncIntervalWhileConnected(t *testing.T) {
 		close(done)
 	}()
 	te.waitForSSEEvent(t, w, "events_ready", 5*time.Second)
-	assert.Equal(t, sync.LiveInterval, override.Value(),
+	assert.Equal(t, filewatch.LiveInterval, override.Value(),
 		"an open web UI keeps syncs at each watcher's live interval")
 
 	cancel()

@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestSyncSingleSessionZedUsesVirtualSourcePath(t *testing.T) {
@@ -316,7 +317,7 @@ func createZedThreadsDB(
 	t.Helper()
 
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-	copySQLiteSchemaTemplate(
+	syncenv.CopySQLiteSchemaTemplate(
 		t, dbPath, "zed threads", &zedSchemaOnce,
 		&zedSchemaBytes, &errZedSchema,
 		zedThreadsTestSchema,
@@ -411,7 +412,7 @@ func TestZedEmptyDBPreservesSessions(t *testing.T) {
 
 				want := []string{"zed:first", "zed:last"}
 				for _, id := range want {
-					assertSessionMessageCount(t, database, id, 1)
+					syncenv.AssertSessionMessageCount(t, database, id, 1)
 					messages, err := database.GetMessages(t.Context(), id, 0, 1, true)
 					require.NoError(t, err)
 					require.Len(t, messages, 1)

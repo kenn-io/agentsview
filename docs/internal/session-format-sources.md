@@ -253,7 +253,7 @@ through T3 Code carry no header and count as typed.
   whose content hash equals the stored hash as unchanged: it records the new
   modified time on the session row and parser checkpoint and does not parse. A
   same-size transcript whose hash differs is still parsed in full. See
-  `sourceOnlyTouched` in `internal/sync/engine_incremental.go` and
+  `sourceOnlyTouched` in `internal/sync/sourcefile/incremental.go` and
   `internal/sync/claude_touch_test.go`.
 
 - **Native resume (checked 2026-11-11):** Claude Code 2.1.322's installed

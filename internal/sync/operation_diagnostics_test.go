@@ -16,8 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // reportEveryOperation makes every operation write its finished record. A
@@ -187,7 +189,7 @@ func TestWatcherDiagnosticsPreservePostSyncError(t *testing.T) {
 	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	logs := captureOperationLogs(t)
 	sentinel := errors.New("post-sync work failed")
-	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
+	_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{
 		Paths: []string{filepath.Join(root, "project", ids[0]+".jsonl")},
 	}, nil, func() error { return sentinel })
 	require.ErrorIs(t, err, sentinel)
@@ -218,7 +220,7 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureOperationLogs(t)
-			engine := &Engine{}
+			engine := bareEngine(&Engine{})
 			entered, release := make(chan struct{}), make(chan struct{})
 			done := make(chan error, 1)
 			go func() {
@@ -259,7 +261,7 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureOperationLogs(t)
-		engine := &Engine{}
+		engine := bareEngine(&Engine{})
 		waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
 		defer waiter.finish(t.Context(), nil)
 		engine.syncMu.Lock()
@@ -296,7 +298,7 @@ func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
 
 func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 	logs := captureOperationLogs(t)
-	engine := &Engine{}
+	engine := bareEngine(&Engine{})
 	waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
 	defer waiter.finish(t.Context(), nil)
 	logs.take()
@@ -327,7 +329,7 @@ func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 func TestSyncOperationHeartbeatReportsOwnerAndStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureOperationLogs(t)
-		engine := &Engine{}
+		engine := bareEngine(&Engine{})
 		owner := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "watcher"})
 		engine.syncMu.Lock()
 		owner.acquiredLock()
@@ -393,7 +395,7 @@ func TestSyncOperationHeartbeatReportsOwnerAndStops(t *testing.T) {
 func TestSyncOperationYieldPreservesOwnershipTimingAndCounters(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureOperationLogs(t)
-		engine := &Engine{}
+		engine := bareEngine(&Engine{})
 		ctx := t.Context()
 		owner := engine.beginSyncOperation(ctx, syncOperationScope{kind: "grouped_reconciliation", roots: 2})
 		engine.syncMu.Lock()
@@ -495,7 +497,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureOperationLogs(t)
-			engine := &Engine{}
+			engine := bareEngine(&Engine{})
 			engine.operationDiagnostics.reportAfter = reportEveryOperation
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -574,7 +576,7 @@ func TestSyncOperationQuickOperationsWriteNothing(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	logs := captureOperationLogs(t)
-	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
+	_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{
 		Paths: []string{filepath.Join(root, "project", ids[0]+".jsonl")},
 	}, nil, nil)
 	require.NoError(t, err)
@@ -588,7 +590,7 @@ func TestSyncOperationQuickOperationsWriteNothing(t *testing.T) {
 func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureOperationLogs(t)
-		engine := &Engine{}
+		engine := bareEngine(&Engine{})
 		op := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})
 		op.acquiredLock()
 		time.Sleep(45 * time.Second)
@@ -603,7 +605,7 @@ func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
 }
 
 func TestHandoffLiveReportsLiveWorkToItsOwnOperation(t *testing.T) {
-	var engine Engine
+	engine := bareEngine(&Engine{})
 	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	logs := captureOperationLogs(t)
 	pass := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})
@@ -622,7 +624,7 @@ func TestHandoffLiveReportsLiveWorkToItsOwnOperation(t *testing.T) {
 	}()
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	require.True(t, engine.handoffLive(t.Context()))
-	requireReceiveWithin(t, done, 10*time.Second)
+	testutil.RequireReceiveWithin(t, done, 10*time.Second)
 	assert.Same(t, pass, engine.operationDiagnostics.active.Load(), "the pass must own diagnostics again after the handoff")
 	engine.operationDiagnostics.active.Load().recordStats(SyncStats{Synced: 1})
 	pass.finish(t.Context(), nil)
@@ -642,9 +644,9 @@ func TestHandoffLiveDrainKeepsWatcherWorkOutOfPass(t *testing.T) {
 	t.Cleanup(engine.Close)
 	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	logs := captureOperationLogs(t)
-	sink := newWatchEventSink(32, 4096)
+	sink := filewatch.NewEventSink(32, 4096)
 	done := make(chan error, 1)
-	sink.offerFlushLive(&flushLiveWork{batch: WatchBatch{Paths: []string{filepath.Join(root, "project", "drained.jsonl")}}, done: done})
+	sink.OfferFlush(&filewatch.FlushWork{Batch: filewatch.WatchBatch{Paths: []string{filepath.Join(root, "project", "drained.jsonl")}}, Done: done})
 	ctx := context.WithValue(t.Context(), liveDrainKey{}, &liveDrain{sink: sink})
 	pass := engine.beginSyncOperation(ctx, syncOperationScope{kind: "full_sync"})
 	finishPass := gosync.OnceFunc(func() { pass.finish(ctx, nil) })
@@ -656,7 +658,7 @@ func TestHandoffLiveDrainKeepsWatcherWorkOutOfPass(t *testing.T) {
 	pass.recordStats(SyncStats{Synced: 2})
 
 	require.True(t, engine.handoffLive(ctx), "the queued watcher batch must drain in place")
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	require.NoError(t, testutil.RequireReceiveWithin(t, done, 10*time.Second))
 	session, err := archive.GetSession(t.Context(), "drained")
 	require.NoError(t, err)
 	require.NotNil(t, session, "the drained batch must have synced its session")

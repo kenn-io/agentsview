@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func PrintSummary(stats sync.SyncStats, t time.Time) {
@@ -173,7 +174,7 @@ func (p *ResyncProgressPrinter) endCurrent(outcome string) {
 // is omitted entirely; otherwise it returns a concise, indented block
 // listing per-agent parser malformed lines and the central-validation fix
 // counts observed during the run.
-func FormatAnomalySummary(a sync.AnomalyStats) string {
+func FormatAnomalySummary(a sessionwrite.AnomalyStats) string {
 	if a.IsZero() {
 		return ""
 	}
@@ -236,7 +237,7 @@ func FormatAnomalySummary(a sync.AnomalyStats) string {
 
 // sanitizeBreakdownLines returns the non-zero per-category sanitize counts
 // as "label: n" lines in a fixed, deterministic order.
-func sanitizeBreakdownLines(s sync.SanitizeStats) []string {
+func sanitizeBreakdownLines(s sessionwrite.SanitizeStats) []string {
 	cats := []struct {
 		label string
 		count int
