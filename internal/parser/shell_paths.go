@@ -59,15 +59,14 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 					arg.Parts = []syntax.WordPart{&syntax.SglQuoted{Value: words[i]}}
 				}
 				args := unwrapPRCommand(n.Args, nil)
-				if args == nil {
-					args = n.Args
-				}
 				dir, start := base, len(n.Args)-len(args)
-				if len(words) > 0 && words[0] == "cd" {
-					base = add(dir, strings.Join(words[max(1, len(words)-1):], ""))
+				if len(args) == 0 {
+					start = 0
+				} else if words[start] == "cd" {
+					base = add(dir, strings.Join(words[max(start+1, len(words)-1):], ""))
 					return false
-				}
-				if len(args) > 0 && filepath.Base(words[start]) == "git" {
+				} else if filepath.Base(words[start]) == "git" {
+					walk(n.Args[start], base, depth)
 					for start++; start+1 < len(words) && strings.HasPrefix(words[start], "-"); start++ {
 						if words[start] == "-C" {
 							dir = add(dir, words[start+1])
@@ -77,6 +76,7 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 						}
 					}
 				} else if script, ok := shellCommand(args); ok && depth < 8 {
+					walk(n.Args[start], base, depth)
 					if file, err := syntax.NewParser().Parse(strings.NewReader(script), ""); err == nil {
 						walk(file, base, depth+1)
 					}

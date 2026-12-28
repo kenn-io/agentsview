@@ -10,22 +10,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func joinShellTestPath(dir, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(dir, path)
+}
+
 func TestShellPaths(t *testing.T) {
 	t.Parallel()
 	base := filepath.Join(t.TempDir(), "app", "src")
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
-	join := func(dir, path string) string {
-		if filepath.IsAbs(path) {
-			return path
-		}
-		return filepath.Join(dir, path)
-	}
+	join := joinShellTestPath
 	for _, tc := range []struct {
 		command string
 		want    []string
 	}{
 		{"cd ../.. && cd payments; cat ./x", []string{"../..", "../../payments", "../../payments/x"}},
+		{"command cd .. && cat payments/secret.go", []string{"..", "../payments/secret.go"}},
+		{"command cd; cat ./x", nil},
+		{"/work/payments/bin/git status", []string{"/work/payments/bin/git"}},
+		{"/work/payments/bin/bash -c 'pwd'", []string{"/work/payments/bin/bash"}},
+		{"/usr/bin/git -C payments log", []string{"/usr/bin/git", "payments"}},
 		{"(cd lib; cat ./a); cat ./b", []string{"lib", "lib/a", "b"}},
 		{"echo $(cd lib); cat ./b", []string{"lib", "b"}},
 		{"f() { cd lib; }; cat ./b", []string{"lib", "b"}},
@@ -79,14 +86,13 @@ func TestShellPaths(t *testing.T) {
 func TestShellPathsCommandOptions(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
-	join := func(dir, path string) string { return filepath.Join(dir, path) }
+	join := joinShellTestPath
 	for _, input := range []string{
 		`{"command":"env bash -lc 'cd payments && ls'"}`,
 		`{"command":["timeout","60","bash","-c","git -C payments log"]}`,
 		`{"command":"timeout 30 git -C payments log"}`,
 		`{"command":"git --no-pager -C payments log"}`,
 		`{"command":"git -c color.ui=false -C payments log"}`,
-		`{"command":"/usr/bin/git -C payments log"}`,
 	} {
 		commands, ok := ShellInputCommands(input)
 		require.True(t, ok)
