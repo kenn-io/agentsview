@@ -30,7 +30,7 @@ func pgDayQuery(t *testing.T, date, tz string) activity.Query {
 
 // seedPGDailyFixture inserts two overlapping sessions on 2026-06-16
 // (UTC), each with two timestamped messages, mirroring the SQLite
-// fixture in internal/db/activityreport_test.go.
+// fixture in internal/db/analyticsdb/activityreport_test.go.
 func seedPGDailyFixture(t *testing.T, store *Store) {
 	t.Helper()
 	ctx := t.Context()

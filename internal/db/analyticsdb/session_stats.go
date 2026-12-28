@@ -1,4 +1,4 @@
-// internal/db/session_stats.go
+// internal/db/analyticsdb/session_stats.go
 package analyticsdb
 
 import (

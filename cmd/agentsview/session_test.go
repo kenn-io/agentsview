@@ -347,7 +347,7 @@ func seedSessionArchiveRows(t *testing.T, dataDir string, seeds ...sessionSeed) 
 	for _, seed := range seeds {
 		// UserMessageCount >= 2 so seeded sessions pass the default
 		// ExcludeOneShot filter in `session list` (one-shot means
-		// user_message_count <= 1). See internal/db/analytics.go.
+		// user_message_count <= 1). See internal/db/analyticsdb/analytics.go.
 		s := db.Session{
 			ID:               seed.id,
 			Project:          seed.project,

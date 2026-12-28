@@ -11,7 +11,7 @@ import (
 )
 
 // GetSessionTiming computes the per-session timing summary on the PG
-// read store. Mirrors the SQLite implementation in internal/db/timing.go;
+// read store. Mirrors the SQLite implementation in internal/db/analyticsdb/timing.go;
 // only the dialect-specific SQL changes. The shared AssembleTiming
 // helper does the stitching, attribution, and aggregation.
 //
