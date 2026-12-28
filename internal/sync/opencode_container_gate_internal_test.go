@@ -105,7 +105,7 @@ func TestReconciliationCandidateCarriesStateAcrossSpool(t *testing.T) {
 	rehydrationProvider := &reconciliationSourceStateTestProvider{
 		source: source,
 	}
-	files, err := engine.rehydrateReconciliationPage(
+	files, _, err := engine.rehydrateReconciliationPage(
 		t.Context(), page,
 		map[parser.AgentType]parser.Provider{
 			parser.AgentOpenCode: rehydrationProvider,
@@ -140,7 +140,7 @@ func TestReconciliationMalformedStateFallsBackToAuthoritativeSource(t *testing.T
 		SourceState: provider.state,
 	}
 
-	files, err := (&Engine{}).rehydrateReconciliationPage(
+	files, _, err := (&Engine{}).rehydrateReconciliationPage(
 		t.Context(), []reconciliationCandidate{candidate},
 		map[parser.AgentType]parser.Provider{
 			parser.AgentOpenCode: provider,
@@ -189,7 +189,7 @@ func TestReconciliationStateFallsBackAfterContainerChanges(t *testing.T) {
 		}
 		return state, ok
 	}
-	files, err := engine.rehydrateReconciliationPage(
+	files, _, err := engine.rehydrateReconciliationPage(
 		t.Context(), []reconciliationCandidate{{
 			Provider:    parser.AgentOpenCode,
 			Identity:    "ses_a",
@@ -239,7 +239,7 @@ func TestReconciliationShadowPromotionSurvivesContainerChange(t *testing.T) {
 	_, err := conn.ExecContext(t.Context(), "INSERT INTO session (id) VALUES ('ses_a')")
 	require.NoError(t, err, "change container before rehydration")
 
-	files, err := engine.rehydrateReconciliationPage(
+	files, _, err := engine.rehydrateReconciliationPage(
 		t.Context(), []reconciliationCandidate{{
 			Provider:    parser.AgentOpenCode,
 			Identity:    "ses_a",

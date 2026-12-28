@@ -401,7 +401,7 @@ func TestCheckSchemaCompatAllowsDeferredBackfillsForWritableServe(t *testing.T) 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "backfill is incomplete")
 
-	// Writable OpenServeStore allows startup to proceed so RunServeMaintenanceOn finishes them.
+	// Writable OpenServeStore allows startup to proceed so runServeMaintenanceOnWithHooks finishes them.
 	require.NoError(t, checkSchemaCompatOptions(t.Context(), conn, true))
 }
 
@@ -460,9 +460,9 @@ func TestRunServeMaintenanceOnRunsDeferredBackfillsWithoutDroppingCacheTables(t 
 	joined := strings.ToLower(strings.Join(state.execs, "\n"))
 	state.mu.Unlock()
 
-	assert.NotContains(t, joined, "drop table if exists usage_price_contexts", "RunServeMaintenanceOn must not drop live price-cache tables after HTTP listen")
-	assert.Contains(t, joined, "insert into usage_messages", "RunServeMaintenanceOn must finish missing usage_messages backfill")
-	assert.Contains(t, joined, "insert into terminal_event_snapshots", "RunServeMaintenanceOn must finish missing terminal_event_snapshots backfill")
+	assert.NotContains(t, joined, "drop table if exists usage_price_contexts", "runServeMaintenanceOnWithHooks must not drop live price-cache tables after HTTP listen")
+	assert.Contains(t, joined, "insert into usage_messages", "runServeMaintenanceOnWithHooks must finish missing usage_messages backfill")
+	assert.Contains(t, joined, "insert into terminal_event_snapshots", "runServeMaintenanceOnWithHooks must finish missing terminal_event_snapshots backfill")
 	assert.Contains(t, joined, "materialize column "+strings.ToLower(chSnapshotPreparesUsage))
 	assert.Contains(t, joined, "materialize column "+strings.ToLower(usageRecordedCostsColumn))
 }

@@ -38,24 +38,6 @@ func AnalyticsHeatmapSQL(where string, args []any, localDate string, localDateAr
 		ORDER BY local_date`, queryArgs
 }
 
-func AnalyticsActivityAgentsSQL(where string, args []any, localDate string, localDateArgs []any, bucketExpr, messageFilter string, modelArgs []any, dialect db.QueryDialect) (string, []any) {
-	queryArgs := append([]any{}, localDateArgs...)
-	queryArgs = append(queryArgs, args...)
-	queryArgs = append(queryArgs, modelArgs...)
-	return `
-		WITH filtered_sessions AS (
-			SELECT s.id, s.agent, ` + localDate + ` AS local_date
-			FROM sessions s
-			WHERE ` + where + `
-		)
-		SELECT ` + bucketExpr + ` AS bucket, fs.agent, ` + dialect.SignedAggregate("COUNT(*)") + ` AS messages
-		FROM filtered_sessions fs
-		JOIN messages m ON m.session_id = fs.id
-		` + messageFilter + `
-		GROUP BY bucket, fs.agent
-		ORDER BY bucket, fs.agent`, queryArgs
-}
-
 func analyticsModelsSQL(idSet string) string {
 	return `
 			SELECT DISTINCT model
@@ -224,14 +206,6 @@ func AnalyticsCSVPredicate(col, raw string, dialect db.QueryDialect) (string, []
 	b := db.NewQueryBuilder(dialect, 0)
 	pred := b.ValuesPredicate(col, db.CSVFilterValues(raw), true)
 	return pred, b.Args()
-}
-
-func AnalyticsMessageFilterClause(col, raw string, dialect db.QueryDialect) string {
-	pred, _ := AnalyticsCSVPredicate(col, raw, dialect)
-	if pred == "" {
-		return ""
-	}
-	return "WHERE " + pred
 }
 
 func AnalyticsAndClause(pred string) string {

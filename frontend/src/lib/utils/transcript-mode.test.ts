@@ -138,28 +138,30 @@ describe("filterDisplayItemsByTranscriptMode", () => {
     ).toEqual([0, 4]);
   });
 
-  it("keeps one turn across stop hook feedback", () => {
-    expect(
-      ordinalsOf([
-        userMsg(0),
-        assistantMsg(1, "first attempt"),
-        systemMsg(2, "stop_hook", "Stop hook feedback: tests failed"),
-        assistantMsg(3, "fixed and rerun"),
-        userMsg(4),
-      ]),
-    ).toEqual([0, 3, 4]);
-  });
+  it.each(["stop_hook", "task_report", "hook_reply"])(
+    "keeps one turn across a %s card",
+    (subtype) => {
+      expect(
+        ordinalsOf([
+          userMsg(0),
+          assistantMsg(1, "still waiting"),
+          systemMsg(2, subtype, "delivered"),
+          assistantMsg(3, "done"),
+          userMsg(4),
+        ]),
+      ).toEqual([0, 3, 4]);
+    },
+  );
 
-  it("still ends the turn at an interruption", () => {
+  it.each(["interrupted", "pull_request_update"])("ends the turn at a %s card", (subtype) => {
     expect(
       ordinalsOf([
         userMsg(0),
-        assistantMsg(1, "partial answer"),
-        systemMsg(2, "interrupted", "[Request interrupted by user]"),
-        userMsg(3),
-        assistantMsg(4, "answer"),
+        assistantMsg(1, "first answer"),
+        systemMsg(2, subtype, "delivered"),
+        assistantMsg(3, "next answer"),
       ]),
-    ).toEqual([0, 1, 2, 3, 4]);
+    ).toEqual([0, 1, 2, 3]);
   });
 
   it("keeps system-role delegation cards between assistant messages", () => {

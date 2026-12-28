@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -361,4 +362,24 @@ func AssertLogNotContains(
 func AssertToolCallField(t *testing.T, i int, field, got, want string) {
 	t.Helper()
 	assert.Equal(t, want, got, "tool_calls[%d].%s", i, field)
+}
+
+// MustWriteJSON marshalls v and writes it to path.
+func MustWriteJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, b, 0o644))
+}
+
+// LockDir creates dir and makes it unreadable until the test ends. It skips the
+// test where that is not possible.
+func LockDir(t *testing.T, dir string) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that this user cannot read")
+	}
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
 }

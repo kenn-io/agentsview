@@ -18,4 +18,5 @@ export interface DbTopSessionEntry {
   sessionId: string;
   startedAt: string;
   totalTokens: number;
+  unpriced?: boolean;
 }

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/httpretry"
+	"go.kenn.io/kit/textcut"
 )
 
 // ErrContextOverflow reports a prompt the server rejected as too large for
@@ -718,7 +719,7 @@ func (c *Client) responseDetail(raw []byte) string {
 		return "(response body withheld: endpoint URL carries " +
 			"credential material)"
 	}
-	return stringutil.SafeTruncate(stripControls(string(raw)), 200)
+	return textcut.PrefixBytes(stripControls(string(raw)), 200)
 }
 
 // transportErrorDetail prepares a transport-layer error's text for error

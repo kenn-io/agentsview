@@ -3,11 +3,14 @@
 package claude
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
@@ -137,6 +140,11 @@ func TestForkDetection_LargeGapForkPropagatesPRLinks(t *testing.T) {
 			`"prRepository":"owner/repo","timestamp":"2024-01-01T10:01:02Z"}`)
 
 	results := parseTestContent(t, "fork.jsonl", content, 2)
+
+	rewound := parseTestContent(t, "fork.jsonl", testjsonl.JoinJSONL(content, claudeRewindMarker), 2)
+	parsertest.AssertMessage(t, rewound[0].Messages[2], parser.RoleUser, "q1")
+	assert.False(t, rewound[0].Messages[2].IsSystem, "original prompt stays visible")
+	assert.Equal(t, "fork q1", rewound[1].Session.FirstMessage)
 
 	// Main session: all entries on first branch (a,b,c,d,e,f,g,h,k,l)
 	main := results[0]
@@ -534,4 +542,202 @@ func TestSessionBoundsDAGMainWidenedNotFork(t *testing.T) {
 
 	// Fork session EndedAt should NOT be widened.
 	assert.Equal(t, "2024-01-01T10:01:01Z", formatTime(results[1].Session.EndedAt), "fork EndedAt")
+}
+
+const claudeRewindMarker = `{"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000","explicit":true}`
+
+func TestClaudeRewind(t *testing.T) {
+	t.Parallel()
+	const opening = `{"type":"user","uuid":"start","parentUuid":null,"message":{"content":"start"}}
+{"type":"attachment","uuid":"file","parentUuid":"start","attachment":{"type":"file"}}
+{"type":"system","subtype":"turn_duration","uuid":"time","parentUuid":"file"}
+`
+	const old = `{"type":"user","uuid":"old","parentUuid":"time","message":{"content":"discard"}}
+{"type":"assistant","uuid":"reply","parentUuid":"old","message":{"content":"old reply","usage":{"input_tokens":10,"output_tokens":7}}}
+`
+	const timedReplacement = `{"type":"user","uuid":"new","parentUuid":"time","message":{"content":"replacement"}}
+`
+	const base = `{"type":"user","uuid":"start","message":{"content":"start"}}
+{"type":"system","subtype":"turn_duration","uuid":"root","parentUuid":"start"}
+{"type":"user","uuid":"old","parentUuid":"root","message":{"content":"old"}}
+`
+	const replacement = `{"type":"user","uuid":"new","parentUuid":"root","message":{"content":"replacement"}}
+`
+	const compact = `{"type":"system","uuid":"boundary","parentUuid":null,"logicalParentUuid":"old","subtype":"compact_boundary"}
+{"type":"user","uuid":"summary","parentUuid":"boundary","isCompactSummary":true,"message":{"content":"summary"}}
+`
+	const marker = claudeRewindMarker + "\n"
+	const prefix = `{"type":"user","uuid":"start","message":{"content":"start"}}
+{"type":"system","subtype":"turn_duration","uuid":"time","parentUuid":"start"}
+{"type":"user","uuid":"old","parentUuid":"time","message":{"content":"discard"}}
+{"type":"user","uuid":"caveat","parentUuid":"time","isMeta":true,"message":{"content":"<local-command-caveat>ignore</local-command-caveat>"}}
+{"type":"user","uuid":"cmd","parentUuid":"caveat","message":{"content":"<command-name>/model</command-name>"}}
+{"type":"user","uuid":"out","parentUuid":"cmd","message":{"content":"<local-command-stdout>changed</local-command-stdout>"}}
+`
+	const prompt = `{"type":"user","uuid":"new","parentUuid":"out","message":{"content":"replacement"}}` + "\n"
+	const queuedOnNew = `{"type":"attachment","uuid":"queued","parentUuid":"new","attachment":{"type":"queued_command","prompt":"back"}}
+`
+
+	for _, tc := range []struct {
+		name, content   string
+		hidden, visible []string
+	}{
+		{"first with unlinked message", opening + `{"type":"assistant","uuid":"orphan","message":{"content":"kept"}}
+{"type":"user","uuid":"new","parentUuid":null,"message":{"content":"replacement"}}
+` + marker, []string{"start"}, []string{"kept", "replacement"}},
+		{"resume", opening + old + `{"type":"system","uuid":"resume","parentUuid":"file","subtype":"turn_duration"}
+{"type":"attachment","uuid":"hook","parentUuid":"resume","attachment":{"type":"hook_success","stdout":"hook"}}
+{"type":"user","uuid":"new","parentUuid":"hook","message":{"content":"replacement"}}
+` + marker, []string{"discard", "old reply"}, []string{"start", "Output:\nhook", "replacement"}},
+		{"ordinary", opening + old + timedReplacement + marker, []string{"discard", "old reply"}, []string{"start", "replacement"}},
+		{"first", opening + old + `{"type":"user","uuid":"new","parentUuid":null,"message":{"content":"replacement"}}
+` + marker, []string{"start", "discard", "old reply"}, []string{"replacement"}},
+		{"usage after first", opening + old + `{"type":"user","uuid":"usage","parentUuid":null,"message":{"content":"<command-name>/usage</command-name>"}}
+` + marker, []string{"start", "discard", "old reply"}, []string{"/usage"}},
+		{"compact before", base + compact + replacement + marker, []string{"old", "summary"}, []string{"start", "replacement"}},
+		{"attachments", base + `{"type":"attachment","uuid":"queued","parentUuid":"old","attachment":{"type":"queued_command","prompt":"queued"}}
+{"type":"attachment","uuid":"hook","parentUuid":"queued","attachment":{"type":"hook_success","stdout":"hook"}}
+` + replacement + marker, []string{"old", "queued", "Output:\nhook"}, []string{"start", "replacement"}},
+		{"missing link", base + `{"type":"assistant","uuid":"orphan","parentUuid":"missing","message":{"content":"kept"}}
+` + replacement + marker, []string{"old"}, []string{"start", "kept", "replacement"}},
+		{"cycle", `{"type":"user","uuid":"start","parentUuid":null,"message":{"content":"start"}}
+{"type":"assistant","uuid":"start","parentUuid":"start","message":{"content":"reply"}}
+{"type":"user","uuid":"old","parentUuid":"start","message":{"content":"old"}}
+{"type":"user","uuid":"new","parentUuid":"start","message":{"content":"replacement"}}
+` + marker, []string{"old"}, []string{"start", "reply", "replacement"}},
+		{"ordinary last prompt", base + replacement + `{"type":"last-prompt","leafUuid":"old"}`, nil, nil},
+		{"bash before prompt", opening + old + `{"type":"user","uuid":"cmd","parentUuid":"time","message":{"content":"<bash-input>git status</bash-input>"}}
+{"type":"user","uuid":"out","parentUuid":"cmd","message":{"content":"<bash-stdout>clean</bash-stdout>"}}
+` + prompt + marker, []string{"discard", "old reply"}, nil},
+		{"command before", prefix + marker + prompt, []string{"discard"}, nil},
+		{"command after", prefix + prompt + marker, []string{"discard"}, nil},
+		{"never replaces prompt", base + replacement + queuedOnNew + marker, []string{"old"}, []string{"start", "replacement", "back"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result := parseTestContent(t, "rewind.jsonl", tc.content+"\n", 1)[0]
+			var hidden, visible []string
+			var tokens int
+			for _, m := range result.Messages {
+				tokens += m.OutputTokens
+				if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+					hidden = append(hidden, m.Content)
+					assert.True(t, m.IsSystem)
+					assert.False(t, m.IsCompactBoundary)
+				} else {
+					visible = append(visible, m.Content)
+				}
+			}
+			assert.ElementsMatch(t, tc.hidden, hidden)
+			if tc.visible != nil {
+				assert.ElementsMatch(t, tc.visible, visible)
+			}
+			switch tc.name {
+			case "ordinary", "first":
+				assert.Equal(t, tc.visible[0], result.Session.FirstMessage)
+				assert.Equal(t, len(tc.visible), result.Session.UserMessageCount)
+				assert.Equal(t, 7, tokens)
+			case "command before", "command after":
+				require.NotEmpty(t, visible)
+				assert.Equal(t, "replacement", visible[len(visible)-1])
+			}
+		})
+	}
+}
+
+func TestClaudeEntriesThatLoopParseInFileOrder(t *testing.T) {
+	t.Parallel()
+	line := func(uuid, parent, role, text string) string {
+		b := testjsonl.NewSessionBuilder()
+		if role == "user" {
+			b.AddClaudeUserWithUUID(testkit.TimeEarly, text, uuid, parent)
+		} else {
+			b.AddClaudeAssistantWithUUID(testkit.TimeEarly, text, uuid, parent)
+		}
+		return b.String()
+	}
+	for _, tt := range []struct {
+		name  string
+		lines []string
+		want  []string
+	}{
+		{"repeated root", []string{line("a", "", "user", "one"), line("a", "a", "assistant", "two")}, []string{"one", "two"}},
+		{"longer loop with a fork", []string{
+			line("a", "", "user", "one"), line("b", "a", "assistant", "two"),
+			line("c", "a", "user", "three"), line("a", "b", "assistant", "four"),
+		}, []string{"one", "two", "three", "four"}},
+		{"entries that name each other", []string{
+			line("a", "", "user", "one"), line("b", "c", "user", "two"), line("c", "b", "user", "three"),
+		}, []string{"one", "two", "three"}},
+		{"repeated line without a loop", []string{
+			line("a", "", "user", "one"), line("b", "a", "assistant", "two"), line("b", "a", "assistant", "two"), line("c", "b", "user", "three"),
+		}, []string{"one", "two", "three"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			results := parseTestContent(t, "session.jsonl", strings.Join(tt.lines, "\n"), 1)
+			var got []string
+			for _, m := range results[0].Messages {
+				got = append(got, m.Content)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestClaudeDoubledLinesStayInOneSession(t *testing.T) {
+	t.Parallel()
+	b := testjsonl.NewSessionBuilder().AddClaudeUserWithUUID(testkit.TimeEarly, "root", "r", "")
+	parent := "r"
+	for i := range 6 {
+		id := fmt.Sprintf("u%d", i)
+		b.AddClaudeUserWithUUID(testkit.TimeEarlyS1, id, id, parent).
+			AddClaudeUserWithUUID(testkit.TimeEarlyS1, id, id, parent)
+		parent = id
+	}
+	results := parseTestContent(t, "s.jsonl", b.String(), 1)
+	require.Len(t, results[0].Messages, 7)
+	assert.Equal(t, "u5", results[0].Messages[6].Content)
+}
+
+func TestClaudeForkKeepsDifferentRepliesWithSameUUID(t *testing.T) {
+	t.Parallel()
+	b := testjsonl.NewSessionBuilder().
+		AddClaudeUserWithUUID(testkit.TimeEarly, "root", "r", "").
+		AddClaudeAssistantWithUUID(testkit.TimeEarlyS1, "first", "x", "r").
+		AddClaudeAssistantWithUUID(testkit.TimeEarlyS1, "second", "x", "r")
+	parent := "x"
+	for _, id := range []string{"a", "b", "c", "d"} {
+		b.AddClaudeUserWithUUID(testkit.TimeEarlyS5, id, id, parent)
+		parent = id
+	}
+	results := parseTestContent(t, "s.jsonl", b.String(), 2)
+	require.Len(t, results[0].Messages, 6)
+	require.Len(t, results[1].Messages, 5)
+	assert.Equal(t, "first", results[0].Messages[1].Content)
+	assert.Equal(t, "second", results[1].Messages[0].Content)
+}
+
+func TestClaudeRepeatedForkKeepsLastParent(t *testing.T) {
+	t.Parallel()
+	b := testjsonl.NewSessionBuilder().
+		AddClaudeUserWithUUID(testkit.TimeEarly, "root", "r", "").
+		AddClaudeAssistantWithUUID(testkit.TimeEarlyS1, "reply", "x", "r").
+		AddClaudeAssistantWithUUID(testkit.TimeEarlyS1, "other", "y", "r").
+		AddClaudeAssistantWithUUID(testkit.TimeEarlyS1, "reply", "x", "r")
+	parent := "x"
+	for i := range 5 {
+		uuid := fmt.Sprintf("u%d", i)
+		b.AddClaudeUserWithUUID(testkit.TimeEarlyS5, uuid, uuid, parent)
+		parent = uuid
+	}
+	b.AddClaudeUserWithUUID(testkit.TimeEarlyS5, "fork", "f", "x")
+	results := parseTestContent(t, "s.jsonl", b.String(), 4)
+	var parents []string
+	for _, result := range results {
+		if result.Session.ID == "s-f" {
+			parents = append(parents, result.Session.ParentSessionID)
+		}
+	}
+	assert.Equal(t, []string{"s"}, parents)
 }

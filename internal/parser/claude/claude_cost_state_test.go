@@ -1,7 +1,7 @@
 package claude
 
 import (
-	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -71,32 +71,37 @@ func TestClaudeIgnoresEmptyCostState(t *testing.T) {
 	assert.Nil(t, sess.SessionTotal, "a session that made no call has no total")
 }
 
-func TestClaudeIncrementalCostStateNeedsFullParse(t *testing.T) {
+func TestClaudeIncrementalReportsLastCostState(t *testing.T) {
 	t.Parallel()
+	const empty = `{"type":"cost-state","sessionId":"cost-sess","totalCostUSD":0,"modelUsage":{},"hasUnknownModelCost":false}`
 	head := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("hello", "2026-10-01T10:00:00Z"),
 		testjsonl.ClaudeAssistantJSON("hi", "2026-10-01T10:00:01Z"),
 	)
-	path := testkit.CreateFile(t, "cost-sess.jsonl", head)
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-
-	appendLine := func(line string) {
-		t.Helper()
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-		require.NoError(t, err)
-		_, err = f.WriteString(line + "\n")
-		require.NoError(t, err)
-		require.NoError(t, f.Close())
+	for _, tt := range []struct {
+		name     string
+		appended []string
+		want     *money.Money
+	}{
+		{"empty record", []string{empty}, nil},
+		{"last of several records", []string{
+			claudeCostStateLine("0.25", "0.249", 5000, false), claudeCostStateLine("0.5", "0.499", 6000, false),
+		}, &money.Money{Microdollars: 500_000}},
+		{"empty record after a total", []string{claudeCostStateLine("0.25", "0.249", 5000, false), empty}, &money.Money{Microdollars: 250_000}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := testkit.CreateFile(t, "cost-sess.jsonl", head+testjsonl.JoinJSONL(tt.appended...))
+			_, _, _, _, total, err := claudeParseSessionFrom(t.Context(), path, int64(len(head)), claudeIncrementalScan{startOrdinal: 2})
+			require.NoError(t, err)
+			if tt.want == nil {
+				assert.Nil(t, total)
+				return
+			}
+			require.NotNil(t, total)
+			assert.Equal(t, tt.want, total.Cost)
+		})
 	}
-	appendLine(`{"type":"cost-state","sessionId":"cost-sess","totalCostUSD":0,"modelUsage":{},"hasUnknownModelCost":false}`)
-	_, _, _, err = callParseClaudeSessionFrom(path, info.Size(), 2, "")
-	require.NoError(t, err, "an empty cost-state record does not need a full parse")
-
-	appendLine(claudeCostStateLine("0.25", "0.249", 5000, false))
-	_, _, _, err = callParseClaudeSessionFrom(path, info.Size(), 2, "")
-	assert.ErrorIs(t, err, parser.ErrClaudeIncrementalNeedsFullParse,
-		"a new total replaces the stored one, which only a full parse writes")
 }
 
 func TestClaudeKeepsTotalBeforeTrailingEmptyCostState(t *testing.T) {
@@ -111,4 +116,32 @@ func TestClaudeKeepsTotalBeforeTrailingEmptyCostState(t *testing.T) {
 	require.NotNil(t, sess.SessionTotal, "an empty snapshot does not erase the total")
 	require.NotNil(t, sess.SessionTotal.Cost)
 	assert.Equal(t, money.Money{Microdollars: 250_000}, *sess.SessionTotal.Cost)
+}
+
+// A fork of a transcript can be its only stored session, as when the main
+// session is in Trash. The recorded total still belongs to the main session.
+func TestClaudeAppendedCostStateStaysWithMainSession(t *testing.T) {
+	t.Parallel()
+	head := testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("hello", "2026-10-01T10:00:00Z"),
+		testjsonl.ClaudeAssistantJSON("hi", "2026-10-01T10:00:01Z"),
+	)
+	content := head + claudeCostStateLine("0.25", "0.249", 5000, false) + "\n"
+	root := t.TempDir()
+	path := filepath.Join(root, "project", "cost-sess.jsonl")
+	testkit.WriteSourceFile(t, path, content)
+	provider, ok := newTestProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{RawSessionID: "cost-sess"})
+	require.NoError(t, err)
+	require.True(t, found)
+	for sessionID, want := range map[string]bool{"cost-sess": true, "host~cost-sess": true, "cost-sess-a2": false} {
+		outcome, status, err := provider.ParseIncremental(t.Context(), parser.IncrementalRequest{
+			Source: source, Fingerprint: parser.SourceFingerprint{Key: path, Size: int64(len(content))},
+			SessionID: sessionID, Offset: int64(len(head)), StartOrdinal: 2,
+		})
+		require.NoError(t, err)
+		require.Equal(t, parser.IncrementalApplied, status)
+		assert.Equal(t, want, outcome.SessionTotal != nil, sessionID)
+	}
 }

@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/parser/codemode"
 )
 
@@ -218,7 +217,7 @@ func structuredTouchPath(fields map[string]any) string {
 		"SearchPathURI",
 	} {
 		if value, ok := fields[key].(string); ok && strings.TrimSpace(value) != "" {
-			if decoded := antigravity.FileURIPath(value); decoded != "" {
+			if decoded := parser.FileURIPath(value); decoded != "" {
 				return decoded
 			}
 		}

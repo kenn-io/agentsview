@@ -142,7 +142,7 @@ type Store struct {
 	// backgroundWarmFn overrides preparedUsageState in tests so startup
 	// non-blocking behavior can be verified without a live ClickHouse server.
 	backgroundWarmFn func(context.Context) error
-	// backgroundMaintenanceFn overrides RunServeMaintenanceOn in tests.
+	// backgroundMaintenanceFn overrides runServeMaintenanceOnWithHooks in tests.
 	backgroundMaintenanceFn func(context.Context, *sql.DB, serveBaseResult) error
 }
 

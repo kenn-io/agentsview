@@ -324,12 +324,7 @@ func FormatToolUseInput(name string, input gjson.Result) string {
 	case "ExitPlanMode":
 		return "[Exiting Plan Mode]"
 	case "Read":
-		// Claude Code uses "file_path"; Amp uses "path"
-		path := input.Get("file_path").Str
-		if path == "" {
-			path = input.Get("path").Str
-		}
-		return fmt.Sprintf("[Read: %s]", path)
+		return fmt.Sprintf("[Read: %s]", resolveFilePath(input))
 	case "Glob":
 		return formatGlob(input)
 	case "Grep":
@@ -551,28 +546,23 @@ func formatTask(input gjson.Result) string {
 
 // resolveFilePath prefers file paths over Gemini list_directory's dir_path.
 func resolveFilePath(input gjson.Result) string {
-	if p := input.Get("file_path").Str; p != "" {
-		return p
+	for _, key := range []string{"file_path", "path", "filePath", "file", "notebook_path", "absolute_path", "AbsolutePath", "Path"} {
+		if p := input.Get(key).Str; p != "" {
+			return p
+		}
 	}
-	if p := input.Get("path").Str; p != "" {
-		return p
-	}
-	if p := input.Get("filePath").Str; p != "" {
-		return p
-	}
-	if p := input.Get("file").Str; p != "" {
-		return p
-	}
-	if p := input.Get("notebook_path").Str; p != "" {
-		return p
+	if uri := input.Get("AbsolutePathURI").Str; uri != "" {
+		if path := FileURIPath(AgyUnquotePath(uri)); path != "" {
+			return path
+		}
 	}
 	return input.Get("dir_path").Str
 }
 
 // ResolveFilePathFromJSON returns the first nonempty string in file_path,
-// path, filePath, file, notebook_path, then dir_path. Invalid JSON or no path returns "".
+// path, filePath, file, notebook_path, absolute_path, AbsolutePath, Path, AbsolutePathURI, then dir_path. Invalid JSON or no path returns "".
 func ResolveFilePathFromJSON(inputJSON string) string {
-	if inputJSON == "" || !gjson.Valid(inputJSON) {
+	if inputJSON == "" || !ValidJSONText(inputJSON) {
 		return ""
 	}
 	return resolveFilePath(gjson.Parse(inputJSON))
@@ -593,7 +583,7 @@ func ToolUseRendering(name, inputJSON string) string {
 	if input == "" {
 		input = "{}"
 	}
-	if name == "" || !gjson.Valid(input) {
+	if name == "" || !ValidJSONText(input) {
 		return ""
 	}
 	return FormatToolUseInput(name, gjson.Parse(input))
@@ -609,7 +599,7 @@ func RedactedToolUseRendering(name, inputJSON string) string {
 	if input == "" {
 		input = "{}"
 	}
-	if name == "" || !gjson.Valid(input) {
+	if name == "" || !ValidJSONText(input) {
 		return ""
 	}
 	return collapseEmptyRenderingDetail(FormatToolUseInput(
@@ -625,7 +615,7 @@ func toolUseBlock(name, inputJSON string) (gjson.Result, bool) {
 	if input == "" {
 		input = "{}"
 	}
-	if !gjson.Valid(input) {
+	if !ValidJSONText(input) {
 		return gjson.Result{}, false
 	}
 	nameJSON, err := json.Marshal(name)
@@ -680,7 +670,7 @@ func ToolUseRenderingCandidates(
 			Redacted: geminiRedactedToolUseRendering(name, inputJSON),
 		},
 		{
-			Full:     FormatToolHeader(category, AgyToolDetail(name, inputJSON)),
+			Full:     FormatToolHeader(category, AgyToolDetail(AntigravityToolCall("", name, inputJSON))),
 			Redacted: FormatToolHeader(category, name),
 		},
 		{
@@ -801,7 +791,7 @@ func codexToolUseRendering(name, inputJSON string) string {
 	args := strings.TrimSpace(inputJSON)
 	if args == "" {
 		args = "{}"
-	} else if !gjson.Valid(args) {
+	} else if !ValidJSONText(args) {
 		raw, err := json.Marshal(inputJSON)
 		if err != nil {
 			return ""
@@ -817,7 +807,7 @@ func reduceToolInputToPaths(inputJSON string) string {
 	kept := map[string]string{}
 	input.ForEach(func(key, value gjson.Result) bool {
 		switch key.Str {
-		case "file_path", "path", "notebook_path", "dir_path":
+		case "file_path", "path", "notebook_path", "absolute_path", "AbsolutePath", "Path", "AbsolutePathURI", "dir_path":
 			// Get used the first occurrence, including an empty value.
 			if _, seen := kept[key.Str]; !seen {
 				kept[key.Str] = value.Str
@@ -861,7 +851,7 @@ func GrokToolUseRendering(name, inputJSON string) string {
 	var payload gjson.Result
 	switch name {
 	case "web_search":
-		if !gjson.Valid(input) {
+		if !ValidJSONText(input) {
 			return ""
 		}
 		payload = gjson.Parse(`{"action":` + input + `}`)
@@ -872,7 +862,7 @@ func GrokToolUseRendering(name, inputJSON string) string {
 		}
 		payload = gjson.Parse(`{"input":` + string(quoted) + `}`)
 	case "code_interpreter":
-		if !gjson.Valid(input) {
+		if !ValidJSONText(input) {
 			return ""
 		}
 		payload = gjson.Parse(input)
@@ -890,7 +880,7 @@ func GrokToolUseRendering(name, inputJSON string) string {
 // rendering at write time.
 func openHandsToolUseRendering(name, inputJSON string) string {
 	input := strings.TrimSpace(inputJSON)
-	if input == "" || !gjson.Valid(input) {
+	if input == "" || !ValidJSONText(input) {
 		return ""
 	}
 	return strings.TrimSpace(FormatOpenHandsAction(name, gjson.Parse(input), ""))

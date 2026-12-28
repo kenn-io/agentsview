@@ -737,7 +737,7 @@ func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
 				legacyPath := filepath.Join(goodRoot, "main", "sessions", "wanted.jsonl")
 				testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("wanted", "legacy wanted"))
 				hint := parser.VirtualSourcePath(
-					filepath.Join(brokenRoot, "main", "agent", openClawSQLiteDBName),
+					filepath.Join(brokenRoot, "main", "agent", OpenClawSQLiteDBName),
 					"main:wanted",
 				)
 				return []string{brokenRoot, goodRoot}, hint, legacyPath
@@ -1111,7 +1111,7 @@ func TestOpenClawSQLiteStoreDiscoveryAndLookupErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			dbPath := filepath.Join(root, "main", "agent", openClawSQLiteDBName)
+			dbPath := filepath.Join(root, "main", "agent", OpenClawSQLiteDBName)
 			tc.make(t, dbPath)
 			provider, ok := newTestProvider(parser.AgentOpenClaw, parser.ProviderConfig{
 				Roots: []string{root},
@@ -1331,7 +1331,7 @@ func TestOpenClawSQLiteStoreChangedPathRouting(t *testing.T) {
 	for _, path := range []string{
 		dbPath + "-shm",
 		filepath.Join(root, "wrong", "openclaw-agent.sqlite"),
-		filepath.Join(t.TempDir(), "main", "agent", openClawSQLiteDBName),
+		filepath.Join(t.TempDir(), "main", "agent", OpenClawSQLiteDBName),
 	} {
 		t.Run("rejects "+filepath.Base(path), func(t *testing.T) {
 			changed, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{

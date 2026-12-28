@@ -192,3 +192,12 @@ func TestPositronSourceSetFindSourceFile(t *testing.T) {
 	notFound := set.findSourceFile(tmpDir, "nonexistent")
 	assert.Empty(t, notFound)
 }
+
+func TestPositronTerminalResult(t *testing.T) {
+	_, msgs, err := (&positronProvider{}).parseSession("../testdata/data-version-corpus/vscode-copilot/workspaceStorage/workspace-hash/chatSessions/terminal.json", "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "errored", msgs[1].ToolCalls[0].ResultEvents[0].Status)
+}

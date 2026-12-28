@@ -137,6 +137,11 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 				warnHermesRawSkip(home, skip.Reason)
 				return parser.IncompleteDiscoveryError(parser.AgentHermes, "plan Hermes home "+home, err)
 			}
+			if errors.Is(err, os.ErrPermission) {
+				skip := parser.RawCaptureOmittedSourceError{Reason: "a file or folder in it cannot be read"}
+				warnHermesRawSkip(home, skip.Reason)
+				return parser.IncompleteDiscoveryError(parser.AgentHermes, "plan Hermes home "+home, skip)
+			}
 			return err
 		}
 		if len(plan.Entries) != 0 {
@@ -350,7 +355,7 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 		}
 		seen[home] = true
 		plan, err := hermesRawCapturePlan(ctx, raw, p.Config.RawCaptureMaxEntries)
-		if errors.Is(err, parser.ErrInvalidRawCapturePlan) {
+		if errors.Is(err, parser.ErrInvalidRawCapturePlan) || errors.Is(err, fs.ErrPermission) {
 			// No source sends the event to the audit, which reports the
 			// rejected home as incomplete discovery.
 			return nil

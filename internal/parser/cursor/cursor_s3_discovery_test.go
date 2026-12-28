@@ -6,7 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest"
 )
 
 func TestCursorSourceSetDiscoversS3Sessions(t *testing.T) {
@@ -95,4 +97,8 @@ func TestCursorWatchPlanSkipsS3Roots(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, plan.Roots, 1)
 	assert.Equal(t, local, plan.Roots[0].Path)
+}
+
+func TestCursorS3ListingFailure(t *testing.T) {
+	parsertest.CheckS3ListingFailure(t, parser.AgentCursor, "/proj/11111111-1111-4111-8111-111111111111.jsonl", newTestProvider)
 }

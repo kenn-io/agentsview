@@ -23,12 +23,6 @@ func FetchOpenRouterPricingContext(
 	return catalog.FetchOpenRouterPricingContext(ctx)
 }
 
-// ParseOpenRouterPricing parses the OpenRouter /models JSON into
-// ModelPricing entries. See catalog.ParseOpenRouterPricing.
-func ParseOpenRouterPricing(data []byte) ([]ModelPricing, error) {
-	return catalog.ParseOpenRouterPricing(data)
-}
-
 // Catalog is one refresh result from the GenAI Prices, LiteLLM, and OpenRouter
 // upstream sources. Reconcile merges the flat fallback rows over storage.
 type Catalog struct {

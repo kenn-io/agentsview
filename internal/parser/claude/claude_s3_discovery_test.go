@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest"
 )
 
 // TestClaudeSourceSetDiscoversS3Sessions verifies the Claude source set
@@ -106,4 +108,8 @@ func TestClaudeSourceSetMixedLocalAndS3Roots(t *testing.T) {
 	}
 	assert.Equal(t, 1, s3Count, "exactly one remote source")
 	assert.Equal(t, 1, localCount, "exactly one local source")
+}
+
+func TestClaudeS3ListingFailure(t *testing.T) {
+	parsertest.CheckS3ListingFailure(t, parser.AgentClaude, "/proj/11111111-1111-4111-8111-111111111111.jsonl", newTestProvider)
 }

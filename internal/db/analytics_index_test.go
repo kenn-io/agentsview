@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,28 +99,54 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 				assert.NotEmpty(t, stat)
 			}
 
+			observedModels := observeQuery(t, "SELECT DISTINCT model")
+
 			filter := baseFilter()
 			summary, err := d.GetAnalyticsSummary(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, 2, summary.TotalSessions)
 			assert.Equal(t, 40, summary.TotalMessages)
 			assert.Equal(t, []string{"model-a", "model-b"}, summary.Models)
+			modelsQuery := observedModels()
 			toolSummary, err := d.GetAnalyticsTools(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, 40, toolSummary.TotalCalls)
 
 			// Protect the index-only access used for summary model discovery
 			// and the production tool-query builder's timestamp join.
-			filter.IncludeSubagents = true
-			where, args := sqliteAnalyticsWhereSQL(filter,
-				"COALESCE(NULLIF(started_at, ''), created_at)", "s.id", true)
-			modelsPlan := queryPlanOf(t, d, analyticsModelsQuery(where), args...)
+			modelsPlan := queryPlanOf(t, d, modelsQuery, make([]any, strings.Count(modelsQuery, "?"))...)
 			assert.Contains(t, modelsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
 			toolsPlan := queryPlanOf(t, d, analyticsToolsQuery("(?)", "", "", true, sqliteAnalyticsMinuteKey()), "a")
 			assert.Contains(t, toolsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
 			fastKey := sqliteToolsDateKey(AnalyticsFilter{From: "2025-03-01", To: "2025-03-31", Timezone: "America/New_York"})
 			fastPlan := queryPlanOf(t, d, analyticsToolsQuery("(?)", "", "", true, fastKey), "a", "America/New_York")
 			assert.Contains(t, fastPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
+
+			// With skewed statistics (one dominant model) and a large IN-list,
+			// SQLite skip-scans idx_messages_model_session unless the unary '+'
+			// on model keeps that partial index out of the plan.
+			_, err = d.getWriter().Exec(t.Context(), `
+				UPDATE sqlite_stat1 SET stat = '100000 50' WHERE tbl = 'messages' AND idx IS NOT NULL;
+				UPDATE sqlite_stat1 SET stat = '100000' WHERE tbl = 'messages' AND idx IS NULL;
+				DELETE FROM sqlite_stat1 WHERE tbl = 'messages' AND idx IN ('idx_messages_analytics_metadata', 'idx_messages_model_session');
+				INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
+					('messages', 'idx_messages_analytics_metadata', '100000 50 1 1 1 1 1'),
+					('messages', 'idx_messages_model_session', '100000 100000 50');
+				ANALYZE sqlite_schema`)
+			require.NoError(t, err)
+			reader, err := OpenReadOnly(t.Context(), d.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+			chunk := make([]string, maxSQLVars)
+			for i := range chunk {
+				chunk[i] = fmt.Sprintf("s-%d", i)
+			}
+			ph, chunkArgs := InPlaceholders(chunk)
+			largeModelsQuery := strings.Replace(modelsQuery, "(?,?)", ph, 1)
+			require.NotEqual(t, modelsQuery, largeModelsQuery)
+			largeModelsPlan := queryPlanOf(t, reader, largeModelsQuery, chunkArgs...)
+			assert.Contains(t, largeModelsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
 		})
 	}
 }
@@ -135,8 +162,21 @@ func TestAnalyticsToolsCoveringIndexes(t *testing.T) {
 	assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_session_category")
 	assert.Contains(t, plan, "USING COVERING INDEX idx_messages_analytics_metadata")
 
-	_, err = d.getWriter().Exec(t.Context(), "DROP INDEX idx_messages_analytics_metadata")
+	// A bulk import drops the index after Tools has checked its columns.
+	observe := analyticsQueryObserver
+	analyticsQueryObserver = func(query string) {
+		observe(query)
+		if strings.Contains(query, analyticsMetadataHint) {
+			analyticsQueryObserver = observe
+			require.NoError(t, d.DropBulkImportIndexes(t.Context()))
+		}
+	}
+	got, err = d.GetAnalyticsTools(t.Context(), AnalyticsFilter{})
 	require.NoError(t, err)
+	require.Equal(t, 1, got.TotalCalls)
+	require.Contains(t, observed(), analyticsMetadataHint)
+
+	// The next query should omit the missing index without a retry.
 	rows, err := d.analyticsToolRows(t.Context(), baseFilter())
 	require.NoError(t, err)
 	require.Len(t, rows, 1)

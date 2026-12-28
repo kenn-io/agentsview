@@ -20,6 +20,9 @@ func newDBRepairProjectsCommand() *cobra.Command {
 		Use: "repair-projects", Short: "Preview project corrections from recorded repositories",
 		Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "project"); err != nil {
+				return err
+			}
 			cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 			if err != nil {
 				return err

@@ -5,7 +5,6 @@ package clickhouse
 import (
 	"strings"
 	"testing"
-	"time"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/stretchr/testify/assert"
@@ -57,7 +56,7 @@ func TestUsagePairwiseRankingReadCounts(t *testing.T) {
 
 func TestUsageReadersSkipPairwiseEvidence(t *testing.T) {
 	t.Parallel()
-	for _, reader := range []string{"summary", "friction"} {
+	for _, reader := range []string{"summary", "daily"} {
 		t.Run(reader, func(t *testing.T) {
 			t.Parallel()
 			store, syncer, _ := newUsagePriceStore(t)
@@ -67,7 +66,7 @@ func TestUsageReadersSkipPairwiseEvidence(t *testing.T) {
 			if reader == "summary" {
 				_, err = service.NewReadOnlyBackend(store).UsageSummary(ctx, service.UsageRequest{Timezone: "UTC", Breakdowns: new(true), IncludeOneShot: true})
 			} else {
-				_, err = db.FrictionArchiveSpendFrom(ctx, store, "", "", time.UTC)
+				_, err = store.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC", Breakdowns: true, SkipSessionCounts: true})
 			}
 			require.NoError(t, err)
 			_, err = store.conn.ExecContext(t.Context(), "SYSTEM FLUSH LOGS query_log")

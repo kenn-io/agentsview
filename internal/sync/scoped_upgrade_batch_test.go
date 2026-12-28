@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // TestSyncAllScopedUpgradeBatchesInPlaceUpdates verifies that a scoped upgrade
@@ -110,6 +111,54 @@ func TestSyncAllScopedUpgradeBatchesInPlaceUpdates(t *testing.T) {
 		"in-place diff during scoped upgrade should preserve message rowids")
 }
 
+// TestSyncAllForceParseAfterCacheBatchesRemoteImport verifies that the forced
+// full pass behind a first remote import commits its sessions together, not in
+// several transactions per session.
+func TestSyncAllForceParseAfterCacheBatchesRemoteImport(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	claudeRoot := t.TempDir()
+	projectDir := filepath.Join(claudeRoot, "-tmp-sample-proj")
+	require.NoError(t, os.MkdirAll(projectDir, 0o700))
+
+	const sessionCount = 4
+	var wantIDs []string
+	for i := range sessionCount {
+		uuid := fmt.Sprintf("22222222-3333-4444-8555-%012d", i+1)
+		body := testjsonl.JoinJSONL(
+			testjsonl.ClaudeUserWithSessionIDJSON("Check the report", "2026-08-01T10:00:00Z", uuid),
+			testjsonl.ClaudeAssistantJSON("Checked the report", "2026-08-01T10:00:01Z"),
+		)
+		require.NoError(t, os.WriteFile(filepath.Join(projectDir, uuid+".jsonl"), []byte(body), 0o600))
+		wantIDs = append(wantIDs, "buildhost~"+uuid)
+	}
+
+	database := openTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeRoot},
+		},
+		Machine:  "buildhost",
+		IDPrefix: "buildhost~",
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAllForceParseAfterCache(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, sessionCount, stats.Synced)
+	assert.Equal(t, int64(1), engine.phaseStats.Batches.Load())
+	assert.Equal(t, int64(sessionCount), engine.phaseStats.BatchedWrites.Load())
+
+	for _, id := range wantIDs {
+		messages, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, messages, 2, id)
+		assert.Equal(t, "Check the report", messages[0].Content)
+		assert.Equal(t, "Checked the report", messages[1].Content)
+	}
+}
+
 func TestWriteBatchBulkIsolatesPrepareErrorsAndCommitsPriorWrites(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -180,4 +229,40 @@ func TestWriteBatchBulkIsolatesPrepareErrorsAndCommitsPriorWrites(t *testing.T) 
 	good3, err := database.GetSession(ctx, device+"~batch-good-3")
 	require.NoError(t, err)
 	assert.NotNil(t, good3)
+}
+
+func TestQwenUsageWriteFailurePreservesMessageBilling(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"full", "default"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := openTestDB(t)
+			engine := NewEngine(ctx, d, EngineConfig{Machine: "local"})
+			t.Cleanup(engine.Close)
+			const usage = `{"input_tokens":100}`
+			pw := pendingWrite{
+				sess: parser.ParsedSession{ID: "qwen:turn", Agent: parser.AgentQwen, Machine: "local", MessageCount: 1},
+				msgs: []parser.ParsedMessage{{Role: parser.RoleAssistant, Content: "Done", TokenUsage: []byte(usage)}},
+			}
+			require.NoError(t, engine.writeSessionFull(pw))
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_usage BEFORE INSERT ON usage_events BEGIN SELECT RAISE(ABORT, 'usage failed'); END`)
+				return err
+			}))
+
+			pw.msgs[0].TokenUsage = nil
+			pw.usageEvents = []parser.ParsedUsageEvent{{Source: "qwen", InputTokens: 100, OccurredAt: "2026-12-15T23:59:52Z"}}
+			if mode == "full" {
+				require.ErrorContains(t, engine.writeSessionFull(pw), "usage failed")
+			} else {
+				outcome := engine.writeBatchWithOutcomeContext(ctx, []pendingWrite{pw}, syncWriteDefault, true)
+				require.Equal(t, 1, outcome.failedSessions)
+			}
+			msgs, err := d.GetMessages(ctx, pw.sess.ID, 0, 1, true)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			assert.JSONEq(t, usage, string(msgs[0].TokenUsage))
+		})
+	}
 }

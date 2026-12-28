@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	avmcp "go.kenn.io/agentsview/internal/mcp"
 	"go.kenn.io/agentsview/internal/mcpdiscovery"
 	"go.kenn.io/agentsview/internal/service"
@@ -421,4 +422,18 @@ func TestPGGetMessagesWindow_CompactBoundary(t *testing.T) {
 	msgs, err := store.GetMessagesWindow(t.Context(), "boundary", db.MessageWindow{Limit: 100, Asc: true, CompactBoundaryOnly: true})
 	require.NoError(t, err)
 	assert.Equal(t, []int{3, 8}, mwOrdinalsOf(msgs))
+}
+
+func TestPGGetMessagesWindow_ExcludeSystem(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGURL(t)
+	pg := mwEnsureSchema(t, pgURL)
+	defer pg.Close()
+	mwSeedWindowMessages(t, pg, "visible")
+	_, err := pg.ExecContext(t.Context(), `UPDATE messages SET is_system = ordinal IN (2,4,6), content = CASE WHEN ordinal IN (3,7) THEN '<system-reminder>Notes saved</system-reminder>' ELSE 'msg' END, role = 'user' WHERE session_id = 'visible'`)
+	require.NoError(t, err)
+	store := mwNewStore(t, pgURL)
+	defer store.Close()
+
+	dbtest.AssertWindowExcludeSystem(t, store.GetMessagesWindow)
 }

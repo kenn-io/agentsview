@@ -408,7 +408,7 @@ func (p *claudeProvider) ParseIncremental(
 		return parser.IncrementalOutcome{ForceReplace: true, FullParseReason: "sibling subagent transcript"},
 			parser.IncrementalNeedsFullParse, nil
 	}
-	newMsgs, links, endedAt, consumed, err := claudeParseSessionFrom(
+	newMsgs, links, endedAt, consumed, sessionTotal, err := claudeParseSessionFrom(
 		ctx,
 		path,
 		req.Offset,
@@ -426,6 +426,11 @@ func (p *claudeProvider) ParseIncremental(
 		}
 		return parser.IncrementalOutcome{}, parser.IncrementalNeedsFullParse, err
 	}
+	// The full parser gives the total to the file's own session. A fork can be
+	// the only one here, as when its main session is in Trash.
+	if !strings.HasSuffix(req.SessionID, strings.TrimSuffix(filepath.Base(path), ".jsonl")) {
+		sessionTotal = nil
+	}
 	if len(newMsgs) == 0 {
 		if consumed > 0 {
 			outcome := parser.IncrementalOutcome{
@@ -433,6 +438,7 @@ func (p *claudeProvider) ParseIncremental(
 				SubagentLinks: links,
 				EndedAt:       endedAt,
 				ConsumedBytes: consumed,
+				SessionTotal:  sessionTotal,
 			}
 			if req.Offset+consumed < req.Fingerprint.Size {
 				// A half-written record follows; the stored status can't be kept.
@@ -448,6 +454,7 @@ func (p *claudeProvider) ParseIncremental(
 	outcome := claudeAppendOutcome(newMsgs)
 	outcome.SessionID, outcome.SubagentLinks = req.SessionID, links
 	outcome.EndedAt, outcome.ConsumedBytes = endedAt, consumed
+	outcome.SessionTotal = sessionTotal
 	return outcome, parser.IncrementalApplied, nil
 }
 
@@ -527,7 +534,7 @@ type ClaudeLayoutSpec struct {
 	DirLabel      string
 	DebounceScope string
 	watchGlobs    []string
-	ListFiles     func(string) []parser.DiscoveredFile
+	S3Scanner     func() parser.S3SessionScanner
 	// SidecarSources includes persisted tool-result companions in source
 	// fingerprints and, for sync, maps a root session's companion to its
 	// subagent transcripts too. The Claude provider keeps this off: its
@@ -546,7 +553,7 @@ func claudeLayoutSpecClaude() ClaudeLayoutSpec {
 		DirLabel:      "Claude project directory",
 		DebounceScope: "projects",
 		watchGlobs:    []string{"*.jsonl", "agent-*.meta.json"},
-		ListFiles:     ClaudeProjectSessionFiles,
+		S3Scanner:     ClaudeS3Scanner,
 	}
 }
 
@@ -569,15 +576,17 @@ func (s ClaudeSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, erro
 	var sources []parser.SourceRef
 	seen := make(map[string]struct{})
 	subagentIdx := claudeSubagentIndexFrom(ctx)
+	if s.spec.Agent != parser.AgentClaude {
+		subagentIdx = nil
+	}
 	for _, root := range s.Roots {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var files []parser.DiscoveredFile
-		if s.spec.Agent == parser.AgentClaude && subagentIdx != nil {
-			files = ProjectJSONLSessionFiles(root, parser.AgentClaude, ClaudeS3Scanner, nil, subagentIdx)
-		} else {
-			files = s.spec.ListFiles(root)
+		files, err := ProjectJSONLSessionFiles(root, s.spec.Agent, s.spec.S3Scanner, nil, subagentIdx)
+		if err != nil {
+			parser.RecordS3ListingErrors(ctx, err.Error())
+			continue
 		}
 		for _, file := range files {
 			source, ok := s.discoveredSourceRef(root, file)
@@ -676,7 +685,12 @@ func (s ClaudeSourceSet) discoverEachRoot(
 	yield func(parser.SourceRef) error,
 ) error {
 	if strings.HasPrefix(root, "s3://") {
-		for _, file := range s.spec.ListFiles(root) {
+		files, err := ProjectJSONLSessionFiles(root, s.spec.Agent, s.spec.S3Scanner, nil, nil)
+		if err != nil {
+			parser.RecordS3ListingErrors(ctx, err.Error())
+			return nil
+		}
+		for _, file := range files {
 			source, ok := s.discoveredSourceRef(root, file)
 			if ok {
 				if err := yield(source); err != nil {
@@ -760,7 +774,7 @@ func (s ClaudeSourceSet) streamLocalSubtree(ctx context.Context, root, path stri
 
 // discoveredSourceRef builds the SourceRef for one enumerated session file.
 // Local files resolve through the regular file-backed source ref; s3://
-// objects (which spec.ListFiles enumerates via the agent's S3 scanner) carry
+// objects (which ProjectJSONLSessionFiles enumerates via the agent's S3 scanner) carry
 // their durable object metadata in the Opaque payload, because the
 // IsRegularFile gate that SourceRef applies to a local path would otherwise drop
 // every remote object.

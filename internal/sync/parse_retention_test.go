@@ -1534,7 +1534,7 @@ func TestRehydrateStorageShadowRemovesSQLiteMembership(t *testing.T) {
 			DisplayPath: shadowPath,
 		},
 	}
-	rehydrated, err := engine.rehydrateReconciliationPage(
+	rehydrated, _, err := engine.rehydrateReconciliationPage(
 		t.Context(), []reconciliationCandidate{{
 			Provider: parser.AgentMiMoCode,
 			Identity: "session",

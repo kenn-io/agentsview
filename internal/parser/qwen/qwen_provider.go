@@ -81,11 +81,7 @@ func qwenParseFile(
 			sess.ParentSessionID += ":subagent:agent-" + qwenUnsafeFilenameChar.ReplaceAllString(parent, "_")
 		}
 		model := parser.FirstNonEmptyJSONLString(gjson.GetBytes(data, "model").Str, gjson.GetBytes(data, "persistedCliFlags.model").Str)
-		for i := range msgs {
-			if msgs[i].Role == parser.RoleAssistant && msgs[i].Model == "" {
-				msgs[i].Model = model
-			}
-		}
+		applyQwenModelFallback(msgs, sess.UsageEvents, model)
 		if req.Fingerprint.Size > 0 {
 			sess.File.Size = req.Fingerprint.Size
 		}
@@ -96,7 +92,21 @@ func qwenParseFile(
 	if req.Fingerprint.Hash != "" {
 		sess.File.Hash = req.Fingerprint.Hash
 	}
-	return []parser.ParseResult{{Session: *sess, Messages: msgs}}, nil, nil
+	return []parser.ParseResult{{Session: *sess, Messages: msgs, UsageEvents: sess.UsageEvents}}, nil, nil
+}
+
+// applyQwenModelFallback fills models the transcript left empty.
+func applyQwenModelFallback(msgs []parser.ParsedMessage, events []parser.ParsedUsageEvent, model string) {
+	for i := range msgs {
+		if msgs[i].Role == parser.RoleAssistant && msgs[i].Model == "" {
+			msgs[i].Model = model
+		}
+	}
+	for i := range events {
+		if events[i].Model == "" {
+			events[i].Model = model
+		}
+	}
 }
 
 func isQwenSourcePath(root, path string) bool {
@@ -176,6 +186,7 @@ func qwenProviderCapabilities() parser.Capabilities {
 			Thinking:             parser.CapabilitySupported,
 			ToolCalls:            parser.CapabilitySupported,
 			ToolResults:          parser.CapabilitySupported,
+			AggregateUsageEvents: parser.CapabilitySupported,
 			PerMessageTokenUsage: parser.CapabilitySupported,
 			Model:                parser.CapabilitySupported,
 		},

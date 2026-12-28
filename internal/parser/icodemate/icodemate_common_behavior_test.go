@@ -6,7 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -20,4 +22,8 @@ func TestIcodemateStopSequenceTermination(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Equal(t, parser.TerminationClean, results[0].Session.TerminationStatus)
+}
+
+func TestIcodemateCLIS3ListingFailure(t *testing.T) {
+	parsertest.CheckS3ListingFailure(t, parser.AgentIcodemate, "/proj/11111111-1111-4111-8111-111111111111.jsonl", newTestProvider)
 }

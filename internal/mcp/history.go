@@ -304,7 +304,7 @@ func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, positi
 // firstResultPage returns the first maxChars of masked text and the cursor
 // that continues it, or none when the text fits.
 func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text string, maxChars int) (string, bool, string) {
-	page, cut := truncate(text, maxChars)
+	page, cut := truncatePage(text, maxChars)
 	if !cut {
 		return page, false, ""
 	}
@@ -363,7 +363,7 @@ func continueToolResult(ctx context.Context, cursor toolResultCursor, tc db.Tool
 		out.ResultEvents = []toolResultEventOut{ev}
 		return out
 	}
-	window := string(runes[cursor.Offset:min(cursor.Offset+maxChars, len(runes))])
+	window := wholePrefix(string(runes[cursor.Offset:]), maxChars)
 	chunk := fitText(window, responseBudget(ctx), func(s string) any { return toolCallsOut{ToolCalls: []toolCallOut{page(s)}} })
 	return page(chunk), nil
 }

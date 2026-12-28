@@ -138,6 +138,7 @@ func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
 	var output bytes.Buffer
 
 	printArtifactSyncSummary(&output, artifact.SyncResult{
+		Omitted:            []artifact.SessionOmission{{SessionID: "laptop~worker", Reason: "missing message segment"}, {Reason: "peer/checkpoint: upgrade AgentsView"}},
 		ExportedSessions:   2,
 		RejectedSessions:   1,
 		ImportedSessions:   3,
@@ -152,6 +153,8 @@ func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
 		"Artifacts: exported 2 sessions; imported 3 sessions and 7 messages; "+
 			"received 8 objects; published 9 objects; rejected 1 session; "+
 			"quarantined 1 object\n"+
+			"  Skipped laptop~worker: missing message segment\n"+
+			"  Skipped peer/checkpoint: upgrade AgentsView\n"+
 			"Artifact work remains; run the sync command again.\n",
 		output.String(),
 	)
@@ -642,4 +645,34 @@ func TestDoSyncDelegatesArtifactExchangeAfterDaemonSync(t *testing.T) {
 	assert.Equal(t, []string{"sync", "artifact"}, order)
 	assert.Contains(t, output, "Artifacts: exported 1 session")
 	env.assertNoLocalDB(t)
+}
+
+func TestDaemonExchangeAfterS3ListingFailure(t *testing.T) {
+	for _, route := range []string{"/api/v1/sync", "/api/v1/resync", "/api/v1/sync/remotes"} {
+		t.Run(route, func(t *testing.T) {
+			env := newSyncCLIEnv(t)
+			event := "event: error\ndata: {\"code\":\"s3_listing_failed\",\"error\":\"listing failed\"}\n\n"
+			if route == "/api/v1/sync/remotes" {
+				require.NoError(t, os.WriteFile(filepath.Join(env.DataDir, "config.toml"),
+					[]byte("[[remote_hosts]]\nhost = \"peer\"\nurl = \"https://peer.example.test\"\ntoken = \"remote-token\"\n"), 0o600))
+				event = "event: done\ndata: {\"error_code\":\"s3_listing_failed\",\"error\":\"listing failed\"}\n\n"
+			}
+			var order []string
+			ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+				route: func(w http.ResponseWriter, _ *http.Request) {
+					order = append(order, "sync")
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, event)
+				},
+				"/api/v1/artifacts/exchange": func(w http.ResponseWriter, _ *http.Request) {
+					order = append(order, "exchange")
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"origin":"node-a1b2c3","exported_sessions":1}`)
+				},
+			})
+			registerSyncRouteTestRuntime(t, env.DataDir, ts.URL)
+			assert.True(t, doSync(t.Context(), SyncConfig{Target: t.TempDir(), Full: route == "/api/v1/resync"}))
+			assert.Equal(t, []string{"sync", "exchange"}, order)
+		})
+	}
 }

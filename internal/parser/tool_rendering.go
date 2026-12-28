@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -12,7 +13,11 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func AgyToolDetail(name, inputJSON string) string {
+func AgyToolDetail(call ParsedToolCall) string {
+	name, inputJSON := call.ToolName, call.InputJSON
+	if name == "read_file" && call.FilePath != "" {
+		return PiPersistedPathBase(call.FilePath)
+	}
 	if !strings.HasPrefix(strings.TrimSpace(inputJSON), "{") {
 		return name
 	}
@@ -171,7 +176,7 @@ func ParseCodexFunctionArgs(
 			if s == "" {
 				continue
 			}
-			if gjson.Valid(s) {
+			if ValidJSONText(s) {
 				return gjson.Parse(s), ""
 			}
 			return gjson.Result{}, s
@@ -192,7 +197,7 @@ func ParseCodexFunctionArgs(
 			if raw == "" {
 				continue
 			}
-			if gjson.Valid(raw) {
+			if ValidJSONText(raw) {
 				return gjson.Parse(raw), ""
 			}
 			return gjson.Result{}, raw
@@ -205,7 +210,7 @@ func formatCodexBashCall(
 	summary string, args gjson.Result, rawArgs string,
 ) string {
 	cmd := codexArgValue(args, "cmd", "command")
-	if cmd == "" && rawArgs != "" && !gjson.Valid(rawArgs) {
+	if cmd == "" && rawArgs != "" {
 		cmd = rawArgs
 	}
 	if cmd == "" && args.Type == gjson.String {
@@ -747,4 +752,64 @@ func extractVSCopilotToolBody(tc ParsedToolCall) string {
 		return msg
 	}
 	return ""
+}
+
+// Antigravity can encode a path as a JSON string inside a string.
+func AgyUnquotePath(path string) string {
+	if decoded, ok := decodeJSONString(path); ok {
+		return decoded
+	}
+	return path
+}
+
+// ResolveReadPath removes extra JSON quoting from Antigravity tool paths.
+// A file_path argument is recorded as-is, so its quotes belong to the name.
+func ResolveReadPath(agent, input string) string {
+	path := ResolveFilePathFromJSON(input)
+	antigravity := AgentType(agent) == AgentAntigravity || AgentType(agent) == AgentAntigravityCLI
+	if antigravity && gjson.Get(input, "file_path").Str == "" {
+		return AgyUnquotePath(path)
+	}
+	return path
+}
+
+func AntigravityToolCall(id, name, input string) ParsedToolCall {
+	call := ParsedToolCall{ToolUseID: id, ToolName: name, Category: NormalizeToolCategory(name), InputJSON: input}
+	call.FilePath = ResolveReadPath(string(AgentAntigravity), input)
+	return call
+}
+
+// FileURIPath converts a file:// URI to a local filesystem path, or returns ""
+// when uri is not a file URI naming a local path.
+func FileURIPath(uri string) string {
+	return antigravityWorkspacePath(uri)
+}
+
+// antigravityWorkspacePath converts a recorded workspace URI to a local
+// folder path, or returns "" when the URI does not name a local folder.
+// Windows drive folders come back with backslashes, as Windows tools report
+// them; a URI with a host names a UNC share.
+func antigravityWorkspacePath(uri string) string {
+	u, err := url.Parse(strings.TrimSpace(uri))
+	if err != nil || !strings.EqualFold(u.Scheme, "file") || u.Path == "" {
+		return ""
+	}
+	path := u.Path
+	if len(path) > 1 {
+		path = strings.TrimRight(path, "/")
+	}
+	if host := u.Host; host != "" && !strings.EqualFold(host, "localhost") {
+		return `\\` + host + strings.ReplaceAll(path, "/", `\`)
+	}
+	if len(path) >= 3 && path[0] == '/' && path[2] == ':' && IsASCIILetter(path[1]) {
+		drive := path[1:]
+		if len(drive) == 2 {
+			drive += "/"
+		}
+		return strings.ReplaceAll(drive, "/", `\`)
+	}
+	if !strings.HasPrefix(path, "/") {
+		return ""
+	}
+	return path
 }

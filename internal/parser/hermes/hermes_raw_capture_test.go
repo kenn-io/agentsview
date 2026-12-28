@@ -419,3 +419,16 @@ func TestHermesRawClientHomePreservesWindowsVolumeRoots(t *testing.T) {
 		assert.Equal(t, tc.want, hermesRawClientHome(tc.sourcePath), tc.sourcePath)
 	}
 }
+
+func TestHermesRawCaptureSkipsUnreadableHome(t *testing.T) {
+	base := testkit.CanonicalPath(t, t.TempDir())
+	locked, healthy := filepath.Join(base, "locked"), filepath.Join(base, "healthy")
+	writeHermesRawTranscript(t, healthy, "healthy.jsonl")
+	writeHermesRawTranscript(t, locked, "locked.jsonl")
+	testkit.LockDir(t, filepath.Join(locked, "sessions"))
+	discovery, err := parser.DiscoverRawCaptureSources(t.Context(), hermesRawFixtureProvider(t, locked, healthy))
+	assert.True(t, parser.OnlyRawCaptureOmissions(err), "%v", err)
+	assert.False(t, discovery.Complete)
+	require.Len(t, discovery.Sources, 1)
+	assert.Equal(t, filepath.Join(healthy, "state.db"), discovery.Sources[0].Key)
+}

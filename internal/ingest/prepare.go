@@ -274,12 +274,10 @@ func UsageEventTokenTotalsContext(
 	return parser.UsageEventTokenAggregateContext(ctx, rolled)
 }
 
-// dropToolResultImagesIfPolicy strips inline tool-result images when the
-// live policy drops them and the archive content mode doesn't already omit
-// tool content outright. Any caller that can hand the live parse or an
-// archived transcript back to a reader under ToolResultImagesDrop must call
-// this after that content lands in messages, since merging or restoring
-// prior content can reintroduce images the live policy no longer keeps.
+// dropToolResultImagesIfPolicy strips inline tool-result images from a newly
+// read transcript when the policy drops them and the archive content mode
+// doesn't already omit tool content. Content that history reconciliation later
+// takes from the archive keeps its images.
 func dropToolResultImagesIfPolicy(
 	messages []db.Message, options ContentOptions,
 ) []db.Message {

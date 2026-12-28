@@ -116,8 +116,10 @@ database from backup, keep only one active writer for that restored origin.
 - Journal entries are immutable and sequence numbered. AgentsView advances a
   local cursor only after it reads, verifies, and accepts the referenced
   object, so interruption and retry are safe.
-- AgentsView quarantines invalid complete objects so one corrupt peer artifact
-  does not permanently block unrelated origins.
+- AgentsView quarantines corrupt files. If a file is intact but the session
+  fails validation, each sync reports the session and the reason.
+- If you excluded a session or another source owns its ID, AgentsView reports
+  it once and treats that version of the session as processed.
 - Cooperating AgentsView processes serialize folder operations. Do not edit the
   folder contents manually while an exchange is running.
 - Keep the target outside the AgentsView data directory and every configured
@@ -130,6 +132,21 @@ database from backup, keep only one active writer for that restored origin.
   `agentsview source sync --full --target <folder>` on the computer that
   fetched it. Computers that run an older AgentsView version skip these chats
   until AgentsView on those computers is upgraded.
+- Sessions that an older version published get their parent session and recorded
+  usage total the next time they change, or after
+  `agentsview source sync --full --target <folder>` on the computer that owns
+  them.
+- Upgrade the computers that receive sessions first. If an upgraded computer
+  sends a session with its parent and recorded usage total to a computer that
+  isn't upgraded yet, the receiving computer drops both. After you upgrade it,
+  they arrive only the next time the session changes, and
+  `agentsview source sync --full` doesn't send them again.
+- If you clear the parent of a session received from another computer, it comes
+  back when that session next changes on its own computer, but a different
+  parent you assign stays.
+- Sessions that an older version rejected can show `missing manifest` after you
+  upgrade. Run `agentsview source sync --full --target <folder>` on the computer
+  that owns them, then sync again on the receiving computer.
 - Repository attribution evidence travels with tool calls as an ordered list of
   remote identities or opaque local identities. The evidence omits local root
   paths and names of repositories without remotes, and the receiving computer

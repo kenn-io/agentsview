@@ -297,7 +297,6 @@ func claudeLayoutSpecCodeBuddyCBC() claude.ClaudeLayoutSpec {
 		Agent:          parser.AgentCodeBuddy,
 		DirLabel:       "CodeBuddy project directory",
 		DebounceScope:  "cbc-projects",
-		ListFiles:      CodeBuddyCBCProjectSessionFiles,
 		SidecarSources: true,
 	}
 }

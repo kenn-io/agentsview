@@ -11,7 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
@@ -129,6 +131,25 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAntigravityCLIRawCaptureSkipsUnreadableCompanions(t *testing.T) {
+	root := t.TempDir()
+	const locked, healthy = "11111111-2222-3333-4444-555555555551", "11111111-2222-3333-4444-555555555552"
+	writeAntigravityCLIProviderFixture(t, root, locked)
+	testkit.LockDir(t, filepath.Join(root, "brain", locked))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "conversations", healthy+".pb"), []byte("synthetic"), 0o600))
+	provider, ok := newTestProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+	assert.True(t, parser.OnlyRawCaptureOmissions(err), "%v", err)
+	assert.False(t, discovery.Complete)
+	var names []string
+	for _, source := range discovery.Sources {
+		names = append(names, filepath.Base(source.Key))
+	}
+	assert.Contains(t, names, healthy+".pb")
+	assert.NotContains(t, strings.Join(names, " "), locked)
 }
 
 func TestAntigravityCLIRawCaptureIncludesLegacy(t *testing.T) {

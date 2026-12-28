@@ -42,5 +42,14 @@ func parseClaudeAIExport(
 	if !ok {
 		return errors.New("claude.ai provider does not support exports")
 	}
-	return exporter.ParseClaudeAIExport(r, onConversation)
+	return exporter.ParseClaudeAIExport(r, failOnClaudeAIError(onConversation))
+}
+
+func failOnClaudeAIError(onConversation func(parser.ParseResult) error) func(parser.ParseResult, error) error {
+	return func(result parser.ParseResult, err error) error {
+		if err != nil {
+			return err
+		}
+		return onConversation(result)
+	}
 }

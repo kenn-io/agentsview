@@ -31,6 +31,9 @@ type incrementalUpdate struct {
 	links               []parser.ClaudeSubagentLink
 	toolCallUpdates     []parser.ParsedToolCallUpdate
 	messageUsageUpdates []parser.ParsedMessageTokenUsageUpdate
+	// sessionTotal is the last total the appended lines record for the whole
+	// session. nil keeps the stored one.
+	sessionTotal *parser.ParsedSessionTotal
 	// checkpoint is the machine-local parser checkpoint to persist in the
 	// same transaction as this incremental delta. nil keeps the existing
 	// checkpoint (or leaves none).
@@ -199,14 +202,14 @@ func (e *Engine) tryProviderIncrementalAppend(
 	var sidecarSizes map[string]int64
 	parseFn := func(
 		_ string, inc *db.IncrementalInfo,
-	) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *string, []byte, error) {
+	) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *parser.ParsedSessionTotal, *string, []byte, error) {
 		// Claude needs the tail message ID for split detection. Usage archives
 		// also need the session end time, since they drop trailing hook rows.
 		var stored claudeAppendState
 		if provider.Definition().Type == parser.AgentClaude {
 			var serr error
 			if stored, serr = e.claudeStoredAppendState(ctx, inc); serr != nil {
-				return nil, nil, nil, nil, time.Time{}, 0, nil, nil, serr
+				return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, serr
 			}
 		}
 		outcome, status, perr := provider.ParseIncremental(
@@ -239,14 +242,14 @@ func (e *Engine) tryProviderIncrementalAppend(
 		)
 		if perr != nil {
 			prefixNeeded = errors.Is(perr, parser.ErrIncrementalPrefixNotReserved)
-			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, perr
+			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, perr
 		}
 		switch status {
 		case parser.IncrementalNeedsFullParse:
 			if outcome.ForceReplace {
 				// Signal the shared helper to fall back to a
 				// full parse that replaces stored messages.
-				return nil, nil, nil, nil, time.Time{}, 0, nil, nil,
+				return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil,
 					parser.IncrementalFullParse(cmp.Or(outcome.FullParseReason, "provider declined"))
 			}
 			// A plain full-parse fallback without a replace request.
@@ -254,9 +257,9 @@ func (e *Engine) tryProviderIncrementalAppend(
 			// fallbacks (a DAG fork can drop or re-branch stored
 			// rows), so this branch serves providers that only need
 			// an append-preserving full parse.
-			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, claude.ErrDAGDetected
+			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, claude.ErrDAGDetected
 		case parser.IncrementalNoNewData:
-			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil
+			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, nil
 		default:
 			var terminationStatus *string
 			if outcome.TerminationStatus != nil {
@@ -266,7 +269,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 			return outcome.Messages, outcome.SubagentLinks,
 				outcome.ToolCallUpdates,
 				outcome.MessageTokenUsageUpdates,
-				outcome.EndedAt, outcome.ConsumedBytes, terminationStatus,
+				outcome.EndedAt, outcome.ConsumedBytes, outcome.SessionTotal, terminationStatus,
 				outcome.NextCursor, nil
 		}
 	}
@@ -416,11 +419,11 @@ func (e *Engine) reserveClaudeSplitScan(
 // starting at the given byte offset with the given starting
 // ordinal and persisted session ID. Returns parsed messages, the latest
 // timestamp (endedAt), bytes consumed (relative to offset), an optional
-// authoritative termination status, and any error. The consumed count covers
+// session total, an optional authoritative termination status, and any error. The consumed count covers
 // only complete, valid JSON lines so it can be used as a safe resume offset.
 type incrementalParseFunc func(
 	path string, inc *db.IncrementalInfo,
-) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *string, []byte, error)
+) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *parser.ParsedSessionTotal, *string, []byte, error)
 
 // tryIncrementalJSONL attempts an incremental parse of an
 // append-only JSONL file by reading only bytes appended since
@@ -618,7 +621,7 @@ func (e *Engine) tryIncrementalJSONL(
 		}
 	}
 
-	newMsgs, links, toolCallUpdates, messageUsageUpdates, endedAt, consumed, terminationStatus, cursor, err := parseFn(
+	newMsgs, links, toolCallUpdates, messageUsageUpdates, endedAt, consumed, sessionTotal, terminationStatus, cursor, err := parseFn(
 		file.Path, inc,
 	)
 	if err != nil {
@@ -819,6 +822,7 @@ func (e *Engine) tryIncrementalJSONL(
 					links:                links,
 					toolCallUpdates:      toolCallUpdates,
 					messageUsageUpdates:  messageUsageUpdates,
+					sessionTotal:         sessionTotal,
 					checkpoint:           nextCheckpoint,
 					checkpointBlobs:      nextCheckpointBlobs,
 					endedAt:              endedAt,
@@ -942,6 +946,7 @@ func (e *Engine) tryIncrementalJSONL(
 			links:                links,
 			toolCallUpdates:      toolCallUpdates,
 			messageUsageUpdates:  messageUsageUpdates,
+			sessionTotal:         sessionTotal,
 			checkpoint:           nextCheckpoint,
 			checkpointBlobs:      nextCheckpointBlobs,
 			endedAt:              endedAt,
@@ -1013,7 +1018,7 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 	scanInc.FileSize = runStart
 	scanInc.NextOrdinal = runOrdinal
 	suffix, links, toolCallUpdates, messageUsageUpdates, endedAt, consumed,
-		terminationStatus, _, err := parseFn(file.Path, &scanInc)
+		sessionTotal, terminationStatus, _, err := parseFn(file.Path, &scanInc)
 	if err != nil {
 		// Re-parsing from the run's start can be declined by the same
 		// fallbacks the window parse has: a queued command sorting ahead
@@ -1052,6 +1057,7 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 		recordedGitRemote:  inc.RecordedGitRemote,
 		msgs:               suffix,
 		links:              links,
+		sessionTotal:       sessionTotal,
 		endedAt:            endedAt,
 		terminationStatus:  terminationStatus,
 		fileSize:           newOffset,

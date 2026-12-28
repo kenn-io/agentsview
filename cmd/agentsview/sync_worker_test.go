@@ -138,7 +138,7 @@ func TestSyncWorkerStartupRecovery(t *testing.T) {
 	}
 }
 
-func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
+func TestSyncWorkerLeavesMessageFTSRepairToDaemon(t *testing.T) {
 	for _, mode := range []string{"startup", "sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
@@ -148,10 +148,12 @@ func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
 			require.NoError(t, database.Close())
 			var out bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: mode}, &out))
-			database, err = db.OpenReadOnly(t.Context(), cfg.DBPath)
+			database, err = db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, cfg.ArchiveContent, nil)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			assert.Equal(t, mode != "startup", database.HasFTS(t.Context()))
+			require.False(t, database.HasFTS(t.Context()))
+			require.NoError(t, database.RepairMessageFTS(t.Context()))
+			assert.True(t, database.HasFTS(t.Context()))
 		})
 	}
 }
@@ -785,6 +787,47 @@ func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
 	assert.Equal(t, 3, result.Synced)
 }
 
+func TestSyncWorkerKeepsExistingIndexes(t *testing.T) {
+	t.Parallel()
+	cfg := testConfigWithClaudeFixture(t)
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, writeOneSession(t.Context(), seed))
+	require.NoError(t, seed.Close())
+
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
+	assertSyncIndexes(t, cfg.DBPath, 4, true, true)
+}
+
+func syncTestHasFTS5(t *testing.T, archive *db.DB) bool {
+	t.Helper()
+	var available bool
+	require.NoError(t, archive.Reader().QueryRow(t.Context(), "SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')").Scan(&available))
+	return available
+}
+
+// A writable open would repair missing indexes before we could inspect them.
+func assertSyncIndexes(t *testing.T, path string, sessions int, messageReady, checkTools bool) {
+	t.Helper()
+	ctx := t.Context()
+	archive, err := db.OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	defer archive.Close()
+	var count int
+	require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&count))
+	assert.Equal(t, sessions, count)
+	if !syncTestHasFTS5(t, archive) {
+		return
+	}
+	assert.True(t, archive.HasFTS(ctx), "word search must stay readable")
+	var exists bool
+	require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='message_trigram_fts')").Scan(&exists))
+	assert.Equal(t, messageReady, exists)
+	if checkTools {
+		assert.True(t, archive.ToolIndexReady(ctx))
+	}
+}
+
 // A live sync that holds a fork for retry fails, and the result the daemon
 // logs names the fork and its missing parent.
 func TestSyncWorkerFailureNamesDeferredFork(t *testing.T) {
@@ -1087,7 +1130,7 @@ func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 		return err
 	}))
 	require.NoError(t, database.Close())
-	database, lock, err := openWorkerWriteDB(ctx, cfg, false, nil)
+	database, lock, err := openWorkerWriteDB(ctx, cfg, nil)
 	require.NoError(t, err)
 	defer closeWriteDB(database, lock)
 	require.True(t, database.SearchRepairPending())

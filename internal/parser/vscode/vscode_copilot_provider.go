@@ -741,6 +741,7 @@ func vscodeCopilotProviderCapabilities() parser.Capabilities {
 			SessionName:          parser.CapabilitySupported,
 			ToolCalls:            parser.CapabilitySupported,
 			ToolResults:          parser.CapabilitySupported,
+			ToolResultEvents:     parser.CapabilitySupported,
 			Thinking:             parser.CapabilitySupported,
 			AggregateUsageEvents: parser.CapabilitySupported,
 			Model:                parser.CapabilitySupported,

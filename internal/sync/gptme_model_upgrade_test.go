@@ -62,7 +62,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 			engine.Close()
 			require.NoError(t, database.Close())
 
-			conn, err := sql.Open("sqlite3", archivePath)
+			conn, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			switch tc.version {
 			case 139:

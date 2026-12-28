@@ -860,6 +860,7 @@ func listZCodeUsageEvents(
 			OccurredAt:               parser.TimeString(zcodeUsageTime(row.completedAt.String), zcodeUsageTime(row.startedAt.String)),
 			DedupKey:                 zcodeUsageDedupKey(fullSessionID, row),
 		}
+		ev.InputTokens = parser.UncachedInput(ev.InputTokens, ev.CacheReadInputTokens, ev.CacheCreationInputTokens)
 		if row.turnID.Valid {
 			if parsed, err := strconv.Atoi(strings.TrimSpace(row.turnID.String)); err == nil {
 				ev.MessageOrdinal = &parsed

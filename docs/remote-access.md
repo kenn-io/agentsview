@@ -404,7 +404,9 @@ down behind a reachable jump host.
 While a sync runs, `ssh` checks the connection every 15 seconds. If the host
 stops answering for about a minute, `ssh` exits with
 `Timeout, server ... not responding.` Because the sync had already started,
-AgentsView reports that as a failure instead of skipping the host.
+AgentsView reports that as a failure instead of skipping the host. AgentsView
+also stops `ssh` when the remote command neither sends output nor reads input
+for 15 minutes.
 
 ### Limits
 
@@ -573,8 +575,16 @@ sessions never enter the manifest, the archive, or the mirror:
   exporting workspace's `workspace.json` for project attribution.
 - **Gemini CLI** exports only chat recordings under `tmp/<project>/chats/`, plus
   `projects.json` and `trustedFolders.json` for project attribution.
-- **OpenCode** exports only its session databases, their write-ahead logs, and
-  the `storage/` directory.
+- **OpenCode**, **Kilo**, **MiMoCode**, and **IcodeMate** export only their
+  session databases and the `storage/` directory. From a folder of the IcodeMate
+  terminal client, only transcripts and saved tool results are exported.
+- **Copilot** exports only `session-state/` and `session-store.db`.
+- **OpenClaw** and **QClaw** export only the transcripts in each agent's
+  `sessions/` folder. OpenClaw adds `agent/openclaw-agent.sqlite`.
+- **Reasonix** exports only `sessions/`, `archive/`, and `projects/`, and
+  **Shelley** only `shelley.db`.
+- **Positron Assistant** exports only `workspaceStorage/<hash>/chatSessions/` and
+  the `workspace.json` of each workspace.
 - **Antigravity** and **Antigravity CLI** export only `annotations/`,
   `conversations/`, `brain/`, and the `conversation_summaries.db` files. The CLI
   adds `implicit/`, `cache/`, and `history.jsonl`.
@@ -585,6 +595,9 @@ sessions never enter the manifest, the archive, or the mirror:
 - **RooCode** and **Kilo Legacy** export only their discovered per-task session
   files, **Poolside** narrows its root to `trajectories/`, and **Windsurf**
   exports the sanitized copy described above.
+
+The databases of OpenCode, Kilo, MiMoCode, IcodeMate, Copilot, OpenClaw, and
+Shelley include their write-ahead log and rollback journal.
 
 Budget mirror disk for the curated session files only, not for the full
 application-data directories those editors keep around them. When the last
@@ -706,8 +719,8 @@ or private.
 
 Opening that URL locally helps when you want the same HTTPS hostname and proxy
 route as other clients. Direct backend access uses a different browser origin,
-with separate browser storage. On a headless server, pass `--no-browser`. The
-URL still contributes to origin validation and managed Caddy configuration.
+with separate browser storage. The URL also contributes to origin
+validation and managed Caddy configuration.
 
 Use a concrete hostname or IP in `--public-url`. Wildcard addresses such as
 `0.0.0.0` and `::` select listening interfaces, so put them in `--host` or
@@ -913,7 +926,7 @@ directly in `--public-url`. `--public-port` has no effect in that mode. For
 example, if an existing proxy listens on 443 and forwards to backend port 8080:
 
 ```bash
-agentsview serve --port 8080 --public-url https://agents.example.com --no-browser
+agentsview serve --port 8080 --public-url https://agents.example.com
 ```
 
 ### Subnet allowlists

@@ -30,8 +30,6 @@ type Store interface {
 	FrictionPendingDates(ctx context.Context, first, last string, loc *time.Location) ([]string, error)
 	FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]db.FrictionSubject, error)
 	FrictionFindingsForSubjects(ctx context.Context, subjectIDs []string) ([]db.FrictionFinding, error)
-	FrictionUsageForSessions(ctx context.Context, sessionIDs []string) (map[string]db.FrictionSessionUsage, error)
-	FrictionArchiveSpend(ctx context.Context, from, to string, loc *time.Location) (*db.FrictionArchiveSpendSummary, error)
 	SaveFrictionDigest(ctx context.Context, d db.FrictionDigest, subjects []db.FrictionDigestSubject, patterns []db.FrictionPatternUpdate) error
 	GetFrictionDigest(ctx context.Context, date string) (*db.FrictionDigest, error)
 	LatestFrictionDigestDate(ctx context.Context) (string, error)
@@ -338,17 +336,6 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 	for _, f := range findings {
 		bySubject[f.SessionID] = append(bySubject[f.SessionID], f)
 	}
-	usage, err := r.Store.FrictionUsageForSessions(ctx, ids)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return Report{}, err
-		}
-		// load_stats failures only warn (digest.rs:471-491).
-		log.Printf("friction review: %s: usage unavailable: %v", date, err)
-		usage = nil
-	}
-
-	fold := newSpendFold()
 	subAgent := map[string]bool{}
 	var signals, errorSignals []friction.Signal
 	for _, s := range subjects {
@@ -363,13 +350,6 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 			if sig.Kind == friction.KindError {
 				errorSignals = append(errorSignals, sig)
 			}
-		}
-		if u, ok := usage[s.SubjectID]; ok {
-			u.Role = "(root)"
-			if s.IsSubAgent {
-				u.Role = "subagent"
-			}
-			fold.addUsage(u)
 		}
 		signals = append(signals, sigs...)
 	}
@@ -398,23 +378,12 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 	}
 	signals = append(signals, diagnostics...)
 
-	from, to, err := db.FrictionArchiveWindow(date)
-	if err != nil {
-		return Report{}, err
-	}
-	archive, err := r.Store.FrictionArchiveSpend(ctx, from, to, loc)
-	if err != nil {
-		log.Printf("friction review: %s: archive spend hidden: %v", date, err)
-		archive = nil
-	}
-
 	snap := Snapshot{
 		Date: date, Signals: signals,
 		P0Alerts:        friction.DetectP0Alerts(errorSignals, func(id string) bool { return subAgent[id] }),
 		SessionsScanned: len(subjects),
 		SessionsSkipped: skipped,
 		Timezone:        loc.String(), RulesVersion: friction.RulesVersion,
-		Spend: fold.summary(), ArchiveSpend: archive,
 	}
 	if opts.DryRun {
 		return Report{Date: date, Snapshot: snap, Pending: pending}, nil

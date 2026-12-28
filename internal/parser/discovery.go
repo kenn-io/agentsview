@@ -743,8 +743,3 @@ func visualStudioCopilotTraceContains(
 	}
 	return false
 }
-
-// OpenCodeDatabaseEntry recognizes session databases and their write-ahead logs.
-func OpenCodeDatabaseEntry(name string) bool {
-	return OpenCodeFmt.MatchesDBName(strings.TrimSuffix(name, "-wal"))
-}

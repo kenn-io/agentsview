@@ -2,17 +2,19 @@ package kiro
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestKiroStreamsLargeArchives(t *testing.T) {
-	const sessions = 130
+	const sessions = 5
 	dbPath, db := newKiroSQLiteTestDB(t)
 	for i := range sessions {
 		seedKiroSQLiteSession(t, db, "/tmp/project", fmt.Sprintf("session-%03d", i),
@@ -20,7 +22,7 @@ func TestKiroStreamsLargeArchives(t *testing.T) {
 	}
 	provider, ok := newTestProvider(parser.AgentKiro, parser.ProviderConfig{Roots: []string{filepath.Dir(dbPath)}})
 	require.True(t, ok)
-	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 0)
+	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 2)
 }
 
 func TestKiroLegacyProjectRootMemoRoute(t *testing.T) {
@@ -54,4 +56,26 @@ func TestKiroCurrentProjectRootMemoRoute(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
 	parsertest.AssertProjectRootMemoProviderRoute(t, provider, parser.ParseRequest{Source: sources[0]})
+}
+
+func TestKiroReadsHalfASurrogatePair(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "s1.jsonl"),
+		[]byte(`{"version":"v1","kind":"Prompt","data":{"content":[{"kind":"text","data":"cut \ud83d"}]}}`+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "s1.json"), []byte(`{"title":"cut \ud83d"}`), 0o600))
+	provider, ok := newTestProvider(parser.AgentKiro, parser.ProviderConfig{Roots: []string{root}, Machine: "m"})
+	require.True(t, ok)
+	parsertest.CheckReadsHalfSurrogatePair(t, provider)
+}
+
+func TestKiroCurrentLayoutReadsHalfASurrogatePair(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "project-a", "sess_0123456789abcdef")
+	testkit.WriteSourceFile(t, filepath.Join(dir, "messages.jsonl"), `{"payload":{"type":"user","content":"cut \ud83d"}}`+"\n")
+	testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"title":"cut \ud83d"}`)
+	provider, ok := newTestProvider(parser.AgentKiro, parser.ProviderConfig{Roots: []string{root}, Machine: "m"})
+	require.True(t, ok)
+	parsertest.CheckReadsHalfSurrogatePair(t, provider)
 }

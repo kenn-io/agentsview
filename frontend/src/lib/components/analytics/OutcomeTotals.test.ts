@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { cleanup, fireEvent, render as renderComponent, screen } from "@testing-library/svelte";
 import { mount, tick } from "svelte";
@@ -184,6 +185,19 @@ describe("OutcomeTotals", () => {
     expect(target.textContent).toContain("Add a GitHub token to load pull-request totals.");
     expect(target.querySelector(".outcome-load-prs")).toBeNull();
     expect(metric(target, "Commits")).toBe("7");
+  });
+
+  it("waits for the word before saving a typed GitHub token", async () => {
+    const post = vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
+    renderComponent(OutcomeTotals, {
+      props: { ...setupProps, onIncludePullRequests: vi.fn() },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Add GitHub token" }));
+    const input = screen.getByLabelText<HTMLInputElement>("Add GitHub token");
+    await fireEvent.input(input, { target: { value: "ghp_example" } });
+
+    for (const event of composingKeydowns("Enter")) await fireEvent(input, event);
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("keeps a rejected token and its error across a filter change", async () => {

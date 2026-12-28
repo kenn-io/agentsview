@@ -4,6 +4,7 @@
 package webchat
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -70,9 +71,28 @@ type chatGPTThought struct {
 }
 
 type chatGPTMeta struct {
+	Attachments []struct {
+		Name          string `json:"name"`
+		MIMEType      string `json:"mime_type"`
+		MIMETypeCamel string `json:"mimeType"`
+	} `json:"attachments"`
 	Hidden            bool             `json:"is_visually_hidden_from_conversation"`
 	ModelSlug         string           `json:"model_slug"`
 	ContentReferences []jsontext.Value `json:"content_references"`
+}
+
+func (m chatGPTMeta) withAttachments(content string) string {
+	for _, file := range m.Attachments {
+		name := strings.TrimSpace(file.Name)
+		if name == "" || strings.HasPrefix(strings.ToLower(cmp.Or(file.MIMEType, file.MIMETypeCamel)), "image/") {
+			continue
+		}
+		if content != "" {
+			content += "\n"
+		}
+		content += fmt.Sprintf("[Attachment: %s]", name)
+	}
+	return content
 }
 
 // ChatGPTExportParser is implemented by the ChatGPT import-only provider to
@@ -179,7 +199,7 @@ func convertChatGPTConversation(
 	if convID == "" {
 		convID = conv.RawID
 	}
-	if convID == "" {
+	if !validExportedChatID(convID) {
 		return parser.ParseResult{}, false
 	}
 
@@ -321,6 +341,9 @@ func buildChatGPTMessages(
 
 		switch role {
 		case "user":
+			if !msg.Metadata.Hidden || content != "" {
+				content = msg.Metadata.withAttachments(content)
+			}
 			pm := parser.ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          parser.RoleUser,
@@ -350,11 +373,14 @@ func buildChatGPTMessages(
 				ContentLength: len(content),
 				Model:         msg.Metadata.ModelSlug,
 			}
+			if content != "" && msg.Recipient != "" && msg.Recipient != "all" {
+				pm.PriorContent = content
+				pm.Content, pm.ContentLength = "", 0
+				pm.HasToolUse = true
+				pm.ToolCalls = []parser.ParsedToolCall{chatGPTRequest(msg, content)}
+			}
 			msgs = append(msgs, pm)
 			lastAsstID = len(msgs) - 1
-			if msg.Content.ContentType == "code" && (msg.Recipient == "python" || msg.Recipient == "python_user_visible") {
-				attachToolToAssistant(&msgs, lastAsstID, msg, content)
-			}
 			ordinal++
 
 		case "system":
@@ -400,6 +426,32 @@ func dropEmptyChatGPTReplies(msgs []parser.ParsedMessage) ([]parser.ParsedMessag
 	return kept, omitted
 }
 
+func chatGPTRequest(msg *chatGPTMessage, content string) parser.ParsedToolCall {
+	if msg.Content.ContentType == "code" {
+		if msg.Recipient == "python" || msg.Recipient == "python_user_visible" {
+			return chatGPTProgram(msg.Content.Text)
+		}
+		content = msg.Content.Text
+	}
+	if !jsontext.Value(content).IsValid() {
+		input, _ := json.Marshal(map[string]string{"text": content})
+		content = string(input)
+	}
+	return parser.ParsedToolCall{ToolName: msg.Recipient, Category: parser.NormalizeToolCategory(msg.Recipient), InputJSON: content}
+}
+
+func chatGPTProgram(program string) parser.ParsedToolCall {
+	var input []byte
+	if program != "" {
+		input, _ = json.Marshal(map[string]string{"command": program})
+	}
+	return parser.ParsedToolCall{
+		ToolName:  "code_interpreter",
+		InputJSON: string(input),
+		Category:  parser.NormalizeToolCategory("code_interpreter"),
+	}
+}
+
 // attachToolToAssistant attaches a tool node's content to the
 // preceding assistant message as a ParsedToolCall.
 func attachToolToAssistant(
@@ -418,15 +470,7 @@ func attachToolToAssistant(
 
 	switch ct {
 	case "code":
-		var input []byte
-		if msg.Content.Text != "" {
-			input, _ = json.Marshal(map[string]string{"command": msg.Content.Text})
-		}
-		asst.ToolCalls = append(asst.ToolCalls, parser.ParsedToolCall{
-			ToolName:  "code_interpreter",
-			InputJSON: string(input),
-			Category:  parser.NormalizeToolCategory("code_interpreter"),
-		})
+		asst.ToolCalls = append(asst.ToolCalls, chatGPTProgram(msg.Content.Text))
 
 	case "execution_output":
 		// Pair with the last code_interpreter tool call.
@@ -439,7 +483,12 @@ func attachToolToAssistant(
 		}
 
 	case "tether_quote", "tether_browsing_display":
-		asst.ToolCalls = append(asst.ToolCalls, parser.ParsedToolCall{
+		// Keep archived search results in their original positions before the new request.
+		at := len(asst.ToolCalls)
+		if at > 0 && asst.ToolCalls[at-1].ToolName != "code_interpreter" && asst.ToolCalls[at-1].InputJSON != "" {
+			at--
+		}
+		asst.ToolCalls = slices.Insert(asst.ToolCalls, at, parser.ParsedToolCall{
 			ToolName: "web_search",
 			Category: parser.NormalizeToolCategory("web_search"),
 		})

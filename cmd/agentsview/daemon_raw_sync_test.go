@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -132,9 +134,14 @@ func newStubRawSyncHub(t *testing.T, expectedDevice, expectedCred string) (*http
 			body, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(body, &manifest)
 			hub.mu.Lock()
-			hub.manifests = append(hub.manifests, manifest)
-			seq := int64(len(hub.manifests))
-			hub.genBySource[manifest.SourceKey]++
+			// A capture sent again gets its first answer, as from a real server.
+			known := slices.IndexFunc(hub.manifests, func(m rawsync.Manifest) bool { return m.CaptureID == manifest.CaptureID })
+			seq := int64(known + 1)
+			if known < 0 {
+				hub.manifests = append(hub.manifests, manifest)
+				seq = int64(len(hub.manifests))
+				hub.genBySource[manifest.SourceKey]++
+			}
 			gen := hub.genBySource[manifest.SourceKey]
 			hub.mu.Unlock()
 			manifestID := fmt.Sprintf("%064x", seq*2)
@@ -144,7 +151,7 @@ func newStubRawSyncHub(t *testing.T, expectedDevice, expectedCred string) (*http
 			default:
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"manifest_id":%q,"receipt":%q,"generation":%d,"created":true}`, manifestID, receipt, gen)
+			_, _ = fmt.Fprintf(w, `{"manifest_id":%q,"receipt":%q,"generation":%d,"created":%t}`, manifestID, receipt, gen, known < 0)
 
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -422,9 +429,10 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 	assert.Empty(t, snap.LastError)
 	assert.NotNil(t, snap.LastAcceptedAt)
 
-	// Capture failures persist across empty upload retries and unrelated watch
-	// batches until a completed audit pass succeeds, while missing default
-	// roots (codex here) produce no warning.
+	// A file that cannot be read does not fail the audit, but its warning
+	// persists across empty upload retries and unrelated watch batches until a
+	// completed audit pass can read it, while missing default roots (codex here)
+	// produce no warning.
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		blocked := filepath.Join(projDir, "sess-blocked.jsonl")
 		require.NoError(t, os.WriteFile(
@@ -434,19 +442,19 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 		))
 		t.Cleanup(func() { _ = os.Chmod(blocked, 0o600) })
 
-		require.Error(t, worker.AuditAll(t.Context()))
-		assert.Equal(t, "permission denied", board.Snapshot().LastError)
+		require.NoError(t, worker.AuditAll(t.Context()))
+		assert.Equal(t, "capture skipped rejected sources", board.Snapshot().LastError)
 
 		// Empty upload retry and an unrelated healthy watcher batch must not
-		// clear the active capture error.
+		// clear the active capture warning.
 		require.NoError(t, worker.Drain(t.Context()))
-		assert.Equal(t, "permission denied", board.Snapshot().LastError)
+		assert.Equal(t, "capture skipped rejected sources", board.Snapshot().LastError)
 
 		healthy := filepath.Join(projDir, "sess-retry-2.jsonl")
 		require.NoError(t, worker.runStep(t.Context(), "watch batch", func(workCtx context.Context) error {
 			return rt.worker.HandleBatch(workCtx, syncpkg.WatchBatch{Paths: []string{healthy}})
 		}))
-		assert.Equal(t, "permission denied", board.Snapshot().LastError)
+		assert.Equal(t, "capture skipped rejected sources", board.Snapshot().LastError)
 
 		// Restoring permissions lets the next audit capture, upload, and clear.
 		require.NoError(t, os.Chmod(blocked, 0o600))
@@ -550,6 +558,100 @@ func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 	reopened, err := rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
 	require.NoError(t, err, "daemon shutdown must release the rawcheckpoint lock")
 	require.NoError(t, reopened.Close())
+}
+
+func TestDaemonRawSyncFollowsSavedSessionFolders(t *testing.T) {
+	const line = `{"type":"user","uuid":"u1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"hello"}}` + "\n"
+	isolateServeTestHome(t)
+	clearRawSyncEnv(t)
+	dataDir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_folders_secret")
+	write := func(root, id string) {
+		path := filepath.Join(root, "-tmp-project", id+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(line), 0o600))
+	}
+	removed, kept := filepath.Join(t.TempDir(), "projects"), filepath.Join(t.TempDir(), "projects")
+	write(removed, "removed-1")
+	hubServer, hub := newStubRawSyncHub(t, "laptop-folders", "avdc_folders_secret")
+	startup := config.Config{
+		DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1",
+		ArchiveContent: config.ArchiveContentFull,
+		AgentDirs:      map[parser.AgentType][]string{parser.AgentClaude: {removed}},
+		RawSync: config.RawSyncConfig{
+			Upload: true, Server: hubServer.URL, DeviceID: "laptop-folders",
+			CredentialFile: credPath, AllowInsecureHTTP: true,
+		},
+	}
+	saved := startup
+	saved.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {kept}}
+	base := startRestartServe(t, startup, serveOptions{ReloadConfig: func() (config.Config, error) { return saved, nil }})
+	first := <-hub.committed
+
+	write(kept, "kept-1")
+	body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{"claude": {kept}}})
+	require.NoError(t, err)
+	restartTestSend(t, http.MethodPut, base+"/api/v1/settings", string(body), "", http.StatusOK)
+
+	// Only a capture that watches the saved folder uploads from a new root.
+	for {
+		manifest := <-hub.committed
+		if manifest.ConfiguredRootID != first.ConfiguredRootID {
+			return
+		}
+	}
+}
+
+func TestDaemonRawSyncReloadDropsFoldersAndProviders(t *testing.T) {
+	const line = `{"type":"user","uuid":"u1","timestamp":"2026-12-06T10:00:00Z","message":{"role":"user","content":"hello"}}` + "\n"
+	clearRawSyncEnv(t)
+	dataDir := t.TempDir()
+	credPath := writePrivateRawSyncCredential(t, dataDir, "avdc_reload_secret")
+	removed, kept := filepath.Join(t.TempDir(), "projects"), filepath.Join(t.TempDir(), "projects")
+	write := func(root, id string) {
+		dbtest.WriteTestFile(t, filepath.Join(root, "-tmp-project", id+".jsonl"), []byte(line))
+	}
+	write(removed, "removed-1")
+	hubServer, hub := newStubRawSyncHub(t, "laptop-reload", "avdc_reload_secret")
+	cfg := config.Config{
+		DataDir:   dataDir,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {removed}},
+		RawSync: config.RawSyncConfig{
+			Upload: true, Server: hubServer.URL, DeviceID: "laptop-reload",
+			CredentialFile: credPath, AllowInsecureHTTP: true,
+		},
+	}
+	board := rawwatch.NewStatusBoard(true)
+	runner := newDaemonRawSync(cfg, board, nil)
+	runner.Start(t.Context())
+	t.Cleanup(runner.Stop)
+	first := <-hub.committed
+
+	cfg.DisabledAgents = []parser.AgentType{parser.AgentClaude}
+	runner.Reload(cfg)
+	<-runner.done
+	assert.Equal(t, rawwatch.StateConfigError, board.Snapshot().State)
+
+	write(removed, "removed-2")
+	write(kept, "kept-1")
+	cfg.DisabledAgents = nil
+	cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {kept}}
+	runner.Reload(cfg)
+	// A reload can interrupt the first upload, which is then sent again.
+	for (<-hub.committed).ConfiguredRootID == first.ConfiguredRootID {
+	}
+
+	// A check captures from every folder before it uploads, so the store now
+	// knows all sessions that the last one found.
+	runner.Stop()
+	store, err := rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	sources, err := store.ConfiguredRootSources(t.Context(), parser.AgentClaude, first.ConfiguredRootID)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, first.SourceKey, sources[0].SourceKey)
 }
 
 func TestDaemonRawSyncNoSyncAndDualMode(t *testing.T) {

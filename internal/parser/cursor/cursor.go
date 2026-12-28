@@ -84,8 +84,9 @@ func (p *cursorProvider) parseSession(
 
 	text := string(data)
 	var messages []parser.ParsedMessage
+	var skipped int
 	if isCursorJSONL(text) {
-		messages = parseCursorJSONL(ctx, text)
+		messages, skipped = parseCursorJSONL(ctx, text)
 	} else {
 		lines := strings.Split(text, "\n")
 		messages = parseCursorMessages(ctx, lines)
@@ -136,6 +137,7 @@ func (p *cursorProvider) parseSession(
 		sess.ParentSessionID = cursorSessionIDPrefix + loc.ParentRawID
 		sess.RelationshipType = parser.RelSubagent
 	}
+	sess.MalformedLines = skipped
 	return sess, messages, nil
 }
 
@@ -400,7 +402,7 @@ func cursorToolInputJSON(toolName string, lines []string) string {
 	if raw == "" {
 		return ""
 	}
-	if gjson.Valid(raw) {
+	if parser.ValidJSONText(raw) {
 		return raw
 	}
 	if strings.EqualFold(toolName, "ApplyPatch") &&
@@ -538,19 +540,24 @@ func isCursorJSONL(data string) bool {
 	} else {
 		line = data[lineStart : lineStart+lineEnd]
 	}
-	return gjson.Valid(strings.TrimSpace(line))
+	return parser.NestsTooDeep(line) || gjson.Valid(strings.TrimSpace(line))
 }
 
 // parseCursorJSONL parses a Cursor JSONL transcript where
 // each line is an Anthropic API message object with "role"
 // and "message.content" fields.
-func parseCursorJSONL(ctx context.Context, data string) []parser.ParsedMessage {
+func parseCursorJSONL(ctx context.Context, data string) ([]parser.ParsedMessage, int) {
+	var skipped int
 	lines := strings.Split(data, "\n")
 	var messages []parser.ParsedMessage
 	ordinal := 0
 
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
+		if parser.NestsTooDeep(line) {
+			skipped++
+			continue
+		}
 		if line == "" || !gjson.Valid(line) {
 			continue
 		}
@@ -594,7 +601,7 @@ func parseCursorJSONL(ctx context.Context, data string) []parser.ParsedMessage {
 		messages = append(messages, msg)
 		ordinal++
 	}
-	return messages
+	return messages, skipped
 }
 
 // extractJSONLUserContent extracts text from a user message's

@@ -98,12 +98,18 @@ export class SessionOpeners {
   readonly showDropdown = $derived(
     sync.hostSessionActionsAvailable &&
       (this.canCopyCommand ||
-        this.codexLink !== null ||
+        (this.codexLink ?? this.claudeLink) !== null ||
         (this.isLocal &&
           (this.editorOpeners.length > 0 ||
             this.fileOpeners.length > 0 ||
             (this.sessionDir !== null && !!this.session?.file_path)))),
   );
+
+  // Opening the menu re-reads the list, so a newly installed tool appears.
+  toggleMenu() {
+    this.menuOpen = !this.menuOpen;
+    if (this.menuOpen) this.readOpeners();
+  }
 
   private readOpeners() {
     const signal = this.openersRead.begin();
@@ -112,9 +118,7 @@ export class SessionOpeners {
         if (!this.openersRead.isCurrent(signal)) return;
         this.openers = res.openers;
       })
-      .catch((e) => {
-        if (!isAbortError(e)) this.openers = [];
-      })
+      .catch(() => {}) // A failed read keeps the last list.
       .finally(() => this.openersRead.finish(signal));
   }
 

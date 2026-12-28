@@ -18,7 +18,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // CodeBuddy CLI and IDE 5.x write CBC JSONL transcripts under
@@ -1337,7 +1337,7 @@ func codebuddyAskUserAnswers(output string) []string {
 			continue
 		}
 		answer := strings.TrimSpace(m[2])
-		label := stringutil.SafeTruncate(strings.TrimSpace(m[1]), 120)
+		label := textcut.PrefixBytes(strings.TrimSpace(m[1]), 120)
 		if label == "" {
 			answers = append(answers, "[Answer] "+answer)
 		} else {

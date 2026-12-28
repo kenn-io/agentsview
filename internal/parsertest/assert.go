@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
@@ -500,4 +502,57 @@ func ParseDBBackedAll(
 		}
 	}
 	return out, nil
+}
+
+// CheckReadsHalfSurrogatePair parses a session whose first message is "cut "
+// and half of a surrogate pair. JavaScript apps write half a pair as an escape
+// when they cut a text inside an emoji, and one such text must not stop the
+// import of its database.
+func CheckReadsHalfSurrogatePair(t *testing.T, provider parser.Provider) {
+	t.Helper()
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0], Machine: "m"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	require.NotEmpty(t, outcome.Results[0].Result.Messages)
+	assert.Equal(t, "cut \ufffd", outcome.Results[0].Result.Messages[0].Content)
+}
+
+// CheckS3ListingFailure lists one S3 root that fails and one that holds a
+// session at path, and expects the session and a report of the failure.
+func CheckS3ListingFailure(
+	t *testing.T, agent parser.AgentType, path string,
+	newProvider func(parser.AgentType, parser.ProviderConfig) (parser.Provider, bool),
+) {
+	t.Helper()
+	oldList := parser.ListS3Objects
+	t.Cleanup(func() { parser.ListS3Objects = oldList })
+	root := "s3://bucket/laptop/raw/" + string(agent)
+	healthy := "s3://bucket/desktop/raw/" + string(agent)
+	parser.ListS3Objects = func(r string) ([]parser.S3Object, error) {
+		if r != healthy {
+			return nil, errors.New("access denied")
+		}
+		return []parser.S3Object{{URI: healthy + path, Size: 11, LastModified: time.Unix(100, 0)}}, nil
+	}
+	provider, ok := newProvider(agent, parser.ProviderConfig{Roots: []string{root, healthy}})
+	require.True(t, ok)
+	ctx, listings := parser.WithS3ListingErrors(t.Context())
+	check := func(sources []parser.SourceRef, err error) {
+		t.Helper()
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		assert.Equal(t, healthy+path, sources[0].DisplayPath)
+	}
+	check(provider.Discover(ctx))
+	require.Equal(t, []string{"list " + root + ": access denied"}, listings())
+	var streamed []parser.SourceRef
+	err := provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(src parser.SourceRef) error {
+		streamed = append(streamed, src)
+		return nil
+	})
+	check(streamed, err)
+	require.Len(t, listings(), 2)
 }

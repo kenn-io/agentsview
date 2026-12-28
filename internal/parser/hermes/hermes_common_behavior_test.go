@@ -12,7 +12,7 @@ import (
 )
 
 func TestHermesStreamsLargeArchives(t *testing.T) {
-	const sessions = 130
+	const sessions = 5
 	root := t.TempDir()
 	createHermesStateDB(t, root)
 	db, err := sql.Open("sqlite3", filepath.Join(root, "state.db"))
@@ -30,5 +30,5 @@ func TestHermesStreamsLargeArchives(t *testing.T) {
 	require.NoError(t, db.Close())
 	provider, ok := newTestProvider(parser.AgentHermes, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
-	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 0)
+	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 2)
 }

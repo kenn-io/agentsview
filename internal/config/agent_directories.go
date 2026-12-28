@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"log"
@@ -128,7 +127,7 @@ func configTable(parent map[string]any, key string) (map[string]any, error) {
 	if value, exists := parent[key]; exists {
 		table, ok := value.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("%s: expected a TOML table", key)
+			return nil, fmt.Errorf("%w: %s: expected a TOML table", ErrConfigEdit, key)
 		}
 		return table, nil
 	}
@@ -145,15 +144,14 @@ func convertAgentTables(data string) (string, bool, error) {
 	if _, err := toml.Decode(data, &raw); err != nil {
 		return "", false, fmt.Errorf("parsing config: %w", err)
 	}
-	changed, err := convertAgentTableMap(raw)
-	if err != nil || !changed {
-		return data, changed, err
+	if changed, err := convertAgentTableMap(raw); err != nil || !changed {
+		return data, false, err
 	}
-	var buf bytes.Buffer
-	if err := toml.NewEncoder(&buf).Encode(raw); err != nil {
-		return "", false, fmt.Errorf("encoding agent config: %w", err)
-	}
-	return buf.String(), true, nil
+	edited, err := editConfigTOML([]byte(data), func(doc map[string]any) error {
+		_, err := convertAgentTableMap(doc)
+		return err
+	})
+	return string(edited), err == nil, err
 }
 
 func convertAgentTableMap(raw map[string]any) (bool, error) {
@@ -183,7 +181,7 @@ func convertAgentTableMap(raw map[string]any) (bool, error) {
 			}
 			field := keys[key]
 			if _, conflict := entry[field]; conflict {
-				return false, fmt.Errorf("both %s and agents.%s.%s are configured; remove one before migration", key, def.Type, field)
+				return false, fmt.Errorf("%w: both %s and agents.%s.%s are configured; remove one before migration", ErrConfigEdit, key, def.Type, field)
 			}
 			entry[field] = value
 			delete(raw, key)

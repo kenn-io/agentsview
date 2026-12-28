@@ -55,6 +55,10 @@ func listHermesMemberTokens(ctx context.Context, conn *sql.DB, id string, yield 
 	if cols.hasActive {
 		activeExpr = "active"
 	}
+	compactedExpr := "0"
+	if cols.hasCompacted {
+		compactedExpr = "compacted"
+	}
 	displayOrderExpr := "NULL"
 	if cols.hasDisplayOrder {
 		displayOrderExpr = "display_order"
@@ -63,9 +67,26 @@ func listHermesMemberTokens(ctx context.Context, conn *sql.DB, id string, yield 
 	if cols.hasDisplayMetadata {
 		displayMetadataExpr = "COALESCE(display_metadata, '')"
 	}
+	displayKindExpr := "''"
+	if cols.hasDisplayKind {
+		displayKindExpr = "COALESCE(display_kind, '')"
+	}
+	compressedSummaryExpr := "0"
+	if cols.hasCompressedSummary {
+		compressedSummaryExpr = "COALESCE(_compressed_summary, 0)"
+	}
+	messageUIDExpr := "''"
+	if cols.hasMessageUID {
+		messageUIDExpr = "COALESCE(message_uid, '')"
+	}
+	absorbedUIDsExpr := "''"
+	if cols.hasAbsorbedMessageUID {
+		absorbedUIDsExpr = "COALESCE(absorbed_message_uids, '')"
+	}
 	query := fmt.Sprintf(
-		`SELECT session_id, id, timestamp, COALESCE(finish_reason, ''), %s, %s, %s FROM messages`,
-		activeExpr, displayOrderExpr, displayMetadataExpr,
+		`SELECT session_id, id, timestamp, COALESCE(finish_reason, ''), %s, %s, %s, %s, %s, %s, %s, %s FROM messages`,
+		activeExpr, compactedExpr, displayOrderExpr, displayMetadataExpr,
+		displayKindExpr, compressedSummaryExpr, messageUIDExpr, absorbedUIDsExpr,
 	)
 	var messageArgs []any
 	if id != "" {
@@ -80,10 +101,12 @@ func listHermesMemberTokens(ctx context.Context, conn *sql.DB, id string, yield 
 	defer messageRows.Close()
 	for messageRows.Next() {
 		var sid string
-		var messageID, timestamp, finish, active, displayOrder, displayMetadata any
+		var messageID, timestamp, finish, active, compacted, displayOrder, displayMetadata any
+		var displayKind, compressedSummary, messageUID, absorbedUIDs any
 		if err := messageRows.Scan(
 			&sid, &messageID, &timestamp, &finish,
-			&active, &displayOrder, &displayMetadata,
+			&active, &compacted, &displayOrder, &displayMetadata,
+			&displayKind, &compressedSummary, &messageUID, &absorbedUIDs,
 		); err != nil {
 			return err
 		}
@@ -93,13 +116,18 @@ func listHermesMemberTokens(ctx context.Context, conn *sql.DB, id string, yield 
 			checksums[sid] = h
 		}
 		fmt.Fprintf(
-			h, "%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00",
+			h, "%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00",
 			messageID, fmt.Sprint(messageID),
 			timestamp, fmt.Sprint(timestamp),
 			finish, fmt.Sprint(finish),
 			active, fmt.Sprint(active),
+			compacted, fmt.Sprint(compacted),
 			displayOrder, fmt.Sprint(displayOrder),
 			displayMetadata, fmt.Sprint(displayMetadata),
+			displayKind, fmt.Sprint(displayKind),
+			compressedSummary, fmt.Sprint(compressedSummary),
+			messageUID, fmt.Sprint(messageUID),
+			absorbedUIDs, fmt.Sprint(absorbedUIDs),
 		)
 	}
 	err = messageRows.Err()
@@ -216,8 +244,9 @@ func hermesStoreTracksRewrites(ctx context.Context, conn *sql.DB) (bool, error) 
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	// Member tokens hash active, display_order, and display_metadata directly,
-	// so only columns the token cannot see need a revision trigger.
+	// Member tokens hash active, compacted, display_order, display_metadata,
+	// display_kind, _compressed_summary, message_uid, and absorbed_message_uids
+	// directly, so only columns the token cannot see need a revision trigger.
 	for _, column := range []string{"role", "content", "tool_call_id", "tool_calls", "reasoning", "reasoning_content", "reasoning_details", "codex_reasoning_items", "codex_message_items"} {
 		if !covered[column] {
 			return false, nil
