@@ -239,7 +239,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// Acquire the daemon start lock immediately after config setup,
 	// before opening the DB, so token-use never sees a window
 	// with no lock and no runtime record during startup.
-	runtimestate.MarkDaemonStarting(ctx, cfg.DataDir)
+	if err := runtimestate.MarkDaemonStarting(ctx, cfg.DataDir); err != nil {
+		return fmt.Errorf("acquiring daemon startup lock: %w", err)
+	}
 	defer runtimestate.UnmarkDaemonStarting(cfg.DataDir)
 	startupProgress := runtimestate.NewStartupStateWriter(cfg.DataDir, time.Now)
 	startupProgress.State.Persistent = cfg.PersistentDaemon
