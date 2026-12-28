@@ -1,10 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -341,7 +340,7 @@ func (s *Server) humaImportClaudeAI(
 		if err != nil {
 			return nil, err
 		}
-		return jsonStreamResponse(stats), nil
+		return jsonStreamResponse(stats)
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
@@ -490,7 +489,7 @@ func (s *Server) humaImportChatGPT(
 		if err != nil {
 			return nil, err
 		}
-		return jsonStreamResponse(stats), nil
+		return jsonStreamResponse(stats)
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
@@ -558,11 +557,15 @@ func (s *Server) importChatGPTFromFile(
 	return stats, nil
 }
 
-func jsonStreamResponse(value any) *huma.StreamResponse {
+func jsonStreamResponse(value any) (*huma.StreamResponse, error) {
+	var body bytes.Buffer
+	if err := sjson(&body, value); err != nil {
+		return nil, internalError("encode response error", err)
+	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		hctx.SetHeader("Content-Type", "application/json")
-		_ = json.MarshalEncode(jsontext.NewEncoder(hctx.BodyWriter()), value)
-	}}
+		_, _ = hctx.BodyWriter().Write(body.Bytes()) // The client may have gone away.
+	}}, nil
 }
 
 type importPathRequest struct {

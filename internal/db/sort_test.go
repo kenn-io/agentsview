@@ -415,11 +415,12 @@ func TestListSessions_LegacyCursorRecent(t *testing.T) {
 
 	// Mint a legacy-shaped cursor by hand: no Sort/Desc/Value fields, just the
 	// activity timestamp + id + total a pre-sort build would have produced.
-	legacy := d.EncodeCursor(SessionCursor{
+	legacy, err := d.EncodeCursor(SessionCursor{
 		EndedAt: "2024-03-01T00:00:00Z",
 		ID:      "rc3",
 		Total:   page1.Total,
 	})
+	require.NoError(t, err)
 	cur, err := d.DecodeCursor(legacy)
 	require.NoError(t, err)
 	require.Empty(t, cur.Sort, "legacy cursor must carry no sort key")
@@ -538,4 +539,11 @@ func TestListSessions_SortPaginationWalkInstants(t *testing.T) {
 			require.Empty(t, f.Cursor)
 		}
 	}
+}
+
+func TestEncodeCursorRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	cursor, err := testDB(t).EncodeCursor(SessionCursor{ID: "s1", Value: "\xff"})
+	require.Error(t, err)
+	assert.Empty(t, cursor)
 }

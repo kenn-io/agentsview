@@ -290,13 +290,21 @@ func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, positi
 	base := toolResultCursor{Version: toolResultCursorVersion, SessionID: in.SessionID, Ordinal: tc.Ordinal, Position: position}
 	maxChars := clampLimit(in.MaxResultChars, 1000, 10000)
 	summary := secrets.RedactJSON(stored.ResultContent)
-	call.Result, call.ResultTruncated, call.ResultCursor = firstResultPage(base, nil, summary, maxChars)
+	var err error
+	call.Result, call.ResultTruncated, call.ResultCursor, err = firstResultPage(base, nil, summary, maxChars)
+	if err != nil {
+		return err
+	}
 	if sole, ok := db.SoleToolResultContent(stored.ResultEvents); ok && len(stored.ResultEvents) == 1 && sole.AgentID == "" && sole.SubagentSessionID == "" && sole.Status == "" && sole.Content == stored.ResultContent {
 		return nil
 	}
 	for _, ev := range stored.ResultEvents {
 		if ev.Content != "" || ev.Status != "" {
-			call.ResultEvents = append(call.ResultEvents, resultEventPage(base, ev, maxChars))
+			event, err := resultEventPage(base, ev, maxChars)
+			if err != nil {
+				return err
+			}
+			call.ResultEvents = append(call.ResultEvents, event)
 		}
 	}
 	return nil
@@ -304,10 +312,10 @@ func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, positi
 
 // firstResultPage returns the first maxChars of masked text and the cursor
 // that continues it, or none when the text fits.
-func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text string, maxChars int) (string, bool, string) {
+func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text string, maxChars int) (string, bool, string, error) {
 	page, cut := truncatePage(text, maxChars)
 	if !cut {
-		return page, false, ""
+		return page, false, "", nil
 	}
 	if event != nil {
 		base.Version = 2
@@ -315,13 +323,15 @@ func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text stri
 	}
 	base.Digest = resultDigest(text, event)
 	base.Offset = utf8.RuneCountInString(page)
-	return page, true, encodeToolResultCursor(base)
+	cursor, err := encodeToolResultCursor(base)
+	return page, true, cursor, err
 }
 
-func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int) toolResultEventOut {
+func resultEventPage(base toolResultCursor, ev db.ToolResultEvent, maxChars int) (toolResultEventOut, error) {
 	out := toolResultEventOut{EventIndex: ev.EventIndex, AgentID: ev.AgentID, SubagentSessionID: ev.SubagentSessionID, Status: ev.Status, ContentLength: ev.ContentLength}
-	out.Content, out.Truncated, out.ResultCursor = firstResultPage(base, &ev, secrets.RedactJSON(ev.Content), maxChars)
-	return out
+	var err error
+	out.Content, out.Truncated, out.ResultCursor, err = firstResultPage(base, &ev, secrets.RedactJSON(ev.Content), maxChars)
+	return out, err
 }
 
 // continueToolResult returns the next chunk of the one summary or event the
@@ -348,25 +358,32 @@ func continueToolResult(ctx context.Context, cursor toolResultCursor, tc db.Tool
 		return call, errors.New("invalid result_cursor offset")
 	}
 	// page places s, and the cursor that follows it, where the cursor names.
-	page := func(s string) toolCallOut {
+	page := func(s string) (toolCallOut, error) {
 		next, after := "", cursor
 		after.Offset += utf8.RuneCountInString(s)
 		if after.Offset < len(runes) {
-			next = encodeToolResultCursor(after)
+			var err error
+			if next, err = encodeToolResultCursor(after); err != nil {
+				return call, err
+			}
 		}
 		out := call
 		if cursor.Event == nil {
 			out.Result, out.ResultTruncated, out.ResultCursor = s, next != "", next
-			return out
+			return out, nil
 		}
 		ev := event
 		ev.Content, ev.Truncated, ev.ResultCursor = s, next != "", next
 		out.ResultEvents = []toolResultEventOut{ev}
-		return out
+		return out, nil
 	}
 	window := wholePrefix(string(runes[cursor.Offset:]), maxChars)
-	chunk := fitText(window, responseBudget(ctx), func(s string) any { return toolCallsOut{ToolCalls: []toolCallOut{page(s)}} })
-	return page(chunk), nil
+	chunk := fitText(window, responseBudget(ctx), func(s string) any {
+		// The final page call below returns a cursor error.
+		out, _ := page(s)
+		return toolCallsOut{ToolCalls: []toolCallOut{out}}
+	})
+	return page(chunk)
 }
 
 const toolResultCursorVersion = 1
@@ -392,9 +409,12 @@ func resultDigest(text string, ev *db.ToolResultEvent) []byte {
 	return h.Sum(nil)
 }
 
-func encodeToolResultCursor(cursor toolResultCursor) string {
-	raw, _ := json.Marshal(cursor)
-	return base64.RawURLEncoding.EncodeToString(raw)
+func encodeToolResultCursor(cursor toolResultCursor) (string, error) {
+	raw, err := json.Marshal(cursor)
+	if err != nil {
+		return "", fmt.Errorf("encode result_cursor: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 func decodeToolResultCursor(raw string) (toolResultCursor, error) {
