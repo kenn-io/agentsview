@@ -256,25 +256,20 @@ func openCodeContainerPathForChangedPathEvent(
 // listing, so a one-session write flows one candidate into the sync pipeline
 // while peak memory stays one page — never the container's full membership.
 //
-// The covered-through watermark is the session/project metadata watermark
+// The covered-through watermark is the session metadata watermark
 // recovered from the stored child digest (storedSessionRowWatermarkNS),
-// keeping the comparison per-session and like-for-like: a session or project
+// keeping the comparison per-session and like-for-like: a session
 // row that advances past its own stored metadata watermark is always kept,
 // wherever other sessions' watermarks or its own child timestamps sit. Rows
 // behind the current data version are not emitted at all — a version rewrite
 // must keep the source — and sessions with no stored row are kept by the
 // merge's absent-row rule.
 //
-// Known, deliberate deferral (not a detection gap to "fix" here): a
-// child-only write that leaves the session and project rows untouched is
-// invisible to the session-row watermark wherever its timestamps land —
-// above or below the stored composite alike. Detecting it per event would
-// require reading child rows, which is exactly the archive-sized work this
-// path exists to avoid. Such writes reconcile at the next complete digest
-// verification once the original deadline is due; actively watched sessions
-// bypass this path entirely via the per-session composite poll. The
-// contract is documented in docs/internal/session-format-sources.md and
-// pinned by TestOpenCodeWatcherPassDefersChildOnlyEditToFullDiscovery.
+// A project move or child edit can leave the session timestamp unchanged.
+// Both can wait until the daily audit. A restart or manual sync can reuse
+// the last complete check for five minutes, even after a project move.
+// OpenCode has no 15-minute reconciliation pass. Actively
+// watched sessions also poll the per-session composite for child edits.
 func (e *Engine) storedMemberFreshnessPager(
 	container, idPrefix string,
 	coverage func(db.VirtualContainerMemberFreshness) (int64, bool),
@@ -334,11 +329,11 @@ func (e *Engine) storedMemberFreshnessPager(
 }
 
 // storedSessionRowWatermarkNS resolves the stored value a carried session-row
-// watermark is compared against, like-for-like: the session/project metadata
+// watermark is compared against, like-for-like: the session metadata
 // watermark recovered from the stored child digest. Comparing against the
 // stored composite MTimeNS instead would over-skip — a composite dominated by
-// a newer child timestamp would hide a metadata update (title, directory,
-// worktree rename) whose stamp lands below it. Rows without a parseable
+// a newer child timestamp would hide a title or directory update
+// whose stamp lands below it. Rows without a parseable
 // digest (pre-digest fingerprints, future digest versions) fall back to the
 // composite, the conservative pre-digest behavior that self-heals on the
 // row's next reparse.
@@ -851,13 +846,13 @@ func (e *Engine) sqliteContainerSourceFresh(ctx context.Context, file parser.Dis
 
 // watermarkOnlySQLiteSourceFresh reports whether a shared-container session
 // whose source carries only the session-row watermark is already covered by
-// its stored session/project metadata watermark, compared like-for-like:
+// its stored session metadata watermark, compared like-for-like:
 // the stored value is recovered from the persisted child digest, falling
 // back to the stored composite MTimeNS for rows without a parseable digest.
 // A session-row watermark at or below the stored metadata watermark proves
-// the session and project rows did not advance, so the parse is skipped
+// the session row did not advance, so the parse is skipped
 // without resolving the child digest. What the watermark cannot see — any
-// child-only write that leaves the session and project rows untouched — is
+// child edit or project move that leaves the session row untouched — is
 // deliberately deferred to the next full-discovery pass, whose carried
 // digest still catches it (see storedMemberFreshnessPager for the full
 // contract). That keeps per-event work bounded by the changed batch instead
