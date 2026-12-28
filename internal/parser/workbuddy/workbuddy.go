@@ -11,6 +11,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 func parseWorkBuddySession(ctx context.Context, path, project, machine string) (*parser.ParsedSession, []parser.ParsedMessage, error) {
@@ -250,15 +251,13 @@ func workBuddyResultRaw(output gjson.Result) string {
 	// iFlow shape), so extract their text and store it as a plain string.
 	if output.IsObject() {
 		if text := output.Get("text").Str; text != "" {
-			quoted, _ := json.Marshal(text)
-			return string(quoted)
+			return stringutil.QuoteJSON(text)
 		}
 	}
 	if output.Exists() && output.Raw != "" && output.Type != gjson.String {
 		return output.Raw
 	}
-	quoted, _ := json.Marshal(output.String())
-	return string(quoted)
+	return stringutil.QuoteJSON(output.String())
 }
 
 func applyWorkBuddyUsage(msg *parser.ParsedMessage, root gjson.Result) {

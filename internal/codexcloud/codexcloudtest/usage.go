@@ -145,8 +145,13 @@ func (u *UsageHost) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(refuse.body))
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.MarshalWrite(w, map[string]any{
+	response, err := json.Marshal(map[string]any{
 		"data_as_of": asOf.UTC().Format(time.RFC3339), "comparison_plan": nil, "threads": rows,
 	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(response)
 }
