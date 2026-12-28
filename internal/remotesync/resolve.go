@@ -1668,20 +1668,78 @@ func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 		return parser.AntigravitySessionEntry(agent, parts[0], inside)
 	case parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate:
 		if agent == parser.AgentIcodemate && parser.IcodemateCLIRoot(root) {
-			return parser.IcodemateCLISessionEntry(parts, dir)
+			return icodemateCLISessionEntry(parts, dir)
 		}
 		if parts[0] == "storage" {
 			return inside
 		}
 		return len(parts) == 1 && !dir && parser.OpenCodeFormatDatabaseEntry(agent, parts[0])
 	case parser.AgentOpenClaw, parser.AgentQClaw:
-		return parser.ClawSessionEntry(agent, parts, dir)
+		return clawSessionEntry(agent, parts, dir)
 	case parser.AgentPositron:
-		return parser.PositronSessionEntry(parts, dir)
+		return positronSessionEntry(parts, dir)
 	default:
 		if slices.Contains(entries.dirs, parts[0]) {
 			return inside
 		}
 		return len(parts) == 1 && !dir && entries.database != "" && parser.SQLiteMainName(parts[0]) == entries.database
+	}
+}
+
+// icodemateCLISessionEntry reports whether an entry below a projects folder of the
+// IcodeMate terminal client is a transcript, or a saved tool result of one:
+// <project>/<session>.jsonl, <project>/<session>/subagents/**/agent-*.jsonl, or a
+// file in a tool-results folder below <project>/<session>.
+func icodemateCLISessionEntry(parts []string, dir bool) bool {
+	if dir {
+		return true
+	}
+	if slices.Index(parts, "tool-results") >= 2 {
+		return true
+	}
+	name := parts[len(parts)-1]
+	if !strings.HasSuffix(name, ".jsonl") {
+		return false
+	}
+	return len(parts) == 2 || len(parts) > 3 && parts[2] == "subagents" && strings.HasPrefix(name, "agent-")
+}
+
+// positronSessionEntry reports whether an entry below a Positron User folder is a
+// chat session, or the workspace.json that names the project of one.
+func positronSessionEntry(parts []string, dir bool) bool {
+	if parts[0] != "workspaceStorage" {
+		return false
+	}
+	switch {
+	case len(parts) < 3:
+		return dir
+	case parts[2] == "chatSessions":
+		return dir || len(parts) > 3
+	default:
+		return len(parts) == 3 && !dir && parts[2] == "workspace.json"
+	}
+}
+
+// clawSessionEntry reports whether an entry below the agents folder of OpenClaw or
+// QClaw holds sessions: a transcript in <agent>/sessions/ or, for OpenClaw, the
+// session database in <agent>/agent/.
+func clawSessionEntry(agent parser.AgentType, parts []string, dir bool) bool {
+	if len(parts) > 3 || !parser.IsValidSessionID(parts[0]) {
+		return false
+	}
+	if len(parts) < 3 {
+		return dir && (len(parts) == 1 || parts[1] == "sessions" || parts[1] == "agent" && agent == parser.AgentOpenClaw)
+	}
+	if dir {
+		return false
+	}
+	name := parts[2]
+	switch {
+	case parts[1] == "sessions" && agent == parser.AgentQClaw:
+		return parser.IsQClawSessionFile(name) && parser.IsValidSessionID(parser.QClawSessionID(name))
+	case parts[1] == "sessions":
+		return parser.IsOpenClawSessionFile(name) && parser.IsValidSessionID(parser.OpenClawSessionID(name))
+	default:
+		return parts[1] == "agent" && agent == parser.AgentOpenClaw && parser.SQLiteMainName(name) == parser.OpenClawSQLiteDBName
 	}
 }
