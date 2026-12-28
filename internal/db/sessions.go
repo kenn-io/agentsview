@@ -3060,6 +3060,11 @@ func (db *DB) RepairQueuedSubagentParents() error {
 	return err
 }
 
+// SubagentParentRepairPageSize bounds one page of queued parent repairs. A page
+// binds each ID twice in one statement. Tests lower it to cross pages with a
+// few sessions.
+var SubagentParentRepairPageSize = maxSQLVars / 2
+
 // RepairQueuedSubagentParentsContext is RepairQueuedSubagentParents with
 // caller-controlled cancellation and optional batch progress. Progress counts
 // checked queue entries, including missing sessions and unchanged parents. The
@@ -3119,12 +3124,12 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 			SELECT session_id FROM subagent_parent_repair_queue
 			UNION
 			SELECT session_id FROM subagent_parent_cleanup_queue
-			ORDER BY session_id LIMIT ?`, maxSQLVars/2)
+			ORDER BY session_id LIMIT ?`, SubagentParentRepairPageSize)
 			if err != nil {
 				return nil, fmt.Errorf("listing queued subagent parent repairs: %w", err)
 			}
 			defer rows.Close()
-			ids := make([]string, 0, maxSQLVars/2)
+			ids := make([]string, 0, SubagentParentRepairPageSize)
 			for rows.Next() {
 				var id string
 				if err := rows.Scan(&id); err != nil {
@@ -4022,10 +4027,8 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		ordinal := int(reasoningOrdinal.Int64)
 		info.NewestReasoningUsageOrdinal = &ordinal
 	}
-	info.HasTotalOutputTokens =
-		info.HasTotalOutputTokens || info.TotalOutputTokens != 0
-	info.HasPeakContextTokens =
-		info.HasPeakContextTokens || info.PeakContextTokens != 0
+	info.HasTotalOutputTokens = info.HasTotalOutputTokens || info.TotalOutputTokens != 0
+	info.HasPeakContextTokens = info.HasPeakContextTokens || info.PeakContextTokens != 0
 	return &info, true
 }
 

@@ -764,7 +764,7 @@ func FirstUnsuppressedStoredPage(
 ) (StoredMemberFreshnessCursor, bool, error) {
 	after := ""
 	for {
-		rows, done, err := pager(ctx, after, storedMemberFreshnessPageSize)
+		rows, done, err := pager(ctx, after, StoredMemberFreshnessPageSize)
 		if err != nil {
 			return StoredMemberFreshnessCursor{}, false, err
 		}
@@ -1205,7 +1205,9 @@ func NewMultiSessionProviderFactory(
 	)
 }
 
-const storedMemberFreshnessPageSize = 512
+// StoredMemberFreshnessPageSize bounds one page of stored freshness. Tests
+// lower it to cross pages with a few members.
+var StoredMemberFreshnessPageSize = 512
 
 // StoredMemberFreshnessCursor advances through the caller's paged stored
 // freshness in step with an ascending virtual-path stream, retaining one page
@@ -1239,7 +1241,7 @@ func (c *StoredMemberFreshnessCursor) Lookup(
 		if c.done {
 			return parser.StoredMemberFreshness{}, false, nil
 		}
-		rows, done, err := c.Pager(ctx, c.after, storedMemberFreshnessPageSize)
+		rows, done, err := c.Pager(ctx, c.after, StoredMemberFreshnessPageSize)
 		if err != nil {
 			return parser.StoredMemberFreshness{}, false, err
 		}

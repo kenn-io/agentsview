@@ -397,16 +397,13 @@ func (fp *Processor) longerCopyKept(file parser.DiscoveredFile) bool {
 }
 
 // ClearSkip removes a skip-cache entry when a file produces a valid session.
-// Its work count has the same cardinality-regression role as CacheSkip's.
-func (fp *Processor) ClearSkip(ctx context.Context, path string) int {
-	work, err := fp.ClearSkipPersistent(ctx, path)
-	if err != nil {
+func (fp *Processor) ClearSkip(ctx context.Context, path string) {
+	if err := fp.ClearSkipPersistent(ctx, path); err != nil {
 		log.Printf("clearing persisted skip cache for %s: %v", path, err)
 	}
-	return work
 }
 
-func (fp *Processor) ClearSkipInMemory(path string) int {
+func (fp *Processor) ClearSkipInMemory(path string) {
 	base, _, _ := strings.Cut(path, sessionwrite.SourceHashSkipMarker)
 	fp.Failures.Clear(base)
 	if _, suffix := SplitProviderSkipCachePath(base); suffix == "" {
@@ -419,24 +416,23 @@ func (fp *Processor) ClearSkipInMemory(path string) int {
 	failurePath, _ := SplitProviderSkipCachePath(base)
 	delete(fp.PiebaldFailureMemo, failurePath)
 	before := len(fp.Writer.SkipCache)
-	work := fp.Writer.RemoveSkipHashSiblingsLocked(path)
+	fp.Writer.RemoveSkipHashSiblingsLocked(path)
 	delete(fp.Writer.SkipCache, path)
 	delete(fp.Writer.SkipFingerprints, path)
 	legacyPath := legacyProviderSkipCacheKey(path)
 	if legacyPath != "" {
-		work += fp.Writer.RemoveSkipHashSiblingsLocked(legacyPath)
+		fp.Writer.RemoveSkipHashSiblingsLocked(legacyPath)
 		delete(fp.Writer.SkipCache, legacyPath)
 		delete(fp.Writer.SkipFingerprints, legacyPath)
 	}
 	fp.Writer.SkipCacheDirty = fp.Writer.SkipCacheDirty || len(fp.Writer.SkipCache) != before
-	return work
 }
 
-func (fp *Processor) ClearSkipPersistent(ctx context.Context, path string) (int, error) {
-	work := fp.ClearSkipInMemory(path)
+func (fp *Processor) ClearSkipPersistent(ctx context.Context, path string) error {
+	fp.ClearSkipInMemory(path)
 	legacyPath := legacyProviderSkipCacheKey(path)
 	if fp.Ephemeral {
-		return work, nil
+		return nil
 	}
 	base, _, _ := strings.Cut(path, sessionwrite.SourceHashSkipMarker)
 	err := fp.Writer.DB.DeleteSkippedFileAndPrefix(ctx,
@@ -448,7 +444,7 @@ func (fp *Processor) ClearSkipPersistent(ctx context.Context, path string) (int,
 			legacyBase, legacyBase+sessionwrite.SourceHashSkipMarker,
 		))
 	}
-	return work, err
+	return err
 }
 
 // PersistSkipCache writes the in-memory skip cache to the

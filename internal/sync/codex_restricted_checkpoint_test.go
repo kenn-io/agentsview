@@ -36,7 +36,7 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex_cli_rs", "2024-01-01T10:00:00Z"),
 				testjsonl.CodexTurnContextJSON("gpt-5.4", "2024-01-01T10:00:01Z"),
-				testjsonl.CodexMsgJSON("user", strings.Repeat("x", 2<<20), "2024-01-01T10:00:02Z"),
+				testjsonl.CodexMsgJSON("user", strings.Repeat("x", 4<<10), "2024-01-01T10:00:02Z"),
 			)), 0o644))
 			database := openTestDB(t)
 			database.SetArchiveContent(content)

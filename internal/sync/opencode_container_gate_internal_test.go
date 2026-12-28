@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser/sourceset"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -571,12 +573,15 @@ func TestOpenCodeDigestListingForm(t *testing.T) {
 	})
 
 	t.Run("interleaved quick-sync groups span pages", func(t *testing.T) {
+		pageSize := sourceset.StoredMemberFreshnessPageSize
+		t.Cleanup(func() { sourceset.StoredMemberFreshnessPageSize = pageSize })
+		sourceset.StoredMemberFreshnessPageSize = 2
 		archive := openTestDB(t)
 		root := t.TempDir()
 		states := make(map[string]parser.SQLiteContainerState)
 		var files []parser.DiscoveredFile
 		require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-			for i := range 513 {
+			for i := range 3 {
 				for _, agent := range []parser.AgentType{parser.AgentOpenCode, parser.AgentMiMoCode} {
 					container := filepath.Join(root, sourcefile.OpenCodeFormatDBName(agent))
 					states[container] = parser.SQLiteContainerState{DBInode: 1, DBDevice: 1}

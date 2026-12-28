@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strconv"
 	"testing"
 
@@ -32,21 +31,32 @@ func requireNoStagedGCGuards(t *testing.T) {
 			"processFile result with releaseStaged and a worker job with releaseAll")
 }
 
+// recordGCTargets replaces the process GC target with a recorded one that
+// starts at current. The caller must not run in parallel.
+func recordGCTargets(t *testing.T, current int) *[]int {
+	t.Helper()
+	var targets []int
+	original := sessionwrite.SetGCPercent
+	t.Cleanup(func() { sessionwrite.SetGCPercent = original })
+	sessionwrite.SetGCPercent = func(percent int) int {
+		previous := current
+		current = percent
+		targets = append(targets, percent)
+		return previous
+	}
+	return &targets
+}
+
 func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
 	requireNoStagedGCGuards(t)
 	dir := t.TempDir()
 	sink, err := sessionwrite.NewCodexStagingSink(t.Context(), dir, nil)
 	require.NoError(t, err)
 
-	// SetGCPercent(-1) disables GC rather than querying it on this
-	// toolchain, so drive the restore check with an explicit baseline and
-	// read each transition from SetGCPercent's return value.
-	debug.SetGCPercent(200)
-	t.Cleanup(func() { debug.SetGCPercent(100) })
+	targets := recordGCTargets(t, 200)
 	guard := sessionwrite.BeginStagedColdSync()
 	t.Cleanup(guard)
-	require.Equal(t, sessionwrite.StagedColdSyncGCPercent,
-		debug.SetGCPercent(sessionwrite.StagedColdSyncGCPercent),
+	require.Equal(t, []int{sessionwrite.StagedColdSyncGCPercent}, *targets,
 		"the staged parse must lower the GC target")
 
 	results := make(chan FileResult, 1)
@@ -56,7 +66,7 @@ func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
 	}
 	DrainFileResults(results, 1)
 
-	require.Equal(t, 200, debug.SetGCPercent(200),
+	require.Equal(t, []int{sessionwrite.StagedColdSyncGCPercent, 200}, *targets,
 		"draining must restore the process GC target")
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -71,8 +81,7 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 	})
 	t.Cleanup(engine.Close)
 	dir := t.TempDir()
-	previousGC := debug.SetGCPercent(200)
-	t.Cleanup(func() { debug.SetGCPercent(previousGC) })
+	targets := recordGCTargets(t, 200)
 	results := make(chan FileResult, 2)
 	for _, id := range []string{"pending", "received"} {
 		sink, err := sessionwrite.NewCodexStagingSink(t.Context(), dir, nil)
@@ -102,7 +111,7 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 	)
 	assert.True(t, stats.Aborted)
 	assert.Zero(t, stats.Synced)
-	assert.Equal(t, 200, debug.SetGCPercent(200),
+	assert.Equal(t, []int{sessionwrite.StagedColdSyncGCPercent, 200}, *targets,
 		"cancelling must release both staged GC guards")
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)

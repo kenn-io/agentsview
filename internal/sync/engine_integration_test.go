@@ -1868,7 +1868,8 @@ func TestReconcileWatchRootsTombstonesSessionsBelowDeletedRoot(t *testing.T) {
 
 func TestReconcileWatchRootsFullNilTombstonesEveryConfiguredLocalRoot(t *testing.T) {
 	t.Parallel()
-	for _, total := range []int{3, 300} {
+	// The larger case has a missing source on the second reconciliation page.
+	for _, total := range []int{3, sync.PageSizeForTest + 1} {
 		t.Run(fmt.Sprintf("sessions-%d", total), func(t *testing.T) {
 			t.Parallel()
 			env := syncenv.SetupAgent(t, parser.AgentClaude)
@@ -1892,9 +1893,10 @@ func TestReconcileWatchRootsFullNilTombstonesEveryConfiguredLocalRoot(t *testing
 			require.NoError(t, err)
 			require.NotNil(t, kept, "the one retained local source must stay active")
 			for i := 1; i < total; i++ {
-				gone, err := env.DB.GetSession(t.Context(), fmt.Sprintf("full-%03d", i))
+				gone, err := env.DB.GetSessionFull(t.Context(), fmt.Sprintf("full-%03d", i))
 				require.NoError(t, err)
-				assert.NotNil(t, gone, "full reconciliation keeps missing source %d browsable", i)
+				require.NotNil(t, gone, "full reconciliation keeps missing source %d browsable", i)
+				assert.NotNil(t, gone.SourceMissingAt, "missing source %d must be marked", i)
 			}
 		})
 	}

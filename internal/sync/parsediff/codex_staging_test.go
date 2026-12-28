@@ -3,6 +3,8 @@ package parsediff
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -28,13 +30,14 @@ func TestParseDiffLargeCodexDoesNotStagePlaceholders(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		Machine: "local",
+		Machine:                  "local",
+		StagedCodexParseMinBytes: 1,
 	})
 	t.Cleanup(diff.Close)
 	report, err := Run(t.Context(), diff, Options{
 		Agents: []parser.AgentType{parser.AgentCodex},
 	})
 	require.NoError(t, err)
-	require.Zero(t, report.Totals.Changed,
+	assert.Equal(t, Totals{Examined: 1, Identical: 1}, report.Totals,
 		"parse-diff must compare real content, not staged placeholders")
 }

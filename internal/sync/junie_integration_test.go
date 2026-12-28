@@ -342,7 +342,7 @@ func TestSyncJuniePartialAndTitleOnlyRewrites(t *testing.T) {
 
 func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 	t.Parallel()
-	for _, sessionCount := range []int{2, 128} {
+	for _, sessionCount := range []int{2, PageSizeForTest + 1} {
 		t.Run(fmt.Sprintf("sessions-%d", sessionCount), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()

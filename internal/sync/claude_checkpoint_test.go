@@ -368,7 +368,7 @@ func TestClaudeCheckpointRestrictedArchives(t *testing.T) {
 			fx := newEngineFixture(t)
 			t.Cleanup(fx.engine.Close)
 			fx.db.SetArchiveContent(content)
-			path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", strings.Repeat("x", 2<<20))
+			path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", strings.Repeat("x", 4<<10))
 			require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
 			claudeCheckpointAppend(t, fx, path, "bootstrap", "a")
 			requireClaudeCheckpointHash(t, fx, path)

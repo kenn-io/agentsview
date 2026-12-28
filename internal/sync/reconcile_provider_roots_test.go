@@ -97,7 +97,9 @@ func TestReconcileProviderRootsDoesNotExpandAcrossProviders(t *testing.T) {
 		aiderIDs = append(aiderIDs, id)
 		aiderPaths = append(aiderPaths, path)
 	}
-	claudeIDs := writeClaudeCorpus(t, claudeDir, 100)
+	// One more Claude source than Aider sources, so rehydrating them breaks the
+	// bound below.
+	claudeIDs := writeClaudeCorpus(t, claudeDir, aiderCount+1)
 
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -237,6 +238,9 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 }
 
 func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
+	pageSize := db.SubagentParentRepairPageSize
+	t.Cleanup(func() { db.SubagentParentRepairPageSize = pageSize })
+	db.SubagentParentRepairPageSize = 2
 	for _, failSecond := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fail_second_%t", failSecond), func(t *testing.T) {
 			ctx := t.Context()
@@ -248,7 +252,7 @@ func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "parent", Agent: "claude", Project: "project", Machine: "local"}))
 			var ids []string
 			var calls []db.ToolCall
-			for i := range 251 {
+			for i := range 3 {
 				id := fmt.Sprintf("child-%03d", i)
 				ids = append(ids, id)
 				calls = append(calls, db.ToolCall{ToolName: "Agent", Category: "Task", SubagentSessionID: id})
@@ -259,6 +263,8 @@ func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 			var repairing bool
 			var attempts int
 			localDone := make(chan error, 1)
+			var localWrote atomic.Bool
+			localWroteBeforeLastPage := false
 			turnCtx := WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
 				if repairing {
 					attempts++
@@ -273,10 +279,14 @@ func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 				if p.Detail == finalizingParentRepairDetail {
 					repairing = true
 				}
-				if p.Detail == finalizingParentRepairDetail && p.SessionsDone == 250 {
+				if p.Detail == finalizingParentRepairDetail && p.SessionsDone == 3 {
+					localWroteBeforeLastPage = localWrote.Load()
+				}
+				if p.Detail == finalizingParentRepairDetail && p.SessionsDone == 2 {
 					go func() {
 						localDone <- owner.RunExclusive(func() error {
 							_, err := database.InsertInsight(ctx, db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+							localWrote.Store(err == nil)
 							return err
 						})
 					}()
@@ -296,14 +306,15 @@ func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 			case err := <-localDone:
 				require.NoError(t, err)
 			case <-time.After(10 * time.Second):
-				require.FailNow(t, "local write did not run between repair pages")
+				require.FailNow(t, "local write did not finish")
 			}
 			if failSecond {
 				require.NotZero(t, stats.Failed)
 				return
 			}
 			require.Zero(t, stats.Failed)
-			for _, id := range []string{ids[0], ids[250]} {
+			require.True(t, localWroteBeforeLastPage, "local write must run between repair pages")
+			for _, id := range []string{ids[0], ids[2]} {
 				child, err := database.GetSession(ctx, id)
 				require.NoError(t, err)
 				require.NotNil(t, child.ParentSessionID)
