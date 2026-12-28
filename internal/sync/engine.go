@@ -12344,13 +12344,6 @@ type writeBatchOutcome struct {
 	resolved []bool
 }
 
-func (o *writeBatchOutcome) markPreserved(i int) {
-	if o.preserved == nil {
-		o.preserved = make([]bool, len(o.written))
-	}
-	o.preserved[i] = true
-}
-
 type skipCacheWrite struct {
 	agent             parser.AgentType
 	key               string
@@ -12778,9 +12771,6 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.cwdFiltered += written.cwdFiltered
 			outcome.written[i] = written.written[0]
 			outcome.resolved[i] = written.resolved[0]
-			if len(written.preserved) > 0 {
-				outcome.markPreserved(i)
-			}
 			if written.err != nil {
 				outcome.err = errors.Join(outcome.err, written.err)
 			}
@@ -12796,9 +12786,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		}
 		if verdict != sessionWriteOK {
 			switch verdict {
-			case sessionWritePreservedFromArchive:
-				outcome.markPreserved(i)
-			case sessionWriteOK, sessionWritePreserved:
+			case sessionWriteOK, sessionWritePreserved, sessionWritePreservedFromArchive:
 			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
 			case sessionWriteLongerCopyKept:
@@ -13468,9 +13456,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
 	var prior *ingest.PriorSession
-	// QwenPaw merges retained rows and records its source version even on a clear.
-	empty := agent != parser.AgentQwenPaw && ingest.IsEmptiedTranscript(candidate)
-	if candidate.Parsed.Session.KeepStoredGroupKey || empty {
+	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) {
 		store := e.historyStore()
 		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
@@ -13478,9 +13464,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 		}
 		if stored != nil {
 			prior = &ingest.PriorSession{Session: *stored}
-			if stored.MessageCount > 0 && empty {
-				return ingest.ReconcileProviderHistory(ctx, candidate, prior, options)
-			}
 		}
 	}
 	if ingest.RestoresPersistedToolResults(
@@ -13657,7 +13640,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 	case ingest.HistoryPreserve:
 		log.Printf(
 			"preserve %s %s: reparse looks incomplete relative to archived transcript (%d stored messages, %d parsed messages)",
-			agent, candidate.Session.ID, len(prior.Messages), len(candidate.Messages),
+			agent, candidate.Session.ID, prior.Session.MessageCount, len(candidate.Messages),
 		)
 	case ingest.HistoryMerge:
 		log.Printf(
@@ -13818,8 +13801,9 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 	ctx context.Context, batch []pendingWrite, forceReplace bool,
 ) writeBatchOutcome {
 	outcome := writeBatchOutcome{
-		written:  make([]bool, len(batch)),
-		resolved: make([]bool, len(batch)),
+		written:   make([]bool, len(batch)),
+		resolved:  make([]bool, len(batch)),
+		preserved: make([]bool, len(batch)),
 	}
 	writes := make([]db.SessionBatchWrite, 0, len(batch))
 	pendingIndexes := make([]int, 0, len(batch))
@@ -14166,7 +14150,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			if item.verdict != sessionWriteOK {
 				switch item.verdict {
 				case sessionWritePreservedFromArchive:
-					outcome.markPreserved(pendingIndex)
+					outcome.preserved[pendingIndex] = true
 				case sessionWriteOK, sessionWritePreserved:
 				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++

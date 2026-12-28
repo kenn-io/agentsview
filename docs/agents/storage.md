@@ -536,8 +536,7 @@ reports truncation, omitted fork branches are not tombstoned as source-missing.
 Keep archived messages when a transcript parses to no messages, even if the
 file grew. Count withdrawn messages as present. Factory and CodeBuddy allow
 empty replacements. Grok agent-host files follow their own history rules.
-Honor explicit rollbacks in the Hermes database. QwenPaw merges saved
-messages even when its new context is empty.
+Honor explicit rollbacks in the Hermes database.
 
 On refill, Claude and Codex can replace the saved transcript. Gemini, Pi, and
 OMP can append messages after the saved message count. A local Codex fork
