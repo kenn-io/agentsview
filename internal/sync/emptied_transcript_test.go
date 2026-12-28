@@ -9,11 +9,39 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func TestEmptiedTranscriptUsageOnly(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := setupSingleAgentTestEnv(t, parser.AgentGemini)
+	env.db.SetArchiveContent(config.ArchiveContentUsage)
+	const id = "22222222-2222-4222-8222-222222222222"
+	write := func(messages []map[string]any) string {
+		return env.writeGeminiSession(t, "tmp/abcdef1234567890/chats/session-001.json", testjsonl.GeminiSessionJSON(id, "abcdef1234567890", tsEarly, tsEarly, messages))
+	}
+	path := write([]map[string]any{testjsonl.GeminiUserMsg("m1", tsEarly, "hello")})
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
+	messages, err := env.db.GetAllMessages(ctx, "gemini:"+id)
+	require.NoError(t, err)
+	require.Empty(t, messages)
+	check := func() {
+		t.Helper()
+		s, err := env.db.GetSessionFull(ctx, "gemini:"+id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		require.Equal(t, 1, s.MessageCount)
+	}
+	check()
+	write([]map[string]any{})
+	env.engine.SyncPaths([]string{path})
+	check()
+}
 
 func TestEmptiedTranscript(t *testing.T) {
 	t.Parallel()

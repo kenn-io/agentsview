@@ -120,7 +120,13 @@ func ReconcileProviderHistory(
 		return mergeQwenPawHistory(ctx, candidate, prior, options)
 	}
 	if IsEmptiedTranscript(candidate) {
-		if err := prior.loadMessages(ctx); err != nil || len(prior.Messages) > 0 {
+		// Usage-only archives can retain counts without message rows.
+		emptied := candidate.Session.MessageCount == 0 && prior.Session.MessageCount > 0
+		var err error
+		if !emptied {
+			err = prior.loadMessages(ctx)
+		}
+		if emptied || err != nil || len(prior.Messages) > 0 {
 			result.Candidate.Session, result.Candidate.Messages = prior.Session, prior.Messages
 			result.Action, result.PriorContributed = HistoryPreserve, true
 			return result, cmp.Or(err, ctx.Err())

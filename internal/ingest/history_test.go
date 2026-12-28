@@ -1414,7 +1414,8 @@ func TestReconcileEmptiedTranscript(t *testing.T) {
 			prior := &ingest.PriorSession{Session: db.Session{MessageCount: tc.count}}
 			prior.LoadMessages = func(context.Context) ([]db.Message, error) {
 				require.Nil(t, tc.fork)
-				return make([]db.Message, tc.count), nil
+				require.Zero(t, tc.count, "the saved count already proves the transcript was emptied")
+				return nil, nil
 			}
 			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
 			require.NoError(t, err)
