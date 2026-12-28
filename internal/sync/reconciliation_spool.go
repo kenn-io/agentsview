@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const maxReconciliationSourceStateBytes = 4096
@@ -48,28 +48,6 @@ type reconciliationCursor struct {
 	Identity string
 }
 
-// ReconciliationMetrics reports the largest bounded batches retained while a
-// watcher-forced reconciliation was running.
-type ReconciliationMetrics struct {
-	MaxSpoolPageRows             int
-	MaxNonAuthoritativeScopeRows int
-	MaxProviderBuffered          int
-	MaxRehydratedSources         int
-	MaxWorkerResults             int
-	MaxPendingWrites             int
-	ExcludedRemoteRoots          int
-	GlobalLinkPasses             int
-	MaxProviderRetainedBytes     int64
-	SharedContainerScans         int
-	OpenCodeSQLiteParses         int
-	// CodexReplacementIndexBuilds counts uuid-to-path replacement index
-	// builds during missing-path tombstoning. A streamed pass answers
-	// replacement lookups from its discovery spool, so this stays zero;
-	// only a spool-less pass builds the fallback index, at most once
-	// regardless of how many Codex sources vanished.
-	CodexReplacementIndexBuilds int
-}
-
 type reconciliationSpool struct {
 	path string
 	db   *sql.DB
@@ -80,7 +58,7 @@ type reconciliationSpool struct {
 	lastAddWon        bool
 	lastAddReplaced   reconciliationCandidate
 	lastAddReplacedOK bool
-	metrics           ReconciliationMetrics
+	metrics           sessionwrite.ReconciliationMetrics
 }
 
 type reconciliationSpoolStore interface {
@@ -95,7 +73,7 @@ type reconciliationSpoolStore interface {
 	Count(context.Context) (int, error)
 	LastAddWon() bool
 	LastAddReplaced() (reconciliationCandidate, bool)
-	Metrics() ReconciliationMetrics
+	Metrics() sessionwrite.ReconciliationMetrics
 	CloseAndRemove(ctx context.Context) error
 }
 
@@ -216,7 +194,7 @@ func newReconciliationSpool(ctx context.Context, archivePath string) (*reconcili
 		return nil, fmt.Errorf("secure reconciliation spool: %w", err)
 	}
 
-	dsn := sqliteScratchDSN(path)
+	dsn := sessionwrite.SqliteScratchDSN(path)
 	database, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		_ = os.Remove(path)
@@ -229,31 +207,6 @@ func newReconciliationSpool(ctx context.Context, archivePath string) (*reconcili
 		return nil, err
 	}
 	return spool, nil
-}
-
-// sqliteScratchDSN reuses compiled SQL across a parse or reconciliation pass.
-func sqliteScratchDSN(path string) string {
-	var uri string
-	switch {
-	case windowsDrivePath(path):
-		slashPath := "/" + strings.ReplaceAll(path, `\`, "/")
-		uri = "file:" + (&url.URL{Path: slashPath}).EscapedPath()
-	case strings.HasPrefix(path, `\\`):
-		// SQLite rejects non-local file URI authorities unless built with
-		// SQLITE_ALLOW_URI_AUTHORITY. The ordinary Windows filename preserves
-		// UNC semantics without requiring that optional compile-time feature.
-		uri = path
-	default:
-		uri = "file:" + (&url.URL{Path: path}).EscapedPath()
-	}
-	return uri + "?_stmt_cache_size=64"
-}
-
-func windowsDrivePath(path string) bool {
-	if len(path) < 3 || path[1] != ':' || (path[2] != '\\' && path[2] != '/') {
-		return false
-	}
-	return path[0] >= 'A' && path[0] <= 'Z' || path[0] >= 'a' && path[0] <= 'z'
 }
 
 func (spool *reconciliationSpool) initialize(ctx context.Context) error {
@@ -365,14 +318,14 @@ func reconciliationExclusionPath(ctx context.Context, path string) (string, erro
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if isWindowsPath(path) {
-		return canonicalReconciliationPath(path), nil
+	if sessionwrite.IsWindowsPath(path) {
+		return sessionwrite.CanonicalReconciliationPath(path), nil
 	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return "", fmt.Errorf("resolve reconciliation exclusion path %q: %w", path, err)
 	}
-	return canonicalReconciliationPath(absolute), nil
+	return sessionwrite.CanonicalReconciliationPath(absolute), nil
 }
 
 func (spool *reconciliationSpool) queryNonAuthoritativeScope(
@@ -600,7 +553,7 @@ func (spool *reconciliationSpool) seal(ctx context.Context) error {
 	return nil
 }
 
-func (spool *reconciliationSpool) Metrics() ReconciliationMetrics {
+func (spool *reconciliationSpool) Metrics() sessionwrite.ReconciliationMetrics {
 	spool.mu.Lock()
 	defer spool.mu.Unlock()
 	return spool.metrics

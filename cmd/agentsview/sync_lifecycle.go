@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -33,7 +34,7 @@ func completeWorkerStartupReconciliation(
 	workerStats syncpkg.SyncStats,
 	retainLinks func(bool),
 	reconciler startupReconciler,
-	queueRetry func(syncpkg.WatchBatch) bool,
+	queueRetry func(filewatch.WatchBatch) bool,
 	record func(syncpkg.SyncStats, error),
 ) {
 	started := time.Now()

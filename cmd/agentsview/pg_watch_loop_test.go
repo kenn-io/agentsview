@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/kit/stacktest"
 )
 
@@ -21,13 +21,13 @@ import (
 func newTestLoop(push func(context.Context, pushReason) error) (
 	*pushLoop, chan time.Time, chan time.Time,
 ) {
-	return newBatchTestLoop(func(ctx context.Context, reason pushReason, _ *syncpkg.WatchBatch) error {
+	return newBatchTestLoop(func(ctx context.Context, reason pushReason, _ *filewatch.WatchBatch) error {
 		return push(ctx, reason)
 	})
 }
 
 func newBatchTestLoop(
-	push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+	push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 ) (*pushLoop, chan time.Time, chan time.Time) {
 	fire := make(chan time.Time, 1)
 	floor := make(chan time.Time, 1)
@@ -56,17 +56,17 @@ func receivePushLoopValue[T any](t *testing.T, values <-chan T) T {
 
 func TestPushLoopBatchCoalescesUnion(t *testing.T) {
 	t.Parallel()
-	pushed := make(chan *syncpkg.WatchBatch, 1)
+	pushed := make(chan *filewatch.WatchBatch, 1)
 	loop, fire, _ := newBatchTestLoop(func(
-		_ context.Context, _ pushReason, batch *syncpkg.WatchBatch,
+		_ context.Context, _ pushReason, batch *filewatch.WatchBatch,
 	) error {
 		pushed <- batch
 		return nil
 	})
 	go loop.Run(t.Context())
 
-	loop.NotifyBatch(syncpkg.WatchBatch{Paths: []string{"/sessions/b", "/sessions/a"}})
-	loop.NotifyBatch(syncpkg.WatchBatch{Paths: []string{"/sessions/a", "/sessions/c"}})
+	loop.NotifyBatch(filewatch.WatchBatch{Paths: []string{"/sessions/b", "/sessions/a"}})
+	loop.NotifyBatch(filewatch.WatchBatch{Paths: []string{"/sessions/a", "/sessions/c"}})
 	fire <- time.Now()
 
 	batch := receivePushLoopValue(t, pushed)
@@ -76,16 +76,16 @@ func TestPushLoopBatchCoalescesUnion(t *testing.T) {
 
 func TestPushLoopUnscopedDirtySupersedesPendingBatch(t *testing.T) {
 	t.Parallel()
-	pushed := make(chan *syncpkg.WatchBatch, 1)
+	pushed := make(chan *filewatch.WatchBatch, 1)
 	loop, fire, _ := newBatchTestLoop(func(
-		_ context.Context, _ pushReason, batch *syncpkg.WatchBatch,
+		_ context.Context, _ pushReason, batch *filewatch.WatchBatch,
 	) error {
 		pushed <- batch
 		return nil
 	})
 	go loop.Run(t.Context())
 
-	loop.NotifyBatch(syncpkg.WatchBatch{Paths: []string{"/sessions/changed"}})
+	loop.NotifyBatch(filewatch.WatchBatch{Paths: []string{"/sessions/changed"}})
 	loop.NotifyDirty()
 	fire <- time.Now()
 
@@ -96,13 +96,13 @@ func TestPushLoopIntervalTaskSupersedesPendingBatchAndLeavesLaterBatchQueued(t *
 	t.Parallel()
 	type attempt struct {
 		reason pushReason
-		batch  *syncpkg.WatchBatch
+		batch  *filewatch.WatchBatch
 	}
 	attempts := make(chan attempt, 2)
 	intervalStarted := make(chan struct{})
 	releaseInterval := make(chan struct{})
 	loop, fire, floor := newBatchTestLoop(func(
-		_ context.Context, reason pushReason, batch *syncpkg.WatchBatch,
+		_ context.Context, reason pushReason, batch *filewatch.WatchBatch,
 	) error {
 		attempts <- attempt{reason: reason, batch: batch}
 		if reason == reasonInterval {
@@ -113,7 +113,7 @@ func TestPushLoopIntervalTaskSupersedesPendingBatchAndLeavesLaterBatchQueued(t *
 	})
 	go loop.Run(t.Context())
 
-	covered := loop.NotifyBatchWithAck(syncpkg.WatchBatch{
+	covered := loop.NotifyBatchWithAck(filewatch.WatchBatch{
 		Paths: []string{"/sessions/before-interval"},
 	})
 	floor <- time.Now()
@@ -123,7 +123,7 @@ func TestPushLoopIntervalTaskSupersedesPendingBatchAndLeavesLaterBatchQueued(t *
 	assert.Nil(t, interval.batch)
 	<-intervalStarted
 
-	later := loop.NotifyBatchWithAck(syncpkg.WatchBatch{
+	later := loop.NotifyBatchWithAck(filewatch.WatchBatch{
 		Paths: []string{"/sessions/after-interval"},
 	})
 	close(releaseInterval)
@@ -141,12 +141,12 @@ func TestPushLoopFailedIntervalTaskRetriesUnscopedBeforeLaterBatch(t *testing.T)
 	t.Parallel()
 	type attempt struct {
 		reason pushReason
-		batch  *syncpkg.WatchBatch
+		batch  *filewatch.WatchBatch
 	}
 	attempts := make(chan attempt, 3)
 	pushCount := 0
 	loop, fire, floor := newBatchTestLoop(func(
-		_ context.Context, reason pushReason, batch *syncpkg.WatchBatch,
+		_ context.Context, reason pushReason, batch *filewatch.WatchBatch,
 	) error {
 		pushCount++
 		attempts <- attempt{reason: reason, batch: batch}
@@ -157,7 +157,7 @@ func TestPushLoopFailedIntervalTaskRetriesUnscopedBeforeLaterBatch(t *testing.T)
 	})
 	go loop.Run(t.Context())
 
-	covered := loop.NotifyBatchWithAck(syncpkg.WatchBatch{
+	covered := loop.NotifyBatchWithAck(filewatch.WatchBatch{
 		Paths: []string{"/sessions/before-interval"},
 	})
 	floor <- time.Now()
@@ -165,7 +165,7 @@ func TestPushLoopFailedIntervalTaskRetriesUnscopedBeforeLaterBatch(t *testing.T)
 	assert.Equal(t, reasonInterval, first.reason)
 	assert.Nil(t, first.batch)
 
-	later := loop.NotifyBatchWithAck(syncpkg.WatchBatch{
+	later := loop.NotifyBatchWithAck(filewatch.WatchBatch{
 		Paths: []string{"/sessions/after-interval"},
 	})
 	fire <- time.Now()
@@ -184,11 +184,11 @@ func TestPushLoopFailedIntervalTaskRetriesUnscopedBeforeLaterBatch(t *testing.T)
 
 func TestPushLoopFailedBatchRestoresAndMergesConcurrentArrival(t *testing.T) {
 	t.Parallel()
-	attempts := make(chan *syncpkg.WatchBatch, 2)
+	attempts := make(chan *filewatch.WatchBatch, 2)
 	releaseFirst := make(chan struct{})
 	call := 0
 	loop, fire, _ := newBatchTestLoop(func(
-		_ context.Context, _ pushReason, batch *syncpkg.WatchBatch,
+		_ context.Context, _ pushReason, batch *filewatch.WatchBatch,
 	) error {
 		call++
 		attempts <- batch
@@ -200,12 +200,12 @@ func TestPushLoopFailedBatchRestoresAndMergesConcurrentArrival(t *testing.T) {
 	})
 	go loop.Run(t.Context())
 
-	loop.NotifyBatch(syncpkg.WatchBatch{Paths: []string{"/sessions/first"}})
+	loop.NotifyBatch(filewatch.WatchBatch{Paths: []string{"/sessions/first"}})
 	fire <- time.Now()
 	first := receivePushLoopValue(t, attempts)
 	require.NotNil(t, first)
 	assert.Equal(t, []string{"/sessions/first"}, first.Paths)
-	loop.NotifyBatch(syncpkg.WatchBatch{Paths: []string{"/sessions/second"}})
+	loop.NotifyBatch(filewatch.WatchBatch{Paths: []string{"/sessions/second"}})
 	close(releaseFirst)
 	fire <- time.Now()
 
@@ -216,10 +216,10 @@ func TestPushLoopFailedBatchRestoresAndMergesConcurrentArrival(t *testing.T) {
 
 func TestPushLoopOverflowBatchSurvivesRetry(t *testing.T) {
 	t.Parallel()
-	attempts := make(chan *syncpkg.WatchBatch, 2)
+	attempts := make(chan *filewatch.WatchBatch, 2)
 	call := 0
 	loop, fire, _ := newBatchTestLoop(func(
-		_ context.Context, _ pushReason, batch *syncpkg.WatchBatch,
+		_ context.Context, _ pushReason, batch *filewatch.WatchBatch,
 	) error {
 		call++
 		attempts <- batch
@@ -230,33 +230,33 @@ func TestPushLoopOverflowBatchSurvivesRetry(t *testing.T) {
 	})
 	go loop.Run(t.Context())
 
-	loop.NotifyBatch(syncpkg.WatchBatch{Paths: []string{
+	loop.NotifyBatch(filewatch.WatchBatch{Paths: []string{
 		"/sessions/" + strings.Repeat("x", 2<<20),
 	}})
 	fire <- time.Now()
 	first := receivePushLoopValue(t, attempts)
-	assert.Equal(t, &syncpkg.WatchBatch{FullSync: true, LostEvents: true, Reasons: 2}, first)
+	assert.Equal(t, &filewatch.WatchBatch{FullSync: true, LostEvents: true, Reasons: 2}, first)
 	fire <- time.Now()
 	second := receivePushLoopValue(t, attempts)
-	assert.Equal(t, &syncpkg.WatchBatch{FullSync: true, LostEvents: true, Reasons: 2}, second)
+	assert.Equal(t, &filewatch.WatchBatch{FullSync: true, LostEvents: true, Reasons: 2}, second)
 }
 
 func TestPushLoopShutdownFlushClaimsPendingBatch(t *testing.T) {
 	t.Parallel()
 	type attempt struct {
 		reason pushReason
-		batch  *syncpkg.WatchBatch
+		batch  *filewatch.WatchBatch
 	}
 	pushed := make(chan attempt, 1)
 	loop, _, _ := newBatchTestLoop(func(
-		_ context.Context, reason pushReason, batch *syncpkg.WatchBatch,
+		_ context.Context, reason pushReason, batch *filewatch.WatchBatch,
 	) error {
 		pushed <- attempt{reason: reason, batch: batch}
 		return nil
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	go loop.Run(ctx)
-	loop.NotifyBatch(syncpkg.WatchBatch{Paths: []string{"/sessions/final"}})
+	loop.NotifyBatch(filewatch.WatchBatch{Paths: []string{"/sessions/final"}})
 	cancel()
 
 	got := receivePushLoopValue(t, pushed)
@@ -280,12 +280,12 @@ func TestPushLoopBatchPromotionLogContainsOnlyAggregateReason(t *testing.T) {
 	})
 
 	loop, _, _ := newBatchTestLoop(func(
-		context.Context, pushReason, *syncpkg.WatchBatch,
+		context.Context, pushReason, *filewatch.WatchBatch,
 	) error {
 		return nil
 	})
 	secretPath := "/sessions/private-name-" + strings.Repeat("x", 2<<20)
-	loop.NotifyBatch(syncpkg.WatchBatch{Paths: []string{secretPath}})
+	loop.NotifyBatch(filewatch.WatchBatch{Paths: []string{secretPath}})
 
 	assert.Contains(t, output.String(), "reason=byte_limit")
 	assert.Contains(t, output.String(), "promotion_count=1")
@@ -451,12 +451,12 @@ func TestPushLoop_RunWithWakeQueuesChange(t *testing.T) {
 			floor:    make(chan time.Time),
 			after:    time.After,
 			push: func(
-				_ context.Context, reason pushReason, _ *syncpkg.WatchBatch,
+				_ context.Context, reason pushReason, _ *filewatch.WatchBatch,
 			) error {
 				reasons = append(reasons, reason)
 				return nil
 			},
-			promotionCounts: make(map[syncpkg.WatchBatchPromotionReason]int),
+			promotionCounts: make(map[filewatch.WatchBatchPromotionReason]int),
 		}
 		go loop.RunWithWake(ctx, wake)
 
@@ -483,8 +483,8 @@ func TestPushLoop_ConsecutiveFailuresBackOffCappedAndReset(t *testing.T) {
 			dirty:           make(chan struct{}, 1),
 			floor:           make(chan time.Time),
 			after:           time.After,
-			promotionCounts: make(map[syncpkg.WatchBatchPromotionReason]int),
-			push: func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+			promotionCounts: make(map[filewatch.WatchBatchPromotionReason]int),
+			push: func(context.Context, pushReason, *filewatch.WatchBatch) error {
 				calls++
 				attempts = append(attempts, time.Since(start))
 				if calls <= 4 {
@@ -531,7 +531,7 @@ func TestPushLoop_NewPushLoopWithLabelBackoffAndCap(t *testing.T) {
 			"pg watch",
 			30*time.Second,
 			15*time.Minute,
-			func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+			func(context.Context, pushReason, *filewatch.WatchBatch) error {
 				calls++
 				attempts = append(attempts, time.Since(start))
 				if calls <= 7 {
@@ -590,7 +590,7 @@ func TestPushLoop_SlowFailureOverdueFloorTickWaitsForRetryDelay(t *testing.T) {
 				type attempt struct {
 					at     time.Duration
 					reason pushReason
-					batch  *syncpkg.WatchBatch
+					batch  *filewatch.WatchBatch
 				}
 				start := time.Now()
 				var (
@@ -599,7 +599,7 @@ func TestPushLoop_SlowFailureOverdueFloorTickWaitsForRetryDelay(t *testing.T) {
 				)
 				loop, ticker := newPushLoopWithLabel(
 					"pg watch", debounce, interval,
-					func(_ context.Context, reason pushReason, batch *syncpkg.WatchBatch) error {
+					func(_ context.Context, reason pushReason, batch *filewatch.WatchBatch) error {
 						mu.Lock()
 						attempts = append(attempts, attempt{
 							at: time.Since(start), reason: reason, batch: batch,
@@ -669,8 +669,8 @@ func TestPushLoop_FloorTickDuringBackoffQueuesPeriodicWorkUntilRetryDelay(t *tes
 			dirty:           make(chan struct{}, 1),
 			floor:           floor,
 			after:           time.After,
-			promotionCounts: make(map[syncpkg.WatchBatchPromotionReason]int),
-			push: func(_ context.Context, reason pushReason, _ *syncpkg.WatchBatch) error {
+			promotionCounts: make(map[filewatch.WatchBatchPromotionReason]int),
+			push: func(_ context.Context, reason pushReason, _ *filewatch.WatchBatch) error {
 				mu.Lock()
 				attempts = append(attempts, time.Since(start))
 				reasons = append(reasons, reason)
@@ -796,8 +796,8 @@ func TestPushLoop_FailedRetryCappedAtIntervalWhenDebounceExceedsInterval(t *test
 				dirty:           make(chan struct{}, 1),
 				floor:           make(chan time.Time),
 				after:           time.After,
-				promotionCounts: make(map[syncpkg.WatchBatchPromotionReason]int),
-				push: func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+				promotionCounts: make(map[filewatch.WatchBatchPromotionReason]int),
+				push: func(context.Context, pushReason, *filewatch.WatchBatch) error {
 					mu.Lock()
 					defer mu.Unlock()
 					attempts = append(attempts, time.Since(start))
@@ -868,7 +868,7 @@ func TestPushLoop_FailedRetryCappedAtIntervalWhenDebounceExceedsInterval(t *test
 				"pg watch",
 				time.Hour,
 				5*time.Minute,
-				func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+				func(context.Context, pushReason, *filewatch.WatchBatch) error {
 					mu.Lock()
 					defer mu.Unlock()
 					attempts = append(attempts, time.Since(start))
