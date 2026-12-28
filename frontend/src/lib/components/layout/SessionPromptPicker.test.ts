@@ -116,6 +116,15 @@ describe("SessionPromptPicker", () => {
     expect(labels()).toEqual(["Rewritten prompt"]);
   });
 
+  it("offers the delivered message that opens a session, but not later ones", async () => {
+    serve([
+      prompt(1, "Subagent completed: /root/first"),
+      prompt(2, "Subagent completed: /root/second"),
+    ]);
+    await open();
+    expect(labels()).toEqual(["Subagent completed: /root/first"]);
+  });
+
   it("offers only the prompts the transcript's filters show", async () => {
     serve([prompt(0, "Plain prompt"), prompt(1, "Run this\n```sh\nmake test\n```")]);
     await open();

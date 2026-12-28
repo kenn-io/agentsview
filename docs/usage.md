@@ -881,8 +881,14 @@ in-session search until you turn **Code blocks** back on.
 
 System boundary cards are the compact rows that mark a session continuation or
 resume, an interrupted request, a task notification, or stop hook feedback.
-Hiding **System boundaries** removes all of them without affecting the rest of
-the transcript.
+Messages that T3 Code writes into a session also show as cards: task reports,
+pull request updates, subagent and background command notices, messages from
+other agents, and scheduled prompts. Open a card to read its full text. The
+session's first prompt, any message with an image, and typed text that T3 Code
+joined to another agent's message stay user messages. Text you type while a
+scheduled prompt's turn is still starting is stored joined to that prompt, so it
+shows inside the **Scheduled prompt** card. Hiding **System boundaries** removes
+all of these cards without affecting the rest of the transcript.
 
 T3 Code writes its own agent instructions into user messages for Antigravity
 CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,

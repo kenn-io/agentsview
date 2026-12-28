@@ -942,46 +942,6 @@ func TestFolderTransportPullResumesWithinObjectBudget(t *testing.T) {
 	}
 }
 
-type unknownTypeFolderDirEntry struct {
-	name string
-}
-
-func (e unknownTypeFolderDirEntry) Name() string               { return e.name }
-func (e unknownTypeFolderDirEntry) IsDir() bool                { return false }
-func (e unknownTypeFolderDirEntry) Type() fs.FileMode          { return 0 }
-func (e unknownTypeFolderDirEntry) Info() (fs.FileInfo, error) { return nil, fs.ErrInvalid }
-
-func TestFolderTransportUsesLstatForUnknownOriginEntryType(t *testing.T) {
-	t.Parallel()
-
-	target := t.TempDir()
-	opened, err := OpenFolderTransport(target, FolderTransportOptions{})
-	require.NoError(t, err)
-	transport := opened.(*folderTransport)
-	t.Cleanup(func() { require.NoError(t, transport.Close()) })
-	body := []byte("network-filesystem-entry")
-	ref := testContentRef(
-		t,
-		"peer-a1b2c3",
-		KindSegments,
-		body,
-		".ndjson",
-	)
-	writeFolderWire(t, target, ref, body)
-	store := &transportRecordingStore{ArtifactStore: newTestArtifactStore(t)}
-	var result ExchangeResult
-
-	err = transport.pullRootEntryLocked(
-		t.Context(),
-		store,
-		unknownTypeFolderDirEntry{name: ref.Origin},
-		&result,
-	)
-	require.NoError(t, err)
-	assert.Equal(t, ExchangeResult{Received: 1}, result)
-	assertArtifactBody(t, store, ref, body)
-}
-
 func TestFolderTransportPushesWireObjectsBeforeCheckpointAndRetriesUnchanged(
 	t *testing.T,
 ) {

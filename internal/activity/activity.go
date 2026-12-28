@@ -927,21 +927,6 @@ func UsageSurvivorSelection(
 	return mask, attribution, webSearchRequests
 }
 
-// UsageSurvivorSelectionForSessions selects complete Claude snapshots across
-// all supplied rows, then limits them to the requested accounting destinations
-// before applying generic first-seen deduplication. This prevents an excluded
-// source-UUID or usage-key duplicate from suppressing an included row.
-func UsageSurvivorSelectionForSessions(
-	ctx context.Context,
-	start, end, effEnd time.Time, usage []UsageRow, sessionIDs []string,
-) (mask []bool, attribution []string, webSearchRequests []int, err error) {
-	allowed := make(map[string]struct{}, len(sessionIDs))
-	for _, id := range sessionIDs {
-		allowed[id] = struct{}{}
-	}
-	return usageSurvivorSelection(ctx, start, end, effEnd, usage, allowed)
-}
-
 func usageSurvivorSelection(
 	ctx context.Context,
 	start, end, effEnd time.Time,

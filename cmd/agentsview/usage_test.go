@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
+	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -902,6 +903,58 @@ func TestRunUsageDailyResolvesDurationSince(t *testing.T) {
 	assert.Regexp(t, `^\d{4}-\d{2}-\d{2}$`, gotFrom,
 		"duration --since should resolve to a concrete YYYY-MM-DD date")
 	assertNoLocalSessionsDB(t, dataDir)
+}
+
+// Without a daemon, a usage query syncs sessions itself. Tool output that
+// result_content_blocked_categories keeps out of the archive must stay out.
+func TestEnsureFreshDataLeavesOutBlockedToolOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rebuild bool
+	}{
+		{name: "incremental sync"},
+		{name: "full rebuild after an upgrade", rebuild: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dbtest.WriteTestFile(t, filepath.Join(root, "demo", "read-session.jsonl"), []byte(strings.Join([]string{
+				testjsonl.ClaudeUserJSON("read the file", "2026-05-20T10:00:00Z"),
+				testjsonl.ClaudeAssistantJSON([]map[string]any{{
+					"type": "tool_use", "id": "toolu_1", "name": "Read",
+					"input": map[string]any{"file_path": "/workspace/demo.txt"},
+				}}, "2026-05-20T10:00:01Z"),
+				testjsonl.ClaudeToolResultUserJSON("toolu_1", "synthetic file body", "2026-05-20T10:00:02Z"),
+			}, "\n")+"\n"))
+
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			database := dbtest.OpenTestDBAt(t, path)
+			if tc.rebuild {
+				require.NoError(t, database.Close())
+				raw, err := sql.Open("sqlite3", path)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version=%d", dbtest.FullRebuildVersion()))
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+				database = dbtest.OpenTestDBAt(t, path)
+			}
+			require.Equal(t, tc.rebuild, database.NeedsResync())
+
+			ensureFreshData(t.Context(), config.Config{
+				DataDir:                        runtimeTestDir(t),
+				AgentDirs:                      map[parser.AgentType][]string{parser.AgentClaude: {root}},
+				ResultContentBlockedCategories: []string{"Read"},
+			}, database, false)
+
+			messages, err := database.GetAllMessages(t.Context(), "read-session")
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			require.Len(t, messages[1].ToolCalls, 1)
+			call := messages[1].ToolCalls[0]
+			assert.Equal(t, "Read", call.Category)
+			assert.Empty(t, call.ResultContent)
+			assert.Equal(t, len("synthetic file body"), call.ResultContentLength)
+		})
+	}
 }
 
 func TestResolveUsageWindow(t *testing.T) {
