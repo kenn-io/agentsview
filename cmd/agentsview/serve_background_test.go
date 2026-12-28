@@ -3080,7 +3080,7 @@ func TestReplacementDoesNotRepeatWaitForServingFallback(t *testing.T) {
 	host, port := testPingServer(t)
 	createTime, ok := processCreateTimeMillis(os.Getpid())
 	require.True(t, ok)
-	writeStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+	writeStartupFallbackState(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
 	waited, err := waitForExternalServeStartupBeforeReplacement(t.Context(), dir, "", time.Second)
 	require.NoError(t, err)
 	assert.False(t, waited, "a serving fallback must advance to replacement while retaining its start lock")

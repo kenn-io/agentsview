@@ -91,7 +91,7 @@ func TestCodeBuddyChangedPaths(t *testing.T) {
 			set.Options.IncludePath = func(root, path string) bool {
 				visits++
 				assert.Equal(t, "ws_target", filepath.Base(filepath.Dir(filepath.Dir(path))))
-				return isCodeBuddySourcePath(root, path)
+				return IsCodeBuddySourcePath(root, path)
 			}
 			wsIndex := filepath.Join(filepath.Dir(filepath.Dir(index)), "index.json")
 			for _, event := range []string{"write", "remove"} {
@@ -377,13 +377,13 @@ func TestParseCodeBuddySession(t *testing.T) {
 func TestCodeBuddyPathHelpers(t *testing.T) {
 	t.Parallel()
 	validPath := filepath.Join("C:", "data", "history", "ws_123", "conv_abc", "index.json")
-	assert.True(t, isCodeBuddySourcePath("C:\\data", validPath))
+	assert.True(t, IsCodeBuddySourcePath("C:\\data", validPath))
 
 	// Invalid: not index.json
-	assert.False(t, isCodeBuddySourcePath("C:\\data", filepath.Join("C:", "data", "history", "ws_123", "conv_abc", "other.json")))
+	assert.False(t, IsCodeBuddySourcePath("C:\\data", filepath.Join("C:", "data", "history", "ws_123", "conv_abc", "other.json")))
 
 	// Invalid: workspace level index.json
-	assert.False(t, isCodeBuddySourcePath("C:\\data", filepath.Join("C:", "data", "history", "ws_123", "index.json")))
+	assert.False(t, IsCodeBuddySourcePath("C:\\data", filepath.Join("C:", "data", "history", "ws_123", "index.json")))
 
 	// Project hint & session ID
 	assert.Equal(t, "ws_123", codeBuddyProjectHintFromPath("C:\\data", validPath))
