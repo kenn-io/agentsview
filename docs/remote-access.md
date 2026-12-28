@@ -233,12 +233,16 @@ imported before. A project name that the agent recorded itself is kept. A
 session that recorded a different Git remote than its directory has now is left
 unchanged.
 
-A deleted worktree resolves only while its repository still lists it and is
-found beside or around it. Otherwise the session keeps its folder name.
-Directories without a repository are checked again when the set of unresolved
-sessions changes, or with `--full`. If AgentsView is installed on the remote's
-`PATH`, it must be new enough to support the lookup; with an older one, sessions
-sync without it.
+A deleted worktree resolves while its repository still lists it and is found
+beside or around it. After `git worktree remove`, a worktree that was kept inside
+its own repository is filed under that repository's main checkout, and any other
+keeps its folder name. A repository at the remote's home directory is never used
+for a deleted folder.
+
+Directories without a repository are checked again when a session arrives from
+another unresolved directory or with another recorded Git remote, or with
+`--full`. If AgentsView is installed on the remote's `PATH`, it must be new
+enough to support the lookup; with an older one, sessions sync without it.
 
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or

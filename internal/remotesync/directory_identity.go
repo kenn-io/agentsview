@@ -100,7 +100,7 @@ func directoryIdentityItems(
 	var items []db.RemoteOriginSessionIdentity
 	for _, session := range sessions {
 		item, ok := identities[session.Cwd]
-		if !ok || recordedAnotherRepository(session.RecordedGitRemote, item.GitRemote) {
+		if !ok || recordedAnotherRepository(session.RecordedGitRemote, item) {
 			continue
 		}
 		item.SessionID = session.SessionID
@@ -133,15 +133,19 @@ func namedAfterFolder(ctx context.Context, session db.RemoteSessionDirectory, wo
 	return false
 }
 
-// recordedAnotherRepository reports whether the directory now holds a
+// recordedAnotherRepository reports whether the directory may now hold a
 // different repository than the one the session recorded. A repository without
-// a remote does not contradict the recorded one.
-func recordedAnotherRepository(recorded, found string) bool {
+// a remote does not contradict the recorded one. One with several remotes and
+// no clear choice cannot confirm it.
+func recordedAnotherRepository(recorded string, found db.RemoteOriginSessionIdentity) bool {
 	recordedKey, ok := export.NormalizeGitRemote(recorded)
 	if !ok {
 		return false
 	}
-	foundKey, ok := export.NormalizeGitRemote(found)
+	if found.RemoteResolution == export.ProjectResolutionAmbiguous {
+		return true
+	}
+	foundKey, ok := export.NormalizeGitRemote(found.GitRemote)
 	return ok && foundKey != recordedKey
 }
 

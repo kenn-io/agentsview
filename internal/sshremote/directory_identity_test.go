@@ -190,7 +190,7 @@ func TestSSHSourceResolvesDeletedDirectories(t *testing.T) {
 	elsewhere := filepath.Join(home, "elsewhere", "t3-namesake")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "namesake", elsewhere)
 	namesake := filepath.Join(filepath.Dir(alive), "t3-namesake")
-	bare := filepath.Join(home, "shared", "widgets.git")
+	bare := filepath.Join(filepath.Dir(repo), "widgets.git") // beside the normal checkout
 	gitIn(t, home, "clone", "-q", "--bare", repo, bare)
 	gitIn(t, bare, "remote", "set-url", "origin", widgetsRemote)
 	bareAlive := filepath.Join(home, "bare", "bare-alive")
@@ -232,6 +232,40 @@ func TestSSHSourceResolvesDeletedDirectories(t *testing.T) {
 			assert.Equal(t, filepath.Base(tt.root), snapshot.WorktreeName)
 		})
 	}
+}
+
+// A deleted folder's surroundings can hold repositories it never belonged to.
+func TestSSHSourceIgnoresUnrelatedSurroundingRepositories(t *testing.T) {
+	testutil.IsolateGit(t)
+	env := newSourceEnv(t)
+	home := env.ssh.Home
+	gitIn(t, home, "init", "-q", "-b", "main")
+	gitIn(t, home, "remote", "add", "origin", "https://example.com/acme/dotfiles.git")
+	repo := widgetsRepo(t, home)
+	removed := t3Worktree(t, home, repo, "t3-removed")
+	gitIn(t, repo, "worktree", "remove", removed)
+
+	other := filepath.Join(home, "code", "gadgets")
+	gitIn(t, home, "clone", "-q", repo, other)
+	trees := filepath.Join(repo, "trees")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "mine", filepath.Join(trees, "mine"))
+	gitIn(t, other, "worktree", "add", "-q", "-b", "theirs", filepath.Join(trees, "theirs"))
+	require.NoError(t, os.RemoveAll(filepath.Join(trees, "mine")))
+
+	projects := filepath.Join(home, ".claude", "projects", "deleted")
+	inHome, besideOther := filepath.Join(projects, "home.jsonl"), filepath.Join(projects, "other.jsonl")
+	writeClaudeSessionIn(t, inHome, removed, "fix the login page")
+	writeClaudeSessionIn(t, besideOther, filepath.Join(trees, "mine"), "fix the login page")
+	_, err := env.run(t, env.source())
+	require.NoError(t, err)
+
+	session := env.sessionAt(t, inHome)
+	assert.Equal(t, "t3_removed", session.Project)
+	assert.Empty(t, env.snapshotOf(t, session).RepositoryPath)
+	assert.Empty(t, env.snapshotOf(t, session).GitRemote)
+	session = env.sessionAt(t, besideOther)
+	assert.Equal(t, "widgets", session.Project)
+	assert.Equal(t, repo, env.snapshotOf(t, session).RepositoryPath)
 }
 
 func TestSSHSourceSkipsLookupOnOlderRemote(t *testing.T) {
@@ -310,7 +344,8 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 	path := filepath.Join(env.ssh.Home, ".claude", "projects", "worktree", "wt.jsonl")
 	writeClaudeSessionIn(t, path, worktree, "fix the login page")
 	// Codex records a remote URL, which outranks an older path in a rebuild.
-	codexPath := writeCodexSessionIn(t, filepath.Join(env.ssh.Home, ".codex"), worktree)
+	codexPath := writeCodexSessionIn(t, filepath.Join(env.ssh.Home, ".codex"), filepath.Join(worktree, "cmd"), widgetsRemote)
+	require.NoError(t, os.MkdirAll(filepath.Join(worktree, "cmd"), 0o755))
 
 	env.rebuild(t)
 	session := env.sessionAt(t, path)
@@ -327,14 +362,29 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 		assert.Equal(t, repo, snapshot.RepositoryPath, path)
 		assert.Equal(t, export.WorktreeLinked, snapshot.WorktreeRelationship, path)
 	}
+	// Exports and replica pushes read the folders, not the sessions.
+	folders, err := env.database.ListProjectIdentityObservations(t.Context(), []string{"widgets"})
+	require.NoError(t, err)
+	require.NotEmpty(t, folders)
+	for _, folder := range folders {
+		assert.Equal(t, worktree, folder.RootPath)
+		assert.Equal(t, repo, folder.RepositoryPath)
+		assert.Equal(t, export.WorktreeLinked, folder.WorktreeRelationship)
+	}
 }
 
 func TestSSHSourceRebuildUsesCurrentRunLabel(t *testing.T) {
+	for name, recorded := range map[string]string{"recorded remote": widgetsRemote, "no recorded remote": ""} {
+		t.Run(name, func(t *testing.T) { testRebuildUsesCurrentRunLabel(t, recorded) })
+	}
+}
+
+func testRebuildUsesCurrentRunLabel(t *testing.T, recorded string) {
 	testutil.IsolateGit(t)
 	env := newSourceEnv(t)
 	worktree := t3Worktree(t, env.ssh.Home, widgetsRepo(t, env.ssh.Home), "t3-label")
 	runHome := filepath.Join(env.ssh.Home, ".codex", "sessions", "runs", "case", ".codex-run-v1-test")
-	path := writeCodexSessionIn(t, runHome, worktree)
+	path := writeCodexSessionIn(t, runHome, worktree, recorded)
 	label := filepath.Join(runHome, parser.CodexRunMetadataFilename)
 	for _, name := range []string{"old-label", "new-label"} {
 		writeRemoteFile(t, label, `{"label":"`+name+`"}`)
@@ -343,13 +393,16 @@ func TestSSHSourceRebuildUsesCurrentRunLabel(t *testing.T) {
 	}
 }
 
-func writeCodexSessionIn(t *testing.T, codexHome, cwd string) string {
+func writeCodexSessionIn(t *testing.T, codexHome, cwd, recordedRemote string) string {
 	t.Helper()
 	const id = "0198c0de-0000-7000-8000-00000000c0df"
 	path := filepath.Join(codexHome, "sessions", "2026", "12", "01", "rollout-2026-12-01T10-00-00-"+id+".jsonl")
+	fields := map[string]any{}
+	if recordedRemote != "" {
+		fields["git"] = map[string]any{"repository_url": recordedRemote}
+	}
 	writeRemoteFile(t, path, testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaWithFieldsJSON(id, cwd, "codex_cli_rs", "2026-12-01T10:00:00Z",
-			map[string]any{"git": map[string]any{"repository_url": widgetsRemote}}),
+		testjsonl.CodexSessionMetaWithFieldsJSON(id, cwd, "codex_cli_rs", "2026-12-01T10:00:00Z", fields),
 		testjsonl.CodexMsgJSON("user", "fix the login page", "2026-12-01T10:00:01Z"),
 	))
 	return path

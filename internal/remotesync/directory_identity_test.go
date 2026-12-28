@@ -200,3 +200,15 @@ func TestDirectoryIdentitiesResolveNewSessionInReusedFolder(t *testing.T) {
 	assert.Equal(t, "/work/widgets", snapshots["devbox~new"].RepositoryPath)
 	assert.Empty(t, snapshots["devbox~old"].RepositoryPath)
 }
+
+func TestRecordedAnotherRepository(t *testing.T) {
+	t.Parallel()
+	const widgets = "https://example.com/acme/widgets.git"
+	ambiguous := linkedCheckout("gadgets", "")
+	ambiguous.RemoteResolution, ambiguous.RemoteCandidateCount = export.ProjectResolutionAmbiguous, 2
+	assert.False(t, recordedAnotherRepository(widgets, linkedCheckout("widgets", widgets)))
+	assert.False(t, recordedAnotherRepository(widgets, linkedCheckout("widgets", "")), "no remote on disk")
+	assert.True(t, recordedAnotherRepository(widgets, linkedCheckout("gadgets", "https://example.com/acme/gadgets.git")))
+	assert.True(t, recordedAnotherRepository(widgets, ambiguous), "several remotes and no clear choice")
+	assert.False(t, recordedAnotherRepository("", ambiguous), "the session recorded nothing")
+}

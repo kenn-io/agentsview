@@ -56,15 +56,16 @@ func (r *directoryResolver) directoryIdentity(
 	if !r.mayDiscoverLocalProject("", dir) {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
-	project := parser.ExtractProjectFromCwdWithBranchContext(ctx, dir, "")
-	if project == "" {
-		return db.RemoteOriginSessionIdentity{}, false
-	}
+	named := dir
 	obs, ok := r.verifiedCheckout(dir)
 	if !ok {
-		obs, ok = r.missingDirectoryCheckout(ctx, filepath.Clean(dir))
+		obs, named, ok = r.missingDirectoryCheckout(ctx, filepath.Clean(dir))
 	}
 	if !ok {
+		return db.RemoteOriginSessionIdentity{}, false
+	}
+	project := parser.ExtractProjectFromCwdWithBranchContext(ctx, named, "")
+	if project == "" {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
 	return db.RemoteOriginSessionIdentity{
@@ -94,9 +95,11 @@ func (r *directoryResolver) verifiedCheckout(dir string) (export.ProjectIdentity
 // missingDirectoryCheckout resolves a deleted directory: a folder removed from
 // a surviving checkout, or a deleted worktree that its repository still lists.
 // Surviving neighbors alone do not show which repository a folder belonged to.
+// It also returns an existing folder of that repository, which names the
+// project; the neighbors of the deleted one can belong to another repository.
 func (r *directoryResolver) missingDirectoryCheckout(
 	ctx context.Context, dir string,
-) (export.ProjectIdentityObservation, bool) {
+) (obs export.ProjectIdentityObservation, named string, ok bool) {
 	parent := dir
 	for {
 		if _, err := os.Stat(parent); err == nil {
@@ -104,25 +107,29 @@ func (r *directoryResolver) missingDirectoryCheckout(
 		}
 		next := filepath.Dir(parent)
 		if next == parent {
-			return export.ProjectIdentityObservation{}, false
+			return obs, "", false
 		}
 		parent = next
 	}
 	if parent == dir {
-		return export.ProjectIdentityObservation{}, false
+		return obs, "", false
 	}
-	surviving, survives := r.verifiedCheckout(parent)
-	var neighbor export.ProjectIdentityObservation
-	neighborOK := false
-	if root, _ := parser.FindGitRepoRoot(ctx, dir); root != "" {
-		neighbor, neighborOK = r.verifiedCheckout(root)
+	type checkout struct {
+		obs   export.ProjectIdentityObservation
+		named string
+		ok    bool
+	}
+	surviving, neighbor := checkout{named: parent}, checkout{}
+	surviving.obs, surviving.ok = r.verifiedCheckout(parent)
+	// Without siblings to scan, the root found for dir is just its parent's.
+	around, _ := parser.FindGitRepoRoot(ctx, parent)
+	if root, _ := parser.FindGitRepoRoot(ctx, dir); root != "" && root != around {
+		neighbor.named = root
+		neighbor.obs, neighbor.ok = r.verifiedCheckout(root)
 	}
 	// A worktree folder can sit inside its own repository, so a listed
 	// worktree comes before the checkout around it.
-	for _, repository := range []struct {
-		obs export.ProjectIdentityObservation
-		ok  bool
-	}{{surviving, survives}, {neighbor, neighborOK}} {
+	for _, repository := range []checkout{surviving, neighbor} {
 		if !repository.ok {
 			continue
 		}
@@ -131,19 +138,25 @@ func (r *directoryResolver) missingDirectoryCheckout(
 			continue
 		}
 		// The repository's own checkout says nothing about the lost one.
-		obs := repository.obs
+		obs = repository.obs
 		obs.RootPath, obs.WorktreeRootPath = worktree, worktree
 		obs.WorktreeName = filepath.Base(worktree)
 		obs.WorktreeRelationship = export.WorktreeLinked
 		obs.CheckoutState, obs.GitBranch = export.CheckoutUnknown, ""
-		return obs, true
+		return obs, repository.named, true
 	}
-	// Worktrees of another repository beside dir contradict the checkout
-	// around them, such as a home directory kept in Git.
-	if survives && (!neighborOK || neighbor.RepositoryPath == surviving.RepositoryPath) {
-		return surviving, true
+	// A home directory kept in Git surrounds every project below it, and
+	// worktrees of another repository beside dir contradict the checkout
+	// around them. Neither shows where the deleted folder belonged.
+	if !surviving.ok || r.isHomeDir(surviving.obs.RootPath) ||
+		neighbor.ok && neighbor.obs.RepositoryPath != surviving.obs.RepositoryPath {
+		return obs, "", false
 	}
-	return export.ProjectIdentityObservation{}, false
+	return surviving.obs, surviving.named, true
+}
+
+func (r *directoryResolver) isHomeDir(path string) bool {
+	return r.homeDir != "" && path == resolveExistingPathPrefix(r.homeDir)
 }
 
 // deletedWorktreeHolding returns the deleted worktree of repository that held
@@ -166,6 +179,9 @@ func (r *directoryResolver) deletedWorktreeHolding(repository, dir string) strin
 
 func (r *directoryResolver) listDeletedWorktrees(repository string) []string {
 	commonDir := filepath.Join(repository, ".git")
+	if !r.mayProbeLocalPath(commonDir) {
+		return nil
+	}
 	if _, err := os.Stat(commonDir); err != nil {
 		commonDir = repository // a bare repository is its own Git directory
 	}
