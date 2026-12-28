@@ -10,6 +10,7 @@ import (
 )
 
 var windowsSeparator = regexp.MustCompile(`\\([\pL\pN._-])`)
+var shellHome = regexp.MustCompile(`\$(HOME\b|\{HOME\})`)
 
 // ShellPaths returns possible absolute paths, treating every folder as a candidate working directory.
 func ShellPaths(command, base string, join func(base, path string) string) []string {
@@ -17,7 +18,8 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 		command = windowsSeparator.ReplaceAllString(command, "/$1")
 	}
 	home, _ := os.UserHomeDir()
-	command = strings.NewReplacer("\\\n", "", "${HOME}", home, "$HOME", home, "\\", "").Replace(command)
+	command = strings.NewReplacer("\\\n", "", "\\", "").Replace(command)
+	command = shellHome.ReplaceAllStringFunc(command, func(string) string { return home })
 	dirs := []string{base}
 	var words []string
 	folder := false
@@ -26,7 +28,11 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 	}) {
 		word, _, _ = strings.Cut(word, "$")
 		if strings.HasPrefix(word, "~/") {
-			word = filepath.Join(home, word[2:])
+			word = home + word[1:]
+		}
+		if strings.HasPrefix(word, "//") {
+			folder = false
+			continue
 		}
 		switch word {
 		case "cd", "pushd", "-C":

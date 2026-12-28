@@ -12,9 +12,30 @@ import (
 
 func joinShellTestPath(dir, path string) string {
 	if filepath.IsAbs(path) {
-		return path
+		return filepath.Clean(path)
 	}
 	return filepath.Join(dir, path)
+}
+
+func TestShellPathsHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	base := filepath.Join(home, "app")
+	assert.Equal(t, []string{filepath.Join(home, "payments", "secret.go")}, ShellPaths("cat ~/payments/secret.go", base, joinShellTestPath))
+	assert.Empty(t, ShellPaths("cat $HOMEDIR/x", base, joinShellTestPath))
+}
+
+func TestShellPathsSkipNetworkShares(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	for _, command := range []string{
+		`<script src="//cdn.example.com/npm/x">`,
+		"cd //host/share && pwd",
+		"git -C //host/share log",
+	} {
+		assert.Empty(t, ShellPaths(command, base, joinShellTestPath), command)
+	}
 }
 
 func TestShellPaths(t *testing.T) {
