@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/exportcmd"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/cli/recallcmd"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/cli/vectors"
@@ -80,7 +81,7 @@ func newRootCommand() *cobra.Command {
 	root.AddCommand(query.NewUsageCommand())
 	root.AddCommand(query.NewActivityCommand())
 	root.AddCommand(newPGCommand())
-	root.AddCommand(newRawSyncCommand())
+	root.AddCommand(rawsynccmd.NewRawSyncCommand())
 	root.AddCommand(newArchiveCommand())
 	root.AddCommand(newClickHouseCommand())
 	root.AddCommand(vectors.NewEmbeddingsCommand())

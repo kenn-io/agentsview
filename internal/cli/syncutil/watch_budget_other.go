@@ -1,6 +1,6 @@
 //go:build !linux
 
-package main
+package syncutil
 
 // Windows and kqueue use one handle per watched directory; macOS FSEvents ignores this budget.
-const recursiveWatchBudget = 8192
+const RecursiveWatchBudget = 8192

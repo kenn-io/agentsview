@@ -1,4 +1,4 @@
-package main
+package rawsynccmd
 
 import (
 	"context"
@@ -264,7 +264,7 @@ func TestRawSyncProvidersExcludeS3Roots(t *testing.T) {
 		parser.AgentClaude: {localRoot, "s3://example-bucket/raw/claude"},
 	}}
 
-	providers, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	providers, roots, err := RawSyncProvidersAndRoots(t.Context(), cfg)
 
 	require.NoError(t, err)
 	require.Len(t, providers, 1)
@@ -285,7 +285,7 @@ func TestRawSyncProvidersNormalizeRelativeRootsForCapture(t *testing.T) {
 		parser.AgentClaude: {relativeRoot},
 	}}
 
-	providers, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	providers, roots, err := RawSyncProvidersAndRoots(t.Context(), cfg)
 	require.NoError(t, err)
 	require.Len(t, providers, 1)
 	require.Len(t, roots, 1)
@@ -326,7 +326,7 @@ func TestRawSyncProvidersWatchAliasHomeIndexes(t *testing.T) {
 		},
 	}
 
-	_, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	_, roots, err := RawSyncProvidersAndRoots(t.Context(), cfg)
 	require.NoError(t, err)
 
 	paths := make([]string, 0, len(roots))

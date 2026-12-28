@@ -1,4 +1,4 @@
-package main
+package rawsynccmd
 
 import (
 	"os"
@@ -91,7 +91,7 @@ func hermesSourceKeys(t *testing.T, provider parser.Provider) []string {
 
 func hermesWatchProvider(t *testing.T, cfg config.Config) parser.Provider {
 	t.Helper()
-	providers, _, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	providers, _, err := RawSyncProvidersAndRoots(t.Context(), cfg)
 	require.NoError(t, err)
 	for _, provider := range providers {
 		if provider.Definition().Type == parser.AgentHermes {
@@ -109,7 +109,7 @@ func hermesBackfillSpec(t *testing.T, cfg config.Config, store *rawcheckpoint.St
 
 func hermesBackfillSpecForRun(t *testing.T, cfg config.Config, store *rawcheckpoint.Store, runID string) (rawcheckpoint.BackfillRunSpec, parser.Provider) {
 	t.Helper()
-	backfill := rawSyncBackfillConfig{
+	backfill := RawSyncBackfillConfig{
 		RunID: runID, DeviceID: "device-a", Server: "https://sync.example.test",
 		Providers: []string{"hermes"}, Format: "json", BatchSize: 8,
 	}
@@ -226,7 +226,7 @@ func TestRawSyncHermesResumeRefusesChangedHomeContainerRole(t *testing.T) {
 			selected, err := selectRawSyncBackfillProviders(changed, []string{"hermes"})
 			require.NoError(t, err)
 			require.Equal(t, []string{home}, selected[0].ConfigEntries, "the normalized entry did not move")
-			_, err = rawSyncBackfillSpec(t.Context(), checkpoint, rawSyncBackfillConfig{RunID: spec.RunID}, selected)
+			_, err = rawSyncBackfillSpec(t.Context(), checkpoint, RawSyncBackfillConfig{RunID: spec.RunID}, selected)
 			require.ErrorIs(t, err, rawcheckpoint.ErrBackfillConflict)
 		})
 	}
@@ -565,7 +565,7 @@ func TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome(t *testing.T) {
 				parser.VirtualSourcePath(localRoot, "unconfigured-session"),
 				"local discovery reads the link's target database")
 		}
-		providers, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+		providers, roots, err := RawSyncProvidersAndRoots(t.Context(), cfg)
 		require.NoError(t, err)
 		for _, root := range roots {
 			assert.NotContains(t, root.Path, unconfigured, "no watch root in the unconfigured home")
@@ -660,7 +660,7 @@ func TestRawSyncHermesOutsideSessionsLinkKeepsSpelledHome(t *testing.T) {
 
 			cfg := loadHermesRootConfig(t, link)
 			require.Equal(t, []string{target}, cfg.AgentDirs[parser.AgentHermes], "local configuration keeps resolving the link")
-			_, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+			_, roots, err := RawSyncProvidersAndRoots(t.Context(), cfg)
 			require.NoError(t, err)
 			var hermesRoots []string
 			for _, root := range roots {
@@ -1096,7 +1096,7 @@ func TestRawSyncHermesContainerAndRealBareSessionsKeepBothScopes(t *testing.T) {
 			relinkHermesPath(t, container, replacement)
 			selected, err := selectRawSyncBackfillProviders(loadHermesRootsConfig(t, spelled...), []string{"hermes"})
 			require.NoError(t, err)
-			_, err = rawSyncBackfillSpec(t.Context(), store, rawSyncBackfillConfig{RunID: spec.RunID, DeviceID: "device-a", Server: "https://sync.example.test"}, selected)
+			_, err = rawSyncBackfillSpec(t.Context(), store, RawSyncBackfillConfig{RunID: spec.RunID, DeviceID: "device-a", Server: "https://sync.example.test"}, selected)
 			require.ErrorIs(t, err, rawcheckpoint.ErrBackfillConflict, "a retargeted container link is refused")
 		})
 	}

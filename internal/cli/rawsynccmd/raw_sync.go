@@ -1,4 +1,4 @@
-package main
+package rawsynccmd
 
 import (
 	"context"
@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -61,7 +62,7 @@ type rawSyncLoopWorker interface {
 	Drain(context.Context) error
 }
 
-func newRawSyncCommand() *cobra.Command {
+func NewRawSyncCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "raw-sync",
 		Short:        "Capture and upload provider-owned raw session sources",
@@ -118,7 +119,7 @@ func newRawSyncStatusCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := runRawSyncStatus(cmd.Context(), cmd.OutOrStdout()); err != nil {
+			if err := RunRawSyncStatus(cmd.Context(), cmd.OutOrStdout()); err != nil {
 				return fmt.Errorf("raw-sync status: %w", err)
 			}
 			return nil
@@ -187,14 +188,14 @@ func openRawSyncRuntime(
 	conn rawSyncConnection,
 	auditLimit int,
 ) (*rawSyncRuntime, error) {
-	providers, roots, err := rawSyncProvidersAndRoots(ctx, appCfg)
+	providers, roots, err := RawSyncProvidersAndRoots(ctx, appCfg)
 	if err != nil {
 		return nil, err
 	}
 	if len(providers) == 0 {
 		return nil, errNoRawCaptureProviders
 	}
-	checkpointPath := rawSyncCheckpointPath(appCfg.DataDir)
+	checkpointPath := RawSyncCheckpointPath(appCfg.DataDir)
 	store, err := rawcheckpoint.Open(ctx, checkpointPath)
 	if err != nil {
 		return nil, err
@@ -356,7 +357,7 @@ func registerRawSyncRoots(
 	roots []syncpkg.WatchRoot,
 ) ([]syncpkg.WatchRoot, int) {
 	pending := make([]syncpkg.WatchRoot, 0, len(roots))
-	results := registrar.RegisterRoots(roots, recursiveWatchBudget)
+	results := registrar.RegisterRoots(roots, syncutil.RecursiveWatchBudget)
 	for i, root := range roots {
 		if i >= len(results) ||
 			(!results[i].MissingRootLifecycleOwned &&
@@ -495,7 +496,7 @@ func rawSyncWatchCallback(
 	}
 }
 
-func rawSyncProvidersAndRoots(
+func RawSyncProvidersAndRoots(
 	ctx context.Context,
 	cfg config.Config,
 ) ([]parser.Provider, []syncpkg.WatchRoot, error) {
@@ -665,7 +666,7 @@ func rawSyncConfiguredRootForPath(configuredRoots []string, watchPath string) st
 	return watchPath
 }
 
-func runRawSyncStatus(ctx context.Context, out io.Writer) error {
+func RunRawSyncStatus(ctx context.Context, out io.Writer) error {
 	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 	if err != nil {
 		return err
@@ -674,7 +675,7 @@ func runRawSyncStatus(ctx context.Context, out io.Writer) error {
 		rawcheckpoint.ClientStatus
 		UnsupportedEnabledProviders []string `json:"unsupported_enabled_providers,omitempty"`
 	}{UnsupportedEnabledProviders: daemonctl.UnsupportedRawSyncProviders(cfg)}
-	path := rawSyncCheckpointPath(cfg.DataDir)
+	path := RawSyncCheckpointPath(cfg.DataDir)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return writeRawSyncStatus(out, report)
 	} else if err != nil {
@@ -702,7 +703,7 @@ func writeRawSyncStatus(out io.Writer, status any) error {
 	return err
 }
 
-func rawSyncCheckpointPath(dataDir string) string {
+func RawSyncCheckpointPath(dataDir string) string {
 	return filepath.Join(dataDir, "raw-sync", "checkpoint.db")
 }
 

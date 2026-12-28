@@ -1,4 +1,4 @@
-package main
+package rawsynccmd
 
 import (
 	"context"
@@ -20,10 +20,10 @@ const (
 	defaultDaemonRawSyncSetupMaxBackoff     = 5 * time.Minute
 )
 
-// daemonRawSync runs hosted raw capture and upload inside the writable daemon
+// DaemonRawSync runs hosted raw capture and upload inside the writable daemon
 // using the same runtime, watcher callback, and periodic loop as standalone
 // `agentsview source raw watch`.
-type daemonRawSync struct {
+type DaemonRawSync struct {
 	cfg         config.Config
 	board       *rawwatch.StatusBoard
 	idleTracker *server.IdleTracker
@@ -35,12 +35,12 @@ type daemonRawSync struct {
 	stopped bool
 }
 
-func newDaemonRawSync(
+func NewDaemonRawSync(
 	cfg config.Config,
 	board *rawwatch.StatusBoard,
 	idleTracker *server.IdleTracker,
-) *daemonRawSync {
-	return &daemonRawSync{
+) *DaemonRawSync {
+	return &DaemonRawSync{
 		cfg:         cfg,
 		board:       board,
 		idleTracker: idleTracker,
@@ -48,7 +48,7 @@ func newDaemonRawSync(
 }
 
 // Start launches the raw-capture supervisor goroutine. Safe to call once.
-func (d *daemonRawSync) Start(ctx context.Context) {
+func (d *DaemonRawSync) Start(ctx context.Context) {
 	if d == nil {
 		return
 	}
@@ -59,7 +59,7 @@ func (d *daemonRawSync) Start(ctx context.Context) {
 	}
 }
 
-func (d *daemonRawSync) startLocked(ctx context.Context) {
+func (d *DaemonRawSync) startLocked(ctx context.Context) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	d.cancel = cancel
@@ -73,7 +73,7 @@ func (d *daemonRawSync) startLocked(ctx context.Context) {
 
 // Reload captures from the session folders in next instead of the ones known at
 // start. Connection settings keep their startup values until the daemon restarts.
-func (d *daemonRawSync) Reload(next config.Config) {
+func (d *DaemonRawSync) Reload(next config.Config) {
 	if d == nil {
 		return
 	}
@@ -96,7 +96,7 @@ func (d *daemonRawSync) Reload(next config.Config) {
 
 // Stop cancels daemon raw capture and waits for the background watcher,
 // worker, and checkpoint store to shut down cleanly.
-func (d *daemonRawSync) Stop() {
+func (d *DaemonRawSync) Stop() {
 	if d == nil {
 		return
 	}
@@ -109,7 +109,7 @@ func (d *daemonRawSync) Stop() {
 	}
 }
 
-func (d *daemonRawSync) run(ctx context.Context) {
+func (d *DaemonRawSync) run(ctx context.Context) {
 	rt, conn, err := d.openWithBackoff(ctx)
 	if err != nil {
 		return
@@ -122,7 +122,7 @@ func (d *daemonRawSync) run(ctx context.Context) {
 	d.runActive(ctx, rt, conn)
 }
 
-func (d *daemonRawSync) openWithBackoff(
+func (d *DaemonRawSync) openWithBackoff(
 	ctx context.Context,
 ) (*rawSyncRuntime, rawSyncConnection, error) {
 	policy := backoff.NewExponentialBackOff()
@@ -197,7 +197,7 @@ func (d *daemonRawSync) openWithBackoff(
 }
 
 type daemonRawSyncWorker struct {
-	d            *daemonRawSync
+	d            *DaemonRawSync
 	rt           *rawSyncRuntime
 	stepMu       sync.Mutex
 	lastAccepted *time.Time
@@ -259,7 +259,7 @@ func (w *daemonRawSyncWorker) Drain(ctx context.Context) error {
 	return w.runStep(ctx, "upload retry", w.rt.worker.Drain)
 }
 
-func (d *daemonRawSync) runActive(
+func (d *DaemonRawSync) runActive(
 	ctx context.Context,
 	rt *rawSyncRuntime,
 	conn rawSyncConnection,

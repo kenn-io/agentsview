@@ -1,4 +1,4 @@
-package main
+package rawsynccmd
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/postgres"
 )
 
-const rawSyncCleanUploadsCompletion = "Raw upload cleanup pass completed."
+const RawSyncCleanUploadsCompletion = "Raw upload cleanup pass completed."
 
 func newRawSyncCleanUploadsCommand() *cobra.Command {
 	return &cobra.Command{
@@ -24,7 +24,7 @@ func newRawSyncCleanUploadsCommand() *cobra.Command {
 			if err := runRawSyncCleanUploads(cmd.Context()); err != nil {
 				return fmt.Errorf("raw-sync clean-uploads: %w", err)
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), rawSyncCleanUploadsCompletion)
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), RawSyncCleanUploadsCompletion)
 			return err
 		},
 	}

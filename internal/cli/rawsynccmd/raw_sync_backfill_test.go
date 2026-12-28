@@ -1,4 +1,4 @@
-package main
+package rawsynccmd
 
 import (
 	"bytes"
@@ -59,7 +59,7 @@ func TestRawSyncBackfillValidatesFlagsBeforeConfigSideEffects(t *testing.T) {
 func TestNormalizeRawSyncBackfillConfigCanonicalizesSelection(t *testing.T) {
 	for _, basePath := range []string{"", "/av", "/tenant%2Fname"} {
 		t.Run(basePath, func(t *testing.T) {
-			cfg, err := normalizeRawSyncBackfillConfig(rawSyncBackfillConfig{
+			cfg, err := normalizeRawSyncBackfillConfig(RawSyncBackfillConfig{
 				Server: "https://sync.example.test" + basePath + "/", DeviceID: "device-a",
 				RunID: "run_1", Providers: []string{"codex", " claude ", "CODEX"},
 				BatchSize: 128, Format: "json",
@@ -99,7 +99,7 @@ func TestRawSyncBackfillRejectsUnreadableCrushRegistry(t *testing.T) {
 			assert.Empty(t, output)
 			assert.Contains(t, err.Error(), "project registry")
 			assert.NotContains(t, err.Error(), registry)
-			store, err := rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+			store, err := rawcheckpoint.Open(t.Context(), RawSyncCheckpointPath(dataDir))
 			require.NoError(t, err)
 			defer store.Close()
 			_, err = store.BackfillProgress(t.Context(), "bad-registry")
@@ -263,7 +263,7 @@ func TestRunRawSyncBackfillAttemptCancellationWritesDurableJSON(t *testing.T) {
 	cancel()
 	var output testBuffer
 
-	err = runRawSyncBackfillAttempt(ctx, &output, rawSyncBackfillConfig{
+	err = runRawSyncBackfillAttempt(ctx, &output, RawSyncBackfillConfig{
 		RunID: spec.RunID, DeviceID: spec.DeviceID, Format: "json", BatchSize: 1,
 	}, store, spec, []parser.Provider{provider}, forbiddenRawSyncBackfillTransport{})
 
@@ -298,14 +298,14 @@ func TestRawSyncBackfillSpecReusesCompletedSelectionAfterRootRemoval(t *testing.
 	require.True(t, ok)
 	require.NoError(t, os.Remove(root))
 
-	got, err := rawSyncBackfillSpec(t.Context(), store, rawSyncBackfillConfig{
+	got, err := rawSyncBackfillSpec(t.Context(), store, RawSyncBackfillConfig{
 		RunID: original.RunID, DeviceID: original.DeviceID, Server: original.Destination,
 	}, []rawSyncBackfillProvider{{Provider: provider, ConfigEntries: []string{root}, ConfiguredRoots: []string{root}}})
 
 	require.NoError(t, err)
 	assert.Equal(t, original, got)
 
-	changed, err := rawSyncBackfillSpec(t.Context(), store, rawSyncBackfillConfig{
+	changed, err := rawSyncBackfillSpec(t.Context(), store, RawSyncBackfillConfig{
 		RunID: original.RunID, DeviceID: original.DeviceID, Server: original.Destination,
 	}, []rawSyncBackfillProvider{{Provider: provider, ConfigEntries: []string{root + "-moved"}, ConfiguredRoots: []string{root + "-moved"}}})
 	require.NoError(t, err)
@@ -350,7 +350,7 @@ func TestRawSyncBackfillReturnsIncompleteWithoutWaitingOffline(t *testing.T) {
 		[]byte(fmt.Sprintf("[agents.claude]\ndirs = [%q]\n", root)), 0o600,
 	))
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	cfg, err := normalizeRawSyncBackfillConfig(rawSyncBackfillConfig{
+	cfg, err := normalizeRawSyncBackfillConfig(RawSyncBackfillConfig{
 		Server: "http://127.0.0.1:1", DeviceID: "device-a", AllowInsecureHTTP: true,
 		RunID: "offline-a", Providers: []string{"claude"}, BatchSize: 1, Format: "json",
 	}, "credential-value")
@@ -363,7 +363,7 @@ func TestRawSyncBackfillReturnsIncompleteWithoutWaitingOffline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var output bytes.Buffer
 		started := time.Now()
-		err := runRawSyncBackfill(t.Context(), &output, cfg, "credential-value")
+		err := RunRawSyncBackfill(t.Context(), &output, cfg, "credential-value")
 		require.Error(t, err)
 		assert.True(t, cli.IsSilentExit(err))
 		assert.Less(t, time.Since(started), 15*time.Second,
@@ -375,7 +375,7 @@ func TestRawSyncBackfillReturnsIncompleteWithoutWaitingOffline(t *testing.T) {
 
 		output.Reset()
 		started = time.Now()
-		err = runRawSyncBackfill(t.Context(), &output, cfg, "credential-value")
+		err = RunRawSyncBackfill(t.Context(), &output, cfg, "credential-value")
 		require.Error(t, err)
 		assert.Less(t, time.Since(started), 15*time.Second,
 			"deferred work must return without waiting for its retry deadline")
@@ -398,7 +398,7 @@ func TestRawSyncBackfillCommandReportsSpoolCapacity(t *testing.T) {
 
 	require.Error(t, err)
 	assert.True(t, cli.IsSilentExit(err))
-	progress := decodeRawSyncBackfillProgress(t, output)
+	progress := clitest.DecodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "capacity-a", progress.RunID)
 	assert.Zero(t, progress.Acknowledged)
 	assert.Zero(t, progress.Pending)
@@ -424,7 +424,7 @@ func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
 	output, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "antigravity-a", "--provider", "antigravity-cli", "--format", "json", "--allow-insecure-http")
 	require.NoError(t, err, output)
-	progress := decodeRawSyncBackfillProgress(t, output)
+	progress := clitest.DecodeRawSyncBackfillProgress(t, output)
 	assert.True(t, progress.Complete)
 	assert.Equal(t, int64(1), progress.Acknowledged)
 	hub.Mu.Lock()
@@ -452,7 +452,7 @@ func TestRawSyncBackfillCommandReportsUnreadableSelectedRoot(t *testing.T) {
 
 	require.Error(t, err)
 	assert.True(t, cli.IsSilentExit(err))
-	progress := decodeRawSyncBackfillProgress(t, output)
+	progress := clitest.DecodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "unreadable-a", progress.RunID)
 	assert.Zero(t, progress.Acknowledged)
 	assert.False(t, progress.Complete)
@@ -485,7 +485,7 @@ func TestRawSyncBackfillCommandRefusesToStartWithUnavailableRoot(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, cli.RawSyncBackfillExitCode, cli.ExitCode(err))
-	progress := decodeRawSyncBackfillProgress(t, output)
+	progress := clitest.DecodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, int64(1), progress.Captured,
 		"the refused attempt must not save a run bound to the unavailable root")
 }
@@ -516,13 +516,6 @@ func configureRawSyncBackfillCommand(t *testing.T, dataDir, root string) {
 	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "http://127.0.0.1:1")
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "device-a")
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
-}
-
-func decodeRawSyncBackfillProgress(t *testing.T, output string) rawcheckpoint.BackfillProgress {
-	t.Helper()
-	var progress rawcheckpoint.BackfillProgress
-	require.NoError(t, json.Unmarshal([]byte(output), &progress))
-	return progress
 }
 
 type acceptingRawSyncBackfillTransport struct{ commits int }
@@ -585,7 +578,7 @@ func TestRawSyncBackfillResumeKeepsCrushRegistryProjectPath(t *testing.T) {
 			require.NoError(t, err)
 			defer store.Close()
 			require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-			backfill := rawSyncBackfillConfig{
+			backfill := RawSyncBackfillConfig{
 				RunID: "run-crush", DeviceID: "device-a", Server: "https://sync.example.test",
 				Providers: []string{"crush"}, Format: "json", BatchSize: 8,
 			}
@@ -656,7 +649,7 @@ func TestRawSyncBackfillCompletesGooseRootsTheProviderNormalizes(t *testing.T) {
 			require.NoError(t, err)
 			defer store.Close()
 			require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-			backfill := rawSyncBackfillConfig{
+			backfill := RawSyncBackfillConfig{
 				RunID: "run-goose", DeviceID: "device-a", Server: "https://sync.example.test",
 				Providers: []string{"goose"}, Format: "json", BatchSize: 8,
 			}
@@ -700,7 +693,7 @@ func TestRawSyncBackfillSealedRunUploadsAfterSourceRootUnmounted(t *testing.T) {
 	defer store.Close()
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
-	backfill := rawSyncBackfillConfig{
+	backfill := RawSyncBackfillConfig{
 		RunID: "run-sealed", DeviceID: "device-a", Server: "https://sync.example.test",
 		Providers: []string{"claude"}, Format: "json", BatchSize: 8,
 	}
@@ -747,7 +740,7 @@ func TestRawSyncBackfillResumeDiscoversSavedRootsWhenResolutionChanges(t *testin
 	defer store.Close()
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {link}}}
-	backfill := rawSyncBackfillConfig{RunID: "run-retarget", DeviceID: "device-a", Server: "https://sync.example.test"}
+	backfill := RawSyncBackfillConfig{RunID: "run-retarget", DeviceID: "device-a", Server: "https://sync.example.test"}
 	selected, err := selectRawSyncBackfillProviders(cfg, []string{"claude"})
 	require.NoError(t, err)
 	spec, err := rawSyncBackfillSpec(t.Context(), store, backfill, selected)
@@ -785,7 +778,7 @@ func TestRawSyncBackfillOwnsOverlappingRootsLikeWatch(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-	backfill := rawSyncBackfillConfig{
+	backfill := RawSyncBackfillConfig{
 		RunID: "run-overlap", DeviceID: "device-a", Server: "https://sync.example.test",
 		Providers: []string{"claude"}, Format: "json", BatchSize: 64,
 	}
@@ -797,7 +790,7 @@ func TestRawSyncBackfillOwnsOverlappingRootsLikeWatch(t *testing.T) {
 	require.NoError(t, runRawSyncBackfillAttempt(t.Context(), &output, backfill, store, spec,
 		[]parser.Provider{selected[0].Provider}, &acceptingRawSyncBackfillTransport{}), output.String())
 
-	providers, _, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	providers, _, err := RawSyncProvidersAndRoots(t.Context(), cfg)
 	require.NoError(t, err)
 	var watched parser.Provider
 	for _, provider := range providers {

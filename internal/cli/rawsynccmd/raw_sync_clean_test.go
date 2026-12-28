@@ -1,4 +1,4 @@
-package main
+package rawsynccmd
 
 import (
 	"testing"
@@ -37,5 +37,5 @@ func TestRawSyncCleanUploadsRequiresPostgreSQL(t *testing.T) {
 	require.Error(t, err)
 	assert.Empty(t, output)
 	assert.Contains(t, err.Error(), "postgres URL is required")
-	assert.NotContains(t, err.Error(), rawSyncCleanUploadsCompletion)
+	assert.NotContains(t, err.Error(), RawSyncCleanUploadsCompletion)
 }

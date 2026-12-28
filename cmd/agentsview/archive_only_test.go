@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -89,7 +90,7 @@ func TestRawSyncAllowsAbsentArchive(t *testing.T) {
 			t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
 			t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "test-credential")
 			require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(fmt.Sprintf("[agents.claude]\ndirs = [%q]\n", cfg.AgentDirs[parser.AgentClaude][0])), 0o600))
-			store, err := rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(cfg.DataDir))
+			store, err := rawcheckpoint.Open(t.Context(), rawsynccmd.RawSyncCheckpointPath(cfg.DataDir))
 			require.NoError(t, err)
 			require.NoError(t, store.EnsureDevice(t.Context(), "original-device"))
 			require.NoError(t, store.Close())

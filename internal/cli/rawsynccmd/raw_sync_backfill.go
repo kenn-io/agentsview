@@ -1,4 +1,4 @@
-package main
+package rawsynccmd
 
 import (
 	"context"
@@ -31,7 +31,7 @@ import (
 
 const defaultRawSyncBackfillBatch = 128
 
-type rawSyncBackfillConfig struct {
+type RawSyncBackfillConfig struct {
 	Server            string
 	DeviceID          string
 	AllowInsecureHTTP bool
@@ -52,7 +52,7 @@ type rawSyncBackfillProvider struct {
 }
 
 func newRawSyncBackfillCommand() *cobra.Command {
-	cfg := rawSyncBackfillConfig{BatchSize: defaultRawSyncBackfillBatch, Format: "human"}
+	cfg := RawSyncBackfillConfig{BatchSize: defaultRawSyncBackfillBatch, Format: "human"}
 	cmd := &cobra.Command{
 		Use:   "backfill",
 		Short: "Upload a finite snapshot of configured raw session sources",
@@ -103,9 +103,9 @@ func newRawSyncBackfillCommand() *cobra.Command {
 }
 
 func normalizeRawSyncBackfillConfig(
-	cfg rawSyncBackfillConfig,
+	cfg RawSyncBackfillConfig,
 	credential string,
-) (rawSyncBackfillConfig, error) {
+) (RawSyncBackfillConfig, error) {
 	connection := rawSyncWatchConfig{
 		Server: cfg.Server, DeviceID: cfg.DeviceID,
 		AllowInsecureHTTP: cfg.AllowInsecureHTTP,
@@ -230,10 +230,10 @@ func uniqueRawSyncBackfillRoots(roots []string) ([]string, error) {
 	return unique, nil
 }
 
-func runRawSyncBackfill(
+func RunRawSyncBackfill(
 	ctx context.Context,
 	out io.Writer,
-	cfg rawSyncBackfillConfig,
+	cfg RawSyncBackfillConfig,
 	credential string,
 ) error {
 	appCfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
@@ -250,7 +250,7 @@ func runRawSyncBackfillWithConfig(
 	ctx context.Context,
 	out io.Writer,
 	appCfg config.Config,
-	cfg rawSyncBackfillConfig,
+	cfg RawSyncBackfillConfig,
 	credential string,
 ) error {
 	archiveOnly, err := daemonctl.ArchiveModeAfterRecovery(ctx, appCfg)
@@ -264,7 +264,7 @@ func runRawSyncBackfillWithConfig(
 	if err != nil {
 		return fmt.Errorf("raw-sync backfill: %w", err)
 	}
-	store, err := rawcheckpoint.Open(ctx, rawSyncCheckpointPath(appCfg.DataDir))
+	store, err := rawcheckpoint.Open(ctx, RawSyncCheckpointPath(appCfg.DataDir))
 	if err != nil {
 		if errors.Is(err, rawcheckpoint.ErrStoreLocked) {
 			return fmt.Errorf("raw-sync backfill: %w", rawSyncStoreLockedError())
@@ -302,7 +302,7 @@ func runRawSyncBackfillWithConfig(
 func runRawSyncBackfillAttempt(
 	ctx context.Context,
 	out io.Writer,
-	cfg rawSyncBackfillConfig,
+	cfg RawSyncBackfillConfig,
 	store *rawcheckpoint.Store,
 	spec rawcheckpoint.BackfillRunSpec,
 	providers []parser.Provider,
@@ -328,7 +328,7 @@ func runRawSyncBackfillAttempt(
 func rawSyncBackfillSpec(
 	ctx context.Context,
 	store *rawcheckpoint.Store,
-	cfg rawSyncBackfillConfig,
+	cfg RawSyncBackfillConfig,
 	selected []rawSyncBackfillProvider,
 ) (rawcheckpoint.BackfillRunSpec, error) {
 	spec := rawcheckpoint.BackfillRunSpec{
