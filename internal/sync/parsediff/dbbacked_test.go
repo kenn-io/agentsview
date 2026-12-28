@@ -1,17 +1,8 @@
-package sync_test
-
-// Integration coverage for parse-diff over the DB-backed
-// provider-authoritative agents (Forge, Piebald, Warp). Each provider
-// discovers a shared SQLite store as one virtual source per session and
-// re-parses it through the provider facade, so these tests prove the
-// report-only run actually re-parses and compares those sessions rather than
-// bucketing them as skipped/"database-backed agent". Assertions go through the
-// exported DiffClass/ParseDiffTotals contract, never rendered strings.
+package parsediff_test
 
 import (
 	"database/sql"
 	"encoding/json/v2"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,79 +10,12 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
-
-// warpTestDB is a minimal Warp SQLite store for the sync test package,
-// mirroring the schema the parser reads (agent_conversations + ai_queries).
-type warpTestDB struct {
-	path string
-	db   *sql.DB
-}
-
-func createWarpDB(t *testing.T, dir string) *warpTestDB {
-	t.Helper()
-	path := filepath.Join(dir, "warp.sqlite")
-	d, err := sql.Open("sqlite3", path)
-	require.NoError(t, err, "opening warp test db")
-	t.Cleanup(func() { _ = d.Close() })
-	_, err = d.ExecContext(t.Context(), `
-		CREATE TABLE agent_conversations (
-			id INTEGER PRIMARY KEY NOT NULL,
-			conversation_id TEXT NOT NULL,
-			conversation_data TEXT NOT NULL,
-			last_modified_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-		);
-		CREATE UNIQUE INDEX ux_agent_conversations_conversation_id
-			ON agent_conversations (conversation_id);
-		CREATE TABLE ai_queries (
-			id INTEGER PRIMARY KEY NOT NULL,
-			exchange_id TEXT NOT NULL,
-			conversation_id TEXT NOT NULL,
-			start_ts DATETIME NOT NULL,
-			input TEXT NOT NULL,
-			working_directory TEXT,
-			output_status TEXT NOT NULL,
-			model_id TEXT NOT NULL DEFAULT ''
-		);
-		CREATE UNIQUE INDEX ux_ai_queries_exchange_id
-			ON ai_queries(exchange_id);
-	`)
-	require.NoError(t, err, "creating warp schema")
-	return &warpTestDB{path: path, db: d}
-}
-
-// addConversation seeds one Warp conversation with one user-query exchange per
-// prompt. conversation_data stays "{}" so no aggregate tool messages are
-// synthesized and the message count equals the number of prompts.
-func (w *warpTestDB) addConversation(
-	t *testing.T, convID, lastModified string, prompts ...string,
-) {
-	t.Helper()
-	_, err := w.db.ExecContext(t.Context(),
-		`INSERT INTO agent_conversations
-			(conversation_id, conversation_data, last_modified_at)
-		 VALUES (?, '{}', ?)`,
-		convID, lastModified,
-	)
-	require.NoError(t, err, "insert warp conversation")
-	for i, p := range prompts {
-		input := fmt.Sprintf(`[{"Query":{"text":%q,"context":[]}}]`, p)
-		_, err := w.db.ExecContext(t.Context(),
-			`INSERT INTO ai_queries
-				(exchange_id, conversation_id, start_ts, input,
-				 working_directory, output_status, model_id)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			fmt.Sprintf("%s-ex-%d", convID, i), convID,
-			fmt.Sprintf("2026-04-07 09:5%d:00.000000", i), input,
-			"/Users/alice/code/myproject", `"Completed"`, "auto-genius",
-		)
-		require.NoError(t, err, "insert warp exchange")
-	}
-}
 
 func createWindsurfWorkspaceDB(t *testing.T, root, payload string) string {
 	t.Helper()
@@ -159,21 +83,21 @@ func traeParseDiffSession(id, reply string) map[string]any {
 // not bucketed as skipped/"database-backed agent".
 func TestParseDiffCoversForge(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentForge)
-	forge := createForgeDB(t, env.forgeDir)
-	forge.addConversation(
+	env := syncenv.SetupAgent(t, parser.AgentForge)
+	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
+	forge.AddConversation(
 		t, "forge-clean-1", "Forge Clean",
-		forgeTestContext(t, "Add Forge coverage.", "Added Forge coverage."),
+		syncenv.ForgeTestContext(t, "Add Forge coverage.", "Added Forge coverage."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":360,"output_tokens":55,"cached_input_tokens":85}`,
 	)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentForge},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1},
 		report.Totals, "forge conversation must be examined, not skipped")
 	assert.Equal(t, 1, report.FilesExamined, ".forge.db examined")
 	assert.False(t, report.HasFailures(), "clean forge run")
@@ -183,17 +107,17 @@ func TestParseDiffCoversForge(t *testing.T) {
 // compared per chat.
 func TestParseDiffCoversPiebald(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentPiebald)
-	piebald := createPiebaldDB(t, env.piebaldDir)
-	piebald.addChat(t, 7, "Piebald Clean",
+	env := syncenv.SetupAgent(t, parser.AgentPiebald)
+	piebald := syncenv.CreatePiebaldDB(t, env.PiebaldDir)
+	piebald.AddChat(t, 7, "Piebald Clean",
 		"Add Piebald coverage.", "Added Piebald coverage.",
 		"2026-05-01T10:05:00Z")
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentPiebald},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1},
 		report.Totals, "piebald chat must be examined, not skipped")
 	assert.Equal(t, 1, report.FilesExamined, "app.db examined")
 	assert.False(t, report.HasFailures(), "clean piebald run")
@@ -203,16 +127,16 @@ func TestParseDiffCoversPiebald(t *testing.T) {
 // compared per conversation.
 func TestParseDiffCoversWarp(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentWarp)
-	warp := createWarpDB(t, env.warpDir)
-	warp.addConversation(t, "warp-clean-1", "2026-04-07 10:00:00",
+	env := syncenv.SetupAgent(t, parser.AgentWarp)
+	warp := syncenv.CreateWarpDB(t, env.WarpDir)
+	warp.AddConversation(t, "warp-clean-1", "2026-04-07 10:00:00",
 		"Fix the JSON parsing bug.")
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentWarp},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1},
 		report.Totals, "warp conversation must be examined, not skipped")
 	assert.Equal(t, 1, report.FilesExamined, "warp.sqlite examined")
 	assert.False(t, report.HasFailures(), "clean warp run")
@@ -226,34 +150,34 @@ func TestParseDiffCoversWarp(t *testing.T) {
 // real changed verdict).
 func TestParseDiffForgeDetectsStoredDrift(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentForge)
-	forge := createForgeDB(t, env.forgeDir)
-	forge.addConversation(
+	env := syncenv.SetupAgent(t, parser.AgentForge)
+	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
+	forge.AddConversation(
 		t, "forge-drift-1", "Forge Drift",
-		forgeTestContext(t, "Original prompt.", "Original answer."),
+		syncenv.ForgeTestContext(t, "Original prompt.", "Original answer."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":360,"output_tokens":55,"cached_input_tokens":85}`,
 	)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 
 	// Stored-row drift against the unchanged source.
-	mutateDB(t, env,
+	syncenv.MutateDB(t, env,
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "forge:forge-drift-1")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentForge},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Changed: 1},
 		report.Totals, "forge drift must be detected as changed")
 
 	sd := findSessionDiff(report, "forge:forge-drift-1")
 	require.NotNil(t, sd, "drifted forge session must be listed")
-	assert.Equal(t, sync.DiffChanged, sd.Class, "class")
-	assert.ElementsMatch(t, []string{sync.FieldFirstMessage},
+	assert.Equal(t, parsediff.DiffChanged, sd.Class, "class")
+	assert.ElementsMatch(t, []string{parsediff.FieldFirstMessage},
 		sessionDiffFieldNames(sd, false), "non-informational fields")
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldFirstMessage],
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldFirstMessage],
 		"FieldCounts[first_message]")
 	assert.True(t, report.HasFailures(), "drift must trip --fail-on-change")
 }
@@ -268,29 +192,29 @@ func TestParseDiffForgeDetectsStoredDrift(t *testing.T) {
 // FileBased=false agent). Totals.Changed must stay 0.
 func TestParseDiffDBBackedLimitScopesPerSession(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentForge)
-	forge := createForgeDB(t, env.forgeDir)
-	forge.addConversation(
+	env := syncenv.SetupAgent(t, parser.AgentForge)
+	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
+	forge.AddConversation(
 		t, "forge-a", "Conversation A",
-		forgeTestContext(t, "Prompt A.", "Answer A."),
+		syncenv.ForgeTestContext(t, "Prompt A.", "Answer A."),
 		"2026-05-02 09:00:00", "2026-05-02 09:01:00",
 		`{"input_tokens":100,"output_tokens":20}`,
 	)
-	forge.addConversation(
+	forge.AddConversation(
 		t, "forge-b", "Conversation B",
-		forgeTestContext(t, "Prompt B.", "Answer B."),
+		syncenv.ForgeTestContext(t, "Prompt B.", "Answer B."),
 		"2026-05-02 09:00:00", "2026-05-02 09:02:00",
 		`{"input_tokens":120,"output_tokens":25}`,
 	)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentForge},
 		Limit:  1,
 	})
 
 	assert.True(t, report.FilesLimited, "files limited")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, Skipped: 1,
 	}, report.Totals, "one conversation sampled, one cut")
 	// The cut conversation must never be counted as parser drift.
@@ -300,9 +224,9 @@ func TestParseDiffDBBackedLimitScopesPerSession(t *testing.T) {
 		"no field drift from an unsampled sibling")
 
 	// Exactly one session is listed: the cut one, as a not-sampled skip.
-	var skipped []sync.SessionDiff
+	var skipped []parsediff.SessionDiff
 	for _, s := range report.Sessions {
-		if s.Class == sync.DiffSkipped {
+		if s.Class == parsediff.DiffSkipped {
 			skipped = append(skipped, s)
 		}
 	}
@@ -323,40 +247,40 @@ func TestParseDiffDBBackedLimitScopesPerSession(t *testing.T) {
 // "forge:forge-b" and the test would fail.
 func TestParseDiffDBBackedLimitOrdersByPerSessionMtime(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentForge)
-	forge := createForgeDB(t, env.forgeDir)
+	env := syncenv.SetupAgent(t, parser.AgentForge)
+	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
 	// forge-a: sorts first by path, older updated_at.
-	forge.addConversation(
+	forge.AddConversation(
 		t, "forge-a", "Older A",
-		forgeTestContext(t, "Prompt A.", "Answer A."),
+		syncenv.ForgeTestContext(t, "Prompt A.", "Answer A."),
 		"2026-05-01 09:00:00", "2026-05-01 09:00:00",
 		`{"input_tokens":100,"output_tokens":20}`,
 	)
 	// forge-b: sorts later by path, newer updated_at.
-	forge.addConversation(
+	forge.AddConversation(
 		t, "forge-b", "Newer B",
-		forgeTestContext(t, "Prompt B.", "Answer B."),
+		syncenv.ForgeTestContext(t, "Prompt B.", "Answer B."),
 		"2026-06-01 09:00:00", "2026-06-01 09:00:00",
 		`{"input_tokens":120,"output_tokens":25}`,
 	)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentForge},
 		Limit:  1,
 	})
 
 	assert.True(t, report.FilesLimited, "files limited")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, Skipped: 1,
 	}, report.Totals, "the newer conversation is sampled, the older cut")
 
 	// A clean identical sample is not listed, so the sole listed session is the
 	// cut (older) one -- and it must be forge-a, proving the newer forge-b won
 	// the --limit slot by mtime rather than by lexicographic path.
-	var skipped []sync.SessionDiff
+	var skipped []parsediff.SessionDiff
 	for _, s := range report.Sessions {
-		if s.Class == sync.DiffSkipped {
+		if s.Class == parsediff.DiffSkipped {
 			skipped = append(skipped, s)
 		}
 	}
@@ -370,8 +294,8 @@ func TestParseDiffDBBackedLimitOrdersByPerSessionMtime(t *testing.T) {
 func TestParseDiffOpenClawSQLiteLimitNewestFirst(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "a-older")
-	addOpenClawSyncSQLiteSession(t, dbPath, "z-newer")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "a-older")
+	syncenv.AddOpenClawSyncSQLiteSession(t, dbPath, "z-newer")
 	setOpenClawSyncSQLiteSessionCreatedAt(t, dbPath, "a-older", 1_700_000_000_100)
 	setOpenClawSyncSQLiteSessionCreatedAt(t, dbPath, "z-newer", 1_700_000_000_300)
 
@@ -390,7 +314,7 @@ func TestParseDiffOpenClawSQLiteLimitNewestFirst(t *testing.T) {
 		Machine:   "local",
 	})
 	defer diffEngine.Close()
-	report, err := diffEngine.ParseDiff(t.Context(), sync.ParseDiffOptions{
+	report, err := parsediff.Run(t.Context(), diffEngine, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentOpenClaw},
 		Limit:  1,
 	})
@@ -398,14 +322,14 @@ func TestParseDiffOpenClawSQLiteLimitNewestFirst(t *testing.T) {
 	require.NotNil(t, report)
 
 	assert.True(t, report.FilesLimited)
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, Skipped: 1,
 	}, report.Totals)
 	assert.Zero(t, report.Totals.Changed)
 
 	skipped := findSessionDiff(report, "openclaw:main:a-older")
 	require.NotNil(t, skipped)
-	assert.Equal(t, sync.DiffSkipped, skipped.Class)
+	assert.Equal(t, parsediff.DiffSkipped, skipped.Class)
 	assert.Contains(t, skipped.Reason, "limit")
 	assert.Nil(t, findSessionDiff(report, "openclaw:main:z-newer"))
 }
@@ -425,8 +349,8 @@ func setOpenClawSyncSQLiteSessionCreatedAt(
 
 func TestParseDiffWindsurfLimitScopesPerSession(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentWindsurf)
-	createWindsurfWorkspaceDB(t, env.windsurfDir, `{
+	env := syncenv.SetupAgent(t, parser.AgentWindsurf)
+	createWindsurfWorkspaceDB(t, env.WindsurfDir, `{
 		"tabs": [
 			{
 				"tabId": "windsurf-a",
@@ -446,15 +370,15 @@ func TestParseDiffWindsurfLimitScopesPerSession(t *testing.T) {
 			}
 		]
 	}`)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentWindsurf},
 		Limit:  1,
 	})
 
 	assert.True(t, report.FilesLimited, "files limited")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, Skipped: 1,
 	}, report.Totals, "one Windsurf tab sampled, one cut")
 	assert.Zero(t, report.Totals.Changed,
@@ -462,9 +386,9 @@ func TestParseDiffWindsurfLimitScopesPerSession(t *testing.T) {
 	assert.Empty(t, report.FieldCounts,
 		"no field drift from an unsampled Windsurf sibling")
 
-	var skipped []sync.SessionDiff
+	var skipped []parsediff.SessionDiff
 	for _, s := range report.Sessions {
-		if s.Class == sync.DiffSkipped {
+		if s.Class == parsediff.DiffSkipped {
 			skipped = append(skipped, s)
 		}
 	}
@@ -475,12 +399,12 @@ func TestParseDiffWindsurfLimitScopesPerSession(t *testing.T) {
 
 func TestParseDiffTraePartialRemovalUsesContainerPresenceSweep(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentTrae)
-	dbPath := createTraeStateDB(t, env.traeDir, []any{
+	env := syncenv.SetupAgent(t, parser.AgentTrae)
+	dbPath := createTraeStateDB(t, env.TraeDir, []any{
 		traeParseDiffSession("trae-a", "Answer A."),
 		traeParseDiffSession("trae-b", "Answer B."),
 	})
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 2})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 2})
 
 	conn, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
@@ -495,18 +419,18 @@ func TestParseDiffTraePartialRemovalUsesContainerPresenceSweep(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentTrae},
 	})
 
 	assert.Equal(t, 1, report.FilesExamined, "Trae parses one container source")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 2, Identical: 1, Changed: 1,
 	}, report.Totals)
 	sd := findSessionDiff(report, "trae:trae-b")
 	require.NotNil(t, sd, "removed Trae sibling must be listed")
-	assert.Equal(t, sync.DiffChanged, sd.Class)
-	assert.ElementsMatch(t, []string{sync.FieldPresence},
+	assert.Equal(t, parsediff.DiffChanged, sd.Class)
+	assert.ElementsMatch(t, []string{parsediff.FieldPresence},
 		sessionDiffFieldNames(sd, false))
 	assert.True(t, report.HasFailures(),
 		"partial Trae removal must trip --fail-on-change")

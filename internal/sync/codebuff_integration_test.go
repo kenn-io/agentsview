@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 // writeCodebuffTestFiles creates the three files that make up a Codebuff
@@ -1137,7 +1138,7 @@ func TestSyncCodebuffMissingSourceClearsProviderStatHash(t *testing.T) {
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess, "a missing source must not hide the archived session")
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 
 	_, hasAfter, err := database.GetProviderStatHash(
 		t.Context(), parser.AgentCodebuff, chatPath,

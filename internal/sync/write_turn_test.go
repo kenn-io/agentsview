@@ -140,15 +140,15 @@ func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
 	require.NotNil(t, child.ParentSessionID)
 	parent := *child.ParentSessionID
 	path := filepath.Join(t.TempDir(), "parent.jsonl")
-	results := make(chan syncJob, 2)
-	job := syncJob{agent: parser.AgentZencoder, path: path, machine: "remote"}
+	results := make(chan FileResult, 2)
+	job := FileResult{agent: parser.AgentZencoder, Path: path, machine: "remote"}
 	result := sourcefile.Result{ForceReplace: true, Results: []parser.ParseResult{{
 		Session:  parser.ParsedSession{ID: parent, Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}},
 		Messages: []parser.ParsedMessage{{Role: parser.RoleAssistant, Content: "Finished without a subagent."}},
 	}}}
 	job.Result = result
 	results <- job
-	results <- syncJob{Skip: true}
+	results <- FileResult{Skip: true}
 	close(results)
 	attempts := 0
 	turnCtx := WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
@@ -186,8 +186,8 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "parent", Agent: "zencoder", Project: "project", Machine: "remote"}))
 			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "child"}}}}))
 			path := filepath.Join(t.TempDir(), "child.jsonl")
-			results := make(chan syncJob, 1)
-			job := syncJob{agent: parser.AgentZencoder, path: path, machine: "remote"}
+			results := make(chan FileResult, 1)
+			job := FileResult{agent: parser.AgentZencoder, Path: path, machine: "remote"}
 			result := sourcefile.Result{Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: "child", Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}}
 			job.Result = result
 			results <- job

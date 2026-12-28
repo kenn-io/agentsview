@@ -238,7 +238,7 @@ func (e *Engine) planOneChangedPath(
 			attribution.addFallback(agent)
 		}
 	}
-	attribution.files = dedupeDiscoveredFiles(attribution.files)
+	attribution.files = DedupeDiscoveredFiles(attribution.files)
 	attribution.normalize()
 	return attribution, claimed, nil
 }
@@ -255,7 +255,7 @@ func (e *Engine) resolveClaudeDuplicateAttribution(
 	if err != nil {
 		return err
 	}
-	expanded = dedupeDiscoveredFiles(expanded)
+	expanded = DedupeDiscoveredFiles(expanded)
 	preferredFiles := e.dedupeClaudeDiscoveredFiles(ctx, expanded)
 	preferredBySession := make(map[string]parser.DiscoveredFile)
 	for _, file := range preferredFiles {
@@ -283,7 +283,7 @@ func (e *Engine) resolveClaudeDuplicateAttribution(
 				attribution.files[i] = preferred
 			}
 		}
-		attribution.files = dedupeDiscoveredFiles(attribution.files)
+		attribution.files = DedupeDiscoveredFiles(attribution.files)
 		attribution.normalize()
 		plan.attribution[path] = attribution
 	}
@@ -504,7 +504,7 @@ func (plan *ChangedPathPlan) rebuildAggregates() {
 		files = append(files, attribution.files...)
 		providers = append(providers, attribution.fallbackProviders...)
 	}
-	plan.Files = dedupeDiscoveredFiles(sortAndDedupeChangedPathFiles(files))
+	plan.Files = DedupeDiscoveredFiles(sortAndDedupeChangedPathFiles(files))
 	slices.SortFunc(providers, func(a, b parser.AgentType) int {
 		return strings.Compare(string(a), string(b))
 	})

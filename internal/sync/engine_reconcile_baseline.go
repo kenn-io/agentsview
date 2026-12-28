@@ -245,14 +245,14 @@ func (e *Engine) revokeRejectedReconciliationBaselines(
 }
 
 func (e *Engine) cacheClaudeRowlessFreshness(
-	ctx context.Context, job syncJob,
+	ctx context.Context, job FileResult,
 ) bool {
 	if job.ClaudeRowlessFreshnessKey == "" || job.Mtime == 0 ||
 		job.NoCacheSkip {
 		return false
 	}
 	if !e.files.ClaudeSourceHasOnlyPreservedStaleForks(
-		ctx, e.writer.EffectiveSourcePath(job.path),
+		ctx, e.writer.EffectiveSourcePath(job.Path),
 	) {
 		return false
 	}

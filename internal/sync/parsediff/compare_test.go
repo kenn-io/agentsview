@@ -1,4 +1,4 @@
-package sync
+package parsediff
 
 import (
 	"encoding/json/jsontext"
@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1101,7 +1104,7 @@ func TestCompareUsageEvents(t *testing.T) {
 func TestFingerprintTwinMatchesDB(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
-	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	pw := sessionwrite.PendingWrite{
@@ -1207,7 +1210,7 @@ func TestFingerprintTwinMatchesDB(t *testing.T) {
 func TestCompareStoredSessionRoundTrip(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
-	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	pw := sessionwrite.PendingWrite{
@@ -1289,7 +1292,7 @@ func TestCompareStoredSessionRoundTrip(t *testing.T) {
 func TestCompareStoredSessionDetectsDrift(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
-	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	pw := sessionwrite.PendingWrite{
@@ -1346,10 +1349,10 @@ func TestCompareStoredSessionDetectsDrift(t *testing.T) {
 // real pipeline and returns the engine plus DB for re-parse comparison.
 func pdWriteSingleMessageSession(
 	t *testing.T, id string, msg parser.ParsedMessage,
-) (*Engine, *db.DB, sessionwrite.PendingWrite) {
+) (*comparer, *db.DB, sessionwrite.PendingWrite) {
 	t.Helper()
 	d := openTestDB(t)
-	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	pw := sessionwrite.PendingWrite{
 		Sess: parser.ParsedSession{
@@ -1481,10 +1484,10 @@ func pdToolSession(id string) sessionwrite.PendingWrite {
 // pdWriteToolSession writes pdToolSession through the real pipeline.
 func pdWriteToolSession(
 	t *testing.T, id string,
-) (*Engine, *db.DB, sessionwrite.PendingWrite) {
+) (*comparer, *db.DB, sessionwrite.PendingWrite) {
 	t.Helper()
 	d := openTestDB(t)
-	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 	pw := pdToolSession(id)
 	written, _, failed, _ := e.writer.WriteBatch(
 		[]sessionwrite.PendingWrite{pw}, sessionwrite.ModeBulk, false,
@@ -1993,10 +1996,10 @@ func TestParseDiffSourceReliableForRaced(t *testing.T) {
 			want:  false,
 		},
 	}
-	engine := NewDiffEngine(t.Context(), dbtest.OpenTestDB(t), EngineConfig{})
+	differ := differOf(t, sync.NewDiffEngine(t.Context(), dbtest.OpenTestDB(t), sync.EngineConfig{}))
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := engine.parseDiffSourceReliableForRaced(tt.agent, tt.path)
+			got := differ.parseDiffSourceReliableForRaced(tt.agent, tt.path)
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -2038,8 +2041,8 @@ func TestParseDiffPresenceSweepKeepsMixedProviderRetryCoverage(t *testing.T) {
 	storedByPath := map[string][]*db.Session{
 		sourcePath: {current, retry, missing},
 	}
-	job := syncJob{
-		path: sourcePath,
+	job := sync.FileResult{
+		Path: sourcePath,
 		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{
 				ID:      current.ID,
@@ -2064,12 +2067,13 @@ func TestParseDiffPresenceSweepKeepsMixedProviderRetryCoverage(t *testing.T) {
 			retry.ID: true,
 		},
 	}
-	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
-	report := &ParseDiffReport{FieldCounts: map[string]int{}}
+	differ := &comparer{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	differ.files = &sourcefile.Processor{Writer: differ.writer}
+	report := &Report{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
 
-	err := engine.parseDiffCollectFile(
+	err := differ.parseDiffCollectFile(
 		t.Context(),
 		report,
 		job,
@@ -2078,11 +2082,11 @@ func TestParseDiffPresenceSweepKeepsMixedProviderRetryCoverage(t *testing.T) {
 		storedByPath,
 		nil,
 		visited,
-		engine.writer.LoadWorktreeProjectResolver(),
+		differ.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
-	engine.parseDiffPresenceSweep(
+	differ.parseDiffPresenceSweep(
 		report,
 		presencePaths,
 		storedByPath,
@@ -2116,16 +2120,17 @@ func TestParseDiffPresenceSweepSkipsIncompleteProviderResults(t *testing.T) {
 	storedByPath := map[string][]*db.Session{
 		sourcePath: {missing},
 	}
-	job := syncJob{
-		path:                  sourcePath,
+	job := sync.FileResult{
+		Path:                  sourcePath,
 		SuppressPresenceSweep: true,
 	}
-	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
-	report := &ParseDiffReport{FieldCounts: map[string]int{}}
+	differ := &comparer{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	differ.files = &sourcefile.Processor{Writer: differ.writer}
+	report := &Report{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
 
-	err := engine.parseDiffCollectFile(
+	err := differ.parseDiffCollectFile(
 		t.Context(),
 		report,
 		job,
@@ -2134,11 +2139,11 @@ func TestParseDiffPresenceSweepSkipsIncompleteProviderResults(t *testing.T) {
 		storedByPath,
 		nil,
 		visited,
-		engine.writer.LoadWorktreeProjectResolver(),
+		differ.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
-	engine.parseDiffPresenceSweep(
+	differ.parseDiffPresenceSweep(
 		report,
 		presencePaths,
 		storedByPath,
@@ -2174,16 +2179,17 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
 		parseDiffSourceKey(parser.AgentOpenCode, firstPath):  {first},
 		parseDiffSourceKey(parser.AgentOpenCode, secondPath): {second},
 	}
-	job := syncJob{
-		path: firstPath,
+	job := sync.FileResult{
+		Path: firstPath,
 		Err:  errors.New("bad virtual session"),
 	}
-	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
-	report := &ParseDiffReport{FieldCounts: map[string]int{}}
+	differ := &comparer{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	differ.files = &sourcefile.Processor{Writer: differ.writer}
+	report := &Report{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
 
-	err := engine.parseDiffCollectFile(
+	err := differ.parseDiffCollectFile(
 		t.Context(),
 		report,
 		job,
@@ -2195,7 +2201,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
 		storedByPath,
 		nil,
 		visited,
-		engine.writer.LoadWorktreeProjectResolver(),
+		differ.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
@@ -2206,7 +2212,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
 	assert.True(t, visited[first.ID])
 	assert.False(t, visited[second.ID])
 	assert.Empty(t, presencePaths)
-	assert.Equal(t, ParseDiffTotals{ParseErrors: 1}, report.Totals)
+	assert.Equal(t, Totals{ParseErrors: 1}, report.Totals)
 }
 
 func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
@@ -2236,16 +2242,17 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 		parseDiffSourceKey(parser.AgentOpenClaw, firstPath):  {first},
 		parseDiffSourceKey(parser.AgentOpenClaw, secondPath): {second},
 	}
-	job := syncJob{
-		path: firstPath,
+	job := sync.FileResult{
+		Path: firstPath,
 		Err:  errors.New("bad OpenClaw virtual session"),
 	}
-	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
-	report := &ParseDiffReport{FieldCounts: map[string]int{}}
+	differ := &comparer{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	differ.files = &sourcefile.Processor{Writer: differ.writer}
+	report := &Report{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
 
-	err := engine.parseDiffCollectFile(
+	err := differ.parseDiffCollectFile(
 		t.Context(),
 		report,
 		job,
@@ -2257,7 +2264,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 		storedByPath,
 		nil,
 		visited,
-		engine.writer.LoadWorktreeProjectResolver(),
+		differ.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
@@ -2268,7 +2275,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 	assert.True(t, visited[first.ID])
 	assert.False(t, visited[second.ID])
 	assert.Empty(t, presencePaths)
-	assert.Equal(t, ParseDiffTotals{ParseErrors: 1}, report.Totals)
+	assert.Equal(t, Totals{ParseErrors: 1}, report.Totals)
 }
 
 func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
@@ -2296,13 +2303,14 @@ func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 		parseDiffSourceKey(parser.AgentOpenCode, firstPath):  {first},
 		parseDiffSourceKey(parser.AgentOpenCode, secondPath): {second},
 	}
-	job := syncJob{path: firstPath}
-	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
-	report := &ParseDiffReport{FieldCounts: map[string]int{}}
+	job := sync.FileResult{Path: firstPath}
+	differ := &comparer{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	differ.files = &sourcefile.Processor{Writer: differ.writer}
+	report := &Report{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
 
-	err := engine.parseDiffCollectFile(
+	err := differ.parseDiffCollectFile(
 		t.Context(),
 		report,
 		job,
@@ -2314,11 +2322,11 @@ func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 		storedByPath,
 		nil,
 		visited,
-		engine.writer.LoadWorktreeProjectResolver(),
+		differ.writer.LoadWorktreeProjectResolver(),
 		&presencePaths,
 	)
 	require.NoError(t, err)
-	engine.parseDiffPresenceSweep(
+	differ.parseDiffPresenceSweep(
 		report,
 		presencePaths,
 		storedByPath,
@@ -2330,7 +2338,7 @@ func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 	assert.Equal(t, DiffChanged, report.Sessions[0].Class)
 	assert.True(t, visited[first.ID])
 	assert.False(t, visited[second.ID])
-	assert.Equal(t, ParseDiffTotals{Changed: 1}, report.Totals)
+	assert.Equal(t, Totals{Changed: 1}, report.Totals)
 }
 
 func TestParseDiffProviderVirtualSQLiteLimitUsesExactSource(t *testing.T) {
@@ -2427,7 +2435,7 @@ func TestParseDiffDBBackedLimitOrdersByDiscoveryMtime(t *testing.T) {
 // chat-messages.json is untouched) advances the parse-diff ordering mtime.
 // The --limit sampler must not drop a recently rewritten session when the
 // only on-disk change is to a companion file. Verified: fails against the
-// pre-fix discoveredFileMtime (which only stat'd chat-messages.json) —
+// pre-fix DiscoveredFileMtime (which only stat'd chat-messages.json) —
 // kept the older session instead of the companion-bumped one.
 func TestParseDiffCodebuffCompanionOnlyChangeAdvancesOrderingMtime(t *testing.T) {
 	t.Parallel()
@@ -2586,32 +2594,32 @@ func TestParseDiffReportHasFailures(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
-		totals ParseDiffTotals
+		totals Totals
 		want   bool
 	}{
 		{name: "empty report has no failures"},
 		{
 			name:   "identical only",
-			totals: ParseDiffTotals{Identical: 10, Examined: 10},
+			totals: Totals{Identical: 10, Examined: 10},
 		},
 		{
 			name:   "changed sessions fail",
-			totals: ParseDiffTotals{Changed: 1},
+			totals: Totals{Changed: 1},
 			want:   true,
 		},
 		{
 			name:   "parse errors fail",
-			totals: ParseDiffTotals{ParseErrors: 1},
+			totals: Totals{ParseErrors: 1},
 			want:   true,
 		},
 		{
 			name:   "both fail",
-			totals: ParseDiffTotals{Changed: 2, ParseErrors: 3},
+			totals: Totals{Changed: 2, ParseErrors: 3},
 			want:   true,
 		},
 		{
 			name: "pending resync, skipped, retry, new do not fail",
-			totals: ParseDiffTotals{
+			totals: Totals{
 				PendingResync: 4, Skipped: 9,
 				NeedsRetry: 2, NewOnDisk: 3,
 				ExcludedByParser: 1, InformationalOnly: 5,
@@ -2619,29 +2627,29 @@ func TestParseDiffReportHasFailures(t *testing.T) {
 		},
 		{
 			name:   "raced sessions alone do not fail",
-			totals: ParseDiffTotals{Examined: 3, Identical: 2, Raced: 1},
+			totals: Totals{Examined: 3, Identical: 2, Raced: 1},
 		},
 		{
 			name: "incremental-skew sessions alone do not fail",
-			totals: ParseDiffTotals{
+			totals: Totals{
 				Examined: 3, Identical: 2, IncrementalSkew: 1,
 			},
 		},
 		{
 			name:   "a real change still fails alongside raced sessions",
-			totals: ParseDiffTotals{Changed: 1, Raced: 2},
+			totals: Totals{Changed: 1, Raced: 2},
 			want:   true,
 		},
 		{
 			name:   "a real change still fails alongside incremental-skew",
-			totals: ParseDiffTotals{Changed: 1, IncrementalSkew: 2},
+			totals: Totals{Changed: 1, IncrementalSkew: 2},
 			want:   true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			r := &ParseDiffReport{Totals: tt.totals}
+			r := &Report{Totals: tt.totals}
 			assert.Equal(t, tt.want, r.HasFailures())
 		})
 	}
@@ -2673,7 +2681,7 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			d := openTestDB(t)
-			e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+			e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 			pw := pdToolSession("pd-pr-links")
 			pw.Msgs[1].ToolCalls[1].InputJSON = `{"command":"` + tc.command + `"}`
 			if tc.push {
@@ -2707,7 +2715,7 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 func TestCompareStoredSessionSpawnLinkedInformational(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
-	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+	e := newTestDiffer(t, d, sync.EngineConfig{Machine: "test-machine"})
 
 	parent := pdToolSession("piebald-parent")
 	parent.Sess.Agent = parser.AgentPiebald

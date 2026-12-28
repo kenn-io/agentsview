@@ -166,7 +166,7 @@ func TestCodexForkReviewContentIdentity(t *testing.T) {
 			for range 2 {
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
 			}
-			assert.Equal(t, []string{"archived answer", "replacement answer"}, messageContents(t, d, "codex:"+forkReviewChild))
+			assert.Equal(t, []string{"archived answer", "replacement answer"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 			require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
 			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
 			ms, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
@@ -190,7 +190,7 @@ func TestCodexForkReviewSharedTraeXOrigin(t *testing.T) {
 	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
 	for range 3 {
 		require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "traex:"+forkReviewChild))
-		assert.Equal(t, []string{"Question", "First", "Second"}, messageContents(t, d, "traex:"+forkReviewChild))
+		assert.Equal(t, []string{"Question", "First", "Second"}, syncfixture.MessageContents(t, d, "traex:"+forkReviewChild))
 	}
 }
 
@@ -202,7 +202,7 @@ func TestCodexForkReviewNormalizedIdentity(t *testing.T) {
 	for range 3 {
 		require.Zero(t, e.SyncAll(t.Context(), nil).Failed)
 	}
-	assert.Equal(t, []string{"answertext"}, messageContents(t, d, "codex:"+forkReviewChild))
+	assert.Equal(t, []string{"answertext"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 }
 
 func TestCodexForkReviewRecoveryKeepsBorrowedMetadata(t *testing.T) {
@@ -346,10 +346,10 @@ func TestCodexForkReviewTurnWithoutIDAndPreview(t *testing.T) {
 	childBody := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("user", "parent prompt", forkReviewTime), `{"type":"turn_context","payload":{"model":"gpt-5"}}`, testjsonl.CodexMsgJSON("user", "child prompt", forkReviewTime))
 	require.NoError(t, os.WriteFile(cp, []byte(childBody), 0o600))
 	require.Zero(t, e.SyncAll(t.Context(), nil).Failed)
-	assert.Equal(t, []string{"child prompt"}, messageContents(t, d, "codex:"+forkReviewChild))
+	assert.Equal(t, []string{"child prompt"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 	require.NoError(t, os.Remove(pp))
 	require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-	assert.Equal(t, []string{"child prompt"}, messageContents(t, d, "codex:"+forkReviewChild))
+	assert.Equal(t, []string{"child prompt"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 	s, err := d.GetSessionFull(t.Context(), "codex:"+forkReviewChild)
 	require.NoError(t, err)
 	require.NotNil(t, s)
@@ -382,7 +382,7 @@ func TestCodexForkReviewPreviewSkipsSlashCommand(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, session)
 			assert.Equal(t, tc.want, session.FirstMessage)
-			assert.Equal(t, tc.texts, messageContents(t, d, id))
+			assert.Equal(t, tc.texts, syncfixture.MessageContents(t, d, id))
 			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET first_message = ? WHERE id = ?", envelope, id)
 				return err
@@ -395,7 +395,7 @@ func TestCodexForkReviewPreviewSkipsSlashCommand(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, session)
 			assert.Equal(t, tc.want, session.FirstMessage)
-			assert.Equal(t, tc.texts, messageContents(t, d, id))
+			assert.Equal(t, tc.texts, syncfixture.MessageContents(t, d, id))
 		})
 	}
 }
@@ -518,10 +518,10 @@ func TestCodexForkReviewSavedParentPage(t *testing.T) {
 			require.NoError(t, os.WriteFile(pagePath, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaWithFieldsJSON(forkReviewParent, "/work/project", "user", forkReviewTime, map[string]any{"history_mode": "paginated", "history_base": map[string]any{"thread_id": forkReviewParent, "end_ordinal_exclusive": 3}}))+page), 0o600))
 			require.NoError(t, os.WriteFile(cp, []byte(meta+head+page+child), 0o600))
 			require.Zero(t, e.SyncAll(t.Context(), nil).Failed)
-			require.Equal(t, []string{"child answer"}, messageContents(t, d, "codex:"+forkReviewChild))
+			require.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 			require.NoError(t, os.Remove(pagePath))
 			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-			assert.Equal(t, []string{"child answer"}, messageContents(t, d, "codex:"+forkReviewChild))
+			assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 			u, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
 			require.NoError(t, err)
 			require.NotNil(t, u)

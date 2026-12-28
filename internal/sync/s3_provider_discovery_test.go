@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestDiscoverProviderSourcesThreadsS3TranscriptMetadata(t *testing.T) {
@@ -18,7 +19,7 @@ func TestDiscoverProviderSourcesThreadsS3TranscriptMetadata(t *testing.T) {
 		},
 		Machine: "central",
 		ProviderFactories: []parser.ProviderFactory{
-			s3ParseDiffProviderFactory{uri: uri},
+			syncfixture.S3ProviderFactory{URI: uri},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentClaude: parser.ProviderMigrationProviderAuthoritative,

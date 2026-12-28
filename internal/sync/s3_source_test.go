@@ -63,9 +63,9 @@ func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 	first := engine.files.Process(t.Context(), file)
 	require.NoError(t, first.Err)
 	require.Len(t, first.Results, 2)
-	jobs := make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
 		Result: first,
 	}
 	close(jobs)
@@ -84,9 +84,9 @@ func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 	file.SourceFingerprint = fingerprint
 	truncated := engine.files.Process(t.Context(), file)
 	require.NoError(t, truncated.Err)
-	jobs = make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
+	jobs = make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
 		Result: truncated,
 	}
 	close(jobs)
@@ -113,9 +113,9 @@ func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 	second := engine.files.Process(t.Context(), file)
 	require.NoError(t, second.Err)
 	require.Len(t, second.Results, 1)
-	jobs = make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
+	jobs = make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
 		Result: second,
 	}
 	close(jobs)
@@ -251,9 +251,9 @@ func TestProcessS3ClaudeChangedPrimarylessSourceUsesCurrentRowlessMarker(
 	first := engine.files.Process(t.Context(), file)
 	require.NoError(t, first.Err)
 	require.Equal(t, 1, fetches)
-	jobs := make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
 		Result: first,
 	}
 	close(jobs)
@@ -838,8 +838,8 @@ func TestS3FetchErrorDoesNotCacheSkipOrQueueLocalRetry(t *testing.T) {
 	assert.Equal(t, mtime, res.Mtime)
 	assert.True(t, res.NoCacheSkip)
 
-	jobs := make(chan syncJob, 1)
-	jobs <- syncJob{path: path, agent: parser.AgentClaude, Result: res}
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{Path: path, agent: parser.AgentClaude, Result: res}
 	close(jobs)
 	stats := e.collectAndBatch(t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault)
 	assert.Equal(t, 1, stats.Failed)
@@ -890,7 +890,7 @@ func TestDedupeCodexS3IncludesSourceMachine(t *testing.T) {
 		},
 	}
 
-	got := dedupeDiscoveredFiles(files)
+	got := DedupeDiscoveredFiles(files)
 
 	require.Len(t, got, 2)
 	assert.ElementsMatch(t, []string{files[0].Path, files[1].Path}, []string{
@@ -1750,9 +1750,9 @@ func TestProcessS3ClaudeSourceMissingPrimaryUsesRowlessMarker(
 	first := engine.files.Process(t.Context(), file)
 	require.NoError(t, first.Err)
 	require.Equal(t, 1, fetches)
-	jobs := make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
 		Result: first,
 	}
 	close(jobs)

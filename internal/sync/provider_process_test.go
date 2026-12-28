@@ -206,7 +206,7 @@ func TestProcessFileProviderPiebaldMemoizesStableFailuresByDBIdentity(t *testing
 	dbPath, fingerprint := syncfixture.WriteProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"
 	fingerprint.Key = virtualPath
-	provider := newPiebaldProcessFixtureProvider(
+	provider := syncfixture.NewPiebaldProcessFixtureProvider(
 		syncfixture.PiebaldSource(virtualPath),
 		fingerprint,
 		parser.ParseOutcome{
@@ -301,7 +301,7 @@ func TestProcessFileProviderPiebaldFailureMemoTracksWALButIgnoresSHM(t *testing.
 	require.NoError(t, err)
 
 	virtualPath := dbPath + "#42"
-	provider := newPiebaldProcessFixtureProvider(
+	provider := syncfixture.NewPiebaldProcessFixtureProvider(
 		syncfixture.PiebaldSource(virtualPath),
 		parser.SourceFingerprint{Key: virtualPath, MTimeNS: 1},
 		parser.ParseOutcome{},
@@ -351,7 +351,7 @@ func TestProcessFileProviderPiebaldFailureMemoRetainsRetryAfterStatFailure(t *te
 	dbPath, fingerprint := syncfixture.WriteProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"
 	fingerprint.Key = virtualPath
-	provider := newPiebaldProcessFixtureProvider(
+	provider := syncfixture.NewPiebaldProcessFixtureProvider(
 		syncfixture.PiebaldSource(virtualPath), fingerprint,
 		parser.ParseOutcome{},
 	)
@@ -400,7 +400,7 @@ func TestProcessFileProviderPiebaldFailureMemoIsSourceScoped(t *testing.T) {
 	dbPath, fingerprint := syncfixture.WriteProviderSource(t, root, "app.db")
 	firstPath := dbPath + "#42"
 	fingerprint.Key = firstPath
-	provider := newPiebaldProcessFixtureProvider(
+	provider := syncfixture.NewPiebaldProcessFixtureProvider(
 		syncfixture.PiebaldSource(firstPath), fingerprint,
 		parser.ParseOutcome{},
 	)
@@ -443,7 +443,7 @@ func TestProcessFileProviderPiebaldForcePathsBypassFailureMemo(t *testing.T) {
 	dbPath, fingerprint := syncfixture.WriteProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"
 	fingerprint.Key = virtualPath
-	provider := newPiebaldProcessFixtureProvider(
+	provider := syncfixture.NewPiebaldProcessFixtureProvider(
 		syncfixture.PiebaldSource(virtualPath), fingerprint,
 		parser.ParseOutcome{},
 	)
@@ -504,7 +504,7 @@ func TestPiebaldFailureInvalidationRetriesUnchangedSource(t *testing.T) {
 			dbPath, fingerprint := syncfixture.WriteProviderSource(t, root, "app.db")
 			path := dbPath + "#42"
 			fingerprint.Key = path
-			provider := newPiebaldProcessFixtureProvider(
+			provider := syncfixture.NewPiebaldProcessFixtureProvider(
 				syncfixture.PiebaldSource(path), fingerprint, parser.ParseOutcome{},
 			)
 			provider.ParseErr = errors.New("stable Piebald failure")
@@ -533,7 +533,7 @@ func TestPiebaldForcedTransientFailureAfterRestartRetainsRetry(t *testing.T) {
 	sourceDB := syncfixture.OpenPiebaldDB(t, path)
 	syncfixture.SeedPiebaldChat(t, sourceDB)
 	virtualPath := path + "#42"
-	provider := newPiebaldProcessFixtureProvider(
+	provider := syncfixture.NewPiebaldProcessFixtureProvider(
 		syncfixture.PiebaldSource(virtualPath),
 		parser.SourceFingerprint{Key: virtualPath, MTimeNS: 1},
 		parser.ParseOutcome{ResultSetComplete: true},
@@ -559,60 +559,6 @@ func TestPiebaldForcedTransientFailureAfterRestartRetainsRetry(t *testing.T) {
 	require.NoError(t, restarted.files.Process(t.Context(), file).Err)
 	require.Len(t, provider.ParseRequests, 3)
 	assert.True(t, provider.ParseRequests[2].ForceParse, "retry intent must survive the transient forced attempt")
-}
-
-func TestParseDiffPiebaldFailureBypassesMemo(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dbPath, fingerprint := syncfixture.WriteProviderSource(t, root, "app.db")
-	virtualPath := dbPath + "#42"
-	fingerprint.Key = virtualPath
-	source := syncfixture.PiebaldSource(virtualPath)
-	provider := newPiebaldProcessFixtureProvider(
-		source, fingerprint, parser.ParseOutcome{},
-	)
-	provider.Discovered = []parser.SourceRef{source}
-	provider.ParseErr = errors.New("report-only Piebald parse failure")
-	database := openTestDB(t)
-	engine := NewDiffEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentPiebald: {root},
-		},
-		ProviderFactories: []parser.ProviderFactory{
-			syncfixture.FixtureFactory{Provider: provider},
-		},
-		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-			parser.AgentPiebald: parser.ProviderMigrationProviderAuthoritative,
-		},
-	})
-	t.Cleanup(engine.Close)
-	key, _, ok := sourcefile.PiebaldFailureSourcePaths(source)
-	require.True(t, ok)
-	identity, err := engine.files.CapturePiebaldFailureIdentity(dbPath)
-	require.NoError(t, err)
-	engine.files.PiebaldFailureMemo[key] = sourcefile.PiebaldFailureMemoEntry{
-		Identity: identity,
-		Err:      errors.New("warm failure"),
-	}
-
-	report, err := engine.ParseDiff(t.Context(), ParseDiffOptions{
-		Agents: []parser.AgentType{parser.AgentPiebald},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, report)
-	assert.Equal(t, 1, report.Totals.ParseErrors)
-	assert.Len(t, engine.files.PiebaldFailureMemo, 1)
-	require.Len(t, provider.ParseRequests, 1)
-	warm := engine.files.PiebaldFailureMemo[key]
-	provider.ParseErr = nil
-	provider.Outcome = parser.ParseOutcome{ResultSetComplete: true}
-	report, err = engine.ParseDiff(t.Context(), ParseDiffOptions{
-		Agents: []parser.AgentType{parser.AgentPiebald},
-	})
-	require.NoError(t, err)
-	assert.Zero(t, report.Totals.ParseErrors)
-	assert.Equal(t, warm, engine.files.PiebaldFailureMemo[key])
-	require.Len(t, provider.ParseRequests, 2)
 }
 
 func TestPiebaldFailureMemoClearsOnCacheInvalidation(t *testing.T) {
@@ -656,11 +602,11 @@ func collectProcessFixtureResult(
 	t *testing.T, engine *Engine, file parser.DiscoveredFile, result sourcefile.Result,
 ) SyncStats {
 	t.Helper()
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		Result:        result,
 		agent:         file.Agent,
-		path:          file.Path,
+		Path:          file.Path,
 		containerPath: result.SqliteContainerResultPath,
 	}
 	close(results)
@@ -1497,18 +1443,6 @@ func newProcessFixtureEngine(
 			parser.AgentCowork: parser.ProviderMigrationProviderAuthoritative,
 		},
 	})
-}
-
-func newPiebaldProcessFixtureProvider(
-	source parser.SourceRef,
-	fingerprint parser.SourceFingerprint,
-	outcome parser.ParseOutcome,
-) *syncfixture.FixtureProvider {
-	provider := syncfixture.NewFixtureProvider(source, fingerprint, outcome)
-	provider.Def.Type = parser.AgentPiebald
-	provider.Def.DisplayName = "Piebald"
-	provider.Def.IDPrefix = "piebald:"
-	return provider
 }
 
 func newPiebaldProcessFixtureEngine(

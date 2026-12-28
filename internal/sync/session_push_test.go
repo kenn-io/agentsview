@@ -23,8 +23,8 @@ func TestSessionPushSharedSourceImportsUnreservedMember(t *testing.T) {
 	require.NoError(t, err)
 	engine := NewEngine(t.Context(), d, EngineConfig{Machine: "receiver"})
 	t.Cleanup(engine.Close)
-	jobs := make(chan syncJob, 1)
-	jobs <- syncJob{agent: parser.AgentVibe, path: "fixture-source", ExcludedSessionIDs: []string{"reserved"}, Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: "canonical", Agent: parser.AgentVibe, Machine: "receiver"}, Messages: []parser.ParsedMessage{{Role: parser.RoleUser, Content: "canonical content"}}}}}
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{agent: parser.AgentVibe, Path: "fixture-source", ExcludedSessionIDs: []string{"reserved"}, Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: "canonical", Agent: parser.AgentVibe, Machine: "receiver"}, Messages: []parser.ParsedMessage{{Role: parser.RoleUser, Content: "canonical content"}}}}}
 	close(jobs)
 	stats := engine.collectAndBatch(t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault)
 	assert.Zero(t, stats.Failed)

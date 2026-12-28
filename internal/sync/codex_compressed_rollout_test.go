@@ -584,9 +584,9 @@ func TestCodexCompressedParseAdmissionAndStaging(t *testing.T) {
 				require.ErrorIs(t, err, context.Canceled, "an unknown size must hold the whole budget")
 			}
 
-			jobs := make(chan syncJob, 1)
-			jobs <- syncJob{
-				path: file.Path, agent: file.Agent, machine: file.Machine,
+			jobs := make(chan FileResult, 1)
+			jobs <- FileResult{
+				Path: file.Path, agent: file.Agent, machine: file.Machine,
 				Result: result, retentionLease: result.RetentionLease,
 			}
 			result = sourcefile.Result{} // The collector owns the lease and scratch storage now.

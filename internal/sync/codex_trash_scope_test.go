@@ -123,7 +123,7 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, stats.Aborted)
 			require.Zero(t, stats.Failed)
-			assert.Equal(t, []string{"Saved page answer"}, messageContents(t, reopened, page))
+			assert.Equal(t, []string{"Saved page answer"}, syncfixture.MessageContents(t, reopened, page))
 			assert.True(t, reopened.IsSessionTrashed(ctx, thread))
 			assert.True(t, reopened.IsSessionTrashed(ctx, paginationSessionID(1)), "retain the thread-wide trash scope")
 
@@ -138,9 +138,9 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, stats.Aborted)
 			require.Zero(t, stats.Failed)
-			assert.Equal(t, []string{"Saved page answer"}, messageContents(t, reopened, page))
+			assert.Equal(t, []string{"Saved page answer"}, syncfixture.MessageContents(t, reopened, page))
 			if !restorePage {
-				assert.Equal(t, []string{"Request 0", "Response 0"}, messageContents(t, reopened, thread))
+				assert.Equal(t, []string{"Request 0", "Response 0"}, syncfixture.MessageContents(t, reopened, thread))
 				_, err = reopened.RestoreSession(ctx, page)
 				require.NoError(t, err)
 			}

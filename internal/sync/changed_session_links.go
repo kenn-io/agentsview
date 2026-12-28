@@ -45,7 +45,7 @@ func (e *Engine) SetSubagentLinkRetryExclusive(pending bool) {
 	e.writer.SubagentLinkPending = pending
 }
 
-func (ids changedSessionLinks) observe(job syncJob, prefix string) {
+func (ids changedSessionLinks) observe(job FileResult, prefix string) {
 	if job.Incremental != nil {
 		ids[job.Incremental.SessionID] = struct{}{}
 	}

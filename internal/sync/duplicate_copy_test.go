@@ -214,7 +214,7 @@ func TestResyncKeepsLongerQwenCopyItMisses(t *testing.T) {
 				stats := engine.ResyncAll(t.Context(), nil)
 				assert.False(t, stats.Aborted, "%v", stats.Warnings)
 				engine.Close()
-				return len(messageContents(t, database, tc.session))
+				return len(syncfixture.MessageContents(t, database, tc.session))
 			}
 			require.Equal(t, 8, resync())
 			tc.hide(t, live, path, &cfg)

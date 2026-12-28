@@ -209,9 +209,9 @@ func collectSemanticTestResult(
 	file parser.DiscoveredFile,
 	result sourcefile.Result,
 ) SyncStats {
-	results := make(chan syncJob, 1)
-	results <- syncJob{
-		path: file.Path, agent: file.Agent, Result: result,
+	results := make(chan FileResult, 1)
+	results <- FileResult{
+		Path: file.Path, agent: file.Agent, Result: result,
 	}
 	close(results)
 	return engine.collectAndBatch(
@@ -611,10 +611,10 @@ func testNonStreamedBaselineFailureRejectsCache(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "chat.db")
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		agent:     parser.AgentOmnigent,
-		path:      path,
+		Path:      path,
 		CacheSkip: true,
 		CacheKey:  path + "?complete",
 		Mtime:     1234,
@@ -713,10 +713,10 @@ func TestBaselineFailureKeepsRowlessCacheForOtherProviders(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "container.db")
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		agent:     syncfixture.SemanticTestAgent,
-		path:      path,
+		Path:      path,
 		CacheSkip: true,
 		CacheKey:  path + "?complete",
 		Mtime:     1234,

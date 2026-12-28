@@ -1,4 +1,7 @@
-package sync
+// Package parsediff parses the session files again and compares the result with
+// the stored sessions. It shows what a parser change would do to an archive and
+// writes nothing.
+package parsediff
 
 import (
 	"context"
@@ -13,19 +16,26 @@ import (
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/forge"
-	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/openhands"
 	"go.kenn.io/agentsview/internal/parser/piebald"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parser/visualstudio"
 	"go.kenn.io/agentsview/internal/parser/warp"
 	"go.kenn.io/agentsview/internal/parser/windsurf"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
+// comparer compares freshly parsed files with the stored sessions.
+type comparer struct {
+	writer *sessionwrite.Writer
+	files  *sourcefile.Processor
+	run    sync.ParseRun
+}
+
 // ParseDiffOptions configures a report-only re-parse comparison.
-type ParseDiffOptions struct {
+type Options struct {
 	// Agents restricts the run; empty means every provider-authoritative
 	// agent whose registered factory can Discover() and re-parse a source.
 	// That includes shared-SQLite DB-backed providers that fan a database
@@ -41,36 +51,31 @@ type ParseDiffOptions struct {
 	Progress func(done, total int)
 }
 
-// NewDiffEngine creates an engine for report-only parse-diff runs. It
-// forces Ephemeral so nothing is persisted (no skip cache, no sync
-// state) and arms the engine's force-parse mode so every discovered
-// file is fully re-parsed regardless of stored size/mtime/data_version
-// state.
-func NewDiffEngine(ctx context.Context, database *db.DB, cfg EngineConfig) *Engine {
-	cfg.Ephemeral = true
-	e := NewEngine(ctx, database, cfg)
-	e.writer.ForceParse = true
-	return e
-}
-
-// ParseDiff re-parses session source files with the current binary,
+// Run re-parses session source files with the current binary,
 // runs the result through the same normalization sync applies, and
 // compares it against the stored rows. It writes nothing: no sessions,
 // no skip cache, no sync state. It holds the engine's sync mutex for
 // the duration.
-func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDiffReport, error) {
-	ctx = e.parsePolicyContext(ctx)
-	e.syncMu.Lock()
-	defer e.syncMu.Unlock()
-	defer e.writer.RetentionBudget().ScavengeIfNeeded()
-
-	resolved, err := e.resolveParseDiffAgents(opts.Agents)
+func Run(ctx context.Context, engine *sync.Engine, opts Options) (*Report, error) {
+	report := &Report{}
+	err := engine.ParseOnly(ctx, func(ctx context.Context, run sync.ParseRun) error {
+		return (&comparer{writer: run.Writer, files: run.Files, run: run}).compare(ctx, opts, report)
+	})
 	if err != nil {
 		return nil, err
 	}
+	return report, nil
+}
+
+// compare fills report inside one parse-only run.
+func (d *comparer) compare(ctx context.Context, opts Options, report *Report) error {
+	resolved, err := d.resolveParseDiffAgents(opts.Agents)
+	if err != nil {
+		return err
+	}
 	resolvedSet := make(map[parser.AgentType]bool, len(resolved))
 
-	report := &ParseDiffReport{
+	*report = Report{
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		DataVersion: db.CurrentDataVersion(),
 		FieldCounts: map[string]int{},
@@ -90,13 +95,13 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 	// no separate db-source synthesis is needed.
 	var files []parser.DiscoveredFile
 	for _, def := range resolved {
-		providerFiles, err := e.parseDiffProviderSources(ctx, def.Type)
+		providerFiles, err := d.parseDiffProviderSources(ctx, def.Type)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		files = append(files, providerFiles...)
 	}
-	files = dedupeDiscoveredFiles(files)
+	files = sync.DedupeDiscoveredFiles(files)
 
 	// Newest first by source mtime (composite stats for virtual
 	// paths), tie-broken by path so the --limit sample is stable.
@@ -109,11 +114,11 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 	// One full snapshot of the archive (empty range = every session,
 	// including trashed rows, with full columns and the raw
 	// session_name) indexed by ID and by base source path.
-	storedSessions, err := e.writer.DB.ListSessionsModifiedBetween(
+	storedSessions, err := d.writer.DB.ListSessionsModifiedBetween(
 		ctx, "", "", nil, nil,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("parse-diff: list stored sessions: %w", err)
+		return fmt.Errorf("parse-diff: list stored sessions: %w", err)
 	}
 	storedByID := make(map[string]*db.Session, len(storedSessions))
 	storedByPath := make(map[string][]*db.Session)
@@ -136,14 +141,14 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 	// Batch-load snapshots for stored sessions whose providers never emit
 	// GitBranch so checkout-discovered branches align without N+1 lookups or
 	// masking regressions on branch-emitting parsers.
-	snapshotBranchByID, err := e.loadParseDiffSnapshotBranches(ctx, storedSessions)
+	snapshotBranchByID, err := d.loadParseDiffSnapshotBranches(ctx, storedSessions)
 	if err != nil {
-		return nil, fmt.Errorf("parse-diff: load project identity snapshots: %w", err)
+		return fmt.Errorf("parse-diff: load project identity snapshots: %w", err)
 	}
 
 	// The worktree resolver caches are not thread-safe; everything
 	// below runs in this single collector goroutine.
-	resolver := e.writer.LoadWorktreeProjectResolverContext(ctx)
+	resolver := d.writer.LoadWorktreeProjectResolverContext(ctx)
 	visited := make(map[string]bool)
 	var presencePaths []string
 
@@ -158,43 +163,43 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 	runCtx = claude.WithClaudeSubagentIndex(runCtx, claude.NewLazyClaudeSubagentIndex())
 	runCtx = parser.WithProjectRootMemo(runCtx)
 	runCtx = codex.WithCodexParentInventoryBatch(runCtx)
-	results := e.startWorkers(runCtx, files)
+	results := d.run.Start(runCtx, files)
 	for i := range total {
-		var r syncJob
+		var r sync.FileResult
 		select {
 		case <-runCtx.Done():
 			cancel()
-			drainResults(results, total-i)
-			return nil, ctx.Err()
+			sync.DrainFileResults(results, total-i)
+			return ctx.Err()
 		case r = <-results:
 		}
 		if r.Err != nil && runCtx.Err() != nil {
 			// Workers emit ctx.Err() for files skipped after
 			// cancellation.
 			cancel()
-			r.releaseAll()
-			drainResults(results, total-i-1)
-			return nil, ctx.Err()
+			r.ReleaseAll()
+			sync.DrainFileResults(results, total-i-1)
+			return ctx.Err()
 		}
 		if r.Incremental != nil {
 			cancel()
-			r.releaseAll()
-			drainResults(results, total-i-1)
-			return nil, fmt.Errorf(
+			r.ReleaseAll()
+			sync.DrainFileResults(results, total-i-1)
+			return fmt.Errorf(
 				"parse-diff: internal error: incremental parse of %s "+
-					"despite force-parse mode", r.path,
+					"despite force-parse mode", r.Path,
 			)
 		}
-		if err := e.parseDiffCollectFile(
+		if err := d.parseDiffCollectFile(
 			ctx, report, r, fileAgents, storedByID, storedByPath,
 			snapshotBranchByID, visited, resolver, &presencePaths,
 		); err != nil {
 			cancel()
-			r.releaseAll()
-			drainResults(results, total-i-1)
-			return nil, err
+			r.ReleaseAll()
+			sync.DrainFileResults(results, total-i-1)
+			return err
 		}
-		r.releaseAll()
+		r.ReleaseAll()
 		if opts.Progress != nil {
 			opts.Progress(i+1, total)
 		}
@@ -202,19 +207,19 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 
 	changedParents, err := codex.ValidateCodexParentInventoryBatch(runCtx)
 	if err != nil {
-		return nil, fmt.Errorf("parse-diff: validate Codex parent inventory: %w", err)
+		return fmt.Errorf("parse-diff: validate Codex parent inventory: %w", err)
 	}
 	if len(changedParents) > 0 {
-		return nil, fmt.Errorf("parse-diff: parent files changed for %d Codex forks; retry the comparison", len(changedParents))
+		return fmt.Errorf("parse-diff: parent files changed for %d Codex forks; retry the comparison", len(changedParents))
 	}
 
 	// Presence sweep after all files: stored sessions under a
 	// successfully parsed file that no parse result or exclusion
 	// accounted for were silently dropped by the current parser.
-	e.parseDiffPresenceSweep(report, presencePaths, storedByPath, visited)
+	d.parseDiffPresenceSweep(report, presencePaths, storedByPath, visited)
 
 	// Final sweep: stored sessions never visited by any file.
-	e.parseDiffSweepStored(
+	d.parseDiffSweepStored(
 		report, storedSessions, resolvedSet,
 		len(opts.Agents) == 0, cutPaths, visited,
 	)
@@ -240,29 +245,29 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 		}
 		return a.SessionID < b.SessionID
 	})
-	return report, nil
+	return nil
 }
 
 // parseDiffProviderSources discovers an agent's sources through the provider
 // facade. It is scoped to a single agent type so parse-diff
 // respects the requested agent set.
-func (e *Engine) parseDiffProviderSources(
+func (d *comparer) parseDiffProviderSources(
 	ctx context.Context,
 	agentType parser.AgentType,
 ) ([]parser.DiscoveredFile, error) {
-	factory, ok := e.writer.Sources().ProviderFactories[agentType]
+	factory, ok := d.writer.Sources().ProviderFactories[agentType]
 	if !ok || factory == nil {
 		return nil, nil
 	}
-	roots := e.writer.Sources().AgentDirs[agentType]
+	roots := d.writer.Sources().AgentDirs[agentType]
 	if len(roots) == 0 {
 		return nil, nil
 	}
 	provider := factory.NewProvider(parser.ProviderConfig{
 		Roots:          roots,
-		Machine:        e.writer.Machine,
-		SourceMachines: e.writer.Sources().SourceMachines[agentType],
-		PathRewriter:   e.writer.PathRewriter,
+		Machine:        d.writer.Machine,
+		SourceMachines: d.writer.Sources().SourceMachines[agentType],
+		PathRewriter:   d.writer.PathRewriter,
 	})
 	sources, err := provider.Discover(ctx)
 	if err != nil {
@@ -310,7 +315,7 @@ func (e *Engine) parseDiffProviderSources(
 	return files, nil
 }
 
-func (e *Engine) parseDiffAgentDiscoverable(def parser.AgentDef) bool {
+func (d *comparer) parseDiffAgentDiscoverable(def parser.AgentDef) bool {
 	// A provider-authoritative agent with a registered factory exposes a
 	// working Discover()/Parse() the report-only run can re-parse, whether it
 	// reads literal per-session files (Claude, Codex) or a shared SQLite store
@@ -321,9 +326,9 @@ func (e *Engine) parseDiffAgentDiscoverable(def parser.AgentDef) bool {
 	// satisfy the same provider Discover() contract parse-diff needs.
 	// Import-only agents are not provider-authoritative, so the switch still
 	// rejects them.
-	switch e.files.ProviderMigrationModes[def.Type] {
+	switch d.files.ProviderMigrationModes[def.Type] {
 	case parser.ProviderMigrationProviderAuthoritative:
-		factory, ok := e.writer.Sources().ProviderFactories[def.Type]
+		factory, ok := d.writer.Sources().ProviderFactories[def.Type]
 		return ok && factory != nil
 	default:
 		return false
@@ -333,14 +338,14 @@ func (e *Engine) parseDiffAgentDiscoverable(def parser.AgentDef) bool {
 // resolveParseDiffAgents validates the requested agent set against
 // the registry and returns the matching defs in registry order. Only
 // agents with parse-diff support can be re-parsed.
-func (e *Engine) resolveParseDiffAgents(
+func (d *comparer) resolveParseDiffAgents(
 	requested []parser.AgentType,
 ) ([]parser.AgentDef, error) {
 	var allowed []parser.AgentDef
 	allowedSet := make(map[parser.AgentType]bool)
 	var names []string
 	for _, def := range parser.Registry {
-		if e.parseDiffAgentDiscoverable(def) {
+		if d.parseDiffAgentDiscoverable(def) {
 			allowed = append(allowed, def)
 			allowedSet[def.Type] = true
 			names = append(names, string(def.Type))
@@ -383,7 +388,7 @@ func (e *Engine) resolveParseDiffAgents(
 func sortAndLimitParseDiffFiles(ctx context.Context,
 	files []parser.DiscoveredFile, limit int,
 ) ([]parser.DiscoveredFile, map[string]bool, bool) {
-	sortDiscoveredFilesByMtime(ctx, files)
+	sync.SortDiscoveredFilesByMtime(ctx, files)
 	cutPaths := map[string]bool{}
 	limited := false
 	if limit > 0 && len(files) > limit {
@@ -394,70 +399,6 @@ func sortAndLimitParseDiffFiles(ctx context.Context,
 		files = files[:limit]
 	}
 	return files, cutPaths, limited
-}
-
-func sortDiscoveredFilesByMtime(ctx context.Context, files []parser.DiscoveredFile) {
-	mtimes := make(map[firstImportSource]int64, len(files))
-	for _, f := range files {
-		mtimes[firstImportSource{f.Agent, f.Path}] = discoveredFileOrderingMtime(ctx, f)
-	}
-	sort.SliceStable(files, func(i, j int) bool {
-		mi := mtimes[firstImportSource{files[i].Agent, files[i].Path}]
-		mj := mtimes[firstImportSource{files[j].Agent, files[j].Path}]
-		if mi != mj {
-			return mi > mj
-		}
-		return files[i].Path < files[j].Path
-	})
-}
-
-func discoveredFileOrderingMtime(ctx context.Context, file parser.DiscoveredFile) int64 {
-	mtime, ok := parseDiffDiscoveryMtime(file)
-	if !ok && file.ProviderSource != nil {
-		mtime, ok = opencode.SourceWatermarkOnlyMTimeNS(*file.ProviderSource)
-	}
-	if !ok {
-		var err error
-		mtime, err = discoveredFileMtime(ctx, file)
-		if err != nil {
-			return 0
-		}
-	}
-	if file.Agent == parser.AgentClaude {
-		if companionMtime, err := claudeSubagentMetaEffectiveMtime(ctx, file.Path, mtime); err == nil {
-			mtime = companionMtime
-		}
-	}
-	return mtime
-}
-
-// parseDiffDiscoveryMtime returns a per-source mtime captured at provider
-// discovery when the source carries one. The DB-backed providers (Forge,
-// Piebald, Warp) fan a shared SQLite store out to one virtual
-// "<db>#<SessionID>" source per session; those paths have no on-disk existence,
-// so discoveredFileMtime's os.Stat fallback fails and yields 0. With every
-// virtual source pinned to 0, the --limit sampler would order them
-// lexicographically by path and could cut the newest sessions. The provider
-// stamps SourceRef.DiscoveryMTimeNS with each session's real mtime during
-// Discover, so use it directly for ordering here. Ordering only: raced-guard
-// reliability (parseDiffSourceReliableForRaced) and skip-cache/data-version
-// freshness are unaffected.
-func parseDiffDiscoveryMtime(f parser.DiscoveredFile) (int64, bool) {
-	// Codebuff/Freebuff session mtime is a composite of the primary
-	// chat-messages.json mtime plus any companion file (run-state.json,
-	// chat-meta.json) and directory mtime. The provider's DiscoveryMTimeNS
-	// stamps only the primary file's mtime, so a companion-only change
-	// would leave the ordering value stale and could drop a recently
-	// rewritten session from a --limit sample. Fall through to
-	// discoveredFileMtime for these agents so the composite freshness
-	// is used for ordering.
-	if f.Agent == parser.AgentCodebuff || f.Agent == parser.AgentFreebuff {
-		return 0, false
-	}
-	if f.ProviderSource == nil || f.ProviderSource.DiscoveryMTimeNS == 0 {
-		return 0, false
-	}
-	return f.ProviderSource.DiscoveryMTimeNS, true
 }
 
 func parseDiffSourceKey(agent parser.AgentType, path string) string {
@@ -582,7 +523,7 @@ func stripVirtualSourceSuffix(path string) string {
 // Detecting either makes the source unreliable, so the caller skips the raced
 // guard entirely. This never masks genuine drift for those agents, while plain
 // file-based agents reading a literal file still get the real race protection.
-func (e *Engine) parseDiffSourceReliableForRaced(
+func (d *comparer) parseDiffSourceReliableForRaced(
 	agent parser.AgentType, sourcePath string,
 ) bool {
 	// A virtual path carries a recognized "#..." suffix; stripping changes
@@ -617,7 +558,7 @@ func (e *Engine) parseDiffSourceReliableForRaced(
 			return false
 		}
 	}
-	return def.FileBased && e.parseDiffAgentDiscoverable(def)
+	return def.FileBased && d.parseDiffAgentDiscoverable(def)
 }
 
 // parseDiffLiveMtime resolves a session's live source mtime for the raced
@@ -635,7 +576,7 @@ func (e *Engine) parseDiffSourceReliableForRaced(
 //   - OpenHands folds base_state.json/TASKS.json/events/* (OpenHandsSnapshot).
 //   - Copilot folds workspace.yaml (CopilotEffectiveMtime).
 //
-// Every other reliable agent is handled by discoveredFileMtime, which already
+// Every other reliable agent is handled by DiscoveredFileMtime, which already
 // recomputes their effective mtime at stat time (Cowork/CommandCode/Vibe/
 // Reasonix/Antigravity/...). Only literal-file sources reach here -- virtual
 // and DB-backed sources are gated out by parseDiffSourceReliableForRaced -- so
@@ -668,11 +609,11 @@ func parseDiffLiveMtime(ctx context.Context,
 		// change independently of chat-messages.json. Use the composite
 		// companion freshness so a companion-only rewrite is detected
 		// as a race rather than reported as drift.
-		return discoveredFileMtime(ctx, parser.DiscoveredFile{
+		return sync.DiscoveredFileMtime(ctx, parser.DiscoveredFile{
 			Path: path, Agent: agent,
 		})
 	}
-	return discoveredFileMtime(ctx, parser.DiscoveredFile{
+	return sync.DiscoveredFileMtime(ctx, parser.DiscoveredFile{
 		Path: path, Agent: agent,
 	})
 }
@@ -715,10 +656,10 @@ func parseDiffCodexTranscriptChangedSinceStored(
 }
 
 // parseDiffCollectFile folds one worker result into the report.
-func (e *Engine) parseDiffCollectFile(
+func (d *comparer) parseDiffCollectFile(
 	ctx context.Context,
-	report *ParseDiffReport,
-	job syncJob,
+	report *Report,
+	job sync.FileResult,
 	fileAgents map[string]parser.AgentType,
 	storedByID map[string]*db.Session,
 	storedByPath map[string][]*db.Session,
@@ -727,14 +668,14 @@ func (e *Engine) parseDiffCollectFile(
 	resolver sessionwrite.WorktreeProjectResolver,
 	presencePaths *[]string,
 ) error {
-	base := parseDiffSourceKey(fileAgents[job.path], job.path)
+	base := parseDiffSourceKey(fileAgents[job.Path], job.Path)
 
 	if job.Err != nil {
 		storedHere := storedByPath[base]
 		if len(storedHere) == 0 {
 			report.Sessions = append(report.Sessions, SessionDiff{
-				Agent:    string(fileAgents[job.path]),
-				FilePath: job.path,
+				Agent:    string(fileAgents[job.Path]),
+				FilePath: job.Path,
 				Class:    DiffParseError,
 				Reason:   job.Err.Error(),
 			})
@@ -746,7 +687,7 @@ func (e *Engine) parseDiffCollectFile(
 			report.Sessions = append(report.Sessions, SessionDiff{
 				SessionID:         s.ID,
 				Agent:             s.Agent,
-				FilePath:          job.path,
+				FilePath:          job.Path,
 				Class:             DiffParseError,
 				Reason:            job.Err.Error(),
 				StoredDataVersion: s.DataVersion,
@@ -757,7 +698,7 @@ func (e *Engine) parseDiffCollectFile(
 	}
 
 	// Count how many parsed sessions in this job map to each source path. A
-	// source shared by more than one session -- e.g. Hermes' state.db, which
+	// source shared by more than one session -- d.g. Hermes' state.db, which
 	// fans out to every session in the archive under one literal path -- has
 	// an mtime that is not a per-session signal: touching it for one session
 	// would race-mask genuine drift on its siblings. Those are skipped by the
@@ -778,26 +719,26 @@ func (e *Engine) parseDiffCollectFile(
 			SourceCwdStored:     job.SourceCwdStored,
 			SourceCwdStoredOK:   job.SourceCwdStoredOK,
 		}
-		preserved, err := e.writer.PreserveUnavailableSourceProjects(
+		preserved, err := d.writer.PreserveUnavailableSourceProjects(
 			ctx, []sessionwrite.PendingWrite{pw},
 		)
 		if err != nil {
 			return err
 		}
 		pw = preserved[0]
-		prepared, msgs, verdict, err := e.writer.PrepareSessionWriteContext(
+		prepared, msgs, verdict, err := d.writer.PrepareSessionWriteContext(
 			ctx, pw, resolver,
 		)
 		if err != nil {
 			return err
 		}
-		prepared, msgs = e.writer.DB.ProjectSessionForStorage(prepared, msgs)
+		prepared, msgs = d.writer.DB.ProjectSessionForStorage(prepared, msgs)
 		id := prepared.ID
 		if verdict != sessionwrite.OK {
 			// PrepareSessionWrite returns a zero session on veto;
 			// reconstruct the final ID the way applyRemoteRewrites
 			// would have.
-			id = e.writer.IDPrefix + pw.Sess.ID
+			id = d.writer.IDPrefix + pw.Sess.ID
 		}
 		stored := storedByID[id]
 		if stored != nil {
@@ -825,7 +766,7 @@ func (e *Engine) parseDiffCollectFile(
 			if err != nil {
 				return err
 			}
-			fields, err = e.compareStoredSession(
+			fields, err = d.compareStoredSession(
 				ctx, stored, prepared, msgs, events,
 			)
 			if err != nil {
@@ -867,7 +808,7 @@ func (e *Engine) parseDiffCollectFile(
 		raced := false
 		if realDiffs > 0 && compare &&
 			sourceSessionCount[pw.Sess.File.Path] == 1 &&
-			e.parseDiffSourceReliableForRaced(pw.Sess.Agent, pw.Sess.File.Path) {
+			d.parseDiffSourceReliableForRaced(pw.Sess.Agent, pw.Sess.File.Path) {
 			var storedMtime *int64
 			if stored != nil {
 				storedMtime = stored.FileMtime
@@ -999,13 +940,13 @@ func (e *Engine) parseDiffCollectFile(
 	// presence sweep does not double-report it as "not emitted".
 	for _, se := range job.SessionErrs {
 		entry := SessionDiff{
-			Agent:    string(fileAgents[job.path]),
+			Agent:    string(fileAgents[job.Path]),
 			FilePath: se.VirtualPath,
 			Class:    DiffParseError,
 			Reason:   se.Err.Error(),
 		}
 		if entry.FilePath == "" {
-			entry.FilePath = job.path
+			entry.FilePath = job.Path
 		}
 		for _, s := range storedByPath[base] {
 			if sessionwrite.DerefString(s.FilePath) == se.VirtualPath {
@@ -1020,7 +961,7 @@ func (e *Engine) parseDiffCollectFile(
 		report.Totals.ParseErrors++
 	}
 
-	for _, exID := range e.writer.ApplyIDPrefixToSessionIDs(
+	for _, exID := range d.writer.ApplyIDPrefixToSessionIDs(
 		job.ExcludedSessionIDs,
 	) {
 		stored := storedByID[exID]
@@ -1031,7 +972,7 @@ func (e *Engine) parseDiffCollectFile(
 		report.Sessions = append(report.Sessions, SessionDiff{
 			SessionID:         stored.ID,
 			Agent:             stored.Agent,
-			FilePath:          job.path,
+			FilePath:          job.Path,
 			Class:             DiffExcluded,
 			Reason:            "parser exclusion (would delete)",
 			StoredDataVersion: stored.DataVersion,
@@ -1041,15 +982,15 @@ func (e *Engine) parseDiffCollectFile(
 
 	var present []*db.Session
 	var presentIDs []string
-	for _, id := range e.writer.ApplyIDPrefixToSessionIDs(job.EmptyPlaceholderSessionIDs) {
+	for _, id := range d.writer.ApplyIDPrefixToSessionIDs(job.EmptyPlaceholderSessionIDs) {
 		if stored := storedByID[id]; stored != nil {
 			present = append(present, stored)
 			presentIDs = append(presentIDs, stored.ID)
 		}
 	}
 	eligibleSet := make(map[string]bool, len(present))
-	if len(presentIDs) > 0 && e.files.SourceAllowsParserExclusions(job.Result) {
-		eligibleIDs, err := e.writer.DB.EmptyPlaceholderSessionIDs(ctx, presentIDs)
+	if len(presentIDs) > 0 && d.files.SourceAllowsParserExclusions(job.Result) {
+		eligibleIDs, err := d.writer.DB.EmptyPlaceholderSessionIDs(ctx, presentIDs)
 		if err != nil {
 			return fmt.Errorf("checking empty placeholder session eligibility: %w", err)
 		}
@@ -1071,7 +1012,7 @@ func (e *Engine) parseDiffCollectFile(
 		report.Sessions = append(report.Sessions, SessionDiff{
 			SessionID:         stored.ID,
 			Agent:             stored.Agent,
-			FilePath:          job.path,
+			FilePath:          job.Path,
 			Class:             class,
 			Reason:            reason,
 			StoredDataVersion: stored.DataVersion,
@@ -1088,7 +1029,7 @@ func (e *Engine) parseDiffCollectFile(
 			continue
 		}
 		visited[stored.ID] = true
-		if !e.writer.CwdFilter.Allows(stored.Cwd) {
+		if !d.writer.CwdFilter.Allows(stored.Cwd) {
 			report.Sessions = append(report.Sessions, SessionDiff{
 				SessionID:         stored.ID,
 				Agent:             stored.Agent,
@@ -1126,8 +1067,8 @@ func (e *Engine) parseDiffCollectFile(
 // parsed cleanly but no longer emits them. Runs after every file has
 // been collected so a session re-emitted from a different file (by
 // ID) is never falsely reported missing.
-func (e *Engine) parseDiffPresenceSweep(
-	report *ParseDiffReport,
+func (d *comparer) parseDiffPresenceSweep(
+	report *Report,
 	presencePaths []string,
 	storedByPath map[string][]*db.Session,
 	visited map[string]bool,
@@ -1180,8 +1121,8 @@ func (e *Engine) parseDiffPresenceSweep(
 // sweep is restricted to those agents; an unrestricted run accounts
 // for every stored session, including import-only and
 // database-backed agents.
-func (e *Engine) parseDiffSweepStored(
-	report *ParseDiffReport,
+func (d *comparer) parseDiffSweepStored(
+	report *Report,
 	storedSessions []db.Session,
 	resolvedSet map[parser.AgentType]bool,
 	unrestricted bool,
@@ -1208,7 +1149,7 @@ func (e *Engine) parseDiffSweepStored(
 		case defOK && !eParseDiffAgentHasProviderSource(def) &&
 			def.EnvVar == "" && def.ConfigKey == "":
 			reason = "import-only agent"
-		case defOK && !def.FileBased && !e.parseDiffAgentDiscoverable(def):
+		case defOK && !def.FileBased && !d.parseDiffAgentDiscoverable(def):
 			// A DB-backed agent parse-diff cannot re-parse (no provider
 			// factory). Provider-authoritative DB-backed agents
 			// (Forge/Devin/Piebald/Warp) are discoverable, so they fall
@@ -1260,7 +1201,7 @@ func statExists(path string) bool {
 	return err == nil
 }
 
-func (e *Engine) loadParseDiffSnapshotBranches(
+func (d *comparer) loadParseDiffSnapshotBranches(
 	ctx context.Context, storedSessions []db.Session,
 ) (map[string]string, error) {
 	var ids []string
@@ -1274,7 +1215,7 @@ func (e *Engine) loadParseDiffSnapshotBranches(
 	}
 	out := make(map[string]string, len(ids))
 	for start := 0; start < len(ids); start += 500 {
-		snaps, err := e.writer.DB.ListSessionProjectIdentitySnapshotsByID(ctx, ids[start:min(start+500, len(ids))])
+		snaps, err := d.writer.DB.ListSessionProjectIdentitySnapshotsByID(ctx, ids[start:min(start+500, len(ids))])
 		if err != nil {
 			return nil, err
 		}

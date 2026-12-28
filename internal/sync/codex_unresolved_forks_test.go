@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -88,7 +89,7 @@ func TestUnresolvedCodexForkSettlesInWatcherAndWakesOnParentArrival(t *testing.T
 			assert.True(t, filewatch.IsDeferOnly(firstErr))
 			assert.Equal(t, 1, firstStats.Deferred)
 			assert.Equal(t, 1, firstStats.Synced)
-			assert.Equal(t, []string{"replayed parent answer", "child answer"}, messageContents(t, database, id))
+			assert.Equal(t, []string{"replayed parent answer", "child answer"}, syncfixture.MessageContents(t, database, id))
 			assert.Less(t, database.GetSessionDataVersion(t.Context(), id), db.CurrentDataVersion())
 
 			emitsBeforeSettle := emitter.events.Load()
@@ -118,7 +119,7 @@ func TestUnresolvedCodexForkSettlesInWatcherAndWakesOnParentArrival(t *testing.T
 			require.Error(t, editErr)
 			assert.True(t, filewatch.IsDeferOnly(editErr))
 			assert.Equal(t, 1, editStats.Synced)
-			assert.Equal(t, []string{"replayed parent answer", "child answer", "later child answer"}, messageContents(t, database, id))
+			assert.Equal(t, []string{"replayed parent answer", "child answer", "later child answer"}, syncfixture.MessageContents(t, database, id))
 
 			// Settling again after the edit stops the retry loop cleanly.
 			settleAgain, settleErr := engine.SyncWatchBatchThenRun(
@@ -149,7 +150,7 @@ func TestUnresolvedCodexForkSettlesInWatcherAndWakesOnParentArrival(t *testing.T
 			)
 			require.NoError(t, wakeErr)
 			assert.Zero(t, wakeStats.Deferred)
-			assert.Equal(t, []string{"child answer", "later child answer"}, messageContents(t, database, id))
+			assert.Equal(t, []string{"child answer", "later child answer"}, syncfixture.MessageContents(t, database, id))
 			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), id))
 			usage, err := database.GetSessionUsage(t.Context(), id, true)
 			require.NoError(t, err)
@@ -304,7 +305,7 @@ func TestPollProviderRootsGroupedSettlesOrphanCodexForksAndPreservesHealthySnaps
 	for i, child := range forkIDs {
 		id := "codex:" + child
 		assert.Equal(t, db.CurrentDataVersion(), f.database.GetSessionDataVersion(t.Context(), id))
-		assert.Equal(t, []string{fmt.Sprintf("child-%d", i)}, messageContents(t, f.database, id))
+		assert.Equal(t, []string{fmt.Sprintf("child-%d", i)}, syncfixture.MessageContents(t, f.database, id))
 	}
 }
 
@@ -501,7 +502,7 @@ func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing
 	// Fix the unreadable file and confirm the next poll syncs it.
 	require.NoError(t, os.Chmod(failingPath, 0o600))
 	require.NoError(t, f.engine.PollProviderRootsGrouped(t.Context(), []ProviderRootsGroup{group}, false))
-	assert.Equal(t, []string{"recovered session"}, messageContents(t, f.database, "codex:"+failingID),
+	assert.Equal(t, []string{"recovered session"}, syncfixture.MessageContents(t, f.database, "codex:"+failingID),
 		"previously failed page-2 session must sync after error clears")
 }
 
@@ -542,7 +543,7 @@ func TestPollProviderRootsGroupedWakesCrossRootCodexForkDuringScopedReconciliati
 	err := f.engine.PollProviderRootsGrouped(t.Context(), groups, false)
 	require.Error(t, err)
 	assert.True(t, f.engine.files.IsSettledUnresolvedCodexForkOnlyError(err))
-	assert.Equal(t, []string{"replayed parent answer", "child answer"}, messageContents(t, f.database, childID))
+	assert.Equal(t, []string{"replayed parent answer", "child answer"}, syncfixture.MessageContents(t, f.database, childID))
 
 	// Simultaneously add parent rollout to archivedRoot AND remove transientPath
 	// from archivedRoot so PollProviderRootsGrouped runs scoped reconciliation
@@ -559,7 +560,7 @@ func TestPollProviderRootsGroupedWakesCrossRootCodexForkDuringScopedReconciliati
 	require.NoError(t, f.engine.PollProviderRootsGrouped(t.Context(), groups, false))
 	assert.Equal(t, db.CurrentDataVersion(), f.database.GetSessionDataVersion(t.Context(), childID),
 		"cross-root waiting fork in liveRoot must resolve when parent appears during scoped archivedRoot reconciliation")
-	assert.Equal(t, []string{"child answer"}, messageContents(t, f.database, childID))
+	assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, f.database, childID))
 	usage, err := f.database.GetSessionUsage(t.Context(), childID, true)
 	require.NoError(t, err)
 	require.NotNil(t, usage)
@@ -712,7 +713,7 @@ func TestAppendWaitingCodexForkPathsHandlesRemovedParentBeforeReplacement(t *tes
 	require.NoError(t, wakeErr)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), childID),
 		"nonexistent parent path earlier in the batch must not block wake-up from its replacement")
-	assert.Equal(t, []string{"child answer"}, messageContents(t, database, childID))
+	assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, database, childID))
 	usage, err := database.GetSessionUsage(t.Context(), childID, true)
 	require.NoError(t, err)
 	require.NotNil(t, usage)

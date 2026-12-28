@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -33,7 +32,7 @@ func TestDedupeTraeXPrefersDatedLayout(t *testing.T) {
 		},
 	}
 
-	got := dedupeDiscoveredFiles(files)
+	got := DedupeDiscoveredFiles(files)
 
 	require.Len(t, got, 1)
 	assert.Equal(t, files[1].Path, got[0].Path)
@@ -61,7 +60,7 @@ func TestDedupeKeepsTraeXAndCodexSeparate(t *testing.T) {
 		},
 	}
 
-	got := dedupeDiscoveredFiles(files)
+	got := DedupeDiscoveredFiles(files)
 
 	require.Len(t, got, 2)
 	assert.ElementsMatch(
@@ -69,25 +68,4 @@ func TestDedupeKeepsTraeXAndCodexSeparate(t *testing.T) {
 		[]string{files[0].Path, files[1].Path},
 		[]string{got[0].Path, got[1].Path},
 	)
-}
-
-func TestTraeXUsesIncrementalAppend(t *testing.T) {
-	t.Parallel()
-	assert.True(t, usesIncrementalAppend(string(parser.AgentTraeX)))
-	assert.True(t, usesIncrementalAppend(string(parser.AgentCodex)))
-	assert.False(t, usesIncrementalAppend(string(parser.AgentGemini)))
-}
-
-// TestParseDiffLiveMtimeTraeXUsesTranscriptStat pins TraeX to the same
-// transcript-only live mtime Codex uses for the parse-diff raced guard.
-func TestParseDiffLiveMtimeTraeXUsesTranscriptStat(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "rollout-2026-08-01T18-07-03-x.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o644))
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-
-	got, err := parseDiffLiveMtime(t.Context(), parser.AgentTraeX, path)
-	require.NoError(t, err)
-	assert.Equal(t, info.ModTime().UnixNano(), got)
 }

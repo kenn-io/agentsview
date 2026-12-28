@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 // TestOpenCodeFamilyReasoningTokensArePricedOnce syncs OpenCode-family
@@ -37,24 +38,24 @@ func TestOpenCodeFamilyReasoningTokensArePricedOnce(t *testing.T) {
 		t.Run(string(tc.agent), func(t *testing.T) {
 			ctx := t.Context()
 			root := t.TempDir()
-			oc := createOpenCodeLikeDB(t, filepath.Join(root, tc.dbName), string(tc.agent))
-			oc.addProject(t, "prj_1", "/synthetic/project")
-			oc.addSession(t, "ses_r", "prj_1", 1767000000000, 1767000060000)
-			oc.mustExec(t, "insert user message",
+			oc := syncenv.CreateOpenCodeLikeDB(t, filepath.Join(root, tc.dbName), string(tc.agent))
+			oc.AddProject(t, "prj_1", "/synthetic/project")
+			oc.AddSession(t, "ses_r", "prj_1", 1767000000000, 1767000060000)
+			oc.MustExec(t, "insert user message",
 				`INSERT INTO message (id, session_id, data, time_created, time_updated)
 				 VALUES ('msg_u', 'ses_r', '{"role":"user"}', 1767000000000, 1767000000000)`)
-			oc.mustExec(t, "insert user part",
+			oc.MustExec(t, "insert user part",
 				`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated)
 				 VALUES ('prt_u', 'ses_r', 'msg_u', '{"type":"text","text":"Explain the plan"}',
 				 1767000000000, 1767000000000)`)
 			for i, m := range messages {
 				created := int64(1767000010000 + i*10000)
-				oc.mustExec(t, "insert assistant message",
+				oc.MustExec(t, "insert assistant message",
 					`INSERT INTO message (id, session_id, data, time_created, time_updated)
 					 VALUES (?, 'ses_r', ?, ?, ?)`,
 					m.id, `{"role":"assistant","modelID":"`+model+`","providerID":"openai","tokens":`+m.tokens+`}`,
 					created, created)
-				oc.mustExec(t, "insert assistant part",
+				oc.MustExec(t, "insert assistant part",
 					`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated)
 					 VALUES (?, 'ses_r', ?, '{"type":"text","text":"Answer"}', ?, ?)`,
 					"prt_"+m.id, m.id, created, created)
@@ -110,22 +111,22 @@ func TestOpenCodeReasoningUpgradeReparsesUnchangedSource(t *testing.T) {
 	)
 	ctx := t.Context()
 	root := t.TempDir()
-	oc := createOpenCodeDB(t, root)
-	oc.addProject(t, "prj_1", "/synthetic/project")
-	oc.addSession(t, "ses_up", "prj_1", 1767000000000, 1767000060000)
-	oc.mustExec(t, "insert user message",
+	oc := syncenv.CreateOpenCodeDB(t, root)
+	oc.AddProject(t, "prj_1", "/synthetic/project")
+	oc.AddSession(t, "ses_up", "prj_1", 1767000000000, 1767000060000)
+	oc.MustExec(t, "insert user message",
 		`INSERT INTO message (id, session_id, data, time_created, time_updated)
 		 VALUES ('msg_u', 'ses_up', '{"role":"user"}', 1767000000000, 1767000000000)`)
-	oc.mustExec(t, "insert user part",
+	oc.MustExec(t, "insert user part",
 		`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated)
 		 VALUES ('prt_u', 'ses_up', 'msg_u', '{"type":"text","text":"Explain the plan"}',
 		 1767000000000, 1767000000000)`)
-	oc.mustExec(t, "insert assistant message",
+	oc.MustExec(t, "insert assistant message",
 		`INSERT INTO message (id, session_id, data, time_created, time_updated)
 		 VALUES ('msg_a', 'ses_up', ?, 1767000010000, 1767000010000)`,
 		`{"role":"assistant","modelID":"gpt-5.4","providerID":"openai",`+
 			`"tokens":{"total":1300,"input":800,"output":180,"reasoning":120,"cache":{"read":200,"write":0}}}`)
-	oc.mustExec(t, "insert assistant part",
+	oc.MustExec(t, "insert assistant part",
 		`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated)
 		 VALUES ('prt_a', 'ses_up', 'msg_a', '{"type":"text","text":"Answer"}', 1767000010000, 1767000010000)`)
 

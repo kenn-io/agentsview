@@ -27,7 +27,7 @@ import (
 // parse is already required.
 func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
-	root := writeCodexParityRoot(t, uuid)
+	root := syncfixture.WriteCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
 
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "bootstrap.db"))
@@ -145,7 +145,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c07"
-	root := writeCodexParityRoot(t, uuid)
+	root := syncfixture.WriteCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
 
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "bootstrap-skip.db"))
@@ -206,7 +206,7 @@ func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T)
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c11"
-			root := writeCodexParityRoot(t, uuid)
+			root := syncfixture.WriteCodexParityRoot(t, uuid)
 			path := filepath.Join(root, "2024", "01", "01",
 				"rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
 			database := openTestDB(t)
@@ -263,7 +263,7 @@ func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T)
 func TestCodexCheckpointInvalidIsDiscardedOnNextSourceChange(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c08"
-	root := writeCodexParityRoot(t, uuid)
+	root := syncfixture.WriteCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
 	path := filepath.Join(
 		root, "2024", "01", "01",
@@ -316,7 +316,7 @@ func TestCodexCheckpointInvalidIsDiscardedOnNextSourceChange(t *testing.T) {
 func TestCodexCheckpointAuditDeepVerifiesDespiteWarmGates(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c09"
-	root := writeCodexParityRoot(t, uuid)
+	root := syncfixture.WriteCodexParityRoot(t, uuid)
 
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "audit-cp.db"))
 	require.NoError(t, err)

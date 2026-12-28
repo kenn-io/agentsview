@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/t3code/t3test"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -121,7 +122,7 @@ func TestT3PromptImages(t *testing.T) {
 		engine.writer.T3StatePath = state
 		result := engine.SyncAll(t.Context(), nil)
 		require.Zero(t, result.Failed)
-		msgs := messageContents(t, d, id)
+		msgs := syncfixture.MessageContents(t, d, id)
 		require.Len(t, msgs, 1)
 		assert.Contains(t, msgs[0], "asset://")
 		assert.NotContains(t, msgs[0], "is saved at")
@@ -132,7 +133,7 @@ func TestT3PromptImages(t *testing.T) {
 		require.NoError(t, f.Close())
 		result = engine.SyncAll(t.Context(), nil)
 		require.Zero(t, result.Failed)
-		msgs = messageContents(t, d, id)
+		msgs = syncfixture.MessageContents(t, d, id)
 		require.Len(t, msgs, 2)
 		assert.Contains(t, msgs[1], "asset://")
 		assert.NotContains(t, msgs[1], "is saved at")
@@ -163,7 +164,7 @@ func TestT3PromptImagesSurviveResync(t *testing.T) {
 			t.Cleanup(engine.Close)
 			engine.writer.T3StatePath = state
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-			before := messageContents(t, d, id)
+			before := syncfixture.MessageContents(t, d, id)
 			require.Len(t, before, 1)
 			require.Contains(t, before[0], "asset://")
 			require.NoError(t, os.Remove(image))
@@ -174,7 +175,7 @@ func TestT3PromptImagesSurviveResync(t *testing.T) {
 				engine.writer.T3StatePath = filepath.Join(t.TempDir(), "statev2.sqlite")
 			}
 			require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
-			after := messageContents(t, d, id)
+			after := syncfixture.MessageContents(t, d, id)
 			assert.Equal(t, before, after)
 		})
 	}
@@ -226,7 +227,7 @@ func TestT3PromptImagesResyncRecovery(t *testing.T) {
 			t.Cleanup(engine.Close)
 			engine.writer.T3StatePath = state
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-			before := messageContents(t, d, id)
+			before := syncfixture.MessageContents(t, d, id)
 			require.Len(t, before, 1)
 			if tc.failedPublish {
 				require.Contains(t, before[0], "data:image/png;base64,")
@@ -242,7 +243,7 @@ func TestT3PromptImagesResyncRecovery(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, append([]byte(prefix), append(body, '\n')...), 0o600))
 			}
 			require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
-			after := messageContents(t, d, id)
+			after := syncfixture.MessageContents(t, d, id)
 			assert.Equal(t, before[0], after[len(after)-1])
 		})
 	}
@@ -286,7 +287,7 @@ func TestT3PromptImagesResyncPartialAndIdentity(t *testing.T) {
 			t.Cleanup(engine.Close)
 			engine.writer.T3StatePath = state
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-			before := messageContents(t, d, id)
+			before := syncfixture.MessageContents(t, d, id)
 			require.Len(t, before, 1)
 			require.Contains(t, before[0], "asset://")
 			require.Contains(t, before[0], missing)
@@ -335,7 +336,7 @@ func TestT3PromptImagesResyncPreservesSavedImageWhenOthersAppear(t *testing.T) {
 	t.Cleanup(engine.Close)
 	engine.writer.T3StatePath = state
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-	before := messageContents(t, d, id)
+	before := syncfixture.MessageContents(t, d, id)
 	require.Len(t, before, 1)
 	require.Contains(t, before[0], "asset://")
 	require.Contains(t, before[0], line(b))
@@ -344,5 +345,5 @@ func TestT3PromptImagesResyncPreservesSavedImageWhenOthersAppear(t *testing.T) {
 	require.NoError(t, os.WriteFile(b, png, 0o600))
 	require.NoError(t, os.WriteFile(c, png, 0o600))
 	require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
-	assert.Equal(t, before, messageContents(t, d, id))
+	assert.Equal(t, before, syncfixture.MessageContents(t, d, id))
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -48,7 +49,7 @@ func TestCodexForkMatchedMessageKeepsSourceBoundary(t *testing.T) {
 				first += child + testjsonl.JoinJSONL(testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
 				require.NoError(t, os.WriteFile(cp, []byte(first), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-				require.Equal(t, []string{"parent replay", "retained idless child"}, messageContents(t, d, id))
+				require.Equal(t, []string{"parent replay", "retained idless child"}, syncfixture.MessageContents(t, d, id))
 				second := meta + replay
 				if tc.secondBoundary != "" {
 					second += testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", tc.secondBoundary, forkReviewTime))
@@ -66,7 +67,7 @@ func TestCodexForkMatchedMessageKeepsSourceBoundary(t *testing.T) {
 					wantUnresolved = append(wantUnresolved, "retained idless child")
 					wantTokens = 0
 				}
-				require.Equal(t, wantUnresolved, messageContents(t, d, id))
+				require.Equal(t, wantUnresolved, syncfixture.MessageContents(t, d, id))
 				parent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime)) + replay
 				if tc.parentBoundary != "" {
 					parent += testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", tc.parentBoundary, forkReviewTime))
@@ -86,7 +87,7 @@ func TestCodexForkMatchedMessageKeepsSourceBoundary(t *testing.T) {
 					} else {
 						require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
 					}
-					got := messageContents(t, d, id)
+					got := syncfixture.MessageContents(t, d, id)
 					usage, err := d.GetSessionUsage(t.Context(), id, true)
 					require.NoError(t, err)
 					require.NotNil(t, usage)
@@ -130,7 +131,7 @@ func TestCodexForkMatchedContextSurvivesResolvedRefreshes(t *testing.T) {
 				require.NoError(t, os.WriteFile(pp, []byte(parent), 0o600))
 				for range 2 {
 					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
-					require.Equal(t, []string{"retained idless child"}, messageContents(t, d, id))
+					require.Equal(t, []string{"retained idless child"}, syncfixture.MessageContents(t, d, id))
 				}
 				// An idless parent page arrives after the intervening refreshes.
 				page := filepath.Join(filepath.Dir(pp), "rollout-2026-09-01T10-01-00-"+forkReviewParent+"_44444444-4444-4444-8444-444444444444.jsonl")
@@ -141,7 +142,7 @@ func TestCodexForkMatchedContextSurvivesResolvedRefreshes(t *testing.T) {
 				)), 0o600))
 				for range 2 {
 					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
-					assert.Equal(t, []string{"retained idless child"}, messageContents(t, d, id))
+					assert.Equal(t, []string{"retained idless child"}, syncfixture.MessageContents(t, d, id))
 				}
 			})
 		}
@@ -174,7 +175,7 @@ func TestCodexForkChangedParentKeepsMessages(t *testing.T) {
 			)
 			require.NoError(t, os.WriteFile(cp, []byte(changed), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-			assert.ElementsMatch(t, []string{"first answer", "second answer"}, messageContents(t, d, id))
+			assert.ElementsMatch(t, []string{"first answer", "second answer"}, syncfixture.MessageContents(t, d, id))
 		})
 	}
 }
@@ -203,7 +204,7 @@ func TestCodexForkChangedParentCountsUsageOnce(t *testing.T) {
 			write(cp, testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, forkReviewParent, "/work/project", "user", forkReviewTime))+body)
 			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
 
-			assert.Equal(t, []string{"child answer"}, messageContents(t, d, id))
+			assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, d, id))
 			usage, err := d.GetSessionUsage(t.Context(), id, true)
 			require.NoError(t, err)
 			require.NotNil(t, usage)
