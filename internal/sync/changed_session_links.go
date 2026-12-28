@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // changedSessionLinks collects only sessions reached by a changed-path batch.
@@ -20,7 +22,7 @@ func (e *Engine) PendingSubagentLinks() bool {
 // PendingSubagentLinksExclusive snapshots retry state for a worker handoff.
 // The caller holds syncMu.
 func (e *Engine) PendingSubagentLinksExclusive() bool {
-	return e.subagentLinkPending
+	return e.writer.SubagentLinkPending
 }
 
 // RetainSubagentLinkRetry adopts unfinished linking before reconciliation.
@@ -33,25 +35,25 @@ func (e *Engine) RetainSubagentLinkRetry(pending bool) {
 // RetainSubagentLinkRetryExclusive retains a worker's unfinished linking without
 // clearing any retry already owned by the daemon. The caller holds syncMu.
 func (e *Engine) RetainSubagentLinkRetryExclusive(pending bool) {
-	e.subagentLinkPending = e.subagentLinkPending || pending
+	e.writer.SubagentLinkPending = e.writer.SubagentLinkPending || pending
 }
 
 // SetSubagentLinkRetryExclusive adopts the retry state after a worker completes
 // archive-wide linking, including an audit that received the pending work.
 // Unknown worker results must retain existing retries. The caller holds syncMu.
 func (e *Engine) SetSubagentLinkRetryExclusive(pending bool) {
-	e.subagentLinkPending = pending
+	e.writer.SubagentLinkPending = pending
 }
 
-func (ids changedSessionLinks) observe(job syncJob, prefix string) {
-	if job.incremental != nil {
-		ids[job.incremental.sessionID] = struct{}{}
+func (ids changedSessionLinks) observe(job FileResult, prefix string) {
+	if job.Incremental != nil {
+		ids[job.Incremental.SessionID] = struct{}{}
 	}
-	for _, parsed := range job.results {
-		ids[applyIDPrefixToID(prefix, parsed.Session.ID)] = struct{}{}
+	for _, parsed := range job.Results {
+		ids[sessionwrite.ApplyIDPrefixToID(prefix, parsed.Session.ID)] = struct{}{}
 	}
-	for _, id := range job.excludedSessionIDs {
-		ids[applyIDPrefixToID(prefix, id)] = struct{}{}
+	for _, id := range job.ExcludedSessionIDs {
+		ids[sessionwrite.ApplyIDPrefixToID(prefix, id)] = struct{}{}
 	}
 }
 
@@ -61,7 +63,7 @@ func (ids changedSessionLinks) link(ctx context.Context, e *Engine, stats *SyncS
 	if stats.Aborted {
 		// Cancellation can leave committed writes whose new edges have not
 		// been linked. Let the next poll finish without delaying cancellation.
-		e.subagentLinkPending = e.subagentLinkPending || stats.Synced > 0
+		e.writer.SubagentLinkPending = e.writer.SubagentLinkPending || stats.Synced > 0
 		return nil
 	}
 	if len(ids) == 0 {
@@ -72,11 +74,11 @@ func (ids changedSessionLinks) link(ctx context.Context, e *Engine, stats *SyncS
 		sessionIDs = append(sessionIDs, id)
 	}
 	slices.Sort(sessionIDs)
-	linked, err := e.db.LinkSubagentSessionsForSessions(ctx, sessionIDs)
+	linked, err := e.writer.DB.LinkSubagentSessionsForSessions(ctx, sessionIDs)
 	if err != nil {
-		e.subagentLinkPending = true
+		e.writer.SubagentLinkPending = true
 		linkErr := fmt.Errorf("link affected subagent sessions: %w", err)
-		if queueErr := e.db.QueueSubagentParentRepairs(ctx, sessionIDs); queueErr != nil {
+		if queueErr := e.writer.DB.QueueSubagentParentRepairs(ctx, sessionIDs); queueErr != nil {
 			return errors.Join(linkErr,
 				fmt.Errorf("queue affected subagent parent repairs: %w", queueErr))
 		}

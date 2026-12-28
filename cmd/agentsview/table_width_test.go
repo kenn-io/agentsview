@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -148,9 +148,9 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "parse diff changed",
 			print: func(w io.Writer) {
-				renderParseDiffChanged(w, []sync.SessionDiff{
-					{Class: sync.DiffChanged, Agent: clitest.WideName, Fields: []sync.FieldDiff{{Field: "first"}}},
-					{Class: sync.DiffChanged, Agent: "plain", Fields: []sync.FieldDiff{{Field: "second"}}},
+				renderParseDiffChanged(w, []parsediff.SessionDiff{
+					{Class: parsediff.DiffChanged, Agent: clitest.WideName, Fields: []parsediff.FieldDiff{{Field: "first"}}},
+					{Class: parsediff.DiffChanged, Agent: "plain", Fields: []parsediff.FieldDiff{{Field: "second"}}},
 				}, false)
 			},
 			skip:       1,

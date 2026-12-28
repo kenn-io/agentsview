@@ -3,6 +3,8 @@ package sync
 import (
 	"context"
 	"sync"
+
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 type passGateKey struct{}
@@ -17,8 +19,8 @@ type passGate struct {
 	resume  chan struct{}
 }
 
-func (e *Engine) withPassGate(ctx context.Context, mode syncWriteMode) context.Context {
-	if e.forceParse || e.forceFullParse || mode != syncWriteDefault || firstImportFromContext(ctx) != nil || ctx.Value(noHandoffKey{}) != nil {
+func (e *Engine) withPassGate(ctx context.Context, mode sessionwrite.Mode) context.Context {
+	if e.writer.ForceParse || e.files.ForceFullParse || mode != sessionwrite.ModeDefault || firstImportFromContext(ctx) != nil || ctx.Value(noHandoffKey{}) != nil {
 		return ctx
 	}
 	if ctx.Value(handoffPassKey{}) == nil {
