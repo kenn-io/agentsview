@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -136,7 +137,7 @@ func TestExtractSchedulerBackstopTickRunsFullPass(t *testing.T) {
 	go s.Run(ctx)
 	defer s.Stop()
 
-	waitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 1 },
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 1 },
 		"backstop pass never ran")
 	calls := mgr.callsSnapshot()
 	assert.True(t, calls[0].Full,
@@ -155,10 +156,10 @@ func TestExtractSchedulerDroppedBackstopRetriesOnDebouncedPass(t *testing.T) {
 	go s.Run(ctx)
 	defer s.Stop()
 
-	waitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 2 },
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 2 },
 		"backstop tick never fired")
 	s.Notify()
-	waitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 3 },
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 3 },
 		"debounced pass never ran")
 	calls := mgr.callsSnapshot()
 	require.GreaterOrEqual(t, len(calls), 3)
@@ -237,7 +238,7 @@ func TestExtractSchedulerCatchupTicksWhenBackstopDisabled(t *testing.T) {
 	go s.Run(ctx)
 	defer s.Stop()
 
-	waitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 2 },
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 2 },
 		"catchup passes never ran")
 	calls := mgr.callsSnapshot()
 	assert.True(t, calls[0].Full,
@@ -256,7 +257,7 @@ func TestExtractSchedulerBackstopSupersedesCatchup(t *testing.T) {
 	go s.Run(ctx)
 	defer s.Stop()
 
-	waitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 2 },
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 2 },
 		"backstop passes never ran")
 	for _, call := range mgr.callsSnapshot() {
 		assert.True(t, call.Full,
@@ -376,7 +377,7 @@ func TestExtractSchedulerStartupPassSurvivesShortIdleTimeout(t *testing.T) {
 		go s.Run(ctx)
 		defer s.Stop()
 
-		waitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 1 },
+		clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 1 },
 			"startup pass never ran: the daemon idled out before the "+
 				"startup debounce elapsed")
 		select {
@@ -402,7 +403,7 @@ func TestExtractSchedulerCatchupCarriesFailedStartupFullPass(t *testing.T) {
 	go s.Run(t.Context())
 	defer s.Stop()
 
-	waitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 3 },
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 3 },
 		"catchup ticks never ran")
 	calls := mgr.callsSnapshot()
 	require.True(t, calls[0].Full, "the startup pass carries the full top-up")
@@ -425,7 +426,7 @@ func TestExtractSchedulerRunsStartupPass(t *testing.T) {
 	go s.Run(t.Context())
 	defer s.Stop()
 
-	waitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 1 },
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 1 },
 		"startup pass never ran without a Notify")
 	calls := mgr.callsSnapshot()
 	assert.True(t, calls[0].Full,

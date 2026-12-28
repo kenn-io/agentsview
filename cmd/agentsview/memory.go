@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -494,9 +495,9 @@ func requestLocalMemoryRefresh(ctx context.Context, hook bool) error {
 	}
 	var tr transport
 	if hook {
-		rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+		rt := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 		if rt == nil {
-			_, err = findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+			_, err = runtimestate.FindIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 			return err
 		}
 		tr = transportFromRuntime(rt)

@@ -69,6 +69,11 @@ func TestEveryStoreOpenPathIsWired(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			for _, im := range f.Imports {
+				if im.Path.Value == `"testing"` {
+					return nil // fixtures for tests open stores as they need them
+				}
+			}
 			violations = append(violations, scanFile(fset, f)...)
 			return nil
 		}), "scanning %s", dir)

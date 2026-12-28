@@ -15,6 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/update"
@@ -65,7 +68,7 @@ func TestPerformUpdateWithDaemonLifecycleRestartsStoppedDaemon(t *testing.T) {
 }
 
 func TestScopedConfigUpdateUsesDeploymentAuthForStartupFallback(t *testing.T) {
-	seedScopedConfigArchive(t)
+	clitest.SeedScopedConfigArchive(t)
 	dir := os.Getenv("AGENTSVIEW_DATA_DIR")
 	tokenFile := filepath.Join(dir, "deployment-token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("update-secret\n"), 0o600))
@@ -73,11 +76,11 @@ func TestScopedConfigUpdateUsesDeploymentAuthForStartupFallback(t *testing.T) {
 	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", tokenFile)
 	t.Setenv("AGENTSVIEW_HOST", "")
 	t.Setenv("AGENTSVIEW_EMBEDDINGS_ENDPOINT", "http://127.0.0.1:1/v1")
-	writeTestConfig(t, dir, "[vector]\nenabled=false\n[insights]\nmodel='incomplete'\n")
-	host, port := testAuthenticatedPingServer(t, "update-secret")
-	createTime, ok := processCreateTimeMillis(os.Getpid())
+	clitest.WriteTestConfig(t, dir, "[vector]\nenabled=false\n[insights]\nmodel='incomplete'\n")
+	host, port := runtimetest.AuthenticatedPingServer(t, "update-secret")
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
 	require.True(t, ok)
-	writeStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+	runtimetest.WriteStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
 	cfg, err := loadDaemonConfigForUpdate()
 	require.NoError(t, err)
 
@@ -85,7 +88,7 @@ func TestScopedConfigUpdateUsesDeploymentAuthForStartupFallback(t *testing.T) {
 	// a binary. A daemon without a written runtime record needs its token.
 	orig := stopDaemonRuntimeForUpgrade
 	calls := 0
-	stopDaemonRuntimeForUpgrade = func(_ context.Context, cfg config.Config, rt *DaemonRuntime) error {
+	stopDaemonRuntimeForUpgrade = func(_ context.Context, cfg config.Config, rt *runtimestate.DaemonRuntime) error {
 		calls++
 		assert.Equal(t, port, rt.Port)
 		assert.True(t, daemonRecordPingConfirmed(rt.Record, cfg.AuthToken))
@@ -99,7 +102,7 @@ func TestScopedConfigUpdateUsesDeploymentAuthForStartupFallback(t *testing.T) {
 }
 
 func TestScopedConfigUpdateRejectsInvalidDeploymentAuth(t *testing.T) {
-	seedScopedConfigArchive(t)
+	clitest.SeedScopedConfigArchive(t)
 	t.Setenv("AGENTSVIEW_MODE", "serve")
 	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", filepath.Join(os.Getenv("HOME"), "missing-token"))
 	_, err := loadDaemonConfigForUpdate()
@@ -222,12 +225,12 @@ func TestUpdateRestartPreservesPortChoice(t *testing.T) {
 		{name: "explicit zero keeps automatic selection", ephemeral: true, occupied: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := testDataDir(t)
+			dir := clitest.DataDir(t)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(
 				"port = 8080\npublic_url = \"http://viewer.example.test:8080\"\n"+
 					"public_origins = [\"http://viewer.example.test:8080\"]\n",
 			), 0o600))
-			listener, port := heldLoopbackPort(t)
+			listener, port := clitest.HeldLoopbackPort(t)
 			require.NoError(t, listener.Close())
 			if tt.ephemeral {
 				port = 0
@@ -241,12 +244,12 @@ func TestUpdateRestartPreservesPortChoice(t *testing.T) {
 			// The first daemon stops before the update restarts it.
 			require.NoError(t, firstOpts.Listener.Close())
 			require.Equal(t, "http://viewer.example.test:8080", first.PublicURL)
-			_, err = WriteDaemonRuntimeWithAuthAndNoSync(nil,
+			_, err = runtimestate.WriteDaemonRuntimeWithAuthAndNoSync(nil,
 				dir, first.Host, first.Port, "test", first.PublicURL, false, false, false, new(port),
 			)
 			require.NoError(t, err)
 			oldStop := stopDaemonRuntimeForUpgrade
-			stopDaemonRuntimeForUpgrade = func(ctx context.Context, _ config.Config, rt *DaemonRuntime) error {
+			stopDaemonRuntimeForUpgrade = func(ctx context.Context, _ config.Config, rt *runtimestate.DaemonRuntime) error {
 				require.Equal(t, first.Port, rt.Port)
 				return nil
 			}
@@ -354,7 +357,7 @@ func TestUpdateRefusesInstallForPackageManagedBuild(t *testing.T) {
 			dataDir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 
-			_, err := executeCommand(newRootCommand(), "update", "--yes")
+			_, err := clitest.ExecuteCommand(newRootCommand(), "update", "--yes")
 
 			require.Error(t, err)
 			assert.Equal(t, tt.wantErr, err.Error())
@@ -388,7 +391,7 @@ func TestUpdateInstallRunsForSelfUpdatingBuilds(t *testing.T) {
 				filepath.Join(dataDir, "update_check.json"), []byte(cache), 0o600,
 			))
 
-			out, err := executeCommand(newRootCommand(), "update", "--yes")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "update", "--yes")
 
 			require.NoError(t, err)
 			assert.Contains(t, out, "agentsview 1.0.0 is up to date.")
@@ -422,7 +425,7 @@ func TestUpdateCheckGivesPackageManagerGuidance(t *testing.T) {
 				filepath.Join(dataDir, "update_check.json"), []byte(cache), 0o600,
 			))
 
-			out, err := executeCommand(newRootCommand(), "update", "--check")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "update", "--check")
 
 			require.NoError(t, err)
 			assert.Contains(t, out, "Latest release: v9.9.9")
@@ -444,17 +447,17 @@ func TestRestartDaemonAfterUpdatePreservesLifetime(t *testing.T) {
 	// Wait on the runtime record: finding the daemon pings it, which would keep
 	// it from becoming idle.
 	require.Eventually(t, func() bool {
-		records, err := runtimeStore(temporary).List()
+		records, err := runtimestate.RuntimeStore(temporary).List()
 		return assert.NoError(t, err) && len(records) == 0
 	}, 20*time.Second, 20*time.Millisecond, "the temporary daemon must stop when idle")
-	assert.NotNil(t, FindWritableDaemonRuntime(t.Context(), persistent), "the persistent daemon must keep running")
+	assert.NotNil(t, runtimestate.FindWritableDaemonRuntime(t.Context(), persistent), "the persistent daemon must keep running")
 }
 
 // restartDaemonAfterUpdateFixture starts a daemon, restarts it as an update
 // does with the given idle timeout, and returns its data directory.
 func restartDaemonAfterUpdateFixture(t *testing.T, persistent bool, idle time.Duration) string {
 	t.Helper()
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
@@ -481,13 +484,13 @@ func restartDaemonAfterUpdateFixture(t *testing.T, persistent bool, idle time.Du
 		out, err = exec.CommandContext(ctx, os.Args[0], "daemon", "start").CombinedOutput()
 		require.NoError(t, err, string(out))
 	}
-	rt := FindWritableDaemonRuntime(t.Context(), dir)
+	rt := runtimestate.FindWritableDaemonRuntime(t.Context(), dir)
 	require.NotNil(t, rt)
 	stopped, err := stopWritableDaemonsForUpdate(ctx, cfg)
 	require.NoError(t, err)
 	t.Setenv("AGENTSVIEW_DAEMON_IDLE_TIMEOUT", idle.String())
 	require.NoError(t, restartDaemonAfterUpdate(ctx, cfg, stopped))
-	rt = FindWritableDaemonRuntime(t.Context(), dir)
+	rt = runtimestate.FindWritableDaemonRuntime(t.Context(), dir)
 	require.NotNil(t, rt)
 	assert.Equal(t, persistent, rt.Persistent)
 	return dir

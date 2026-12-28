@@ -16,6 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -24,7 +27,7 @@ import (
 )
 
 func TestSessionDiagnosePGRawRemoteID(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 	store := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "pg.db"))
 	const raw = "019da6a6-8c67-7c23-b102-ef48502852d0"
@@ -45,7 +48,7 @@ func TestSessionDiagnosePGRawRemoteID(t *testing.T) {
 		}}))
 	}
 	stub := stubPGReadStore(t, store)
-	out, err := executeCommand(newRootCommand(), "session", "diagnose", raw, "--pg", "--format", "json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "diagnose", raw, "--pg", "--format", "json")
 	require.NoError(t, err)
 	var report sessionDiagnosis
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
@@ -57,7 +60,7 @@ func TestSessionDiagnosePGRawRemoteID(t *testing.T) {
 	require.Len(t, report.LargeResults, 3)
 	assert.Equal(t, 20, report.LargeResults[0].ResultLength)
 	assert.Equal(t, 1, stub.OpenCount)
-	out, err = executeCommand(newRootCommand(), "session", "diagnose", canonical, "--pg", "--own-only", "--format", "json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "session", "diagnose", canonical, "--pg", "--own-only", "--format", "json")
 	require.NoError(t, err)
 	report = sessionDiagnosis{}
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
@@ -67,13 +70,13 @@ func TestSessionDiagnosePGRawRemoteID(t *testing.T) {
 }
 
 func TestSessionDiagnoseMissingSession(t *testing.T) {
-	seedEmptyArchive(t, newAgentDataDir(t))
-	_, err := executeCommand(newRootCommand(), "session", "diagnose", "missing-session", "--format", "json")
+	seedEmptyArchive(t, clitest.NewAgentDataDir(t))
+	_, err := clitest.ExecuteCommand(newRootCommand(), "session", "diagnose", "missing-session", "--format", "json")
 	require.ErrorIs(t, err, cli.ErrSessionNotFound)
 }
 
 func TestSessionDiagnoseRefreshFailure(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	refreshes := 0
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -97,7 +100,7 @@ func TestSessionDiagnoseRefreshFailure(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
-	out, err := executeCommand(newRootCommand(), "session", "diagnose", "remote", "--server", ts.URL, "--format", "json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "diagnose", "remote", "--server", ts.URL, "--format", "json")
 	require.NoError(t, err)
 	assert.Equal(t, 1, refreshes)
 	var report sessionDiagnosis
@@ -107,7 +110,7 @@ func TestSessionDiagnoseRefreshFailure(t *testing.T) {
 }
 
 func TestSessionDiagnoseNoSync(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	refreshes := 0
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -130,7 +133,7 @@ func TestSessionDiagnoseNoSync(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
-	_, err := executeCommand(newRootCommand(), "session", "diagnose", "remote", "--server", ts.URL, "--no-sync", "--format", "json")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "session", "diagnose", "remote", "--server", ts.URL, "--no-sync", "--format", "json")
 	require.NoError(t, err)
 	assert.Zero(t, refreshes)
 }
@@ -269,9 +272,9 @@ func TestSessionDiagnosisInferredCompactions(t *testing.T) {
 func TestSessionDiagnoseRemoteUsesUsageTransport(t *testing.T) {
 	for _, discovered := range []bool{false, true} {
 		t.Run(strconv.FormatBool(discovered), func(t *testing.T) {
-			dataDir := testDataDir(t)
+			dataDir := clitest.DataDir(t)
 			var requests []string
-			ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+			ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 				requests = append(requests, r.Method+" "+r.URL.Path)
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
@@ -300,11 +303,11 @@ func TestSessionDiagnoseRemoteUsesUsageTransport(t *testing.T) {
 			args := []string{"session", "diagnose", "remote", "--json"}
 			if discovered {
 				t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-				registerTestRuntime(t, dataDir, ts.URL, true)
+				runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, true)
 			} else {
 				args = append(args, "--server", ts.URL)
 			}
-			out, err := executeCommand(newRootCommand(), args...)
+			out, err := clitest.ExecuteCommand(newRootCommand(), args...)
 			require.NoError(t, err)
 			var report sessionDiagnosis
 			require.NoError(t, json.Unmarshal([]byte(out), &report))
@@ -364,7 +367,7 @@ func FuzzDiagnosisLargestResults(f *testing.F) {
 }
 
 func TestSessionDiagnoseColdStartPreservesSourceSync(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -393,11 +396,11 @@ func TestSessionDiagnoseColdStartPreservesSourceSync(t *testing.T) {
 	port, err := strconv.Atoi(portText)
 	require.NoError(t, err)
 	var noSync []bool
-	stubStartBackgroundServeForTransport(t, func(_ context.Context, cfg *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
+	stubStartBackgroundServeForTransport(t, func(_ context.Context, cfg *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
 		noSync = append(noSync, cfg.NoSync)
-		return &DaemonRuntime{Host: host, Port: port}, nil
+		return &runtimestate.DaemonRuntime{Host: host, Port: port}, nil
 	})
-	_, err = executeCommand(newRootCommand(), "session", "diagnose", "remote", "--json")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "session", "diagnose", "remote", "--json")
 	require.NoError(t, err)
 	require.NotEmpty(t, noSync)
 	for _, value := range noSync {
@@ -406,11 +409,11 @@ func TestSessionDiagnoseColdStartPreservesSourceSync(t *testing.T) {
 }
 
 func TestSessionDiagnoseDirectArchive(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	store := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
+	store := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
 	seedUsageSession(t, store, "codex:direct", "project", "codex", 42)
-	out, err := executeCommand(newRootCommand(), "session", "diagnose", "codex:direct", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "diagnose", "codex:direct", "--json")
 	require.NoError(t, err)
 	var report sessionDiagnosis
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
@@ -420,7 +423,7 @@ func TestSessionDiagnoseDirectArchive(t *testing.T) {
 }
 
 func TestSessionDiagnoseLongGrowingArchive(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -457,7 +460,7 @@ func TestSessionDiagnoseLongGrowingArchive(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
-	out, err := executeCommand(newRootCommand(), "session", "diagnose", "long", "--server", ts.URL, "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "diagnose", "long", "--server", ts.URL, "--json")
 	require.NoError(t, err)
 	var report sessionDiagnosis
 	require.NoError(t, json.Unmarshal([]byte(out), &report))

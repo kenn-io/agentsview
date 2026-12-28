@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -27,15 +29,15 @@ func TestPendingLauncherReplay(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	dbtest.SeedSession(t, database, "codex:child", "project")
 	dbtest.SeedSession(t, database, "claude:parent", "project")
-	emitter := &scopedEmitter{scopes: make(chan string, 4)}
+	emitter := &clitest.ScopedEmitter{Scopes: make(chan string, 4)}
 	job := launchParentJob(dir, database, emitter, nil)
 	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent", time.Now()))
 	require.NoError(t, job.Run(t.Context()))
 	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
 	require.NoError(t, err)
 	assert.Equal(t, "claude:parent", link.ParentSessionID)
-	require.Len(t, emitter.scopes, 1)
-	assert.Equal(t, "sessions", <-emitter.scopes)
+	require.Len(t, emitter.Scopes, 1)
+	assert.Equal(t, "sessions", <-emitter.Scopes)
 	_, err = os.Stat(service.PendingLauncherPath(dir, "codex:child"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 
@@ -53,7 +55,7 @@ func TestPendingLauncherReplay(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 	require.NoError(t, job.Run(t.Context()))
 	assert.Contains(t, output.String(), "discarding expired launcher link "+strconv.Quote(expired))
-	assert.Empty(t, emitter.scopes)
+	assert.Empty(t, emitter.Scopes)
 	link, err = database.GetSessionExternalParent(t.Context(), "codex:existing")
 	require.NoError(t, err)
 	assert.Equal(t, "claude:chosen", link.ParentSessionID)
@@ -87,7 +89,7 @@ func TestPendingLauncherReplay(t *testing.T) {
 }
 
 func TestPendingLauncherReplaysOnDirectWrite(t *testing.T) {
-	isolateServeTestHome(t)
+	runtimetest.IsolateServeTestHome(t)
 	cfg, err := config.Load(nil)
 	require.NoError(t, err)
 	require.NoError(t, savePendingLaunch(cfg.DataDir, "codex:child", "claude:parent", time.Now()))
@@ -103,7 +105,7 @@ func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
 	previous := launchParentPollInterval
 	launchParentPollInterval = time.Millisecond
 	t.Cleanup(func() { launchParentPollInterval = previous })
-	isolateServeTestHome(t)
+	runtimetest.IsolateServeTestHome(t)
 	cfg, err := config.Load(nil)
 	require.NoError(t, err)
 	cfg.Host = "127.0.0.1"

@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -27,9 +28,9 @@ func TestReplicaServeWatchPublication(t *testing.T) {
 	}
 	for _, embed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("embed=%t", embed), func(t *testing.T) {
-			dir := testDataDir(t)
-			clearConfiguredAgentEnvVars(t)
-			isolateDefaultAgentDirs(t, t.TempDir())
+			dir := clitest.DataDir(t)
+			clitest.ClearConfiguredAgentEnvVars(t)
+			clitest.IsolateDefaultAgentDirs(t, t.TempDir())
 			schema := fmt.Sprintf("serve_watch_%d", time.Now().UnixNano())
 			t.Setenv("AGENTSVIEW_PG_URL", dsn)
 			admin, err := postgres.Open(t.Context(), dsn, schema, true)
@@ -47,7 +48,7 @@ func TestReplicaServeWatchPublication(t *testing.T) {
 				"2026-01-01T00:00:00Z", "initial mounted content", "combined-session", "/workspace/project",
 			).String()
 			require.NoError(t, os.WriteFile(transcript, []byte(initial), 0o600))
-			writeTestConfig(t, dir, fmt.Sprintf(`[[session_sources]]
+			clitest.WriteTestConfig(t, dir, fmt.Sprintf(`[[session_sources]]
 agent = "claude"
 dir = %q
 [pg]
@@ -57,9 +58,9 @@ allow_insecure = true
 			cfg, _, err := loadPGServeConfigForTest(t, "--port=0", "--no-browser")
 			require.NoError(t, err)
 			if embed {
-				cfg.Vector = vectorTestConfig(cfg.DataDir).Vector
+				cfg.Vector = clitest.VectorTestConfig(cfg.DataDir).Vector
 				cfg.Vector.Embed.BackstopInterval = "1s"
-				endpoint := newEmbeddingsStubServer(t, 3)
+				endpoint := clitest.NewEmbeddingsStubServer(t, 3)
 				t.Cleanup(endpoint.Close)
 				server := cfg.Vector.Embeddings.Servers["local"]
 				server.Endpoint = endpoint.URL + "/v1"

@@ -13,6 +13,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -25,7 +26,7 @@ func TestListDoctorResyncTempFiles(t *testing.T) {
 	require.NoError(t, os.Mkdir(dir, 0o755))
 	dbPath := filepath.Join(dir, "archive.db")
 	for _, suffix := range []string{"-resync-wal", "-resync", "-wal"} {
-		writeTestFile(t, dbPath+suffix, nil)
+		clitest.WriteTestFile(t, dbPath+suffix, nil)
 	}
 	assert.Equal(t, []string{dbPath + "-resync", dbPath + "-resync-wal"}, listDoctorResyncTempFiles(dbPath))
 }
@@ -56,7 +57,7 @@ func TestDoctorSyncTraeEncryptedLayout(t *testing.T) {
 }
 
 func TestDoctorSyncShowsStartupErrorsAndPhaseTotals(t *testing.T) {
-	logPath := filepath.Join(testDataDir(t), "debug.log")
+	logPath := filepath.Join(clitest.DataDir(t), "debug.log")
 	lines := []string{
 		"startup sync: database is locked",
 		"startup sync worker ran but did not complete: timeout",
@@ -65,7 +66,7 @@ func TestDoctorSyncShowsStartupErrorsAndPhaseTotals(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(logPath, []byte(strings.Join(lines, "\n")), 0o600))
 
-	out, err := executeCommand(newRootCommand(), "doctor", "sync")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "sync")
 	require.NoError(t, err)
 	for _, line := range lines {
 		assert.Contains(t, out, line)
@@ -73,13 +74,13 @@ func TestDoctorSyncShowsStartupErrorsAndPhaseTotals(t *testing.T) {
 }
 
 func TestDoctorSyncCurrentDatabaseReportsNormalStartupSync(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 
 	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, err, "open db")
 	require.NoError(t, database.Close(), "close db")
 
-	out, err := executeCommand(newRootCommand(), "doctor", "sync")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "sync")
 	require.NoError(t, err, "doctor sync")
 	_, statErr := os.Stat(filepath.Join(dataDir, "config.toml"))
 	require.ErrorIs(t, statErr, os.ErrNotExist,
@@ -99,7 +100,7 @@ func TestDoctorSyncCurrentDatabaseReportsNormalStartupSync(t *testing.T) {
 }
 
 func TestDoctorSyncStaleDatabaseReportsLikelyAbortedResync(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	dbPath := filepath.Join(dataDir, "sessions.db")
 
 	database, err := db.Open(t.Context(), dbPath)
@@ -128,7 +129,7 @@ func TestDoctorSyncStaleDatabaseReportsLikelyAbortedResync(t *testing.T) {
 			"2026/06/18 resync aborted: 0 synced, 3 failed\n",
 	), 0o644), "write debug log")
 
-	out, err := executeCommand(newRootCommand(), "doctor", "sync")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "sync")
 	require.NoError(t, err, "doctor sync")
 
 	assert.Contains(t, out, "SQLite user_version: 0")
@@ -147,7 +148,7 @@ func TestDoctorSyncStaleDatabaseReportsLikelyAbortedResync(t *testing.T) {
 }
 
 func TestDoctorSyncReportsSessionsMissingSecretScan(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	dbPath := filepath.Join(dataDir, "sessions.db")
 
 	database, err := db.Open(t.Context(), dbPath)
@@ -176,7 +177,7 @@ func TestDoctorSyncReportsSessionsMissingSecretScan(t *testing.T) {
 	require.NoError(t, err, "mark scanned session")
 	require.NoError(t, conn.Close(), "close raw sqlite")
 
-	out, err := executeCommand(newRootCommand(), "doctor", "sync")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "sync")
 	require.NoError(t, err, "doctor sync")
 
 	assert.Contains(t, out,
@@ -185,13 +186,13 @@ func TestDoctorSyncReportsSessionsMissingSecretScan(t *testing.T) {
 }
 
 func TestDoctorSyncSilentWithoutMissingSecretScans(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 
 	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, err, "open db")
 	require.NoError(t, database.Close(), "close db")
 
-	out, err := executeCommand(newRootCommand(), "doctor", "sync")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "sync")
 	require.NoError(t, err, "doctor sync")
 
 	assert.NotContains(t, out, "secrets scan",
@@ -199,7 +200,7 @@ func TestDoctorSyncSilentWithoutMissingSecretScans(t *testing.T) {
 }
 
 func TestDoctorSyncNewerDatabaseReportsRefusedStartup(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	dbPath := filepath.Join(dataDir, "sessions.db")
 
 	database, err := db.Open(t.Context(), dbPath)
@@ -213,7 +214,7 @@ func TestDoctorSyncNewerDatabaseReportsRefusedStartup(t *testing.T) {
 	require.NoError(t, err, "set future user_version")
 	require.NoError(t, conn.Close(), "close raw sqlite")
 
-	out, err := executeCommand(newRootCommand(), "doctor", "sync")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "sync")
 	require.NoError(t, err, "doctor sync")
 
 	assert.Contains(t, out,
@@ -401,12 +402,12 @@ func TestDoctorSyncReportStatErrorDoesNotRenderAsMissingDatabase(t *testing.T) {
 }
 
 func TestDoctorSyncArchiveOnlyReportsDecodedVersion(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, err)
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())
-	out, err := executeCommand(newRootCommand(), "doctor", "sync")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "sync")
 	require.NoError(t, err)
 	assert.Contains(t, out, fmt.Sprintf("SQLite user_version: %d\n", db.CurrentDataVersion()))
 	assert.Contains(t, out, "Archive mode: archive-only")

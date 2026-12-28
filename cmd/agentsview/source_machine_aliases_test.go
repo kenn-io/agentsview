@@ -5,12 +5,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestDirectArchiveReportsResolveMachineAliases(t *testing.T) {
 	t.Parallel()
-	database := newTestDB(t)
+	database := clitest.NewTestDB(t)
 	started, ended := "2026-06-15T10:00:00Z", "2026-06-15T10:05:00Z"
 	_, err := database.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
 		Session: db.Session{

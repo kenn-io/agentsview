@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/kit/embedlocal"
 )
@@ -452,7 +453,7 @@ func TestQueryKeepWarmSkipsKitAndLocal(t *testing.T) {
 }
 
 func TestQueryKeepWarmDiscoversAutomaticServer(t *testing.T) {
-	server := newEmbeddingsStubServer(t, 3)
+	server := clitest.NewEmbeddingsStubServer(t, 3)
 	original := localEmbeddingEndpoint
 	t.Cleanup(func() { localEmbeddingEndpoint = original })
 	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return server.URL + "/v1", nil }
@@ -652,7 +653,7 @@ func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
 }
 
 func TestQueryKeepWarmRecordsDocumentEmbedding(t *testing.T) {
-	server := newEmbeddingsStubServer(t, 3)
+	server := clitest.NewEmbeddingsStubServer(t, 3)
 	cfg := config.VectorEmbeddingsConfig{Model: "model-a", Dimension: 3, Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: server.URL + "/v1", Timeout: "10s"}}}
 	ctx, cancel := context.WithCancel(t.Context())
 	warmer := newQueryWarmer(ctx)

@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/service"
@@ -63,7 +64,7 @@ func TestRecallExtractDryRunJSONBuildsSessionChunks(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(
+	out, err := clitest.ExecuteCommand(
 		newRootCommand(),
 		"recall", "extract",
 		"--session", "recall-session",
@@ -94,7 +95,7 @@ func TestRecallQuery_JSONWithContext(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -128,7 +129,7 @@ func TestRecallQueryJSONIncludesContextSourceMetadata(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--extractor-method", "recall-probe-single-call",
 		"--context",
@@ -153,7 +154,7 @@ func TestRecallQueryJSONIncludesContextSummary(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntryRunFixture(t, dataDir, "m-second", "smoke-run")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -186,7 +187,7 @@ func TestRecallQueryJSONIncludesZeroContextSummary(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -247,7 +248,7 @@ func TestRecallQueryUsesExplicitServerURL(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", srv.URL,
 		"query", "remote daemon recall",
 		"--mode", "hybrid",
@@ -285,7 +286,7 @@ func TestRecallQueryExplicitServerURLDoesNotSendConfiguredAuthToken(t *testing.T
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", srv.URL,
 		"query", "remote daemon recall",
 		"--format", "json")
@@ -312,7 +313,7 @@ func TestRecallQueryExplicitServerURLUsesServerTokenFile(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", srv.URL,
 		"--server-token-file", tokenFile,
 		"query", "remote daemon recall",
@@ -360,7 +361,7 @@ func TestRecallListUsesExplicitServerURL(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", " "+srv.URL+"/ ",
 		"list", "--project", "agentsview", "--updated-since", "2026-11-12T22:00:00-05:00", "--created-since", "2026-11-01T00:00:00Z", "--cursor", "page-token", "--format", "json")
 
@@ -399,7 +400,7 @@ func TestRecallGetUsesExplicitServerURL(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", " "+srv.URL+"/ ",
 		"get", "m-get-remote", "--format", "json")
 
@@ -450,7 +451,7 @@ func TestRecallBriefUsesExplicitServerURL(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", " "+srv.URL+"/ ",
 		"brief", "remote daemon task", "--format", "json")
 
@@ -510,7 +511,7 @@ func TestRecallBriefJSONReportsTrustedOnlyOverride(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", srv.URL,
 		"brief", "remote daemon task",
 		"--trusted-only=false",
@@ -545,7 +546,7 @@ func TestRecallImportRefusesExplicitServerURLWithoutRemoteConfirmation(t *testin
 	}))
 	t.Cleanup(srv.Close)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", srv.URL,
 		"import", path,
 		"--yes",
@@ -590,7 +591,7 @@ func TestRecallImportExplicitServerURLWithRemoteConfirmation(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", srv.URL,
 		"import", path,
 		"--yes",
@@ -636,7 +637,7 @@ func TestRecallImportExplicitServerURLUsesServerTokenFile(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "--server", srv.URL,
 		"--server-token-file", tokenFile,
 		"import", path,
@@ -655,7 +656,7 @@ func TestRecallQueryJSONIncludesMatchReasons(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -717,7 +718,7 @@ func TestRecallBriefHumanShowsTaskContextAndSources(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "debug failed file reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -738,7 +739,7 @@ func TestRecallBriefHumanShowsEmptyPackedContextMeta(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "debug failed file reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -761,7 +762,7 @@ func TestRecallBriefJSONIncludesContextMetadata(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "debug failed file reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -801,7 +802,7 @@ func TestRecallBriefJSONUsesOnlyPackedContextEntryIDs(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "debug failed file reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -843,7 +844,7 @@ func TestRecallBriefHumanShowsSummaryWhenRequested(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntryRunFixture(t, dataDir, "m-second", "smoke-run")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "debug failed file reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -871,7 +872,7 @@ func TestRecallBriefHumanShowsScores(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntryRunFixture(t, dataDir, "m-second", "smoke-run")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "debug failed file reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -899,7 +900,7 @@ func TestRecallBriefHumanShowsEvidenceWhenRequested(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "debug failed file reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -923,7 +924,7 @@ func TestRecallBriefCurrentCWDScopesToWorkingDirectory(t *testing.T) {
 	seedRecallEntryCWDFixture(t, dataDir, "m-current-cwd", workdir)
 	seedRecallEntryCWDFixture(t, dataDir, "m-other-cwd", filepath.Join(t.TempDir(), "other"))
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "cwd failed reads",
 		"--current-cwd",
 		"--trusted-only=false",
@@ -946,7 +947,7 @@ func TestRecallBriefCurrentGitBranchScopesToBranch(t *testing.T) {
 	seedRecallEntryBranchFixture(t, dataDir, "m-current-branch", "feat/recall-api")
 	seedRecallEntryBranchFixture(t, dataDir, "m-other-branch", "main")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "cwd failed reads",
 		"--current-git-branch",
 		"--trusted-only=false",
@@ -977,7 +978,7 @@ func TestRecallBriefCurrentWorktreeScopesToGitRootAndBranch(t *testing.T) {
 		"feat/recall-api",
 	)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "cwd failed reads",
 		"--current-worktree",
 		"--trusted-only=false",
@@ -997,7 +998,7 @@ func TestRecallQueryCurrentCWDRejectsExplicitCWD(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--cwd", "/tmp/repo",
 		"--current-cwd")
@@ -1011,7 +1012,7 @@ func TestRecallQueryCurrentGitBranchRejectsExplicitBranch(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--git-branch", "main",
 		"--current-git-branch")
@@ -1025,7 +1026,7 @@ func TestRecallQueryCurrentWorktreeRejectsExplicitScope(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--current-worktree",
 		"--git-branch", "main")
@@ -1044,7 +1045,7 @@ func TestRecallListCurrentCWDScopesToWorkingDirectory(t *testing.T) {
 	seedRecallEntryCWDFixture(t, dataDir, "m-current-cwd", workdir)
 	seedRecallEntryCWDFixture(t, dataDir, "m-other-cwd", filepath.Join(t.TempDir(), "other"))
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--current-cwd")
 
@@ -1069,7 +1070,7 @@ func TestRecallListCurrentWorktreeScopesToGitRootAndBranch(t *testing.T) {
 		"feat/recall-api",
 	)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--current-worktree")
 
@@ -1084,7 +1085,7 @@ func TestRecallQueryRejectsNegativeContextMaxBytes(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--context",
 		"--context-max-bytes", "-1")
@@ -1103,7 +1104,7 @@ func TestRecallImportJSONLImportsReviewedKeepers(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--yes",
 		"--format", "json")
@@ -1115,7 +1116,7 @@ func TestRecallImportJSONLImportsReviewedKeepers(t *testing.T) {
 	assert.Equal(t, 1, result.Imported)
 	assert.Equal(t, 1, result.Skipped)
 
-	got, err := executeCommand(newRootCommand(),
+	got, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "get", "m-imported",
 		"--format", "json")
 
@@ -1135,13 +1136,13 @@ func TestRecallImportJSONLRequiresYesForMutation(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--yes")
 
-	_, err = executeCommand(newRootCommand(),
+	_, err = clitest.ExecuteCommand(newRootCommand(),
 		"recall", "get", "m-imported")
 
 	require.Error(t, err)
@@ -1159,7 +1160,7 @@ func TestRecallImportJSONLRefusesDefaultDataDirWithoutOverride(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--yes")
 
@@ -1180,7 +1181,7 @@ func TestRecallImportJSONLDryRunRefusesDefaultDataDirWithoutOverride(t *testing.
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--dry-run")
 
@@ -1205,7 +1206,7 @@ func TestRecallImportJSONLRefusesSymlinkedDefaultDataDirWithoutOverride(t *testi
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--yes")
 
@@ -1238,7 +1239,7 @@ func TestRecallImportJSONLRefusesSymlinkedDefaultDBFileWithoutOverride(t *testin
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--yes")
 
@@ -1255,14 +1256,14 @@ func TestRecallImportJSONLRequiresExistingEvidenceByDefault(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--yes")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "source session s-not-imported not found")
 
-	_, err = executeCommand(newRootCommand(),
+	_, err = clitest.ExecuteCommand(newRootCommand(),
 		"recall", "get", "m-missing-session")
 
 	require.Error(t, err)
@@ -1277,7 +1278,7 @@ func TestRecallImportJSONLAllowPlaceholderSessionsImportsMissingSession(t *testi
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--yes",
 		"--allow-placeholder-sessions",
@@ -1289,7 +1290,7 @@ func TestRecallImportJSONLAllowPlaceholderSessionsImportsMissingSession(t *testi
 		"stdout should be valid JSON: %q", out)
 	assert.Equal(t, 1, result.Imported)
 
-	got, err := executeCommand(newRootCommand(),
+	got, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "get", "m-placeholder",
 		"--format", "json")
 
@@ -1309,7 +1310,7 @@ func TestRecallImportJSONLDryRunDoesNotInsert(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--dry-run",
 		"--format", "json")
@@ -1327,7 +1328,7 @@ func TestRecallImportJSONLDryRunDoesNotInsert(t *testing.T) {
 	assert.Equal(t, "m-rejected", result.SkippedEntries[0].CandidateID)
 	assert.Equal(t, "not_transferable", result.SkippedEntries[0].Reason)
 
-	_, err = executeCommand(newRootCommand(),
+	_, err = clitest.ExecuteCommand(newRootCommand(),
 		"recall", "get", "m-dry-run")
 
 	require.Error(t, err)
@@ -1343,7 +1344,7 @@ func TestRecallImportJSONLRequireExistingSessionsRejectsMissingSession(t *testin
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--yes",
 		"--require-existing-sessions")
@@ -1351,7 +1352,7 @@ func TestRecallImportJSONLRequireExistingSessionsRejectsMissingSession(t *testin
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "source session s-not-imported not found")
 
-	_, err = executeCommand(newRootCommand(),
+	_, err = clitest.ExecuteCommand(newRootCommand(),
 		"recall", "get", "m-missing-session")
 
 	require.Error(t, err)
@@ -1368,7 +1369,7 @@ func TestRecallImportJSONLDryRunHumanShowsPreviewAndSkippedReasons(t *testing.T)
 `
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "import", path,
 		"--dry-run")
 
@@ -1386,7 +1387,7 @@ func TestRecallQueryHumanShowsScores(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1410,7 +1411,7 @@ func TestRecallQueryHumanShowsSummary(t *testing.T) {
 	seedRecallEntryRunFixture(t, dataDir, "m-second", "smoke-run")
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1467,7 +1468,7 @@ func TestRecallQueryHumanShowsEvidenceWhenRequested(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1484,7 +1485,7 @@ func TestRecallQueryHumanShowsSourceEpisode(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryEpisodeFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "chunked retry evidence",
 		"--project", "agentsview",
 		"--agent", "codex")
@@ -1499,7 +1500,7 @@ func TestRecallQueryHumanShowsContextAndScores(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntryRunFixture(t, dataDir, "m-second", "smoke-run")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1524,7 +1525,7 @@ func TestRecallQueryHumanShowsContextSummary(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntryRunFixture(t, dataDir, "m-second", "smoke-run")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1547,7 +1548,7 @@ func TestRecallQueryHumanShowsContextMeta(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntryRunFixture(t, dataDir, "m-second", "smoke-run")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1570,7 +1571,7 @@ func TestRecallQueryHumanShowsContextSourceMeta(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--extractor-method", "recall-probe-single-call",
 		"--context")
@@ -1588,7 +1589,7 @@ func TestRecallQueryHumanShowsEmptyPackedContextMeta(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1610,7 +1611,7 @@ func TestRecallQueryHumanFlagsPromptInjectionContext(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedPromptInjectionRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "hostile prompt injection",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1633,7 +1634,7 @@ func TestRecallBriefHumanFlagsPromptInjectionContext(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedPromptInjectionRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "brief", "hostile prompt injection",
 		"--project", "agentsview",
 		"--trusted-only=false",
@@ -1654,7 +1655,7 @@ func TestRecallQueryFiltersByExtractorMethod(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--extractor-method", "recall-probe-single-call")
 
@@ -1670,7 +1671,7 @@ func TestRecallQueryFiltersTrustedOnly(t *testing.T) {
 	seedExtractedRecallEntryFixture(t, dataDir)
 	seedRecallReviewStateEntries(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1710,7 +1711,7 @@ func TestRecallCLITrustedOnlyRejectsArchivedStatus(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := executeCommand(newRootCommand(), test.args...)
+			_, err := clitest.ExecuteCommand(newRootCommand(), test.args...)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(),
@@ -1725,7 +1726,7 @@ func TestRecallQueryHumanShowsReviewState(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallReviewStateEntries(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--project", "agentsview",
 		"--agent", "codex")
@@ -1743,7 +1744,7 @@ func TestRecallListFiltersByExtractorMethod(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--extractor-method", "recall-probe-single-call")
 
@@ -1758,7 +1759,7 @@ func TestRecallListFiltersTrustedOnly(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1785,7 +1786,7 @@ func TestRecallListHumanReportsTrustedOnly(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1803,7 +1804,7 @@ func TestRecallListShowsSourceMetadata(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--extractor-method", "recall-probe-single-call")
 
@@ -1819,7 +1820,7 @@ func TestRecallStatsHumanSummarizesAcceptedRecallEntryCorpus(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "stats", "--project", "agentsview")
 
 	require.NoError(t, err)
@@ -1874,7 +1875,7 @@ func TestRecallStatsJSONClampsOversizedLimitConsistently(t *testing.T) {
 	}
 	require.NoError(t, d.Close())
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "stats",
 		"--limit", strconv.Itoa(db.MaxRecallEntryLimit+1),
 		"--format", "json")
@@ -1898,7 +1899,7 @@ func TestRecallStatsHumanReportsTrustedOnly(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "stats",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1917,7 +1918,7 @@ func TestRecallStatsJSONSummarizesReviewQuality(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "stats", "--project", "agentsview", "--format", "json")
 
 	require.NoError(t, err)
@@ -1948,7 +1949,7 @@ func TestRecallStatsJSONReportsTrustedOnly(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "stats",
 		"--project", "agentsview",
 		"--agent", "codex",
@@ -1975,7 +1976,7 @@ func TestRecallStatsJSONSummarizesSupersessionLifecycle(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedSupersededRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "stats", "--project", "agentsview", "--format", "json")
 
 	require.NoError(t, err)
@@ -1988,7 +1989,7 @@ func TestRecallStatsJSONSummarizesSupersessionLifecycle(t *testing.T) {
 	assert.Equal(t, 1, got.Count)
 	assert.Equal(t, 1, got.ByLifecycle["replacement"])
 
-	out, err = executeCommand(newRootCommand(),
+	out, err = clitest.ExecuteCommand(newRootCommand(),
 		"recall", "stats", "--project", "agentsview",
 		"--status", "archived", "--format", "json")
 
@@ -2006,7 +2007,7 @@ func TestRecallQueryFiltersBySourceRunID(t *testing.T) {
 	seedRecallEntryRunFixture(t, dataDir, "m-run-a", "smoke-a")
 	seedRecallEntryRunFixture(t, dataDir, "m-run-b", "smoke-b")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--source-run-id", "smoke-a")
 
@@ -2023,7 +2024,7 @@ func TestRecallListFiltersBySourceRunID(t *testing.T) {
 	seedRecallEntryRunFixture(t, dataDir, "m-run-a", "smoke-a")
 	seedRecallEntryRunFixture(t, dataDir, "m-run-b", "smoke-b")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--source-run-id", "smoke-a")
 
@@ -2039,7 +2040,7 @@ func TestRecallQueryFiltersBySourceSessionID(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntrySourceSessionFixture(t, dataDir, "m-session-b", "recall-session-b")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "cwd failed reads",
 		"--source-session-id", "recall-session-b")
 
@@ -2054,7 +2055,7 @@ func TestRecallListFiltersBySourceSessionID(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntrySourceSessionFixture(t, dataDir, "m-session-b", "recall-session-b")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--source-session-id", "recall-session-b")
 
@@ -2069,7 +2070,7 @@ func TestRecallQueryFiltersBySourceEpisodeID(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntryEpisodeFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "query", "chunked retry evidence",
 		"--source-episode-id", "session-episode:chunk:0042")
 
@@ -2084,7 +2085,7 @@ func TestRecallListFiltersBySourceEpisodeID(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedRecallEntryEpisodeFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--source-episode-id", "session-episode:chunk:0042")
 
@@ -2099,7 +2100,7 @@ func TestRecallListFiltersBySupersessionLinks(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedSupersededRecallEntryFixture(t, dataDir)
 
-	replacements, err := executeCommand(newRootCommand(),
+	replacements, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--supersedes-entry-id", "m-cli")
 
@@ -2107,7 +2108,7 @@ func TestRecallListFiltersBySupersessionLinks(t *testing.T) {
 	assert.Contains(t, replacements, "m-cli-replacement")
 	assert.NotContains(t, replacements, "m-cli  procedure")
 
-	archived, err := executeCommand(newRootCommand(),
+	archived, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list",
 		"--status", "archived",
 		"--superseded-by-entry-id", "m-cli-replacement")
@@ -2123,14 +2124,14 @@ func TestRecallListAndGetHuman(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	list, err := executeCommand(newRootCommand(),
+	list, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list", "--project", "agentsview")
 	require.NoError(t, err)
 	assert.Contains(t, list, "m-cli")
 	assert.Contains(t, list, "Check cwd before file reads")
 	assert.Contains(t, list, "review transferable=false provenance_ok=false evidence=1")
 
-	get, err := executeCommand(newRootCommand(), "recall", "get", "m-cli")
+	get, err := clitest.ExecuteCommand(newRootCommand(), "recall", "get", "m-cli")
 	require.NoError(t, err)
 	assert.Contains(t, get, "Check cwd before file reads")
 	assert.Contains(t, get, "recall-session:3-7")
@@ -2143,7 +2144,7 @@ func TestRecallGetShowsSourceMetadata(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(), "recall", "get", "m-extracted")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "recall", "get", "m-extracted")
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "recall-probe-single-call")
@@ -2156,7 +2157,7 @@ func TestRecallGetHumanShowsEvidenceDetailsWhenRequested(t *testing.T) {
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "get", "m-cli", "--evidence")
 
 	require.NoError(t, err)
@@ -2170,7 +2171,7 @@ func TestRecallGetShowsEpistemicMetadata(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedExtractedRecallEntryFixture(t, dataDir)
 
-	out, err := executeCommand(newRootCommand(), "recall", "get", "m-extracted")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "recall", "get", "m-extracted")
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "Confidence: 0.82")
@@ -2183,14 +2184,14 @@ func TestRecallGetHumanShowsSupersessionLifecycle(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedSupersededRecallEntryFixture(t, dataDir)
 
-	replacement, err := executeCommand(
+	replacement, err := clitest.ExecuteCommand(
 		newRootCommand(), "recall", "get", "m-cli-replacement",
 	)
 	require.NoError(t, err)
 	assert.Contains(t, replacement, "Status:   accepted")
 	assert.Contains(t, replacement, "Supersedes: m-cli")
 
-	archived, err := executeCommand(
+	archived, err := clitest.ExecuteCommand(
 		newRootCommand(), "recall", "get", "m-cli",
 	)
 	require.NoError(t, err)
@@ -2204,7 +2205,7 @@ func TestRecallListHumanShowsSupersessionLifecycle(t *testing.T) {
 	seedRecallEntryFixture(t, dataDir)
 	seedSupersededRecallEntryFixture(t, dataDir)
 
-	archived, err := executeCommand(
+	archived, err := clitest.ExecuteCommand(
 		newRootCommand(), "recall", "list", "--status", "archived",
 	)
 	require.NoError(t, err)
@@ -2644,7 +2645,7 @@ func TestRecallListHumanShowsCursor(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "list", "--updated-since", "2020-01-01T00:00:00Z", "--limit", "1")
 
 	require.NoError(t, err)
@@ -2654,7 +2655,7 @@ func TestRecallListHumanShowsCursor(t *testing.T) {
 	assert.Contains(t, out, "    evidence recall-session:3-7")
 	assert.Regexp(t, `(?m)^next_cursor: \S+$`, out)
 
-	unbounded, err := executeCommand(newRootCommand(), "recall", "list")
+	unbounded, err := clitest.ExecuteCommand(newRootCommand(), "recall", "list")
 	require.NoError(t, err)
 	assert.Contains(t, unbounded, "m-cli")
 	assert.NotContains(t, unbounded, "Verify cwd before retrying failed reads.")

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -27,7 +28,7 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 		{"doctor", "memory", "--pg"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			seedScopedConfigArchive(t)
+			clitest.SeedScopedConfigArchive(t)
 			t.Setenv("AGENTSVIEW_MODE", "pg-serve")
 			t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/archive")
 			t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", filepath.Join(os.Getenv("HOME"), "missing-token"))
@@ -45,7 +46,7 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 				require.NotNil(t, cfg.DeploymentEmbeddings, "PG vector reads need the deployment embeddings transport")
 				var err error
 				adopted, err = adoptReplicaVectorConfig(t.Context(), cfg,
-					recipeProvider{gens: []storage.VectorGenerationInfo{publishedRecipe()}}, nil)
+					clitest.RecipeProvider{Gens: []storage.VectorGenerationInfo{publishedRecipe()}}, nil)
 				require.NoError(t, err)
 			}
 			t.Cleanup(func() { wireReplicaReadVectorSearchFn = orig })
@@ -87,7 +88,7 @@ func TestScopedConfigPGDeploymentEmbeddingsValidation(t *testing.T) {
 		{"doctor", "memory", "--pg"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			seedScopedConfigArchive(t)
+			clitest.SeedScopedConfigArchive(t)
 			t.Setenv("AGENTSVIEW_MODE", "pg-serve")
 			t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/archive")
 			t.Setenv("AGENTSVIEW_EMBEDDINGS_BATCH_SIZE", "invalid")

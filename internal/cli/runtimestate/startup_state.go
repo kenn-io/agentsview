@@ -1,6 +1,6 @@
 // ABOUTME: startup-state.json publishes the starting daemon's pid, phase,
 // ABOUTME: and progress so `serve status` can report them during startup.
-package main
+package runtimestate
 
 import (
 	"encoding/json/v2"
@@ -16,17 +16,17 @@ import (
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
-// startupStateFileName is the data-dir file holding the starting
+// StartupStateFileName is the data-dir file holding the starting
 // daemon's progress snapshot. It exists exactly as long as the daemon
 // start lock is held; readers must only trust it while
 // IsDaemonStarting reports true.
-const startupStateFileName = "startup-state.json"
+const StartupStateFileName = "startup-state.json"
 
-// startupDetailThrottle bounds how often detail-only updates rewrite
+// StartupDetailThrottle bounds how often detail-only updates rewrite
 // the state file during high-frequency sync progress callbacks.
-const startupDetailThrottle = time.Second
+const StartupDetailThrottle = time.Second
 
-type startupState struct {
+type StartupState struct {
 	PID              int       `json:"pid"`
 	Version          string    `json:"version,omitempty"`
 	StartedAt        time.Time `json:"started_at"`
@@ -52,102 +52,102 @@ type startupState struct {
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
-func startupStatePath(dataDir string) string {
-	return filepath.Join(dataDir, startupStateFileName)
+func StartupStatePath(dataDir string) string {
+	return filepath.Join(dataDir, StartupStateFileName)
 }
 
-// serveLogPath is where a background-launched serve child writes its
+// ServeLogPath is where a background-launched serve child writes its
 // startup output.
-func serveLogPath(dataDir string) string {
+func ServeLogPath(dataDir string) string {
 	return filepath.Join(dataDir, "serve.log")
 }
 
-// startupStateWriter persists throttled startup progress snapshots.
+// StartupStateWriter persists throttled startup progress snapshots.
 // Write failures are logged once and otherwise ignored: startup
 // transparency must never break startup.
-type startupStateWriter struct {
+type StartupStateWriter struct {
 	mu           sync.Mutex
 	path         string
-	state        startupState
+	State        StartupState
 	syncProgress syncpkg.Progress
 	lastWrite    time.Time
 	warnOnce     sync.Once
 	now          func() time.Time
 }
 
-func newStartupStateWriter(
+func NewStartupStateWriter(
 	dataDir string, now func() time.Time,
-) *startupStateWriter {
-	w := &startupStateWriter{
-		path: startupStatePath(dataDir),
+) *StartupStateWriter {
+	w := &StartupStateWriter{
+		path: StartupStatePath(dataDir),
 		now:  now,
 	}
-	w.state.PID = os.Getpid()
-	w.state.Version = buildinfo.Version
-	w.state.StartedAt = now()
-	if createTime, ok := processCreateTimeMillis(w.state.PID); ok {
-		w.state.CreateTime = strconv.FormatInt(createTime, 10)
+	w.State.PID = os.Getpid()
+	w.State.Version = buildinfo.Version
+	w.State.StartedAt = now()
+	if createTime, ok := ProcessCreateTimeMillis(w.State.PID); ok {
+		w.State.CreateTime = strconv.FormatInt(createTime, 10)
 	}
-	if runningAsBackgroundChild() {
+	if RunningAsBackgroundChild() {
 		// Only a background child's output lands in serve.log; a
 		// foreground serve prints to the invoking terminal.
-		w.state.LogPath = serveLogPath(dataDir)
+		w.State.LogPath = ServeLogPath(dataDir)
 	}
 	return w
 }
 
 // SetPhase records a phase transition and clears the previous phase's
 // detail. Phase changes persist immediately, bypassing the throttle.
-func (w *startupStateWriter) SetPhase(phase string) {
+func (w *StartupStateWriter) SetPhase(phase string) {
 	if w == nil {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if phase == w.state.Phase {
+	if phase == w.State.Phase {
 		return
 	}
-	w.state.Phase = phase
-	w.state.Detail = ""
+	w.State.Phase = phase
+	w.State.Detail = ""
 	w.write()
 }
 
 // SetPhaseDetail publishes a discrete startup step immediately. Unlike session
 // counters, a step may be reported only once before a long operation starts.
-func (w *startupStateWriter) SetPhaseDetail(phase, detail string) {
+func (w *StartupStateWriter) SetPhaseDetail(phase, detail string) {
 	if w == nil {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.state.Phase == phase && w.state.Detail == detail {
+	if w.State.Phase == phase && w.State.Detail == detail {
 		return
 	}
-	w.state.Phase, w.state.Detail = phase, detail
+	w.State.Phase, w.State.Detail = phase, detail
 	w.write()
 }
 
 // SetCaddyProcess publishes the managed proxy identity as soon as it starts,
 // before the daemon runtime record exists. This lets daemon stop clean up the
 // proxy even when startup is interrupted before runtime publication.
-func (w *startupStateWriter) SetCaddyProcess(pid int) {
+func (w *StartupStateWriter) SetCaddyProcess(pid int) {
 	if w == nil || pid <= 0 {
 		return
 	}
 	createTime := ""
-	if created, ok := processCreateTimeMillis(pid); ok {
+	if created, ok := ProcessCreateTimeMillis(pid); ok {
 		createTime = strconv.FormatInt(created, 10)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.state.CaddyPID = pid
-	w.state.CaddyCreateTime = createTime
+	w.State.CaddyPID = pid
+	w.State.CaddyCreateTime = createTime
 	w.write()
 }
 
 // SetSyncProgress publishes one-shot stages immediately; only repeated session
 // counters may be throttled. A dropped stage has no later callback to retry it.
-func (w *startupStateWriter) SetSyncProgress(p syncpkg.Progress) {
+func (w *StartupStateWriter) SetSyncProgress(p syncpkg.Progress) {
 	if w == nil {
 		return
 	}
@@ -155,15 +155,15 @@ func (w *startupStateWriter) SetSyncProgress(p syncpkg.Progress) {
 	if p.Resync {
 		phase = "full resync"
 	}
-	detail := startupProgressDetail(p)
+	detail := StartupProgressDetail(p)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	previous := w.syncProgress
 	w.syncProgress = p
-	if phase != w.state.Phase || p.Phase != previous.Phase ||
+	if phase != w.State.Phase || p.Phase != previous.Phase ||
 		p.Detail != previous.Detail || p.Hint != previous.Hint ||
 		(p.SessionsTotal > 0) != (previous.SessionsTotal > 0) {
-		w.state.Phase, w.state.Detail = phase, detail
+		w.State.Phase, w.State.Detail = phase, detail
 		w.write()
 	} else {
 		w.setDetailLocked(detail)
@@ -171,8 +171,8 @@ func (w *startupStateWriter) SetSyncProgress(p syncpkg.Progress) {
 }
 
 // SetDetail records fine-grained progress within the current phase,
-// persisted at most once per startupDetailThrottle.
-func (w *startupStateWriter) SetDetail(detail string) {
+// persisted at most once per StartupDetailThrottle.
+func (w *StartupStateWriter) SetDetail(detail string) {
 	if w == nil {
 		return
 	}
@@ -181,30 +181,30 @@ func (w *startupStateWriter) SetDetail(detail string) {
 	w.setDetailLocked(detail)
 }
 
-func (w *startupStateWriter) setDetailLocked(detail string) {
+func (w *StartupStateWriter) setDetailLocked(detail string) {
 	// state.Detail only changes when a write happens, so this dedup
 	// compares against what a reader can actually see. Storing a
 	// throttled detail in memory first would make a stable detail
 	// match itself on every later call and never persist.
-	if detail == "" || detail == w.state.Detail {
+	if detail == "" || detail == w.State.Detail {
 		return
 	}
 	// Publish the first detail for a new phase immediately. This costs at most
 	// one extra write per phase and prevents the phase write itself from hiding
 	// the only useful description of a long-running step. Once detail exists,
 	// keep throttling high-frequency counter updates as before.
-	if w.state.Detail != "" && w.now().Sub(w.lastWrite) < startupDetailThrottle {
+	if w.State.Detail != "" && w.now().Sub(w.lastWrite) < StartupDetailThrottle {
 		return
 	}
-	w.state.Detail = detail
+	w.State.Detail = detail
 	w.write()
 }
 
 // write persists the current state atomically via temp file + rename
 // so readers never observe a partial JSON document. Callers hold w.mu.
-func (w *startupStateWriter) write() {
-	w.state.UpdatedAt = w.now()
-	data, err := json.Marshal(w.state)
+func (w *StartupStateWriter) write() {
+	w.State.UpdatedAt = w.now()
+	data, err := json.Marshal(w.State)
 	if err != nil {
 		w.warn(err)
 		return
@@ -222,35 +222,35 @@ func writeStartupState(dataDir string, data []byte) error {
 		return err
 	}
 	defer root.Close()
-	tmp := startupStateFileName + ".tmp"
+	tmp := StartupStateFileName + ".tmp"
 	if err := root.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
 	defer func() { _ = root.Remove(tmp) }()
 	// Root.Rename can replace a snapshot still open by Windows readers.
-	return root.Rename(tmp, startupStateFileName)
+	return root.Rename(tmp, StartupStateFileName)
 }
 
-func (w *startupStateWriter) warn(err error) {
+func (w *StartupStateWriter) warn(err error) {
 	w.warnOnce.Do(func() {
 		log.Printf("warning: cannot write startup state: %v", err)
 	})
 }
 
-// readStartupState loads the startup snapshot, or nil when the file is
+// ReadStartupState loads the startup snapshot, or nil when the file is
 // missing or unreadable (legacy daemon version, mid-write race).
-func readStartupState(dataDir string) *startupState {
+func ReadStartupState(dataDir string) *StartupState {
 	root, err := os.OpenRoot(dataDir)
 	if err != nil {
 		return nil
 	}
 	defer root.Close()
 	// Root readers share delete access on Windows so snapshots can be replaced.
-	data, err := root.ReadFile(startupStateFileName)
+	data, err := root.ReadFile(StartupStateFileName)
 	if err != nil {
 		return nil
 	}
-	var st startupState
+	var st StartupState
 	if err := json.Unmarshal(data, &st); err != nil {
 		return nil
 	}
@@ -264,7 +264,7 @@ func readStartupState(dataDir string) *startupState {
 func publishStartupStateFallback(
 	dataDir, host string, port int, browserURL string, requireAuth, noSync bool, explicitPort *int, caddyPID int, runtimeErr error,
 ) {
-	st := readStartupState(dataDir)
+	st := ReadStartupState(dataDir)
 	if st == nil || host == "" || port <= 0 || runtimeErr == nil {
 		return
 	}
@@ -277,16 +277,16 @@ func publishStartupStateFallback(
 	st.RequireAuthKnown = true
 	st.NoSync = noSync
 	st.NoSyncKnown = true
-	st.APIVersion = daemonAPIVersion
+	st.APIVersion = DaemonAPIVersion
 	st.DataVersion = db.CurrentDataVersion()
 	st.CaddyPID = caddyPID
 	st.CaddyCreateTime = ""
 	if caddyPID > 0 {
-		if caddyCreateTime, ok := processCreateTimeMillis(caddyPID); ok {
+		if caddyCreateTime, ok := ProcessCreateTimeMillis(caddyPID); ok {
 			st.CaddyCreateTime = strconv.FormatInt(caddyCreateTime, 10)
 		}
 	}
-	if createTime, ok := processCreateTimeMillis(st.PID); ok {
+	if createTime, ok := ProcessCreateTimeMillis(st.PID); ok {
 		st.CreateTime = strconv.FormatInt(createTime, 10)
 	}
 	st.UpdatedAt = time.Now()
@@ -297,6 +297,6 @@ func publishStartupStateFallback(
 	_ = writeStartupState(dataDir, data)
 }
 
-func removeStartupState(dataDir string) {
-	_ = os.Remove(startupStatePath(dataDir))
+func RemoveStartupState(dataDir string) {
+	_ = os.Remove(StartupStatePath(dataDir))
 }

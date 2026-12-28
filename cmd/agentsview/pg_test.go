@@ -12,8 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -26,29 +26,8 @@ func loadPGServeConfigForTest(t *testing.T, args ...string) (config.Config, stri
 	return loadReplicaServeConfig(cmd)
 }
 
-func clearConfiguredAgentEnvVars(t *testing.T) {
-	t.Helper()
-	for _, def := range parser.Registry {
-		for _, name := range []string{def.EnvVar, def.NativeEnvVar, def.DefaultRootEnvVar} {
-			if name != "" {
-				t.Setenv(name, "")
-			}
-		}
-	}
-}
-
-func isolateDefaultAgentDirs(t *testing.T, root string) {
-	t.Helper()
-	t.Setenv("HOME", root)
-	t.Setenv("USERPROFILE", root)
-	t.Setenv("APPDATA", root)
-	t.Setenv("LOCALAPPDATA", root)
-	t.Setenv("HOMEDRIVE", filepath.VolumeName(root))
-	t.Setenv("HOMEPATH", `\`)
-}
-
 func TestLoadPGServeConfigDoesNotInheritServeProxySettings(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 
 	err := os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(`
 public_url = "https://viewer.example.test"
@@ -78,7 +57,7 @@ url = "postgres://user:pass@db.example.test:5432/agentsview?sslmode=require"
 }
 
 func TestLoadPGServeConfigIgnoresInvalidPersistedServeSettings(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 
 	err := os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(`
 public_url = "not a url"
@@ -99,7 +78,7 @@ url = "postgres://user:pass@db.example.test:5432/agentsview?sslmode=require"
 }
 
 func TestPGServeConfigAcceptsManagedCaddyFlags(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 
 	cfg, basePath, err := loadPGServeConfigForTest(t,
 		"--host", "127.0.0.1",
@@ -133,11 +112,11 @@ func TestRunPGPush_IgnoresBrokenUnselectedTarget(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	clearConfiguredAgentEnvVars(t)
-	isolateDefaultAgentDirs(t, dataDir)
+	clitest.ClearConfiguredAgentEnvVars(t)
+	clitest.IsolateDefaultAgentDirs(t, dataDir)
 	restoreTestLogOutput(t)
 	restoreUnsetEnv(t, "BROKEN_WORK_TARGET")
-	writeTestConfig(t, dataDir, `
+	clitest.WriteTestConfig(t, dataDir, `
 default_pg = "archive"
 
 [pg.work]
@@ -149,7 +128,7 @@ url = "postgres://archive"
 `)
 
 	var err error
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		err = runReplicaPush(t.Context(), pgReplica{}, ReplicaPushConfig{}, "archive")
 	})
 	require.Error(t, err)
@@ -162,11 +141,11 @@ url = "postgres://archive"
 func TestRunPGStatus_IgnoresBrokenUnselectedTarget(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	clearConfiguredAgentEnvVars(t)
-	isolateDefaultAgentDirs(t, dataDir)
+	clitest.ClearConfiguredAgentEnvVars(t)
+	clitest.IsolateDefaultAgentDirs(t, dataDir)
 	restoreTestLogOutput(t)
 	restoreUnsetEnv(t, "BROKEN_WORK_TARGET")
-	writeTestConfig(t, dataDir, `
+	clitest.WriteTestConfig(t, dataDir, `
 default_pg = "archive"
 
 [pg.work]
@@ -188,10 +167,10 @@ url = "postgres://archive"
 func TestRunPGStatus_IgnoresUnreadableLocalWatermark(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	clearConfiguredAgentEnvVars(t)
-	isolateDefaultAgentDirs(t, dataDir)
+	clitest.ClearConfiguredAgentEnvVars(t)
+	clitest.IsolateDefaultAgentDirs(t, dataDir)
 	restoreTestLogOutput(t)
-	writeTestConfig(t, dataDir, `
+	clitest.WriteTestConfig(t, dataDir, `
 default_pg = "archive"
 
 [pg.archive]
@@ -215,11 +194,11 @@ func TestRunPGPushAll_AggregatesTargetFailures(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	clearConfiguredAgentEnvVars(t)
-	isolateDefaultAgentDirs(t, dataDir)
+	clitest.ClearConfiguredAgentEnvVars(t)
+	clitest.IsolateDefaultAgentDirs(t, dataDir)
 	restoreTestLogOutput(t)
 	restoreUnsetEnv(t, "BROKEN_WORK_TARGET")
-	writeTestConfig(t, dataDir, `
+	clitest.WriteTestConfig(t, dataDir, `
 default_pg = "work"
 
 [pg.work]
@@ -241,11 +220,11 @@ url = "postgres://archive"
 func TestRunPGStatusAll_AggregatesTargetFailures(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	clearConfiguredAgentEnvVars(t)
-	isolateDefaultAgentDirs(t, dataDir)
+	clitest.ClearConfiguredAgentEnvVars(t)
+	clitest.IsolateDefaultAgentDirs(t, dataDir)
 	restoreTestLogOutput(t)
 	restoreUnsetEnv(t, "BROKEN_WORK_TARGET")
-	writeTestConfig(t, dataDir, `
+	clitest.WriteTestConfig(t, dataDir, `
 default_pg = "work"
 
 [pg.work]
@@ -268,23 +247,23 @@ func TestPGPushCommandPrefixesErrors(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	clearConfiguredAgentEnvVars(t)
-	isolateDefaultAgentDirs(t, dataDir)
+	clitest.ClearConfiguredAgentEnvVars(t)
+	clitest.IsolateDefaultAgentDirs(t, dataDir)
 	restoreTestLogOutput(t)
-	writeTestConfig(t, dataDir, `
+	clitest.WriteTestConfig(t, dataDir, `
 default_pg = "archive"
 
 [pg.archive]
 url = "postgres://archive"
 `)
 
-	_, err := executeCommand(newRootCommand(), "pg", "push", "archive")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "pg", "push", "archive")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pg push: pg connection to archive permits plaintext")
 }
 
 func TestPGPushWatchCommandPrefixesErrors(t *testing.T) {
-	_, err := executeCommand(newRootCommand(), "pg", "push", "--watch", "--all")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "pg", "push", "--watch", "--all")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pg push --watch: --all cannot be combined with --watch")
 }
@@ -292,17 +271,17 @@ func TestPGPushWatchCommandPrefixesErrors(t *testing.T) {
 func TestPGStatusCommandPrefixesErrors(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	clearConfiguredAgentEnvVars(t)
-	isolateDefaultAgentDirs(t, dataDir)
+	clitest.ClearConfiguredAgentEnvVars(t)
+	clitest.IsolateDefaultAgentDirs(t, dataDir)
 	restoreTestLogOutput(t)
-	writeTestConfig(t, dataDir, `
+	clitest.WriteTestConfig(t, dataDir, `
 default_pg = "archive"
 
 [pg.archive]
 url = "postgres://archive"
 `)
 
-	_, err := executeCommand(newRootCommand(), "pg", "status", "archive")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "pg", "status", "archive")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pg status: pg connection to archive permits plaintext")
 }
@@ -633,7 +612,7 @@ func TestWritePGPushSummaryReportsErrorCount(t *testing.T) {
 // transition finishes the line with a newline so completed stages stay in
 // the scrollback instead of being overwritten by the next stage.
 func TestPGPushProgressPrinterKeepsCompletedStages(t *testing.T) {
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		writeProgress := newReplicaPushProgressPrinter()
 		writeProgress(storage.PushProgress{Phase: "preparing"})
 		writeProgress(storage.PushProgress{Phase: "preparing"})

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -195,14 +196,14 @@ func TestRunRawSyncLoopAuditsRetriesAndStopsOnCancellation(t *testing.T) {
 }
 
 func TestRawSyncStatusWithoutCheckpointDoesNotCreateState(t *testing.T) {
-	clearConfiguredAgentEnvVars(t)
+	clitest.ClearConfiguredAgentEnvVars(t)
 	t.Setenv("CODEBUDDY_CONFIG_DIR", "")
-	isolateDefaultAgentDirs(t, t.TempDir())
+	clitest.IsolateDefaultAgentDirs(t, t.TempDir())
 	t.Setenv("T3CODE_HOME", t.TempDir())
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 
-	output, err := executeCommand(newRootCommand(), "source", "raw", "status")
+	output, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "status")
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{

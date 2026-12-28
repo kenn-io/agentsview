@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -60,7 +61,7 @@ func TestSecretsScanFixture(t *testing.T) {
 	)
 
 	t.Run("direct mode scans", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"secrets", "scan", "--backfill",
 			"--project", "scan-positive", "--format", "json")
 		require.NoError(t, err, "secrets scan failed (engine not plumbed?)")
@@ -80,7 +81,7 @@ func TestSecretsScanFixture(t *testing.T) {
 	})
 
 	t.Run("denies agentsview fixtures", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"secrets", "scan", "--backfill",
 			"--project", "fixture-deny", "--format", "json")
 		require.NoError(t, err, "secrets scan failed")
@@ -97,7 +98,7 @@ func TestSecretsScanFixture(t *testing.T) {
 	})
 
 	t.Run("hint shown on candidate", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"secrets", "scan", "--backfill",
 			"--project", "hint-candidate-human")
 		require.NoError(t, err, "secrets scan")
@@ -106,7 +107,7 @@ func TestSecretsScanFixture(t *testing.T) {
 	})
 
 	t.Run("hint suppressed when definite only", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"secrets", "scan", "--backfill",
 			"--project", "hint-definite")
 		require.NoError(t, err, "secrets scan")
@@ -114,7 +115,7 @@ func TestSecretsScanFixture(t *testing.T) {
 	})
 
 	t.Run("hint suppressed in json", func(t *testing.T) {
-		out, err := executeCommand(newRootCommand(),
+		out, err := clitest.ExecuteCommand(newRootCommand(),
 			"secrets", "scan", "--backfill",
 			"--project", "hint-candidate-json", "--format", "json")
 		require.NoError(t, err, "secrets scan")
@@ -137,13 +138,13 @@ type secretsScanSeed struct {
 func setupSecretsScanFixture(t *testing.T, seeds ...secretsScanSeed) {
 	t.Helper()
 
-	dataDir := testDataDir(t)
-	sessionSeeds := make([]sessionSeed, 0, len(seeds))
+	dataDir := clitest.DataDir(t)
+	sessionSeeds := make([]clitest.SessionSeed, 0, len(seeds))
 	messages := make([]db.Message, 0, len(seeds))
 	for _, seed := range seeds {
-		sessionSeeds = append(sessionSeeds, sessionSeed{
-			id:      seed.id,
-			project: seed.project,
+		sessionSeeds = append(sessionSeeds, clitest.SessionSeed{
+			ID:      seed.id,
+			Project: seed.project,
 		})
 		messages = append(messages, db.Message{
 			SessionID: seed.id,
@@ -152,9 +153,9 @@ func setupSecretsScanFixture(t *testing.T, seeds ...secretsScanSeed) {
 			Content:   seed.content,
 		})
 	}
-	seedSessionArchiveRows(t, dataDir, sessionSeeds...)
-	dbtest.EnsureTestDBAt(t, sessionsDBPath(dataDir))
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	clitest.SeedSessionArchiveRows(t, dataDir, sessionSeeds...)
+	dbtest.EnsureTestDBAt(t, clitest.SessionsDBPath(dataDir))
+	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	require.NoError(t, d.InsertMessages(t.Context(), messages))
 	require.NoError(t, d.Close())

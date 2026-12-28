@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
@@ -19,7 +20,7 @@ import (
 )
 
 func TestImageTextRespectsArchiveContent(t *testing.T) {
-	logs := captureLogOutput(t)
+	logs := clitest.CaptureLogOutput(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
 		name                           string

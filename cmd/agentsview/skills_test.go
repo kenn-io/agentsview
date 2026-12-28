@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/skills"
 )
 
@@ -67,15 +68,6 @@ func writeSkillFile(t *testing.T, path, content string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-}
-
-// setTestHome points the process home at dir for both Unix (HOME) and
-// Windows (USERPROFILE), since os.UserHomeDir reads a different variable
-// per platform.
-func setTestHome(t *testing.T, dir string) {
-	t.Helper()
-	t.Setenv("HOME", dir)
-	t.Setenv("USERPROFILE", dir)
 }
 
 // staleClaudeContent returns a well-formed generated-by file whose recorded
@@ -150,7 +142,7 @@ func TestSkillsInstall_StatesAndForce(t *testing.T) {
 		for _, force := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/force=%v", tt.name, force), func(t *testing.T) {
 				home := t.TempDir()
-				setTestHome(t, home)
+				clitest.SetTestHome(t, home)
 				path := claudeSkillPath(home)
 
 				var seedContent string
@@ -163,7 +155,7 @@ func TestSkillsInstall_StatesAndForce(t *testing.T) {
 				if force {
 					args = append(args, "--force")
 				}
-				out, err := executeCommand(newRootCommand(), args...)
+				out, err := clitest.ExecuteCommand(newRootCommand(), args...)
 
 				assert.Contains(t, out, path)
 
@@ -199,9 +191,9 @@ func readFileString(t *testing.T, path string) string {
 
 func TestSkillsInstall_DefaultHarnessesInstallBoth(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	out, err := executeCommand(newRootCommand(), "skills", "install")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install")
 	require.NoError(t, err, "output: %s", out)
 
 	assert.Contains(t, out, claudeSkillPath(home))
@@ -214,9 +206,9 @@ func TestSkillsInstall_DefaultHarnessesInstallBoth(t *testing.T) {
 
 func TestSkillsInstall_ClaudeInstallsRecallPackage(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude")
 	require.NoError(t, err, "output: %s", out)
 	assert.FileExists(t, claudeSkillPath(home))
@@ -234,10 +226,10 @@ func TestSkillsInstall_ClaudeInstallsRecallPackage(t *testing.T) {
 
 func TestSkillsInstall_RefusedAgentStillInstallsSkill(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 	writeSkillFile(t, claudeSearchAgentPath(home), "human-owned agent\n")
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude")
 	require.Error(t, err)
 	assert.FileExists(t, claudeSkillPath(home))
@@ -248,12 +240,12 @@ func TestSkillsInstall_RefusedAgentStillInstallsSkill(t *testing.T) {
 
 func TestSkillsInstall_ReinstallKeepsRemoteAcrossPackage(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
-	_, err := executeCommand(newRootCommand(), "skills", "install",
+	clitest.SetTestHome(t, home)
+	_, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install",
 		"--harness", "claude", "--server", "https://example.invalid")
 	require.NoError(t, err)
 
-	_, err = executeCommand(newRootCommand(),
+	_, err = clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude")
 	require.NoError(t, err)
 	assert.Contains(t, readFileString(t, claudeSkillPath(home)),
@@ -264,19 +256,19 @@ func TestSkillsInstall_ReinstallKeepsRemoteAcrossPackage(t *testing.T) {
 
 func TestSkillsInstall_UnknownHarnessErrors(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	_, err := executeCommand(newRootCommand(), "skills", "install", "--harness", "bogus")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install", "--harness", "bogus")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown --harness")
 }
 
 func TestSkillsInstall_RefusalStillInstallsOtherTargets(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 	writeSkillFile(t, claudeSkillPath(home), foreignClaudeContent)
 
-	out, err := executeCommand(newRootCommand(), "skills", "install")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install")
 	require.Error(t, err, "one refused target must still fail the command")
 
 	assert.Contains(t, out, "was modified (or not generated); use --force to overwrite")
@@ -288,9 +280,9 @@ func TestSkillsInstall_RefusalStillInstallsOtherTargets(t *testing.T) {
 
 func TestSkillsInstall_FilePermissions(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	_, err := executeCommand(newRootCommand(), "skills", "install", "--harness", "claude")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install", "--harness", "claude")
 	require.NoError(t, err)
 
 	info, err := os.Stat(claudeSkillPath(home))
@@ -348,13 +340,13 @@ func TestSkillsList_ReportsEachState(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			home := t.TempDir()
-			setTestHome(t, home)
+			clitest.SetTestHome(t, home)
 			path := claudeSkillPath(home)
 			if tt.seed != nil {
 				tt.seed(t, path)
 			}
 
-			out, err := executeCommand(newRootCommand(), "skills", "list", "--format", "json")
+			out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "list", "--format", "json")
 			require.NoError(t, err, "output: %s", out)
 
 			var rows []skillListRow
@@ -376,9 +368,9 @@ func TestSkillsList_ReportsEachState(t *testing.T) {
 
 func TestSkillsList_HumanTableHasHeaderAndColumns(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	out, err := executeCommand(newRootCommand(), "skills", "list")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "list")
 	require.NoError(t, err, "output: %s", out)
 
 	assert.Contains(t, out, "HARNESS")
@@ -397,15 +389,15 @@ func TestSkillsList_HumanTableHasHeaderAndColumns(t *testing.T) {
 
 func TestSkillsList_ReportsPackageArtifacts(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude")
 	require.NoError(t, err)
 	writeSkillFile(t, claudeSearchAgentPath(home),
 		readFileString(t, claudeSearchAgentPath(home))+"\nlocal edit\n")
 
-	out, err := executeCommand(newRootCommand(), "skills", "list", "--format", "json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "list", "--format", "json")
 	require.NoError(t, err, "output: %s", out)
 
 	var rows []skillListRow
@@ -444,14 +436,14 @@ func initTestGitRepo(t *testing.T) string {
 
 func TestSkillsInstall_ProjectFlagUsesGitRoot(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
 	repo := initTestGitRepo(t)
 	nested := filepath.Join(repo, "a", "b")
 	require.NoError(t, os.MkdirAll(nested, 0o755))
 	t.Chdir(nested)
 
-	out, err := executeCommand(newRootCommand(), "skills", "install", "--harness", "claude", "--project")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install", "--harness", "claude", "--project")
 	require.NoError(t, err, "output: %s", out)
 
 	wantPath := claudeSkillPath(repo)
@@ -463,12 +455,12 @@ func TestSkillsInstall_ProjectFlagUsesGitRoot(t *testing.T) {
 
 func TestSkillsList_ProjectFlagReportsProjectLevel(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
 	repo := initTestGitRepo(t)
 	t.Chdir(repo)
 
-	out, err := executeCommand(newRootCommand(), "skills", "list", "--project", "--format", "json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "list", "--project", "--format", "json")
 	require.NoError(t, err, "output: %s", out)
 
 	var rows []skillListRow
@@ -482,9 +474,9 @@ func TestSkillsList_ProjectFlagReportsProjectLevel(t *testing.T) {
 
 func TestSkillsInstall_BakesServerFlags(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude",
 		"--server", "https://example.invalid",
 		"--server-token-file", "token")
@@ -497,7 +489,7 @@ func TestSkillsInstall_BakesServerFlags(t *testing.T) {
 		Server: "https://example.invalid", TokenFile: "token",
 	}, skills.ParseRemote(body))
 
-	listOut, err := executeCommand(newRootCommand(),
+	listOut, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "list", "--format", "json")
 	require.NoError(t, err, "output: %s", listOut)
 	assert.Contains(t, listOut, "\"state\":\"current\"")
@@ -505,14 +497,14 @@ func TestSkillsInstall_BakesServerFlags(t *testing.T) {
 
 func TestSkillsInstall_ReinstallWithoutFlagsKeepsBakedServer(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude",
 		"--server", "https://example.invalid")
 	require.NoError(t, err)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude")
 	require.NoError(t, err, "output: %s", out)
 	assert.Contains(t, out, "up to date")
@@ -522,9 +514,9 @@ func TestSkillsInstall_ReinstallWithoutFlagsKeepsBakedServer(t *testing.T) {
 
 func TestSkillsInstall_TokenFileRequiresServer(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude",
 		"--server-token-file", "token")
 	require.Error(t, err)
@@ -533,10 +525,10 @@ func TestSkillsInstall_TokenFileRequiresServer(t *testing.T) {
 
 func TestSkillsInstall_EnvBakesServer(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 	t.Setenv("AGENTSVIEW_SKILLS_SERVER", "https://example.invalid")
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude")
 	require.NoError(t, err)
 	assert.Contains(t, readFileString(t, claudeSkillPath(home)),
@@ -549,15 +541,15 @@ func TestSkillsInstall_EnvBakesServer(t *testing.T) {
 // environment.
 func TestSkillsInstall_ExplicitEmptyServerUnbakes(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 	t.Setenv("AGENTSVIEW_SKILLS_SERVER", "https://env.invalid")
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude",
 		"--server", "https://example.invalid")
 	require.NoError(t, err)
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude", "--server", "")
 	require.NoError(t, err, "output: %s", out)
 
@@ -572,14 +564,14 @@ func TestSkillsInstall_ExplicitEmptyServerUnbakes(t *testing.T) {
 // The baked remote is recorded intent; the environment is ambient.
 func TestSkillsList_EnvDoesNotOverrideBakedRemote(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude")
 	require.NoError(t, err)
 
 	t.Setenv("AGENTSVIEW_SKILLS_SERVER", "https://env.invalid")
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "list", "--format", "json")
 	require.NoError(t, err, "output: %s", out)
 
@@ -602,9 +594,9 @@ func TestSkillsList_EnvDoesNotOverrideBakedRemote(t *testing.T) {
 // are told to run verbatim.
 func TestSkillsInstall_QuotesServerValuesWithSpaces(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"skills", "install", "--harness", "claude",
 		"--server", "https://example.invalid",
 		"--server-token-file", "/tmp/My Tokens/tok")
@@ -618,14 +610,14 @@ func TestSkillsInstall_QuotesServerValuesWithSpaces(t *testing.T) {
 
 func TestSkillsInstall_ProjectFlagOutsideRepoFallsBackToCWD(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 
 	outsideRepo := t.TempDir()
 	resolvedOutside, err := filepath.EvalSymlinks(outsideRepo)
 	require.NoError(t, err)
 	t.Chdir(resolvedOutside)
 
-	out, err := executeCommand(newRootCommand(), "skills", "install", "--harness", "claude", "--project")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install", "--harness", "claude", "--project")
 	require.NoError(t, err, "output: %s", out)
 
 	wantPath := claudeSkillPath(resolvedOutside)
@@ -654,7 +646,7 @@ func TestSkillsInstall_SemanticSearchHint(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			home, data := t.TempDir(), t.TempDir()
-			setTestHome(t, home)
+			clitest.SetTestHome(t, home)
 			t.Setenv("AGENTSVIEW_DATA_DIR", data)
 			t.Setenv("AGENTSVIEW_SKILLS_SERVER", "")
 			t.Setenv("AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE", "")
@@ -665,11 +657,11 @@ func TestSkillsInstall_SemanticSearchHint(t *testing.T) {
 				writeSkillFile(t, claudeSkillPath(home), foreignClaudeContent)
 			}
 			if tt.seedRemote {
-				out, err := executeCommand(newRootCommand(), "skills", "install", "--harness", "claude", "--server", "https://example.com")
+				out, err := clitest.ExecuteCommand(newRootCommand(), "skills", "install", "--harness", "claude", "--server", "https://example.com")
 				require.NoError(t, err, "output: %s", out)
 			}
 			args := append([]string{"skills", "install", "--harness", "claude"}, tt.args...)
-			out, err := executeCommand(newRootCommand(), args...)
+			out, err := clitest.ExecuteCommand(newRootCommand(), args...)
 			if tt.refused {
 				require.Error(t, err)
 			} else {

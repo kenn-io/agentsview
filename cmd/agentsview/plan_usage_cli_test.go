@@ -2,8 +2,6 @@ package main
 
 import (
 	"encoding/json/v2"
-	"net"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -13,68 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/server"
 )
 
-// seedPlanUsageCLIArchive writes one plan-only codex-cloud session, one
-// codex-cloud session with captured tokens and one missed turn, and one
-// Claude session with tokens, all on 2026-09-10.
-func seedPlanUsageCLIArchive(t *testing.T) {
-	t.Helper()
-	dataDir := testDataDir(t)
-	t.Setenv("TZ", "UTC")
-	database := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
-	started := "2026-09-10T10:00:00Z"
-	session := func(id, agent string) db.Session {
-		return db.Session{
-			ID: id, Project: "alpha", Machine: "local", Agent: agent,
-			StartedAt: &started, EndedAt: &started, CreatedAt: started,
-			MessageCount: 3, UserMessageCount: 2, DataVersion: 1,
-		}
-	}
-	messages := func(id, model, tokenUsage string) []db.Message {
-		return []db.Message{
-			{SessionID: id, Ordinal: 0, Role: "user", Content: "a", Timestamp: started},
-			{SessionID: id, Ordinal: 1, Role: "user", Content: "b", Timestamp: started},
-			{
-				SessionID: id, Ordinal: 2, Role: "assistant", Content: "c", Timestamp: started,
-				Model: model, TokenUsage: []byte(tokenUsage),
-			},
-		}
-	}
-	_, err := database.WriteSessionBatch([]db.SessionBatchWrite{
-		{
-			Session:         session("codex-cloud:plan-a", "codex-cloud"),
-			Messages:        messages("codex-cloud:plan-a", "gpt-5-codex", ""),
-			PlanUsage:       &db.SessionPlanUsage{HasPlanUsage: true, WeeklyPercent: new(1.5)},
-			ReplaceMessages: true, DataVersion: 1,
-		},
-		{
-			Session:  session("codex-cloud:partly", "codex-cloud"),
-			Messages: messages("codex-cloud:partly", "gpt-5-codex", ""),
-			UsageEvents: []db.UsageEvent{{
-				SessionID: "codex-cloud:partly", Source: "codex-cloud-request",
-				Model: "gpt-5-codex", InputTokens: 100, OutputTokens: 10,
-				OccurredAt: started, DedupKey: "turn-1",
-			}},
-			PlanUsage:       &db.SessionPlanUsage{HasCoverage: true, UncapturedTurns: 1},
-			ReplaceMessages: true, DataVersion: 1,
-		},
-		{
-			Session:         session("claude-a", "claude"),
-			Messages:        messages("claude-a", "claude-sonnet-4", `{"input_tokens":40,"output_tokens":7}`),
-			ReplaceMessages: true, DataVersion: 1,
-		},
-	})
-	require.NoError(t, err)
-	require.NoError(t, database.Close())
-}
-
 func TestUsageCLILeftOutNote(t *testing.T) {
-	seedPlanUsageCLIArchive(t)
+	clitest.SeedPlanUsageCLIArchive(t)
 	args := []string{
 		"usage", "daily", "--since", "2026-09-10", "--until", "2026-09-10",
 		"--timezone", "UTC", "--offline", "--no-sync",
@@ -83,8 +27,8 @@ func TestUsageCLILeftOutNote(t *testing.T) {
 	cmd := newRootCommand()
 	cmd.SetArgs(args)
 	var err error
-	stderr := captureStderr(t, func() {
-		captureStdout(t, func() { _, err = cmd.ExecuteC() })
+	stderr := clitest.CaptureStderr(t, func() {
+		clitest.CaptureStdout(t, func() { _, err = cmd.ExecuteC() })
 	})
 	require.NoError(t, err)
 	assert.Contains(t, stderr,
@@ -94,7 +38,7 @@ func TestUsageCLILeftOutNote(t *testing.T) {
 
 	cmd = newRootCommand()
 	cmd.SetArgs(append(args, "--json"))
-	stdout := captureStdout(t, func() { _, err = cmd.ExecuteC() })
+	stdout := clitest.CaptureStdout(t, func() { _, err = cmd.ExecuteC() })
 	require.NoError(t, err)
 	var document map[string]any
 	require.NoError(t, json.Unmarshal([]byte(stdout), &document))
@@ -296,7 +240,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 // the local archive, a read store, and a daemon, with no token data.
 func TestSessionUsageJSONIncludesPlanUsage(t *testing.T) {
 	dataDir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
+	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
 	started := "2026-09-10T10:00:00Z"
 	const id = "codex-cloud:plan-a"
 	_, err := database.WriteSessionBatch([]db.SessionBatchWrite{{
@@ -317,7 +261,7 @@ func TestSessionUsageJSONIncludesPlanUsage(t *testing.T) {
 	wantCoverage := &db.CaptureCoverageView{LastCaptureAt: started, UncapturedTurns: 3}
 	query := sessionUsageQuery{SessionID: id, OwnOnly: true, NoSync: true}
 
-	srvURL := startPlanUsageTestDaemon(t, dataDir, database)
+	srvURL := clitest.StartPlanUsageTestDaemon(t, dataDir, database)
 
 	for name, read := range map[string]func() (*sessionUsageOutput, int, error){
 		"archive": func() (*sessionUsageOutput, int, error) {
@@ -344,32 +288,14 @@ func TestSessionUsageJSONIncludesPlanUsage(t *testing.T) {
 	}
 }
 
-// startPlanUsageTestDaemon serves database over HTTP the way a daemon does
-// and returns its URL. The server only accepts requests whose Host names
-// its own port, so the listener is bound before the server is built.
-func startPlanUsageTestDaemon(t *testing.T, dataDir string, database *db.DB) string {
-	t.Helper()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	srv := httptest.NewUnstartedServer(server.New(config.Config{
-		Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port,
-		DataDir: dataDir, WriteTimeout: 30 * time.Second,
-	}, database, nil).Handler())
-	require.NoError(t, srv.Listener.Close())
-	srv.Listener = ln
-	srv.Start()
-	t.Cleanup(srv.Close)
-	return srv.URL
-}
-
 // TestDaemonDailyUsageCountsPlanUsage checks that `usage daily` against a
 // daemon reports the same plan-only and partly-captured counts as a local
 // read.
 func TestDaemonDailyUsageCountsPlanUsage(t *testing.T) {
-	seedPlanUsageCLIArchive(t)
+	clitest.SeedPlanUsageCLIArchive(t)
 	dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
-	database := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
-	srvURL := startPlanUsageTestDaemon(t, dataDir, database)
+	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
+	srvURL := clitest.StartPlanUsageTestDaemon(t, dataDir, database)
 
 	got, err := fetchHTTPDailyUsage(t.Context(), transport{URL: srvURL}, "", dailyUsageQuery{
 		Filter:         db.UsageFilter{From: "2026-09-10", To: "2026-09-10", Timezone: "UTC"},

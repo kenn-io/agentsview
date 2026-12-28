@@ -17,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -56,7 +58,7 @@ func engineWithDispatchHandler(
 // OnStartupReconciled and open watcher dispatch.
 func TestStartupWorkerPathOpensWatcherDispatch(t *testing.T) {
 	t.Parallel()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	opened := make(chan struct{}, 1)
 	engine := engineWithDispatchHandler(t, cfg, opened)
 
@@ -116,7 +118,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			logs := captureLogOutput(t)
+			logs := clitest.CaptureLogOutput(t)
 			reconcileCalls := 0
 			queued := false
 			var recordedErr error
@@ -150,7 +152,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 // The gate opens only through RecordStartupReconciled.
 func TestStartupWorkerPathDefersMaintenanceUntilReconciled(t *testing.T) {
 	t.Parallel()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
 		AgentDirs: cfg.AgentDirs,
@@ -195,7 +197,7 @@ func TestStartupWorkerPathDefersMaintenanceUntilReconciled(t *testing.T) {
 // is surfaced (so runServe falls back), and the in-process initial sync still
 // reconciles startup and opens dispatch.
 func TestStartupWorkerFailureFallsBackInProcess(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 
 	restore := stubLaunchSyncWorker(t, func(
 		context.Context, config.Config, syncWorkerRequest, func(workerLine),
@@ -205,7 +207,7 @@ func TestStartupWorkerFailureFallsBackInProcess(t *testing.T) {
 	defer restore()
 
 	_, err := runStartupSyncViaWorker(
-		t.Context(), cfg, newStartupStateWriter(cfg.DataDir, time.Now),
+		t.Context(), cfg, runtimestate.NewStartupStateWriter(cfg.DataDir, time.Now),
 	)
 	require.Error(t, err, "worker failure must be surfaced so the daemon falls back")
 
@@ -223,8 +225,8 @@ func TestStartupWorkerFailureFallsBackInProcess(t *testing.T) {
 
 func TestStartupWorkerPublishesEnrichedResyncProgress(t *testing.T) {
 	cfg := config.Config{DataDir: t.TempDir()}
-	now, _ := fakeClock(time.Date(2026, 7, 22, 22, 0, 0, 0, time.UTC))
-	progress := newStartupStateWriter(cfg.DataDir, now)
+	now, _ := clitest.FakeClock(time.Date(2026, 7, 22, 22, 0, 0, 0, time.UTC))
+	progress := runtimestate.NewStartupStateWriter(cfg.DataDir, now)
 	progress.SetPhase("initial sync")
 
 	restore := stubLaunchSyncWorker(t, func(
@@ -237,7 +239,7 @@ func TestStartupWorkerPublishesEnrichedResyncProgress(t *testing.T) {
 			Detail: "Preparing full resync",
 			Resync: true,
 		}})
-		state := readStartupState(cfg.DataDir)
+		state := runtimestate.ReadStartupState(cfg.DataDir)
 		require.NotNil(t, state)
 		assert.Equal(t, "full resync", state.Phase)
 		assert.Equal(t, "Preparing full resync", state.Detail)
@@ -250,7 +252,7 @@ func TestStartupWorkerPublishesEnrichedResyncProgress(t *testing.T) {
 			SessionsTotal:   100,
 			MessagesIndexed: 800,
 		}})
-		state = readStartupState(cfg.DataDir)
+		state = runtimestate.ReadStartupState(cfg.DataDir)
 		require.NotNil(t, state)
 		assert.Equal(t, "full resync", state.Phase)
 		assert.Equal(t, "Syncing sessions into rebuilt database: 25/100 sessions (25%) · 800 messages",
@@ -261,7 +263,7 @@ func TestStartupWorkerPublishesEnrichedResyncProgress(t *testing.T) {
 			Detail:       "Syncing sessions into rebuilt database",
 			SessionsDone: 26, SessionsTotal: 100, MessagesIndexed: 810,
 		}})
-		assert.Equal(t, state.Detail, readStartupState(cfg.DataDir).Detail,
+		assert.Equal(t, state.Detail, runtimestate.ReadStartupState(cfg.DataDir).Detail,
 			"counter-only updates must remain throttled")
 
 		// These one-shot transitions can all arrive within the counter throttle
@@ -273,7 +275,7 @@ func TestStartupWorkerPublishesEnrichedResyncProgress(t *testing.T) {
 		} {
 			p.Resync = true
 			onLine(workerLine{Progress: &p})
-			state = readStartupState(cfg.DataDir)
+			state = runtimestate.ReadStartupState(cfg.DataDir)
 			require.NotNil(t, state)
 			assert.Equal(t, p.Detail, state.Detail,
 				"publish the actual stage before its work starts")
@@ -291,7 +293,7 @@ func TestStartupWorkerPublishesEnrichedResyncProgress(t *testing.T) {
 }
 
 func TestStartupWorkerReportsDatabaseUpgradeBeforeSync(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
@@ -303,15 +305,15 @@ func TestStartupWorkerReportsDatabaseUpgradeBeforeSync(t *testing.T) {
 		DROP INDEX idx_tool_result_events_summary; PRAGMA user_version = 96;`)
 	require.NoError(t, err)
 
-	logFile, err := os.Create(serveLogPath(cfg.DataDir))
+	logFile, err := os.Create(runtimestate.ServeLogPath(cfg.DataDir))
 	require.NoError(t, err)
 	defer logFile.Close()
 	origStdout := os.Stdout
 	os.Stdout = logFile
 	defer func() { os.Stdout = origStdout }()
 	// All transitions happen inside the detail throttle window.
-	now, _ := fakeClock(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
-	progress := newStartupStateWriter(cfg.DataDir, now)
+	now, _ := clitest.FakeClock(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+	progress := runtimestate.NewStartupStateWriter(cfg.DataDir, now)
 	var details []string
 	restore := stubLaunchSyncWorker(t, func(
 		ctx context.Context, cfg config.Config, request syncWorkerRequest, onLine func(workerLine),
@@ -329,7 +331,7 @@ func TestStartupWorkerReportsDatabaseUpgradeBeforeSync(t *testing.T) {
 				return
 			}
 			details = append(details, p.Detail)
-			state := readStartupState(cfg.DataDir)
+			state := runtimestate.ReadStartupState(cfg.DataDir)
 			require.NotNil(t, state)
 			assert.Equal(t, "opening database", state.Phase)
 			assert.Equal(t, p.Detail, state.Detail, "publish each stage immediately")
@@ -452,7 +454,7 @@ func TestFormatStartupWorkerIncompleteMessage(t *testing.T) {
 // (done stays true), and the gap reconciliation plus RecordStartupReconciled
 // still open watcher dispatch, carrying the worker's aborted stats.
 func TestStartupWorkerRanFailedSurfacedWithoutResync(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 
 	restore := stubLaunchSyncWorker(t, func(
 		context.Context, config.Config, syncWorkerRequest, func(workerLine),
@@ -463,7 +465,7 @@ func TestStartupWorkerRanFailedSurfacedWithoutResync(t *testing.T) {
 	defer restore()
 
 	result, syncErr := runStartupSyncViaWorker(
-		t.Context(), cfg, newStartupStateWriter(cfg.DataDir, time.Now),
+		t.Context(), cfg, runtimestate.NewStartupStateWriter(cfg.DataDir, time.Now),
 	)
 	require.Error(t, syncErr)
 	require.NotErrorIs(t, syncErr, errWorkerSpawn,
@@ -487,7 +489,7 @@ func TestStartupWorkerRanFailedSurfacedWithoutResync(t *testing.T) {
 }
 
 func TestStartupWorkerLostResultRetriesParentLinks(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var initial bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &initial))
 	seeded := dbtest.OpenTestDBAt(t, cfg.DBPath)
@@ -524,7 +526,7 @@ func TestStartupWorkerLostResultRetriesParentLinks(t *testing.T) {
 		return readWorkerResult(&bytes.Buffer{}, nil)
 	})
 	defer restore()
-	result, workerErr := runStartupSyncViaWorker(t.Context(), cfg, newStartupStateWriter(cfg.DataDir, time.Now))
+	result, workerErr := runStartupSyncViaWorker(t.Context(), cfg, runtimestate.NewStartupStateWriter(cfg.DataDir, time.Now))
 	require.ErrorContains(t, workerErr, "0 terminal results")
 	carried, done := startupWorkerOutcome(result, workerErr)
 	require.True(t, done)
@@ -597,7 +599,7 @@ func TestSyncWorkerRealSpawnEmitsTerminalResult(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real-spawn worker test re-execs the binary; skipped in -short")
 	}
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	claudeDir := cfg.AgentDirs[parser.AgentClaude][0]
 
 	cmd := exec.CommandContext(t.Context(),
@@ -764,7 +766,7 @@ func TestUnavailableWatcherQueueRetainsUpgrade(t *testing.T) {
 	}
 	watcher := startFileWatcher(config.Config{}, time.Second, nil, nil, syncpkg.WatcherOptions{})
 	assert.Nil(t, watcher.queueRetry)
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, _ := openTestWriteDB(t, cfg)
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")

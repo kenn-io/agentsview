@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -22,7 +23,7 @@ func TestFetchHTTPProjects(t *testing.T) {
 		assert.Equal(t, "/api/v1/projects", r.URL.Path)
 		gotAuth = r.Header.Get("Authorization")
 		gotQuery = r.URL.Query()
-		writeJSONResponse(w, `{
+		clitest.WriteJSONResponse(w, `{
 			"projects": [
 				{"name": "alpha", "session_count": 3},
 				{"name": "beta", "session_count": 1}

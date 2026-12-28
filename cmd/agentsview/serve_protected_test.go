@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -19,7 +21,7 @@ func TestServeLifetimesApplyProtectedPathSetting(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("protected path probing is macOS-specific")
 	}
-	home, dir := isolateServeTestHome(t)
+	home, dir := runtimetest.IsolateServeTestHome(t)
 	skillDir := filepath.Join(home, "Documents", "example-skill")
 	require.NoError(t, os.MkdirAll(skillDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: discovered-name\n---\n"), 0o600))
@@ -36,7 +38,7 @@ func TestServeLifetimesApplyProtectedPathSetting(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- runServe(ctx, cfg, serveOptions{}, 0) }()
 		t.Cleanup(cancel)
-		require.Eventually(t, func() bool { return FindDaemonRuntime(t.Context(), dir) != nil }, 30*time.Second, 100*time.Millisecond)
+		require.Eventually(t, func() bool { return runtimestate.FindDaemonRuntime(t.Context(), dir) != nil }, 30*time.Second, 100*time.Millisecond)
 		path := filepath.Join(skillDir, "SKILL.md")
 		_, _, _, _, _, calls, _ := parser.ExtractTextContent(t.Context(), gjson.Parse(`[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":`+strconv.Quote(path)+`}}]`))
 		cancel()

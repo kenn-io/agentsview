@@ -13,72 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 	kitvec "go.kenn.io/kit/vector"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/agentsview/internal/vector"
 )
-
-// enabledVectorConfig returns a minimal Config with [vector] enabled and a
-// fresh DataDir, so the push source resolves a vectors.db path under a temp
-// dir that no other test touches.
-func enabledVectorConfig(t *testing.T) config.Config {
-	t.Helper()
-	return config.Config{
-		DataDir: t.TempDir(),
-		Vector: config.VectorConfig{
-			Enabled: true,
-			Embeddings: config.VectorEmbeddingsConfig{
-				Model:         "fake-model",
-				Dimension:     4,
-				MaxInputChars: 8192,
-			},
-		},
-	}
-}
-
-// fakePushUnitSource is a vector.UnitSource that replays a fixed slice of
-// units, enough to build a tiny active generation for the round-trip test.
-type fakePushUnitSource struct {
-	units []db.EmbeddableUnit
-}
-
-func (f fakePushUnitSource) ScanEmbeddableUnits(
-	_ context.Context, _ string, _ bool, _ []string, _ int, fn func(db.EmbeddableUnit) error,
-) (string, error) {
-	for _, u := range f.units {
-		if err := fn(u); err != nil {
-			return "", err
-		}
-	}
-	return "2024-01-01T00:00:03Z", nil
-}
-
-// fakePushEncoder returns a deterministic 4-dimensional encoder matching the
-// gen dimension the round-trip test builds with.
-func fakePushEncoder() kitvec.EncodeFunc {
-	return func(_ context.Context, texts []string) ([][]float32, error) {
-		out := make([][]float32, len(texts))
-		for i := range texts {
-			out[i] = []float32{1, 0, 0, 0}
-		}
-		return out, nil
-	}
-}
-
-// testPushUnitSource returns the fixed unit set the push-source tests build
-// their vectors.db from: two sessions, three documents.
-func testPushUnitSource() fakePushUnitSource {
-	return fakePushUnitSource{units: []db.EmbeddableUnit{
-		{SessionID: "session-1", Kind: "user", SourceUUID: "u1", Content: "hello"},
-		{
-			SessionID: "session-1", Kind: "run", SourceUUID: "a1",
-			Ordinal: 1, OrdinalEnd: 2, Content: "first\n\nsecond",
-			Offsets: []db.UnitOffset{{Ordinal: 1}, {Ordinal: 2, RuneStart: 7, ByteStart: 7}},
-		},
-		{SessionID: "session-2", Kind: "user", SourceUUID: "u2", Content: "world"},
-	}}
-}
 
 // buildTestVectorsDB opens a read-write index at cfg's resolved vectors.db
 // path, builds and activates one generation over two sessions, then closes
@@ -96,7 +36,7 @@ func buildTestVectorsDB(t *testing.T, cfg config.Config) {
 
 	gen := kitvec.Generation{Model: "fake-model", Dimensions: 4}
 	result, err := ix.Build(
-		ctx, testPushUnitSource(), fakePushEncoder(), gen, vector.BuildOptions{},
+		ctx, clitest.PushUnitSource(), clitest.FakePushEncoder(), gen, vector.BuildOptions{},
 	)
 	require.NoError(t, err)
 	require.True(t, result.Activated)
@@ -116,7 +56,7 @@ func TestVectorPushSourceDisabled(t *testing.T) {
 	cfg := config.Config{} // [vector] disabled
 	assert.Nil(t, newVectorPushSource(cfg))
 
-	cfg = enabledVectorConfig(t)
+	cfg = clitest.EnabledVectorConfig(t)
 	buildTestVectorsDB(t, cfg)
 	cfg.Vector.Enabled = false
 	source := &vectorPushSource{cfg: cfg}
@@ -127,7 +67,7 @@ func TestVectorPushSourceDisabled(t *testing.T) {
 }
 
 func TestVectorPushSourceMissingFile(t *testing.T) {
-	cfg := enabledVectorConfig(t)
+	cfg := clitest.EnabledVectorConfig(t)
 	src := newVectorPushSource(cfg)
 	require.NotNil(t, src)
 	closePushSource(t, src)
@@ -143,7 +83,7 @@ func TestVectorPushSourceMissingFile(t *testing.T) {
 // that starts before embeddings exist must.
 func TestVectorPushSourceMissingFileThenBuilt(t *testing.T) {
 	ctx := t.Context()
-	cfg := enabledVectorConfig(t)
+	cfg := clitest.EnabledVectorConfig(t)
 	src := newVectorPushSource(cfg)
 	require.NotNil(t, src)
 	closePushSource(t, src)
@@ -173,7 +113,7 @@ func TestVectorPushSourceMissingFileThenBuilt(t *testing.T) {
 // build completes.
 func TestVectorPushSourceNotReadyDuringRebuild(t *testing.T) {
 	ctx := t.Context()
-	cfg := enabledVectorConfig(t)
+	cfg := clitest.EnabledVectorConfig(t)
 	buildTestVectorsDB(t, cfg)
 
 	// Start a full rebuild whose encoder fails: resetGeneration has already
@@ -187,7 +127,7 @@ func TestVectorPushSourceNotReadyDuringRebuild(t *testing.T) {
 	failingEncoder := func(_ context.Context, _ []string) ([][]float32, error) {
 		return nil, errors.New("embeddings endpoint down")
 	}
-	_, err = ix.Build(ctx, testPushUnitSource(), failingEncoder,
+	_, err = ix.Build(ctx, clitest.PushUnitSource(), failingEncoder,
 		kitvec.Generation{Model: "fake-model", Dimensions: 4},
 		vector.BuildOptions{FullRebuild: true},
 	)
@@ -210,7 +150,7 @@ func TestVectorPushSourceNotReadyDuringRebuild(t *testing.T) {
 // same active generation still blocks until the pending docs are embedded.
 func TestVectorPushSourceScopedGenerationIgnoresOutOfScopePendingDocs(t *testing.T) {
 	ctx := t.Context()
-	cfg := enabledVectorConfig(t)
+	cfg := clitest.EnabledVectorConfig(t)
 	buildTestVectorsDB(t, cfg)
 
 	ix, err := vector.Open(
@@ -221,8 +161,8 @@ func TestVectorPushSourceScopedGenerationIgnoresOutOfScopePendingDocs(t *testing
 	failingEncoder := func(_ context.Context, _ []string) ([][]float32, error) {
 		return nil, errors.New("embeddings endpoint down")
 	}
-	expanded := testPushUnitSource()
-	expanded.units = append(expanded.units, db.EmbeddableUnit{
+	expanded := clitest.PushUnitSource()
+	expanded.Units = append(expanded.Units, db.EmbeddableUnit{
 		SessionID: "session-3", Kind: "user", SourceUUID: "u3", Content: "later",
 	})
 	_, err = ix.Build(ctx, expanded, failingEncoder,
@@ -250,7 +190,7 @@ func TestVectorPushSourceScopedGenerationIgnoresOutOfScopePendingDocs(t *testing
 
 func TestVectorPushSourceRoundTrip(t *testing.T) {
 	ctx := t.Context()
-	cfg := enabledVectorConfig(t)
+	cfg := clitest.EnabledVectorConfig(t)
 	buildTestVectorsDB(t, cfg)
 
 	src := newVectorPushSource(cfg)
@@ -319,7 +259,7 @@ func TestVectorPushSourceRoundTrip(t *testing.T) {
 func TestCloseVectorPushSource(t *testing.T) {
 	closeVectorPushSource(nil) // must not panic
 
-	cfg := enabledVectorConfig(t)
+	cfg := clitest.EnabledVectorConfig(t)
 	buildTestVectorsDB(t, cfg)
 	src := newVectorPushSource(cfg)
 	require.NotNil(t, src)
@@ -346,13 +286,13 @@ func TestCloseVectorPushSource(t *testing.T) {
 func TestVectorPushExportPublishesMatchingRecipe(t *testing.T) {
 	ctx := t.Context()
 	t.Run("matching generation publishes the configured recipe", func(t *testing.T) {
-		cfg := enabledVectorConfig(t)
+		cfg := clitest.EnabledVectorConfig(t)
 		cfg.Vector.Embeddings.QueryPrefix = "query: "
 		want := vectorGeneration(cfg.Vector.Embeddings)
 		ix, err := vector.Open(ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), false,
 			cfg.Vector.Embeddings.MaxInputChars)
 		require.NoError(t, err)
-		result, err := ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), want,
+		result, err := ix.Build(ctx, clitest.PushUnitSource(), clitest.FakePushEncoder(), want,
 			vector.BuildOptions{})
 		require.NoError(t, err)
 		require.True(t, result.Activated)
@@ -378,7 +318,7 @@ func TestVectorPushExportPublishesMatchingRecipe(t *testing.T) {
 	})
 
 	t.Run("other generation publishes nothing", func(t *testing.T) {
-		cfg := enabledVectorConfig(t)
+		cfg := clitest.EnabledVectorConfig(t)
 		buildTestVectorsDB(t, cfg)
 		src := newVectorPushSource(cfg)
 		closePushSource(t, src)
@@ -393,7 +333,7 @@ func TestVectorPushExportPublishesMatchingRecipe(t *testing.T) {
 }
 
 func TestVectorPushSourceConcurrentSetupReloadSnapshot(t *testing.T) {
-	cfg := enabledVectorConfig(t)
+	cfg := clitest.EnabledVectorConfig(t)
 	cfg.Vector.Embeddings.QueryPrefix = "old query: "
 	next := cfg
 	next.DataDir = t.TempDir()
@@ -404,7 +344,7 @@ func TestVectorPushSourceConcurrentSetupReloadSnapshot(t *testing.T) {
 		recipes[gen.Fingerprint()] = gen.Params
 		ix, err := vector.Open(t.Context(), candidate.Vector.ResolvedDBPath(candidate.DataDir), false, candidate.Vector.Embeddings.MaxInputChars)
 		require.NoError(t, err)
-		result, err := ix.Build(t.Context(), testPushUnitSource(), fakePushEncoder(), gen, vector.BuildOptions{})
+		result, err := ix.Build(t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), gen, vector.BuildOptions{})
 		require.NoError(t, err)
 		require.True(t, result.Activated)
 		require.NoError(t, ix.Close())

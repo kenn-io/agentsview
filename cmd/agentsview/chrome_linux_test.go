@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/kit/atomicfile"
 	"golang.org/x/sys/unix"
 )
@@ -64,7 +65,7 @@ func TestPublishChromeExtensionNoRenameFlags(t *testing.T) {
 		)
 		for _, entry := range os.Environ() {
 			key, _, _ := strings.Cut(entry, "=")
-			if strings.HasPrefix(key, "AGENTSVIEW_") || key == testRuntimeRootVar {
+			if strings.HasPrefix(key, "AGENTSVIEW_") || key == clitest.RuntimeRootVar {
 				continue
 			}
 			cmd.Env = append(cmd.Env, entry)

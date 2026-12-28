@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/parser"
 	"golang.org/x/exp/trace"
 )
@@ -42,7 +43,7 @@ func TestSyncWorkerProfilesActualPass(t *testing.T) {
 		{name: "unwritable directory", badDirectory: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			root := filepath.Join(t.TempDir(), "profiles")
 			if tc.badDirectory {
 				// A regular file where the profile root belongs makes the

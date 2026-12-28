@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -27,7 +28,7 @@ func loadHermesRootConfig(t *testing.T, root string) config.Config {
 
 func loadHermesRootsConfig(t *testing.T, roots ...string) config.Config {
 	t.Helper()
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("HERMES_SESSIONS_DIR", "")
 	quoted := make([]string, 0, len(roots))
@@ -134,7 +135,7 @@ func TestRawSyncHermesProfilesSymlinkFromConfigKeepsContainerRole(t *testing.T) 
 	writeHermesProfileState(t, filepath.Join(store, "beta"), "beta-session")
 	link := filepath.Join(base, ".hermes", "profiles")
 	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
-	requireSymlinkOrSkip(t, store, link)
+	clitest.RequireSymlinkOrSkip(t, store, link)
 	want := []string{filepath.Join(store, "alpha", "state.db"), filepath.Join(store, "beta", "state.db")}
 
 	cfg := loadHermesRootConfig(t, link)
@@ -204,7 +205,7 @@ func TestRawSyncHermesResumeRefusesChangedHomeContainerRole(t *testing.T) {
 	writeHermesProfileState(t, filepath.Join(home, "child"), "child-session")
 	container := filepath.Join(base, ".hermes", "profiles")
 	require.NoError(t, os.MkdirAll(filepath.Dir(container), 0o700))
-	requireSymlinkOrSkip(t, home, container)
+	clitest.RequireSymlinkOrSkip(t, home, container)
 
 	for _, tc := range []struct {
 		name, first, second string
@@ -244,7 +245,7 @@ func TestRawSyncHermesSessionsAliasFromConfigKeepsTranscriptRootRole(t *testing.
 	require.NoError(t, os.MkdirAll(sessions, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(sessions, "transcript-only.jsonl"), []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
 	link := filepath.Join(base, "alias")
-	requireSymlinkOrSkip(t, sessions, link)
+	clitest.RequireSymlinkOrSkip(t, sessions, link)
 	anchor := filepath.Join(sessions, "state.db")
 
 	assertTranscriptRoot := func(t *testing.T, provider parser.Provider) {
@@ -481,7 +482,7 @@ func TestRawSyncHermesSessionsLinkWithinHomeUsesParentHome(t *testing.T) {
 				writeHermesProfileState(t, filepath.Dir(transcripts), "decoy-session")
 			}
 			link := filepath.Join(home, "sessions")
-			requireSymlinkOrSkip(t, transcripts, link)
+			clitest.RequireSymlinkOrSkip(t, transcripts, link)
 			anchor := filepath.Join(home, "state.db")
 
 			cfg := loadHermesRootConfig(t, link)
@@ -547,7 +548,7 @@ func TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(unconfigured, "sessions"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(unconfigured, "sessions", "theirs.jsonl"), []byte(`{"role":"user","content":"theirs"}`+"\n"), 0o600))
 	link := filepath.Join(selected, "state.db")
-	requireSymlinkOrSkip(t, filepath.Join(unconfigured, "state.db"), link)
+	clitest.RequireSymlinkOrSkip(t, filepath.Join(unconfigured, "state.db"), link)
 
 	assertConfiguredHome := func(t *testing.T, cfg config.Config, linked bool) {
 		t.Helper()
@@ -646,7 +647,7 @@ func TestRawSyncHermesOutsideSessionsLinkKeepsSpelledHome(t *testing.T) {
 			require.NoError(t, os.MkdirAll(target, 0o700))
 			require.NoError(t, os.WriteFile(filepath.Join(target, "outside.jsonl"), []byte(`{"role":"user","content":"outside"}`+"\n"), 0o600))
 			link := filepath.Join(home, "sessions")
-			requireSymlinkOrSkip(t, target, link)
+			clitest.RequireSymlinkOrSkip(t, target, link)
 			anchor := filepath.Join(home, "state.db")
 			store := openHermesTestCheckpoint(t)
 			// assertSpelledHome returns the checkpoint root IDs of the plans.
@@ -741,7 +742,7 @@ func resumeHermesBackfill(t *testing.T, store *rawcheckpoint.Store, spec rawchec
 func relinkHermesPath(t *testing.T, link, target string) {
 	t.Helper()
 	require.NoError(t, os.Remove(link))
-	requireSymlinkOrSkip(t, target, link)
+	clitest.RequireSymlinkOrSkip(t, target, link)
 }
 
 // hermesSpecEntries returns each saved entry's selector path and pinned target
@@ -792,7 +793,7 @@ func TestRawSyncHermesDualSelectionKeepsEachScope(t *testing.T) {
 	transcript := filepath.Join(outside, "outside.jsonl")
 	require.NoError(t, os.WriteFile(transcript, []byte("{}\n"), 0o600))
 	link := filepath.Join(home, "sessions")
-	requireSymlinkOrSkip(t, outside, link)
+	clitest.RequireSymlinkOrSkip(t, outside, link)
 	homeAnchor := filepath.Join(home, "state.db")
 	otherAnchor := filepath.Join(other, "state.db")
 	want := map[string][]string{homeAnchor: {homeAnchor}, otherAnchor: {transcript, otherAnchor}}
@@ -845,7 +846,7 @@ func TestRawSyncHermesResolvedProfilesNameDoesNotMakeContainer(t *testing.T) {
 			profiles := filepath.Join(base, ".hermes", "profiles")
 			writeHermesProfileState(t, profiles, "profiles-session")
 			alias := filepath.Join(base, "alias")
-			requireSymlinkOrSkip(t, profiles, alias)
+			clitest.RequireSymlinkOrSkip(t, profiles, alias)
 			anchor := filepath.Join(profiles, "state.db")
 			return alias, profiles, map[string][]string{anchor: {anchor}}
 		}},
@@ -858,7 +859,7 @@ func TestRawSyncHermesResolvedProfilesNameDoesNotMakeContainer(t *testing.T) {
 			writeHermesProfileState(t, filepath.Join(target, "alpha"), "alpha-session")
 			require.NoError(t, os.WriteFile(transcript, []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
 			link := filepath.Join(home, "sessions")
-			requireSymlinkOrSkip(t, target, link)
+			clitest.RequireSymlinkOrSkip(t, target, link)
 			anchor := filepath.Join(home, "state.db")
 			return link, target, map[string][]string{anchor: {transcript, anchor}}
 		}},
@@ -902,7 +903,7 @@ func TestRawSyncHermesResumeRefusesAliasReplacedByDirectSessions(t *testing.T) {
 	require.NoError(t, os.MkdirAll(sessions, 0o700))
 	require.NoError(t, os.WriteFile(transcript, []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
 	alias := filepath.Join(base, "alias")
-	requireSymlinkOrSkip(t, sessions, alias)
+	clitest.RequireSymlinkOrSkip(t, sessions, alias)
 	checkpoint := openHermesTestCheckpoint(t)
 
 	initial := loadHermesRootConfig(t, alias)
@@ -950,9 +951,9 @@ func TestRawSyncHermesAliasAndInHomeSessionsLinkCaptureHome(t *testing.T) {
 			require.NoError(t, os.MkdirAll(transcripts, 0o700))
 			require.NoError(t, os.WriteFile(transcript, []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
 			link := filepath.Join(home, "sessions")
-			requireSymlinkOrSkip(t, transcripts, link)
+			clitest.RequireSymlinkOrSkip(t, transcripts, link)
 			alias := filepath.Join(base, "alias")
-			requireSymlinkOrSkip(t, transcripts, alias)
+			clitest.RequireSymlinkOrSkip(t, transcripts, alias)
 			anchor := filepath.Join(home, "state.db")
 			aliasAnchor := filepath.Join(transcripts, "state.db")
 			want := map[string][]string{anchor: {transcript, anchor}, aliasAnchor: {transcript}}
@@ -1013,8 +1014,8 @@ func TestRawSyncHermesResumeRefusesBareLinkRetargetedOntoAnotherSelectedRoot(t *
 	}
 	innerLink := filepath.Join(inner, "sessions")
 	outerLink := filepath.Join(outer, "sessions")
-	requireSymlinkOrSkip(t, first, innerLink)
-	requireSymlinkOrSkip(t, first, outerLink)
+	clitest.RequireSymlinkOrSkip(t, first, innerLink)
+	clitest.RequireSymlinkOrSkip(t, first, outerLink)
 	selectors := []string{innerLink, outerLink, second}
 	store := openHermesTestCheckpoint(t)
 
@@ -1061,7 +1062,7 @@ func TestRawSyncHermesContainerAndRealBareSessionsKeepBothScopes(t *testing.T) {
 			require.NoError(t, os.WriteFile(transcript, []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
 			container := filepath.Join(base, ".hermes", "profiles")
 			require.NoError(t, os.MkdirAll(filepath.Dir(container), 0o700))
-			requireSymlinkOrSkip(t, sessions, container)
+			clitest.RequireSymlinkOrSkip(t, sessions, container)
 			anchor := filepath.Join(home, "state.db")
 			alpha := filepath.Join(sessions, "alpha", "state.db")
 			want := map[string][]string{anchor: {transcript, anchor}, alpha: {alpha}}
@@ -1116,7 +1117,7 @@ func TestRawSyncHermesRunningWatchKeepsLinkedRootAfterRetarget(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 	}
 	link := filepath.Join(home, "sessions")
-	requireSymlinkOrSkip(t, first, link)
+	clitest.RequireSymlinkOrSkip(t, first, link)
 	anchor := filepath.Join(home, "state.db")
 	store := openHermesTestCheckpoint(t)
 	watch := hermesWatchProvider(t, loadHermesRootConfig(t, link))
@@ -1156,7 +1157,7 @@ func TestRawSyncHermesOldSelectionsResumeOnlyWhenRoleIsProven(t *testing.T) {
 			writeHermesProfileState(t, filepath.Join(store, "alpha"), "alpha-session")
 			link := filepath.Join(base, ".hermes", "profiles")
 			require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
-			requireSymlinkOrSkip(t, store, link)
+			clitest.RequireSymlinkOrSkip(t, store, link)
 			return link
 		}, true},
 		{"ordinary home", func(t *testing.T, base string) string {
@@ -1180,7 +1181,7 @@ func TestRawSyncHermesOldSelectionsResumeOnlyWhenRoleIsProven(t *testing.T) {
 			target := filepath.Join(home, "transcripts")
 			require.NoError(t, os.MkdirAll(target, 0o700))
 			link := filepath.Join(home, "sessions")
-			requireSymlinkOrSkip(t, target, link)
+			clitest.RequireSymlinkOrSkip(t, target, link)
 			return link
 		}, false},
 	} {

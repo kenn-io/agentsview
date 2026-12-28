@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
 func TestExportProfileInvalidPath(t *testing.T) {
@@ -18,14 +19,14 @@ func TestExportProfileInvalidPath(t *testing.T) {
 		root func() *cobra.Command
 		args []string
 	}{
-		{"sessions", func(t *testing.T) { t.Helper(); seedExportSessionsArchive(t) }, newRootCommand, []string{"export", "sessions"}},
-		{"hour", seedExportReportingArchive, func() *cobra.Command {
+		{"sessions", func(t *testing.T) { t.Helper(); clitest.SeedExportSessionsArchive(t) }, newRootCommand, []string{"export", "sessions"}},
+		{"hour", clitest.SeedExportReportingArchive, func() *cobra.Command {
 			return newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC))
 		}, []string{"export", "hour", "2026-07-28-10"}},
-		{"day", seedExportReportingArchive, func() *cobra.Command {
+		{"day", clitest.SeedExportReportingArchive, func() *cobra.Command {
 			return newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC))
 		}, []string{"export", "day", "2026-07-28"}},
-		{"digest", seedExportReportingArchive, func() *cobra.Command {
+		{"digest", clitest.SeedExportReportingArchive, func() *cobra.Command {
 			return newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC))
 		}, []string{"export", "digest", "--from", "2026-07-28", "--to", "2026-07-28"}},
 	}
@@ -37,7 +38,7 @@ func TestExportProfileInvalidPath(t *testing.T) {
 			require.NoError(t, os.WriteFile(badParent, []byte("file"), 0o600))
 			args := append([]string{}, tt.args...)
 			args = append(args, "--cpuprofile", filepath.Join(badParent, "cpu"), "--memprofile", filepath.Join(badParent, "mem"), "--trace", filepath.Join(badParent, "trace"))
-			stdout, stderr, err := executeExportSessionsCommand(tt.root(), args...)
+			stdout, stderr, err := clitest.ExecuteExportSessionsCommand(tt.root(), args...)
 			require.NoError(t, err)
 			assert.NotEmpty(t, stdout)
 			assert.Empty(t, stderr)
@@ -53,25 +54,25 @@ func TestExportProfileSuccess(t *testing.T) {
 		args []string
 	}{
 		{
-			"sessions", func(t *testing.T) { t.Helper(); seedExportSessionsArchive(t) }, newRootCommand,
+			"sessions", func(t *testing.T) { t.Helper(); clitest.SeedExportSessionsArchive(t) }, newRootCommand,
 			[]string{"export", "sessions"},
 		},
 		{
-			"hour", seedExportReportingArchive,
+			"hour", clitest.SeedExportReportingArchive,
 			func() *cobra.Command {
 				return newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC))
 			},
 			[]string{"export", "hour", "2026-07-28-10"},
 		},
 		{
-			"day", seedExportReportingArchive,
+			"day", clitest.SeedExportReportingArchive,
 			func() *cobra.Command {
 				return newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC))
 			},
 			[]string{"export", "day", "2026-07-28"},
 		},
 		{
-			"digest", seedExportReportingArchive,
+			"digest", clitest.SeedExportReportingArchive,
 			func() *cobra.Command {
 				return newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC))
 			},
@@ -85,7 +86,7 @@ func TestExportProfileSuccess(t *testing.T) {
 			args := append([]string{}, tt.args...)
 			paths := []string{filepath.Join(dir, "cpu"), filepath.Join(dir, "mem"), filepath.Join(dir, "trace")}
 			args = append(args, "--cpuprofile", paths[0], "--memprofile", paths[1], "--trace", paths[2])
-			stdout, stderr, err := executeExportSessionsCommand(tt.root(), args...)
+			stdout, stderr, err := clitest.ExecuteExportSessionsCommand(tt.root(), args...)
 			require.NoError(t, err)
 			assert.NotEmpty(t, stdout)
 			assert.Empty(t, stderr)
@@ -119,7 +120,7 @@ func TestExportProfileFailureCleanup(t *testing.T) {
 			if tt.name != "sessions" {
 				root = newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC))
 			}
-			_, _, err := executeExportSessionsCommand(root, args...)
+			_, _, err := clitest.ExecuteExportSessionsCommand(root, args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 			for _, path := range paths {

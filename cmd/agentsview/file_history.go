@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -69,9 +70,9 @@ func newFileCommand() *cobra.Command {
 			return err
 		}
 		base := managedcaddy.BrowserURL(cfg)
-		rt := FindWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+		rt := runtimestate.FindWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
 		if rt == nil {
-			rt, _ = findIncompatibleWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
+			rt, _ = runtimestate.FindIncompatibleWritableDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken)
 		}
 		if rt != nil {
 			base = rt.BrowserURL

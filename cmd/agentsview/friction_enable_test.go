@@ -27,6 +27,8 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -67,7 +69,7 @@ type frictionDaemon struct {
 // restartErr when set. canRestart false leaves the server unable to restart.
 func startFrictionDaemon(t *testing.T, canRestart bool, restartErr ...error) *frictionDaemon {
 	t.Helper()
-	fd := &frictionDaemon{dataDir: testDataDir(t)}
+	fd := &frictionDaemon{dataDir: clitest.DataDir(t)}
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	d := dbtest.OpenTestDBAt(t, filepath.Join(fd.dataDir, "sessions.db"))
 	var handler atomic.Value
@@ -104,7 +106,7 @@ func startFrictionDaemon(t *testing.T, canRestart bool, restartErr ...error) *fr
 	require.NoError(t, err)
 	port, err := strconv.Atoi(portText)
 	require.NoError(t, err)
-	writeDaemonRuntimeForTest(t, fd.dataDir, host, port, buildinfo.Version, false)
+	runtimetest.WriteDaemonRuntime(t, fd.dataDir, host, port, buildinfo.Version, false)
 	return fd
 }
 
@@ -234,7 +236,7 @@ func TestFrictionRunRejectsBadDateBeforeEnabling(t *testing.T) {
 				dataDir, restarts, requests = fd.dataDir, &fd.restarts, &fd.requests
 				args = append(args, "--server", fd.url)
 			} else {
-				dataDir = testDataDir(t)
+				dataDir = clitest.DataDir(t)
 				t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 				dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 			}
@@ -319,7 +321,7 @@ func TestFrictionRunOffersToTurnOnWithoutServer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			atFrictionTerminal(t)
-			dataDir := testDataDir(t)
+			dataDir := clitest.DataDir(t)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 			d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 			seedUnreviewedSession(t, d, "s1")

@@ -17,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -28,7 +30,7 @@ import (
 )
 
 func TestArchiveOnlyRefusesReceivingHostOnRestart(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
@@ -62,7 +64,7 @@ func TestRawSyncRejectsUnreadableArchive(t *testing.T) {
 	for _, primary := range []string{"directory", "corrupt", "missing-pending", "corrupt-pending"} {
 		for _, command := range []string{"watch", "backfill"} {
 			t.Run(primary+"/"+command, func(t *testing.T) {
-				cfg := testConfigWithClaudeFixture(t)
+				cfg := clitest.ConfigWithClaudeFixture(t)
 				if primary == "directory" {
 					require.NoError(t, os.Mkdir(cfg.DBPath, 0o700))
 				} else if primary != "missing-pending" {
@@ -82,7 +84,7 @@ func TestRawSyncRejectsUnreadableArchive(t *testing.T) {
 func TestRawSyncAllowsAbsentArchive(t *testing.T) {
 	for _, command := range []string{"watch", "backfill"} {
 		t.Run(command, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
 			t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "test-credential")
 			require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(fmt.Sprintf("[agents.claude]\ndirs = [%q]\n", cfg.AgentDirs[parser.AgentClaude][0])), 0o600))
@@ -94,7 +96,7 @@ func TestRawSyncAllowsAbsentArchive(t *testing.T) {
 			if command == "backfill" {
 				args = append(args, "--run-id", "test-run", "--provider", "claude")
 			}
-			_, err = executeCommand(newRootCommand(), args...)
+			_, err = clitest.ExecuteCommand(newRootCommand(), args...)
 			require.ErrorContains(t, err, "device")
 		})
 	}
@@ -119,7 +121,7 @@ func runRawSyncWithoutHostWork(t *testing.T, cfg config.Config, command string) 
 	if command == "backfill" {
 		args = append(args, "--run-id", "test-run", "--provider", "claude")
 	}
-	_, err := executeCommand(cmd, args...)
+	_, err := clitest.ExecuteCommand(cmd, args...)
 	assert.Zero(t, requests.Load())
 	assert.NoDirExists(t, filepath.Join(cfg.DataDir, "raw-sync"), "rejection must precede captures and checkpoint writes")
 	return err
@@ -128,7 +130,7 @@ func runRawSyncWithoutHostWork(t *testing.T, cfg config.Config, command string) 
 func TestArchiveOnlyRefusesRawSyncWatch(t *testing.T) {
 	for _, command := range []string{"watch", "backfill"} {
 		t.Run(command, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, err := db.Open(t.Context(), cfg.DBPath)
 			require.NoError(t, err)
 			require.NoError(t, database.EnableArchiveOnly(t.Context()))
@@ -140,7 +142,7 @@ func TestArchiveOnlyRefusesRawSyncWatch(t *testing.T) {
 }
 
 func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host, cfg.NoBrowser, cfg.NoSync = "127.0.0.1", true, true
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
@@ -168,7 +170,7 @@ func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
 	// directory's files, and the temp directory cannot be removed until then.
 	t.Cleanup(func() {
 		_ = stopDaemonProcess(result.Runtime.Record, 5*time.Second)
-		assert.NoError(t, waitForStoppedDaemonWriter(context.WithoutCancel(t.Context()), cfg))
+		assert.NoError(t, runtimestate.WaitForStoppedDaemonWriter(context.WithoutCancel(t.Context()), cfg))
 	})
 	client := &http.Client{Timeout: 5 * time.Second}
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, urlFromDaemonRuntime(result.Runtime)+"/api/v1/sessions", nil)
@@ -236,7 +238,7 @@ func TestArchiveOnlyRefusesOrdinaryImports(t *testing.T) {
 	inputs := ordinaryImportInputs(t)
 	for _, importType := range []string{"chatgpt"} {
 		t.Run(importType, func(t *testing.T) {
-			preserved := testDataDir(t)
+			preserved := clitest.DataDir(t)
 			database, err := db.Open(t.Context(), filepath.Join(preserved, "sessions.db"))
 			require.NoError(t, err)
 			first := "preserved history"

@@ -10,16 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
-
-// newTestDB opens a fresh SQLite DB for a single test.
-func newTestDB(t *testing.T) *db.DB {
-	t.Helper()
-	return dbtest.OpenTestDB(t)
-}
 
 // upsertSession inserts a session with minimal required fields.
 func upsertSession(
@@ -41,7 +35,7 @@ func upsertSession(
 
 func TestResolveSessionID_PrefixedInput_NoEvidence_UnchangedNotKnown(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// A prefixed input with no DB row and no disk evidence is
@@ -57,7 +51,7 @@ func TestResolveSessionID_PrefixedInput_NoEvidence_UnchangedNotKnown(t *testing.
 
 func TestResolveSessionID_HostPrefixedInput_ReturnedUnchanged(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// Host-prefixed IDs are unambiguously canonical remote IDs;
@@ -70,7 +64,7 @@ func TestResolveSessionID_HostPrefixedInput_ReturnedUnchanged(t *testing.T) {
 
 func TestResolveSessionID_BareClaudeUUID_ExactMatch(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// Claude sessions have no prefix; the bare UUID is the
@@ -85,7 +79,7 @@ func TestResolveSessionID_BareClaudeUUID_ExactMatch(t *testing.T) {
 
 func TestResolveSessionID_BareCodexUUID_ResolvesToPrefixed(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	bare := "019d5490-fe31-7e62-838c-8ba4193f245d"
@@ -99,7 +93,7 @@ func TestResolveSessionID_BareCodexUUID_ResolvesToPrefixed(t *testing.T) {
 
 func TestResolveSessionID_Ambiguous_MostRecentWins(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	bare := "22222222-2222-2222-2222-222222222222"
@@ -115,7 +109,7 @@ func TestResolveSessionID_Ambiguous_MostRecentWins(t *testing.T) {
 
 func TestResolveSessionID_NotInDB_FoundOnDisk(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// Create a codex session file on disk: the probe path
@@ -138,7 +132,7 @@ func TestResolveSessionID_NotInDB_FoundOnDisk(t *testing.T) {
 
 func TestResolveSessionID_ArchiveOnlyUsesDatabase(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	root := t.TempDir()
 	const bare = "33333333-3333-3333-3333-333333333333"
 	chats := filepath.Join(root, "tmp", "project", "chats")
@@ -167,7 +161,7 @@ func TestResolveSessionID_ArchiveOnlyUsesDatabase(t *testing.T) {
 
 func TestResolveSessionID_NotFoundAnywhere_PassThrough(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	bare := "44444444-4444-4444-4444-444444444444"
@@ -178,7 +172,7 @@ func TestResolveSessionID_NotFoundAnywhere_PassThrough(t *testing.T) {
 
 func TestResolveSessionID_BareClaudeAndPrefixedSameUUID_ClaudeExactWins(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// Edge: a bare Claude UUID that ALSO exists as a prefixed
@@ -195,7 +189,7 @@ func TestResolveSessionID_BareClaudeAndPrefixedSameUUID_ClaudeExactWins(t *testi
 
 func TestResolveSessionID_ExactMatchWinsOverNewerCollisions(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// Bare Claude session is the exact match but older than
@@ -217,7 +211,7 @@ func TestResolveSessionID_ExactMatchWinsOverNewerCollisions(t *testing.T) {
 
 func TestResolveSessionID_KimiRawID_ResolvesToPrefixed(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// Kimi raw IDs have the shape "<project-hash>:<session-uuid>".
@@ -233,7 +227,7 @@ func TestResolveSessionID_KimiRawID_ResolvesToPrefixed(t *testing.T) {
 
 func TestResolveSessionID_OpenClawRawID_ResolvesToPrefixed(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// OpenClaw raw IDs have the shape "<agentId>:<sessionId>".
@@ -248,7 +242,7 @@ func TestResolveSessionID_OpenClawRawID_ResolvesToPrefixed(t *testing.T) {
 
 func TestResolveSessionID_CanonicalKimiID_ResolvesWhenInDB(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// A canonical Kimi ID already in the DB resolves via the
@@ -265,7 +259,7 @@ func TestResolveSessionID_CanonicalKimiID_ResolvesWhenInDB(t *testing.T) {
 
 func TestResolveSessionID_CanonicalCodexID_OnDiskNotInDB(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// Canonical "codex:<uuid>" not yet synced but present on
@@ -291,7 +285,7 @@ func TestResolveSessionID_CanonicalCodexID_OnDiskNotInDB(t *testing.T) {
 
 func TestResolveSessionID_ProviderAuthoritativeCursorOnDiskNotInDB(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	cursorDir := t.TempDir()
@@ -324,7 +318,7 @@ func TestResolveSessionID_ProviderAuthoritativeCursorOnDiskNotInDB(t *testing.T)
 }
 
 func TestResolveSessionID_DevinCanonicalID_OnDiskNotInDB(t *testing.T) {
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	root := t.TempDir()
@@ -368,7 +362,7 @@ func TestResolveSessionID_DevinCanonicalID_OnDiskNotInDB(t *testing.T) {
 }
 
 func TestResolveSessionID_GooseOnDiskNotInDB(t *testing.T) {
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	root := t.TempDir()
@@ -417,7 +411,7 @@ func TestResolveSessionID_GooseOnDiskNotInDB(t *testing.T) {
 
 func TestResolveSessionID_RawOpenClawCollidesWithCodexPrefix(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// OpenClaw permits arbitrary alphanumeric-dash-underscore
@@ -439,7 +433,7 @@ func TestResolveSessionID_RawOpenClawCollidesWithCodexPrefix(t *testing.T) {
 
 func TestResolveSessionID_UnderscoreID_NoFalseMatch(t *testing.T) {
 	t.Parallel()
-	d := newTestDB(t)
+	d := clitest.NewTestDB(t)
 	ctx := t.Context()
 
 	// Underscore is a LIKE wildcard in SQLite. If the query

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -26,22 +27,22 @@ func TestLoadMaterializeSessionMissing(t *testing.T) {
 func TestSessionMaterializeRejectsRemoteBackends(t *testing.T) {
 	for _, flag := range []string{"--server=http://127.0.0.1:1", "--pg", "--server-token-file="} {
 		t.Run(flag, func(t *testing.T) {
-			newAgentDataDir(t)
-			_, err := executeCommand(newRootCommand(), "session", "materialize", "fixture", "--cwd", t.TempDir(), flag)
+			clitest.NewAgentDataDir(t)
+			_, err := clitest.ExecuteCommand(newRootCommand(), "session", "materialize", "fixture", "--cwd", t.TempDir(), flag)
 			require.ErrorContains(t, err, "requires the local archive")
 		})
 	}
 }
 
 func TestSessionMaterializeUsageOnly(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_ARCHIVE_CONTENT", "usage")
-	_, err := executeCommand(newRootCommand(), "session", "materialize", "fixture", "--cwd", t.TempDir())
+	_, err := clitest.ExecuteCommand(newRootCommand(), "session", "materialize", "fixture", "--cwd", t.TempDir())
 	require.ErrorContains(t, err, "archive_content=usage")
 }
 
 func TestCodexMaterializeCommand(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	root, home, cwd := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "checkout space")
 	require.NoError(t, os.Mkdir(cwd, 0o700))
 	t.Setenv("CODEX_HOME", home)
@@ -57,7 +58,7 @@ func TestCodexMaterializeCommand(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "codex:" + id, Agent: "codex", Machine: machine, Project: "fixture", FilePath: &name}))
 	require.NoError(t, database.Close())
-	output, err := executeCommand(newRootCommand(), "session", "materialize", "codex:"+id, "--cwd", cwd, "--json")
+	output, err := clitest.ExecuteCommand(newRootCommand(), "session", "materialize", "codex:"+id, "--cwd", cwd, "--json")
 	require.NoError(t, err, output)
 	var result struct {
 		Command string   `json:"command"`
@@ -72,11 +73,11 @@ func TestCodexMaterializeCommand(t *testing.T) {
 	assert.Contains(t, result.Command, id)
 	assert.Contains(t, result.Command, " -C ")
 	assert.Contains(t, result.Command, cwd)
-	human, err := executeCommand(newRootCommand(), "session", "materialize", "codex:"+id, "--cwd", cwd)
+	human, err := clitest.ExecuteCommand(newRootCommand(), "session", "materialize", "codex:"+id, "--cwd", cwd)
 	require.NoError(t, err, human)
 	assert.Contains(t, human, result.Command)
 	require.NoError(t, os.Remove(name))
-	output, err = executeCommand(newRootCommand(), "session", "materialize", "codex:"+id, "--cwd", cwd)
+	output, err = clitest.ExecuteCommand(newRootCommand(), "session", "materialize", "codex:"+id, "--cwd", cwd)
 	require.Error(t, err)
 	assert.NotContains(t, output, "codex resume")
 }

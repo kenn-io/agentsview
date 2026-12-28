@@ -11,14 +11,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
 func TestSessionSearchFailedToolFilter(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionWithOpts(t, dataDir, "build", "p", nil)
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	call := func(useID, tool, status, content string) db.ToolCall {
 		return db.ToolCall{
@@ -37,7 +38,7 @@ func TestSessionSearchFailedToolFilter(t *testing.T) {
 	}}))
 	require.NoError(t, d.Close())
 
-	out, err := executeCommand(newRootCommand(),
+	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "search", "TS2322", "--failed", "--tool", "Bash", "--json")
 	require.NoError(t, err)
 	got := decodeCLIJSON[service.ContentSearchResult](t, out)
@@ -82,16 +83,16 @@ func TestSessionSearchToolFilterOldServer(t *testing.T) {
 }
 
 func TestSessionSearchOperation(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	seedSessionWithOpts(t, dataDir, "operation-session", "example", nil)
-	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operation-session", []db.Message{
 		{SessionID: "operation-session", Ordinal: 0, Role: "user", Content: "change settings"},
 		{SessionID: "operation-session", Ordinal: 1, Role: "assistant", Content: "editing", ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", InputJSON: `{"new_string":"model_reasoning_effort"}`, FilePath: "settings.toml", ObservedOutcome: new("success")}}},
 	}))
 	require.NoError(t, d.Close())
-	out, err := executeCommand(newRootCommand(), "session", "search", "model_reasoning_effort", "--operation", "write", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "search", "model_reasoning_effort", "--operation", "write", "--json")
 	require.NoError(t, err)
 	got := decodeCLIJSON[service.ContentSearchResult](t, out)
 	require.Len(t, got.Matches, 1)

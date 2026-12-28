@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
 const (
@@ -231,7 +232,7 @@ func TestGitTrailerUnavailable(t *testing.T) {
 }
 
 func TestGitHookRejectsUnknownAction(t *testing.T) {
-	_, err := executeCommand(newRootCommand(), "git-hook", "instal")
+	_, err := clitest.ExecuteCommand(newRootCommand(), "git-hook", "instal")
 
 	require.Error(t, err)
 	assert.ErrorContains(t, err, `unknown command "instal"`)

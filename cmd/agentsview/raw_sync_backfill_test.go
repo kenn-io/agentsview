@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/crush"
@@ -46,7 +47,7 @@ func TestRawSyncBackfillValidatesFlagsBeforeConfigSideEffects(t *testing.T) {
 		{"source", "raw", "backfill", "--run-id", "run-a", "--provider", "claude", "--format", "yaml"},
 	}
 	for _, args := range tests {
-		_, err := executeCommand(newRootCommand(), args...)
+		_, err := clitest.ExecuteCommand(newRootCommand(), args...)
 		require.Error(t, err, "args: %v", args)
 	}
 
@@ -93,7 +94,7 @@ func TestRawSyncBackfillRejectsUnreadableCrushRegistry(t *testing.T) {
 			t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "https://sync.example.test")
 			t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "device-a")
 			t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
-			output, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "bad-registry", "--provider", "crush", "--format", "json")
+			output, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "bad-registry", "--provider", "crush", "--format", "json")
 			require.Error(t, err)
 			assert.Empty(t, output)
 			assert.Contains(t, err.Error(), "project registry")
@@ -328,7 +329,7 @@ func TestRawSyncBackfillIncompleteErrorIsSilentAfterProgress(t *testing.T) {
 
 func TestRawSyncBackfillCommandRegistersPublicContract(t *testing.T) {
 	t.Parallel()
-	help, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--help")
+	help, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "backfill", "--help")
 	require.NoError(t, err)
 	for _, want := range []string{
 		"--run-id", "--provider", "--batch-size", "--format", "--json",
@@ -390,7 +391,7 @@ func TestRawSyncBackfillCommandReportsSpoolCapacity(t *testing.T) {
 		"a sparse source exercises the production one-GiB spool limit without allocating it")
 	configureRawSyncBackfillCommand(t, dataDir, root)
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "capacity-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
@@ -415,21 +416,21 @@ func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
 	_, err = conn.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB); INSERT INTO steps VALUES (0, 1, X'00')`)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	server, hub := newStubRawSyncHub(t, "device-a", "credential-value")
+	server, hub := clitest.NewStubRawSyncHub(t, "device-a", "credential-value")
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(fmt.Sprintf("antigravity_cli_dirs = [%q]\n", root)), 0o600))
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", server.URL)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "device-a")
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
-	output, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "antigravity-a", "--provider", "antigravity-cli", "--format", "json", "--allow-insecure-http")
+	output, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "antigravity-a", "--provider", "antigravity-cli", "--format", "json", "--allow-insecure-http")
 	require.NoError(t, err, output)
 	progress := decodeRawSyncBackfillProgress(t, output)
 	assert.True(t, progress.Complete)
 	assert.Equal(t, int64(1), progress.Acknowledged)
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	require.Len(t, hub.manifests, 1)
-	committed := hub.manifests[0]
+	hub.Mu.Lock()
+	defer hub.Mu.Unlock()
+	require.Len(t, hub.Manifests, 1)
+	committed := hub.Manifests[0]
 	assert.Equal(t, parser.AgentAntigravityCLI, committed.Provider)
 	resolvedPrimary, err := filepath.EvalSymlinks(primary)
 	require.NoError(t, err)
@@ -444,7 +445,7 @@ func TestRawSyncBackfillCommandReportsUnreadableSelectedRoot(t *testing.T) {
 	require.NoError(t, os.Chmod(root, 0))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0o700)) })
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "unreadable-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
@@ -471,7 +472,7 @@ func TestRawSyncBackfillCommandRefusesToStartWithUnavailableRoot(t *testing.T) {
 		"--json", "--allow-insecure-http",
 	}
 
-	output, err := executeCommand(newRootCommand(), args...)
+	output, err := clitest.ExecuteCommand(newRootCommand(), args...)
 
 	require.Error(t, err)
 	assert.Empty(t, output)
@@ -480,7 +481,7 @@ func TestRawSyncBackfillCommandRefusesToStartWithUnavailableRoot(t *testing.T) {
 	assert.NotContains(t, err.Error(), missing)
 
 	configureRawSyncBackfillCommandRoots(t, dataDir, present)
-	output, err = executeCommand(newRootCommand(), args...)
+	output, err = clitest.ExecuteCommand(newRootCommand(), args...)
 
 	require.Error(t, err)
 	assert.Equal(t, cli.RawSyncBackfillExitCode, cli.ExitCode(err))
@@ -740,7 +741,7 @@ func TestRawSyncBackfillResumeDiscoversSavedRootsWhenResolutionChanges(t *testin
 	link := filepath.Join(base, "configured")
 	require.NoError(t, os.Mkdir(first, 0o700))
 	require.NoError(t, os.Mkdir(second, 0o700))
-	requireSymlinkOrSkip(t, first, link)
+	clitest.RequireSymlinkOrSkip(t, first, link)
 	store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
 	require.NoError(t, err)
 	defer store.Close()
@@ -757,7 +758,7 @@ func TestRawSyncBackfillResumeDiscoversSavedRootsWhenResolutionChanges(t *testin
 	require.NoError(t, err)
 	require.Len(t, saved, 1)
 	require.NoError(t, os.Remove(link))
-	requireSymlinkOrSkip(t, second, link)
+	clitest.RequireSymlinkOrSkip(t, second, link)
 
 	selected, err = selectRawSyncBackfillProviders(cfg, []string{"claude"})
 	require.NoError(t, err)

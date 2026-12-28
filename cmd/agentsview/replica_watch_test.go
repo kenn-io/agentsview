@@ -8,6 +8,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
 func TestReplicaWatchLockLeavesDataDirUntouched(t *testing.T) {
@@ -32,7 +33,7 @@ func replicaWatchLockFixture(t *testing.T) (string, string) {
 			require.NoError(t, f.Close())
 		}
 	})
-	writeTestConfig(t, dir, `
+	clitest.WriteTestConfig(t, dir, `
 [pg]
 url = "postgres://user@127.0.0.1:1/archive"
 allow_insecure = true

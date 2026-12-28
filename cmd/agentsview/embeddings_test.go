@@ -23,78 +23,21 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/safefileio"
 	kitvec "go.kenn.io/kit/vector"
 	"go.kenn.io/kit/vector/sqlitevec"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/agentsview/internal/vector"
 )
-
-// writeEmbeddingsTestConfig writes a config.toml under dataDir with [vector]
-// enabled and pointed at endpoint, using small-but-valid operational values
-// so config.Validate accepts it.
-func writeEmbeddingsTestConfig(t *testing.T, dataDir, endpoint string) {
-	t.Helper()
-	writeTestConfig(t, dataDir, fmt.Sprintf(`
-[vector]
-enabled = true
-
-[vector.embeddings]
-model = "test-model"
-dimension = 3
-max_input_chars = 1000
-
-[vector.embeddings.servers.local]
-endpoint = %q
-batch_size = 10
-timeout = "5s"
-max_retries = 1
-`, endpoint))
-}
-
-// newEmbeddingsStubServer returns an httptest server that answers the
-// OpenAI-compatible /embeddings endpoint with dimension-length vectors for
-// every input, mirroring the shape internal/vector/encoder_test.go's stub
-// uses.
-func newEmbeddingsStubServer(t *testing.T, dimension int) *httptest.Server {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/api/ps" {
-			http.NotFound(w, r)
-			return
-		}
-		var req struct {
-			Model string   `json:"model"`
-			Input []string `json:"input"`
-		}
-		assert.NoError(t, json.UnmarshalRead(r.Body, &req))
-
-		writeEmbeddingsResponse(t, w, len(req.Input), dimension)
-	}))
-	t.Cleanup(server.Close)
-	return server
-}
-
-func writeEmbeddingsResponse(t *testing.T, w http.ResponseWriter, count, dimension int) {
-	t.Helper()
-	data := make([]map[string]any, count)
-	for i := range data {
-		values := make([]float32, dimension)
-		for j := range values {
-			values[j] = float32(i + 1)
-		}
-		data[i] = map[string]any{"index": i, "embedding": values}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	assert.NoError(t, json.MarshalWrite(w, map[string]any{"data": data}))
-}
 
 // seedEmbeddableArchive creates sessions.db at cfg's default path with one
 // session carrying one user and one assistant message, both eligible for
@@ -494,8 +437,8 @@ func TestVectorDocumentEncoderSetWiresBuildTokenBudget(t *testing.T) {
 }
 
 func TestVectorDocumentEncoderSetFillsLoopbackOllamaCPUSized(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeTestConfig(t, dataDir, `
+	dataDir := clitest.DataDir(t)
+	clitest.WriteTestConfig(t, dataDir, `
 [vector]
 enabled = true
 
@@ -555,7 +498,7 @@ func TestEmbeddingsDisabledReturnsError(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			testDataDir(t)
+			clitest.DataDir(t)
 
 			cmd := tt.newCmd()
 			var out bytes.Buffer
@@ -576,8 +519,8 @@ func TestEmbeddingsDisabledReturnsError(t *testing.T) {
 // renders it as a table with the documented columns and a
 // fingerprint truncated to 12 characters.
 func TestEmbeddingsListRendersTable(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
@@ -618,8 +561,8 @@ func TestEmbeddingsListRendersTable(t *testing.T) {
 // fails fast with the known-stores list, before any config-driven daemon
 // detection or vectors.db access.
 func TestEmbeddingsUnknownStoreFails(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	err := runEmbeddingsList(t.Context(), io.Discard, false, "bogus")
 	require.Error(t, err)
@@ -630,8 +573,8 @@ func TestEmbeddingsUnknownStoreFails(t *testing.T) {
 // TestEmbeddingsListShowsStoreColumn asserts `embeddings list --store
 // messages` renders the STORE column stamped with the resolved store name.
 func TestEmbeddingsListShowsStoreColumn(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
@@ -662,8 +605,8 @@ func TestEmbeddingsListJSONFormat(t *testing.T) {
 		{name: "stale", stale: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir := testDataDir(t)
-			writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+			dataDir := clitest.DataDir(t)
+			clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 			cfg, err := config.LoadMinimal()
 			require.NoError(t, err)
 			generationConfig := cfg.Vector.Embeddings
@@ -696,8 +639,8 @@ func TestEmbeddingsListJSONFormat(t *testing.T) {
 // against a data dir where vectors.db was never built prints only the
 // header, without erroring.
 func TestEmbeddingsListEmptyIndexReturnsNoRows(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	cmd := newEmbeddingsListCommand()
 	var out bytes.Buffer
@@ -720,7 +663,7 @@ func TestDirectListGenerationsReturnsEmptyForUnbuiltSelectedStore(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
-			cfg := vectorTestConfig(dataDir)
+			cfg := clitest.VectorTestConfig(dataDir)
 			ix, err := vector.OpenSpec(
 				t.Context(), cfg.Vector.ResolvedDBPath(dataDir), tc.built,
 				false, cfg.Vector.Embeddings.MaxInputChars,
@@ -742,10 +685,10 @@ func TestDirectListGenerationsReturnsEmptyForUnbuiltSelectedStore(t *testing.T) 
 // direct build path embeds both units and prints the exact final summary and
 // activation line.
 func TestEmbeddingsBuildDirectEndToEnd(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 	seedEmbeddableArchive(t, dataDir)
 
 	cmd := newEmbeddingsBuildCommand()
@@ -759,10 +702,10 @@ func TestEmbeddingsBuildDirectEndToEnd(t *testing.T) {
 }
 
 func TestImportedOnlyRecallEmbeddingsBuildAndVectorQueryEndToEnd(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 
 	archivePath := filepath.Join(dataDir, "sessions.db")
 	database, err := db.Open(t.Context(), archivePath)
@@ -833,7 +776,7 @@ func TestRoleAwarePrefixesReachBuildAndSearch(t *testing.T) {
 	}))
 	defer stub.Close()
 
-	cfg := vectorTestConfig(dataDir)
+	cfg := clitest.VectorTestConfig(dataDir)
 	server := cfg.Vector.Embeddings.Servers["local"]
 	server.Endpoint = stub.URL + "/v1"
 	cfg.Vector.Embeddings.Servers["local"] = server
@@ -907,8 +850,8 @@ func TestRunDirectBuildPrintsFailedAttemptResult(t *testing.T) {
 	require.NoError(t, err)
 	defer ix.Close()
 	gen := kitvec.Generation{Model: "fake-model", Dimensions: 4}
-	src := testPushUnitSource()
-	_, err = ix.Build(ctx, src, fakePushEncoder(), gen, vector.BuildOptions{})
+	src := clitest.PushUnitSource()
+	_, err = ix.Build(ctx, src, clitest.FakePushEncoder(), gen, vector.BuildOptions{})
 	require.NoError(t, err)
 
 	raw, err := sql.Open(vectorTestDriverName, path)
@@ -971,15 +914,15 @@ func TestRunDirectBuildPrintsCommittedTargetsAfterScanFailure(t *testing.T) {
 	defer ix.Close()
 	gen := kitvec.Generation{Model: "fake-model", Dimensions: 4}
 	const documentCount = 129
-	src := fakePushUnitSource{units: make([]db.EmbeddableUnit, 0, documentCount)}
+	src := clitest.FakePushUnitSource{Units: make([]db.EmbeddableUnit, 0, documentCount)}
 	for i := range documentCount {
 		id := fmt.Sprintf("doc-%03d", i)
-		src.units = append(src.units, db.EmbeddableUnit{
+		src.Units = append(src.Units, db.EmbeddableUnit{
 			SessionID: "session-1", Kind: "user", SourceUUID: id,
 			Ordinal: i, OrdinalEnd: i, Content: id,
 		})
 	}
-	_, err = ix.Build(ctx, src, fakePushEncoder(), gen, vector.BuildOptions{})
+	_, err = ix.Build(ctx, src, clitest.FakePushEncoder(), gen, vector.BuildOptions{})
 	require.NoError(t, err)
 
 	raw, err := sql.Open(vectorTestDriverName, path)
@@ -1053,7 +996,7 @@ func TestEmbeddingsBuildDirectPrintsProgress(t *testing.T) {
 
 	progress := make(chan struct{})
 	var observed sync.Once
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Input []string `json:"input"`
@@ -1073,12 +1016,12 @@ func TestEmbeddingsBuildDirectPrintsProgress(t *testing.T) {
 		assert.NoError(t, json.MarshalWrite(w, map[string]any{"data": data}))
 	}))
 	defer stub.Close()
-	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 	seedEmbeddableArchive(t, dataDir)
 
 	cmd := newEmbeddingsBuildCommand()
 	var out bytes.Buffer
-	cmd.SetOut(observedOutput{Writer: &out, observe: func(p []byte) {
+	cmd.SetOut(clitest.ObservedOutput{Writer: &out, Observe: func(p []byte) {
 		if bytes.Contains(p, []byte("progress: scanning archive")) {
 			observed.Do(func() { close(progress) })
 		}
@@ -1166,13 +1109,13 @@ func TestBuildProgressPrinterDeduplicates(t *testing.T) {
 // lock in the test) holds vectors.write.lock, fails immediately with the
 // write-lock-held error rather than racing the first build.
 func TestEmbeddingsBuildDirectConcurrentFlockFails(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 	seedEmbeddableArchive(t, dataDir)
 
-	held, err := tryAcquireNamedLock(dataDir, vectorsWriteLockFile)
+	held, err := runtimestate.TryAcquireNamedLock(dataDir, runtimestate.VectorsWriteLockFile)
 	require.NoError(t, err)
 	defer held.Close()
 
@@ -1184,7 +1127,7 @@ func TestEmbeddingsBuildDirectConcurrentFlockFails(t *testing.T) {
 	err = cmd.Execute()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "held by another process")
-	assert.Contains(t, err.Error(), vectorsWriteLockFile)
+	assert.Contains(t, err.Error(), runtimestate.VectorsWriteLockFile)
 }
 
 // TestEmbeddingsBuildFullRebuildPromptsAndAborts asserts --full-rebuild
@@ -1192,10 +1135,10 @@ func TestEmbeddingsBuildDirectConcurrentFlockFails(t *testing.T) {
 // embeddable-unit count (the seeded user message and the assistant run are
 // one document each), and a "no" answer aborts without building.
 func TestEmbeddingsBuildFullRebuildPromptsAndAborts(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 	seedEmbeddableArchive(t, dataDir)
 
 	cmd := newEmbeddingsBuildCommand()
@@ -1213,10 +1156,10 @@ func TestEmbeddingsBuildFullRebuildPromptsAndAborts(t *testing.T) {
 // TestEmbeddingsBuildFullRebuildYesSkipsPrompt asserts --yes skips the
 // confirmation prompt entirely and proceeds straight to the build.
 func TestEmbeddingsBuildFullRebuildYesSkipsPrompt(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 	seedEmbeddableArchive(t, dataDir)
 
 	cmd := newEmbeddingsBuildCommand()
@@ -1233,10 +1176,10 @@ func TestEmbeddingsBuildFullRebuildYesSkipsPrompt(t *testing.T) {
 // build path's default scope (no config include_automated, no
 // --include-automated flag) never embeds an automated session's messages.
 func TestEmbeddingsBuildDirectExcludesAutomatedByDefault(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 	seedEmbeddableArchiveWithAutomated(t, dataDir)
 
 	cmd := newEmbeddingsBuildCommand()
@@ -1253,10 +1196,10 @@ func TestEmbeddingsBuildDirectExcludesAutomatedByDefault(t *testing.T) {
 // --include-automated forces the automated session's message into the build
 // even though [vector].include_automated defaults to false.
 func TestEmbeddingsBuildDirectIncludeAutomatedFlagOverridesConfig(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 	seedEmbeddableArchiveWithAutomated(t, dataDir)
 
 	cmd := newEmbeddingsBuildCommand()
@@ -1273,10 +1216,10 @@ func TestEmbeddingsBuildDirectIncludeAutomatedFlagOverridesConfig(t *testing.T) 
 // [vector].include_automated = true embeds automated sessions without
 // needing the --include-automated flag on every build.
 func TestEmbeddingsBuildDirectIncludeAutomatedConfigDefault(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeTestConfig(t, dataDir, fmt.Sprintf(`
+	clitest.WriteTestConfig(t, dataDir, fmt.Sprintf(`
 [vector]
 enabled = true
 include_automated = true
@@ -1308,10 +1251,10 @@ max_retries = 1
 // build even when [vector].include_automated defaults to true: the parsed
 // flag value must win, not just "the flag was passed forces true".
 func TestEmbeddingsBuildDirectIncludeAutomatedFlagFalseOverridesConfigTrue(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeTestConfig(t, dataDir, fmt.Sprintf(`
+	clitest.WriteTestConfig(t, dataDir, fmt.Sprintf(`
 [vector]
 enabled = true
 include_automated = true
@@ -1345,11 +1288,11 @@ max_retries = 1
 // BuildRequest.IncludeAutomated to true in the request body, overriding the
 // (default false) config value for this one build.
 func TestEmbeddingsBuildIncludeAutomatedFlagThreadsToDaemonRequest(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	var gotIncludeAutomated atomic.Bool
-	startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+	runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 		"POST /api/v1/embeddings/build": func(w http.ResponseWriter, r *http.Request) {
 			var req vector.BuildRequest
 			assert.NoError(t, json.UnmarshalRead(r.Body, &req))
@@ -1374,11 +1317,11 @@ func TestEmbeddingsBuildIncludeAutomatedFlagThreadsToDaemonRequest(t *testing.T)
 }
 
 func TestRecallEmbeddingsBuildNormalizesIncludeAutomatedForDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	var gotIncludeAutomated atomic.Bool
-	startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+	runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 		"POST /api/v1/embeddings/build": func(w http.ResponseWriter, r *http.Request) {
 			var req vector.BuildRequest
 			assert.NoError(t, json.UnmarshalRead(r.Body, &req))
@@ -1408,8 +1351,8 @@ func TestRecallEmbeddingsBuildNormalizesIncludeAutomatedForDaemon(t *testing.T) 
 // config value explicitly (true here), rather than silently falling back to
 // the zero value the daemon's own (possibly different) config would use.
 func TestEmbeddingsBuildDaemonRequestDefaultsToConfigScope(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeTestConfig(t, dataDir, `
+	dataDir := clitest.DataDir(t)
+	clitest.WriteTestConfig(t, dataDir, `
 [vector]
 enabled = true
 include_automated = true
@@ -1427,7 +1370,7 @@ max_retries = 1
 `)
 
 	var gotIncludeAutomated atomic.Bool
-	startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+	runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 		"POST /api/v1/embeddings/build": func(w http.ResponseWriter, r *http.Request) {
 			var req vector.BuildRequest
 			assert.NoError(t, json.UnmarshalRead(r.Body, &req))
@@ -1457,8 +1400,8 @@ max_retries = 1
 // message, and that --force performs the retirement and prints the success
 // line.
 func TestEmbeddingsRetireDirectRoundTrip(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
@@ -1493,10 +1436,10 @@ func TestEmbeddingsRetireDirectRoundTrip(t *testing.T) {
 // surfaces Manager.Activate's refusal wording verbatim without --force,
 // then succeeds with --force.
 func TestEmbeddingsActivateDirectRefusalThenForce(t *testing.T) {
-	dataDir := testDataDir(t)
-	stub := newEmbeddingsStubServer(t, 3)
+	dataDir := clitest.DataDir(t)
+	stub := clitest.NewEmbeddingsStubServer(t, 3)
 	defer stub.Close()
-	writeEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, stub.URL+"/v1")
 	seedEmbeddableArchive(t, dataDir)
 
 	buildCmd := newEmbeddingsBuildCommand()
@@ -1536,7 +1479,7 @@ func TestEmbeddingsActivateDirectRefusalThenForce(t *testing.T) {
 // TestEmbeddingsActivateInvalidIDReturnsError asserts a non-numeric
 // argument is rejected before any config or I/O work happens.
 func TestEmbeddingsActivateInvalidIDReturnsError(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	cmd := newEmbeddingsActivateCommand()
 	cmd.SetArgs([]string{"not-a-number"})
 	err := cmd.Execute()
@@ -1545,13 +1488,13 @@ func TestEmbeddingsActivateInvalidIDReturnsError(t *testing.T) {
 }
 
 func TestResolveEmbeddingsDaemonClientReportsIncompatibleDaemon(t *testing.T) {
-	dataDir := runtimeTestDir(t)
-	writeLiveRuntime(t, dataDir, false,
-		withRuntimeVersion("old"),
-		withRuntimeAPIVersion(daemonAPIVersion-1),
+	dataDir := runtimetest.RuntimeTestDir(t)
+	runtimetest.WriteLiveRuntime(t, dataDir, false,
+		clitest.WithRuntimeVersion("old"),
+		runtimetest.WithRuntimeAPIVersion(runtimestate.DaemonAPIVersion-1),
 	)
-	require.True(t, IsLocalDaemonActive(t.Context(), dataDir))
-	require.Nil(t, FindDaemonRuntime(t.Context(), dataDir))
+	require.True(t, runtimestate.IsLocalDaemonActive(t.Context(), dataDir))
+	require.Nil(t, runtimestate.FindDaemonRuntime(t.Context(), dataDir))
 
 	_, err := resolveEmbeddingsDaemonClient(t.Context(), config.Config{DataDir: dataDir})
 	require.Error(t, err)
@@ -1562,21 +1505,21 @@ func TestResolveEmbeddingsDaemonClientReportsIncompatibleDaemon(t *testing.T) {
 func TestResolveEmbeddingsDaemonClientPrefersIncompatibleWritableDaemonError(
 	t *testing.T,
 ) {
-	dataDir := runtimeTestDir(t)
-	readOnlyEndpoint, _ := writeLiveRuntime(t, dataDir, true)
+	dataDir := runtimetest.RuntimeTestDir(t)
+	readOnlyEndpoint, _ := runtimetest.WriteLiveRuntime(t, dataDir, true)
 
-	writablePID := startSleepProcess(t)
-	writableEndpoint := newPingDaemonWithPID(t, writablePID)
-	writablePath, err := writeRuntimeRecordForTest(dataDir, daemonRuntimeRecord(
+	writablePID := clitest.StartSleepProcess(t)
+	writableEndpoint := runtimetest.NewPingDaemonWithPID(t, writablePID)
+	writablePath, err := runtimetest.WriteRuntimeRecord(dataDir, runtimetest.DaemonRuntimeRecord(
 		writableEndpoint.Host, writableEndpoint.Port,
-		withRuntimePID(writablePID),
-		withRuntimeVersion("old"),
-		withRuntimeAPIVersion(daemonAPIVersion-1),
+		clitest.WithRuntimePID(writablePID),
+		clitest.WithRuntimeVersion("old"),
+		runtimetest.WithRuntimeAPIVersion(runtimestate.DaemonAPIVersion-1),
 	))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.Remove(writablePath) })
 
-	compatible := FindDaemonRuntime(t.Context(), dataDir)
+	compatible := runtimestate.FindDaemonRuntime(t.Context(), dataDir)
 	require.NotNil(t, compatible)
 	require.True(t, compatible.ReadOnly)
 	assert.Equal(t, readOnlyEndpoint.Port, compatible.Port)
@@ -1587,48 +1530,16 @@ func TestResolveEmbeddingsDaemonClientPrefersIncompatibleWritableDaemonError(
 	assert.Contains(t, err.Error(), "restart the daemon after upgrading AgentsView")
 }
 
-// startEmbeddingsTestDaemon starts an httptest server that answers the kit
-// daemon ping (so FindDaemonRuntime's probe succeeds) plus the given
-// embeddings endpoint handlers, writes a live writable runtime record for
-// it into dataDir (so IsLocalDaemonActive reports true), and registers
-// cleanup. Handlers are keyed by "METHOD /path".
-func startEmbeddingsTestDaemon(
-	t *testing.T, dataDir string, handlers map[string]http.HandlerFunc,
-) {
-	t.Helper()
-	mux := http.NewServeMux()
-	mux.Handle("GET /api/ping", daemon.NewPingHandler(daemon.PingHandlerOptions{
-		Service: daemonService,
-		Version: "test",
-	}))
-	if _, ok := handlers["POST /api/v1/embeddings/switch-drain"]; !ok {
-		mux.HandleFunc("POST /api/v1/embeddings/switch-drain", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "event: ready\ndata: true\n\n")
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-		})
-	}
-	for pattern, h := range handlers {
-		mux.HandleFunc(pattern, h)
-	}
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	endpoint := serverEndpoint(t, srv)
-	writeDaemonRuntimeForTest(t, dataDir, endpoint.Host, endpoint.Port, "test", false)
-}
-
 // TestEmbeddingsListDispatchesToDaemon drives the real `embeddings list`
 // command with a live writable daemon runtime record present, asserting
 // the command routes through the daemon's /generations endpoint (never
 // touching vectors.db, which does not exist) and renders its response.
 func TestEmbeddingsListDispatchesToDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	var listCalled atomic.Bool
-	startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+	runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 		"GET /api/v1/embeddings/generations": func(w http.ResponseWriter, r *http.Request) {
 			listCalled.Store(true)
 			w.Header().Set("Content-Type", "application/json")
@@ -1664,11 +1575,11 @@ func TestEmbeddingsListDispatchesToDaemon(t *testing.T) {
 // accepts the build (202) and immediately reports a completed run, so the
 // poll terminates after one status call and prints the final summary.
 func TestEmbeddingsBuildDispatchesToDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	var buildCalled, statusCalled atomic.Bool
-	startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+	runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 		"POST /api/v1/embeddings/build": func(w http.ResponseWriter, r *http.Request) {
 			buildCalled.Store(true)
 			var req vector.BuildRequest
@@ -1728,9 +1639,9 @@ func TestEmbeddingsSwitch(t *testing.T) {
 		{name: "reports recall failure", recall: true, failedStore: "recall", wantEvents: []string{"status:messages", "status:recall", "restart", "build:messages", "build:recall", "status:messages", "status:recall"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dataDir := testDataDir(t)
-			writeTestConfig(t, dataDir, fmt.Sprintf(`
+			clitest.SetTestHome(t, t.TempDir())
+			dataDir := clitest.DataDir(t)
+			clitest.WriteTestConfig(t, dataDir, fmt.Sprintf(`
 [vector]
 enabled = true
 include_automated = true
@@ -1751,7 +1662,7 @@ api_key_file = "/missing-old-key"
 [vector.embed]
 recall = %t
 `, tc.recall))
-			endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
+			endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
 
 			oldPollInterval, oldRestart := embeddingsPollInterval, restartEmbeddingsDaemon
 			embeddingsPollInterval = time.Millisecond
@@ -1764,7 +1675,7 @@ recall = %t
 			statusReads := map[string]int{}
 			var requests []vector.BuildRequest
 			conflicted := false
-			startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+			runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 				"GET /api/v1/embeddings/status": func(w http.ResponseWriter, r *http.Request) {
 					store := r.URL.Query().Get("store")
 					if store == "" {
@@ -1850,9 +1761,9 @@ recall = %t
 }
 
 func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dataDir := testDataDir(t)
-	writeTestConfig(t, dataDir, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 3\nquery_prefix = 'stale: '\ninput_suffix = 'suffix'\n[vector.embeddings.servers.old]\nendpoint = 'http://127.0.0.1:1/v1'\n")
+	clitest.SetTestHome(t, t.TempDir())
+	dataDir := clitest.DataDir(t)
+	clitest.WriteTestConfig(t, dataDir, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 3\nquery_prefix = 'stale: '\ninput_suffix = 'suffix'\n[vector.embeddings.servers.old]\nendpoint = 'http://127.0.0.1:1/v1'\n")
 	var inputs []embedclient.Input
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/embed", r.URL.Path)
@@ -1863,7 +1774,7 @@ func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
 			return
 		}
 		inputs = append(inputs, request.Inputs...)
-		writeEmbeddingsResponse(t, w, len(request.Inputs), 3)
+		clitest.WriteEmbeddingsResponse(t, w, len(request.Inputs), 3)
 	}))
 	t.Cleanup(server.Close)
 	oldRestart := restartEmbeddingsDaemon
@@ -1889,10 +1800,10 @@ func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
 }
 
 func TestEmbeddingsSwitchRestartFailurePreservesConfig(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
-	endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
+	clitest.SetTestHome(t, t.TempDir())
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
+	endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
 	oldRestart := restartEmbeddingsDaemon
 	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
 	restartErr := errors.New("restart unavailable")
@@ -1908,8 +1819,8 @@ func TestEmbeddingsSwitchRestartFailurePreservesConfig(t *testing.T) {
 }
 
 func TestEmbeddingsSwitchMigratesLegacyConfigBeforeSaving(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dataDir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dataDir := clitest.DataDir(t)
 	legacy := fmt.Sprintf(`{
 	"codex_sessions_dirs": ["/legacy/codex"],
 	"vector": {
@@ -1931,7 +1842,7 @@ func TestEmbeddingsSwitchMigratesLegacyConfigBeforeSaving(t *testing.T) {
 }`, "http://127.0.0.1:1/v1")
 	jsonPath := filepath.Join(dataDir, "config.json")
 	require.NoError(t, os.WriteFile(jsonPath, []byte(legacy), 0o600))
-	endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
+	endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
 	oldRestart := restartEmbeddingsDaemon
 	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
 	restartErr := errors.New("restart unavailable")
@@ -1954,8 +1865,8 @@ func TestEmbeddingsSwitchMigratesLegacyConfigBeforeSaving(t *testing.T) {
 func TestEmbeddingsSwitchLegacyRequestedDimensions(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		t.Run(strconv.FormatBool(reject), func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dataDir := testDataDir(t)
+			clitest.SetTestHome(t, t.TempDir())
+			dataDir := clitest.DataDir(t)
 			legacy := `{"vector":{"enabled":true,"embeddings":{"model":"test-model","dimension":3,"request_dimensions":true,"input_suffix":"suffix","servers":{"local":{"endpoint":"http://127.0.0.1:1/v1","timeout":"5s"}}}}}`
 			path := filepath.Join(dataDir, "config.json")
 			require.NoError(t, os.WriteFile(path, []byte(legacy), 0o600))
@@ -1971,9 +1882,9 @@ func TestEmbeddingsSwitchLegacyRequestedDimensions(t *testing.T) {
 					return
 				}
 				if req.Dimensions == 3 {
-					writeEmbeddingsResponse(t, w, 1, 3)
+					clitest.WriteEmbeddingsResponse(t, w, 1, 3)
 				} else {
-					writeEmbeddingsResponse(t, w, 1, 5)
+					clitest.WriteEmbeddingsResponse(t, w, 1, 5)
 				}
 			}))
 			t.Cleanup(server.Close)
@@ -2002,11 +1913,11 @@ func TestEmbeddingsSwitchLegacyRequestedDimensions(t *testing.T) {
 }
 
 func TestEmbeddingsSwitchFindsDaemonWhileWaitingForLock(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
-	endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
-	held, err := tryAcquireNamedLock(dataDir, vectorsWriteLockFile)
+	clitest.SetTestHome(t, t.TempDir())
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
+	endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
+	held, err := runtimestate.TryAcquireNamedLock(dataDir, runtimestate.VectorsWriteLockFile)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = held.Close() })
 
@@ -2031,7 +1942,7 @@ func TestEmbeddingsSwitchFindsDaemonWhileWaitingForLock(t *testing.T) {
 
 	draining := make(chan struct{})
 	drained := make(chan struct{})
-	startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+	runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 		"POST /api/v1/embeddings/switch-drain": func(w http.ResponseWriter, r *http.Request) {
 			close(draining)
 			lock, err := waitForEmbeddingsWriteLock(r.Context(), io.Discard, dataDir, nil)
@@ -2076,11 +1987,11 @@ func TestEmbeddingsSwitchFindsDaemonWhileWaitingForLock(t *testing.T) {
 }
 
 func TestEmbeddingsSwitchWaitsForDirectBuildBeforeSaving(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
-	endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
-	held, err := tryAcquireNamedLock(dataDir, vectorsWriteLockFile)
+	clitest.SetTestHome(t, t.TempDir())
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
+	endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
+	held, err := runtimestate.TryAcquireNamedLock(dataDir, runtimestate.VectorsWriteLockFile)
 	require.NoError(t, err)
 	defer func() { _ = held.Close() }()
 
@@ -2088,7 +1999,7 @@ func TestEmbeddingsSwitchWaitsForDirectBuildBeforeSaving(t *testing.T) {
 	restartLockAvailable := make(chan bool, 1)
 	oldRestart := restartEmbeddingsDaemon
 	restartEmbeddingsDaemon = func(context.Context, io.Writer) error {
-		lock, err := tryAcquireNamedLock(dataDir, vectorsWriteLockFile)
+		lock, err := runtimestate.TryAcquireNamedLock(dataDir, runtimestate.VectorsWriteLockFile)
 		if err == nil {
 			_ = lock.Close()
 		}
@@ -2144,7 +2055,7 @@ func (w *embeddingsSwitchSignalWriter) Write(p []byte) (int, error) {
 
 func TestWaitForEmbeddingsWriteLockHonorsCancellation(t *testing.T) {
 	dataDir := t.TempDir()
-	held, err := tryAcquireNamedLock(dataDir, vectorsWriteLockFile)
+	held, err := runtimestate.TryAcquireNamedLock(dataDir, runtimestate.VectorsWriteLockFile)
 	require.NoError(t, err)
 	defer func() { _ = held.Close() }()
 
@@ -2178,17 +2089,17 @@ func TestEmbeddingsSwitchFailureBeforeSavePreservesConfig(t *testing.T) {
 		{name: "canceled wait", dimension: 3, cancel: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dataDir := testDataDir(t)
-			writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
+			clitest.SetTestHome(t, t.TempDir())
+			dataDir := clitest.DataDir(t)
+			clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
 			path := filepath.Join(dataDir, "config.toml")
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)
-			endpoint := newEmbeddingsStubServer(t, tc.dimension).URL + "/v1"
+			endpoint := clitest.NewEmbeddingsStubServer(t, tc.dimension).URL + "/v1"
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
 			if tc.statusError || tc.cancel {
-				startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+				runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 					"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
 						if tc.cancel {
 							stop()
@@ -2222,14 +2133,14 @@ func TestEmbeddingsSwitchFailureBeforeSavePreservesConfig(t *testing.T) {
 }
 
 func TestEmbeddingsSwitchStartsStoppedDaemon(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dataDir := testDataDir(t)
-	writeTestConfig(t, dataDir, "[vector]\nenabled = false\n[vector.embed]\nrecall = true\n")
-	endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
+	clitest.SetTestHome(t, t.TempDir())
+	dataDir := clitest.DataDir(t)
+	clitest.WriteTestConfig(t, dataDir, "[vector]\nenabled = false\n[vector.embed]\nrecall = true\n")
+	endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
 	var stores []string
 	oldRestart := restartEmbeddingsDaemon
 	restartEmbeddingsDaemon = func(context.Context, io.Writer) error {
-		startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+		runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 			"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = io.WriteString(w, `{"running":false}`)
@@ -2253,10 +2164,10 @@ func TestEmbeddingsSwitchStartsStoppedDaemon(t *testing.T) {
 
 func TestEmbeddingsSwitchWaitsForDeferredStartupAfterRestart(t *testing.T) {
 	t.Run("retries build after deferred startup completes", func(t *testing.T) {
-		setTestHome(t, t.TempDir())
-		dataDir := testDataDir(t)
-		writeTestConfig(t, dataDir, "[vector]\nenabled = false\n[vector.embed]\nrecall = true\n")
-		endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
+		clitest.SetTestHome(t, t.TempDir())
+		dataDir := clitest.DataDir(t)
+		clitest.WriteTestConfig(t, dataDir, "[vector]\nenabled = false\n[vector.embed]\nrecall = true\n")
+		endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
 
 		origPoll := embeddingsPollInterval
 		embeddingsPollInterval = time.Millisecond
@@ -2268,7 +2179,7 @@ func TestEmbeddingsSwitchWaitsForDeferredStartupAfterRestart(t *testing.T) {
 		var stores []string
 		oldRestart := restartEmbeddingsDaemon
 		restartEmbeddingsDaemon = func(context.Context, io.Writer) error {
-			startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+			runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 				"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
 					n := statusCalls.Add(1)
 					w.Header().Set("Content-Type", "application/json")
@@ -2307,10 +2218,10 @@ func TestEmbeddingsSwitchWaitsForDeferredStartupAfterRestart(t *testing.T) {
 	})
 
 	t.Run("surfaces deferred startup failure instead of 501", func(t *testing.T) {
-		setTestHome(t, t.TempDir())
-		dataDir := testDataDir(t)
-		writeTestConfig(t, dataDir, "[vector]\nenabled = false\n")
-		endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
+		clitest.SetTestHome(t, t.TempDir())
+		dataDir := clitest.DataDir(t)
+		clitest.WriteTestConfig(t, dataDir, "[vector]\nenabled = false\n")
+		endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
 
 		origPoll := embeddingsPollInterval
 		embeddingsPollInterval = time.Millisecond
@@ -2318,7 +2229,7 @@ func TestEmbeddingsSwitchWaitsForDeferredStartupAfterRestart(t *testing.T) {
 
 		oldRestart := restartEmbeddingsDaemon
 		restartEmbeddingsDaemon = func(context.Context, io.Writer) error {
-			startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+			runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 				"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = io.WriteString(w, `{"running":false,"setup":{"enabled":true,"busy":false,"error":"vector index failed to open"}}`)
@@ -2342,14 +2253,14 @@ func TestEmbeddingsSwitchWaitsForDeferredStartupAfterRestart(t *testing.T) {
 func TestEmbeddingsSwitchRelativeKey(t *testing.T) {
 	home := testutil.PrivateTempDir(t)
 	require.NoError(t, os.Chmod(home, 0o700))
-	setTestHome(t, home)
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
+	clitest.SetTestHome(t, home)
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1/v1")
 	var requests int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		assert.Equal(t, "Bearer test-key", r.Header.Get("Authorization"))
-		writeEmbeddingsResponse(t, w, 1, 3)
+		clitest.WriteEmbeddingsResponse(t, w, 1, 3)
 	}))
 	t.Cleanup(server.Close)
 	endpoint := server.URL + "/v1"
@@ -2364,7 +2275,7 @@ func TestEmbeddingsSwitchRelativeKey(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 	t.Chdir(dir)
-	startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+	runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 		"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"running":false}`)
@@ -2464,11 +2375,11 @@ func TestPrintBuildSummaryReportsUnknownRemainingCount(t *testing.T) {
 // activate` command with a live writable daemon runtime record present,
 // asserting the id and --force flag pass through to the daemon endpoint.
 func TestEmbeddingsActivateDispatchesToDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	dataDir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
 
 	var gotForce atomic.Bool
-	startEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
+	runtimetest.StartEmbeddingsTestDaemon(t, dataDir, map[string]http.HandlerFunc{
 		"POST /api/v1/embeddings/generations/3/activate": func(w http.ResponseWriter, r *http.Request) {
 			var body struct {
 				Force bool `json:"force"`
@@ -2615,7 +2526,7 @@ func TestBuildViaDaemonLastErrorReturnsNonZero(t *testing.T) {
 // error instead of listing stale-shape generation data.
 func TestDirectListGenerationsVersionMismatchSurfacesRebuildRequired(t *testing.T) {
 	dataDir := t.TempDir()
-	cfg := vectorTestConfig(dataDir)
+	cfg := clitest.VectorTestConfig(dataDir)
 	path := cfg.Vector.ResolvedDBPath(dataDir)
 
 	seed, err := vector.Open(t.Context(), path, false, cfg.Vector.Embeddings.MaxInputChars)
@@ -2646,7 +2557,7 @@ func TestCountEmbeddingStoreUnitsRoles(t *testing.T) {
 	}))
 	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{ID: "entry", Type: "fact", Scope: "project", Status: "accepted", Title: "Fact", Body: "A fact", SourceSessionID: "s", SourceRunID: "extract-active"})
 	require.NoError(t, err)
-	cfg := vectorTestConfig(dataDir)
+	cfg := clitest.VectorTestConfig(dataDir)
 	cfg.Vector.Roles = []string{"assistant"}
 	count, err := countEmbeddingStoreUnits(t.Context(), cfg, false, vector.MessageIndexSpec().Name)
 	require.NoError(t, err)

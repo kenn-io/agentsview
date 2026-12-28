@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/vector"
@@ -16,7 +17,7 @@ import (
 )
 
 func TestUsageOnlyRejectsEmbeddingsBuild(t *testing.T) {
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("archive_content = \"usage\"\n"), 0o600))
 	err := runEmbeddingsBuild(t.Context(), io.Discard, strings.NewReader("yes\n"), EmbeddingsBuildOptions{})
@@ -24,13 +25,13 @@ func TestUsageOnlyRejectsEmbeddingsBuild(t *testing.T) {
 }
 
 func TestUsageOnlyClearsExistingVectorContent(t *testing.T) {
-	cfg := enabledVectorConfig(t)
+	cfg := clitest.EnabledVectorConfig(t)
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
 	buildTestVectorsDB(t, cfg)
 	// Recall has an independent store in the same vector database.
 	recall, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(cfg.DataDir), vector.RecallIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
 	require.NoError(t, err)
-	_, err = recall.Build(t.Context(), testPushUnitSource(), fakePushEncoder(), kitvec.Generation{Model: "fake-model", Dimensions: 4}, vector.BuildOptions{})
+	_, err = recall.Build(t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), kitvec.Generation{Model: "fake-model", Dimensions: 4}, vector.BuildOptions{})
 	require.NoError(t, err)
 	require.NoError(t, recall.Close())
 	cfg.ArchiveContent = config.ArchiveContentUsage

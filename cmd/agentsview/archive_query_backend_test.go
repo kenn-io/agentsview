@@ -15,6 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -28,7 +31,7 @@ func TestDaemonArchiveQueryBackendDefaultsTimezoneFromTZ(t *testing.T) {
 	var queries []url.Values
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		queries = append(queries, r.URL.Query())
-		writeJSONResponse(w, `{"timezone":"America/New_York"}`)
+		clitest.WriteJSONResponse(w, `{"timezone":"America/New_York"}`)
 	}))
 	t.Cleanup(ts.Close)
 	backend := daemonArchiveQueryBackend{tr: transport{URL: ts.URL}}
@@ -51,15 +54,15 @@ func TestDaemonArchiveQueryBackendDefaultsTimezoneFromTZ(t *testing.T) {
 }
 
 func TestResolveArchiveQueryBackendNoSyncStartsCollectingDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
 		assert.False(t, cfg.NoSync)
 		assert.True(t, cfg.SkipInitialSync)
-		return &DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
+		return &runtimestate.DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
 	})
 
 	backend, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), NoSync: true}, defaultArchiveQueryPolicy(
@@ -80,16 +83,16 @@ func TestResolveArchiveQueryBackendRefusesReadOnlyDaemonForFreshQueries(t *testi
 		{name: "with autostart", autoStart: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir := testDataDir(t)
+			dataDir := clitest.DataDir(t)
 
 			var called bool
-			ts := sessionUsageRuntimeServer(t, func(
+			ts := runtimetest.SessionUsageRuntimeServer(t, func(
 				w http.ResponseWriter, r *http.Request,
 			) {
 				called = true
 				w.WriteHeader(http.StatusInternalServerError)
 			})
-			registerTestRuntime(t, dataDir, ts.URL, true)
+			runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, true)
 
 			_, cleanup, err := resolveArchiveQueryBackend(
 				t.Context(), defaultArchiveQueryPolicy(func(p *archiveQueryPolicy) {
@@ -108,20 +111,20 @@ func TestResolveArchiveQueryBackendRefusesReadOnlyDaemonForFreshQueries(t *testi
 }
 
 func TestResolveArchiveQueryBackendUsesGeneratedAutostartToken(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer generated-token", r.Header.Get("Authorization"))
 		assert.Equal(t, "/api/v1/sync", r.URL.Path)
 		assert.Equal(t, "true", r.URL.Query().Get("startup_only"))
-		writeJSONResponse(w, `{}`)
+		clitest.WriteJSONResponse(w, `{}`)
 	}))
 	t.Cleanup(ts.Close)
 
 	stubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		cfg.AuthToken = "generated-token"
-		return daemonRuntimeFromTestURL(t, ts.URL), nil
+		return runtimetest.DaemonRuntimeFromTestURL(t, ts.URL), nil
 	})
 
 	backend := resolveTestArchiveQueryBackend(t, defaultArchiveQueryPolicy(
@@ -165,7 +168,7 @@ func TestLocalArchiveQuerySessionUsageNoSyncSkipsSingleSessionSync(
 		offline:       true,
 		skipFreshData: true,
 	}
-	stderr := captureStderr(t, func() {
+	stderr := clitest.CaptureStderr(t, func() {
 		out, exitCode, err := backend.SessionUsage(
 			t.Context(),
 			sessionUsageQuery{SessionID: "codex:no-sync-usage"},
@@ -184,7 +187,7 @@ func TestLocalArchiveQuerySessionUsageNoSyncSkipsSingleSessionSync(
 // beside it. Without that, a session that just finished would report a
 // combined cost missing its most recent subagents.
 func TestLocalSessionUsageRefreshesSubagentTranscripts(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	for _, def := range parser.Registry {
@@ -207,7 +210,7 @@ func TestLocalSessionUsageRefreshesSubagentTranscripts(t *testing.T) {
 			String(),
 	), 0o644))
 
-	dbPath := sessionsDBPath(dataDir)
+	dbPath := clitest.SessionsDBPath(dataDir)
 	database := dbtest.OpenTestDBAt(t, dbPath)
 	backend := localArchiveQueryBackend{
 		cfg: config.Config{
@@ -281,7 +284,7 @@ func TestLocalSessionUsageRefreshesSubagentTranscripts(t *testing.T) {
 
 func TestLocalSessionUsageStaleArchiveReturnsStoredUsage(t *testing.T) {
 	database, backend, freshID := staleSessionUsageBackend(t)
-	stderr := captureStderr(t, func() {
+	stderr := clitest.CaptureStderr(t, func() {
 		out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "saved"})
 		require.NoError(t, err)
 		require.NotNil(t, out)
@@ -291,7 +294,7 @@ func TestLocalSessionUsageStaleArchiveReturnsStoredUsage(t *testing.T) {
 	})
 	assert.True(t, database.NeedsResync())
 	assert.Contains(t, stderr, "warning: archive data version changed; showing stored usage until the archive is rebuilt")
-	retryStderr := captureStderr(t, func() {
+	retryStderr := clitest.CaptureStderr(t, func() {
 		out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "codex:" + freshID})
 		assert.Nil(t, out)
 		require.ErrorContains(t, err, "archive rebuild")
@@ -302,7 +305,7 @@ func TestLocalSessionUsageStaleArchiveReturnsStoredUsage(t *testing.T) {
 		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
 		return err
 	}))
-	stderr = captureStderr(t, func() {
+	stderr = clitest.CaptureStderr(t, func() {
 		out, _, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "saved", NoSync: true})
 		require.NoError(t, err)
 		require.NotNil(t, out)
@@ -325,7 +328,7 @@ func TestLocalDailyUsageWarnsForScopedUpgrade(t *testing.T) {
 		skipFreshData: true,
 	}
 
-	stderr := captureStderr(t, func() {
+	stderr := clitest.CaptureStderr(t, func() {
 		_, err := backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true})
 		require.NoError(t, err)
 	})
@@ -334,7 +337,7 @@ func TestLocalDailyUsageWarnsForScopedUpgrade(t *testing.T) {
 
 func TestLocalSessionUsageReportsNotFoundWhenStale(t *testing.T) {
 	_, backend, _ := staleSessionUsageBackend(t)
-	missingStderr := captureStderr(t, func() {
+	missingStderr := clitest.CaptureStderr(t, func() {
 		out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "missing"})
 		require.NoError(t, err)
 		assert.Nil(t, out)

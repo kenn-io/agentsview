@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -38,7 +39,7 @@ func newClassifierFixture(
 	t *testing.T, prefixes []string, opts ...func(*config.Config),
 ) classifierFixture {
 	t.Helper()
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	writeAutomatedPrefixesConfig(t, dir, prefixes)
 
 	cfg, err := config.LoadMinimal()

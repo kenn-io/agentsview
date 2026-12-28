@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
 
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
@@ -42,14 +43,14 @@ var (
 // daemon from booting.
 func acquireVectorsWriteLockWithRetry(
 	ctx context.Context, dataDir string,
-) (*writeOwnerLock, bool, error) {
+) (*runtimestate.WriteOwnerLock, bool, error) {
 	deadline := time.Now().Add(vectorsWriteLockRetryTimeout)
-	lock, err := backoff.Retry(ctx, func() (*writeOwnerLock, error) {
-		lock, err := tryAcquireNamedLock(dataDir, vectorsWriteLockFile)
+	lock, err := backoff.Retry(ctx, func() (*runtimestate.WriteOwnerLock, error) {
+		lock, err := runtimestate.TryAcquireNamedLock(dataDir, runtimestate.VectorsWriteLockFile)
 		if err == nil {
 			return lock, nil
 		}
-		if _, ok := errors.AsType[writeOwnerLockHeldError](err); !ok {
+		if _, ok := errors.AsType[runtimestate.WriteOwnerLockHeldError](err); !ok {
 			return nil, backoff.Permanent(err)
 		}
 		if !time.Now().Before(deadline) {
@@ -63,7 +64,7 @@ func acquireVectorsWriteLockWithRetry(
 	}
 	retryErr := backoff.AsRetryError(err)
 	if errors.Is(retryErr.Cause, backoff.ErrPermanent) {
-		if _, ok := errors.AsType[writeOwnerLockHeldError](retryErr.LastErr); !ok {
+		if _, ok := errors.AsType[runtimestate.WriteOwnerLockHeldError](retryErr.LastErr); !ok {
 			return nil, false, retryErr.LastErr
 		}
 	}

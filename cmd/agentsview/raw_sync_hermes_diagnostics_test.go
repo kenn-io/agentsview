@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -53,7 +54,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 				writeHermesProfileState(t, home, "home-session")
 				store := filepath.Join(home, "store")
 				writeHermesProfileState(t, store, "store-session")
-				requireSymlinkOrSkip(t, store, filepath.Join(home, "sessions"))
+				clitest.RequireSymlinkOrSkip(t, store, filepath.Join(home, "sessions"))
 				return filepath.Join(home, "sessions")
 			},
 			warning: func(root string) string {
@@ -70,7 +71,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 				outside := filepath.Join(base, "outside", "sessions")
 				require.NoError(t, os.MkdirAll(outside, 0o700))
 				require.NoError(t, os.WriteFile(filepath.Join(outside, "one.jsonl"), []byte("{}\n"), 0o600))
-				requireSymlinkOrSkip(t, outside, filepath.Join(home, "sessions"))
+				clitest.RequireSymlinkOrSkip(t, outside, filepath.Join(home, "sessions"))
 				return filepath.Join(home, "sessions")
 			},
 			warning: func(root string) string {
@@ -86,7 +87,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 				writeHermesProfileState(t, home, "home-session")
 				outside := filepath.Join(base, "outside", "sessions")
 				require.NoError(t, os.MkdirAll(outside, 0o700))
-				requireSymlinkOrSkip(t, outside, filepath.Join(home, "sessions"))
+				clitest.RequireSymlinkOrSkip(t, outside, filepath.Join(home, "sessions"))
 				require.NoError(t, os.RemoveAll(filepath.Dir(outside)))
 				return filepath.Join(home, "sessions")
 			},
@@ -103,7 +104,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 				require.NoError(t, os.MkdirAll(filepath.Join(home, "sessions"), 0o700))
 				store := filepath.Join(base, "store")
 				writeHermesProfileState(t, store, "store-session")
-				requireSymlinkOrSkip(t, filepath.Join(store, "state.db"), filepath.Join(home, "state.db"))
+				clitest.RequireSymlinkOrSkip(t, filepath.Join(store, "state.db"), filepath.Join(home, "state.db"))
 				return home
 			},
 			warning: func(root string) string {

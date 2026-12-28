@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 )
 
 func TestCLIRecoveryUsage(t *testing.T) {
@@ -44,7 +46,7 @@ func TestCLIRecoveryUsage(t *testing.T) {
 
 func TestCLIArgumentDiagnostics(t *testing.T) {
 	isolateDirectCLISources(t)
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	for _, tc := range []struct {
 		args    string
@@ -112,7 +114,7 @@ func TestCLIRecoveryJSON(t *testing.T) {
 
 func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
 	isolateDirectCLISources(t)
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	var requests atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,7 +122,7 @@ func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(ts.Close)
-	registerTestRuntime(t, dataDir, ts.URL, false)
+	runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, false)
 	for _, args := range [][]string{{"session", "list"}, {"stats"}} {
 		var stdout, stderr bytes.Buffer
 		_ = executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
@@ -150,7 +152,7 @@ func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
 
 func TestCLIRecoveryFlagConflicts(t *testing.T) {
 	isolateDirectCLISources(t)
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	for _, tc := range []struct {
 		args    []string
@@ -188,7 +190,7 @@ func TestCLIRecoveryConfig(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := legacyRecoveryEnv(t)
-			writeTestConfig(t, dataDir, "invalid = [")
+			clitest.WriteTestConfig(t, dataDir, "invalid = [")
 			var stdout, stderr string
 			var code int
 			if tc.process {
@@ -272,8 +274,8 @@ func TestCLIInvalidSessionFilters(t *testing.T) {
 }
 
 func TestCLIPruneBeforeDiagnosticHint(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dataDir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dataDir := clitest.DataDir(t)
 
 	for _, tc := range []struct {
 		args  []string

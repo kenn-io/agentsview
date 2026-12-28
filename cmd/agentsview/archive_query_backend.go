@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
@@ -222,7 +223,7 @@ func openArchiveQueryDB(
 	ctx context.Context,
 	cfg config.Config,
 	readOnly bool,
-) (*db.DB, *writeOwnerLock, error) {
+) (*db.DB, *runtimestate.WriteOwnerLock, error) {
 	if readOnly || cfg.HostedRawMode() {
 		database, err := openReadOnlyDBAllowScoped(ctx, cfg)
 		if err != nil {

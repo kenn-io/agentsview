@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"hegel.dev/go/hegel"
 )
 
@@ -127,7 +128,7 @@ func TestCLISearchMCPWithoutServiceActions(t *testing.T) {
 			service.RemoveCommand(cmd)
 		}
 	}
-	out, err := executeCommand(root, "cli", "search", "start MCP server", "--json", "--limit", "1")
+	out, err := clitest.ExecuteCommand(root, "cli", "search", "start MCP server", "--json", "--limit", "1")
 	require.NoError(t, err)
 	var got cliSearchResponse
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
@@ -156,22 +157,22 @@ func TestCLISearchJSONContract(t *testing.T) {
 
 func TestCLISearchTextAndHelp(t *testing.T) {
 	isolateCLISearch(t)
-	out, err := executeCommand(newRootCommand(), "cli", "search", "session usage", "--limit", "1")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "cli", "search", "session usage", "--limit", "1")
 	require.NoError(t, err)
 	assert.Equal(t, "agentsview session usage  Show token usage and cost estimate for a session\nRun 'agentsview session usage --help' for flags and examples.\n", out)
-	help, err := executeCommand(newRootCommand(), "cli")
+	help, err := clitest.ExecuteCommand(newRootCommand(), "cli")
 	require.NoError(t, err)
 	assert.Contains(t, help, "search")
 }
 
 func TestCLISearchRootDiscovery(t *testing.T) {
 	isolateCLISearch(t)
-	rootHelp, err := executeCommand(newRootCommand(), "--help")
+	rootHelp, err := clitest.ExecuteCommand(newRootCommand(), "--help")
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(rootHelp, "Agents: find the right command with: agentsview cli search \"<what you want to do>\"\n"))
 	// Exercise the exact advertised command safely; discovery never executes
 	// recommended commands, including the placeholder's empty match.
-	_, err = executeCommand(newRootCommand(), "cli", "search", "<what you want to do>")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "cli", "search", "<what you want to do>")
 	require.NoError(t, err)
 }
 
@@ -282,17 +283,13 @@ func TestCLISearchFormatSelectorsAgree(t *testing.T) {
 	}, hegel.WithTestCases(300))
 }
 
-type cliSearchFailWriter struct{ err error }
-
-func (w cliSearchFailWriter) Write([]byte) (int, error) { return 0, w.err }
-
 func TestCLISearchPropagatesWriterFailure(t *testing.T) {
 	isolateCLISearch(t)
 	cause := errors.New("output fixture failure")
 	for _, selector := range [][]string{nil, {"--json"}} {
 		var stderr bytes.Buffer
 		args := append([]string{"cli", "search", "session"}, selector...)
-		err := executeCLIWithLegacyFlagCompat(args, cliSearchFailWriter{cause}, &stderr)
+		err := executeCLIWithLegacyFlagCompat(args, clitest.CLISearchFailWriter{Err: cause}, &stderr)
 		require.ErrorIs(t, err, cause)
 		assert.Equal(t, 1, cli.ReportError(err, &stderr))
 	}
@@ -331,12 +328,12 @@ func TestCLISearchHumanSelectorsAgree(t *testing.T) {
 		runes := []rune(query)
 		query = "session " + string(runes[:min(len(runes), 4096)])
 		limit := strconv.Itoa(hegel.Draw(ht, hegel.Integers(1, 20)))
-		want, err := executeCommand(newRootCommand(), "cli", "search", "--limit", limit, "--", query)
+		want, err := clitest.ExecuteCommand(newRootCommand(), "cli", "search", "--limit", limit, "--", query)
 		require.NoError(ht, err)
 		selector := hegel.Draw(ht, hegel.SampledFrom(selectors))
 		args := append([]string{"cli", "search", "--limit", limit}, selector...)
 		args = append(args, "--", query)
-		got, err := executeCommand(newRootCommand(), args...)
+		got, err := clitest.ExecuteCommand(newRootCommand(), args...)
 		require.NoError(ht, err)
 		assert.Equal(ht, want, got, "%v", selector)
 	}, hegel.WithTestCases(300))
@@ -359,7 +356,7 @@ func TestCLISearchRetainsPlatformActions(t *testing.T) {
 			// A unique description isolates eligibility from ranking and top-20
 			// truncation while exercising the actual canonical tree and adapter.
 			cmd.Short = "eligibilityfixture"
-			out, err := executeCommand(root, "cli", "search", "eligibilityfixture", "--json", "--limit", "20")
+			out, err := clitest.ExecuteCommand(root, "cli", "search", "eligibilityfixture", "--json", "--limit", "20")
 			require.NoError(t, err)
 			var got cliSearchResponse
 			require.NoError(t, json.Unmarshal([]byte(out), &got))
@@ -380,12 +377,12 @@ func TestCLISearchRetainsPlatformActions(t *testing.T) {
 
 func TestCLISearchPayloadBudget(t *testing.T) {
 	isolateCLISearch(t)
-	out, err := executeCommand(newRootCommand(), "cli", "search", "show token cost for a conversation")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "cli", "search", "show token cost for a conversation")
 	require.NoError(t, err)
 	assert.Less(t, len(out), 1024)
-	rootHelp, err := executeCommand(newRootCommand(), "--help")
+	rootHelp, err := clitest.ExecuteCommand(newRootCommand(), "--help")
 	require.NoError(t, err)
-	sessionHelp, err := executeCommand(newRootCommand(), "session", "--help")
+	sessionHelp, err := clitest.ExecuteCommand(newRootCommand(), "session", "--help")
 	require.NoError(t, err)
 	t.Logf("five-result text: %d bytes; root + session help: %d bytes", len(out), len(rootHelp)+len(sessionHelp))
 }
@@ -403,7 +400,7 @@ func TestCLISearchUsesLateFlagErrorHandler(t *testing.T) {
 			require.Error(ht, err)
 			return cause
 		})
-		_, err := executeCommand(root, "cli", "search", "session", "--limit", value)
+		_, err := clitest.ExecuteCommand(root, "cli", "search", "session", "--limit", value)
 		assert.ErrorIs(ht, err, cause)
 	}, hegel.WithTestCases(100))
 }
@@ -424,7 +421,7 @@ func TestCLISearchRetainsActionsAndSkippedParentsChildren(t *testing.T) {
 		doctor := directCLICommand(root, "doctor")
 		require.NotNil(ht, doctor)
 		doctor.AddCommand(&cobra.Command{Use: name, Short: "Fixture diagnostic", RunE: run})
-		out, err := executeCommand(root, "cli", "search", name, "--json", "--limit", "20")
+		out, err := clitest.ExecuteCommand(root, "cli", "search", name, "--json", "--limit", "20")
 		require.NoError(ht, err)
 		var got cliSearchResponse
 		require.NoError(ht, json.Unmarshal([]byte(out), &got))
@@ -442,7 +439,7 @@ func BenchmarkCLISearch(b *testing.B) {
 	isolateCLISearch(b)
 	root := newRootCommand()
 	for b.Loop() {
-		_, err := executeCommand(root, "cli", "search", "show token cost for a conversation")
+		_, err := clitest.ExecuteCommand(root, "cli", "search", "show token cost for a conversation")
 		require.NoError(b, err)
 	}
 }

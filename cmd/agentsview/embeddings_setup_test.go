@@ -20,6 +20,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -29,8 +32,8 @@ import (
 )
 
 func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	started, unblock := make(chan struct{}, 1), make(chan struct{})
 	var unblockOnce sync.Once
 	t.Cleanup(func() { unblockOnce.Do(func() { close(unblock) }) })
@@ -46,10 +49,10 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 		default:
 		}
 		<-unblock
-		writeEmbeddingsResponse(t, w, len(req.Input), 3)
+		clitest.WriteEmbeddingsResponse(t, w, len(req.Input), 3)
 	}))
 	t.Cleanup(oldServer.Close)
-	writeEmbeddingsTestConfig(t, dir, oldServer.URL+"/v1")
+	clitest.WriteEmbeddingsTestConfig(t, dir, oldServer.URL+"/v1")
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -57,25 +60,25 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	t.Cleanup(func() { unblockOnce.Do(func() { close(unblock) }); assert.NoError(t, owner.Close()) })
-	ln, port := listenLoopback(t)
+	ln, port := clitest.ListenLoopback(t)
 	cfg.Host, cfg.Port = "127.0.0.1", port
 	handler := server.New(cfg, database, nil, owner.ServerOptions()...).Handler()
 	var once sync.Once
-	startTestServer(t, ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	clitest.StartTestServer(t, ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/embeddings/status" && r.URL.Query().Get("store") == "recall" {
 			once.Do(func() { assert.NoError(t, owner.Manager("").StartBuild(vector.BuildRequest{})) })
 		}
 		handler.ServeHTTP(w, r)
 	}))
-	writeDaemonRuntimeForTest(t, dir, "127.0.0.1", port, "test", false)
+	runtimetest.WriteDaemonRuntime(t, dir, "127.0.0.1", port, "test", false)
 	restartErr := errors.New("restart stopped for test")
 	oldRestart := restartEmbeddingsDaemon
 	restartEmbeddingsDaemon = func(context.Context, io.Writer) error { return restartErr }
 	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
-	newEndpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
+	newEndpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
 	result := make(chan error, 1)
 	const waitMessage = "Waiting for the current embedding build or setup to finish"
-	var output syncBuffer
+	var output clitest.SyncBuffer
 	go func() {
 		result <- runEmbeddingsSwitch(t.Context(), &output, newEndpoint, "new-model", 3, "", "", false)
 	}()
@@ -103,19 +106,19 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 }
 
 func TestSwitchDrainBlocksBuildsUntilCanceled(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
-	writeEmbeddingsTestConfig(t, dir, endpoint)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
+	endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
+	clitest.WriteEmbeddingsTestConfig(t, dir, endpoint)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, owner.Close()) })
-	ln, port := listenLoopback(t)
+	ln, port := clitest.ListenLoopback(t)
 	cfg.Host, cfg.Port = "127.0.0.1", port
-	srv := startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+	srv := clitest.StartTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
 	client := embeddingsDaemonClient{baseURL: srv.URL}
 	release, err := client.pauseBuilds(t.Context(), io.Discard, nil)
 	require.NoError(t, err)
@@ -134,10 +137,10 @@ func TestSwitchDrainBlocksBuildsUntilCanceled(t *testing.T) {
 }
 
 func TestSwitchDrainStaysClosedDuringShutdown(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	endpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
-	writeEmbeddingsTestConfig(t, dir, endpoint)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
+	endpoint := clitest.NewEmbeddingsStubServer(t, 3).URL + "/v1"
+	clitest.WriteEmbeddingsTestConfig(t, dir, endpoint)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -146,9 +149,9 @@ func TestSwitchDrainStaysClosedDuringShutdown(t *testing.T) {
 	owner, err := newLiveVectorServing(ctx, cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, owner.Close()) })
-	ln, port := listenLoopback(t)
+	ln, port := clitest.ListenLoopback(t)
 	cfg.Host, cfg.Port = "127.0.0.1", port
-	srv := startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+	srv := clitest.StartTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
 	requestCtx, stopRequest := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(stopRequest)
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, srv.URL+"/api/v1/embeddings/switch-drain", nil)
@@ -179,7 +182,7 @@ func TestSwitchDrainWithoutVectorManagersHoldsDirectBuildLockUntilShutdown(t *te
 	}
 	t.Cleanup(func() { assert.NoError(t, owner.Close()) })
 
-	held, err := tryAcquireNamedLock(dir, vectorsWriteLockFile)
+	held, err := runtimestate.TryAcquireNamedLock(dir, runtimestate.VectorsWriteLockFile)
 	require.NoError(t, err)
 
 	waiting := make(chan struct{}, 1)
@@ -213,19 +216,19 @@ func TestSwitchDrainWithoutVectorManagersHoldsDirectBuildLockUntilShutdown(t *te
 	}
 	require.NoError(t, paused.err)
 	require.NotNil(t, paused.release)
-	_, err = tryAcquireNamedLock(dir, vectorsWriteLockFile)
+	_, err = runtimestate.TryAcquireNamedLock(dir, runtimestate.VectorsWriteLockFile)
 	require.ErrorContains(t, err, "held by another process")
 
 	require.NoError(t, owner.Close())
-	lock, err := tryAcquireNamedLock(dir, vectorsWriteLockFile)
+	lock, err := runtimestate.TryAcquireNamedLock(dir, runtimestate.VectorsWriteLockFile)
 	require.NoError(t, err, "daemon shutdown must release the switch lock")
 	require.NoError(t, lock.Close())
 	paused.release()
 }
 
 func TestSharedChoiceStartsIndexing(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -240,7 +243,7 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		writeEmbeddingsResponse(t, w, len(request.Input), 384)
+		clitest.WriteEmbeddingsResponse(t, w, len(request.Input), 384)
 		select {
 		case encoded <- struct{}{}:
 		default:
@@ -275,11 +278,11 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, saved.Vector.Enabled)
 	owner.Manager("").Wait()
-	ln, port := listenLoopback(t)
+	ln, port := clitest.ListenLoopback(t)
 	cfg.Host, cfg.Port = "127.0.0.1", port
-	startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
-	writeDaemonRuntimeForTest(t, dir, "127.0.0.1", port, "test", false)
-	out, err := executeCommand(newRootCommand(), "index", "embeddings", "build", "--repair-invalid")
+	clitest.StartTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+	runtimetest.WriteDaemonRuntime(t, dir, "127.0.0.1", port, "test", false)
+	out, err := clitest.ExecuteCommand(newRootCommand(), "index", "embeddings", "build", "--repair-invalid")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "Repair")
 }
@@ -294,10 +297,10 @@ func TestSharedChoiceWithNomicRecipe(t *testing.T) {
 		{"Nomic recipe with only Granite installed", "[vector.embeddings]\ndimension = 768\n", embedlocal.Granite30MModel, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
+			clitest.SetTestHome(t, t.TempDir())
+			dir := clitest.DataDir(t)
 			if tc.config != "" {
-				writeTestConfig(t, dir, tc.config)
+				clitest.WriteTestConfig(t, dir, tc.config)
 			}
 			require.NoError(t, embedlocal.RecordChoice())
 			cfg, err := config.LoadReadOnly()
@@ -346,10 +349,10 @@ func TestSharedChoiceRespectsSettings(t *testing.T) {
 	}})
 	for _, v := range variants {
 		t.Run(v.name, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
+			clitest.SetTestHome(t, t.TempDir())
+			dir := clitest.DataDir(t)
 			if v.raw != "" {
-				writeTestConfig(t, dir, v.raw)
+				clitest.WriteTestConfig(t, dir, v.raw)
 			}
 			require.NoError(t, v.record(t.Context()))
 			cfg, err := config.LoadReadOnly()
@@ -371,8 +374,8 @@ func recordAgentsViewServer(ctx context.Context) error {
 }
 
 func TestSharedServerStartsIndexing(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -390,7 +393,7 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 		}
 		// A server like text-embedding-3-small returns its default size without this.
 		assert.Equal(t, 4, request.Dimensions)
-		writeEmbeddingsResponse(t, w, len(request.Input), 4)
+		clitest.WriteEmbeddingsResponse(t, w, len(request.Input), 4)
 		select {
 		case encoded <- request.Model:
 		default:
@@ -439,9 +442,9 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 	}
 	assert.Eventually(t, func() bool { return maps.Equal(want, states()) }, 45*time.Second, 50*time.Millisecond)
 	assert.Equal(t, want, states())
-	ln, port := listenLoopback(t)
+	ln, port := clitest.ListenLoopback(t)
 	cfg.Host, cfg.Port = "127.0.0.1", port
-	ts := startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+	ts := clitest.StartTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
 	var result vector.BuildStatus
 	require.NoError(t, json.Unmarshal(embeddingRequest(t, ts.Client(), ts.URL, "GET", "/api/v1/embeddings/status", "application/json", strings.NewReader(""), 200), &result))
 	require.NotNil(t, result.Setup)
@@ -449,8 +452,8 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 }
 
 func TestUnreadableSharedServerFallsBackToBuiltInChoice(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, embedlocal.RecordChoice())
 	shared, err := embedlocal.DefaultDir()
 	require.NoError(t, err)
@@ -474,8 +477,8 @@ func TestUnreadableSharedServerFallsBackToBuiltInChoice(t *testing.T) {
 }
 
 func TestSharedServerStatusNamesOllamaPort(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	clitest.DataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	candidate, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "http://127.0.0.1:11434/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}})
@@ -504,8 +507,8 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 	}
 	resolve := func(t *testing.T, recorded int, state *stubState) config.VectorEmbeddingsConfig {
 		t.Helper()
-		setTestHome(t, t.TempDir())
-		dir := testDataDir(t)
+		clitest.SetTestHome(t, t.TempDir())
+		dir := clitest.DataDir(t)
 		stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var request struct {
 				Dimensions int      `json:"dimensions"`
@@ -531,7 +534,7 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 				}
 				return
 			}
-			writeEmbeddingsResponse(t, w, len(request.Input), int(state.size.Load()))
+			clitest.WriteEmbeddingsResponse(t, w, len(request.Input), int(state.size.Load()))
 		}))
 		t.Cleanup(stub.Close)
 		require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: recorded, Apps: []string{sharedServerApp}}))
@@ -617,7 +620,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 			name: "write lock held",
 			start: func(t *testing.T, dir string, cfg config.Config, database *db.DB) (*liveVectorServing, func()) {
 				t.Helper()
-				held, err := tryAcquireNamedLock(dir, vectorsWriteLockFile)
+				held, err := runtimestate.TryAcquireNamedLock(dir, runtimestate.VectorsWriteLockFile)
 				require.NoError(t, err)
 				owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 				require.NoError(t, err)
@@ -651,8 +654,8 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
+			clitest.SetTestHome(t, t.TempDir())
+			dir := clitest.DataDir(t)
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -664,7 +667,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				writeEmbeddingsResponse(t, w, len(request.Input), 4)
+				clitest.WriteEmbeddingsResponse(t, w, len(request.Input), 4)
 			}))
 			defer stub.Close()
 			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
@@ -697,9 +700,9 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 }
 
 func TestSharedChoiceExpandsIndexPath(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	writeTestConfig(t, dir, "[vector]\ndb_path = '~/vectors.db'\n")
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
+	clitest.WriteTestConfig(t, dir, "[vector]\ndb_path = '~/vectors.db'\n")
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	candidate, eligible, err := cfg.SharedVectorSetup(nil)
@@ -718,8 +721,8 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 	})
 	for _, recipe := range []string{"fresh", "automatic", "nomic", "changed-provider", "implicit-nomic", "implicit-nomic-installed"} {
 		t.Run(recipe, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
+			clitest.SetTestHome(t, t.TempDir())
+			dir := clitest.DataDir(t)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 			dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "reuse database connections")})
 			building, resume := make(chan struct{}), make(chan struct{})
@@ -752,7 +755,7 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 					}
 				}
 				encoded.Add(int64(len(request.Input)))
-				writeEmbeddingsResponse(t, w, len(request.Input), dimension)
+				clitest.WriteEmbeddingsResponse(t, w, len(request.Input), dimension)
 			}))
 			defer stub.Close()
 			cfg, err := config.Default()
@@ -850,10 +853,10 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 			owner, err := newLiveVectorServing(t.Context(), cfg, database, idle, func() (config.Config, error) { reloads.Add(1); return config.LoadReadOnly() })
 			require.NoError(t, err)
 			defer func() { require.NoError(t, owner.Close()) }()
-			ln, port := listenLoopback(t)
+			ln, port := clitest.ListenLoopback(t)
 			cfg.Host, cfg.Port = "127.0.0.1", port
 			options := append(owner.ServerOptions(), server.WithBaseContext(t.Context()))
-			ts := startTestServer(t, ln, server.New(cfg, database, nil, options...).Handler())
+			ts := clitest.StartTestServer(t, ln, server.New(cfg, database, nil, options...).Handler())
 			request := func(method, path, body string, wantStatus int) []byte {
 				return embeddingRequest(t, ts.Client(), ts.URL, method, path, "application/json", strings.NewReader(body), wantStatus)
 			}
@@ -957,14 +960,14 @@ func TestLiveEmbeddingsSetupStatusAndExportDuringWriteLockRetry(t *testing.T) {
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint = oldInspect, oldEndpoint
 	})
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[vector]\nenabled = false\n"), 0o600))
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	buildTestVectorsDB(t, cfg)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	held, err := tryAcquireNamedLock(dir, vectorsWriteLockFile)
+	held, err := runtimestate.TryAcquireNamedLock(dir, runtimestate.VectorsWriteLockFile)
 	require.NoError(t, err)
 	releaseHeld := sync.OnceFunc(func() { require.NoError(t, held.Close()) })
 	defer releaseHeld()
@@ -990,9 +993,9 @@ func TestLiveEmbeddingsSetupStatusAndExportDuringWriteLockRetry(t *testing.T) {
 	})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
-	ln, port := listenLoopback(t)
+	ln, port := clitest.ListenLoopback(t)
 	cfg.Host, cfg.Port = "127.0.0.1", port
-	ts := startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+	ts := clitest.StartTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
 	embeddingRequest(t, ts.Client(), ts.URL, "POST", "/api/v1/embeddings/setup", "application/json", strings.NewReader(`{}`), 202)
 	// Activation probes the model after reloading config. Wait for that probe
 	// so it cannot change the count while we check that status adds no probes.
@@ -1022,7 +1025,7 @@ func TestLiveEmbeddingsSetupStatusAndExportDuringWriteLockRetry(t *testing.T) {
 	movedPath := filepath.Join(t.TempDir(), "moved.db")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), fmt.Appendf(nil, "[vector]\nenabled = true\ndb_path = %q\n", movedPath), 0o600))
 	releaseHeld()
-	writeDaemonRuntimeForTest(t, dir, "127.0.0.1", port, "test", false)
+	runtimetest.WriteDaemonRuntime(t, dir, "127.0.0.1", port, "test", false)
 	var out strings.Builder
 	require.NoError(t, runEmbeddingsBuild(t.Context(), &out, strings.NewReader("yes\n"), EmbeddingsBuildOptions{}))
 	assert.NotContains(t, out.String(), "[y/N]")
@@ -1046,8 +1049,8 @@ func TestLiveEmbeddingsSetupProgress(t *testing.T) {
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings = oldInspect, oldEndpoint, oldInstall
 	})
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -1093,15 +1096,15 @@ func embeddingRequest(t *testing.T, client *http.Client, base, method, path, con
 func TestLiveEmbeddingsSetupFailures(t *testing.T) {
 	for _, failure := range []string{"already enabled", "configured provider", "invalid TOML", "model inspection", "config read"} {
 		t.Run(failure, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
+			clitest.SetTestHome(t, t.TempDir())
+			dir := clitest.DataDir(t)
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 			inspectionError := errors.New("model status unavailable")
 			switch failure {
 			case "already enabled":
-				writeTestConfig(t, dir, "[vector]\nenabled=true\n")
+				clitest.WriteTestConfig(t, dir, "[vector]\nenabled=true\n")
 				cfg, err = config.LoadReadOnly()
 				require.NoError(t, err)
 				oldInspect, oldEndpoint := inspectLocalEmbeddings, localEmbeddingEndpoint
@@ -1129,10 +1132,10 @@ func TestLiveEmbeddingsSetupFailures(t *testing.T) {
 				owner = liveVectorServingFixture(t, cfg, database, vectorServing{})
 			}
 			if failure == "invalid TOML" {
-				writeTestConfig(t, dir, "[vector\n")
-				ln, port := listenLoopback(t)
+				clitest.WriteTestConfig(t, dir, "[vector\n")
+				ln, port := clitest.ListenLoopback(t)
 				cfg.Host, cfg.Port = "127.0.0.1", port
-				ts := startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+				ts := clitest.StartTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
 				embeddingRequest(t, ts.Client(), ts.URL, "POST", "/api/v1/embeddings/setup", "application/json", strings.NewReader(`{}`), http.StatusBadRequest)
 				return
 			}
@@ -1217,9 +1220,9 @@ func TestEmbeddingsSetupStatusIdentifiesProviders(t *testing.T) {
 
 func TestCLIEmbeddingsSetup(t *testing.T) {
 	t.Run("retry shared server", func(t *testing.T) {
-		setTestHome(t, t.TempDir())
-		dir := testDataDir(t)
-		startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
+		clitest.SetTestHome(t, t.TempDir())
+		dir := clitest.DataDir(t)
+		runtimetest.StartEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
 			"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				io.WriteString(w, `{"setup":{"action":"turn-on","provider":"configured","server":"example.com:8080","error":"index failed"}}`)
@@ -1242,11 +1245,11 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 		{"stale-config", 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
+			clitest.SetTestHome(t, t.TempDir())
+			dir := clitest.DataDir(t)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[vector]\nenabled = false\n"), 0o600))
 			var reads, setupPosts, buildPosts int
-			startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
+			runtimetest.StartEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
 				"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
 					reads++
 					w.Header().Set("Content-Type", "application/json")
@@ -1312,14 +1315,14 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 		{"remote", "ollama", "", "http://other:11434/v1", 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
+			clitest.SetTestHome(t, t.TempDir())
+			dir := clitest.DataDir(t)
 			if tc.provider == "ollama" {
 				raw := fmt.Sprintf("[vector]\nenabled = %t\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n", tc.enabled)
 				if tc.endpoint != "" {
 					raw += fmt.Sprintf("[vector.embeddings.servers.default]\nendpoint='%s'\n", tc.endpoint)
 				}
-				writeTestConfig(t, dir, raw)
+				clitest.WriteTestConfig(t, dir, raw)
 			}
 			var posts, reads int
 			var approved int64
@@ -1354,7 +1357,7 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 					io.WriteString(w, `{"started":true}`)
 				},
 			}
-			startEmbeddingsTestDaemon(t, dir, handlers)
+			runtimetest.StartEmbeddingsTestDaemon(t, dir, handlers)
 			var out strings.Builder
 			err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader(tc.input), EmbeddingsBuildOptions{FullRebuild: tc.flagged, Yes: tc.endpoint != ""})
 			if tc.name == "remote" {
@@ -1388,8 +1391,8 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 		})
 	}
 	t.Run("enabled-built-in-no-confirmation", func(t *testing.T) {
-		setTestHome(t, t.TempDir())
-		dir := testDataDir(t)
+		clitest.SetTestHome(t, t.TempDir())
+		dir := clitest.DataDir(t)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n"), 0o600))
 		oldEndpoint, oldInstall := localEmbeddingEndpoint, installLocalEmbeddings
 		t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings = oldEndpoint, oldInstall })
@@ -1409,7 +1412,7 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 			return embedlocal.Installation{}, nil
 		}
 		var setupPosts int
-		startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
+		runtimetest.StartEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
 			"POST /api/v1/embeddings/build": func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNotImplemented)
 			},
@@ -1442,10 +1445,10 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 		assert.NotContains(t, out.String(), "Downloading approximately")
 	})
 	t.Run("inspection-error", func(t *testing.T) {
-		setTestHome(t, t.TempDir())
-		dir := testDataDir(t)
+		clitest.SetTestHome(t, t.TempDir())
+		dir := clitest.DataDir(t)
 		var posts int
-		startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
+		runtimetest.StartEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
 			"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				io.WriteString(w, `{"setup":{"action":"turn-on","provider":"built-in","error":"cannot inspect model directory"}}`)
@@ -1467,11 +1470,11 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 }
 
 func TestCLIEmbeddingsBuildStartsBeforeStatus(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dir, "http://127.0.0.1:1")
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
+	clitest.WriteEmbeddingsTestConfig(t, dir, "http://127.0.0.1:1")
 	var builds atomic.Int32
-	startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
+	runtimetest.StartEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
 		"POST /api/v1/embeddings/build": func(w http.ResponseWriter, _ *http.Request) {
 			builds.Add(1)
 			w.WriteHeader(http.StatusAccepted)
@@ -1487,9 +1490,9 @@ func TestCLIEmbeddingsBuildStartsBeforeStatus(t *testing.T) {
 }
 
 func TestCLIEmbeddingsSetupRequiresWritableDaemon(t *testing.T) {
-	setTestHome(t, t.TempDir())
+	clitest.SetTestHome(t, t.TempDir())
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[vector]\nenabled = false\n"), 0o600))
 	var out strings.Builder
 	err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader("yes\n"), EmbeddingsBuildOptions{})
@@ -1498,8 +1501,8 @@ func TestCLIEmbeddingsSetupRequiresWritableDaemon(t *testing.T) {
 }
 
 func TestCLIEmbeddingsFreshSetup(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "reuse database connections")})
 	encoder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1514,7 +1517,7 @@ func TestCLIEmbeddingsFreshSetup(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		writeEmbeddingsResponse(t, w, len(request.Input), 384)
+		clitest.WriteEmbeddingsResponse(t, w, len(request.Input), 384)
 	}))
 	t.Cleanup(encoder.Close)
 	oldInspect, oldEndpoint, oldInstall, oldBattery := inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings, onBattery
@@ -1558,19 +1561,19 @@ func TestCLIEmbeddingsFreshSetup(t *testing.T) {
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, owner.Close()) })
-	ln, port := listenLoopback(t)
+	ln, port := clitest.ListenLoopback(t)
 	cfg.Host, cfg.Port = "127.0.0.1", port
-	startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
-	writeDaemonRuntimeForTest(t, dir, "127.0.0.1", port, "test", false)
+	clitest.StartTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+	runtimetest.WriteDaemonRuntime(t, dir, "127.0.0.1", port, "test", false)
 	cmd := newRootCommand()
 	cmd.SetIn(strings.NewReader(""))
-	out, err := executeCommand(cmd, "index", "embeddings", "build")
+	out, err := clitest.ExecuteCommand(cmd, "index", "embeddings", "build")
 	require.NoError(t, err, out)
 	assert.NotContains(t, out, "[y/N]")
 	cfg, err = config.LoadReadOnly()
 	require.NoError(t, err)
 	assert.True(t, cfg.Vector.Enabled)
-	out, err = executeCommand(newRootCommand(), "session", "search", "pooling", "--hybrid", "--include-one-shot", "--json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "session", "search", "pooling", "--hybrid", "--include-one-shot", "--json")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, `"session_id":"session-one"`)
 }

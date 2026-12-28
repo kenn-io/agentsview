@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -23,7 +24,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentUsage, config.ArchiveContentFull} {
 		t.Run(string(policy), func(t *testing.T) {
 			isolateDirectCLISources(t)
-			dir := testDataDir(t)
+			dir := clitest.DataDir(t)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("archive_content = '"+string(policy)+"'\n"), 0o600))
 			root := t.TempDir()
 			source := filepath.Join(root, "2024", "01", "01", "rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
@@ -57,7 +58,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 				return err
 			}))
 			require.NoError(t, database.Close())
-			_, err = executeCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example")
+			_, err = clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example")
 			require.NoError(t, err)
 			database, err = db.OpenWithArchiveContent(t.Context(), path, policy)
 			require.NoError(t, err)
@@ -106,12 +107,12 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 
 func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T) {
 	isolateDirectCLISources(t)
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	database, err := db.Open(t.Context(), filepath.Join(dir, "sessions.db"))
 	require.NoError(t, err)
 	const sessionID = "codebuff:project:1704067200"
 	for id, machine := range map[string]string{
-		sessionID: "oldhost.example", "older-session": "olderhost.example", "peer-session": wideName,
+		sessionID: "oldhost.example", "older-session": "olderhost.example", "peer-session": clitest.WideName,
 	} {
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 			ID: id, Machine: machine, Project: "project", Agent: "codebuff", UserMessageCount: 2,
@@ -127,13 +128,13 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, "oldhost.example", history.Machine)
 	require.NoError(t, database.Close())
-	output, err := executeCommand(newRootCommand(), "db", "adopt-machine", "--list")
+	output, err := clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "--list")
 	require.NoError(t, err)
 	assert.Contains(t, output, "oldhost.example")
-	assertColumnAligned(t, output, "Worktree rules", "0", "0", "0")
-	_, err = executeCommand(newRootCommand(), "db", "adopt-machine", "misspelled.example")
+	clitest.AssertColumnAligned(t, output, "Worktree rules", "0", "0", "0")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "misspelled.example")
 	require.ErrorContains(t, err, "not recorded")
-	_, err = executeCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example", "olderhost.example")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example", "olderhost.example")
 	require.NoError(t, err)
 	database, err = openDB(t.Context(), cfg)
 	require.NoError(t, err)
@@ -145,7 +146,7 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	}
 	peer, err := database.GetSession(t.Context(), "peer-session")
 	require.NoError(t, err)
-	assert.Equal(t, wideName, peer.Machine)
+	assert.Equal(t, clitest.WideName, peer.Machine)
 	resolved, err := resolveBareCodebuffID(t.Context(), service.NewDirectBackend(database, nil), &cfg, "1704067200", "local")
 	require.NoError(t, err)
 	assert.Equal(t, sessionID, resolved)

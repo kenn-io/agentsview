@@ -11,33 +11,36 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/kit/daemon"
 )
 
 func writeClockShiftedRuntimeRecord(
-	t *testing.T, dir string, endpoint testDaemonEndpoint,
+	t *testing.T, dir string, endpoint clitest.DaemonEndpoint,
 ) (string, daemon.RuntimeRecord) {
 	t.Helper()
-	path, err := WriteDaemonRuntime(
+	path, err := runtimestate.WriteDaemonRuntime(
 		dir, endpoint.Host, endpoint.Port, "test", false,
 	)
 	require.NoError(t, err)
-	rec, err := runtimeStore(dir).Read(path)
+	rec, err := runtimestate.RuntimeStore(dir).Read(path)
 	require.NoError(t, err)
 	require.NotEmpty(t, rec.ProcessIdentityV2)
-	createTime, err := strconv.ParseInt(rec.Metadata[runtimeCreateTime], 10, 64)
+	createTime, err := strconv.ParseInt(rec.Metadata[runtimestate.RuntimeCreateTime], 10, 64)
 	require.NoError(t, err)
-	rec.Metadata[runtimeCreateTime] = strconv.FormatInt(createTime+30000, 10)
-	_, err = runtimeStore(dir).Write(rec)
+	rec.Metadata[runtimestate.RuntimeCreateTime] = strconv.FormatInt(createTime+30000, 10)
+	_, err = runtimestate.RuntimeStore(dir).Write(rec)
 	require.NoError(t, err)
 	rec.SourcePath = path
 	return path, rec
 }
 
 func TestDaemonStatusKeepsClockShiftedLiveDaemon(t *testing.T) {
-	dir := runtimeTestDir(t)
-	endpoint := newPingDaemon(t)
+	dir := runtimetest.RuntimeTestDir(t)
+	endpoint := runtimetest.NewPingDaemon(t)
 	path, rec := writeClockShiftedRuntimeRecord(t, dir, endpoint)
 
 	deps := defaultDaemonCommandDeps()
@@ -51,7 +54,7 @@ func TestDaemonStatusKeepsClockShiftedLiveDaemon(t *testing.T) {
 	assert.Contains(t, out.String(), strconv.Itoa(rec.PID))
 	assert.FileExists(t, path)
 
-	rt := FindDaemonRuntime(t.Context(), dir)
+	rt := runtimestate.FindDaemonRuntime(t.Context(), dir)
 	require.NotNil(t, rt)
 	assert.Equal(t, rec.PID, rt.Record.PID)
 }
@@ -65,7 +68,7 @@ func TestClockShiftedRuntimeRecordStaysVisibleToDiscovery(t *testing.T) {
 			name: "find daemon",
 			check: func(t *testing.T, dir string, rec daemon.RuntimeRecord) {
 				t.Helper()
-				rt := FindDaemonRuntime(t.Context(), dir)
+				rt := runtimestate.FindDaemonRuntime(t.Context(), dir)
 				require.NotNil(t, rt)
 				assert.Equal(t, rec.PID, rt.Record.PID)
 			},
@@ -74,10 +77,10 @@ func TestClockShiftedRuntimeRecordStaysVisibleToDiscovery(t *testing.T) {
 			name: "find incompatible daemon",
 			check: func(t *testing.T, dir string, rec daemon.RuntimeRecord) {
 				t.Helper()
-				rec.Metadata[runtimeAPIVersion] = "0"
-				_, err := runtimeStore(dir).Write(rec)
+				rec.Metadata[runtimestate.RuntimeAPIVersion] = "0"
+				_, err := runtimestate.RuntimeStore(dir).Write(rec)
 				require.NoError(t, err)
-				rt, err := FindIncompatibleDaemonRuntime(t.Context(), dir)
+				rt, err := runtimestate.FindIncompatibleDaemonRuntime(t.Context(), dir)
 				require.Error(t, err)
 				require.NotNil(t, rt)
 				assert.Equal(t, rec.PID, rt.Record.PID)
@@ -87,7 +90,7 @@ func TestClockShiftedRuntimeRecordStaysVisibleToDiscovery(t *testing.T) {
 			name: "writable records",
 			check: func(t *testing.T, dir string, rec daemon.RuntimeRecord) {
 				t.Helper()
-				records, err := writableDaemonRecordsFromStore(runtimeStore(dir))
+				records, err := runtimestate.WritableDaemonRecordsFromStore(runtimestate.RuntimeStore(dir))
 				require.NoError(t, err)
 				require.Len(t, records, 1)
 				assert.Equal(t, rec.PID, records[0].PID)
@@ -98,8 +101,8 @@ func TestClockShiftedRuntimeRecordStaysVisibleToDiscovery(t *testing.T) {
 			check: func(t *testing.T, _ string, rec daemon.RuntimeRecord) {
 				t.Helper()
 				resolved := false
-				records, fallback := writableDaemonRecordsWithFallback(
-					[]daemon.RuntimeRecord{rec}, func() *DaemonRuntime {
+				records, fallback := runtimestate.WritableDaemonRecordsWithFallback(
+					[]daemon.RuntimeRecord{rec}, func() *runtimestate.DaemonRuntime {
 						resolved = true
 						return nil
 					},
@@ -114,22 +117,22 @@ func TestClockShiftedRuntimeRecordStaysVisibleToDiscovery(t *testing.T) {
 			name: "live daemon",
 			check: func(t *testing.T, dir string, _ daemon.RuntimeRecord) {
 				t.Helper()
-				assert.True(t, hasLiveDaemonRuntime(t.Context(), dir))
+				assert.True(t, runtimestate.HasLiveDaemonRuntime(t.Context(), dir))
 			},
 		},
 		{
 			name: "live writable daemon",
 			check: func(t *testing.T, dir string, _ daemon.RuntimeRecord) {
 				t.Helper()
-				assert.True(t, hasLiveWritableDaemonRuntime(t.Context(), dir))
+				assert.True(t, runtimestate.HasLiveWritableDaemonRuntime(t.Context(), dir))
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := runtimeTestDir(t)
-			endpoint := newPingDaemon(t)
+			dir := runtimetest.RuntimeTestDir(t)
+			endpoint := runtimetest.NewPingDaemon(t)
 			_, rec := writeClockShiftedRuntimeRecord(t, dir, endpoint)
 			tt.check(t, dir, rec)
 		})
@@ -137,11 +140,11 @@ func TestClockShiftedRuntimeRecordStaysVisibleToDiscovery(t *testing.T) {
 }
 
 func TestPresentInvalidV2PreservesRuntimeRecord(t *testing.T) {
-	dir := runtimeTestDir(t)
-	endpoint := newPingDaemon(t)
+	dir := runtimetest.RuntimeTestDir(t)
+	endpoint := runtimetest.NewPingDaemon(t)
 	path, rec := writeClockShiftedRuntimeRecord(t, dir, endpoint)
 	rec.ProcessIdentityV2 = "future-v1:12345"
-	_, err := runtimeStore(dir).Write(rec)
+	_, err := runtimestate.RuntimeStore(dir).Write(rec)
 	require.NoError(t, err)
 
 	records, err := daemonStatusRecords(t.Context(), dir, "")
@@ -150,7 +153,7 @@ func TestPresentInvalidV2PreservesRuntimeRecord(t *testing.T) {
 	assert.Equal(t, rec.PID, records[0].PID)
 	assert.FileExists(t, path)
 
-	rt := FindDaemonRuntime(t.Context(), dir)
+	rt := runtimestate.FindDaemonRuntime(t.Context(), dir)
 	require.NotNil(t, rt)
 	assert.Equal(t, rec.PID, rt.Record.PID)
 }
@@ -159,16 +162,16 @@ func TestStopTargetConfirmedHungDaemonAfterClockStep(t *testing.T) {
 	t.Parallel()
 	identity, ok := daemon.ReadProcessIdentity(os.Getpid())
 	require.True(t, ok)
-	createTime, ok := processCreateTimeMillis(os.Getpid())
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
 	require.True(t, ok)
 	rec := daemon.RuntimeRecord{
 		PID:               os.Getpid(),
 		Network:           daemon.NetworkTCP,
 		Address:           "127.0.0.1:1",
-		Service:           daemonService,
+		Service:           runtimestate.DaemonService,
 		ProcessIdentityV2: identity,
 		Metadata: map[string]string{
-			runtimeCreateTime: strconv.FormatInt(createTime+30000, 10),
+			runtimestate.RuntimeCreateTime: strconv.FormatInt(createTime+30000, 10),
 		},
 	}
 
@@ -178,19 +181,19 @@ func TestStopTargetConfirmedHungDaemonAfterClockStep(t *testing.T) {
 
 func TestStopTargetConfirmedRejectsMismatchedV2(t *testing.T) {
 	t.Parallel()
-	pid := startSleepProcess(t)
+	pid := clitest.StartSleepProcess(t)
 	identity, ok := daemon.ReadProcessIdentity(pid)
 	require.True(t, ok)
-	createTime, ok := processCreateTimeMillis(pid)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(pid)
 	require.True(t, ok)
 	rec := daemon.RuntimeRecord{
 		PID:               pid,
 		Network:           daemon.NetworkTCP,
 		Address:           "127.0.0.1:1",
-		Service:           daemonService,
-		ProcessIdentityV2: mismatchedProcessIdentityForTest(t, identity),
+		Service:           runtimestate.DaemonService,
+		ProcessIdentityV2: clitest.MismatchedProcessIdentity(t, identity),
 		Metadata: map[string]string{
-			runtimeCreateTime: strconv.FormatInt(createTime, 10),
+			runtimestate.RuntimeCreateTime: strconv.FormatInt(createTime, 10),
 		},
 	}
 
@@ -200,12 +203,12 @@ func TestStopTargetConfirmedRejectsMismatchedV2(t *testing.T) {
 
 func TestStopTargetConfirmedMatchingPingRequiresIdentity(t *testing.T) {
 	t.Parallel()
-	endpoint := newPingDaemonWithPID(t, os.Getpid())
+	endpoint := runtimetest.NewPingDaemonWithPID(t, os.Getpid())
 	rec := daemon.RuntimeRecord{
 		PID:               os.Getpid(),
 		Network:           daemon.NetworkTCP,
 		Address:           endpoint.Addr,
-		Service:           daemonService,
+		Service:           runtimestate.DaemonService,
 		ProcessIdentityV2: "future-v1:12345",
 	}
 
@@ -215,53 +218,53 @@ func TestStopTargetConfirmedMatchingPingRequiresIdentity(t *testing.T) {
 }
 
 func TestStopDaemonProcessForceKillsHungDaemonAfterClockStep(t *testing.T) {
-	setStartProbeTickForTest(t, 10*time.Millisecond)
-	dir := runtimeTestDir(t)
-	pid, reaped := startReapedTERMIgnoringProcess(t)
+	runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
+	dir := runtimetest.RuntimeTestDir(t)
+	pid, reaped := clitest.StartReapedTERMIgnoringProcess(t)
 	identity, ok := daemon.ReadProcessIdentity(pid)
 	require.True(t, ok)
-	createTime, ok := processCreateTimeMillis(pid)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(pid)
 	require.True(t, ok)
-	path, err := writeRuntimeRecordForTest(dir, daemon.RuntimeRecord{
+	path, err := runtimetest.WriteRuntimeRecord(dir, daemon.RuntimeRecord{
 		PID:               pid,
 		Network:           daemon.NetworkTCP,
 		Address:           "127.0.0.1:1",
 		ProcessIdentityV2: identity,
 		Metadata: map[string]string{
-			runtimeCreateTime: strconv.FormatInt(createTime+30000, 10),
+			runtimestate.RuntimeCreateTime: strconv.FormatInt(createTime+30000, 10),
 		},
 	})
 	require.NoError(t, err)
 
 	// The grace budget also bounds exit after SIGKILL. Allow the OS time to
 	// schedule the child under race-detector CI load.
-	require.NoError(t, stopDaemonProcess(onlyLiveRuntimeRecord(t, dir), time.Second))
+	require.NoError(t, stopDaemonProcess(runtimetest.OnlyLiveRuntimeRecord(t, dir), time.Second))
 	<-reaped
 	assert.False(t, daemon.ProcessAlive(pid))
 	assert.NoFileExists(t, path)
 }
 
 func TestStopDaemonProcessMismatchedV2DoesNotSignal(t *testing.T) {
-	setStartProbeTickForTest(t, 10*time.Millisecond)
-	dir := runtimeTestDir(t)
-	pid, reaped := startReapedSleepProcess(t)
+	runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
+	dir := runtimetest.RuntimeTestDir(t)
+	pid, reaped := clitest.StartReapedSleepProcess(t)
 	identity, ok := daemon.ReadProcessIdentity(pid)
 	require.True(t, ok)
-	createTime, ok := processCreateTimeMillis(pid)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(pid)
 	require.True(t, ok)
-	mismatched := mismatchedProcessIdentityForTest(t, identity)
-	path, err := writeRuntimeRecordForTest(dir, daemon.RuntimeRecord{
+	mismatched := clitest.MismatchedProcessIdentity(t, identity)
+	path, err := runtimetest.WriteRuntimeRecord(dir, daemon.RuntimeRecord{
 		PID:               pid,
 		Network:           daemon.NetworkTCP,
 		Address:           "127.0.0.1:1",
 		ProcessIdentityV2: mismatched,
 		Metadata: map[string]string{
-			runtimeCreateTime: strconv.FormatInt(createTime, 10),
+			runtimestate.RuntimeCreateTime: strconv.FormatInt(createTime, 10),
 		},
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, stopDaemonProcess(onlyLiveRuntimeRecord(t, dir), 50*time.Millisecond))
+	require.NoError(t, stopDaemonProcess(runtimetest.OnlyLiveRuntimeRecord(t, dir), 50*time.Millisecond))
 	assert.True(t, daemon.ProcessAlive(pid))
 	assert.NoFileExists(t, path)
 	select {
@@ -272,23 +275,23 @@ func TestStopDaemonProcessMismatchedV2DoesNotSignal(t *testing.T) {
 }
 
 func TestStopDaemonProcessUnknownV2DoesNotSignal(t *testing.T) {
-	setStartProbeTickForTest(t, 10*time.Millisecond)
-	dir := runtimeTestDir(t)
-	pid, reaped := startReapedSleepProcess(t)
-	createTime, ok := processCreateTimeMillis(pid)
+	runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
+	dir := runtimetest.RuntimeTestDir(t)
+	pid, reaped := clitest.StartReapedSleepProcess(t)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(pid)
 	require.True(t, ok)
-	path, err := writeRuntimeRecordForTest(dir, daemon.RuntimeRecord{
+	path, err := runtimetest.WriteRuntimeRecord(dir, daemon.RuntimeRecord{
 		PID:               pid,
 		Network:           daemon.NetworkTCP,
 		Address:           "127.0.0.1:1",
 		ProcessIdentityV2: "future-v1:12345",
 		Metadata: map[string]string{
-			runtimeCreateTime: strconv.FormatInt(createTime, 10),
+			runtimestate.RuntimeCreateTime: strconv.FormatInt(createTime, 10),
 		},
 	})
 	require.NoError(t, err)
 
-	err = stopDaemonProcess(onlyLiveRuntimeRecord(t, dir), 50*time.Millisecond)
+	err = stopDaemonProcess(runtimetest.OnlyLiveRuntimeRecord(t, dir), 50*time.Millisecond)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "identity")
 	assert.True(t, daemon.ProcessAlive(pid))
@@ -302,19 +305,19 @@ func TestStopDaemonProcessUnknownV2DoesNotSignal(t *testing.T) {
 
 func TestStartupFallbackStopUsesDaemonIdentity(t *testing.T) {
 	t.Parallel()
-	dir := runtimeTestDir(t)
-	pid := startSleepProcess(t)
-	endpoint := newPingDaemonWithPID(t, pid)
-	createTime, ok := processCreateTimeMillis(pid)
+	dir := runtimetest.RuntimeTestDir(t)
+	pid := clitest.StartSleepProcess(t)
+	endpoint := runtimetest.NewPingDaemonWithPID(t, pid)
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(pid)
 	require.True(t, ok)
-	writeStartupFallbackFixture(
+	runtimetest.WriteStartupFallbackFixture(
 		t, dir, endpoint.Host, endpoint.Port, pid, strconv.FormatInt(createTime, 10),
 	)
 
-	rt := FindWritableDaemonRuntime(t.Context(), dir)
+	rt := runtimestate.FindWritableDaemonRuntime(t.Context(), dir)
 	require.NotNil(t, rt)
 	assert.Equal(t, pid, rt.Record.PID)
 	assert.Empty(t, rt.Record.ProcessIdentity)
 	assert.Empty(t, rt.Record.ProcessIdentityV2)
-	assert.Equal(t, processCreateTimeMatch, runtimeRecordIdentityState(rt.Record))
+	assert.Equal(t, runtimestate.ProcessCreateTimeMatch, runtimestate.RuntimeRecordIdentityState(rt.Record))
 }

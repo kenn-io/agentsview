@@ -16,13 +16,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 func TestExportConversationsMaintenanceAdvice(t *testing.T) {
-	database := seedExportSessionsArchive(t)
+	database := clitest.SeedExportSessionsArchive(t)
 	dir := filepath.Dir(database.Path())
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "alpha-new", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
@@ -36,19 +38,19 @@ func TestExportConversationsMaintenanceAdvice(t *testing.T) {
 		_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()))
 		return err
 	}))
-	runtime := daemonRuntimeFromTestURL(t, startPlanUsageTestDaemon(t, dir, database))
-	writeDaemonRuntimeForTest(t, dir, runtime.Host, runtime.Port, "test", false)
+	runtime := runtimetest.DaemonRuntimeFromTestURL(t, clitest.StartPlanUsageTestDaemon(t, dir, database))
+	runtimetest.WriteDaemonRuntime(t, dir, runtime.Host, runtime.Port, "test", false)
 	require.NoError(t, database.CloseWriter())
 
-	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	_, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 	require.ErrorContains(t, err, "initializing conversation export: archive is read-only while it rebuilds; retry after it finishes")
 
 	database.MarkDataCurrent()
-	_, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	_, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 	require.ErrorContains(t, err, "initializing conversation export: archive is read-only for a maintenance pass; retry after it finishes")
 
 	require.NoError(t, database.ReopenWriter())
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 	require.NoError(t, err)
 	var page struct {
 		Changes []struct {
@@ -66,7 +68,7 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 		"incomplete initialization": `DELETE FROM archive_metadata WHERE key = 'conversation_export_initialized'`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			database := seedExportSessionsArchive(t)
+			database := clitest.SeedExportSessionsArchive(t)
 			path := database.Path()
 			require.NoError(t, database.Close())
 			raw, err := sql.Open("sqlite3", path)
@@ -76,7 +78,7 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 			require.NoError(t, raw.Close())
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)
-			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--format", "json")
+			stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--format", "json")
 			require.NoError(t, err)
 			assert.Empty(t, stderr)
 			document := decodeExportSessionsDocument(t, stdout)
@@ -85,7 +87,7 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 			assert.Equal(t, "alpha-old", document.Sessions[1].ID)
 			if name == "incomplete initialization" {
 				// The message command prepares a cold archive before looking up the message.
-				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db")
+				stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db")
 				require.ErrorIs(t, err, sql.ErrNoRows)
 				assert.Empty(t, stdout)
 				raw, err := sql.Open("sqlite3", path)
@@ -100,19 +102,19 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 				{"export", "conversations", "changes"},
 				{"export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db"},
 			} {
-				stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+				stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)
 				require.Error(t, err)
 				assert.True(t, db.IsSchemaUpgradeRequired(err))
 				assert.Contains(t, err.Error(), "agentsview daemon restart")
 				assert.Empty(t, stdout)
 			}
 			// While another process starts the daemon, the advice is to wait.
-			holdExternalDaemonStartLock(t, filepath.Dir(path))
+			runtimetest.HoldExternalDaemonStartLock(t, filepath.Dir(path))
 			for _, args := range [][]string{
 				{"export", "conversations", "changes"},
 				{"export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db"},
 			} {
-				_, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+				_, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)
 				require.Error(t, err)
 				assert.True(t, db.IsSchemaUpgradeRequired(err))
 				assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
@@ -126,9 +128,9 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 }
 
 func TestConversationExportOpenSchemaUpgradeAdvice(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	path := filepath.Join(dataDir, "sessions.db")
-	require.NoError(t, seedExportSessionsArchiveAt(t, path).Close())
+	require.NoError(t, clitest.SeedExportSessionsArchiveAt(t, path).Close())
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), "DROP INDEX idx_messages_usage_timestamp")
@@ -136,9 +138,9 @@ func TestConversationExportOpenSchemaUpgradeAdvice(t *testing.T) {
 	require.NoError(t, raw.Close())
 	for _, starting := range []bool{false, true} {
 		if starting {
-			holdExternalDaemonStartLock(t, dataDir)
+			runtimetest.HoldExternalDaemonStartLock(t, dataDir)
 		}
-		_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+		_, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 		require.Error(t, err)
 		assert.True(t, db.IsSchemaUpgradeRequired(err))
 		if starting {
@@ -176,18 +178,18 @@ func TestExportConversationsFirstExportBuildsProjection(t *testing.T) {
 		"read-only replica serving": true,
 	} {
 		t.Run(name, func(t *testing.T) {
-			dataDir := testDataDir(t)
+			dataDir := clitest.DataDir(t)
 			if replicaServing {
-				host, port := testPingServer(t)
-				writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(host, port, withRuntimeReadOnly(true)))
+				host, port := runtimetest.PingServer(t)
+				runtimetest.WriteRuntimeRecordFixture(t, dataDir, runtimetest.DaemonRuntimeRecord(host, port, runtimetest.WithRuntimeReadOnly(true)))
 			}
 			assertFirstConversationExportBuildsProjection(t, filepath.Join(dataDir, "sessions.db"))
 		})
 	}
 	t.Run("pending visible backfill", func(t *testing.T) {
-		path := filepath.Join(testDataDir(t), "sessions.db")
+		path := filepath.Join(clitest.DataDir(t), "sessions.db")
 		database := dbtest.OpenTestDBAt(t, path)
-		insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
+		clitest.InsertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
 		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", SourceUUID: "reply", Content: "Saved reply", DialogueText: new("Saved reply")}}))
 		page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
 		require.NoError(t, err)
@@ -207,10 +209,10 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 		require.True(t, daemon.DeferredMaintenancePending())
 		require.NoError(t, daemon.Close())
 		change := page.Changes[0]
-		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", page.DatabaseID, "--revision", change.Revision, "--text-mode", "visible")
+		stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", page.DatabaseID, "--revision", change.Revision, "--text-mode", "visible")
 		require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
 		assert.Empty(t, stdout)
-		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--text-mode", "visible")
+		stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--text-mode", "visible")
 		require.NoError(t, err)
 		var visible db.ConversationExportResult
 		require.NoError(t, json.Unmarshal([]byte(stdout), &visible))
@@ -221,7 +223,7 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 			}
 		}
 		require.NotEmpty(t, revision)
-		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", visible.DatabaseID, "--revision", revision, "--text-mode", "visible")
+		stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", visible.DatabaseID, "--revision", revision, "--text-mode", "visible")
 		require.NoError(t, err)
 		var body db.ConversationMessage
 		require.NoError(t, json.Unmarshal([]byte(stdout), &body))
@@ -233,7 +235,7 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 func assertFirstConversationExportBuildsProjection(t *testing.T, path string) {
 	t.Helper()
 	database := dbtest.OpenTestDBAt(t, path)
-	insertExportSessionsTestSession(t, database, db.Session{
+	clitest.InsertExportSessionsTestSession(t, database, db.Session{
 		ID: "chat", Project: "sample", Machine: "local", Agent: "gemini",
 	})
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
@@ -241,7 +243,7 @@ func assertFirstConversationExportBuildsProjection(t *testing.T, path string) {
 	}}))
 	require.NoError(t, database.Close())
 
-	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
 	var page struct {
@@ -256,20 +258,20 @@ func assertFirstConversationExportBuildsProjection(t *testing.T, path string) {
 	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
 	require.Len(t, page.Changes, 1, "the first export builds the projection and serves it")
 	change := page.Changes[0]
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(),
+	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", change.SessionID, change.MessageID,
 		"--revision", change.Revision, "--database-id", page.DatabaseID)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "Saved reply")
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
+	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"changes":[]`)
 }
 
 func TestExportConversationsEmptyCheckpoint(t *testing.T) {
-	seedExportReportingArchive(t)
+	clitest.SeedExportReportingArchive(t)
 	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
-	stdout, stderr, err := executeExportSessionsCommand(
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRoot(now), "export", "conversations", "changes",
 	)
 	require.NoError(t, err)
@@ -283,7 +285,7 @@ func TestExportConversationsEmptyCheckpoint(t *testing.T) {
 	assert.Equal(t, 1, first.SchemaVersion)
 	require.NotEmpty(t, first.Checkpoint)
 	assert.Empty(t, first.Changes)
-	stdout, stderr, err = executeExportSessionsCommand(
+	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRoot(now), "export", "conversations", "changes",
 		"--checkpoint", first.Checkpoint,
 	)
@@ -299,10 +301,10 @@ func TestExportConversationsEmptyCheckpoint(t *testing.T) {
 }
 
 func TestExportConversationUsagePolicyRejectsStoredBodyBeforeRestart(t *testing.T) {
-	path := filepath.Join(testDataDir(t), "sessions.db")
+	path := filepath.Join(clitest.DataDir(t), "sessions.db")
 	t.Setenv("AGENTSVIEW_ARCHIVE_CONTENT", "full")
 	database := dbtest.OpenTestDBAt(t, path)
-	insertExportSessionsTestSession(t, database, db.Session{
+	clitest.InsertExportSessionsTestSession(t, database, db.Session{
 		ID: "chat", Project: "sample", Machine: "local", Agent: "gemini",
 	})
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
@@ -317,17 +319,17 @@ func TestExportConversationUsagePolicyRejectsStoredBodyBeforeRestart(t *testing.
 		"export", "conversations", "message", change.SessionID, change.MessageID,
 		"--revision", change.Revision, "--database-id", page.DatabaseID,
 	}
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "Saved reply")
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 
 	t.Setenv("AGENTSVIEW_ARCHIVE_CONTENT", "usage")
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), args...)
+	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)
 	require.ErrorIs(t, err, db.ErrArchiveContentExcluded)
 	assert.Empty(t, stdout)
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 	require.NoError(t, err, "text-free change listings remain available")
 	assert.NotContains(t, stdout, "Saved reply")
 	after, err := os.ReadFile(path)
@@ -336,9 +338,9 @@ func TestExportConversationUsagePolicyRejectsStoredBodyBeforeRestart(t *testing.
 }
 
 func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
-	path := filepath.Join(testDataDir(t), "sessions.db")
+	path := filepath.Join(clitest.DataDir(t), "sessions.db")
 	database := dbtest.OpenTestDBAt(t, path)
-	insertExportSessionsTestSession(t, database, db.Session{
+	clitest.InsertExportSessionsTestSession(t, database, db.Session{
 		ID: "conversation-a", Project: "project-a", Machine: "local", Agent: "claude",
 		MessageCount: 2, UserMessageCount: 2,
 	})
@@ -348,7 +350,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	}
 	require.NoError(t, database.InsertMessages(t.Context(), rows))
 
-	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(),
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "changes", "--limit", "1")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
@@ -368,7 +370,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 		if page.NextCursor == "" {
 			break
 		}
-		stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
+		stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(),
 			"export", "conversations", "changes", "--cursor", page.NextCursor, "--limit", "1")
 		require.NoError(t, err)
 		assert.Empty(t, stderr)
@@ -380,7 +382,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	require.NotEmpty(t, page.Checkpoint)
 	checkpoint := page.Checkpoint
 
-	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
+	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", first.Revision, "--database-id", page.DatabaseID, "--max-bytes", "4")
 	require.NoError(t, err)
@@ -391,7 +393,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	assert.Equal(t, "αβ", *body.Text)
 	assert.EqualValues(t, 4, body.NextOffset)
 	assert.EqualValues(t, 6, body.TextBytes)
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(),
+	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", first.Revision, "--database-id", page.DatabaseID, "--offset", "4", "--max-bytes", "4")
 	require.NoError(t, err)
@@ -402,14 +404,14 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 
 	rows[0].Content = "corrected"
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "conversation-a", rows))
-	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
+	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", first.Revision, "--database-id", page.DatabaseID)
 	require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
 	assert.Equal(t, 5, cli.ExitCode(err))
 	assert.Contains(t, stderr, `"error":"revision_changed"`)
 	assert.Empty(t, stdout, "stale reads must not return newer text under an old revision")
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(),
+	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "changes", "--checkpoint", checkpoint)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
@@ -417,7 +419,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	assert.Equal(t, first.MessageID, page.Changes[0].MessageID)
 	assert.NotEqual(t, first.Revision, page.Changes[0].Revision)
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "conversation-a", rows[1:]))
-	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
+	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", page.Changes[0].Revision, "--database-id", page.DatabaseID)
 	require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
@@ -429,20 +431,20 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	// revision-pinned body request from the previous database.
 	previousDatabaseID := page.DatabaseID
 	require.NoError(t, database.SetDatabaseIDForTest(t.Context(), "replacement-generation"))
-	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
+	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "changes", "--checkpoint", page.Checkpoint)
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, `"error":"reconciliation_required"`)
-	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
+	stdout, stderr, err = clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", page.Changes[0].Revision, "--database-id", previousDatabaseID)
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, `"error":"reconciliation_required"`)
 	require.NoError(t, database.Close())
-	promoteScopedUpgradeForTest(t, path)
-	whole, wholeErr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "conversation-a")
+	clitest.PromoteScopedUpgrade(t, path)
+	whole, wholeErr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "conversation-a")
 	require.NoError(t, err)
 	assert.Empty(t, wholeErr)
 	assert.Contains(t, whole, "αβγ")

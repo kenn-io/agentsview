@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -71,10 +72,10 @@ func TestDeferredStartupOpensWatcherDispatchDuringSync(t *testing.T) {
 func TestRunDeferredStartupSyncFallbackPerformsSkippedSync(t *testing.T) {
 	for _, firstImport := range []bool{false, true} {
 		t.Run(fmt.Sprintf("first-import-%t", firstImport), func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 			reconciled := make(chan struct{}, 1)
-			emitter := &scopedEmitter{scopes: make(chan string, 100)}
+			emitter := &clitest.ScopedEmitter{Scopes: make(chan string, 100)}
 			engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
 				AgentDirs: cfg.AgentDirs, Machine: "local", Emitter: emitter,
 				DeferStartupMaintenance: true,
@@ -87,8 +88,8 @@ func TestRunDeferredStartupSyncFallbackPerformsSkippedSync(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, ran)
 			found := false
-			for len(emitter.scopes) > 0 {
-				if <-emitter.scopes == "sessions" {
+			for len(emitter.Scopes) > 0 {
+				if <-emitter.Scopes == "sessions" {
 					found = true
 				}
 			}
@@ -136,7 +137,7 @@ func TestRunDeferredStartupSyncFallbackSkipsWhenAlreadyReconciled(t *testing.T) 
 // worker arm mirrors it with RecordStartupReconciled.
 func TestForegroundSyncRunnerReconcilesStartup(t *testing.T) {
 	t.Parallel()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	opened := make(chan struct{}, 1)
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{

@@ -20,6 +20,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -38,11 +40,11 @@ const (
 )
 
 func TestExportHourMatchesExactCanonicalDayElement(t *testing.T) {
-	seedExportReportingArchive(t)
+	clitest.SeedExportReportingArchive(t)
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
 	root := newExportReportingTestRoot(now)
 
-	dayOut, stderr, err := executeExportSessionsCommand(
+	dayOut, stderr, err := clitest.ExecuteExportSessionsCommand(
 		root, "export", "day", "2026-07-28",
 	)
 	require.NoError(t, err)
@@ -50,7 +52,7 @@ func TestExportHourMatchesExactCanonicalDayElement(t *testing.T) {
 	var day export.ReportingDay
 	require.NoError(t, json.Unmarshal([]byte(dayOut), &day))
 
-	hourOut, stderr, err := executeExportSessionsCommand(
+	hourOut, stderr, err := clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRoot(now),
 		"export", "hour", "2026-07-28-10",
 	)
@@ -66,10 +68,10 @@ func TestExportHourMatchesExactCanonicalDayElement(t *testing.T) {
 }
 
 func TestExportDayCurrentDateContainsOnlyClosedHours(t *testing.T) {
-	seedExportReportingArchive(t)
+	clitest.SeedExportReportingArchive(t)
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
 
-	stdout, stderr, err := executeExportSessionsCommand(
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRoot(now),
 		"export", "day", "2026-07-29",
 	)
@@ -84,7 +86,7 @@ func TestExportDayCurrentDateContainsOnlyClosedHours(t *testing.T) {
 }
 
 func TestExportMarkedDayRefresh(t *testing.T) {
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "folder-session", Project: "notes", Machine: "local", Agent: "codex", StartCwd: "/home/example", StartedAt: dbtest.Ptr("2026-07-28T12:00:00Z"), EndedAt: dbtest.Ptr("2026-07-28T12:01:00Z")}))
@@ -94,7 +96,7 @@ func TestExportMarkedDayRefresh(t *testing.T) {
 	args := []string{"--schema-version", "9", "--by-machine", "--mark-start-folder", "/home/example", "--mark-start-folder", "/other/example"}
 	run := func(t *testing.T, command ...string) string {
 		t.Helper()
-		stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), append(command, args...)...)
+		stdout, _, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now), append(command, args...)...)
 		require.NoError(t, err)
 		return stdout
 	}
@@ -116,7 +118,7 @@ func TestExportMarkedDayRefresh(t *testing.T) {
 }
 
 func TestExportHourRejectsOpenAndMalformedPeriods(t *testing.T) {
-	seedExportReportingArchive(t)
+	clitest.SeedExportReportingArchive(t)
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
 	for _, period := range []string{
 		"2026-07-29-14",
@@ -126,7 +128,7 @@ func TestExportHourRejectsOpenAndMalformedPeriods(t *testing.T) {
 		"2026-02-30-13",
 	} {
 		t.Run(period, func(t *testing.T) {
-			stdout, stderr, err := executeExportSessionsCommand(
+			stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 				newExportReportingTestRoot(now),
 				"export", "hour", period,
 			)
@@ -138,10 +140,10 @@ func TestExportHourRejectsOpenAndMalformedPeriods(t *testing.T) {
 }
 
 func TestExportDigestReturnsOrderedMultiDateRange(t *testing.T) {
-	seedExportReportingArchive(t)
+	clitest.SeedExportReportingArchive(t)
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
 
-	stdout, stderr, err := executeExportSessionsCommand(
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRoot(now),
 		"export", "digest",
 		"--from", "2026-07-27",
@@ -164,7 +166,7 @@ func TestExportDigestReturnsOrderedMultiDateRange(t *testing.T) {
 	assert.Empty(t, digest.Days[2].DayDigest)
 	assert.Len(t, digest.Days[2].HourDigests, 14)
 	for i, date := range []string{"2026-07-27", "2026-07-28", "2026-07-29"} {
-		dayOut, dayStderr, err := executeExportSessionsCommand(
+		dayOut, dayStderr, err := clitest.ExecuteExportSessionsCommand(
 			newExportReportingTestRoot(now), "export", "day", date,
 		)
 		require.NoError(t, err)
@@ -176,9 +178,9 @@ func TestExportDigestReturnsOrderedMultiDateRange(t *testing.T) {
 }
 
 func TestExportDigestRejectsReversedRange(t *testing.T) {
-	seedExportReportingArchive(t)
+	clitest.SeedExportReportingArchive(t)
 
-	stdout, stderr, err := executeExportSessionsCommand(
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRoot(
 			time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC),
 		),
@@ -203,7 +205,7 @@ func TestExportDigestRejects32DateRangeBeforeOpen(t *testing.T) {
 			return nil, func() {}, errors.New("unexpected database open")
 		},
 	}
-	stdout, stderr, err := executeExportSessionsCommand(
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRootWithDeps(deps),
 		"export", "digest", "--from", "2026-07-01", "--to", "2026-08-01",
 	)
@@ -215,7 +217,7 @@ func TestExportDigestRejects32DateRangeBeforeOpen(t *testing.T) {
 }
 
 func TestExportReportingSchemaVersions(t *testing.T) {
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	require.NoError(t, database.Close())
@@ -244,7 +246,7 @@ func TestExportReportingSchemaVersions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defaultOut, defaultErrOut, err := executeExportSessionsCommand(
+			defaultOut, defaultErrOut, err := clitest.ExecuteExportSessionsCommand(
 				newExportReportingTestRoot(now), tt.common...,
 			)
 			require.NoError(t, err)
@@ -252,7 +254,7 @@ func TestExportReportingSchemaVersions(t *testing.T) {
 
 			currentArgs := append([]string(nil), tt.common...)
 			currentArgs = append(currentArgs, "--schema-version", "3")
-			currentOut, currentErrOut, err := executeExportSessionsCommand(
+			currentOut, currentErrOut, err := clitest.ExecuteExportSessionsCommand(
 				newExportReportingTestRoot(now), currentArgs...,
 			)
 			require.NoError(t, err)
@@ -260,7 +262,7 @@ func TestExportReportingSchemaVersions(t *testing.T) {
 			assert.Equal(t, defaultOut, currentOut)
 			assert.Contains(t, currentOut, `"schema_version":3`)
 			touchArgs := append(append([]string(nil), tt.common...), "--schema-version", "8", "--by-machine")
-			touchOut, touchErrOut, err := executeExportSessionsCommand(newExportReportingTestRoot(now), touchArgs...)
+			touchOut, touchErrOut, err := clitest.ExecuteExportSessionsCommand(newExportReportingTestRoot(now), touchArgs...)
 			require.NoError(t, err)
 			assert.Empty(t, touchErrOut)
 			assert.Contains(t, touchOut, `"schema_version":8`)
@@ -286,7 +288,7 @@ func TestExportReportingSchemaVersionRejectsBeforeOpen(t *testing.T) {
 					},
 				}
 				versionArgs := append(append([]string(nil), args...), "--schema-version", strconv.Itoa(version))
-				stdout, stderr, err := executeExportSessionsCommand(
+				stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 					newExportReportingTestRootWithDeps(deps), versionArgs...,
 				)
 				require.EqualError(t, err, fmt.Sprintf("unsupported reporting schema version %d", version))
@@ -299,10 +301,10 @@ func TestExportReportingSchemaVersionRejectsBeforeOpen(t *testing.T) {
 }
 
 func TestExportReportingRequiresExistingArchiveWithoutCreatingOne(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	dbPath := filepath.Join(dataDir, "sessions.db")
 
-	stdout, stderr, err := executeExportSessionsCommand(
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRoot(
 			time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC),
 		),
@@ -315,17 +317,17 @@ func TestExportReportingRequiresExistingArchiveWithoutCreatingOne(t *testing.T) 
 }
 
 func TestExportReportingRunsWhileWriteOwnerLockHeld(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, database.Close())
-	promoteScopedUpgradeForTest(t, filepath.Join(dataDir, "sessions.db"))
-	holdWriteOwnerLockForTest(t, dataDir)
+	clitest.PromoteScopedUpgrade(t, filepath.Join(dataDir, "sessions.db"))
+	runtimetest.HoldWriteOwnerLock(t, dataDir)
 
 	for _, args := range [][]string{
 		{"export", "day", "2026-07-28"},
 		{"export", "range"},
 	} {
-		stdout, stderr, err := executeExportSessionsCommand(
+		stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 			newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)), args...,
 		)
 		require.NoError(t, err)
@@ -336,9 +338,9 @@ func TestExportReportingRunsWhileWriteOwnerLockHeld(t *testing.T) {
 }
 
 func TestExportReportingFallbackPricingOnUnseededArchive(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	model := exactFallbackPricedModel(t)
+	model := clitest.ExactFallbackPricedModel(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID:               "fixture-fallback-priced",
 		Machine:          "fixture-machine",
@@ -375,7 +377,7 @@ func TestExportReportingFallbackPricingOnUnseededArchive(t *testing.T) {
 	assert.False(t, seeded)
 	require.NoError(t, database.Close())
 
-	stdout, stderr, err := executeExportSessionsCommand(
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRoot(
 			time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC),
 		),
@@ -393,12 +395,12 @@ func TestExportReportingFallbackPricingOnUnseededArchive(t *testing.T) {
 func TestExportReportingSnapshotStoredPricingOverridesInstalledFallback(
 	t *testing.T,
 ) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	t.Cleanup(func() {
 		require.NoError(t, database.Close())
 	})
-	model := exactFallbackPricedModel(t)
+	model := clitest.ExactFallbackPricedModel(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID:               "fixture-snapshot-pricing",
 		Machine:          "fixture-machine",
@@ -454,7 +456,7 @@ func TestExportReportingSnapshotStoredPricingOverridesInstalledFallback(
 		return reader, cleanup, nil
 	}
 
-	stdout, stderr, err := executeExportSessionsCommand(
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 		newExportReportingTestRootWithDeps(deps),
 		"export", "hour", "2026-07-28-10",
 	)
@@ -489,13 +491,6 @@ func newExportReportingTestRootWithDeps(
 	return root
 }
 
-func seedExportReportingArchive(t *testing.T) {
-	t.Helper()
-	dataDir := testDataDir(t)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	require.NoError(t, database.Close())
-}
-
 func TestExportReportingGolden(t *testing.T) {
 	got, emptyDay := buildExportReportingGoldenDocuments(t)
 	repeated, repeatedEmptyDay := buildExportReportingGoldenDocuments(t)
@@ -504,7 +499,7 @@ func TestExportReportingGolden(t *testing.T) {
 
 	base := filepath.Join("testdata", "reporting")
 	manifest := reportingGoldenManifest(got)
-	if *updateGolden {
+	if *clitest.UpdateGolden {
 		require.NoError(t, os.MkdirAll(base, 0o755))
 		for name, contents := range got {
 			require.NoError(t, os.WriteFile(
@@ -597,7 +592,7 @@ func buildExportReportingGoldenDocuments(
 	now := time.Date(2026, 7, 29, 12, 34, 0, 0, time.UTC)
 	run := func(args ...string) []byte {
 		t.Helper()
-		stdout, stderr, err := executeExportSessionsCommand(
+		stdout, stderr, err := clitest.ExecuteExportSessionsCommand(
 			newExportReportingTestRoot(now), args...,
 		)
 		require.NoError(t, err, "%v", args)
@@ -614,7 +609,7 @@ func buildExportReportingGoldenDocuments(
 func seedExportReportingGoldenArchive(t *testing.T) {
 	t.Helper()
 
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, database.SetArchiveIdentityForTest(
 		t.Context(),

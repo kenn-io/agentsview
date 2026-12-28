@@ -69,9 +69,9 @@ func newDBCompactCommand() *cobra.Command {
 				}
 				fmt.Fprintf(cmd.ErrOrStderr(),
 					"Estimated reclaimable space: %s (database pages %s, WAL %s).\n",
-					formatBytes(estimate.EstimatedReclaimBytes),
-					formatBytes(estimate.FreeListBytes),
-					formatBytes(estimate.WALBytes),
+					cli.FormatBytes(estimate.EstimatedReclaimBytes),
+					cli.FormatBytes(estimate.FreeListBytes),
+					cli.FormatBytes(estimate.WALBytes),
 				)
 				if !cli.Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Continue with staged archive compaction?") {
 					fmt.Fprintln(cmd.ErrOrStderr(), "Aborted.")
@@ -123,13 +123,13 @@ func runDBCompactDryRun(
 		return json.MarshalEncode(jsontext.NewEncoder(out), estimate)
 	}
 	fmt.Fprintln(out, "Archive compaction estimate.")
-	fmt.Fprintf(out, "  Database: %s\n", formatBytes(estimate.DatabaseBytes))
-	fmt.Fprintf(out, "  WAL:      %s\n", formatBytes(estimate.WALBytes))
-	fmt.Fprintf(out, "  SHM:      %s\n", formatBytes(estimate.SHMBytes))
-	fmt.Fprintf(out, "  Free pages: %s\n", formatBytes(estimate.FreeListBytes))
-	fmt.Fprintf(out, "  Estimated compacted DB: %s\n", formatBytes(estimate.EstimatedDatabaseBytes))
-	fmt.Fprintf(out, "  Estimated reclaim: %s\n", formatBytes(estimate.EstimatedReclaimBytes))
-	fmt.Fprintf(out, "  Peak extra space on one filesystem: %s\n", formatBytes(estimate.StagingRequiredBytes))
+	fmt.Fprintf(out, "  Database: %s\n", cli.FormatBytes(estimate.DatabaseBytes))
+	fmt.Fprintf(out, "  WAL:      %s\n", cli.FormatBytes(estimate.WALBytes))
+	fmt.Fprintf(out, "  SHM:      %s\n", cli.FormatBytes(estimate.SHMBytes))
+	fmt.Fprintf(out, "  Free pages: %s\n", cli.FormatBytes(estimate.FreeListBytes))
+	fmt.Fprintf(out, "  Estimated compacted DB: %s\n", cli.FormatBytes(estimate.EstimatedDatabaseBytes))
+	fmt.Fprintf(out, "  Estimated reclaim: %s\n", cli.FormatBytes(estimate.EstimatedReclaimBytes))
+	fmt.Fprintf(out, "  Peak extra space on one filesystem: %s\n", cli.FormatBytes(estimate.StagingRequiredBytes))
 	if estimate.EstimatedReclaimBytes == 0 {
 		fmt.Fprintln(out, "  Live tool-result content remains stored; compaction will not compress it.")
 	}
@@ -249,15 +249,15 @@ func writeDBCompactResult(out io.Writer, result db.CompactResult, jsonOutput boo
 	}
 	fmt.Fprintln(out, "Archive compaction completed.")
 	fmt.Fprintln(out, "Before:")
-	fmt.Fprintf(out, "  Database: %s\n", formatBytes(result.Before.DatabaseBytes))
-	fmt.Fprintf(out, "  WAL:      %s\n", formatBytes(result.Before.WALBytes))
-	fmt.Fprintf(out, "  SHM:      %s\n", formatBytes(result.Before.SHMBytes))
-	fmt.Fprintf(out, "  Free pages: %s\n", formatBytes(result.Before.FreeListBytes))
+	fmt.Fprintf(out, "  Database: %s\n", cli.FormatBytes(result.Before.DatabaseBytes))
+	fmt.Fprintf(out, "  WAL:      %s\n", cli.FormatBytes(result.Before.WALBytes))
+	fmt.Fprintf(out, "  SHM:      %s\n", cli.FormatBytes(result.Before.SHMBytes))
+	fmt.Fprintf(out, "  Free pages: %s\n", cli.FormatBytes(result.Before.FreeListBytes))
 	fmt.Fprintln(out, "After:")
-	fmt.Fprintf(out, "  Database: %s\n", formatBytes(result.After.DatabaseBytes))
-	fmt.Fprintf(out, "  WAL:      %s\n", formatBytes(result.After.WALBytes))
-	fmt.Fprintf(out, "  SHM:      %s\n", formatBytes(result.After.SHMBytes))
-	fmt.Fprintf(out, "Reclaimed: %s\n", formatBytes(result.ReclaimedBytes))
+	fmt.Fprintf(out, "  Database: %s\n", cli.FormatBytes(result.After.DatabaseBytes))
+	fmt.Fprintf(out, "  WAL:      %s\n", cli.FormatBytes(result.After.WALBytes))
+	fmt.Fprintf(out, "  SHM:      %s\n", cli.FormatBytes(result.After.SHMBytes))
+	fmt.Fprintf(out, "Reclaimed: %s\n", cli.FormatBytes(result.ReclaimedBytes))
 	fmt.Fprintf(out, "Elapsed:   %dms\n", result.DurationMillis)
 	if result.ReclaimedBytes <= 0 {
 		fmt.Fprintln(out, "Live tool-result content remains stored; compaction does not compress or deduplicate it.")
@@ -282,7 +282,7 @@ func newCompactProgressPrinter(out io.Writer, now func() time.Time) *compactProg
 func (p *compactProgressPrinter) Print(progress db.CompactProgress) {
 	line := fmt.Sprintf("[%s] %s", p.now().Sub(p.started).Round(time.Second), compactPhaseLabel(progress.Phase))
 	if progress.TotalBytes > 0 {
-		line += fmt.Sprintf(": %s of about %s", formatBytes(progress.Bytes), formatBytes(progress.TotalBytes))
+		line += fmt.Sprintf(": %s of about %s", cli.FormatBytes(progress.Bytes), cli.FormatBytes(progress.TotalBytes))
 	}
 	fmt.Fprintln(p.out, line)
 }

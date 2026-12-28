@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -73,7 +74,7 @@ func prepareLocalEmbeddings(ctx context.Context, cfg config.Config, name string,
 // daemonSetupClient returns the local daemon's client and whether it asks to
 // turn search on. An unavailable daemon or status counts as no pending setup.
 func daemonSetupClient(ctx context.Context, cfg config.Config) (embeddingsDaemonClient, bool) {
-	if !IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+	if !runtimestate.IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
 		return embeddingsDaemonClient{}, false
 	}
 	client, err := resolveEmbeddingsDaemonClient(ctx, cfg)

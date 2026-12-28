@@ -14,6 +14,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -124,7 +125,7 @@ func runClassifierRebuild(
 		return fmt.Errorf("checking SQLite write ownership: %w", err)
 	}
 
-	writeLock, err := acquireWriteOwnerLock(ctx, writeLockDataDir(cfg))
+	writeLock, err := runtimestate.AcquireWriteOwnerLock(ctx, runtimestate.WriteLockDataDir(cfg))
 	if err != nil {
 		return fmt.Errorf("acquiring SQLite write-owner lock: %w", err)
 	}

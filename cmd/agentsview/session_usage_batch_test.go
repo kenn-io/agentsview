@@ -10,16 +10,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 func TestSessionUsageBatchPGOrderedResults(t *testing.T) {
-	dataDir := newAgentDataDir(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
-	store := dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
-	seedSubagentOnlyUsage(t, store, "claude:parent", "agent-child", 42)
+	store := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
+	clitest.SeedSubagentOnlyUsage(t, store, "claude:parent", "agent-child", 42)
 	seedUsageSession(t, store, "codex:later", "usage-project", "codex", 17)
 	opens, closes := 0, 0
 	original := openPGReadStore
@@ -30,7 +33,7 @@ func TestSessionUsageBatchPGOrderedResults(t *testing.T) {
 	t.Cleanup(func() { openPGReadStore = original })
 	cmd := sessionUsageCommand(t, "session", "usage-batch", "claude:parent", "--pg", "--no-sync")
 	var out *sessionUsageBatchOutput
-	stderr := captureStderr(t, func() {
+	stderr := clitest.CaptureStderr(t, func() {
 		var err error
 		out, err = sessionUsageBatchDataForCommand(cmd, []string{
 			"claude:parent", "codex:missing", "codex:later", "claude:parent",
@@ -58,14 +61,14 @@ func TestSessionUsageBatchPGOrderedResults(t *testing.T) {
 func TestSessionUsageBatchRemoteReusesSetup(t *testing.T) {
 	for _, autostart := range []bool{false, true} {
 		t.Run(map[bool]string{false: "explicit", true: "autostart"}[autostart], func(t *testing.T) {
-			newAgentDataDir(t)
-			ts, reqs := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:session-a"})
+			clitest.NewAgentDataDir(t)
+			ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "codex:session-a"})
 			args := []string{"session", "usage-batch", "codex:session-a", "--no-sync", "--json"}
 			starts := 0
 			if autostart {
-				stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
+				stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
 					starts++
-					return daemonRuntimeFromTestURL(t, ts.URL), nil
+					return runtimetest.DaemonRuntimeFromTestURL(t, ts.URL), nil
 				})
 			} else {
 				args = append(args, "--server", ts.URL)
@@ -98,12 +101,12 @@ func TestSessionUsageBatchRemoteReusesSetup(t *testing.T) {
 
 func TestSessionUsageBatchErrors(t *testing.T) {
 	t.Run("per-ID failure", func(t *testing.T) {
-		newAgentDataDir(t)
-		ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		clitest.NewAgentDataDir(t)
+		ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "/usage") {
 				http.Error(w, "usage unavailable", http.StatusInternalServerError)
 			} else {
-				writeJSONResponse(w, `{"id":"codex:a","agent":"codex"}`)
+				clitest.WriteJSONResponse(w, `{"id":"codex:a","agent":"codex"}`)
 			}
 		})
 		cmd := sessionUsageCommand(t, "session", "usage-batch", "codex:a", "--server", ts.URL, "--own-only")
@@ -114,7 +117,7 @@ func TestSessionUsageBatchErrors(t *testing.T) {
 		assert.Contains(t, out.Results[0].Error, "usage unavailable")
 	})
 	t.Run("setup failure", func(t *testing.T) {
-		newAgentDataDir(t)
+		clitest.NewAgentDataDir(t)
 		cmd := sessionUsageCommand(t, "session", "usage-batch", "codex:a", "--server", "http://example.test", "--pg")
 		_, err := sessionUsageBatchDataForCommand(cmd, []string{"codex:a"})
 		require.ErrorContains(t, err, "mutually exclusive")
@@ -125,7 +128,7 @@ func TestSessionUsageBatchErrors(t *testing.T) {
 		}}}
 		for _, format := range []string{"json", "human"} {
 			t.Run(format, func(t *testing.T) {
-				err := renderSessionUsageBatch(&failingRawSyncWriter{err: errors.New("output unavailable")}, out, format)
+				err := renderSessionUsageBatch(&clitest.FailingRawSyncWriter{Err: errors.New("output unavailable")}, out, format)
 				require.ErrorContains(t, err, "output unavailable")
 			})
 		}
@@ -133,12 +136,12 @@ func TestSessionUsageBatchErrors(t *testing.T) {
 }
 
 func TestSessionUsageBatchMissingDiagnostic(t *testing.T) {
-	newAgentDataDir(t)
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	clitest.NewAgentDataDir(t)
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/usage") {
 			http.NotFound(w, r)
 		} else {
-			writeJSONResponse(w, `{"id":"codex:missing","agent":"codex"}`)
+			clitest.WriteJSONResponse(w, `{"id":"codex:missing","agent":"codex"}`)
 		}
 	})
 	for _, format := range []string{"human", "json"} {
@@ -147,7 +150,7 @@ func TestSessionUsageBatchMissingDiagnostic(t *testing.T) {
 			root.SetArgs([]string{"session", "usage-batch", "codex:missing", "--server", ts.URL, "--own-only", "--format", format})
 			var output strings.Builder
 			root.SetOut(&output)
-			stderr := captureStderr(t, func() { require.NoError(t, root.Execute()) })
+			stderr := clitest.CaptureStderr(t, func() { require.NoError(t, root.Execute()) })
 			assert.Empty(t, stderr)
 			assert.Equal(t, 1, strings.Count(output.String(), "session not found: codex:missing"))
 		})

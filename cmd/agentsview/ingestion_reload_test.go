@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/server"
 
 	"github.com/stretchr/testify/assert"
@@ -283,7 +284,7 @@ func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
 	client, err := apiclient.NewHTTPClient(ts.URL, "", http.DefaultClient)
 	require.NoError(t, err)
 	var later *apiclient.GetAPIV1SearchResp
-	requireReturns(t, "a later reader during the blocked catch-up", func() {
+	clitest.RequireReturns(t, "a later reader during the blocked catch-up", func() {
 		later, err = client.GetAPIV1SearchWithResponse(t.Context(), &apiclient.GetAPIV1SearchRequestOptions{Query: &apiclient.GetAPIV1SearchQuery{Q: "overnight"}})
 	})
 	require.NoError(t, err)

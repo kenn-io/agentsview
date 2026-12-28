@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
 func TestCommandsRefuseBlankFilters(t *testing.T) {
@@ -34,8 +35,8 @@ func TestCommandsRefuseBlankFilters(t *testing.T) {
 func TestCommandsRefuseListsOfOnlySeparators(t *testing.T) {
 	for _, value := range []string{",", ",\n"} {
 		t.Run(value, func(t *testing.T) {
-			testDataDir(t)
-			_, err := executeCommand(newRootCommand(),
+			clitest.DataDir(t)
+			_, err := clitest.ExecuteCommand(newRootCommand(),
 				"replica", "pg", "push", "--projects", value)
 			require.ErrorContains(t, err, "invalid --projects: blank value")
 		})
@@ -53,8 +54,8 @@ func TestAgentSetupRefusesBlankAgent(t *testing.T) {
 
 func requireBlankRefused(t *testing.T, command []string, flag string) {
 	t.Helper()
-	testDataDir(t)
-	_, err := executeCommand(newRootCommand(),
+	clitest.DataDir(t)
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		append(slices.Clone(command), "--"+flag, "")...)
 	require.ErrorContains(t, err, "invalid --"+flag+": blank value")
 }

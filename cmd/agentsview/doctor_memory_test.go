@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +21,7 @@ import (
 	"go.kenn.io/kit/agentsetup"
 
 	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/skills"
@@ -56,12 +56,12 @@ func init() {
 func TestDoctorMemoryReadsLocalArchiveWithoutCreatingConfig(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
-	out, err := executeCommand(newRootCommand(), "doctor", "memory", "--format", "json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "memory", "--format", "json")
 	require.NoError(t, err, "output: %s", out)
 
 	var report doctorMemoryReport
@@ -74,7 +74,7 @@ func TestDoctorMemoryReadsLocalArchiveWithoutCreatingConfig(t *testing.T) {
 
 func TestDoctorMemoryReportsRemoteTargetAndClientState(t *testing.T) {
 	setDoctorMemoryTestEnvironment(t, t.TempDir())
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	server := memoryStatusServer(t, service.MemoryStatus{
 		Status:        service.MemoryPartial,
 		ObservedAt:    time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC),
@@ -91,9 +91,9 @@ func TestDoctorMemoryReportsRemoteTargetAndClientState(t *testing.T) {
 			Status: service.MemoryUnknown, Reason: "source_telemetry_unavailable",
 		},
 	})
-	pluginRoot := writeDoctorMemoryPlugin(t)
+	pluginRoot := clitest.WriteDoctorMemoryPlugin(t)
 
-	out, err := executeCommand(newRootCommand(), "doctor", "memory",
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "memory",
 		"--server", server.URL, "--plugin-root", pluginRoot, "--format", "json")
 	require.NoError(t, err, "output: %s", out)
 
@@ -117,7 +117,7 @@ func TestDoctorMemoryOlderServerIsExplicitlyUnknown(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 
-	out, err := executeCommand(newRootCommand(), "doctor", "memory",
+	out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "memory",
 		"--server", server.URL, "--format", "json")
 	require.NoError(t, err, "output: %s", out)
 
@@ -134,7 +134,7 @@ func TestDoctorMemoryPreservesAuthenticationFailure(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, err := executeCommand(newRootCommand(), "doctor", "memory",
+	_, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "memory",
 		"--server", server.URL, "--format", "json")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "HTTP 401")
@@ -142,8 +142,8 @@ func TestDoctorMemoryPreservesAuthenticationFailure(t *testing.T) {
 
 func TestDoctorMemoryFindsDuplicateStandaloneSkillWithoutPaths(t *testing.T) {
 	home := t.TempDir()
-	setTestHome(t, home)
-	pluginRoot := writeDoctorMemoryPlugin(t)
+	clitest.SetTestHome(t, home)
+	pluginRoot := clitest.WriteDoctorMemoryPlugin(t)
 
 	pkg, err := skills.RenderPackage(skills.HarnessAgents, buildinfo.Version, skills.Remote{})
 	require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestDoctorMemoryFindsDuplicateStandaloneSkillWithoutPaths(t *testing.T) {
 func TestDoctorMemoryPluginMCPAcceptsEitherProfile(t *testing.T) {
 	t.Parallel()
 	for _, args := range []string{`["mcp"]`, `["mcp","--profile","memory"]`} {
-		root := writeDoctorMemoryPlugin(t)
+		root := clitest.WriteDoctorMemoryPlugin(t)
 		for _, relative := range []string{".mcp.json", ".claude-plugin/plugin.json"} {
 			body := `{"name":"agentsview-memory","mcpServers":{"agentsview":{"command":"agentsview","args":` + args + `}}}`
 			require.NoError(t, os.WriteFile(filepath.Join(root, relative), []byte(body), 0o644))
@@ -177,7 +177,7 @@ func TestDoctorMemoryPluginMCPAcceptsEitherProfile(t *testing.T) {
 
 func TestDoctorMemoryPluginMCPRequiresServerInClaudeManifest(t *testing.T) {
 	t.Parallel()
-	root := writeDoctorMemoryPlugin(t)
+	root := clitest.WriteDoctorMemoryPlugin(t)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, ".claude-plugin", "plugin.json"),
 		[]byte(`{"name":"agentsview-memory"}`), 0o644,
@@ -191,14 +191,14 @@ func TestDoctorMemoryPluginMCPRequiresServerInClaudeManifest(t *testing.T) {
 func TestDoctorMemoryReportsStandaloneTargetMismatch(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
-	fakeAgent(t, "codex", "")
+	clitest.FakeAgent(t, "codex", "")
 	pkg, err := skills.RenderPackage(skills.HarnessAgents, buildinfo.Version, skills.Remote{})
 	require.NoError(t, err)
 	path := filepath.Join(home, pkg[0].RelativePath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(pkg[0].Content), 0o644))
 
-	out, err := executeCommand(newRootCommand(), "agent", "setup")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup")
 	require.NoError(t, err, out)
 	client := inspectDoctorMemoryClient("", doctorMemoryTargetSelection{
 		Kind: "server", server: "https://archive-b.invalid",
@@ -242,7 +242,7 @@ func TestDoctorMemoryHumanOutputSeparatesTargetAndClient(t *testing.T) {
 				},
 			})
 
-			out, err := executeCommand(newRootCommand(), "doctor", "memory",
+			out, err := clitest.ExecuteCommand(newRootCommand(), "doctor", "memory",
 				"--server", server.URL)
 			require.NoError(t, err)
 			assert.Contains(t, out, "Memory Diagnostics")
@@ -263,7 +263,7 @@ func TestDoctorMemoryHumanOutputSeparatesTargetAndClient(t *testing.T) {
 
 func setDoctorMemoryTestEnvironment(t *testing.T, home string) {
 	t.Helper()
-	setTestHome(t, home)
+	clitest.SetTestHome(t, home)
 	t.Setenv("PATH", t.TempDir())
 	for _, name := range []string{
 		"AGENTSVIEW_MEMORY_SERVER",
@@ -293,37 +293,6 @@ func setDoctorMemoryTestEnvironment(t *testing.T, home string) {
 	}
 }
 
-func fakeAgent(t *testing.T, name, response string) {
-	t.Helper()
-	if response == "" {
-		response = "Scope: User config\\nStatus: Connected\\n"
-	}
-	dir := os.Getenv("PATH")
-	if runtime.GOOS == "windows" {
-		// Write small .cmd shims instead of copying the ~200 MB test binary per
-		// subtest. Each fresh .exe copy triggers disk I/O and Windows Defender
-		// scanning that can exceed agentmcp's 10s probe timeout.
-		if name == "codex" {
-			executable, err := os.Executable()
-			require.NoError(t, err)
-			quoted := `"` + strings.ReplaceAll(executable, "%", "%%") + `"`
-			script := "@echo off\r\nset \"AGENTSVIEW_FAKE_AGENT=codex\"\r\n" + quoted + "\r\n"
-			require.NoError(t, os.WriteFile(filepath.Join(dir, name+".cmd"), []byte(script), 0o755))
-			return
-		}
-		body := strings.ReplaceAll(response, `\n`, "\n")
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".txt"), []byte(body), 0o600))
-		script := fmt.Sprintf("@type \"%%~dp0%s.txt\"\r\n@exit /b 0\r\n", name)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".cmd"), []byte(script), 0o755))
-		return
-	}
-	script := "#!/bin/sh\nprintf '" + response + "'\n"
-	if name == "codex" {
-		script = "#!/bin/sh\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *'\"method\":\"initialized\"'*) continue ;;\n  esac\n  rest=${line#*\\\"id\\\":}\n  id=${rest%%,*}\n  id=${id%%\\}*}\n  case \"$line\" in\n    *'\"method\":\"thread/start\"'*) printf '{\"id\":%s,\"result\":{\"thread\":{\"id\":\"thread-1\"}}}\\n' \"$id\" ;;\n    *'\"method\":\"mcpServerStatus/list\"'*) printf '{\"id\":%s,\"result\":{\"data\":[{\"name\":\"agentsview\",\"tools\":{\"search_content\":{}}}]}}\\n' \"$id\" ;;\n    *) printf '{\"id\":%s,\"result\":{}}\\n' \"$id\" ;;\n  esac\ndone\n"
-	}
-	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755))
-}
-
 func memoryStatusServer(t *testing.T, status service.MemoryStatus) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -335,39 +304,15 @@ func memoryStatusServer(t *testing.T, status service.MemoryStatus) *httptest.Ser
 	return server
 }
 
-func writeDoctorMemoryPlugin(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	artifacts, err := skills.RenderPluginPackage("0.1.0")
-	require.NoError(t, err)
-	for _, artifact := range artifacts {
-		path := filepath.Join(root, artifact.RelativePath)
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-		require.NoError(t, os.WriteFile(path, []byte(artifact.Content), 0o644))
-	}
-	write := func(relative, body string, mode os.FileMode) {
-		t.Helper()
-		path := filepath.Join(root, relative)
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-		require.NoError(t, os.WriteFile(path, []byte(body), mode))
-	}
-	write(".mcp.json", `{"mcpServers":{"agentsview":{"command":"agentsview","args":["mcp"]}}}`, 0o644)
-	write(".claude-plugin/plugin.json", `{"name":"agentsview-memory","mcpServers":{"agentsview":{"command":"agentsview","args":["mcp"]}}}`, 0o644)
-	write(".codex-plugin/plugin.json", `{"name":"agentsview-memory","skills":"./skills/","mcpServers":"./.mcp.json"}`, 0o644)
-	write("hooks/hooks.json", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"scripts/session-start.sh"}]}]}}`, 0o644)
-	write("scripts/session-start.sh", "#!/bin/sh\nexec agentsview memory session-start --hook\n", 0o755)
-	return root
-}
-
 func TestDoctorMemoryReportsInstalledAgentSetup(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
-	fakeAgent(t, "claude", "")
-	fakeAgent(t, "codex", "")
-	out, err := executeCommand(newRootCommand(), "agent", "setup")
+	clitest.FakeAgent(t, "claude", "")
+	clitest.FakeAgent(t, "codex", "")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup")
 	require.NoError(t, err, out)
 	server := memoryStatusServer(t, service.MemoryStatus{Status: service.MemoryReady, ObservedAt: time.Now()})
-	out, err = executeCommand(newRootCommand(), "doctor", "memory", "--server", server.URL, "--format", "json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "doctor", "memory", "--server", server.URL, "--format", "json")
 	require.NoError(t, err, out)
 	var report doctorMemoryReport
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
@@ -383,7 +328,7 @@ func TestDoctorMemoryReportsInstalledAgentSetup(t *testing.T) {
 	require.Equal(t, 2, mcpRows)
 	require.NoError(t, os.Remove(filepath.Join(home, ".claude.json")))
 	require.NoError(t, os.Remove(filepath.Join(home, ".codex", "config.toml")))
-	out, err = executeCommand(newRootCommand(), "doctor", "memory", "--server", server.URL, "--format", "json")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "doctor", "memory", "--server", server.URL, "--format", "json")
 	require.NoError(t, err, out)
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
 	mcpRows = 0
@@ -395,7 +340,7 @@ func TestDoctorMemoryReportsInstalledAgentSetup(t *testing.T) {
 		}
 	}
 	require.Equal(t, 2, mcpRows)
-	out, err = executeCommand(newRootCommand(), "doctor", "memory", "--server", server.URL)
+	out, err = clitest.ExecuteCommand(newRootCommand(), "doctor", "memory", "--server", server.URL)
 	require.NoError(t, err, out)
 	require.Contains(t, out, "Client integration: partial")
 	require.Contains(t, out, "agentsview agent setup")
@@ -412,8 +357,8 @@ func TestDoctorMemoryRedactsMCPFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			fakeAgent(t, "claude", tc.response)
-			putSelfOnPath(t)
+			clitest.FakeAgent(t, "claude", tc.response)
+			clitest.PutSelfOnPath(t)
 			require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"agentsview":{"type":"stdio","command":"agentsview","args":["mcp"]}}}`), 0o600))
 			selection := doctorMemoryTargetSelection{Kind: "local"}
 			client := inspectDoctorAgentSetup(t.Context(), inspectDoctorMemoryClient("", selection))

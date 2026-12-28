@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -364,7 +365,7 @@ func (p *remoteProgressPrinter) Print(progress sync.Progress) {
 		}
 		p.inPlace = p.terminal
 		if p.terminal {
-			fmt.Fprintf(p.w, "\r  %s\x1b[K", formatSyncProgress(progress))
+			fmt.Fprintf(p.w, "\r  %s\x1b[K", runtimestate.FormatSyncProgress(progress))
 		}
 		return
 	}
@@ -379,7 +380,7 @@ func (p *remoteProgressPrinter) Print(progress sync.Progress) {
 		}
 		p.inPlace = p.terminal
 		if p.terminal {
-			fmt.Fprintf(p.w, "\r  %s\x1b[K", formatSyncProgress(progress))
+			fmt.Fprintf(p.w, "\r  %s\x1b[K", runtimestate.FormatSyncProgress(progress))
 		}
 		return
 	}
@@ -402,7 +403,7 @@ func (p *remoteProgressPrinter) printFinalInPlaceProgress(
 	if progress.Detail == "" {
 		progress.Detail = p.label
 	}
-	fmt.Fprintf(p.w, "\r  %s\x1b[K", formatSyncProgress(progress))
+	fmt.Fprintf(p.w, "\r  %s\x1b[K", runtimestate.FormatSyncProgress(progress))
 }
 
 func (p *remoteProgressPrinter) Finish() {

@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/chromehost"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
@@ -261,7 +262,7 @@ func waitForBackendReady(
 
 	deadline := time.Now().Add(timeout)
 	address := net.JoinHostPort(
-		probeHostForDial(cfg.Host), strconv.Itoa(cfg.Port),
+		runtimestate.ProbeHostForDial(cfg.Host), strconv.Itoa(cfg.Port),
 	)
 	transport := &http.Transport{}
 	defer transport.CloseIdleConnections()

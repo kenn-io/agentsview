@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -28,7 +29,7 @@ func TestDoctorMemoryForeignHookDiagnostics(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
 			setupHooks = agentsetup.Hooks
-			fakeAgent(t, "claude", "")
+			clitest.FakeAgent(t, "claude", "")
 			path, before := writeForeignMemoryHookFixture(t, home, tc.ownedCount > 0)
 
 			client := inspectDoctorAgentSetup(t.Context(), doctorMemoryClientStatus{})
@@ -48,7 +49,7 @@ func TestDoctorMemoryForeignHookDiagnostics(t *testing.T) {
 			require.NoError(t, err)
 			var human, plugin bytes.Buffer
 			require.NoError(t, writeDoctorMemoryReport(&human, report))
-			reportMemoryPluginConflicts(t.Context(), &plugin, writeDoctorMemoryPlugin(t))
+			reportMemoryPluginConflicts(t.Context(), &plugin, clitest.WriteDoctorMemoryPlugin(t))
 			for _, output := range []string{string(encoded), human.String(), plugin.String()} {
 				assert.Contains(t, output, "user configuration")
 				assert.Contains(t, output, "not owned by AgentsView")
