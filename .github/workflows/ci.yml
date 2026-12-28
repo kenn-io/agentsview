@@ -3,6 +3,10 @@ name: CI
 env:
   API_VERSION_BASE: HEAD^1
   GOTRACEBACK: all
+  # A stalled git download fails after 30 seconds instead of hanging until the
+  # job times out. The checkout action then tries again, up to three times.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
   # "|" falls back to direct on any proxy error (e.g. HTTP/2 INTERNAL_ERROR), not just 404/410.
   GOPROXY: "https://proxy.golang.org|direct"
   # Compile with module-relative source paths so identical source shares one
@@ -49,8 +53,13 @@ jobs:
       - uses: actions/checkout@v7.0.1
         if: github.event_name == 'push' && !github.event.forced
         with:
-          fetch-depth: 0
           persist-credentials: false
+
+      # The last green commit must be an ancestor of this one, so fetch the
+      # history of the pushed branch, but not of all other branches.
+      - name: Fetch the branch history
+        if: github.event_name == 'push' && !github.event.forced
+        run: git fetch --no-tags --unshallow origin "$GITHUB_SHA"
 
       - name: Resolve baseline commit for branch push
         if: github.event_name == 'push' && !github.event.forced
@@ -344,7 +353,8 @@ jobs:
     steps: &go-test-steps
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
+          # Tests compare API versions with the parent commit (HEAD^1).
+          fetch-depth: 2
           persist-credentials: false
 
       # Set cache paths before setup-go and the Go cache restore.
@@ -809,7 +819,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
+          # Tests compare API versions with the parent commit (HEAD^1).
+          fetch-depth: 2
           persist-credentials: false
 
       - uses: actions/setup-go@v7.0.0
@@ -947,7 +958,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-go@v7.0.0
@@ -1183,7 +1193,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-go@v7.0.0

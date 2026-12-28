@@ -3,6 +3,10 @@ name: CI (macOS)
 env:
   API_VERSION_BASE: HEAD^1
   GOTRACEBACK: all
+  # A stalled git download fails after 30 seconds instead of hanging until the
+  # job times out. The checkout action then tries again, up to three times.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
   # "|" falls back to direct on any proxy error (e.g. HTTP/2 INTERNAL_ERROR), not just 404/410.
   GOPROXY: "https://proxy.golang.org|direct"
   # Compile with module-relative source paths so identical source shares one
@@ -52,7 +56,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
+          # Tests compare API versions with the parent commit (HEAD^1).
+          fetch-depth: 2
           persist-credentials: false
 
       - uses: actions/setup-go@v7.0.0
