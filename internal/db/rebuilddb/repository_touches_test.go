@@ -44,7 +44,7 @@ func TestCopyRepositoryTouchesPromotesSameCheckout(t *testing.T) {
 	call.RepositoryTouches = []export.ProjectReference{remote}
 	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", []db.Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{call}}}))
 	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
-	data, err := artifactdb.New(dest.DB).LoadArtifactExportData(ctx, "s", coretest.SmallArtifactExportLoadLimits())
+	data, err := artifactdb.New(dest.DB).LoadArtifactExportData(ctx, "s", smallArtifactExportLoadLimits())
 	require.NoError(t, err)
 	require.Len(t, data.Messages, 1)
 	require.Len(t, data.Messages[0].ToolCalls, 1)

@@ -1,10 +1,10 @@
-package coretest
+package rebuilddb
 
 import (
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 )
 
-func SmallArtifactExportLoadLimits() artifactdb.ArtifactExportLoadLimits {
+func smallArtifactExportLoadLimits() artifactdb.ArtifactExportLoadLimits {
 	return artifactdb.ArtifactExportLoadLimits{
 		Messages: 2, UsageEvents: 2,
 		MessageToolCalls: 2, ToolResultEvents: 2,

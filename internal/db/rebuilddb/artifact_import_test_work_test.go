@@ -1,4 +1,4 @@
-package coretest
+package rebuilddb
 
 import (
 	"fmt"
@@ -7,7 +7,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 )
 
-func ArtifactImportTestWork(origin string, sequence int) artifactdb.ArtifactImportWork {
+func artifactImportTestWork(origin string, sequence int) artifactdb.ArtifactImportWork {
 	return artifactdb.ArtifactImportWork{
 		Origin: origin,
 		Kind:   "checkpoints",

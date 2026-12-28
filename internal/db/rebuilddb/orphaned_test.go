@@ -85,7 +85,7 @@ func TestCopySyncStatePreservesArtifactImportAuthority(t *testing.T) {
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	source := coretest.OpenUnmanaged(t, sourcePath, "source")
-	work := coretest.ArtifactImportTestWork("peer-a1b2c3", 2)
+	work := artifactImportTestWork("peer-a1b2c3", 2)
 	require.NoError(t, artifactdb.New(source).EnqueueArtifactImport(ctx, work))
 	attempt, err := artifactdb.New(source).ReserveArtifactImportAttemptGeneration(ctx)
 	require.NoError(t, err)
