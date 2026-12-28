@@ -1841,7 +1841,7 @@ func (s *Store) analyticsToolRows(
 	tool_totals (session_id, category, tool_name, local_date, call_count, ordinal,
 		analyzed, known_outcome, empty_calls, repeated, recovered, abandoned, open, unknown) AS (
 		SELECT session_id COLLATE "C", category COLLATE "C", tool_name COLLATE "C",
-			local_at::date, ` + fmt.Sprintf(db.ToolCallCountSQL, "analytics_calls", "message_ordinal", "regexp_replace(tool_use_id, '#[0-9]+$', '')", "call_index") + `, MIN(ordinal)` + db.ToolEffectivenessSQL("analytics_calls", "quality_signal_version") + `
+			local_at::date, ` + fmt.Sprintf(db.ToolCallCountSQL, "analytics_calls", `message_ordinal::text COLLATE "C"`, "regexp_replace(tool_use_id, '#[0-9]+$', '')", "call_index") + `, MIN(ordinal)` + db.ToolEffectivenessSQL("analytics_calls", "quality_signal_version") + `
 		FROM analytics_calls
 		WHERE ` + pgAnalyticsCallLocalWhere(f, pb) + `
 		GROUP BY 1, 2, 3, 4
