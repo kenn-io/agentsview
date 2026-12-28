@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
@@ -182,7 +183,7 @@ func TestAgentSetupRegistersMCPWithReachableCommand(t *testing.T) {
 				require.NoError(t, err, out)
 				got := readMCPEntry(t, config.agent, path)
 				require.Equal(t, mcpEntry{Command: tc.want, Args: fullArgs}, got)
-				if tc.existing == config.bare && tc.onPath {
+				if tc.existing == config.bare && tc.onPath && config.agent == "claude" {
 					data, err := os.ReadFile(path)
 					require.NoError(t, err)
 					require.Equal(t, tc.existing, string(data), "setup rewrote an entry PATH already reaches")
@@ -347,6 +348,11 @@ func TestAgentSetupForwardsShellVariables(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
 	t.Setenv("AGENTSVIEW_AUTH_TOKEN", "example-secret")
 	t.Setenv("PGPASSWORD", "example-secret")
+	t.Setenv("PG_PASSWORD", "example-secret")
+	t.Setenv("PGP_PRIVATE_KEY", "example-secret")
+	t.Setenv("AGENTSVIEW_MEMORY_SERVER", "")
+	t.Setenv("AGENTSVIEW_MEMORY_PG", "")
+	t.Setenv("AGENTSVIEW_PG_URL", "")
 	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
 	require.NoError(t, err, out)
 	got, err := os.ReadFile(path)
@@ -358,10 +364,14 @@ func TestAgentSetupForwardsShellVariables(t *testing.T) {
 		} `toml:"mcp_servers"`
 	}
 	require.NoError(t, toml.Unmarshal(got, &saved))
-	require.Subset(t, saved.Servers["agentsview"].EnvVars, []string{"CUSTOM_VAR", "AGENTSVIEW_AUTH_TOKEN", "PGPASSWORD"})
+	names := saved.Servers["agentsview"].EnvVars
+	assert.NotContains(t, names, "PGP_PRIVATE_KEY")
+	assert.Subset(t, names, []string{"CUSTOM_VAR", "AGENTSVIEW_AUTH_TOKEN", "PGPASSWORD", "PG_PASSWORD"})
+	assert.Subset(t, names, []string{"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL"})
 
 	t.Setenv("AGENTSVIEW_AUTH_TOKEN", "")
 	t.Setenv("PGPASSWORD", "")
+	t.Setenv("PG_PASSWORD", "")
 	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
 	require.NoError(t, err, out)
 	again, err := os.ReadFile(path)
@@ -382,7 +392,7 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	require.NoError(t, err, out)
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Equal(t, config, string(got))
+	require.Contains(t, string(got), config)
 }
 
 func TestAgentSetupMovesLegacyMCPAndPreservesOptions(t *testing.T) {
