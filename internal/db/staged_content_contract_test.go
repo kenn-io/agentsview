@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -8,12 +8,14 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestStagedPublishWithinSQLiteVariableLimit(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "project-a")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "project-a")
 	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
@@ -22,14 +24,14 @@ func TestStagedPublishWithinSQLiteVariableLimit(t *testing.T) {
 	}))
 	require.NoError(t, conn.Close())
 
-	staged := newScratchStagedResults(t)
-	calls := make([]ToolCall, 501)
+	staged := coretest.NewScratchStagedResults(t)
+	calls := make([]db.ToolCall, 501)
 	for i := range calls {
-		calls[i] = ToolCall{
+		calls[i] = db.ToolCall{
 			ToolUseID: fmt.Sprintf("call-%d", i), ToolName: "exec_command", Category: "Bash",
 		}
 	}
-	msgs := []Message{{SessionID: "s1", Ordinal: 0, Role: "assistant", ToolCalls: calls}}
+	msgs := []db.Message{{SessionID: "s1", Ordinal: 0, Role: "assistant", ToolCalls: calls}}
 	require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "s1", msgs, staged, nil, nil))
 	stored, err := d.GetAllMessages(t.Context(), "s1")
 	require.NoError(t, err)
@@ -41,7 +43,7 @@ func TestStagedPublishWithinSQLiteVariableLimit(t *testing.T) {
 }
 
 type cancellingStagedResults struct {
-	*scratchStagedResults
+	*coretest.ScratchStagedResults
 	cancel      context.CancelFunc
 	phase       string
 	receivedErr error
@@ -55,12 +57,12 @@ func (s *cancellingStagedResults) ResolveSummary(
 		s.receivedErr = ctx.Err()
 		return "", 0, ctx.Err()
 	}
-	return s.scratchStagedResults.ResolveSummary(ctx, key)
+	return s.ScratchStagedResults.ResolveSummary(ctx, key)
 }
 
 func (s *cancellingStagedResults) InsertEventsTx(
 	ctx context.Context, tx *sql.Tx, id string,
-	positions map[string]StagedToolCallPosition,
+	positions map[string]db.StagedToolCallPosition,
 ) error {
 	if s.phase == "events" {
 		s.cancel()
@@ -69,32 +71,32 @@ func (s *cancellingStagedResults) InsertEventsTx(
 			return s.receivedErr
 		}
 	}
-	return s.scratchStagedResults.InsertEventsTx(ctx, tx, id, positions)
+	return s.ScratchStagedResults.InsertEventsTx(ctx, tx, id, positions)
 }
 
 func TestStagedPublishCancellationPreservesTranscript(t *testing.T) {
 	for _, phase := range []string{"summary", "events"} {
 		t.Run(phase, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, "s1", "project")
-			insertMessages(t, d, Message{
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "s1", "project")
+			coretest.InsertMessages(t, d, db.Message{
 				SessionID: "s1", Ordinal: 0, Role: "user", Content: "original",
 			})
-			scratch := newScratchStagedResults(t)
+			scratch := coretest.NewScratchStagedResults(t)
 			scratch.AddEvent(t, "call", "replacement output")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			staged := &cancellingStagedResults{
-				scratchStagedResults: scratch, cancel: cancel, phase: phase,
+				ScratchStagedResults: scratch, cancel: cancel, phase: phase,
 			}
-			msgs := []Message{{
+			msgs := []db.Message{{
 				SessionID: "s1", Ordinal: 0, Role: "assistant", Content: "replacement",
-				ToolCalls: []ToolCall{{
+				ToolCalls: []db.ToolCall{{
 					ToolUseID: "call", ToolName: "exec_command", Category: "Bash",
 				}},
 			}}
-			err := d.ReplaceSessionContentStaged(ctx, "s1", msgs, staged, nil, func(map[string]StagedToolVerdict) (SessionSignalUpdate, []SecretFinding, error) {
-				return SessionSignalUpdate{}, nil, nil
+			err := d.ReplaceSessionContentStaged(ctx, "s1", msgs, staged, nil, func(map[string]db.StagedToolVerdict) (db.SessionSignalUpdate, []db.SecretFinding, error) {
+				return db.SessionSignalUpdate{}, nil, nil
 			})
 			require.ErrorIs(t, err, context.Canceled)
 			require.ErrorIs(t, staged.receivedErr, context.Canceled, "cancellation must reach the staging operation")
@@ -108,8 +110,8 @@ func TestStagedPublishCancellationPreservesTranscript(t *testing.T) {
 
 func TestDetachStagedConnAfterCancellationKeepsWriter(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	scratch := newScratchStagedResults(t)
+	d := coretest.Open(t)
+	scratch := coretest.NewScratchStagedResults(t)
 	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	defer conn.Close()
@@ -117,16 +119,16 @@ func TestDetachStagedConnAfterCancellationKeepsWriter(t *testing.T) {
 		CREATE TEMP TABLE writer_probe(value TEXT);
 		INSERT INTO writer_probe VALUES ('same connection')`)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "ATTACH DATABASE ? AS "+stagedAttachName, scratch.Path())
+	_, err = conn.ExecContext(t.Context(), "ATTACH DATABASE ? AS "+db.StagedAttachNameForTest, scratch.Path())
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	detachStagedConn(ctx, conn)
+	db.DetachStagedConnForTest(ctx, conn)
 	var value string
 	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT value FROM writer_probe").Scan(&value))
 	require.Equal(t, "same connection", value)
 	// A new attachment succeeds only if cancellation did not leave the old one attached.
-	_, err = conn.ExecContext(t.Context(), "ATTACH DATABASE ? AS "+stagedAttachName, scratch.Path())
+	_, err = conn.ExecContext(t.Context(), "ATTACH DATABASE ? AS "+db.StagedAttachNameForTest, scratch.Path())
 	require.NoError(t, err)
-	detachStagedConn(t.Context(), conn)
+	db.DetachStagedConnForTest(t.Context(), conn)
 }
