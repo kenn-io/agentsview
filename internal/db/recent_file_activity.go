@@ -204,10 +204,7 @@ func ScanRecentFileActivity(
 	}
 	// Files are appended in page order; the has_more probe file (limit+1) is
 	// last, so truncating to Limit drops it and its inlined calls.
-	if len(files) > p.Limit {
-		hasMore = true
-		files = files[:p.Limit]
-	}
+	files = files[:min(len(files), p.Limit)]
 	return RecentFileActivityResult{Files: files, HasMore: hasMore}, nil
 }
 
@@ -310,16 +307,14 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	if dialect.fileActivityCopy {
 		from, filters = fileActivityCopyFromAndFilters(p, b)
 		selectClause = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, COALESCE(MAX(" + dialect.instant("tc.timestamp") + "), '')"
+		groupBy = "\n\t  GROUP BY 1, 2, 3"
 	} else {
 		filters = fileActivityFilters(p, b)
 		if dialect.name != "sqlite" {
 			from = "tool_calls" + fileActivityServerJoins
 			selectClause = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, MAX(m.timestamp)"
+			groupBy = "\n\t  GROUP BY 1, 2, 3"
 		}
-	}
-	hasTimes := dialect.fileActivityCopy || dialect.name != "sqlite"
-	if hasTimes {
-		groupBy = "\n\t  GROUP BY 1, 2, 3"
 	}
 	rows, err := query(ctx, selectClause+" FROM "+from+" "+filters+groupBy, b.Args()...)
 	if err != nil {
@@ -340,7 +335,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		var project, cwd, recorded, newest string
 		if dialect.fileActivityCopy {
 			err = rows.Scan(&project, &cwd, &recorded, &newest)
-		} else if hasTimes {
+		} else if dialect.name != "sqlite" {
 			var timestamp sql.NullTime
 			err = rows.Scan(&project, &cwd, &recorded, &timestamp)
 			if timestamp.Valid {
@@ -366,26 +361,19 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	if p.Offset >= len(matched) {
 		return 0, false, nil
 	}
-	newest, oldest := "", ""
-	hasMore := p.Offset < len(matched)-p.Limit
-	if hasTimes {
-		times := make([]string, 0, len(matched))
-		for fk := range matched {
-			times = append(times, fileNewest[fk])
-		}
-		slices.Sort(times)
-		slices.Reverse(times)
-		newest = times[p.Offset]
-		if hasMore {
-			oldest = times[p.Offset+p.Limit]
-		}
-		// Leave ties at the start of the page for SQL to order.
-		first := p.Offset
-		for first > 0 && times[first-1] == newest {
-			first--
-		}
-		p.Offset -= first
+	times := make([]string, 0, len(matched))
+	for fk := range matched {
+		times = append(times, fileNewest[fk])
 	}
+	slices.Sort(times)
+	slices.Reverse(times)
+	newest, oldest := times[p.Offset], ""
+	hasMore := p.Offset < len(matched)-p.Limit
+	if hasMore {
+		oldest = times[p.Offset+p.Limit]
+	}
+	// Leave ties at the start of the page for SQL to order.
+	offset := p.Offset - slices.Index(times, newest)
 	// Include every spelling of a matching file in counts and expanded calls.
 	for _, path := range pairs {
 		if fk := (fileKey{path.project, path.key}); matched[fk] && fileNewest[fk] >= oldest && fileNewest[fk] <= newest {
@@ -394,7 +382,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 			}
 		}
 	}
-	return p.Offset, hasMore, nil
+	return offset, hasMore, nil
 }
 
 // BuildRecentFileActivityQuery ranks calls by resolved key.
