@@ -545,7 +545,7 @@ func TestWorkerSkipsUnusableSources(t *testing.T) {
 		}, ErrFullSyncIncomplete},
 		{"changed file", func(ctx context.Context, w *Worker, bad string) error {
 			dir := filepath.Dir(bad)
-			return w.HandleBatch(ctx, syncpkg.WatchBatch{Paths: []string{bad, filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "z.jsonl")}})
+			return w.HandleBatch(ctx, syncpkg.WatchBatch{Paths: []string{bad, filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "unreadable.jsonl"), filepath.Join(dir, "z.jsonl")}})
 		}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -655,10 +655,11 @@ func TestWorkerKeepsRestoredUnusableSource(t *testing.T) {
 	}
 	auditor := NewAuditor(store, capturer, 1)
 	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, nil)
-	for provider.streamedSources < 2 {
+	for captured := 0; captured < 2; {
 		result, err := auditor.AuditProvider(t.Context(), provider)
 		require.NoError(t, err)
 		require.False(t, result.PassFinished)
+		captured += result.Captured
 	}
 
 	require.NoError(t, os.WriteFile(badPath, []byte("bad"), 0o600))
