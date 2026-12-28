@@ -50,7 +50,8 @@ func BenchmarkRealDBUsagePayload(b *testing.B) {
 			model += len(day.ModelBreakdowns)
 		}
 		start := time.Now()
-		blob, _ := json.Marshal(r.Daily)
+		blob, err := json.Marshal(r.Daily)
+		require.NoError(b, err)
 		b.Logf("summary .Daily: %d days, breakdown entries: %d project + %d agent + %d model",
 			len(r.Daily), proj, agent, model)
 		b.Logf("summary .Daily JSON: %.2f MB, marshal=%s",
@@ -59,7 +60,8 @@ func BenchmarkRealDBUsagePayload(b *testing.B) {
 		ix, err := d.GetSidebarSessionIndex(ctx, db.SessionFilter{})
 		require.NoError(b, err, "sidebar")
 		start = time.Now()
-		sb, _ := json.Marshal(ix)
+		sb, err := json.Marshal(ix)
+		require.NoError(b, err)
 		b.Logf("sidebar-index: %d rows, JSON %.2f MB, marshal=%s",
 			len(ix.Sessions), float64(len(sb))/1e6, coretest.Round(time.Since(start)))
 		if out := os.Getenv("DUMP_SIDEBAR"); out != "" {

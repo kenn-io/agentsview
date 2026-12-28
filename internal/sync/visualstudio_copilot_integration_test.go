@@ -1,7 +1,6 @@
 package sync_test
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/sync"
 
 	"github.com/stretchr/testify/assert"
@@ -33,10 +33,9 @@ func vsCopilotTraceLine(
 			conversationID + `"}}`,
 	}
 	for key, value := range attrs {
-		encoded, _ := json.Marshal(value)
 		allAttrs = append(allAttrs,
 			`{"key":"`+key+`","value":{"stringValue":`+
-				string(encoded)+`}}`,
+				stringutil.QuoteJSON(value)+`}}`,
 		)
 	}
 	return `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"trace",` +

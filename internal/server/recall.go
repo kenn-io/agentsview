@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -106,8 +107,11 @@ func (s *Server) handleListRecallEntries(
 	var cursor *service.RecallListCursor
 	if rawCursor := q.Get("cursor"); rawCursor != "" {
 		decoded, err := service.DecodeRecallListCursor(rawCursor)
-		if err != nil ||
-			decoded.FilterHash != service.RecallListFilterHash(query) {
+		var filterHash string
+		if err == nil {
+			filterHash, err = service.RecallListFilterHash(query)
+		}
+		if err != nil || decoded.FilterHash != filterHash {
 			writeError(w, http.StatusBadRequest, "invalid recall cursor")
 			return
 		}
@@ -162,7 +166,10 @@ func (s *Server) listRankedRecallEntriesPage(
 	cursor *service.RecallListCursor,
 ) ([]recalldb.RecallResult, string, error) {
 	pageLimit := recalldb.RecallLimit(query.Limit)
-	filterHash := service.RecallListFilterHash(query)
+	filterHash, err := service.RecallListFilterHash(query)
+	if err != nil {
+		return nil, "", err
+	}
 	offset := 0
 	if cursor != nil {
 		if cursor.Kind != service.RecallListCursorRanked {
@@ -214,12 +221,15 @@ func (s *Server) listRankedRecallEntriesPage(
 	if end == len(page.RecallEntries) {
 		return results, "", nil
 	}
-	nextCursor := service.EncodeRecallListCursor(service.RecallListCursor{
+	nextCursor, err := service.EncodeRecallListCursor(service.RecallListCursor{
 		Kind:       service.RecallListCursorRanked,
 		Offset:     end,
 		Revision:   revision,
 		FilterHash: filterHash,
 	})
+	if err != nil {
+		return nil, "", err
+	}
 	return results, nextCursor, nil
 }
 
@@ -509,7 +519,7 @@ func (s *Server) handleRecallExtractionProgress(
 	}
 	if hasMore {
 		last := page.Progress[len(page.Progress)-1]
-		response.NextCursor = encodeRecallExtractProgressCursor(
+		response.NextCursor, err = encodeRecallExtractProgressCursor(
 			recallExtractProgressCursor{
 				GenerationFingerprint: page.GenerationFingerprint,
 				State:                 state,
@@ -517,15 +527,22 @@ func (s *Server) handleRecallExtractionProgress(
 				SessionID:             last.SessionID,
 			},
 		)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }
 
 func encodeRecallExtractProgressCursor(
 	cursor recallExtractProgressCursor,
-) string {
-	data, _ := json.Marshal(cursor)
-	return base64.RawURLEncoding.EncodeToString(data)
+) (string, error) {
+	data, err := json.Marshal(cursor)
+	if err != nil {
+		return "", fmt.Errorf("encode extraction progress cursor: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(data), nil
 }
 
 func decodeRecallExtractProgressCursor(

@@ -15,6 +15,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type fxV2Frame struct {
@@ -254,7 +255,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*parser.Parsed
 				if !summary.Exists() {
 					summary = gjson.GetBytes(data, "summary")
 				}
-				data, _ = json.Marshal(map[string]string{"summary": summary.String()})
+				data = jsontext.Value(stringutil.JSONObject([2]string{"summary", summary.String()}))
 			}
 			switch kind {
 			case "turn_end":

@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // PiebaldDBFilename is the Piebald session store filename inside its data dir.
@@ -693,11 +694,10 @@ func loadPiebaldToolCall(
 	if resultText == "" {
 		return call, parser.ParsedToolResult{}, nil
 	}
-	quoted, _ := json.Marshal(resultText)
 	return call, parser.ParsedToolResult{
 		ToolUseID:     t.providerToolUseID,
 		ContentLength: len(resultText),
-		ContentRaw:    string(quoted),
+		ContentRaw:    stringutil.QuoteJSON(resultText),
 	}, nil
 }
 
@@ -770,8 +770,7 @@ func normalizeJSON(raw string) string {
 	if trimmed == "" || jsontext.Value([]byte(trimmed)).IsValid() {
 		return trimmed
 	}
-	quoted, _ := json.Marshal(trimmed)
-	return string(quoted)
+	return stringutil.QuoteJSON(trimmed)
 }
 
 func firstNonEmptyPiebald(values ...string) string {
