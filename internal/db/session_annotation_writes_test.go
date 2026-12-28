@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -10,11 +10,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	d.Mu.Lock()
 	t.Cleanup(d.Mu.Unlock)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -33,8 +35,8 @@ func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
 }
 
 func TestSessionLabelsRejectInvalidInput(t *testing.T) {
-	d := testDB(t)
-	tooMany := make([]string, MaxSessionLabels+1)
+	d := coretest.Open(t)
+	tooMany := make([]string, db.MaxSessionLabels+1)
 	for i := range tooMany {
 		tooMany[i] = fmt.Sprintf("label-%d", i)
 	}
@@ -42,15 +44,15 @@ func TestSessionLabelsRejectInvalidInput(t *testing.T) {
 		"empty":       {"  "},
 		"empty key":   {"=value"},
 		"control":     {"bad\nlabel"},
-		"too long":    {strings.Repeat("a", MaxSessionLabelBytes+1)},
+		"too long":    {strings.Repeat("a", db.MaxSessionLabelBytes+1)},
 		"too many":    tooMany,
 		"invalid utf": {"\xff"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := d.SetSessionLabels(t.Context(), "s", labels)
-			require.ErrorIs(t, err, ErrSessionLabelsInvalid)
+			require.ErrorIs(t, err, db.ErrSessionLabelsInvalid)
 			_, err = d.UpdateSessionLabels(t.Context(), "s", labels, nil)
-			assert.ErrorIs(t, err, ErrSessionLabelsInvalid)
+			assert.ErrorIs(t, err, db.ErrSessionLabelsInvalid)
 		})
 	}
 }
@@ -58,12 +60,12 @@ func TestSessionLabelsRejectInvalidInput(t *testing.T) {
 func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 	for _, action := range []string{"single", "batch", "trash", "empty trash", "excluded"} {
 		t.Run(action, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			ctx := t.Context()
-			insertSession(t, d, "worker", "proj", func(s *Session) {
-				s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+			coretest.InsertSession(t, d, "worker", "proj", func(s *db.Session) {
+				s.PRLinks = []db.PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
 			})
-			insertSession(t, d, "manager", "proj")
+			coretest.InsertSession(t, d, "manager", "proj")
 			for _, id := range []string{"worker", "pending"} {
 				_, err := d.SetSessionLabels(ctx, id, []string{"nightly"})
 				require.NoError(t, err)
@@ -88,10 +90,10 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 				}
 			case "excluded":
 				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-					if err := excludeSessionIDTx(ctx, tx, "worker", sql.NullString{}); err != nil {
+					if err := db.ExcludeSessionIDTx(ctx, tx, "worker", sql.NullString{}); err != nil {
 						return err
 					}
-					_, err := purgeExcludedSessionsTx(ctx, tx, false)
+					_, err := db.PurgeExcludedSessionsTx(ctx, tx, false)
 					return err
 				}))
 			}
@@ -114,14 +116,14 @@ func TestRemovedLauncherRestoresParserRelationship(t *testing.T) {
 				continue
 			}
 			t.Run(action+"/"+relationship, func(t *testing.T) {
-				d := testDB(t)
+				d := coretest.Open(t)
 				ctx := t.Context()
-				insertSession(t, d, "worker", "proj", func(s *Session) { s.RelationshipType = relationship })
-				insertSession(t, d, "manager", "proj")
+				coretest.InsertSession(t, d, "worker", "proj", func(s *db.Session) { s.RelationshipType = relationship })
+				coretest.InsertSession(t, d, "manager", "proj")
 				if action != "delete launcher" && action != "clear vanished parent" {
-					insertMessages(t, d, Message{
+					coretest.InsertMessages(t, d, db.Message{
 						SessionID: "manager", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
-						ToolCalls: []ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "worker"}},
+						ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "worker"}},
 					})
 					require.NoError(t, d.LinkSubagentSessions())
 				}
@@ -167,12 +169,12 @@ func TestRemovedLauncherRestoresParserRelationship(t *testing.T) {
 
 func TestSessionExternalParentYieldsToParserParent(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, d, "manager", "proj")
-	insertSession(t, d, "real-parent", "proj")
+	coretest.InsertSession(t, d, "manager", "proj")
+	coretest.InsertSession(t, d, "real-parent", "proj")
 	parsedParent := "real-parent"
-	insertSession(t, d, "child", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "child", "proj", func(s *db.Session) {
 		s.ParentSessionID = &parsedParent
 		s.RelationshipType = "continuation"
 	})
@@ -191,9 +193,9 @@ func TestSessionExternalParentYieldsToParserParent(t *testing.T) {
 
 func TestSessionExternalParentClearAbsent(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	parent := "native-parent"
-	insertSession(t, d, "native", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "native", "proj", func(s *db.Session) {
 		s.ParentSessionID = &parent
 		s.RelationshipType = "continuation"
 	})
@@ -213,10 +215,10 @@ func TestSessionExternalParentClearAbsent(t *testing.T) {
 }
 
 func TestSessionExternalParentRejectsInvalidLinks(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, d, "a", "proj")
-	insertSession(t, d, "b", "proj")
+	coretest.InsertSession(t, d, "a", "proj")
+	coretest.InsertSession(t, d, "b", "proj")
 	_, err := d.SetSessionExternalParent(ctx, "b", "a")
 	require.NoError(t, err)
 	_, err = d.SetSessionExternalParent(ctx, "pending-c", "b")
@@ -233,32 +235,32 @@ func TestSessionExternalParentRejectsInvalidLinks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := d.SetSessionExternalParent(ctx, tt.session, tt.parent)
-			assert.ErrorIs(t, err, ErrSessionExternalParentInvalid)
+			assert.ErrorIs(t, err, db.ErrSessionExternalParentInvalid)
 		})
 	}
 }
 
 func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, d, "manager", "proj")
-	insertSession(t, d, "child", "proj")
+	coretest.InsertSession(t, d, "manager", "proj")
+	coretest.InsertSession(t, d, "child", "proj")
 	link, err := d.SetSessionExternalParent(ctx, "child", "manager")
 	require.NoError(t, err)
 	assert.True(t, link.Applied)
-	write := SessionBatchWrite{
-		Session:         Session{ID: "spawner", Project: "proj", Machine: defaultMachine, Agent: defaultAgent, MessageCount: 1},
+	write := db.SessionBatchWrite{
+		Session:         db.Session{ID: "spawner", Project: "proj", Machine: coretest.DefaultMachine, Agent: coretest.DefaultAgent, MessageCount: 1},
 		ReplaceMessages: true,
-		Messages: []Message{{
+		Messages: []db.Message{{
 			SessionID: "spawner", Ordinal: 0, Role: "assistant",
 			Content: "spawn child", HasToolUse: true,
-			ToolCalls: []ToolCall{{
+			ToolCalls: []db.ToolCall{{
 				ToolName: "Agent", Category: "Task", SubagentSessionID: "child",
 			}},
 		}},
 	}
-	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	child, err := d.GetSession(ctx, "child")
 	require.NoError(t, err)
@@ -287,7 +289,7 @@ func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
 	assert.False(t, link.Applied)
 	// A parser rewrite clears the column; the spawn edge, not the launcher
 	// link, decides the parent afterwards.
-	insertSession(t, d, "child", "proj")
+	coretest.InsertSession(t, d, "child", "proj")
 	require.NoError(t, d.LinkSubagentSessions())
 	child, err = d.GetSession(ctx, "child")
 	require.NoError(t, err)
@@ -303,7 +305,7 @@ func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
 		WHEN NEW.id = 'child' AND NEW.parent_session_id = 'manager'
 		BEGIN SELECT RAISE(ABORT, 'parent recompute failed'); END`)
 	require.NoError(t, err)
-	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
 	require.ErrorContains(t, err, "parent recompute failed")
 	child, err = d.GetSession(ctx, "child")
 	require.NoError(t, err)
@@ -316,7 +318,7 @@ func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
 	assert.Equal(t, 1, edges, "failed recomputation must roll back the uploaded transcript")
 	_, err = d.Writer().ExecContext(ctx, "DROP TRIGGER fail_parent_recompute")
 	require.NoError(t, err)
-	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+	_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	child, err = d.GetSession(ctx, "child")
 	require.NoError(t, err)
@@ -332,26 +334,26 @@ func TestParsePRFilter(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		value   string
-		want    PRFilter
+		want    db.PRFilter
 		invalid bool
 	}{
-		{"#12", PRFilter{Number: 12}, false},
-		{"#0", PRFilter{}, true},
-		{"#", PRFilter{}, true},
-		{"group/subgroup/repo#12", PRFilter{Repository: "group/subgroup/repo", Number: 12}, false},
-		{"owner.name/repo", PRFilter{Repository: "owner.name/repo"}, false},
-		{"my.org/sub/repo#12", PRFilter{Repository: "my.org/sub/repo", Number: 12}, false},
-		{" GITLAB.COM::group/subgroup/repo#12 ", PRFilter{Host: "gitlab.com", Repository: "group/subgroup/repo", Number: 12}, false},
-		{"forge::owner/repo", PRFilter{Host: "forge", Repository: "owner/repo"}, false},
-		{"forge.example:8443::owner/repo", PRFilter{Host: "forge.example:8443", Repository: "owner/repo"}, false},
-		{"repo-without-owner", PRFilter{}, true},
-		{"owner/repo#", PRFilter{}, true},
-		{"owner/repo#zero", PRFilter{}, true},
-		{"https://github.com/owner/repo", PRFilter{}, true},
-		{"::owner/repo", PRFilter{}, true},
-		{"github.com::repo", PRFilter{}, true},
+		{"#12", db.PRFilter{Number: 12}, false},
+		{"#0", db.PRFilter{}, true},
+		{"#", db.PRFilter{}, true},
+		{"group/subgroup/repo#12", db.PRFilter{Repository: "group/subgroup/repo", Number: 12}, false},
+		{"owner.name/repo", db.PRFilter{Repository: "owner.name/repo"}, false},
+		{"my.org/sub/repo#12", db.PRFilter{Repository: "my.org/sub/repo", Number: 12}, false},
+		{" GITLAB.COM::group/subgroup/repo#12 ", db.PRFilter{Host: "gitlab.com", Repository: "group/subgroup/repo", Number: 12}, false},
+		{"forge::owner/repo", db.PRFilter{Host: "forge", Repository: "owner/repo"}, false},
+		{"forge.example:8443::owner/repo", db.PRFilter{Host: "forge.example:8443", Repository: "owner/repo"}, false},
+		{"repo-without-owner", db.PRFilter{}, true},
+		{"owner/repo#", db.PRFilter{}, true},
+		{"owner/repo#zero", db.PRFilter{}, true},
+		{"https://github.com/owner/repo", db.PRFilter{}, true},
+		{"::owner/repo", db.PRFilter{}, true},
+		{"github.com::repo", db.PRFilter{}, true},
 	} {
-		got, err := ParsePRFilter(tt.value)
+		got, err := db.ParsePRFilter(tt.value)
 		if tt.invalid {
 			require.Error(t, err, tt.value)
 			continue
@@ -385,27 +387,27 @@ func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 				continue
 			}
 			t.Run(fmt.Sprintf("%s/%s/%s/legacy=%t/spawned=%t", action, classification.kind, classification.relationship, classification.legacy, classification.spawned), func(t *testing.T) {
-				d := testDB(t)
+				d := coretest.Open(t)
 				ctx := t.Context()
-				insertSession(t, d, "manager", "proj")
-				parserSession := func(s *Session) {
+				coretest.InsertSession(t, d, "manager", "proj")
+				parserSession := func(s *db.Session) {
 					if classification.spawned || classification.legacy {
 						s.Agent = "grok"
 					}
 					s.SessionKind = classification.kind
 					s.RelationshipType = classification.relationship
 				}
-				insertSession(t, d, "worker", "proj", parserSession)
-				write := SessionBatchWrite{
-					Session:         Session{ID: "spawner", Project: "proj", Machine: defaultMachine, Agent: defaultAgent, MessageCount: 1},
+				coretest.InsertSession(t, d, "worker", "proj", parserSession)
+				write := db.SessionBatchWrite{
+					Session:         db.Session{ID: "spawner", Project: "proj", Machine: coretest.DefaultMachine, Agent: coretest.DefaultAgent, MessageCount: 1},
 					ReplaceMessages: true,
-					Messages: []Message{{
+					Messages: []db.Message{{
 						SessionID: "spawner", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
-						ToolCalls: []ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "worker"}},
+						ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "worker"}},
 					}},
 				}
 				if classification.spawned {
-					_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+					_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
 					require.NoError(t, err)
 				}
 				if classification.legacy {
@@ -422,10 +424,10 @@ func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 				if classification.spawned {
 					write.Messages[0].HasToolUse = false
 					write.Messages[0].ToolCalls = nil
-					_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+					_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
 					require.NoError(t, err)
 				} else if !classification.legacy && action != "pending only" {
-					insertSession(t, d, "worker", "proj", parserSession)
+					coretest.InsertSession(t, d, "worker", "proj", parserSession)
 				}
 				exported, err := d.GetArtifactExportSession(ctx, "worker")
 				require.NoError(t, err)
@@ -445,7 +447,7 @@ func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 						assert.False(t, link.Changed)
 					}
 				case "cycle":
-					insertSession(t, d, "manager", "proj", func(s *Session) { s.ParentSessionID = new("worker"); s.RelationshipType = "continuation" })
+					coretest.InsertSession(t, d, "manager", "proj", func(s *db.Session) { s.ParentSessionID = new("worker"); s.RelationshipType = "continuation" })
 				}
 				require.NoError(t, err)
 				worker, err := d.GetSession(ctx, "worker")

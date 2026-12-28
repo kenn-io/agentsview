@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -9,9 +9,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-func poisonMessagesDeleteTrigger(tb testing.TB, d *DB) {
+func poisonMessagesDeleteTrigger(tb testing.TB, d *db.DB) {
 	tb.Helper()
 
 	require.NoError(tb, d.Update(tb.Context(), func(tx *sql.Tx) error {
@@ -26,7 +28,7 @@ func poisonMessagesDeleteTrigger(tb testing.TB, d *DB) {
 	}), "poison messages_ad trigger")
 }
 
-func requireMessagesDeleteTriggerPoisoned(t *testing.T, d *DB) {
+func requireMessagesDeleteTriggerPoisoned(t *testing.T, d *db.DB) {
 	t.Helper()
 
 	var triggerSQL string
@@ -41,11 +43,11 @@ func requireMessagesDeleteTriggerPoisoned(t *testing.T, d *DB) {
 
 func TestInsertAndGetMessage_ThinkingText(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	sessionID := "thinking-test"
-	insertSession(t, d, sessionID, "proj1")
+	coretest.InsertSession(t, d, sessionID, "proj1")
 
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:    sessionID,
 		Ordinal:      0,
 		Role:         "assistant",
@@ -61,7 +63,7 @@ func TestInsertAndGetMessage_ThinkingText(t *testing.T) {
 
 func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
@@ -70,43 +72,43 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 		)
 		return err
 	}), "seed excluded session")
-	require.NoError(t, d.UpsertSession(t.Context(), Session{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:      "trashed",
 		Project: "proj",
-		Machine: defaultMachine,
-		Agent:   defaultAgent,
+		Machine: coretest.DefaultMachine,
+		Agent:   coretest.DefaultAgent,
 	}), "seed trashed session")
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"), "soft delete session")
 
 	health := 95
 	grade := "A"
-	writes := []SessionBatchWrite{
+	writes := []db.SessionBatchWrite{
 		{
-			Session: Session{
+			Session: db.Session{
 				ID:               "good",
 				Project:          "proj",
-				Machine:          defaultMachine,
-				Agent:            defaultAgent,
+				Machine:          coretest.DefaultMachine,
+				Agent:            coretest.DefaultAgent,
 				FirstMessage:     new(string("hello")),
 				MessageCount:     2,
 				UserMessageCount: 1,
 			},
-			Messages: []Message{
-				userMsg("good", 0, "hello"),
+			Messages: []db.Message{
+				coretest.UserMsg("good", 0, "hello"),
 				{
 					SessionID:     "good",
 					Ordinal:       1,
 					Role:          "assistant",
 					Content:       "answer",
 					ContentLength: 6,
-					ToolCalls: []ToolCall{{
+					ToolCalls: []db.ToolCall{{
 						ToolName:  "Read",
 						Category:  "Read",
 						ToolUseID: "toolu_1",
 					}},
 				},
 			},
-			Signals: SessionSignalUpdate{
+			Signals: db.SessionSignalUpdate{
 				Outcome:           "success",
 				OutcomeConfidence: "high",
 				EndedWithRole:     "assistant",
@@ -114,49 +116,49 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 				HealthGrade:       &grade,
 				HasToolCalls:      true,
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		},
 		{
-			Session: Session{
+			Session: db.Session{
 				ID:               "bad",
 				Project:          "proj",
-				Machine:          defaultMachine,
-				Agent:            defaultAgent,
+				Machine:          coretest.DefaultMachine,
+				Agent:            coretest.DefaultAgent,
 				MessageCount:     1,
 				UserMessageCount: 1,
 			},
-			Messages: []Message{
-				userMsg("missing-session", 0, "broken"),
+			Messages: []db.Message{
+				coretest.UserMsg("missing-session", 0, "broken"),
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		},
 		{
-			Session: Session{
+			Session: db.Session{
 				ID:               "excluded",
 				Project:          "proj",
-				Machine:          defaultMachine,
-				Agent:            defaultAgent,
+				Machine:          coretest.DefaultMachine,
+				Agent:            coretest.DefaultAgent,
 				MessageCount:     1,
 				UserMessageCount: 1,
 			},
-			Messages: []Message{
-				userMsg("excluded", 0, "deleted"),
+			Messages: []db.Message{
+				coretest.UserMsg("excluded", 0, "deleted"),
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		},
 		{
-			Session: Session{
+			Session: db.Session{
 				ID:               "trashed",
 				Project:          "proj",
-				Machine:          defaultMachine,
-				Agent:            defaultAgent,
+				Machine:          coretest.DefaultMachine,
+				Agent:            coretest.DefaultAgent,
 				MessageCount:     1,
 				UserMessageCount: 1,
 			},
-			Messages: []Message{
-				userMsg("trashed", 0, "trashed"),
+			Messages: []db.Message{
+				coretest.UserMsg("trashed", 0, "trashed"),
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		},
 	}
 	writes[0], writes[1] = writes[1], writes[0]
@@ -171,7 +173,7 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 	sess, err := d.GetSessionFull(t.Context(), "good")
 	require.NoError(t, err, "GetSessionFull good")
 	require.NotNil(t, sess, "good session not found")
-	assert.Equal(t, CurrentDataVersion(), sess.DataVersion, "DataVersion")
+	assert.Equal(t, db.CurrentDataVersion(), sess.DataVersion, "DataVersion")
 	assert.Equal(t, "success", sess.Outcome, "Outcome")
 	assert.Equal(t, "high", sess.OutcomeConfidence, "OutcomeConfidence")
 	assert.True(t, sess.HasToolCalls, "HasToolCalls")
@@ -195,25 +197,25 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 
 func TestWriteSessionBatchContextDoesNotWriteAfterCancellation(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	result, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
-		Session: Session{
+	result, err := d.WriteSessionBatchContext(ctx, []db.SessionBatchWrite{{
+		Session: db.Session{
 			ID:      "cancelled-batch",
 			Project: "proj",
-			Machine: defaultMachine,
-			Agent:   defaultAgent,
+			Machine: coretest.DefaultMachine,
+			Agent:   coretest.DefaultAgent,
 		},
-		Messages: []Message{userMsg("cancelled-batch", 0, "prompt")},
-		UsageEvents: []UsageEvent{{
+		Messages: []db.Message{coretest.UserMsg("cancelled-batch", 0, "prompt")},
+		UsageEvents: []db.UsageEvent{{
 			SessionID:   "cancelled-batch",
 			Source:      "message",
 			Model:       "model-a",
 			InputTokens: 10,
 		}},
-		DataVersion: CurrentDataVersion(),
+		DataVersion: db.CurrentDataVersion(),
 	}})
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -230,12 +232,12 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 
 	// Create a DB with the current schema then drop the
 	// thinking_text column to simulate a pre-migration DB.
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "initial open")
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d,
-		userMsg("s1", 0, "hello"),
-		Message{
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d,
+		coretest.UserMsg("s1", 0, "hello"),
+		db.Message{
 			SessionID:    "s1",
 			Ordinal:      1,
 			Role:         "assistant",
@@ -248,9 +250,9 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	// Remove thinking_text via ALTER TABLE DROP COLUMN
 	// (SQLite 3.35+) to simulate a legacy schema. Archives that old
 	// predate the substring index, which reads the column.
-	conn, err := sql.Open(SQLiteArchiveDriverName, path)
+	conn, err := sql.Open(db.SQLiteArchiveDriverName, path)
 	require.NoError(t, err, "raw open")
-	for _, stmt := range DropSubstringIndexSQL {
+	for _, stmt := range db.DropSubstringIndexSQL {
 		_, err = conn.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)
 	}
@@ -300,7 +302,7 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	conn.Close()
 
 	// Reopen with Open() — migration should add the column.
-	d2, err := Open(t.Context(), path)
+	d2, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "reopen after migration")
 	defer d2.Close()
 
@@ -321,7 +323,7 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	}
 
 	// Insert a new message with ThinkingText and verify round-trip.
-	insertMessages(t, d2, Message{
+	coretest.InsertMessages(t, d2, db.Message{
 		SessionID:    "s1",
 		Ordinal:      3,
 		Role:         "assistant",
@@ -336,24 +338,24 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 
 func TestWriteSessionBatchFreshReplaceMessagesSkipsDeletePath(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
+	d := coretest.Open(t)
+	coretest.RequireFTS(t, d)
 	poisonMessagesDeleteTrigger(t, d)
 
 	const sessionID = "batch-fresh"
-	result, err := d.WriteSessionBatch([]SessionBatchWrite{{
-		Session: Session{
+	result, err := d.WriteSessionBatch([]db.SessionBatchWrite{{
+		Session: db.Session{
 			ID:               sessionID,
 			Project:          "proj",
-			Machine:          defaultMachine,
-			Agent:            defaultAgent,
+			Machine:          coretest.DefaultMachine,
+			Agent:            coretest.DefaultAgent,
 			MessageCount:     1,
 			UserMessageCount: 1,
 		},
-		Messages: []Message{
-			userMsg(sessionID, 0, "fresh"),
+		Messages: []db.Message{
+			coretest.UserMsg(sessionID, 0, "fresh"),
 		},
-		DataVersion:     CurrentDataVersion(),
+		DataVersion:     db.CurrentDataVersion(),
 		ReplaceMessages: true,
 	}})
 	require.NoError(t, err, "WriteSessionBatch")
@@ -364,51 +366,51 @@ func TestWriteSessionBatchFreshReplaceMessagesSkipsDeletePath(t *testing.T) {
 
 func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	const sessionID = "batch-revision"
-	insertSession(t, d, sessionID, "proj")
-	original := Message{
+	coretest.InsertSession(t, d, sessionID, "proj")
+	original := db.Message{
 		SessionID:     sessionID,
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "same answer",
 		ContentLength: len("same answer"),
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			ToolName:      "Read",
 			Category:      "file",
 			ToolUseID:     "toolu_1",
 			InputJSON:     `{"path":"same"}`,
 			ResultContent: "same result",
-			ResultEvents: []ToolResultEvent{{
+			ResultEvents: []db.ToolResultEvent{{
 				Status:  "completed",
 				Content: "same result",
 			}},
 		}},
 	}
-	insertMessages(t, d, original)
+	coretest.InsertMessages(t, d, original)
 	before, err := d.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.Len(t, before, 1)
-	insertSession(t, d, "interleaved-session", "proj")
-	insertMessages(t, d, Message{SessionID: "interleaved-session", Role: "user", Content: "another question"})
+	coretest.InsertSession(t, d, "interleaved-session", "proj")
+	coretest.InsertMessages(t, d, db.Message{SessionID: "interleaved-session", Role: "user", Content: "another question"})
 	_, err = d.Writer().Exec(t.Context(),
 		`UPDATE sessions SET transcript_revision = '7' WHERE id = ?`,
 		sessionID,
 	)
 	require.NoError(t, err)
 
-	write := SessionBatchWrite{
-		Session: Session{
+	write := db.SessionBatchWrite{
+		Session: db.Session{
 			ID:           sessionID,
 			Project:      "proj",
-			Machine:      defaultMachine,
-			Agent:        defaultAgent,
+			Machine:      coretest.DefaultMachine,
+			Agent:        coretest.DefaultAgent,
 			MessageCount: 1,
 		},
-		Messages:        []Message{original},
+		Messages:        []db.Message{original},
 		ReplaceMessages: true,
 	}
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	unchanged, err := d.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -424,7 +426,7 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 	write.Messages[0].SourceType = "assistant"
 	write.Messages[0].ToolCalls[0].ResultContentLength = 999
 	write.Messages[0].ToolCalls[0].ResultEvents[0].ContentLength = 999
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	recalculated, err := d.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -439,7 +441,7 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 	assert.Equal(t, "assistant", updatedMessages[0].SourceType)
 
 	write.Messages[0].ToolCalls[0].ResultContent = "changed result"
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	changed, err := d.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -448,7 +450,7 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 	assert.Equal(t, "8", *changed.TranscriptRevision)
 
 	write.ReplaceMessages = false
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	replayed, err := d.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -461,36 +463,36 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
-		replace func(*DB, string, []Message) error
+		replace func(*db.DB, string, []db.Message) error
 	}{
 		{
 			name: "messages",
-			replace: func(d *DB, id string, msgs []Message) error {
+			replace: func(d *db.DB, id string, msgs []db.Message) error {
 				return d.ReplaceSessionMessages(t.Context(), id, msgs)
 			},
 		},
 		{
 			name: "content",
-			replace: func(d *DB, id string, msgs []Message) error {
+			replace: func(d *db.DB, id string, msgs []db.Message) error {
 				return d.ReplaceSessionContent(t.Context(),
-					id, msgs, SessionSignalUpdate{}, nil,
+					id, msgs, db.SessionSignalUpdate{}, nil,
 				)
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			d := testDB(t)
+			d := coretest.Open(t)
 			messageSessionID := "replacement-" + tc.name
-			insertSession(t, d, messageSessionID, "proj")
-			original := Message{
+			coretest.InsertSession(t, d, messageSessionID, "proj")
+			original := db.Message{
 				SessionID:     messageSessionID,
 				Ordinal:       0,
 				Role:          "assistant",
 				Content:       "same answer",
 				ContentLength: len("same answer"),
 			}
-			insertMessages(t, d, original)
+			coretest.InsertMessages(t, d, original)
 			_, err := d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET transcript_revision = '7' WHERE id = ?`,
 				messageSessionID,
@@ -500,7 +502,7 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 			derivedOnly := original
 			derivedOnly.ContentLength = 999
 			require.NoError(t, tc.replace(
-				d, messageSessionID, []Message{derivedOnly},
+				d, messageSessionID, []db.Message{derivedOnly},
 			))
 			unchanged, err := d.GetSession(
 				t.Context(), messageSessionID,
@@ -513,7 +515,7 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 			visibleChange := derivedOnly
 			visibleChange.Content = "changed answer"
 			require.NoError(t, tc.replace(
-				d, messageSessionID, []Message{visibleChange},
+				d, messageSessionID, []db.Message{visibleChange},
 			))
 			changed, err := d.GetSession(
 				t.Context(), messageSessionID,
@@ -524,7 +526,7 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 			assert.Equal(t, "8", *changed.TranscriptRevision)
 
 			emptySessionID := "empty-replacement-" + tc.name
-			insertSession(t, d, emptySessionID, "proj")
+			coretest.InsertSession(t, d, emptySessionID, "proj")
 			_, err = d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET transcript_revision = '3' WHERE id = ?`,
 				emptySessionID,
@@ -552,11 +554,11 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 // reads (GetAllMessages, GetMessageByOrdinal).
 func TestMessageReadsTolerateNullTimestamp(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "null-ts", "proj1")
-	insertMessages(t, d,
-		userMsgAt("null-ts", 0, "hello", "2024-01-01T10:00:00Z"),
-		asstMsgAt("null-ts", 1, "hi there", "2024-01-01T10:00:05Z"),
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "null-ts", "proj1")
+	coretest.InsertMessages(t, d,
+		coretest.UserMsgAt("null-ts", 0, "hello", "2024-01-01T10:00:00Z"),
+		coretest.AsstMsgAt("null-ts", 1, "hi there", "2024-01-01T10:00:05Z"),
 	)
 
 	nullOrdinal1 := func() {
@@ -605,11 +607,11 @@ func TestMessageReadsTolerateNullTimestamp(t *testing.T) {
 
 func TestToolCallFilePathCallIndexRoundTrip(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "sess-1", "proj")
-	insertMessages(t, d, userMsg("sess-1", 0, "hello"))
+	coretest.InsertSession(t, d, "sess-1", "proj")
+	coretest.InsertMessages(t, d, coretest.UserMsg("sess-1", 0, "hello"))
 
 	// Fetch the message id assigned by the DB.
 	var msgID int64
@@ -619,7 +621,7 @@ func TestToolCallFilePathCallIndexRoundTrip(t *testing.T) {
 
 	tx, err := d.Writer().Begin(ctx)
 	require.NoError(t, err, "begin tx")
-	err = insertToolCallsChunkTx(tx, []ToolCall{
+	err = db.InsertToolCallsChunkTx(tx, []db.ToolCall{
 		{
 			MessageID: msgID, SessionID: "sess-1",
 			ToolName: "Edit", Category: "Edit",
@@ -647,16 +649,16 @@ func TestToolCallFilePathCallIndexRoundTrip(t *testing.T) {
 
 func TestToolCallJSONCommands(t *testing.T) {
 	t.Parallel()
-	encode := func(call ToolCall) []string {
+	encode := func(call db.ToolCall) []string {
 		data, err := json.Marshal(call)
 		require.NoError(t, err)
-		var decoded ToolCall
+		var decoded db.ToolCall
 		require.NoError(t, json.Unmarshal(data, &decoded))
 		assert.Equal(t, call.InputJSON, decoded.InputJSON)
 		return decoded.Commands
 	}
 
-	assert.Equal(t, []string{"go test ./..."}, encode(ToolCall{
+	assert.Equal(t, []string{"go test ./..."}, encode(db.ToolCall{
 		ToolName: "exec", InputJSON: `await tools.exec_command({cmd: "go test ./..."});`,
 	}))
 }

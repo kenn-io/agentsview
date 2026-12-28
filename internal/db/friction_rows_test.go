@@ -1,13 +1,14 @@
-package db
+package db_test
 
 import (
-	"context"
 	"encoding/binary"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -55,7 +56,7 @@ func TestFrictionDayBounds(t *testing.T) {
 		{"date skipped", "2011-12-30", "2011-12-30T10:00:00Z", "2011-12-30T10:00:00Z", dateLineJump},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			start, end, err := FrictionDayBounds(tt.date, tt.loc)
+			start, end, err := db.FrictionDayBounds(tt.date, tt.loc)
 			require.NoError(t, err)
 			assert.Equal(t, tt.start, start.UTC().Format(time.RFC3339))
 			assert.Equal(t, tt.end, end.UTC().Format(time.RFC3339))
@@ -63,31 +64,12 @@ func TestFrictionDayBounds(t *testing.T) {
 	}
 }
 
-func replaceSessionFriction(
-	ctx context.Context, d *DB, sessionID string,
-	findings []FrictionFinding, rulesVersion, hash string,
-) error {
-	return d.UpdateSessionSignals(ctx, sessionID, SessionSignalUpdate{
-		Friction: &SessionFrictionUpdate{
-			Findings: findings, RulesVersion: rulesVersion, Hash: hash,
-		},
-	})
-}
-
-func assertFrictionRulesVersion(t *testing.T, d *DB, sessionID, want string) {
-	t.Helper()
-	session, err := d.GetSessionFull(t.Context(), sessionID)
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Equal(t, want, session.FrictionRulesVersion)
-}
-
 func TestReplaceSessionMessagesRevokesFrictionVersion(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
+	coretest.InsertSession(t, d, "s1", "proj")
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []db.Message{
 		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "first"},
 	}))
 	_, err := d.Writer().Exec(ctx,
@@ -95,7 +77,7 @@ func TestReplaceSessionMessagesRevokesFrictionVersion(t *testing.T) {
 		 friction_hash = 'h' WHERE id = 's1'`)
 	require.NoError(t, err)
 
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []db.Message{
 		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "changed"},
 	}))
 
@@ -106,85 +88,54 @@ func TestReplaceSessionMessagesRevokesFrictionVersion(t *testing.T) {
 	assert.Empty(t, version, "a transcript change must force a friction recompute")
 }
 
-func frictionFixture(sessionID string) []FrictionFinding {
-	ord, call := 3, 0
-	at := time.Date(2026, 9, 16, 1, 35, 0, 120000000, time.UTC)
-	findings := []FrictionFinding{
-		{
-			SessionID: sessionID, Kind: "correction",
-			Detector: "correction.coding", MessageOrdinal: &ord,
-			Text: "no, use the other config file", OccurredAt: &at,
-			Title:       "[friction/correction] " + sessionID + ": no, use the other config file",
-			Fingerprint: "fl1:aa", Seq: 0,
-		},
-		{
-			SessionID: sessionID, Kind: "error", Detector: "error",
-			MessageOrdinal: &ord, CallIndex: &call, ToolName: "Bash",
-			Text:  `{"error":"boom","success":false}`,
-			Title: "[friction/error] Bash: boom", Fingerprint: "fl1:bb",
-			Seq: 1,
-		},
-		{
-			SessionID: sessionID, Kind: "pattern",
-			Detector:    "pattern.iteration_runaway",
-			Label:       "iteration_runaway",
-			Text:        "iteration runaway: 150 tool calls with no intervening user message",
-			Evidence:    "150 tool calls without a user message 09:00-09:40",
-			Title:       "[friction/pattern] " + sessionID + ": iteration runaway",
-			Fingerprint: "fl1:cc", Seq: 2,
-		},
-	}
-	return findings
-}
-
 func TestFrictionHash(t *testing.T) {
-	findings := frictionFixture("s1")
-	base := FrictionHash(findings, friction.RulesVersion)
+	findings := coretest.FrictionFixture("s1")
+	base := db.FrictionHash(findings, friction.RulesVersion)
 	require.Len(t, base, 64)
 	tests := []struct {
 		name   string
-		mutate func(f []FrictionFinding) ([]FrictionFinding, string)
+		mutate func(f []db.FrictionFinding) ([]db.FrictionFinding, string)
 	}{
-		{"text", func(f []FrictionFinding) ([]FrictionFinding, string) {
+		{"text", func(f []db.FrictionFinding) ([]db.FrictionFinding, string) {
 			f[0].Text += "!"
 			return f, friction.RulesVersion
 		}},
-		{"ordinal nil vs zero", func(f []FrictionFinding) ([]FrictionFinding, string) {
+		{"ordinal nil vs zero", func(f []db.FrictionFinding) ([]db.FrictionFinding, string) {
 			zero := 0
 			f[2].MessageOrdinal = &zero
 			return f, friction.RulesVersion
 		}},
-		{"order", func(f []FrictionFinding) ([]FrictionFinding, string) {
+		{"order", func(f []db.FrictionFinding) ([]db.FrictionFinding, string) {
 			f[0], f[1] = f[1], f[0]
 			return f, friction.RulesVersion
 		}},
-		{"rules version", func(f []FrictionFinding) ([]FrictionFinding, string) {
+		{"rules version", func(f []db.FrictionFinding) ([]db.FrictionFinding, string) {
 			return f, friction.RulesVersion + "-next"
 		}},
-		{"field boundary", func(f []FrictionFinding) ([]FrictionFinding, string) {
+		{"field boundary", func(f []db.FrictionFinding) ([]db.FrictionFinding, string) {
 			f[1].ToolName, f[1].Label = "Bas", "h"
 			return f, friction.RulesVersion
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f, rv := tt.mutate(frictionFixture("s1"))
-			assert.NotEqual(t, base, FrictionHash(f, rv))
+			f, rv := tt.mutate(coretest.FrictionFixture("s1"))
+			assert.NotEqual(t, base, db.FrictionHash(f, rv))
 		})
 	}
 	t.Run("session id and row rules version ignored", func(t *testing.T) {
-		f := frictionFixture("other")
+		f := coretest.FrictionFixture("other")
 		for i := range f {
 			f[i].Title = findings[i].Title
 			f[i].RulesVersion = "anything"
 		}
-		assert.Equal(t, base, FrictionHash(f, friction.RulesVersion))
+		assert.Equal(t, base, db.FrictionHash(f, friction.RulesVersion))
 	})
 }
 
 func TestFrictionHashEncoding(t *testing.T) {
 	t.Parallel()
-	findings := []FrictionFinding{{
+	findings := []db.FrictionFinding{{
 		Kind: "error", Detector: "error", MessageOrdinal: new(0),
 		ToolName: "Bash", Text: "é:bad", Title: "failure", Fingerprint: "fl1:x",
 		OccurredAt: new(time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)),
@@ -192,20 +143,20 @@ func TestFrictionHashEncoding(t *testing.T) {
 	// Fixed digests of the length-prefixed UTF-8 fields. Encoding changes would
 	// otherwise make unchanged findings trigger another mirror push.
 	assert.Equal(t, "ac8a122b3470eb85ca9ad372af8e804b76a25f2779b9ea9a8ea95d047e58604f",
-		FrictionHash(findings, "rules-a"))
+		db.FrictionHash(findings, "rules-a"))
 }
 
 func TestUpsertSessionHierarchyChangeInvalidatesFriction(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	session := Session{
+	session := db.Session{
 		ID: "child", Project: "proj", Machine: "local", Agent: "claude",
 	}
 	require.NoError(t, d.UpsertSession(ctx, session))
-	require.NoError(t, replaceSessionFriction(ctx, d, session.ID, nil,
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d, session.ID, nil,
 		friction.RulesVersion,
-		FrictionHash(nil, friction.RulesVersion)))
+		db.FrictionHash(nil, friction.RulesVersion)))
 
 	parent := "parent"
 	session.ParentSessionID = &parent
@@ -223,47 +174,47 @@ func TestUpsertSessionHierarchyChangeInvalidatesFriction(t *testing.T) {
 // recompute changes its context pressure, which friction review reads.
 func TestSignalUpdateChangingPressureLeavesFrictionStale(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj")
+	coretest.InsertSession(t, d, "s1", "proj")
 	low, high := 0.4, 0.97
-	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", SessionSignalUpdate{
+	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", db.SessionSignalUpdate{
 		ContextPressureMax: &low,
-		Friction:           &SessionFrictionUpdate{RulesVersion: friction.RulesVersion, Hash: "reviewed"},
+		Friction:           &db.SessionFrictionUpdate{RulesVersion: friction.RulesVersion, Hash: "reviewed"},
 	}))
-	assertFrictionRulesVersion(t, d, "s1", friction.RulesVersion)
+	coretest.AssertFrictionRulesVersion(t, d, "s1", friction.RulesVersion)
 
-	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", SessionSignalUpdate{ContextPressureMax: &low}))
-	assertFrictionRulesVersion(t, d, "s1", friction.RulesVersion)
+	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", db.SessionSignalUpdate{ContextPressureMax: &low}))
+	coretest.AssertFrictionRulesVersion(t, d, "s1", friction.RulesVersion)
 
-	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", SessionSignalUpdate{ContextPressureMax: &high}))
-	assertFrictionRulesVersion(t, d, "s1", "")
+	require.NoError(t, d.UpdateSessionSignals(ctx, "s1", db.SessionSignalUpdate{ContextPressureMax: &high}))
+	coretest.AssertFrictionRulesVersion(t, d, "s1", "")
 }
 
 // A launcher-supplied parent makes a session a subagent, which friction
 // review reads, so setting or clearing it sends the session back for review.
 func TestSessionExternalParentInvalidatesFriction(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, d, "manager", "proj")
-	insertSession(t, d, "worker", "proj")
+	coretest.InsertSession(t, d, "manager", "proj")
+	coretest.InsertSession(t, d, "worker", "proj")
 	reviewed := func() {
 		t.Helper()
-		require.NoError(t, replaceSessionFriction(ctx, d, "worker", nil,
-			friction.RulesVersion, FrictionHash(nil, friction.RulesVersion)))
-		assertFrictionRulesVersion(t, d, "worker", friction.RulesVersion)
+		require.NoError(t, coretest.ReplaceSessionFriction(ctx, d, "worker", nil,
+			friction.RulesVersion, db.FrictionHash(nil, friction.RulesVersion)))
+		coretest.AssertFrictionRulesVersion(t, d, "worker", friction.RulesVersion)
 	}
 
 	reviewed()
 	link, err := d.SetSessionExternalParent(ctx, "worker", "manager")
 	require.NoError(t, err)
 	require.True(t, link.Changed)
-	assertFrictionRulesVersion(t, d, "worker", "")
+	coretest.AssertFrictionRulesVersion(t, d, "worker", "")
 
 	reviewed()
 	link, err = d.ClearSessionExternalParent(ctx, "worker")
 	require.NoError(t, err)
 	require.True(t, link.Changed)
-	assertFrictionRulesVersion(t, d, "worker", "")
+	coretest.AssertFrictionRulesVersion(t, d, "worker", "")
 }
