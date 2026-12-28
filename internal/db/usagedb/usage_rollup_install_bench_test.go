@@ -29,7 +29,9 @@ func benchmarkUsageRollupInstall(b *testing.B, replace bool) {
 	conn, err := cache.DB.Conn(b.Context())
 	require.NoError(b, err)
 	b.Cleanup(func() { require.NoError(b, conn.Close()) })
-	builds := make([]usageRollupBuild, usageFillInstallBatchSize)
+	// A production batch, whatever limit TestMain set.
+	const batch = 256
+	builds := make([]usageRollupBuild, batch)
 	sessions := make(map[string]UsageQuerySession, len(builds))
 	for i := range builds {
 		id := fmt.Sprintf("session-%d", i)
@@ -58,11 +60,11 @@ func benchmarkUsageRollupInstall(b *testing.B, replace bool) {
 		b.StopTimer()
 		var rows, input, cost int64
 		require.NoError(b, conn.QueryRowContext(b.Context(), `SELECT COUNT(*), SUM(input_tokens), SUM(estimated_cost_microdollars) FROM usage_daily_rollups`).Scan(&rows, &input, &cost))
-		require.Equal(b, int64(256), rows)
+		require.Equal(b, int64(batch), rows)
 		require.Equal(b, int64(25600), input)
 		require.Equal(b, int64(51200), cost)
 		require.NoError(b, conn.QueryRowContext(b.Context(), `SELECT SUM(row_count), SUM(input_tokens), SUM(estimated_cost_microdollars) FROM usage_day_totals`).Scan(&rows, &input, &cost))
-		require.Equal(b, int64(256), rows)
+		require.Equal(b, int64(batch), rows)
 		require.Equal(b, int64(25600), input)
 		require.Equal(b, int64(51200), cost)
 		if !replace {
