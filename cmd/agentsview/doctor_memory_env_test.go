@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"strings"
 	"testing"
 
 	"go.kenn.io/agentsview/internal/cli/agenttools"
@@ -14,12 +16,15 @@ func setDoctorMemoryTestEnvironment(t *testing.T, home string) {
 	t.Helper()
 	clitest.SetTestHome(t, home)
 	t.Setenv("PATH", t.TempDir())
+	// Start with no shell settings for setup to add to the Codex entry.
+	for _, item := range os.Environ() {
+		name, _, _ := strings.Cut(item, "=")
+		if strings.HasPrefix(name, "AGENTSVIEW_") || strings.HasPrefix(name, "PG") {
+			t.Setenv(name, "")
+		}
+	}
 	for _, name := range []string{
-		"AGENTSVIEW_MEMORY_SERVER",
-		"AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
-		"AGENTSVIEW_MEMORY_PG",
-		"AGENTSVIEW_SKILLS_SERVER",
-		"AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE",
+		"AGENT_VIEWER_DATA_DIR",
 		"PLUGIN_ROOT",
 		"CLAUDE_PLUGIN_ROOT",
 		"CLAUDE_CONFIG_DIR",
