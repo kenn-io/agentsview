@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -73,7 +74,7 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 			engine.Close()
 			dbPath := database.Path()
 			require.NoError(t, database.Close())
-			database, err = db.Open(t.Context(), dbPath)
+			database, err = archivedb.Wrap(db.Open(t.Context(), dbPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			engine = sync.NewEngine(t.Context(), database, cfg)

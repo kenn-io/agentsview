@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
@@ -295,7 +296,7 @@ func TestStartupWorkerPublishesEnrichedResyncProgress(t *testing.T) {
 
 func TestStartupWorkerReportsDatabaseUpgradeBeforeSync(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	// Reproduce the archive shape before reasoning effort and result indexes.

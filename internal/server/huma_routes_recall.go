@@ -10,14 +10,15 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
 type recallEntriesResponse struct {
-	Entries     []db.RecallResult `json:"entries"`
-	TrustedOnly bool              `json:"trusted_only"`
-	NextCursor  string            `json:"next_cursor"`
-	ResultCap   *int              `json:"result_cap,omitempty"`
+	Entries     []recalldb.RecallResult `json:"entries"`
+	TrustedOnly bool                    `json:"trusted_only"`
+	NextCursor  string                  `json:"next_cursor"`
+	ResultCap   *int                    `json:"result_cap,omitempty"`
 }
 
 // Register the existing handlers through Huma while retaining their query
@@ -33,14 +34,14 @@ func (s *Server) registerRecallRoutes() {
 		contentType                 string
 	}{
 		{http.MethodGet, "/entries", "List recall entries", s.handleListRecallEntries, reflect.TypeFor[recallEntriesResponse](), "q project cwd git_branch agent type scope status review_state extractor_method source_session_id source_episode_id source_run_id supersedes_entry_id superseded_by_entry_id cursor updated_since created_since", "limit", "trusted_only", nil, ""},
-		{http.MethodGet, "/entries/{id}", "Get recall entry", s.handleGetRecallEntry, reflect.TypeFor[db.RecallEntry](), "", "", "", nil, ""},
-		{http.MethodPost, "/entries/{id}/review", "Review recall entry", s.handleReviewRecallEntry, reflect.TypeFor[db.RecallEntry](), "", "", "", reflect.TypeFor[reviewRecallEntryRequest](), "application/json"},
+		{http.MethodGet, "/entries/{id}", "Get recall entry", s.handleGetRecallEntry, reflect.TypeFor[recalldb.RecallEntry](), "", "", "", nil, ""},
+		{http.MethodPost, "/entries/{id}/review", "Review recall entry", s.handleReviewRecallEntry, reflect.TypeFor[recalldb.RecallEntry](), "", "", "", reflect.TypeFor[reviewRecallEntryRequest](), "application/json"},
 		{http.MethodGet, "/extraction/status", "Get recall extraction status", s.handleRecallExtractionStatus, reflect.TypeFor[recallExtractionStatusResponse](), "", "", "", nil, ""},
 		{http.MethodGet, "/extraction/progress", "Get recall extraction progress", s.handleRecallExtractionProgress, reflect.TypeFor[recallExtractProgressResponse](), "generation state cursor", "limit", "", nil, ""},
 		{http.MethodPost, "/extraction/activate", "Activate recall extraction", s.handleRecallExtractionActivate, nil, "", "", "", nil, ""},
 		{http.MethodPost, "/extraction/generations/{fingerprint}/retire", "Retire recall extraction", s.handleRecallExtractionRetire, nil, "", "", "", nil, ""},
 		{http.MethodPost, "/query", "Query recall entries", s.handleQueryRecallEntries, reflect.TypeFor[service.RecallQueryResult](), "", "", "", reflect.TypeFor[service.RecallQuery](), "application/json"},
-		{http.MethodPost, "/import", "Import recall entries", s.handleImportRecallEntries, reflect.TypeFor[db.RecallImportResult](), "", "", "dry_run require_existing_sessions allow_placeholder_sessions allow_production_import", reflect.TypeFor[string](), "application/x-ndjson"},
+		{http.MethodPost, "/import", "Import recall entries", s.handleImportRecallEntries, reflect.TypeFor[recalldb.RecallImportResult](), "", "", "dry_run require_existing_sessions allow_placeholder_sessions allow_production_import", reflect.TypeFor[string](), "application/x-ndjson"},
 	} {
 		path := "/api/v1/recall" + route.path
 		op := &huma.Operation{OperationID: operationID(route.method, path), Method: route.method, Path: path, Summary: route.summary, Tags: []string{"Recall"}, Responses: map[string]*huma.Response{}}
@@ -83,7 +84,7 @@ func (s *Server) registerRecallRoutes() {
 }
 
 type reviewRecallEntryRequest struct {
-	Action db.RecallReviewAction `json:"action" enum:"approve,archive"`
+	Action recalldb.RecallReviewAction `json:"action" enum:"approve,archive"`
 }
 
 func (s *Server) handleReviewRecallEntry(
@@ -121,12 +122,12 @@ func (s *Server) handleRecallReviewError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, db.ErrArchiveContentExcluded):
 		writeError(w, http.StatusNotImplemented, err.Error())
-	case errors.Is(err, db.ErrInvalidRecallReviewAction):
+	case errors.Is(err, recalldb.ErrInvalidRecallReviewAction):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, db.ErrRecallEntryNotFound):
+	case errors.Is(err, recalldb.ErrRecallEntryNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, db.ErrRecallReviewConflict),
-		errors.Is(err, db.ErrRecallReviewProvenance):
+	case errors.Is(err, recalldb.ErrRecallReviewConflict),
+		errors.Is(err, recalldb.ErrRecallReviewProvenance):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, err.Error())

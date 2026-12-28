@@ -12,9 +12,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -127,7 +129,7 @@ func TestDBStripCommandJSONApply(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 
 	assert.True(t, strings.HasSuffix(output.String(), "\n"), "JSON output must end with a newline")
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	require.NoError(t, json.Unmarshal(output.Bytes(), &report))
 	assert.Equal(t, 1, report.Sessions)
 	assert.Equal(t, 1, report.Changed)
@@ -142,7 +144,7 @@ func TestDBStripCommandRefreshesSecretFindings(t *testing.T) {
 	clitest.DataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	insertSessionForStripTest(t, database, "command")
 	message := commandImageMessage("command")
@@ -155,7 +157,7 @@ func TestDBStripCommandRefreshesSecretFindings(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	require.NoError(t, cmd.Execute())
 
-	database, err = db.Open(cmd.Context(), cfg.DBPath)
+	database, err = archivedb.Wrap(db.Open(cmd.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	findings, err := database.SessionSecretFindings(t.Context(), "command")
@@ -183,7 +185,7 @@ func TestDBStripLeavesSourceFiles(t *testing.T) {
 
 	before := "provider transcript remains byte-for-byte unchanged"
 	require.NoError(t, os.WriteFile(path, []byte(before), 0o600))
-	report, err := database.StripToolImages(t.Context(), db.StripImagesFilter{})
+	report, err := database.StripToolImages(t.Context(), rebuilddb.StripImagesFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, report.Changed)
 	after, err := os.ReadFile(path)
@@ -198,7 +200,7 @@ func TestStripThenCompactAccounting(t *testing.T) {
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
 		largeCommandImageMessage("accounting"),
 	}))
-	report, err := database.StripToolImages(t.Context(), db.StripImagesFilter{})
+	report, err := database.StripToolImages(t.Context(), rebuilddb.StripImagesFilter{})
 	require.NoError(t, err)
 	var output strings.Builder
 	require.NoError(t, writeDBImageReport(&output, report, false, "Image strip completed."))
@@ -211,7 +213,7 @@ func TestStripThenCompactAccounting(t *testing.T) {
 	require.NoError(t, err)
 	assert.Positive(t, before.FreeListBytes)
 
-	result, err := database.Compact(t.Context(), db.CompactOptions{
+	result, err := database.Compact(t.Context(), rebuilddb.CompactOptions{
 		StagingDir: t.TempDir(),
 	})
 	require.NoError(t, err)
@@ -251,7 +253,7 @@ func seedCommandArchive(t *testing.T) {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	insertSessionForStripTest(t, database, "command")
@@ -263,7 +265,7 @@ func assertCommandArchiveStillContainsImage(t *testing.T) {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	messages, err := database.GetAllMessages(t.Context(), "command")
@@ -277,7 +279,7 @@ func assertCommandArchiveHasNoImage(t *testing.T) {
 
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	messages, err := database.GetAllMessages(t.Context(), "command")
@@ -287,7 +289,7 @@ func assertCommandArchiveHasNoImage(t *testing.T) {
 }
 
 func insertSessionForStripTest(
-	t *testing.T, database *db.DB, id string, opts ...func(*db.Session),
+	t *testing.T, database *archivedb.DB, id string, opts ...func(*db.Session),
 ) {
 	t.Helper()
 	session := db.Session{

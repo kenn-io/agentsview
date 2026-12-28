@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -62,9 +63,9 @@ func antigravitySummaryCases() map[string]antigravitySummaryCase {
 
 func newAntigravitySummaryEngine(
 	t *testing.T, agent parser.AgentType, root string, policy config.ArchiveContent,
-) (*sync.Engine, *db.DB) {
+) (*sync.Engine, *archivedb.DB) {
 	t.Helper()
-	archive, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "sessions.db"), policy)
+	archive, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "sessions.db"), policy))
 	require.NoError(t, err)
 	t.Cleanup(func() { archive.Close() })
 	require.Equal(t, policy == config.ArchiveContentUsage, archive.ArchiveContent().UsageOnly())
@@ -183,7 +184,7 @@ func TestAntigravityUnreadableSummaryStoreRecovers(t *testing.T) {
 	}
 }
 
-func antigravityStoredSession(t *testing.T, archive *db.DB, id string) *db.Session {
+func antigravityStoredSession(t *testing.T, archive *archivedb.DB, id string) *db.Session {
 	t.Helper()
 	session, err := archive.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)

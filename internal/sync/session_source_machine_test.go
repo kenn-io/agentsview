@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -575,7 +576,7 @@ func TestReconcileTombstonesLegacyEmptyMachineSession(t *testing.T) {
 
 // activeSessionMachines returns the stored machine of every active session,
 // keyed by session ID.
-func activeSessionMachines(t *testing.T, database *db.DB) map[string]string {
+func activeSessionMachines(t *testing.T, database *archivedb.DB) map[string]string {
 	t.Helper()
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{
 		Limit: 100,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -30,7 +31,7 @@ func TestClaudeTruncatedRewritePreservesArchiveAndSurvivesRemovalRestart(t *test
 	t.Parallel()
 	claudeDir := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	dbOpen := true
 	t.Cleanup(func() {
@@ -63,7 +64,7 @@ func TestClaudeTruncatedRewritePreservesArchiveAndSurvivesRemovalRestart(t *test
 
 	engine.SyncAll(t.Context(), nil)
 
-	assertArchiveIntact := func(d *db.DB, label string) {
+	assertArchiveIntact := func(d *archivedb.DB, label string) {
 		t.Helper()
 		sess, err := d.GetSessionFull(t.Context(), "truncated-keep")
 		require.NoError(t, err, label)
@@ -111,7 +112,7 @@ func TestClaudeTruncatedRewritePreservesArchiveAndSurvivesRemovalRestart(t *test
 	require.NoError(t, database.Close())
 	dbOpen = false
 
-	reopened, err := db.Open(t.Context(), dbPath)
+	reopened, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
 	restarted := sync.NewEngine(t.Context(), reopened, cfg)
@@ -165,7 +166,7 @@ func TestClaudeTruncatedRewriteGrowthPastOldSizeDoesNotSplice(t *testing.T) {
 			t.Parallel()
 			claudeDir := t.TempDir()
 			dbPath := filepath.Join(t.TempDir(), "sessions.db")
-			database, err := db.Open(t.Context(), dbPath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 			require.NoError(t, err)
 			dbOpen := true
 			t.Cleanup(func() {
@@ -249,7 +250,7 @@ func TestClaudeTruncatedRewriteGrowthPastOldSizeDoesNotSplice(t *testing.T) {
 				engine.Close()
 				require.NoError(t, database.Close())
 				dbOpen = false
-				database, err = db.Open(t.Context(), dbPath)
+				database, err = archivedb.Wrap(db.Open(t.Context(), dbPath))
 				require.NoError(t, err)
 				dbOpen = true
 				engine = sync.NewEngine(t.Context(), database, cfg)

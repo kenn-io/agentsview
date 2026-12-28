@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
@@ -35,7 +36,7 @@ func writeGroupedClaudeFixture(t *testing.T, root, name string) {
 // references the child, so the shared epilogue's subagent linking pass has
 // observable work. The rows live outside every reconciled root and under a
 // different agent, keeping them out of scoped tombstoning.
-func seedGroupedSubagentFixture(t *testing.T, database *db.DB) {
+func seedGroupedSubagentFixture(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 
 	fixturePath := filepath.Join(t.TempDir(), "fixture.jsonl")
@@ -63,7 +64,7 @@ func seedGroupedSubagentFixture(t *testing.T, database *db.DB) {
 }
 
 func requireGroupedChildParent(
-	t *testing.T, database *db.DB, wantLinked bool, msg string,
+	t *testing.T, database *archivedb.DB, wantLinked bool, msg string,
 ) {
 	t.Helper()
 

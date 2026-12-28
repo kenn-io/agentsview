@@ -20,9 +20,18 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/friction"
@@ -38,10 +47,6 @@ import (
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/docbank/document/ocr"
-
-	_ "github.com/mattn/go-sqlite3"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func WithClaudeDirs(dirs []string) syncenv.Option {
@@ -143,7 +148,7 @@ func TestGrokSummaryCountsSurviveSync(t *testing.T) {
 	require.Len(t, nameSearch.Results, 1)
 	assert.Equal(t, "grok:sess-1", nameSearch.Results[0].SessionID)
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-07-08", To: "2026-07-08", Agent: "grok",
 	})
 	require.NoError(t, err)
@@ -178,7 +183,7 @@ func TestGrokSummaryCountsSurviveSync(t *testing.T) {
 
 	exported, err := database.ExportSessionSummaries(
 		t.Context(),
-		db.SessionExportOptions{
+		exportdb.SessionExportOptions{
 			Filter: db.SessionFilter{Agent: "grok"},
 			Limit:  10,
 			Format: "json",
@@ -363,7 +368,7 @@ func newOpenCodeFamilySQLiteTestEngine(
 	t *testing.T,
 	agent parser.AgentType,
 	root string,
-	database *db.DB,
+	database *archivedb.DB,
 ) *sync.Engine {
 	t.Helper()
 	return sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -401,7 +406,7 @@ func seedOpenCodeSQLiteTextSession(
 
 func openCodeLocalModifiedSnapshot(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	sessionIDs ...string,
 ) map[string]string {
 	t.Helper()
@@ -420,7 +425,7 @@ func openCodeLocalModifiedSnapshot(
 
 func openCodeStoredSession(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	sessionID string,
 ) *db.Session {
 	t.Helper()
@@ -3798,7 +3803,7 @@ func TestSyncPathsSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 
 func TestRunExclusiveSerializesWorktreeReclassification(t *testing.T) {
 	t.Parallel()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	ctx := t.Context()
@@ -3806,7 +3811,7 @@ func TestRunExclusiveSerializesWorktreeReclassification(t *testing.T) {
 		ID: "session", Machine: "archive.example", Agent: "claude",
 		Project: "branch", Cwd: "/worktrees/service/branch",
 	}))
-	draft := db.WorktreeReclassificationDraft{
+	draft := projectdb.WorktreeReclassificationDraft{
 		Machine: "archive.example", PathPrefix: "/worktrees/service",
 		Project: "service", Enabled: true,
 	}
@@ -4036,7 +4041,7 @@ func TestResyncAllWithOptionsIngestsContributors(t *testing.T) {
 				PathRewriter: func(path string) string { return "remote:" + path },
 				Ephemeral:    true,
 			},
-			AfterSync: func(_ *sync.Engine, tempDB *db.DB) error {
+			AfterSync: func(_ *sync.Engine, tempDB *archivedb.DB) error {
 				observedBeforeSwap = true
 				assert.NotEqual(t, env.DB.Path(), tempDB.Path())
 				assert.Equal(t, env.DB.Path()+"-resync", tempDB.Path())
@@ -4115,7 +4120,7 @@ func TestResyncContributorFailureLeavesArchiveUnchanged(t *testing.T) {
 
 	afterSyncErr := errors.New("after sync failed")
 	afterFailureErr := errors.New("after failure failed")
-	var failureDB *db.DB
+	var failureDB *archivedb.DB
 	var failureWriterClosed bool
 	stats, err := env.Engine.ResyncAllWithOptions(t.Context(), nil,
 		sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
@@ -4126,8 +4131,8 @@ func TestResyncContributorFailureLeavesArchiveUnchanged(t *testing.T) {
 				IDPrefix:  "broken~",
 				Ephemeral: true,
 			},
-			AfterSync: func(*sync.Engine, *db.DB) error { return afterSyncErr },
-			AfterFailure: func(_ *sync.Engine, activeDB *db.DB) error {
+			AfterSync: func(*sync.Engine, *archivedb.DB) error { return afterSyncErr },
+			AfterFailure: func(_ *sync.Engine, activeDB *archivedb.DB) error {
 				failureDB = activeDB
 				failureWriterClosed = activeDB.WriterClosed()
 				if persistErr := activeDB.ReplaceRemoteSkippedFiles(t.Context(),
@@ -9580,7 +9585,7 @@ func TestSyncAllSinceOpenCodeStoragePicksUpUsagePartUpdate(t *testing.T) {
 	stats := env.Engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "SyncAllSince synced = %d, want 1", stats.Synced)
 
-	daily, err := env.DB.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := env.DB.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:     "2024-01-01",
 		To:       "2024-01-01",
 		Timezone: "UTC",
@@ -11195,7 +11200,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 
 	// Insert two insights and delete the first so the surviving
 	// row has an ID gap that ResyncAll must preserve.
-	deletedID, err := env.DB.InsertInsight(t.Context(), db.Insight{
+	deletedID, err := env.DB.InsertInsight(t.Context(), annotationdb.Insight{
 		Type:     "daily_activity",
 		DateFrom: "2025-01-14",
 		DateTo:   "2025-01-14",
@@ -11203,7 +11208,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 		Content:  "deleted before resync",
 	})
 	require.NoError(t, err, "InsertInsight deleted")
-	keptID, err := env.DB.InsertInsight(t.Context(), db.Insight{
+	keptID, err := env.DB.InsertInsight(t.Context(), annotationdb.Insight{
 		Type:     "daily_activity",
 		DateFrom: "2025-01-15",
 		DateTo:   "2025-01-15",
@@ -11221,7 +11226,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 	syncenv.AssertSessionMessageCount(t, env.DB, "insight-test", 2)
 
 	insights, err := env.DB.ListInsights(
-		t.Context(), db.InsightFilter{},
+		t.Context(), annotationdb.InsightFilter{},
 	)
 	require.NoError(t, err, "ListInsights")
 	require.Len(t, insights, 1, "got %d insights, want 1", len(insights))
@@ -11298,7 +11303,7 @@ func TestResyncAllAbortsWhenCopiedHierarchyRepairFails(t *testing.T) {
 				IDPrefix:  "repair-fixture~",
 				Ephemeral: true,
 			},
-			AfterSync: func(_ *sync.Engine, tempDB *db.DB) error {
+			AfterSync: func(_ *sync.Engine, tempDB *archivedb.DB) error {
 				return tempDB.Update(t.Context(), func(tx *sql.Tx) error {
 					_, triggerErr := tx.ExecContext(t.Context(), `
 						CREATE TRIGGER fail_copied_hierarchy_repair
@@ -12559,7 +12564,7 @@ func TestSyncPathsCopilotUsesAssistantOutputFallback(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, events, "fallback is stored on the assistant message")
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:     "2026-06-15",
 		To:       "2026-06-15",
 		Timezone: "UTC",
@@ -12595,7 +12600,7 @@ func TestSyncPathsCopilotShutdownUsageSuppressesAssistantFallback(t *testing.T) 
 
 	engine.SyncPaths([]string{path})
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:     "2026-06-15",
 		To:       "2026-06-15",
 		Timezone: "UTC",
@@ -18500,12 +18505,12 @@ func TestResyncAllPreservesFrictionDigests(t *testing.T) {
 	require.Len(t, before, 1, "fixture session must be eligible before the digest")
 	assert.Equal(t, "friction-test", before[0].SubjectID)
 
-	require.NoError(t, env.DB.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, env.DB.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2024-01-01", Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Revision: 1,
 		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}\n"),
 		Markdown: []byte("# Friction Log — 2024-01-01\n"), MarkdownSHA256: "x", RunID: "r",
-	}, []db.FrictionDigestSubject{{SubjectID: "friction-test", Date: "2024-01-01", SubjectKind: friction.SubjectSession}}, nil))
+	}, []frictiondb.FrictionDigestSubject{{SubjectID: "friction-test", Date: "2024-01-01", SubjectKind: friction.SubjectSession}}, nil))
 
 	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced)
@@ -18528,7 +18533,7 @@ func TestResyncAllUsageOnlyDropsFrictionDigestText(t *testing.T) {
 		String()
 	env.WriteClaudeSession(t, "test-proj", "friction-private.jsonl", content)
 	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
-	require.NoError(t, env.DB.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, env.DB.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2024-01-01", Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Revision: 1,
 		SnapshotJSON: []byte(`{"prompt":"private prompt"}`), SummaryJSON: []byte("{}"),

@@ -15,7 +15,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -40,7 +40,7 @@ func compressedRolloutContent(entries ...string) string {
 	return testjsonl.JoinJSONL(append(lines, entries...)...)
 }
 
-func newCompressedRolloutEngine(t *testing.T, database *db.DB, root string, cfg EngineConfig) *Engine {
+func newCompressedRolloutEngine(t *testing.T, database *archivedb.DB, root string, cfg EngineConfig) *Engine {
 	t.Helper()
 	cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
 	cfg.Machine = "local"
@@ -49,7 +49,7 @@ func newCompressedRolloutEngine(t *testing.T, database *db.DB, root string, cfg 
 	return e
 }
 
-func compressedRolloutTexts(t *testing.T, database *db.DB, id string) []string {
+func compressedRolloutTexts(t *testing.T, database *archivedb.DB, id string) []string {
 	t.Helper()
 	messages, err := database.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
@@ -86,7 +86,7 @@ func writeCompressedCodexRollout(t *testing.T, root, day, name, content string) 
 	return path
 }
 
-func countCodexSessions(t *testing.T, database *db.DB) int {
+func countCodexSessions(t *testing.T, database *archivedb.DB) int {
 	t.Helper()
 	var count int
 	err := database.Reader().QueryRow(t.Context(),
@@ -96,7 +96,7 @@ func countCodexSessions(t *testing.T, database *db.DB) int {
 	return count
 }
 
-func codexSessionFilePath(t *testing.T, database *db.DB, id string) string {
+func codexSessionFilePath(t *testing.T, database *archivedb.DB, id string) string {
 	t.Helper()
 	stored, err := database.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)

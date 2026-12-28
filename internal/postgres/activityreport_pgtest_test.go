@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -30,7 +31,7 @@ func pgDayQuery(t *testing.T, date, tz string) activity.Query {
 
 // seedPGDailyFixture inserts two overlapping sessions on 2026-06-16
 // (UTC), each with two timestamped messages, mirroring the SQLite
-// fixture in internal/db/activityreport_test.go.
+// fixture in internal/db/analyticsdb/activityreport_test.go.
 func seedPGDailyFixture(t *testing.T, store *Store) {
 	t.Helper()
 	ctx := t.Context()
@@ -684,8 +685,8 @@ func TestPGGetActivityReportDedupUsesChronologicalOrder(t *testing.T) {
 	ids := []string{"dup-b", "dup-a"}
 
 	q := pgDayQuery(t, "2026-06-16", "UTC")
-	lower := db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
-	upper := db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+	lower := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+	upper := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 	pricing, err := store.loadPricingMap(ctx)
 	require.NoError(t, err)
 	digest, err := export.EffectivePricingDigest(pricing)

@@ -3,11 +3,12 @@ package sourcefile
 import (
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
-func openTestDB(tb testing.TB) *db.DB {
+func openTestDB(tb testing.TB) *archivedb.DB {
 	tb.Helper()
 	return dbtest.OpenTestDB(tb)
 }

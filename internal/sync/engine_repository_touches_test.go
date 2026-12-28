@@ -13,9 +13,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -62,7 +64,7 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 				var checkpoint string
 				if policy == config.ArchiveContentFull && !rebuild {
-					page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
+					page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{ToolSummaries: true, Repositories: true})
 					require.NoError(t, err)
 					require.NotEmpty(t, page.Checkpoint)
 					checkpoint = page.Checkpoint
@@ -80,7 +82,7 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 					require.NoError(t, engine.ReparsePathsContext(t.Context(), []string{source}))
 				}
 				if checkpoint != "" {
-					page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint})
+					page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint})
 					require.NoError(t, err)
 					require.Len(t, page.Changes, 1)
 					assert.Equal(t, "tool_summary", page.Changes[0].Type)
@@ -95,7 +97,7 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				assert.Contains(t, touches, "example.com/app")
 				assert.Contains(t, touches, "example.com/lib")
 				date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-				day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+				day, err := database.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
 				require.NoError(t, err)
 				for hour, want := range map[int]map[string]int64{12: {"lib": 5}, 13: {"docs": 7}, 14: {"app": 3}, 15: {"app": 11}} {
 					usage := map[string]int64{}
@@ -125,7 +127,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
 	}
-	resolvedSession := func(t *testing.T, database *db.DB, id string) {
+	resolvedSession := func(t *testing.T, database *archivedb.DB, id string) {
 		t.Helper()
 		require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
 			SessionID: id, Project: "app", Machine: "local", RootPath: filepath.Join(root, "app"),
@@ -202,7 +204,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			require.Equal(t, 1, outcome.WrittenSessions)
 			resolvedSession(t, database, write.Sess.ID)
 
-			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+			day, err := database.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{
 				Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
 				SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
 			})
@@ -257,7 +259,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 		resolvedSession(t, database, "antigravity-cli:"+convID)
 
 		start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-		day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+		day, err := database.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{
 			Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
 			SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
 		})
@@ -322,7 +324,7 @@ func TestRenamedRepositoryRemoteKeepsStoredTouchUnknown(t *testing.T) {
 	assert.Contains(t, touches[1], `"resolution":"unknown"`)
 
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := database.ExportReportingDay(ctx, db.ReportingExportOptions{
+	day, err := database.ExportReportingDay(ctx, exportdb.ReportingExportOptions{
 		Date: date, Now: date.Add(24 * time.Hour),
 		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
 	})

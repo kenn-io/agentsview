@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
@@ -34,7 +35,7 @@ func TestArchiveModeRecoversInterruptedCompaction(t *testing.T) {
 			t.Run(entry+"/"+primary, func(t *testing.T) {
 				cfg := clitest.ConfigWithClaudeFixture(t)
 				t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
-				database, err := db.OpenIsolatedContext(t.Context(), cfg.DBPath)
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), cfg.DBPath))
 				require.NoError(t, err)
 				require.NoError(t, database.EnableArchiveOnly(t.Context()))
 				require.NoError(t, database.Close())

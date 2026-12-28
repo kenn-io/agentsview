@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
@@ -46,7 +47,7 @@ func TestReplicaWatchCollectsScheduledHostsBeforePush(t *testing.T) {
 	old := runRemoteHostSync
 	t.Cleanup(func() { runRemoteHostSync = old })
 	calls := make(chan string, 2)
-	runRemoteHostSync = func(ctx context.Context, _ config.Config, database *db.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
+	runRemoteHostSync = func(ctx context.Context, _ config.Config, database *archivedb.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
 		calls <- host.Host
 		err := database.UpsertSession(ctx, db.Session{ID: "scheduled~fixture", Project: "fixture", Agent: "claude", Machine: host.Host, MessageCount: 1})
 		return remotesync.SyncStats{SessionsSynced: 1, ArchiveChanged: true}, err
@@ -85,7 +86,7 @@ func TestWatchStartupFullPreservesManualHost(t *testing.T) {
 	}
 	old := runRemoteHostSync
 	t.Cleanup(func() { runRemoteHostSync = old })
-	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
+	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *archivedb.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
 		return remotesync.SyncStats{}, &net.DNSError{Err: "unreachable", Name: host.Host}
 	}
 	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
@@ -111,7 +112,7 @@ func TestReplicaWatchJoinsRemoteWorkerOnShutdown(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
 		var calls atomic.Int32
-		runRemoteHostSync = func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
+		runRemoteHostSync = func(ctx context.Context, _ config.Config, _ *archivedb.DB, _ config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
 			if calls.Add(1) == 1 {
 				return remotesync.SyncStats{}, nil
 			}
@@ -166,7 +167,7 @@ func TestWatchStartupStalledFirstHostDoesNotBlockHealthyHost(t *testing.T) {
 	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
 	synctest.Test(t, func(t *testing.T) {
-		runRemoteHostSync = func(ctx context.Context, _ config.Config, database *db.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
+		runRemoteHostSync = func(ctx context.Context, _ config.Config, database *archivedb.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
 			if host.Host == "stalled" {
 				<-ctx.Done()
 				return remotesync.SyncStats{}, ctx.Err()
@@ -192,7 +193,7 @@ func TestWatchStartupRetainedCleanupBlocksFollowingHost(t *testing.T) {
 	httpRemoteCleanupRegistry = new(remotesync.CleanupRegistry)
 	t.Cleanup(func() { runRemoteHostSync = old; httpRemoteCleanupRegistry = oldRegistry })
 	var calls []string
-	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
+	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *archivedb.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
 		calls = append(calls, host.Host)
 		if host.Host == "first" && len(calls) == 1 {
 			return remotesync.SyncStats{}, owner
@@ -218,7 +219,7 @@ func TestWatchStartupAbortedRebuildHoldsCollection(t *testing.T) {
 	old := runRemoteHostSync
 	t.Cleanup(func() { runRemoteHostSync = old })
 	calls := 0
-	runRemoteHostSync = func(context.Context, config.Config, *db.DB, config.RemoteHost, bool, syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
+	runRemoteHostSync = func(context.Context, config.Config, *archivedb.DB, config.RemoteHost, bool, syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
 		calls++
 		return remotesync.SyncStats{}, nil
 	}
@@ -238,7 +239,7 @@ func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
 	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
 	emitter := &clitest.ScopedEmitter{Scopes: make(chan string, 1)}
-	attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, config.RemoteHost{Host: "fixture"}, func(context.Context, config.Config, *db.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+	attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, config.RemoteHost{Host: "fixture"}, func(context.Context, config.Config, *archivedb.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
 		return remotesync.SyncStats{ArchiveChanged: true}, errors.New("partial import")
 	})
 	changed, err := notifyPartialRemote(attempt, emitter)()
@@ -258,7 +259,7 @@ func TestScheduledRemotePullHasAttemptTimeout(t *testing.T) {
 	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
 	synctest.Test(t, func(t *testing.T) {
-		attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, config.RemoteHost{Host: "fixture"}, func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+		attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, config.RemoteHost{Host: "fixture"}, func(ctx context.Context, _ config.Config, _ *archivedb.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
 			deadline, ok := ctx.Deadline()
 			require.True(t, ok, "scheduled pulls must carry a timeout")
 			assert.Equal(t, scheduledRemoteSyncTimeout, time.Until(deadline))
@@ -278,7 +279,7 @@ func TestWatchStartupFullPullSurvivesRetryAndDeferredRebuild(t *testing.T) {
 		old := runRemoteHostSync
 		t.Cleanup(func() { runRemoteHostSync = old })
 		var calls []string
-		runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, full bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
+		runRemoteHostSync = func(_ context.Context, _ config.Config, _ *archivedb.DB, _ config.RemoteHost, full bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
 			calls = append(calls, fmt.Sprintf("full=%t", full))
 			if len(calls) == 1 {
 				return remotesync.SyncStats{}, errors.New("remote listing failed")
@@ -316,7 +317,7 @@ func TestWatchStartupFullPullSurvivesRetryAndDeferredRebuild(t *testing.T) {
 		old := runRemoteHostSync
 		t.Cleanup(func() { runRemoteHostSync = old })
 		var calls []string
-		runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, full bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
+		runRemoteHostSync = func(_ context.Context, _ config.Config, _ *archivedb.DB, _ config.RemoteHost, full bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
 			calls = append(calls, fmt.Sprintf("full=%t", full))
 			return remotesync.SyncStats{}, nil
 		}

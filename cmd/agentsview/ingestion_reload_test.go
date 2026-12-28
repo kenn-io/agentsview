@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -65,7 +66,7 @@ func collectWhilePaused(ingestion *daemonIngestion, paths ...string) {
 	ingestion.QueueWatchRetry(filewatch.WatchBatch{Paths: paths})
 }
 
-func sessionImported(t *testing.T, database *db.DB, id string) bool {
+func sessionImported(t *testing.T, database *archivedb.DB, id string) bool {
 	t.Helper()
 	stored, err := database.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
@@ -82,7 +83,7 @@ func searchIngestionArchive(t *testing.T, endpoint, query string) (http.Header, 
 	return response.HTTPResponse.Header, string(response.Body)
 }
 
-func serveIngestionArchive(t *testing.T, cfg config.Config, database *db.DB, engine *agentsync.Engine, ingestion *daemonIngestion, options ...server.Option) *httptest.Server {
+func serveIngestionArchive(t *testing.T, cfg config.Config, database *archivedb.DB, engine *agentsync.Engine, ingestion *daemonIngestion, options ...server.Option) *httptest.Server {
 	t.Helper()
 	ts := httptest.NewUnstartedServer(nil)
 	cfg.Port = ts.Listener.Addr().(*net.TCPAddr).Port
@@ -198,7 +199,7 @@ func TestDaemonIngestionReloadAppliesProviderSettings(t *testing.T) {
 
 type ingestionLifecycleFixture struct {
 	cfg       config.Config
-	database  *db.DB
+	database  *archivedb.DB
 	root      string
 	engine    *agentsync.Engine
 	tracker   *server.IdleTracker
@@ -753,7 +754,7 @@ func TestToolIndexUpgradeWaitsForCatchup(t *testing.T) {
 	root := filepath.Join(dir, "gemini")
 	path := filepath.Join(dir, "archive.db")
 	cfg := config.Config{Host: "127.0.0.1", DBPath: path, DataDir: dir, ArchiveContent: config.ArchiveContentFull, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
-	database, err := db.Open(t.Context(), path)
+	database, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	dbtest.SeedSession(t, database, "existing", "project", func(s *db.Session) { s.UserMessageCount = 2 })
 	require.NoError(t, database.Close())
@@ -770,7 +771,7 @@ func TestToolIndexUpgradeWaitsForCatchup(t *testing.T) {
 	_, err = raw.ExecContext(t.Context(), "DELETE FROM stats WHERE key='tool_substring_index_ready'")
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	database, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	database, err = archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.True(t, database.SearchRepairPending())
@@ -902,7 +903,7 @@ func TestStartupIntervalReloadKeepsCollectedChanges(t *testing.T) {
 }
 
 func TestIntervalReload(t *testing.T) {
-	setup := func(t *testing.T) (*db.DB, string, *agentsync.Engine, *daemonIngestion, config.Config) {
+	setup := func(t *testing.T) (*archivedb.DB, string, *agentsync.Engine, *daemonIngestion, config.Config) {
 		t.Helper()
 		database := dbtest.OpenTestDB(t)
 		root := t.TempDir()

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -27,7 +28,7 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testin
 	require.NoError(t, os.MkdirAll(filepath.Dir(implPath), 0o755))
 	require.NoError(t, os.WriteFile(implPath, []byte("opaque-encrypted-pb"), 0o600))
 
-	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
@@ -116,7 +117,7 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeDeletesEmptyRowsInPlace(t *test
 	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(history), 0o600))
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	cfg := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
@@ -154,7 +155,7 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeDeletesEmptyRowsInPlace(t *test
 	require.NoError(t, err)
 	assert.False(t, fullRebuild, "version 212 must clean empty implicit rows in place")
 
-	reopened, err := db.OpenIsolated(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 
@@ -220,7 +221,7 @@ func TestSyncAntigravityCLIImplicitPreservesPopulatedAndCuratedSessionsWhenCompa
 	}`), 0o600))
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
@@ -340,7 +341,7 @@ func TestAntigravityCLIImplicitPlaceholderRemoteUpgradeDeletesEmptyRowsInPlace(t
 	}
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	cfg := sync.EngineConfig{
 		AgentDirs:    map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
@@ -377,7 +378,7 @@ func TestAntigravityCLIImplicitPlaceholderRemoteUpgradeDeletesEmptyRowsInPlace(t
 	require.NoError(t, err)
 	require.NoError(t, archive.Close())
 
-	reopened, err := db.OpenIsolated(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 	_, err = reopened.StarSession(t.Context(), curatedSessionID)
@@ -430,7 +431,7 @@ func TestSyncAntigravityCLIImplicitPreservesRecallReferencedSessions(t *testing.
 	}
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
@@ -501,7 +502,7 @@ func TestResyncAllAntigravityCLIImplicitPlaceholderCleanupAndZeroWriteGuard(t *t
 	), 0o600))
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
@@ -576,7 +577,7 @@ func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T
 	require.NoError(t, os.WriteFile(emptyPath, []byte("opaque-encrypted-pb"), 0o600))
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
@@ -640,7 +641,7 @@ func TestSyncAntigravityCLIImplicitEmptyPlaceholderRecoveredWhenKeyConfigured(t 
 	require.NoError(t, os.MkdirAll(filepath.Dir(implPath), 0o755))
 	require.NoError(t, os.WriteFile(implPath, encryptSyntheticAntigravityPB(t, key, promptText), 0o600))
 
-	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
@@ -710,7 +711,7 @@ func TestSyncAntigravityCLIConversationPBPreservedOnKeylessRestart(t *testing.T)
 	require.NoError(t, os.MkdirAll(filepath.Dir(convPath), 0o755))
 	require.NoError(t, os.WriteFile(convPath, encryptSyntheticAntigravityPB(t, key, promptText), 0o600))
 
-	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 

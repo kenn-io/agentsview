@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -156,14 +156,14 @@ func TestRemoteSyncOriginMetadataHTTPWorktreeCatchUpAndUpdates(t *testing.T) {
 	// same Git repository project key as the source archive.
 	dayDate := time.Date(2026, 7, 4, 0, 0, 0, 0, time.UTC)
 	now := time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
-	srcDay, err := sourceDB.ExportReportingDay(ctx, db.ReportingExportOptions{
+	srcDay, err := sourceDB.ExportReportingDay(ctx, exportdb.ReportingExportOptions{
 		ByMachine:     true,
 		Date:          dayDate,
 		Now:           now,
 		SchemaVersion: export.ReportingTouchSchemaVersion,
 	})
 	require.NoError(t, err)
-	colDay, err := collectorDB.ExportReportingDay(ctx, db.ReportingExportOptions{
+	colDay, err := collectorDB.ExportReportingDay(ctx, exportdb.ReportingExportOptions{
 		ByMachine:     true,
 		Date:          dayDate,
 		Now:           now,

@@ -17,6 +17,11 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
@@ -677,12 +682,12 @@ func (b *httpBackend) ChildSessions(
 
 func (b *httpBackend) RecentFileActivity(
 	ctx context.Context, f service.RecentFileActivityFilter,
-) (*db.RecentFileActivityResult, error) {
+) (*analyticsdb.RecentFileActivityResult, error) {
 	if err := b.requireAPIVersion(ctx, service.FileActivityAPIVersion, "recent file activity"); err != nil {
 		return nil, err
 	}
 	// Clamp like the direct backend so out-of-range paging is not rejected.
-	p := db.NormalizeRecentFileActivityParams(db.RecentFileActivityParams{
+	p := analyticsdb.NormalizeRecentFileActivityParams(analyticsdb.RecentFileActivityParams{
 		Project: f.Project, Search: f.Search, Category: f.Category, Limit: f.Limit, Offset: f.Offset,
 	})
 	q := &apiclient.GetAPIV1RecentEditsQuery{Limit: new(int64(p.Limit))}
@@ -934,7 +939,7 @@ func (b *httpBackend) Search(
 	}
 	results := out.Results
 	if results == nil {
-		results = []db.SearchResult{}
+		results = []searchdb.SearchResult{}
 	}
 	return &service.SessionSearchResult{Results: results, NextCursor: int(out.Next)}, nil
 }
@@ -1092,8 +1097,8 @@ func (b *httpBackend) SearchContent(
 		return nil, err
 	}
 	if response.HTTPResponse != nil {
-		if deadline, parseErr := time.Parse(time.RFC3339Nano, response.HTTPResponse.Header.Get(db.ContentScanDeadlineHeader)); parseErr == nil {
-			db.SetContentScanDeadline(ctx, deadline)
+		if deadline, parseErr := time.Parse(time.RFC3339Nano, response.HTTPResponse.Header.Get(searchdb.ContentScanDeadlineHeader)); parseErr == nil {
+			searchdb.SetContentScanDeadline(ctx, deadline)
 		}
 	}
 	out := response.JSON200
@@ -1381,7 +1386,7 @@ func (b *httpBackend) SessionUsage(
 	if wire.SubagentCount != nil {
 		out.SubagentCount = int(*wire.SubagentCount)
 	}
-	if out.RecordedCost, err = db.SummarizeRecordedCost(out.Breakdown); err != nil {
+	if out.RecordedCost, err = usagedb.SummarizeRecordedCost(out.Breakdown); err != nil {
 		return nil, err
 	}
 	if wire.SessionTotal != nil {
@@ -1544,7 +1549,7 @@ func (b *httpBackend) ListRecallEntries(
 	}
 	out := service.RecallList{RecallEntries: response.JSON200.Entries, TrustedOnly: response.JSON200.TrustedOnly, NextCursor: response.JSON200.NextCursor}
 	if out.RecallEntries == nil {
-		out.RecallEntries = []db.RecallResult{}
+		out.RecallEntries = []recalldb.RecallResult{}
 	}
 	if f.TrustedOnly {
 		out.TrustedOnly = true
@@ -1554,7 +1559,7 @@ func (b *httpBackend) ListRecallEntries(
 
 func (b *httpBackend) GetRecallEntry(
 	ctx context.Context, id string,
-) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return nil, err
@@ -1596,9 +1601,9 @@ func (b *httpBackend) QueryRecallEntries(
 	if req.StrictRecording {
 		return nil, errors.New("strict recall recording requires a direct backend")
 	}
-	mode := db.NormalizeRecallQuery(db.RecallQuery{Mode: req.Mode}).Mode
+	mode := recalldb.NormalizeRecallQuery(recalldb.RecallQuery{Mode: req.Mode}).Mode
 	httpClient := b.client
-	if mode == db.RecallQueryModeVector || mode == db.RecallQueryModeHybrid {
+	if mode == recalldb.RecallQueryModeVector || mode == recalldb.RecallQueryModeHybrid {
 		httpClient = b.longRunningClient
 	}
 	api, err := b.apiClient(httpClient)
@@ -1613,8 +1618,8 @@ func (b *httpBackend) QueryRecallEntries(
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
 		if errors.Is(err, errHTTPNotImplemented) {
 			notImpl, hasNotImpl := errors.AsType[*notImplementedBodyError](err)
-			if (mode == db.RecallQueryModeVector ||
-				mode == db.RecallQueryModeHybrid) &&
+			if (mode == recalldb.RecallQueryModeVector ||
+				mode == recalldb.RecallQueryModeHybrid) &&
 				hasNotImpl &&
 				notImpl.message != "not available in remote mode" {
 				return nil, wrapSemanticUnavailable(notImpl.message)
@@ -1624,8 +1629,8 @@ func (b *httpBackend) QueryRecallEntries(
 			)
 		}
 		statusErr, hasStatusErr := errors.AsType[*httpStatusError](err)
-		if (mode == db.RecallQueryModeVector ||
-			mode == db.RecallQueryModeHybrid) &&
+		if (mode == recalldb.RecallQueryModeVector ||
+			mode == recalldb.RecallQueryModeHybrid) &&
 			hasStatusErr &&
 			statusErr.statusCode == http.StatusServiceUnavailable {
 			return nil, wrapSemanticTransient(statusErr.message())
@@ -1633,10 +1638,10 @@ func (b *httpBackend) QueryRecallEntries(
 		return nil, err
 	}
 	if out.RecallEntries == nil {
-		out.RecallEntries = []db.RecallResult{}
+		out.RecallEntries = []recalldb.RecallResult{}
 	}
 	requestedMode := mode
-	returnedMode := db.NormalizeRecallQuery(db.RecallQuery{Mode: out.Mode}).Mode
+	returnedMode := recalldb.NormalizeRecallQuery(recalldb.RecallQuery{Mode: out.Mode}).Mode
 	if returnedMode != requestedMode {
 		return nil, fmt.Errorf(
 			"recall query: requested recall mode %s but daemon returned %s",
@@ -1669,8 +1674,8 @@ func (b *httpBackend) QueryRecallEntries(
 }
 
 func (b *httpBackend) ImportRecallEntries(
-	ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-) (*db.RecallImportResult, error) {
+	ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+) (*recalldb.RecallImportResult, error) {
 	if b.readOnly {
 		// Surface the shared sentinel so callers can errors.Is it,
 		// matching Sync/ScanSecrets instead of posting to a read-only
@@ -2005,12 +2010,12 @@ func (b *httpBackend) sessionWebURL(id string) string {
 func commitLinkResponseError(response *http.Response, body []byte, err error) error {
 	err = serviceResponseError(response, body, err)
 	if errors.Is(err, errHTTPNotImplemented) {
-		return db.ErrCommitLinksUnavailable
+		return annotationdb.ErrCommitLinksUnavailable
 	}
 	return err
 }
 
-func (b *httpBackend) SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error) {
+func (b *httpBackend) SessionCommits(ctx context.Context, id string) (*annotationdb.SessionCommitList, error) {
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return nil, err
@@ -2025,7 +2030,7 @@ func (b *httpBackend) SessionCommits(ctx context.Context, id string) (*db.Sessio
 	return response.JSON200, nil
 }
 
-func (b *httpBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
+func (b *httpBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error) {
 	if strings.TrimSpace(origin) != "" {
 		if err := b.requireAPIVersion(ctx, service.CommitOriginAPIVersion, "commit origin filtering"); err != nil {
 			return nil, err

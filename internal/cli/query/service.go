@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"log"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -23,7 +24,7 @@ var OpenPGReadStore = func(
 	ctx context.Context,
 	cfg config.Config,
 	pgCfg config.PGConfig,
-) (db.Store, func(), error) {
+) (archivedb.Store, func(), error) {
 	cli.ApplyClassifierConfig(cfg)
 	if err := cfg.ValidatePGRawDerivation(pgCfg); err != nil {
 		return nil, nil, err

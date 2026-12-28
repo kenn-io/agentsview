@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/liveactivity"
 	"go.kenn.io/agentsview/internal/parser"
@@ -415,11 +417,11 @@ func TestLiveActivityIndexedLookupSchedulesRowsWithoutCompleteStat(t *testing.T)
 
 func requireDailyOutputTokens(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	date string,
 ) int {
 	t.Helper()
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: date, To: date, Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -428,7 +430,7 @@ func requireDailyOutputTokens(
 
 func requireActivityBucketMembership(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	now time.Time,
 	sessionID string,
 	bucketStart time.Time,

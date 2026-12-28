@@ -5,13 +5,14 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
-func readEngineContainerVerification(t *testing.T, archive *db.DB, path string) (sourcefile.SqliteContainerVerification, bool) {
+func readEngineContainerVerification(t *testing.T, archive *archivedb.DB, path string) (sourcefile.SqliteContainerVerification, bool) {
 	t.Helper()
 	raw, err := archive.GetSyncState(t.Context(), sourcefile.SqliteContainerSyncStatePrefix+path)
 	require.NoError(t, err)
@@ -23,7 +24,7 @@ func readEngineContainerVerification(t *testing.T, archive *db.DB, path string) 
 	return record, true
 }
 
-func writeEngineContainerVerification(t *testing.T, archive *db.DB, path string, state parser.SQLiteContainerState, at time.Time) {
+func writeEngineContainerVerification(t *testing.T, archive *archivedb.DB, path string, state parser.SQLiteContainerState, at time.Time) {
 	t.Helper()
 	raw, err := json.Marshal(sourcefile.SqliteContainerVerification{Version: 1, State: state, VerifiedAt: at})
 	require.NoError(t, err)

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/poller"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -72,7 +73,7 @@ func TestPricingWritesWaitForResyncSwap(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
 			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{})
 			t.Cleanup(engine.Close)
-			dbtest.EnsureTestDBAt(t, engine.ResyncTempPath())
+			coretest.EnsureAt(t, engine.ResyncTempPath())
 
 			swapEntered := make(chan error, 1)
 			releaseSwap := make(chan struct{})
@@ -231,7 +232,7 @@ func TestPricingRefreshWritesReplacementDatabaseAfterSwapDuringFetch(t *testing.
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{})
 	t.Cleanup(engine.Close)
-	dbtest.EnsureTestDBAt(t, engine.ResyncTempPath())
+	coretest.EnsureAt(t, engine.ResyncTempPath())
 
 	fetchStarted := make(chan struct{})
 	releaseFetch := make(chan struct{})

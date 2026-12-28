@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/exportdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -71,7 +72,7 @@ func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) 
 	assert.Zero(t, leftoverCategories, "transient rebuild category sentinel must be cleared")
 
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+	day, err := database.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{
 		Date: date, Now: date.Add(24 * time.Hour),
 		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
 	})

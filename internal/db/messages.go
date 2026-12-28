@@ -39,13 +39,13 @@ func ExcludeClaudeHooksSQL(subtypeColumn string) string {
 
 const (
 	selectMessageCols = `id, session_id, ordinal, role, content,
-		thinking_text, dialogue_text, dialogue_is_content, ` + selectMessageMetadataCols
+		thinking_text, dialogue_text, dialogue_is_content, ` + SelectMessageMetadataCols
 
 	// Bounded transcript loaders don't need the search projection.
-	selectTranscriptMessageCols = `id, session_id, ordinal, role, content,
-		thinking_text, NULL AS dialogue_text, 0 AS dialogue_is_content, ` + selectMessageMetadataCols
+	SelectTranscriptMessageCols = `id, session_id, ordinal, role, content,
+		thinking_text, NULL AS dialogue_text, 0 AS dialogue_is_content, ` + SelectMessageMetadataCols
 
-	selectMessageMetadataCols = `COALESCE(timestamp, '') AS timestamp,
+	SelectMessageMetadataCols = `COALESCE(timestamp, '') AS timestamp,
 		has_thinking, has_tool_use, content_length,
 		is_system,
 		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
@@ -197,7 +197,7 @@ func (db *DB) HasMissingToolResultMetadata(
 ) (bool, error) {
 	for _, position := range positions {
 		var missing bool
-		if err := db.getReader().QueryRowContext(ctx, toolResultMetadataMissingSQL,
+		if err := db.Reader().QueryRowContext(ctx, toolResultMetadataMissingSQL,
 			sessionID, position.MessageOrdinal, position.CallIndex,
 		).Scan(&missing); err != nil {
 			return false, fmt.Errorf("checking tool result metadata for %s/%s: %w",
@@ -414,7 +414,7 @@ func summarizeToolCallLengthFromStateTx(ctx context.Context,
 }
 
 // A NULL coordinate means initialized without retained evidence; -1 means legacy state.
-func ensureToolCallAgentStateTx(ctx context.Context, tx *sql.Tx, sessionID string, position ToolCallPosition) error {
+func EnsureToolCallAgentStateTx(ctx context.Context, tx *sql.Tx, sessionID string, position ToolCallPosition) error {
 	var exists, uninitialized bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tool_call_occurrence_agent_state WHERE session_id=? AND message_ordinal=? AND call_index=?), EXISTS(SELECT 1 FROM tool_call_occurrence_agent_state WHERE session_id=? AND message_ordinal=? AND call_index=? AND latest_evidence_event_index=-1)`, sessionID, position.MessageOrdinal, position.CallIndex, sessionID, position.MessageOrdinal, position.CallIndex).Scan(&exists, &uninitialized); err != nil {
 		return err
@@ -510,7 +510,7 @@ func backfillToolCallAgentStateTx(ctx context.Context,
 			`INSERT INTO tool_call_occurrence_agent_state
 				(session_id, message_ordinal, call_index, agent_id,
 				 first_event_index, latest_event_index, latest_evidence_event_index)
-			 VALUES `+multiRowPlaceholders(len(chunk)/7, 7)+`
+			 VALUES `+MultiRowPlaceholders(len(chunk)/7, 7)+`
 			 ON CONFLICT(session_id, message_ordinal, call_index, agent_id)
 			 DO UPDATE SET first_event_index = excluded.first_event_index, latest_event_index = excluded.latest_event_index, latest_evidence_event_index = excluded.latest_evidence_event_index`,
 			chunk...,
@@ -601,7 +601,7 @@ func (db *DB) GetMessages(
 	ctx context.Context,
 	sessionID string, from, limit int, asc bool,
 ) ([]Message, error) {
-	return getMessagesWith(ctx, db.getReader(), sessionID, from, limit, asc)
+	return getMessagesWith(ctx, db.Reader(), sessionID, from, limit, asc)
 }
 
 // MessageSnapshot reads messages from one read-only transaction, so every
@@ -610,16 +610,16 @@ func (db *DB) GetMessages(
 // holds a reader connection, and a DB read paused by an archive swap would
 // keep that connection from draining until the swap gives up.
 type MessageSnapshot struct {
-	tx *sql.Tx
+	Tx *sql.Tx
 }
 
 // BeginMessageSnapshot starts a MessageSnapshot. Close it when done.
 func (db *DB) BeginMessageSnapshot(ctx context.Context) (*MessageSnapshot, error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("beginning message snapshot: %w", err)
 	}
-	return &MessageSnapshot{tx: tx}, nil
+	return &MessageSnapshot{Tx: tx}, nil
 }
 
 // GetMessages works like DB.GetMessages, reading from the snapshot.
@@ -627,14 +627,14 @@ func (s *MessageSnapshot) GetMessages(
 	ctx context.Context,
 	sessionID string, from, limit int, asc bool,
 ) ([]Message, error) {
-	return getMessagesWith(ctx, s.tx, sessionID, from, limit, asc)
+	return getMessagesWith(ctx, s.Tx, sessionID, from, limit, asc)
 }
 
 // GetUsageEvents works like DB.GetUsageEvents, reading from the snapshot.
 func (s *MessageSnapshot) GetUsageEvents(
 	ctx context.Context, sessionID string,
 ) ([]UsageEvent, error) {
-	return usageEventsWithQuerier(ctx, s.tx, sessionID, 0)
+	return UsageEventsWithQuerier(ctx, s.Tx, sessionID, 0)
 }
 
 // SortedUsageEventFingerprints works like DB.SortedUsageEventFingerprints,
@@ -643,27 +643,27 @@ func (s *MessageSnapshot) SortedUsageEventFingerprints(
 	ctx context.Context, sessionIDs []string,
 	normalizeTimestamp func(string) string,
 ) (map[string]string, error) {
-	return usageEventFingerprintsWithQuerier(
-		ctx, s.tx, sessionIDs, normalizeTimestamp, true,
+	return UsageEventFingerprintsWithQuerier(
+		ctx, s.Tx, sessionIDs, normalizeTimestamp, true,
 	)
 }
 
 // LegacyVSCodeReplyAnchors reads request anchors from the publication snapshot.
 func (s *MessageSnapshot) LegacyVSCodeReplyAnchors(sessionID string) ([]LegacyVSCodeReplyAnchor, error) {
-	return loadLegacyVSCodeReplyAnchorsTx(s.tx, "main", sessionID)
+	return LoadLegacyVSCodeReplyAnchorsTx(s.Tx, "main", sessionID)
 }
 
 // Close ends the snapshot. A snapshot whose context already ended has
 // nothing left to release.
 func (s *MessageSnapshot) Close() error {
-	if err := s.tx.Rollback(); !errors.Is(err, sql.ErrTxDone) {
+	if err := s.Tx.Rollback(); !errors.Is(err, sql.ErrTxDone) {
 		return err
 	}
 	return nil
 }
 
 func getMessagesWith(
-	ctx context.Context, q messageRowsQuerier,
+	ctx context.Context, q MessageRowsQuerier,
 	sessionID string, from, limit int, asc bool,
 ) ([]Message, error) {
 	if limit <= 0 || limit > MaxMessageLimit {
@@ -691,7 +691,7 @@ func getMessagesWith(
 		return nil, fmt.Errorf("querying messages: %w", err)
 	}
 	defer rows.Close()
-	msgs, err := scanMessages(rows)
+	msgs, err := ScanMessages(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -771,7 +771,7 @@ func (db *DB) getMessagesLinear(
 	args := append([]any{sessionID, sessionID, from}, roleArgs...)
 	args = append(args, limit)
 	msgs, err := QueryMessagesWithRevision(
-		ctx, db.getReader().QueryContext, scanMessages, w.ObservedRevision, query, args...,
+		ctx, db.Reader().QueryContext, ScanMessages, w.ObservedRevision, query, args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying messages: %w", err)
@@ -826,7 +826,7 @@ func (db *DB) getMessagesAroundAnchor(
 	args = append(args, roleArgs...)
 	args = append(args, max(w.After, 0))
 	msgs, err := QueryMessagesWithRevision(
-		ctx, db.getReader().QueryContext, scanMessages, w.ObservedRevision, query, args...,
+		ctx, db.Reader().QueryContext, ScanMessages, w.ObservedRevision, query, args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying around-window messages: %w", err)
@@ -856,11 +856,11 @@ func roleFilterClause(roles []string) (string, []any) {
 func (db *DB) GetAllMessages(
 	ctx context.Context, sessionID string,
 ) ([]Message, error) {
-	db.messagesLoadCount.Add(1)
-	return allMessagesWithQuerier(ctx, db.getReader(), sessionID, selectMessageCols)
+	db.MessagesLoads.Add(1)
+	return AllMessagesWithQuerier(ctx, db.Reader(), sessionID, selectMessageCols)
 }
 
-func allMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID, columns string) ([]Message, error) {
+func AllMessagesWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID, columns string) ([]Message, error) {
 	rows, err := q.QueryContext(ctx, fmt.Sprintf(`
 		SELECT %s
 		FROM messages
@@ -870,7 +870,7 @@ func allMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID
 		return nil, fmt.Errorf("querying all messages: %w", err)
 	}
 	defer rows.Close()
-	msgs, err := scanMessages(rows)
+	msgs, err := ScanMessages(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -887,7 +887,7 @@ func allMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID
 func (db *DB) ListMessageSourceUUIDs(
 	ctx context.Context, sessionID string,
 ) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT source_uuid
 		FROM messages
 		WHERE session_id = ? AND source_uuid != ''
@@ -910,7 +910,7 @@ func (db *DB) ListMessageSourceUUIDs(
 func (db *DB) GetResumeModelCounts(
 	ctx context.Context, sessionID string,
 ) ([]ModelCount, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT model, COUNT(*)
 		FROM messages
 		WHERE session_id = ?
@@ -1001,7 +1001,7 @@ func (db *DB) ScanEmbeddableUnits(
 	ctx context.Context, since string, includeAutomated bool, agents []string, maxRunRunes int,
 	fn func(EmbeddableUnit) error,
 ) (maxEnded string, err error) {
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -1038,7 +1038,7 @@ func (db *DB) scanEmbeddableUnits(
 		args = append(args, since)
 	}
 
-	rows, err := db.getReader().QueryContext(
+	rows, err := db.Reader().QueryContext(
 		ctx, embeddableUnitsQuery(since, sessionID, includeAutomated, agents), args...)
 	if err != nil {
 		return "", fmt.Errorf("scanning embeddable units: %w", err)
@@ -1063,7 +1063,7 @@ func ReduceEmbeddableUnitRows(rows *sql.Rows, maxRunRunes int, fn func(Embeddabl
 		); err != nil {
 			return "", fmt.Errorf("scanning embeddable unit row: %w", err)
 		}
-		if ended.Valid && endedAfter(ended.String, maxEnded) {
+		if ended.Valid && EndedAfter(ended.String, maxEnded) {
 			maxEnded = ended.String
 		}
 		row.subordinateSession = isSubordinateSession(relationshipType, parentSessionID)
@@ -1331,12 +1331,12 @@ func sinceSessionScopeClause(since string, includeAutomated bool, agents []strin
 			 WHERE ` + strings.Join(preds, "\n\t\t\t   AND ") + `)`
 }
 
-// endedAfter reports whether candidate is chronologically after current,
+// EndedAfter reports whether candidate is chronologically after current,
 // comparing parsed RFC3339/RFC3339Nano timestamps rather than raw strings
 // so variable fractional-second precision can't produce a wrong ordering.
 // An empty current is always considered older. Falls back to a
 // lexicographic comparison if either value fails to parse.
-func endedAfter(candidate, current string) bool {
+func EndedAfter(candidate, current string) bool {
 	if current == "" {
 		return true
 	}
@@ -1359,7 +1359,7 @@ func parseEndedAt(s string) (time.Time, error) {
 
 // insertMessagesTx batch-inserts messages within an existing
 // transaction. Returns a slice of message IDs parallel to the
-// input msgs slice. The caller must hold db.mu.
+// input msgs slice. The caller must hold db.Mu.
 func insertMessagesTx(
 	tx transactionQueries, msgs []Message,
 ) ([]int64, error) {
@@ -1382,7 +1382,7 @@ func insertMessagesTx(
 		query := fmt.Sprintf(
 			"INSERT INTO messages (id, %s) VALUES %s",
 			insertMessageCols,
-			multiRowPlaceholders(len(batch), 33),
+			MultiRowPlaceholders(len(batch), 33),
 		)
 		if _, err := tx.Exec(query, args...); err != nil {
 			first := batch[0].Ordinal
@@ -1407,7 +1407,7 @@ func nextMessageIDTx(tx transactionQueries) (int64, error) {
 	return n.Int64 + 1, nil
 }
 
-func multiRowPlaceholders(rows, cols int) string {
+func MultiRowPlaceholders(rows, cols int) string {
 	var b strings.Builder
 	for i := range rows {
 		if i > 0 {
@@ -1434,7 +1434,7 @@ func insertToolCallsChunkTx(
 	}
 	args := make([]any, 0, len(calls)*16)
 	for _, tc := range calls {
-		touches, err := encodeRepositoryTouches(tc)
+		touches, err := EncodeRepositoryTouches(tc)
 		if err != nil {
 			return err
 		}
@@ -1459,7 +1459,7 @@ func insertToolCallsChunkTx(
 			 result_content_length, result_content, subagent_session_id,
 			 file_path, call_index, observed_outcome, observed_repeat, sequence_ending,
 			 repository_touches)
-		VALUES ` + multiRowPlaceholders(len(calls), 16)
+		VALUES ` + MultiRowPlaceholders(len(calls), 16)
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf(
 			"inserting tool_calls batch (%d rows): %w",
@@ -1531,7 +1531,7 @@ func insertToolResultEventsChunkTx(
 			 tool_use_id, agent_id, subagent_session_id,
 			 source, status, content, content_length,
 			 timestamp, event_index, raw_content_digest, summary_participates)
-		VALUES ` + multiRowPlaceholders(len(rows), 14)
+		VALUES ` + MultiRowPlaceholders(len(rows), 14)
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf(
 			"inserting tool_result_events batch (%d rows): %w",
@@ -1575,7 +1575,7 @@ func upsertToolCallAgentStateRows(
 			INSERT INTO tool_call_occurrence_agent_state
 				(session_id, message_ordinal, call_index, agent_id,
 				 first_event_index, latest_event_index, latest_evidence_event_index)
-			VALUES ` + multiRowPlaceholders(len(args)/7, 7) + `
+			VALUES ` + MultiRowPlaceholders(len(args)/7, 7) + `
 			ON CONFLICT(session_id, message_ordinal, call_index, agent_id)
 			DO UPDATE SET
 			 first_event_index = CASE WHEN tool_call_occurrence_agent_state.first_event_index=-1 THEN excluded.first_event_index ELSE tool_call_occurrence_agent_state.first_event_index END,
@@ -1650,7 +1650,7 @@ func (db *DB) InsertMessagesWithToolResultImages(ctx context.Context,
 func (db *DB) insertMessages(ctx context.Context,
 	msgs []Message, policy config.ToolResultImages,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if len(msgs) == 0 {
@@ -1668,18 +1668,18 @@ func (db *DB) insertMessages(ctx context.Context,
 		}
 	}()
 
-	db.mu.Lock()
+	db.Mu.Lock()
 	lockWait = time.Since(t)
-	defer db.mu.Unlock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	for _, sessionID := range messageSessionIDs(msgs) {
-		if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+		if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
@@ -1687,16 +1687,16 @@ func (db *DB) insertMessages(ctx context.Context,
 	rawMessages := msgs
 	msgs = db.messagesForStorage(ctx, msgs)
 
-	msgs, err = insertProjectedMessagesTx(ctx, tx, msgs, db.usageOnlyStorage())
+	msgs, err = insertProjectedMessagesTx(ctx, tx, msgs, db.UsageOnlyStorage())
 	if err != nil {
 		return err
 	}
 	storedSessionIDs := messageSessionIDs(msgs)
 	for _, sessionID := range storedSessionIDs {
-		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
 		}
-		if !db.usageOnlyStorage() {
+		if !db.UsageOnlyStorage() {
 			if err := appendSessionPromptPRLinksTx(ctx, tx, sessionID, messagesForSession(msgs, sessionID)); err != nil {
 				return err
 			}
@@ -1708,7 +1708,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	sessionIDs := messageSessionIDs(rawMessages)
 	for _, sessionID := range sessionIDs {
 		var err error
-		if db.usageOnlyStorage() {
+		if db.UsageOnlyStorage() {
 			err = updateUsageOnlyAutomationTx(
 				tx, sessionID, messagesForSession(rawMessages, sessionID),
 			)
@@ -1718,10 +1718,10 @@ func (db *DB) insertMessages(ctx context.Context,
 		if err != nil {
 			return err
 		}
-		if db.usageOnlyStorage() {
-			err = settleUsageOnlySignalsTx(tx, sessionID)
+		if db.UsageOnlyStorage() {
+			err = SettleUsageOnlySignalsTx(tx, sessionID)
 		} else {
-			err = invalidateSessionSignalsTx(ctx, tx, sessionID)
+			err = InvalidateSessionSignalsTx(ctx, tx, sessionID)
 		}
 		if err != nil {
 			return err
@@ -1730,7 +1730,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	db.notifyUsageSessions(sessionIDs)
+	db.NotifyUsageSessions(sessionIDs)
 	return nil
 }
 
@@ -1738,7 +1738,7 @@ func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, 
 	if usageOnly {
 		var kept []Message
 		for _, msg := range msgs {
-			if isUsageReplyBoundary(msg) {
+			if IsUsageReplyBoundary(msg) {
 				var exists bool
 				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND ordinal=?)`, msg.SessionID, msg.Ordinal).Scan(&exists); err != nil {
 					return nil, err
@@ -1755,7 +1755,7 @@ func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, 
 		return msgs, nil
 	}
 	for _, sessionID := range messageSessionIDs(msgs) {
-		if err := reconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, usageOnly); err != nil {
+		if err := ReconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, usageOnly); err != nil {
 			return nil, err
 		}
 	}
@@ -1769,7 +1769,7 @@ func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, 
 	return msgs, insertToolResultEventsTx(tx, resolveToolResultEvents(msgs))
 }
 
-// invalidateSessionSignalsTx zeroes quality_signal_version so the
+// InvalidateSessionSignalsTx zeroes quality_signal_version so the
 // startup backfill treats the session as stale. Every transaction
 // that changes message content but refreshes derived signals and
 // secret findings through separate follow-up writes must call this:
@@ -1777,7 +1777,7 @@ func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, 
 // the zeroed version keeps the session eligible for recompute instead
 // of freezing pre-write derived data as current. Only the signal
 // update itself restores the version.
-func invalidateSessionSignalsTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+func InvalidateSessionSignalsTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE sessions SET quality_signal_version = 0 WHERE id = ?",
 		sessionID,
@@ -1924,7 +1924,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	sessionID string, msgs []Message, update IncrementalSessionUpdate,
 	policy config.ToolResultImages,
 ) (bool, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return false, err
 	}
 	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
@@ -1949,26 +1949,26 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}()
 
-	db.mu.Lock()
+	db.Mu.Lock()
 	lockWait = time.Since(t)
-	defer db.mu.Unlock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning incremental write tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
+	if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
 		return false, err
 	}
 
 	var replaced *messageRangeTotals
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	if from := update.ReplaceFromOrdinal; from != nil {
 		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 			return false, err
 		}
-		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.usageOnlyStorage(), *from); err != nil {
+		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.UsageOnlyStorage(), *from); err != nil {
 			return false, err
 		}
 		removed, err := messageRangeTotalsTx(ctx, tx, sessionID, *from)
@@ -1980,7 +1980,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 		replaced = &removed
 	} else {
-		if err := reconcileConversationMessagesTx(tx, sessionID, msgs, false, db.usageOnlyStorage()); err != nil {
+		if err := ReconcileConversationMessagesTx(tx, sessionID, msgs, false, db.UsageOnlyStorage()); err != nil {
 			return false, err
 		}
 		if err := writeMessagesTx(tx, msgs); err != nil {
@@ -2034,7 +2034,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}
 	if transcriptChanged {
-		if err := bumpIncrementalTranscriptRevisionTx(ctx, tx, sessionID, msgs, update, db.usageOnlyStorage()); err != nil {
+		if err := bumpIncrementalTranscriptRevisionTx(ctx, tx, sessionID, msgs, update, db.UsageOnlyStorage()); err != nil {
 			return false, err
 		}
 	}
@@ -2043,7 +2043,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		// re-verify it as the whole-session replacement does. Links and
 		// result updates above can change covered tool calls, so the
 		// check runs on the final rows.
-		if err := reconcileRecallEvidenceForSessionTx(
+		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx, tx, sessionID, &pendingRecallRevocations,
 		); err != nil {
 			return false, err
@@ -2056,7 +2056,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		return false, err
 	}
 	if update.SessionTotal != nil {
-		if err := replaceSessionUsageTotalTx(tx, sessionID, update.SessionTotal, true); err != nil {
+		if err := ReplaceSessionUsageTotalTx(tx, sessionID, update.SessionTotal, true); err != nil {
 			return false, err
 		}
 	}
@@ -2067,10 +2067,10 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 			return false, err
 		}
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		err = updateUsageOnlyAutomationTx(tx, sessionID, rawMessages)
 	} else {
-		err = updateSessionAutomationFromMessagesTx(tx, sessionID)
+		err = UpdateSessionAutomationFromMessagesTx(tx, sessionID)
 	}
 	if err != nil {
 		return false, err
@@ -2095,21 +2095,21 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 			signalsMaintained = true
 		}
 	}
-	if db.usageOnlyStorage() {
-		if err := settleUsageOnlySignalsTx(tx, sessionID); err != nil {
+	if db.UsageOnlyStorage() {
+		if err := SettleUsageOnlySignalsTx(tx, sessionID); err != nil {
 			return false, err
 		}
 		signalsMaintained = true
 	} else if !signalsMaintained {
-		if err := invalidateSessionSignalsTx(ctx, tx, sessionID); err != nil {
+		if err := InvalidateSessionSignalsTx(ctx, tx, sessionID); err != nil {
 			return false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("committing incremental write tx: %w", err)
 	}
-	pendingRecallRevocations.flush()
-	db.notifyUsageSessions([]string{sessionID})
+	pendingRecallRevocations.Flush()
+	db.NotifyUsageSessions([]string{sessionID})
 	return signalsMaintained, nil
 }
 
@@ -2133,7 +2133,7 @@ func messageSessionIDs(msgs []Message) []string {
 // or -1 if the session has no messages.
 func (db *DB) MaxOrdinal(ctx context.Context, sessionID string) int {
 	var n sql.NullInt64
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		"SELECT MAX(ordinal) FROM messages"+
 			" WHERE session_id = ?",
 		sessionID,
@@ -2152,7 +2152,7 @@ func (db *DB) MaxOrdinal(ctx context.Context, sessionID string) int {
 // shares the message.id of the previously-stored last assistant).
 func (db *DB) LastClaudeMessageID(ctx context.Context, sessionID string) string {
 	var s sql.NullString
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		`SELECT claude_message_id FROM messages
 		 WHERE session_id = ?
 		   AND role = 'assistant'
@@ -2175,7 +2175,7 @@ func (db *DB) LastClaudeAssistantOrdinal(
 	ctx context.Context, sessionID string,
 ) (int, bool) {
 	var ordinal sql.NullInt64
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		`SELECT ordinal FROM messages
 		 WHERE session_id = ?
 		   AND role = 'assistant'
@@ -2200,15 +2200,15 @@ func (db *DB) LastClaudeAssistantOrdinal(
 type savedPin struct {
 	ordinary            bool
 	timestamp           string
-	sourceUUID          string
-	role                string
+	SourceUUID          string
+	Role                string
 	content             string
 	ordinal             int
 	sourceUUIDCount     int
 	sourceIdentityCount int
 	sourceIdentityRank  int
 	legacyIdentityCount int
-	legacyIdentityRank  int
+	LegacyIdentityRank  int
 	promptIdentityCount int
 	promptIdentityRank  int
 	messageFound        int
@@ -2244,7 +2244,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	sessionID string, msgs []Message, policy config.ToolResultImages, sess *Session,
 ) error {
 	if sess != nil {
-		stored := db.sessionForStorage(*sess)
+		stored := db.SessionForStorage(*sess)
 		sess = &stored
 	}
 	t := time.Now()
@@ -2260,15 +2260,15 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		}
 	}()
 
-	db.mu.Lock()
+	db.Mu.Lock()
 	lockWait = time.Since(t)
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+	if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 		return err
 	}
 	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
@@ -2277,8 +2277,8 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		return err
 	}
 	rawMessages := msgs
-	if sess != nil && db.usageOnlyStorage() {
-		msgs = usageOnlyMessages(msgs, sess.Agent, false)
+	if sess != nil && db.UsageOnlyStorage() {
+		msgs = UsageOnlyMessages(msgs, sess.Agent, false)
 	} else {
 		msgs = db.messagesForStorage(ctx, msgs)
 	}
@@ -2307,18 +2307,18 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 			useDiff = false
 		}
 	}
-	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
+	queueGenerationBefore, queueExistedBefore, err := ArtifactExportGenerationTx(
 		tx, sessionID,
 	)
 	if err != nil {
 		return err
 	}
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
+	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.UsageOnlyStorage()); err != nil {
 		return err
 	}
 	if useDiff {
@@ -2329,7 +2329,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		return err
 	}
 	if transcriptChanged {
-		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
 		}
 	} else if !useDiff && dialogueMessagesChanged(stored, msgs) {
@@ -2337,52 +2337,52 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 			return err
 		}
 	}
-	if !db.usageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
+	if !db.UsageOnlyStorage() {
+		if err := RefreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
 	if err := refreshMessageDiffImageTextTx(tx, sessionID, plan, useDiff); err != nil {
 		return err
 	}
-	if !useDiff || len(plan.updates) > 0 {
-		if err := reconcileRecallEvidenceForSessionTx(
+	if !useDiff || len(plan.Updates) > 0 {
+		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx, tx, sessionID, &pendingRecallRevocations,
 		); err != nil {
 			return err
 		}
 	}
 	// A full message replacement re-normalizes every row, so clear the
-	// incremental-append marker parse-diff reads (see resetIncrementalMarkerTx).
-	if err := resetIncrementalMarkerTx(tx, sessionID); err != nil {
+	// incremental-append marker parse-diff reads (see ResetIncrementalMarkerTx).
+	if err := ResetIncrementalMarkerTx(tx, sessionID); err != nil {
 		return err
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		err = updateUsageOnlyAutomationTx(tx, sessionID, rawMessages)
 	} else {
-		err = updateSessionAutomationFromMessagesTx(tx, sessionID)
+		err = UpdateSessionAutomationFromMessagesTx(tx, sessionID)
 	}
 	if err != nil {
 		return err
 	}
-	if db.usageOnlyStorage() {
-		err = settleUsageOnlySignalsTx(tx, sessionID)
+	if db.UsageOnlyStorage() {
+		err = SettleUsageOnlySignalsTx(tx, sessionID)
 	} else {
 		// The new messages invalidate any findings scanned from the old content,
 		// so clear them and reset the scan state (empty version => secrets scan
 		// --backfill re-scans). ReplaceSessionContent does not call this method;
-		// it supplies fresh findings via replaceSecretFindingsTx directly.
+		// it supplies fresh findings via ReplaceSecretFindingsTx directly.
 		if transcriptChanged {
-			if err := replaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
+			if err := ReplaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
 				return err
 			}
 		}
-		err = invalidateSessionSignalsTx(ctx, tx, sessionID)
+		err = InvalidateSessionSignalsTx(ctx, tx, sessionID)
 	}
 	if err != nil {
 		return err
 	}
-	if err := enqueueArtifactExportIfGenerationUnchangedTx(
+	if err := EnqueueArtifactExportIfGenerationUnchangedTx(
 		tx, sessionID, queueGenerationBefore, queueExistedBefore,
 	); err != nil {
 		return err
@@ -2390,8 +2390,8 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	db.notifyUsageSessions([]string{sessionID})
-	pendingRecallRevocations.flush()
+	db.NotifyUsageSessions([]string{sessionID})
+	pendingRecallRevocations.Flush()
 	return nil
 }
 
@@ -2412,7 +2412,7 @@ func replaceSessionMessagesFromTx(ctx context.Context,
 	if err := writeMessagesTx(tx, msgs); err != nil {
 		return err
 	}
-	return restorePinsTx(tx, sessionID, pins)
+	return RestorePinsTx(tx, sessionID, pins)
 }
 
 // deleteSessionMessagesFromTx deletes the session's message rows at or after
@@ -2487,17 +2487,17 @@ func replaceSessionMessagesTx(
 		return err
 	}
 
-	return restorePinsTx(tx, sessionID, pins)
+	return RestorePinsTx(tx, sessionID, pins)
 }
 
-// bumpTranscriptRevisionTx advances the transcript revision for a
+// BumpTranscriptRevisionTx advances the transcript revision for a
 // mutated existing session. Touching local_modified_at fires the
 // sync_marker trigger so push targets re-select the session.
-func bumpTranscriptRevisionTx(tx transactionQueries, sessionID string) error {
+func BumpTranscriptRevisionTx(tx transactionQueries, sessionID string) error {
 	if err := bumpTranscriptRevision(tx, sessionID, true); err != nil {
 		return err
 	}
-	return refreshSessionCommitLinksTx(tx, sessionID)
+	return RefreshSessionCommitLinksTx(tx, sessionID)
 }
 
 // bumpInsertedTranscriptRevisionTx advances the revision for a session
@@ -2508,7 +2508,7 @@ func bumpInsertedTranscriptRevisionTx(tx transactionQueries, sessionID string) e
 	if err := bumpTranscriptRevision(tx, sessionID, false); err != nil {
 		return err
 	}
-	return refreshSessionCommitLinksTx(tx, sessionID)
+	return RefreshSessionCommitLinksTx(tx, sessionID)
 }
 
 func bumpTranscriptRevision(
@@ -2570,7 +2570,7 @@ func deleteSessionMessageRowsTx(
 
 func deleteSessionMessagesTx(tx transactionQueries, sessionID string) error {
 	if _, err := tx.Exec(
-		"DELETE FROM tool_calls WHERE session_id = ?;"+strings.ReplaceAll(counterTemplate, "{{counter}}", archiveMetadataAnalyticsChangeRevisionKey),
+		"DELETE FROM tool_calls WHERE session_id = ?;"+strings.ReplaceAll(counterTemplate, "{{counter}}", ArchiveMetadataAnalyticsChangeRevisionKey),
 		sessionID,
 	); err != nil {
 		return fmt.Errorf("deleting old tool_calls: %w", err)
@@ -2668,7 +2668,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	rawMessages := msgs
 	msgs = db.messagesForStorage(ctx, msgs)
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		signals = usageOnlySignalUpdate()
 		findings = nil
 	}
@@ -2676,8 +2676,8 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		signals.ToolObservations = []ToolObservation{}
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
 	// Apply tool observations before planning so rebuilt or newly inserted
 	// tool rows carry their classifications in one pass while retained rows
@@ -2692,12 +2692,12 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	transcriptChanged := !storedLoaded ||
 		!transcriptMessagesEqual(stored, msgs)
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
+	if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 		return err
 	}
 	if useDiff {
@@ -2714,18 +2714,18 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 			signals.ToolObservations = nil
 		}
 	}
-	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
+	queueGenerationBefore, queueExistedBefore, err := ArtifactExportGenerationTx(
 		tx, sessionID,
 	)
 	if err != nil {
 		return err
 	}
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
+	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.UsageOnlyStorage()); err != nil {
 		return err
 	}
 	if useDiff {
@@ -2738,7 +2738,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 	}
 	if transcriptChanged {
-		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
 		}
 	} else if !useDiff && dialogueMessagesChanged(stored, msgs) {
@@ -2746,16 +2746,16 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 			return err
 		}
 	}
-	if !db.usageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
+	if !db.UsageOnlyStorage() {
+		if err := RefreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
 	if err := refreshMessageDiffImageTextTx(tx, sessionID, plan, useDiff); err != nil {
 		return err
 	}
-	if !useDiff || len(plan.updates) > 0 {
-		if err := reconcileRecallEvidenceForSessionTx(
+	if !useDiff || len(plan.Updates) > 0 {
+		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx, tx, sessionID, &pendingRecallRevocations,
 		); err != nil {
 			return err
@@ -2763,13 +2763,13 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	// Every message row is now the full-parse shape, so this row is no
 	// longer incremental-append skew: clear the marker parse-diff reads.
-	if err := resetIncrementalMarkerTx(tx, sessionID); err != nil {
+	if err := ResetIncrementalMarkerTx(tx, sessionID); err != nil {
 		return err
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		err = updateUsageOnlyAutomationTx(tx, sessionID, rawMessages)
 	} else {
-		err = updateSessionAutomationFromMessagesTx(tx, sessionID)
+		err = UpdateSessionAutomationFromMessagesTx(tx, sessionID)
 	}
 	if err != nil {
 		return err
@@ -2777,14 +2777,14 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := updateSessionSignalsTx(tx, sessionID, signals); err != nil {
 		return err
 	}
-	// replaceSecretFindingsTx is the sole writer of secret_leak_count/
+	// ReplaceSecretFindingsTx is the sole writer of secret_leak_count/
 	// secrets_rules_version (updateSessionSignalsTx leaves them untouched), so
 	// the count cannot diverge from the findings it summarizes.
-	if err := replaceSecretFindingsTx(tx, sessionID, findings,
+	if err := ReplaceSecretFindingsTx(tx, sessionID, findings,
 		signals.SecretLeakCount, signals.SecretsRulesVersion); err != nil {
 		return err
 	}
-	if err := enqueueArtifactExportIfGenerationUnchangedTx(
+	if err := EnqueueArtifactExportIfGenerationUnchangedTx(
 		tx, sessionID, queueGenerationBefore, queueExistedBefore,
 	); err != nil {
 		return err
@@ -2814,12 +2814,12 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	db.notifyUsageSessions([]string{sessionID})
-	pendingRecallRevocations.flush()
+	db.NotifyUsageSessions([]string{sessionID})
+	pendingRecallRevocations.Flush()
 	return nil
 }
 
-func updateSessionAutomationFromMessagesTx(
+func UpdateSessionAutomationFromMessagesTx(
 	tx transactionQueries, sessionID string,
 ) error {
 	want, rowAutomated, ok, err := sessionAutomationStateTx(
@@ -2947,7 +2947,7 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	// ordered matches from history reconciliation before falling back to rank.
 	legacy := make(map[int]*savedPin)
 	for i := range pins {
-		if pins[i].messageFound != 0 && pins[i].sourceUUID == "" {
+		if pins[i].messageFound != 0 && pins[i].SourceUUID == "" {
 			legacy[pins[i].ordinal] = &pins[i]
 		}
 	}
@@ -2957,8 +2957,8 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 			if m.legacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
 				continue
 			}
-			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && (pin.content == m.PriorContent || m.PriorContent == "" && pin.content == m.Content) {
-				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
+			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.Role == m.Role && (pin.content == m.PriorContent || m.PriorContent == "" && pin.content == m.Content) {
+				pin.SourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
 			}
 		}
 	}
@@ -2966,7 +2966,7 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 		return nil, err
 	}
 	for _, pin := range legacy {
-		if pin.ordinary && pin.sourceUUID == "" && pin.role == "assistant" {
+		if pin.ordinary && pin.SourceUUID == "" && pin.Role == "assistant" {
 			pin.content = renderedPinContent(pin, incoming)
 		}
 	}
@@ -2980,7 +2980,7 @@ func renderedPinContent(pin *savedPin, incoming []Message) string {
 	count := 0
 	for i := range incoming {
 		m := &incoming[i]
-		if m.IsSystem || m.Role != pin.role {
+		if m.IsSystem || m.Role != pin.Role {
 			continue
 		}
 		if m.Content == pin.content {
@@ -3066,7 +3066,7 @@ func MatchLegacyVSCodeReplyAnchors(old, incoming []LegacyVSCodeReplyAnchor) map[
 	return matches
 }
 
-func loadLegacyVSCodeReplyAnchorsTx(tx transactionQueries, schema, sessionID string) ([]LegacyVSCodeReplyAnchor, error) {
+func LoadLegacyVSCodeReplyAnchorsTx(tx transactionQueries, schema, sessionID string) ([]LegacyVSCodeReplyAnchor, error) {
 	rows, err := tx.Query(fmt.Sprintf(`
   SELECT a.ordinal, u.content, a.timestamp, a.source_uuid, s.agent
   FROM %[1]s.messages a
@@ -3092,22 +3092,22 @@ func loadLegacyVSCodeReplyAnchorsTx(tx transactionQueries, schema, sessionID str
 }
 
 func identifyLegacyVSCodePinsTx(tx transactionQueries, sessionID string, pins []savedPin, incoming []Message) error {
-	if !slices.ContainsFunc(pins, func(p savedPin) bool { return p.sourceUUID == "" && p.role == "assistant" && p.messageFound != 0 }) {
+	if !slices.ContainsFunc(pins, func(p savedPin) bool { return p.SourceUUID == "" && p.Role == "assistant" && p.messageFound != 0 }) {
 		return nil
 	}
-	old, err := loadLegacyVSCodeReplyAnchorsTx(tx, "main", sessionID)
+	old, err := LoadLegacyVSCodeReplyAnchorsTx(tx, "main", sessionID)
 	if err != nil {
 		return err
 	}
-	identifyLegacyVSCodePins(pins, MatchLegacyVSCodeReplyAnchors(old, legacyVSCodeReplyAnchors(incoming)))
+	IdentifyLegacyVSCodePins(pins, MatchLegacyVSCodeReplyAnchors(old, legacyVSCodeReplyAnchors(incoming)))
 	return nil
 }
 
-func identifyLegacyVSCodePins(pins []savedPin, matches map[int]string) {
+func IdentifyLegacyVSCodePins(pins []savedPin, matches map[int]string) {
 	for i := range pins {
 		pin := &pins[i]
-		if uuid := matches[pin.ordinal]; uuid != "" && pin.sourceUUID == "" && pin.role == "assistant" && pin.messageFound != 0 {
-			pin.sourceUUID, pin.sourceUUIDCount = uuid, 1
+		if uuid := matches[pin.ordinal]; uuid != "" && pin.SourceUUID == "" && pin.Role == "assistant" && pin.messageFound != 0 {
+			pin.SourceUUID, pin.sourceUUIDCount = uuid, 1
 		}
 	}
 }
@@ -3117,10 +3117,10 @@ func identifyLegacyVSCodePins(pins []savedPin, matches map[int]string) {
 func savePinsFromTx(
 	tx transactionQueries, sessionID string, fromOrdinal int,
 ) ([]savedPin, error) {
-	return savePinsFromSchemaTx(tx, "main", sessionID, fromOrdinal)
+	return SavePinsFromSchemaTx(tx, "main", sessionID, fromOrdinal)
 }
 
-func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromOrdinal int) ([]savedPin, error) {
+func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromOrdinal int) ([]savedPin, error) {
 	// Save existing pins before deletion. The ON DELETE CASCADE on
 	// pinned_messages.message_id would otherwise wipe them when
 	// messages are deleted below. source_uuid comes from the joined
@@ -3207,10 +3207,10 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 	for pinRows.Next() {
 		var sp savedPin
 		if err := pinRows.Scan(
-			&sp.ordinal, &sp.sourceUUID, &sp.role, &sp.content, &sp.timestamp,
+			&sp.ordinal, &sp.SourceUUID, &sp.Role, &sp.content, &sp.timestamp,
 			&sp.messageFound, &sp.ordinary, &sp.sourceUUIDCount,
 			&sp.sourceIdentityCount, &sp.sourceIdentityRank,
-			&sp.legacyIdentityCount, &sp.legacyIdentityRank,
+			&sp.legacyIdentityCount, &sp.LegacyIdentityRank,
 			&sp.promptIdentityCount, &sp.promptIdentityRank,
 			&sp.note, &sp.createdAt,
 		); err != nil {
@@ -3224,7 +3224,7 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 	return pins, nil
 }
 
-func restorePinsTx(
+func RestorePinsTx(
 	tx transactionQueries, sessionID string, pins []savedPin,
 ) error {
 	// Re-attach saved pins only when the old and new message identities
@@ -3240,10 +3240,10 @@ func restorePinsTx(
 			continue
 		}
 		var err error
-		if sp.sourceUUID != "" {
+		if sp.SourceUUID != "" {
 			err = restorePinBySourceUUIDTx(tx, sessionID, sp)
 		} else {
-			err = restoreLegacyPinByRankTx(tx, sessionID, sp)
+			err = RestoreLegacyPinByRankTx(tx, sessionID, sp)
 		}
 		if err != nil {
 			return err
@@ -3269,19 +3269,19 @@ func restorePinBySourceUUIDTx(
 						AND same_uuid.source_uuid = m.source_uuid
 				) = 1`,
 			sessionID, sp.note, sp.createdAt,
-			sessionID, sp.sourceUUID,
+			sessionID, sp.SourceUUID,
 		)
 		if err != nil {
 			return fmt.Errorf(
 				"restoring unique pin uuid=%s: %w",
-				sp.sourceUUID, err,
+				sp.SourceUUID, err,
 			)
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
 			return fmt.Errorf(
 				"checking restored pin uuid=%s: %w",
-				sp.sourceUUID, err,
+				sp.SourceUUID, err,
 			)
 		}
 		if n > 0 {
@@ -3322,18 +3322,18 @@ func restorePinBySourceUUIDTx(
 					AND identity_rank.ordinal <= m.ordinal
 			) = ?`,
 		sessionID, sp.note, sp.createdAt, sessionID,
-		sp.sourceUUID, sp.role, sp.content,
+		sp.SourceUUID, sp.Role, sp.content,
 		sp.sourceIdentityCount, sp.sourceIdentityRank,
 	); err != nil {
 		return fmt.Errorf(
 			"restoring ambiguous pin uuid=%s ord=%d: %w",
-			sp.sourceUUID, sp.ordinal, err,
+			sp.SourceUUID, sp.ordinal, err,
 		)
 	}
 	return nil
 }
 
-// restoreLegacyPinByRankTx re-attaches a UUID-less pin to the
+// RestoreLegacyPinByRankTx re-attaches a UUID-less pin to the
 // row holding the pin's role, content, and occurrence rank within the
 // (role, content) group, provided the group kept its size.
 // Rank follows the pinned occurrence across ordinal shifts; matching
@@ -3344,7 +3344,7 @@ func restorePinBySourceUUIDTx(
 // attachment, match by text and rank if the prompt group retains its size.
 // Splitting out an attachment can change both the path and the text.
 // Qwen stored typed and attached text joined; else use the timestamp.
-func restoreLegacyPinByRankTx(
+func RestoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
 	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
@@ -3370,7 +3370,7 @@ func restoreLegacyPinByRankTx(
 			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = IIF(exact, ?, 1) AND rank = IIF(exact, ?, 1)`,
 			sessionID, promptPinText(sp.content), sessionID, sp.content, sp.timestamp,
 			sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
-			sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.legacyIdentityRank,
+			sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.LegacyIdentityRank,
 		)
 		if err != nil {
 			return fmt.Errorf("restoring prompt pin ord=%d: %w", sp.ordinal, err)
@@ -3403,8 +3403,8 @@ func restoreLegacyPinByRankTx(
 					AND legacy_rank.ordinal <= m.ordinal
 			) = ?`,
 		sessionID, sp.note, sp.createdAt, sessionID,
-		sp.ordinary, sp.role, sp.content,
-		sp.ordinary, sp.legacyIdentityCount, sp.ordinary, sp.legacyIdentityRank,
+		sp.ordinary, sp.Role, sp.content,
+		sp.ordinary, sp.legacyIdentityCount, sp.ordinary, sp.LegacyIdentityRank,
 	)
 	if err != nil {
 		return fmt.Errorf(
@@ -3438,17 +3438,17 @@ func hasPromptImages(content string) bool {
 func (db *DB) attachToolCalls(
 	ctx context.Context, msgs []Message,
 ) error {
-	return attachToolCallsWithQuerier(ctx, db.getReader(), msgs)
+	return attachToolCallsWithQuerier(ctx, db.Reader(), msgs)
 }
 
-type messageRowsQuerier interface {
+type MessageRowsQuerier interface {
 	QueryContext(
 		ctx context.Context, query string, args ...any,
 	) (*sql.Rows, error)
 }
 
 func attachToolCallsWithQuerier(
-	ctx context.Context, q messageRowsQuerier, msgs []Message,
+	ctx context.Context, q MessageRowsQuerier, msgs []Message,
 ) error {
 	if len(msgs) == 0 {
 		return nil
@@ -3480,7 +3480,7 @@ func attachToolCallsWithQuerier(
 
 func attachToolCallsBatch(
 	ctx context.Context,
-	q messageRowsQuerier,
+	q MessageRowsQuerier,
 	msgs []Message,
 	idToIdx map[int64]int,
 	batch []int64,
@@ -3568,7 +3568,7 @@ func attachToolCallsBatch(
 }
 
 func attachToolResultEvents(
-	ctx context.Context, q messageRowsQuerier, msgs []Message,
+	ctx context.Context, q MessageRowsQuerier, msgs []Message,
 ) error {
 	if len(msgs) == 0 {
 		return nil
@@ -3594,7 +3594,7 @@ func attachToolResultEvents(
 
 func attachToolResultEventsBatch(
 	ctx context.Context,
-	q messageRowsQuerier,
+	q MessageRowsQuerier,
 	msgs []Message,
 	ordToIdx map[int]int,
 	sessionID string,
@@ -3671,7 +3671,7 @@ func attachToolResultEventsBatch(
 	return rows.Err()
 }
 
-func scanMessages(rows MessageRows) ([]Message, error) {
+func ScanMessages(rows MessageRows) ([]Message, error) {
 	var msgs []Message
 	for rows.Next() {
 		var m Message
@@ -3756,7 +3756,7 @@ func QueryMessagesWithRevision(
 // MessageCount returns the number of messages for a session.
 func (db *DB) MessageCount(ctx context.Context, sessionID string) (int, error) {
 	var count int
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		"SELECT COUNT(*) FROM messages WHERE session_id = ?",
 		sessionID,
 	).Scan(&count)
@@ -3767,7 +3767,7 @@ func (db *DB) MessageCount(ctx context.Context, sessionID string) (int, error) {
 // messages for a session, computed as the sum, max, and min of
 // content_length values.
 func (db *DB) MessageContentFingerprint(ctx context.Context, sessionID string) (sum, maximum, minimum int64, err error) {
-	err = db.getReader().QueryRow(ctx,
+	err = db.Reader().QueryRow(ctx,
 		"SELECT COALESCE(SUM(content_length), 0), COALESCE(MAX(content_length), 0), COALESCE(MIN(content_length), 0) FROM messages WHERE session_id = ?",
 		sessionID,
 	).Scan(&sum, &maximum, &minimum)
@@ -3792,7 +3792,7 @@ func SanitizeUTF8(s string) string {
 // unchanged sessions. Includes the source-tracking columns so
 // metadata-only changes invalidate the fast path.
 func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
@@ -3832,7 +3832,7 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 // (sum/max/min of content_length), which cannot see equal-length body
 // rewrites or per-message length changes whose aggregates collide.
 func (db *DB) MessageContentHashFingerprint(ctx context.Context, sessionID string) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT ordinal, content, content_length
 		 FROM messages
 		 WHERE session_id = ?
@@ -3885,7 +3885,7 @@ func (db *DB) MessageRoleTimeFingerprintWithTimestampNormalizer(ctx context.Cont
 	sessionID string,
 	normalizeTimestamp func(string) string,
 ) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT ordinal, role, COALESCE(timestamp, '')
 		 FROM messages
 		 WHERE session_id = ?
@@ -3920,7 +3920,7 @@ func (db *DB) MessageRoleTimeFingerprintWithTimestampNormalizer(ctx context.Cont
 // PG push uses it with a PostgreSQL-side twin to avoid skipping
 // metadata-only rewrites.
 func (db *DB) MessageFlagsFingerprint(ctx context.Context, sessionID string) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT ordinal, is_system, has_thinking, has_tool_use,
 			thinking_text
 		 FROM messages
@@ -3965,7 +3965,7 @@ func (db *DB) MessageFlagsFingerprint(ctx context.Context, sessionID string) (st
 // message fingerprints still triggers the tier-2 comparison. Not used by
 // the PG push fast-path.
 func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT m.ordinal, tc.tool_name, tc.category, tc.tool_use_id,
 			tc.input_json, tc.skill_name, tc.subagent_session_id,
 			tc.result_content_length, COALESCE(tc.file_path, '')
@@ -4019,7 +4019,7 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 // ToolCallCount returns the number of tool_calls rows for a session.
 func (db *DB) ToolCallCount(ctx context.Context, sessionID string) (int, error) {
 	var n int
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		"SELECT COUNT(*) FROM tool_calls WHERE session_id = ?",
 		sessionID,
 	).Scan(&n)
@@ -4029,10 +4029,10 @@ func (db *DB) ToolCallCount(ctx context.Context, sessionID string) (int, error) 
 func (db *DB) SetToolCallSubagentSession(ctx context.Context,
 	sessionID, toolUseID, subagentSessionID string,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning subagent linkage tx: %w", err)
 	}
@@ -4047,7 +4047,7 @@ func (db *DB) SetToolCallSubagentSession(ctx context.Context,
 		return err
 	}
 	if changed {
-		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
 		}
 	}
@@ -4055,7 +4055,7 @@ func (db *DB) SetToolCallSubagentSession(ctx context.Context,
 		return err
 	}
 	if changed {
-		db.notifyUsageSessions([]string{sessionID})
+		db.NotifyUsageSessions([]string{sessionID})
 	}
 	return nil
 }
@@ -4261,7 +4261,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 	// only the call's distinct agents. Full and staged writes initialize
 	// summary state lazily on their first late result, after verifying that
 	// the stored events retain their raw metadata.
-	if err := ensureToolCallAgentStateTx(ctx, tx, sessionID, position); err != nil {
+	if err := EnsureToolCallAgentStateTx(ctx, tx, sessionID, position); err != nil {
 		return false, nil, err
 	}
 	var nextEventIndex int
@@ -4434,7 +4434,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 // remain equal — produces a different string. Used by the PG push fast-path.
 func (db *DB) SystemMessageFingerprint(ctx context.Context, sessionID string) (string, error) {
 	var v sql.NullString
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		`SELECT GROUP_CONCAT(ordinal, ',')
 		 FROM (
 		   SELECT ordinal FROM messages
@@ -4454,7 +4454,7 @@ func (db *DB) SystemMessageFingerprint(ctx context.Context, sessionID string) (s
 // change detector.
 func (db *DB) ToolCallContentFingerprint(ctx context.Context, sessionID string) (int64, error) {
 	var sum int64
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		"SELECT COALESCE(SUM(result_content_length), 0) FROM tool_calls WHERE session_id = ?",
 		sessionID,
 	).Scan(&sum)
@@ -4466,10 +4466,10 @@ func (db *DB) ToolCallContentFingerprint(ctx context.Context, sessionID string) 
 // tool-call count. Used by PG push fast-paths to avoid skipping parser
 // changes that only affect tool metadata or inputs.
 func (db *DB) ToolCallFingerprint(ctx context.Context, sessionID string) (string, error) {
-	return toolCallFingerprintWithQuerier(ctx, db.getReader(), sessionID)
+	return toolCallFingerprintWithQuerier(ctx, db.Reader(), sessionID)
 }
 
-func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID string) (string, error) {
+func toolCallFingerprintWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID string) (string, error) {
 	rows, err := q.QueryContext(ctx,
 		`SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 			COALESCE(tc.tool_use_id, ''), COALESCE(tc.input_json, ''),
@@ -4508,7 +4508,7 @@ func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, s
 		} else {
 			r.CallIndex = pos
 		}
-		r.appendTo(&b)
+		r.AppendTo(&b)
 	}
 	return b.String(), rows.Err()
 }
@@ -4521,7 +4521,7 @@ func (db *DB) ToolResultEventFingerprintWithTimestampNormalizer(ctx context.Cont
 	sessionID string,
 	normalizeTimestamp func(string) string,
 ) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT tool_call_message_ordinal, call_index, event_index,
 			COALESCE(tool_use_id, ''), COALESCE(agent_id, ''),
 			COALESCE(subagent_session_id, ''), source, status,
@@ -4556,7 +4556,7 @@ func (db *DB) ToolResultEventFingerprintWithTimestampNormalizer(ctx context.Cont
 func (db *DB) GetMessageByOrdinal(ctx context.Context,
 	sessionID string, ordinal int,
 ) (*Message, error) {
-	row := db.getReader().QueryRow(ctx, fmt.Sprintf(`
+	row := db.Reader().QueryRow(ctx, fmt.Sprintf(`
 		SELECT %s
 		FROM messages
 		WHERE session_id = ? AND ordinal = ?`, selectMessageCols),

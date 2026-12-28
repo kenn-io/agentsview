@@ -20,8 +20,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/filewatch"
@@ -36,7 +38,7 @@ import (
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
-func openTestDB(tb testing.TB) *db.DB {
+func openTestDB(tb testing.TB) *archivedb.DB {
 	tb.Helper()
 	return dbtest.OpenTestDB(tb)
 }
@@ -271,7 +273,7 @@ func (f failingDBBackedFactory) Definition() parser.AgentDef {
 	return f.provider.Definition()
 }
 
-func observeSourceBaselineAttempts(t *testing.T, database *db.DB) func() int {
+func observeSourceBaselineAttempts(t *testing.T, database *archivedb.DB) func() int {
 	t.Helper()
 	raw, err := sql.Open("sqlite3", database.Path())
 	require.NoError(t, err)
@@ -525,7 +527,7 @@ func newChangedPathOutcomeEngine(
 	t *testing.T,
 	agent parser.AgentType,
 	outcome func(string) parser.ParseOutcome,
-) (*db.DB, *Engine, *syncfixture.StreamingProvider, string, string) {
+) (*archivedb.DB, *Engine, *syncfixture.StreamingProvider, string, string) {
 	t.Helper()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -936,7 +938,7 @@ func (provider *manyStreamingProvider) Parse(
 const deferredFixtureIndex = 8
 
 type missingParentFixture struct {
-	database     *db.DB
+	database     *archivedb.DB
 	root         string
 	sources      []parser.SourceRef
 	deferredPath string
@@ -1492,7 +1494,7 @@ func TestSyncProviderDBBackedBatchesWarmSourceAttributionLookup(t *testing.T) {
 			lookupCalls := 0
 			engine.sourceAttributionLookupOverride = func(
 				ctx context.Context, requested []db.SessionSourcePath,
-			) ([]db.SessionSourceAttribution, error) {
+			) ([]sourcedb.SessionSourceAttribution, error) {
 				lookupCalls++
 				assert.Len(t, requested, sourceCount)
 				return database.ListActiveSessionSourceAttributions(ctx, requested)
@@ -2802,7 +2804,7 @@ func TestTombstoneMissingWatchSourcesPaginatesLargeArchive(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	total := db.WatchReconcileSourcePageSize*2 + 1
+	total := sourcedb.WatchReconcileSourcePageSize*2 + 1
 	sources := make([]db.SessionSourcePath, 0, total)
 	for i := range total {
 		path := filepath.Join(root, fmt.Sprintf("source-%04d.jsonl", i))
@@ -2835,7 +2837,7 @@ func TestTombstoneMissingWatchSourcesPaginatesLargeArchive(t *testing.T) {
 
 func TestTombstoneMissingWatchSourcesDoesNotRediscoverEachOwnership(t *testing.T) {
 	t.Parallel()
-	for _, total := range []int{1, db.WatchReconcileSourcePageSize} {
+	for _, total := range []int{1, sourcedb.WatchReconcileSourcePageSize} {
 		t.Run(fmt.Sprintf("sessions-%d", total), func(t *testing.T) {
 			t.Parallel()
 			database := openTestDB(t)
@@ -2890,9 +2892,9 @@ func TestTombstoneMissingWatchSourcesDoesNotInferUnvalidatedVirtualPaths(t *test
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "sessions.db")
-	wantPaths := make(map[string]struct{}, db.WatchReconcileSourcePageSize)
-	sources := make([]db.SessionSourcePath, 0, db.WatchReconcileSourcePageSize)
-	for i := range db.WatchReconcileSourcePageSize {
+	wantPaths := make(map[string]struct{}, sourcedb.WatchReconcileSourcePageSize)
+	sources := make([]db.SessionSourcePath, 0, sourcedb.WatchReconcileSourcePageSize)
+	for i := range sourcedb.WatchReconcileSourcePageSize {
 		virtualPath := parser.VirtualSourcePath(
 			container, fmt.Sprintf("session-%03d", i),
 		)
@@ -2928,8 +2930,8 @@ func TestTombstoneMissingWatchSourcesDoesNotInferUnvalidatedVirtualPaths(t *test
 		t.Context(), engine, []string{root},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, db.WatchReconcileSourcePageSize, deleted)
-	assert.Equal(t, int32(db.WatchReconcileSourcePageSize), statCalls.Load())
+	assert.Equal(t, sourcedb.WatchReconcileSourcePageSize, deleted)
+	assert.Equal(t, int32(sourcedb.WatchReconcileSourcePageSize), statCalls.Load())
 	assert.Empty(t, wantPaths,
 		"provider-neutral reconciliation must not reinterpret '#' as virtual syntax")
 }
@@ -3805,7 +3807,7 @@ func TestProjectIdentityBackfillPreservesEvidenceAcrossSchemaUpgrade(
 		[]byte("ref: refs/heads/current-checkout\n"), 0o644,
 	))
 
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "legacy-evidence", Project: "agentsview", Machine: "laptop",
@@ -3827,7 +3829,7 @@ func TestProjectIdentityBackfillPreservesEvidenceAcrossSchemaUpgrade(
 			Table: "session_project_identity_snapshots", Column: "session_id",
 		}))
 
-	database, err = db.Open(t.Context(), dbPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "laptop"})
@@ -4413,7 +4415,7 @@ func TestCollectAndBatchCompletesPostWriteLinksAfterCancellation(t *testing.T) {
 }
 
 func newAiderProviderTestEngine(
-	database *db.DB,
+	database *archivedb.DB,
 	path string,
 	forceParse bool,
 ) *Engine {
@@ -4441,7 +4443,7 @@ func newAiderProviderTestEngine(
 
 func persistAiderProviderResults(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	results []parser.ParseResult,
 	mutate func(index int, session *db.Session, dataVersion *int),
 ) {
@@ -4940,11 +4942,11 @@ func (f *fakeEmitter) got() []string {
 	return out
 }
 
-// engineFixture bundles a *db.DB, a Claude directory, and an
+// engineFixture bundles a *archivedb.DB, a Claude directory, and an
 // *Engine for emitter tests. The engine is rebuilt by
 // engineWithEmitter so tests can swap emitters in.
 type engineFixture struct {
-	db        *db.DB
+	db        *archivedb.DB
 	claudeDir string
 	engine    *Engine
 }
@@ -7215,7 +7217,7 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 	}
 }
 
-func qwenPawHistoryFixture(t *testing.T, blocked ...string) (*db.DB, func(string) []db.Message) {
+func qwenPawHistoryFixture(t *testing.T, blocked ...string) (*archivedb.DB, func(string) []db.Message) {
 	t.Helper()
 	ctx := t.Context()
 	database := openTestDB(t)
@@ -7462,7 +7464,7 @@ func TestQwenPawResyncRestoresHiddenToolContent(t *testing.T) {
 				cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentQwenPaw: {root}}
 				cfg.Machine = "local"
 				// A new handle per run, as after a restart with changed settings.
-				database, err := db.Open(ctx, path)
+				database, err := archivedb.Wrap(db.Open(ctx, path))
 				require.NoError(t, err)
 				defer database.Close()
 				e := NewEngine(ctx, database, cfg)
@@ -7505,7 +7507,7 @@ func TestQwenPawResyncPreparesSavedHistoriesAlone(t *testing.T) {
 				[]byte(`{"agent":{"state":{"context":[`+context+`]}}}`))
 		}
 	}
-	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { database.Close() })
 	e := NewEngine(ctx, database, EngineConfig{

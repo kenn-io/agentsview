@@ -11,6 +11,8 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 func TestMachineLabelsAndAliasesAcrossHTTP(t *testing.T) {
@@ -43,13 +45,13 @@ func TestMachineLabelsAndAliasesAcrossHTTP(t *testing.T) {
 		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/sidebar-index"} {
 			w = te.get(t, path+"?machine="+machine)
 			assertStatus(t, w, http.StatusOK)
-			page := decode[db.SessionPage](t, w)
+			page := decode[listingdb.SessionPage](t, w)
 			require.Len(t, page.Sessions, 1)
 			assert.Equal(t, "current", page.Sessions[0].ID)
 		}
 		w = te.get(t, "/api/v1/analytics/summary?from="+tsSeed[:10]+"&to="+tsSeed[:10]+"&machine="+machine)
 		assertStatus(t, w, http.StatusOK)
-		assert.Equal(t, 1, decode[db.AnalyticsSummary](t, w).TotalSessions)
+		assert.Equal(t, 1, decode[analyticsdb.AnalyticsSummary](t, w).TotalSessions)
 		w = te.get(t, "/api/v1/activity/report?preset=day&date="+tsSeed[:10]+"&timezone=UTC&machine="+machine)
 		assertStatus(t, w, http.StatusOK)
 		assert.Equal(t, 1, decode[activity.Report](t, w).Totals.Sessions)

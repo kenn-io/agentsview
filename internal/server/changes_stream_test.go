@@ -16,9 +16,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -609,7 +610,7 @@ ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
 ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 				require.NoError(t, err)
 				require.NoError(t, raw.Close())
-				te.db, err = db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+				te.db, err = archivedb.Wrap(db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil))
 				require.NoError(t, err)
 				t.Cleanup(func() { assert.NoError(t, te.db.Close()) })
 				require.True(t, te.db.DeferredMaintenancePending())
@@ -628,10 +629,10 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 			stream := openChangeStream(t, te, "")
 			replay := stream.changes(t, 1)[0]
 			if pending {
-				reader, err := db.OpenReadOnly(t.Context(), te.db.Path())
+				reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), te.db.Path()))
 				require.NoError(t, err)
 				t.Cleanup(func() { assert.NoError(t, reader.Close()) })
-				_, err = reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+				_, err = reader.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible"})
 				require.NoError(t, err)
 			}
 			assert.True(t, replay.Reset)

@@ -16,7 +16,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -211,10 +211,23 @@ func isLocalhostContext(ctx context.Context) bool {
 // another package. Clients depend on the names, so they do not follow the Go
 // package.
 var schemaPrefixes = map[string]string{
+	"db/sourcedb":       "Db",
+	"db/listingdb":      "Db",
+	"db/projectdb":      "Db",
+	"db/usagedb":        "Db",
+	"db/conversationdb": "Db",
+	"db/searchdb":       "Db",
+	"db/artifactdb":     "Db",
+	"db/annotationdb":   "Db",
+	"db/recalldb":       "Db",
+	"db/rebuilddb":      "Db",
+	"db/analyticsdb":    "Db",
+	"db/exportdb":       "Db",
 	"launch":            "",
 	"filewatch":         "Sync",
 	"sync/sessionwrite": "Sync",
 	"publish":           "",
+	"db/frictiondb":     "Db",
 }
 
 func agentsViewSchemaNamer(t reflect.Type, hint string) string {
@@ -581,7 +594,7 @@ func writerClosedResponse(appendHeader func(string, string), stale bool) *apiRes
 // the 503 + Retry-After instead of an HTTP-200 SSE error event or a generic
 // 500 (mirrors the push handlers' pre-stream gate).
 func (s *Server) rejectWriterClosedWrite() error {
-	if local, ok := s.db.(*db.DB); ok && local.WriterClosed() {
+	if local, ok := s.db.(*archivedb.DB); ok && local.WriterClosed() {
 		return writerClosedError(s.archiveStale())
 	}
 	return nil
@@ -596,7 +609,7 @@ func (s *Server) SerializeArchiveWrite(ctx context.Context, work func() error) e
 	if s.engine != nil {
 		return s.engine.RunExclusive(work)
 	}
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*archivedb.DB); ok {
 		if s.cfg.HostedRawMode() || local.ReadOnly() {
 			return db.ErrReadOnly
 		}
@@ -614,7 +627,7 @@ func (s *Server) tryArchiveWrite(ctx context.Context, work func() error) error {
 	if s.engine != nil {
 		return s.engine.TryRunExclusive(work)
 	}
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*archivedb.DB); ok {
 		if s.cfg.HostedRawMode() || local.ReadOnly() {
 			return db.ErrReadOnly
 		}

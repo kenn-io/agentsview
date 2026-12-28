@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/docbank/document/ocr"
 )
@@ -25,8 +26,8 @@ func TestSearchRejectsOldDiskPage(t *testing.T) {
 	version, ok, err := s.usageRowsVersion(snapshot, []string{"sessions", "messages", "image_text"}, "")
 	require.NoError(t, err)
 	require.True(t, ok)
-	f := db.SearchFilter{Query: "alpha", Limit: db.DefaultSearchLimit}
-	old, err := json.Marshal(db.SearchPage{Results: []db.SearchResult{{SessionID: "old"}}})
+	f := db.SearchFilter{Query: "alpha", Limit: searchdb.DefaultSearchLimit}
+	old, err := json.Marshal(searchdb.SearchPage{Results: []searchdb.SearchResult{{SessionID: "old"}}})
 	require.NoError(t, err)
 	require.True(t, s.usageDisk.Put("search|"+f.Slot(), version, old))
 	page, err := s.Search(ctx, f)
@@ -61,7 +62,7 @@ func TestSearchKeptRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, first.openActivityReportDisk(syncer.target))
 	filter := db.SearchFilter{Query: "alpha"}
-	read := func(s *Store) db.SearchPage {
+	read := func(s *Store) searchdb.SearchPage {
 		t.Helper()
 		page, err := s.Search(t.Context(), filter)
 		require.NoError(t, err)
@@ -132,7 +133,7 @@ func TestSearchKeptRejectsPushDuringBuild(t *testing.T) {
 	version, ok, err := s.usageRowsVersion(snapshotCtx, []string{"sessions", "messages", "image_text"}, "")
 	require.NoError(t, err)
 	require.True(t, ok)
-	filter := db.SearchFilter{Query: "newsearchterm", Limit: db.DefaultSearchLimit}
+	filter := db.SearchFilter{Query: "newsearchterm", Limit: searchdb.DefaultSearchLimit}
 	var pushErr error
 	s.beforeSearch = func() {
 		s.beforeSearch = nil
@@ -148,9 +149,9 @@ func TestSearchKeptRejectsPushDuringBuild(t *testing.T) {
 	restarted := newTestStore(t, syncer.conn, syncer.target)
 	require.NoError(t, restarted.openActivityReportDisk(syncer.target))
 	loads := 0
-	_, _, err = kept.LoadJSON(&restarted.usageDisk, "search|"+filter.Slot(), version, func() bool { return false }, func() (db.SearchPage, error) {
+	_, _, err = kept.LoadJSON(&restarted.usageDisk, "search|"+filter.Slot(), version, func() bool { return false }, func() (searchdb.SearchPage, error) {
 		loads++
-		return db.SearchPage{}, nil
+		return searchdb.SearchPage{}, nil
 	})
 	require.NoError(t, err)
 	require.Equal(t, 1, loads)

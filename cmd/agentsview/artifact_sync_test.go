@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -78,7 +79,7 @@ func TestRunArtifactFolderSyncPassesOnlyDistinctProtectedRoots(t *testing.T) {
 			parser.AgentGemini: {dataDir},
 		},
 	}
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -86,7 +87,7 @@ func TestRunArtifactFolderSyncPassesOnlyDistinctProtectedRoots(t *testing.T) {
 	var got artifact.SyncOptions
 	runArtifactSyncCLI = func(
 		_ context.Context,
-		_ *db.DB,
+		_ *archivedb.DB,
 		opts artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		got = opts
@@ -126,7 +127,7 @@ func TestRunArtifactFolderSyncRedactsTargetFromErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := runArtifactSyncCLI
-			runArtifactSyncCLI = func(context.Context, *db.DB, artifact.SyncOptions) (artifact.SyncResult, error) {
+			runArtifactSyncCLI = func(context.Context, *archivedb.DB, artifact.SyncOptions) (artifact.SyncResult, error) {
 				return artifact.SyncResult{}, errors.Join(tc.cause, nil)
 			}
 			t.Cleanup(func() { runArtifactSyncCLI = original })
@@ -196,7 +197,7 @@ func TestDoSyncRunsArtifactExchangeAfterLocalSync(t *testing.T) {
 	called := false
 	runArtifactSyncCLI = func(
 		ctx context.Context,
-		database *db.DB,
+		database *archivedb.DB,
 		opts artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		called = true
@@ -233,7 +234,7 @@ func TestDoSyncRunsArtifactExchangeAfterConfiguredRemoteFanout(t *testing.T) {
 	runConfiguredLocalAndRemotesCLI = func(
 		context.Context,
 		config.Config,
-		*db.DB,
+		*archivedb.DB,
 		[]config.RemoteHost,
 		bool,
 		agentsync.ProgressFunc,
@@ -245,7 +246,7 @@ func TestDoSyncRunsArtifactExchangeAfterConfiguredRemoteFanout(t *testing.T) {
 	originalArtifact := runArtifactSyncCLI
 	runArtifactSyncCLI = func(
 		context.Context,
-		*db.DB,
+		*archivedb.DB,
 		artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		order = append(order, "artifact")
@@ -308,7 +309,7 @@ func TestRunDaemonArtifactExchangeUsesAuthenticatedLoopbackEndpoint(
 func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	t *testing.T,
 ) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -344,7 +345,7 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	original := runArtifactSyncCLI
 	runArtifactSyncCLI = func(
 		context.Context,
-		*db.DB,
+		*archivedb.DB,
 		artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		return artifact.SyncResult{
@@ -487,7 +488,7 @@ func TestRunDaemonArtifactExchangeConnectsToIPv6LocalhostListener(t *testing.T) 
 }
 
 func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	localFailure := errors.New("provider discovery failed")
@@ -495,7 +496,7 @@ func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
 	coordinateLocalSyncRunner = func(
 		context.Context,
 		config.Config,
-		*db.DB,
+		*archivedb.DB,
 		bool,
 		agentsync.ProgressFunc,
 		bool,
@@ -509,7 +510,7 @@ func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
 	artifactCalled := false
 	runArtifactSyncCLI = func(
 		context.Context,
-		*db.DB,
+		*archivedb.DB,
 		artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		artifactCalled = true

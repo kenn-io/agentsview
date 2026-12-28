@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -25,11 +25,11 @@ func TestClickHouseCommitLinksBeforeUpgradePush(t *testing.T) {
 	require.NoError(t, err)
 	t.Run("session", func(t *testing.T) {
 		_, err := store.SessionCommitLinks(t.Context(), fixtureAlphaID)
-		require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+		require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 	})
 	t.Run("commit", func(t *testing.T) {
 		_, err := store.CommitSessionLinks(t.Context(), []string{"abc1234"}, "")
-		require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+		require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 	})
 }
 
@@ -43,7 +43,7 @@ func TestClickHouseCommitLinkParity(t *testing.T) {
 	require.NoError(t, err)
 	defer store.Close()
 	dbtest.AssertCommitLinkParity(t, local, store)
-	dbtest.AssertTrailerIncrementalPush(t, local, func() db.CommitLinkReader { return store }, func() {
+	dbtest.AssertTrailerIncrementalPush(t, local, func() annotationdb.CommitLinkReader { return store }, func() {
 		_, err := syncer.Push(t.Context(), false, nil)
 		require.NoError(t, err)
 	})
@@ -87,7 +87,7 @@ func TestClickHouseRetainedCommitLinkScope(t *testing.T) {
 	store, err := NewStore(t.Context(), target)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, store.Close()) }()
-	dbtest.AssertRetainedCommitLinkScope(t, local, func() db.CommitLinkReader { return store }, func(projects, exclude []string) {
+	dbtest.AssertRetainedCommitLinkScope(t, local, func() annotationdb.CommitLinkReader { return store }, func(projects, exclude []string) {
 		syncer.projects, syncer.excludeProjects = projects, exclude
 		_, err := syncer.Push(t.Context(), true, nil)
 		require.NoError(t, err)

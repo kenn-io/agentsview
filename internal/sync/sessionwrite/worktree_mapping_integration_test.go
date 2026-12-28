@@ -7,7 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -15,7 +17,7 @@ func TestApplyWorktreeMappingToSingleSessionUsesSameFileSiblingForEmptyCwd(
 	t *testing.T,
 ) {
 	t.Parallel()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	ctx := t.Context()
@@ -67,16 +69,16 @@ func TestIncrementalWorktreeMappingRetractsRecallPastWatermark(t *testing.T) {
 		Machine: machine, PathPrefix: prefix, Project: "private", Enabled: true,
 	})
 	require.NoError(t, err)
-	_, err = database.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+	_, err = database.EnsureExtractGeneration(ctx, recalldb.ExtractGeneration{
 		Fingerprint: generation, Model: "test-model", Segmenter: "turns-v1",
 	})
 	require.NoError(t, err)
-	_, err = database.UpsertExtractProgress(ctx, db.ExtractProgressUpsert{
+	_, err = database.UpsertExtractProgress(ctx, recalldb.ExtractProgressUpsert{
 		SessionID: sessionID, Fingerprint: generation, ContentDigest: "dg",
 		UnitsTotal: 1, StampedAt: time.Now(),
 	})
 	require.NoError(t, err)
-	inserted, err := database.InsertExtractedRecallEntries(ctx, []db.RecallEntry{
+	inserted, err := database.InsertExtractedRecallEntries(ctx, []recalldb.RecallEntry{
 		{
 			ID: "auto", SourceSessionID: sessionID, SourceRunID: generation,
 			Type: "fact", Scope: "project", Status: "accepted", ProvenanceOK: true,

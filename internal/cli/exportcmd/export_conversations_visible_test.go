@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -38,7 +40,7 @@ func TestExportConversationsVisibleDialogue(t *testing.T) {
 	for _, change := range page.Changes {
 		stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", page.DatabaseID, "--revision", change.Revision, "--text-mode", "visible")
 		require.NoError(t, err)
-		var body db.ConversationMessage
+		var body conversationdb.ConversationMessage
 		require.NoError(t, json.Unmarshal([]byte(stdout), &body))
 		switch change.Ordinal {
 		case 0:
@@ -53,7 +55,7 @@ func TestExportConversationsVisibleDialogue(t *testing.T) {
 		}
 	}
 	stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
-	require.ErrorIs(t, err, db.ErrInvalidCursor)
+	require.ErrorIs(t, err, listingdb.ErrInvalidCursor)
 	assert.Empty(t, stdout)
 }
 
@@ -110,7 +112,7 @@ func TestExportConversationsVisibleAntigravity(t *testing.T) {
 				assert.NotEqual(t, "visible_text_unavailable", change.Gap)
 				stdout, _, err = clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "conversations", "message", sessionID, change.MessageID, "--database-id", page.DatabaseID, "--revision", change.Revision, "--text-mode", "visible")
 				require.NoError(t, err)
-				var body db.ConversationMessage
+				var body conversationdb.ConversationMessage
 				require.NoError(t, json.Unmarshal([]byte(stdout), &body))
 				assert.NotEqual(t, "visible_text_unavailable", body.Gap)
 				gaps = append(gaps, body.Gap)

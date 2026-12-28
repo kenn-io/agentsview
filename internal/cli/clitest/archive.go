@@ -21,6 +21,11 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/exportdb"
+
 	"go.kenn.io/agentsview/internal/testutil"
 
 	apiruntime "github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
@@ -280,17 +285,17 @@ func SeedExportReportingArchive(t *testing.T) {
 }
 
 type ExportSessionsDocument struct {
-	Type          string                 `json:"type"`
-	SchemaVersion int                    `json:"schema_version"`
-	ArchiveID     string                 `json:"archive_id"`
-	DatabaseID    string                 `json:"database_id"`
-	Cursor        exportSessionsCursor   `json:"cursor"`
-	Pricing       map[string]any         `json:"pricing"`
-	Projects      map[string]any         `json:"projects"`
-	Sessions      []db.SessionSummaryRow `json:"sessions"`
-	Rows          []db.SessionSummaryRow `json:"rows"`
-	Error         string                 `json:"error"`
-	Message       string                 `json:"message"`
+	Type          string                       `json:"type"`
+	SchemaVersion int                          `json:"schema_version"`
+	ArchiveID     string                       `json:"archive_id"`
+	DatabaseID    string                       `json:"database_id"`
+	Cursor        exportSessionsCursor         `json:"cursor"`
+	Pricing       map[string]any               `json:"pricing"`
+	Projects      map[string]any               `json:"projects"`
+	Sessions      []exportdb.SessionSummaryRow `json:"sessions"`
+	Rows          []exportdb.SessionSummaryRow `json:"rows"`
+	Error         string                       `json:"error"`
+	Message       string                       `json:"message"`
 }
 
 type exportSessionsCursor struct {
@@ -326,13 +331,13 @@ func ExecuteExportSessionsCommand(
 	return stdout.String(), stderr.String(), err
 }
 
-func SeedExportSessionsArchive(t *testing.T) *db.DB {
+func SeedExportSessionsArchive(t *testing.T) *archivedb.DB {
 	t.Helper()
 	dataDir := DataDir(t)
 	return SeedExportSessionsArchiveAt(t, filepath.Join(dataDir, "sessions.db"))
 }
 
-func SeedExportSessionsArchiveAt(t *testing.T, path string) *db.DB {
+func SeedExportSessionsArchiveAt(t *testing.T, path string) *archivedb.DB {
 	t.Helper()
 	database := dbtest.OpenTestDBAt(t, path)
 	require.NoError(t, database.SetDatabaseIDForTest(
@@ -361,7 +366,7 @@ func SeedExportSessionsArchiveAt(t *testing.T, path string) *db.DB {
 }
 
 func InsertExportSessionsTestSession(
-	t *testing.T, database *db.DB, session db.Session,
+	t *testing.T, database *archivedb.DB, session db.Session,
 ) {
 	t.Helper()
 	require.NoError(t, database.UpsertSession(t.Context(), session),
@@ -388,7 +393,7 @@ func NonEmptyLines(s string) []string {
 func SeedHostedArchive(t *testing.T, dbPath string) {
 	t.Helper()
 	ctx := t.Context()
-	w, err := db.Open(ctx, dbPath)
+	w, err := archivedb.Wrap(db.Open(ctx, dbPath))
 	require.NoError(t, err)
 	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
 	require.NoError(t, w.UpsertSession(ctx, db.Session{
@@ -432,11 +437,11 @@ func SeedHostedArchive(t *testing.T, dbPath string) {
 	require.NoError(t, w.Close())
 }
 
-func Insight(id int64) db.Insight {
+func Insight(id int64) annotationdb.Insight {
 	project := "agentsview"
 	model := "test-model"
 	prompt := "focus"
-	return db.Insight{
+	return annotationdb.Insight{
 		ID:        id,
 		Type:      "daily_activity",
 		DateFrom:  "2026-09-15",
@@ -558,7 +563,7 @@ func SeedPlanUsageCLIArchive(t *testing.T) {
 // StartPlanUsageTestDaemon serves database over HTTP the way a daemon does
 // and returns its URL. The server only accepts requests whose Host names
 // its own port, so the listener is bound before the server is built.
-func StartPlanUsageTestDaemon(t *testing.T, dataDir string, database *db.DB) string {
+func StartPlanUsageTestDaemon(t *testing.T, dataDir string, database *archivedb.DB) string {
 	t.Helper()
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -743,8 +748,8 @@ func SeedSessionArchiveRows(t *testing.T, dataDir string, seeds ...SessionSeed) 
 	t.Helper()
 
 	dbPath := SessionsDBPath(dataDir)
-	dbtest.EnsureTestDBAt(t, dbPath)
-	d, err := db.Open(t.Context(), dbPath)
+	coretest.EnsureAt(t, dbPath)
+	d, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	closed := false
 	t.Cleanup(func() {
@@ -755,7 +760,7 @@ func SeedSessionArchiveRows(t *testing.T, dataDir string, seeds ...SessionSeed) 
 	for _, seed := range seeds {
 		// UserMessageCount >= 2 so seeded sessions pass the default
 		// ExcludeOneShot filter in `session list` (one-shot means
-		// user_message_count <= 1). See internal/db/analytics.go.
+		// user_message_count <= 1). See internal/db/analyticsdb/analytics.go.
 		s := db.Session{
 			ID:               seed.ID,
 			Project:          seed.Project,
@@ -774,7 +779,7 @@ func SeedSessionArchiveRows(t *testing.T, dataDir string, seeds ...SessionSeed) 
 	require.NoError(t, err)
 }
 
-func RecordFixtureInstallation(t *testing.T, database *db.DB) {
+func RecordFixtureInstallation(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
@@ -793,7 +798,7 @@ func PromoteScopedUpgrade(t *testing.T, path string) {
 	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", ScopedUpgradeFixtureVersion))
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	database, err := db.OpenIsolated(t.Context(), path)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 	require.NoError(t, err)
 	pending, err := database.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
@@ -805,7 +810,7 @@ func PromoteScopedUpgrade(t *testing.T, path string) {
 // one subagent transcript that holds all the token data, which is the shape
 // that used to make `session usage <parent>` exit 3 with an empty report.
 func SeedSubagentOnlyUsage(
-	t *testing.T, d *db.DB, parentID, childID string, outputTokens int,
+	t *testing.T, d *archivedb.DB, parentID, childID string, outputTokens int,
 ) {
 	t.Helper()
 	RecordFixtureInstallation(t, d)
@@ -859,7 +864,7 @@ func ConfigWithClaudeFixture(t *testing.T) config.Config {
 }
 
 // NewTestDB opens a fresh SQLite DB for a single test.
-func NewTestDB(t *testing.T) *db.DB {
+func NewTestDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	return dbtest.OpenTestDB(t)
 }

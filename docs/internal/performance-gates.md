@@ -297,7 +297,7 @@ fixture seeding on a busy runner, for example) splits the result across two
 lines. benchfmt cannot parse either half, the sample disappears, and the gate
 fails on the corruption or on having too few samples. Benchmarks therefore send
 the package logger through their own `b.Output()`, which the testing package
-prints after the result line: `testDB` does it for every `internal/db`
+prints after the result line: `coretest.Open` does it for every `internal/db`
 benchmark, and the sync benchmarks call `routeBenchLogs`.
 
 The gate always runs with a fixed `-benchtime=Nx` iteration count (not a
@@ -397,10 +397,10 @@ threshold check.
 1. Write the benchmark next to the code it guards (`*_bench_test.go`,
    `b.ReportAllocs()`, self-assert the invariant it protects where possible).
    Anything the code under test logs must go through the benchmark's own
-   output (`testDB` does this for `internal/db`; see `routeBenchLogs` in
-   `internal/sync/engine_bench_test.go` for the pattern). A log line written
-   straight to stderr mid-result corrupts the capture and benchgate fails on
-   it.
+   output (`coretest.Open` does this for `internal/db`; see `routeBenchLogs`
+   in `internal/sync/engine_bench_test.go` for the pattern). A log line
+   written straight to stderr mid-result corrupts the capture and benchgate
+   fails on it.
 1. If its package is not already gated, add it to `BENCH_GATE_PACKAGES` in the
    Makefile — a benchmark outside the gated packages silently never runs, so
    it looks included while measuring nothing. Each side of a local comparison

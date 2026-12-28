@@ -5,8 +5,8 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 )
 
@@ -24,7 +24,7 @@ const (
 // sync activity, when analytics requests bring a new timezone, and after local
 // midnight moves the windows.
 // The returned func stops it.
-func startAnalyticsPrewarm(ctx context.Context, database *db.DB, broadcaster *server.Broadcaster) func() {
+func startAnalyticsPrewarm(ctx context.Context, database *archivedb.DB, broadcaster *server.Broadcaster) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	zoneWakes := database.AnalyticsTimezoneWakes()

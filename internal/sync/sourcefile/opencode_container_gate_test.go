@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -883,7 +885,7 @@ func TestOpenCodePersistedVerificationAdmission(t *testing.T) {
 			e.Writer.PathRewriter = func(s string) string { return s }
 		}},
 		{name: "read only", setup: func(e *Processor, _ *parser.SQLiteContainerState) {
-			reader, err := db.OpenReadOnly(t.Context(), archive.Path())
+			reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), archive.Path()))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 			e.Writer.DB = reader
@@ -982,14 +984,14 @@ func TestOpenCodePersistedVerificationAdmission(t *testing.T) {
 	}
 }
 
-func writeContainerVerification(t *testing.T, archive *db.DB, path string, state parser.SQLiteContainerState, at time.Time) {
+func writeContainerVerification(t *testing.T, archive *archivedb.DB, path string, state parser.SQLiteContainerState, at time.Time) {
 	t.Helper()
 	raw, err := json.Marshal(SqliteContainerVerification{Version: 1, State: state, VerifiedAt: at})
 	require.NoError(t, err)
 	require.NoError(t, archive.SetSyncState(t.Context(), SqliteContainerSyncStatePrefix+path, string(raw)))
 }
 
-func readContainerVerification(t *testing.T, archive *db.DB, path string) (SqliteContainerVerification, bool) {
+func readContainerVerification(t *testing.T, archive *archivedb.DB, path string) (SqliteContainerVerification, bool) {
 	t.Helper()
 	raw, err := archive.GetSyncState(t.Context(), SqliteContainerSyncStatePrefix+path)
 	require.NoError(t, err)

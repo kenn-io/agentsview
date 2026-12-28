@@ -16,13 +16,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/agentsetup"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/skills"
+	"go.kenn.io/kit/agentsetup"
 )
 
 func init() {
@@ -55,7 +55,7 @@ func TestDoctorMemoryReadsLocalArchiveWithoutCreatingConfig(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
 	dataDir := clitest.DataDir(t)
-	database, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 

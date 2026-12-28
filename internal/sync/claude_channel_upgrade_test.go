@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -44,7 +45,7 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(path, content, 0o600))
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(ctx, archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
 			engine := sync.NewEngine(ctx, database, cfg)
@@ -75,7 +76,7 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
 
-			reopened, err := db.OpenIsolated(ctx, archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, reopened.Close()) }()
 			assert.False(t, reopened.NeedsResync(), "the archive upgrades in place")

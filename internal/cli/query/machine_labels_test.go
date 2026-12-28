@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -140,7 +141,7 @@ func TestSessionListJSONIncludesMachineLabelCatalog(t *testing.T) {
 			s.Machine = machineKey
 		},
 	})
-	database, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
+	database, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	require.NoError(t, database.SetSyncState(t.Context(),
 		db.MachineLabelKeyPrefix+machineKey, "Build Host",

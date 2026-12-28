@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -37,7 +39,7 @@ func TestParseDiffAntigravityCLIImplicitPlaceholders(t *testing.T) {
 	), 0o600))
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
@@ -101,7 +103,7 @@ func TestSyncAntigravityCLIImplicitPlaceholderPreservesExternalParentLinks(t *te
 	}
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 

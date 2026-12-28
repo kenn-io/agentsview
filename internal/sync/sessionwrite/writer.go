@@ -11,6 +11,8 @@ import (
 	gosync "sync"
 	"sync/atomic"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -20,13 +22,13 @@ import (
 // engine's sync lock. During a rebuild the owner points DB at the replacement
 // archive and ArchiveStore at the original.
 type Writer struct {
-	DB   *db.DB
+	DB   *archivedb.DB
 	Stat func(string) (os.FileInfo, error)
 	// ArchiveStore is the database holding previously archived
 	// sessions for the preserve guards in PrepareSessionWrite.
 	// During a resync/rebuild it points at the original DB while
 	// DB points at the fresh one; nil means DB is the archive.
-	ArchiveStore db.Store
+	ArchiveStore archivedb.Store
 	// LongerArchived collects the IDs of sessions that a rebuild wrote from a
 	// shorter copy than the archived one; see restoreLongerCopies.
 	LongerArchived *gosync.Map

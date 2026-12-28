@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/agentsview/internal/vector"
 )
@@ -36,7 +36,7 @@ type replicaEmbedder struct {
 	appCfg   config.Config
 	backend  storage.Replica
 	target   storage.ReplicaTarget
-	database *db.DB
+	database *archivedb.DB
 	source   *vectors.VectorPushSource
 
 	// buildOnPrepare builds once in PrepareExport for a one-shot push, writing
@@ -64,7 +64,7 @@ type replicaEmbedder struct {
 // this configuration, before any local work runs.
 func newReplicaEmbedder(
 	appCfg config.Config, backend storage.Replica,
-	target storage.ConfiguredReplica, database *db.DB,
+	target storage.ConfiguredReplica, database *archivedb.DB,
 ) (*replicaEmbedder, error) {
 	if !target.Target.PushVectors {
 		return nil, errors.New(

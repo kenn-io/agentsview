@@ -3,7 +3,7 @@ package sync
 import (
 	"context"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
@@ -52,4 +52,4 @@ func ParseRetentionPressure(e *Engine) <-chan struct{} {
 }
 
 // SetTestActiveDatabase simulates the temporary replacement used during a rebuild.
-func SetTestActiveDatabase(e *Engine, replacement *db.DB) { e.writer.DB = replacement }
+func SetTestActiveDatabase(e *Engine, replacement *archivedb.DB) { e.writer.DB = replacement }

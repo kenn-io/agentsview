@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
@@ -70,11 +71,11 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 	}
 
 	// Usage and Activity reads must return retryable ErrDataPreparing while backfills are pending.
-	_, err := store.GetDailyUsage(t.Context(), db.UsageFilter{})
+	_, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
 	require.ErrorIs(t, err, db.ErrDataPreparing)
-	_, err = store.GetTopSessionsByCost(t.Context(), db.UsageFilter{}, 10)
+	_, err = store.GetTopSessionsByCost(t.Context(), usagedb.UsageFilter{}, 10)
 	require.ErrorIs(t, err, db.ErrDataPreparing)
-	_, err = store.GetUsageSessionCounts(t.Context(), db.UsageFilter{})
+	_, err = store.GetUsageSessionCounts(t.Context(), usagedb.UsageFilter{})
 	require.ErrorIs(t, err, db.ErrDataPreparing)
 	_, err = store.GetSessionUsage(t.Context(), "sess-1", true)
 	require.ErrorIs(t, err, db.ErrDataPreparing)
@@ -91,7 +92,7 @@ func TestStoreStartBackgroundDoesNotBlockCaller(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "background maintenance did not start asynchronously")
 	}
-	_, err = store.GetDailyUsage(t.Context(), db.UsageFilter{})
+	_, err = store.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
 	require.ErrorIs(t, err, db.ErrDataPreparing, "usage reads must stay guarded while maintenance is running")
 
 	releaseAll()

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
@@ -113,7 +114,7 @@ func newVerifiedSourceArchiveWithRewriter(
 // they do to a session that already went through the upgrade bootstrap.
 func seedVerifiedSourceCheckpoint(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *Engine,
 	agent parser.AgentType,
 	path, sessionID string,
@@ -189,12 +190,12 @@ func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
 	tests := []struct {
 		name             string
 		wantFingerprints int
-		mutate           func(*testing.T, *db.DB)
+		mutate           func(*testing.T, *archivedb.DB)
 	}{
 		{
 			name:             "missing row",
 			wantFingerprints: 0,
-			mutate: func(t *testing.T, database *db.DB) {
+			mutate: func(t *testing.T, database *archivedb.DB) {
 				t.Helper()
 				require.NoError(t, database.DeleteSession(t.Context(), sessionID))
 			},
@@ -202,7 +203,7 @@ func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
 		{
 			name:             "stale data version",
 			wantFingerprints: 1,
-			mutate: func(t *testing.T, database *db.DB) {
+			mutate: func(t *testing.T, database *archivedb.DB) {
 				t.Helper()
 				require.NoError(t, database.SetSessionDataVersion(t.Context(),
 					sessionID, db.CurrentDataVersion()-1,
@@ -212,7 +213,7 @@ func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
 		{
 			name:             "project requires reparse",
 			wantFingerprints: 1,
-			mutate: func(t *testing.T, database *db.DB) {
+			mutate: func(t *testing.T, database *archivedb.DB) {
 				t.Helper()
 
 				session, err := database.GetSessionFull(
@@ -230,7 +231,7 @@ func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
 			// the caller fingerprints once before the authoritative
 			// parse.
 			wantFingerprints: 1,
-			mutate: func(t *testing.T, database *db.DB) {
+			mutate: func(t *testing.T, database *archivedb.DB) {
 				t.Helper()
 				require.NoError(t, database.ResetAllMtimes(t.Context()))
 			},

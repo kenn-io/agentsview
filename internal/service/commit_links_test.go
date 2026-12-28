@@ -5,7 +5,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -13,17 +15,17 @@ import (
 )
 
 func TestCommitLinksUnavailable(t *testing.T) {
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
-		return struct{ db.Store }{d} // No optional CommitLinkReader.
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
+		return struct{ archivedb.Store }{d} // No optional CommitLinkReader.
 	}))
 	for name, svc := range map[string]service.SessionService{
-		"direct": service.NewReadOnlyBackend(struct{ db.Store }{env.DB}), "http": env.Backend("", true),
+		"direct": service.NewReadOnlyBackend(struct{ archivedb.Store }{env.DB}), "http": env.Backend("", true),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.SessionCommits(t.Context(), "session")
-			require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+			require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 			_, err = svc.CommitSessions(t.Context(), []string{"abc1234"}, "")
-			require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+			require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 		})
 	}
 }

@@ -3,7 +3,8 @@ package sync
 import (
 	"context"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
@@ -14,7 +15,7 @@ import (
 // state) and arms the engine's force-parse mode so every discovered
 // file is fully re-parsed regardless of stored size/mtime/data_version
 // state.
-func NewDiffEngine(ctx context.Context, database *db.DB, cfg EngineConfig) *Engine {
+func NewDiffEngine(ctx context.Context, database *archivedb.DB, cfg EngineConfig) *Engine {
 	cfg.Ephemeral = true
 	e := NewEngine(ctx, database, cfg)
 	e.writer.ForceParse = true

@@ -21,19 +21,20 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kit/embedclient"
-	"go.kenn.io/kit/embedconfig"
-	"go.kenn.io/kit/embedmodel"
-	"go.kenn.io/kit/tui/termtext"
-	kitvec "go.kenn.io/kit/vector"
-
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/vector"
+	"go.kenn.io/kit/embedclient"
+	"go.kenn.io/kit/embedconfig"
+	"go.kenn.io/kit/embedmodel"
+	"go.kenn.io/kit/tui/termtext"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 // EmbeddingsPollInterval bounds how often the daemon build path polls
@@ -945,7 +946,7 @@ func RunEmbeddingsBuildDirect(
 }
 
 type recallEmbeddingSource struct {
-	db *db.DB
+	db *archivedb.DB
 }
 
 func (s recallEmbeddingSource) ScanEmbeddableUnits(
@@ -959,13 +960,13 @@ func (s recallEmbeddingSource) ScanEmbeddableUnits(
 
 const importedOnlyRecallCorpusFingerprint = "no-active-extraction-v1"
 
-func recallCorpusFingerprint(ctx context.Context, database *db.DB) (string, error) {
+func recallCorpusFingerprint(ctx context.Context, database *archivedb.DB) (string, error) {
 	generations, err := database.ExtractGenerations(ctx)
 	if err != nil {
 		return "", err
 	}
 	for _, generation := range generations {
-		if generation.State == db.ExtractGenerationActive {
+		if generation.State == recalldb.ExtractGenerationActive {
 			return generation.Fingerprint, nil
 		}
 	}
@@ -973,7 +974,7 @@ func recallCorpusFingerprint(ctx context.Context, database *db.DB) (string, erro
 }
 
 func embeddingBuildTarget(
-	ctx context.Context, database *db.DB, cfg config.Config, store string,
+	ctx context.Context, database *archivedb.DB, cfg config.Config, store string,
 ) (vector.UnitSource, kitvec.Generation, string, error) {
 	if store != vector.RecallIndexSpec().Name {
 		return database, VectorGeneration(cfg.Vector.Embeddings), "", nil
@@ -991,7 +992,7 @@ func embeddingBuildTarget(
 }
 
 func embeddingManager(
-	ix *vector.Index, database *db.DB, encoders vector.EncoderSet,
+	ix *vector.Index, database *archivedb.DB, encoders vector.EncoderSet,
 	cfg config.Config, store string, endpoint func(context.Context) (string, error),
 ) *vector.Manager {
 	if store != vector.RecallIndexSpec().Name {
@@ -1304,7 +1305,7 @@ func directListGenerations(
 	if omitEndpoint {
 		return ix.Generations(ctx)
 	}
-	var database *db.DB
+	var database *archivedb.DB
 	if spec.Name == vector.RecallIndexSpec().Name {
 		database, err = daemonctl.OpenReadOnlyDB(ctx, cfg)
 		if err != nil {

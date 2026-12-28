@@ -24,6 +24,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -109,7 +110,7 @@ func TestStartupWorkerDoesNotAddBlankLineForNonTerminalProgress(t *testing.T) {
 	assert.Equal(t, "Running initial sync...\n", out)
 }
 
-func newDirectSyncFixture(t *testing.T) (config.Config, *db.DB) {
+func newDirectSyncFixture(t *testing.T) (config.Config, *archivedb.DB) {
 	t.Helper()
 
 	dataDir := t.TempDir()
@@ -130,7 +131,7 @@ func newDirectSyncFixture(t *testing.T) (config.Config, *db.DB) {
 			parser.AgentClaude: {localRoot},
 		},
 	}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	return cfg, database
@@ -146,7 +147,7 @@ func TestDoSyncConfiguredFullUsesUnifiedHTTPContributor(t *testing.T) {
 	prepared := &fakeCLIPreparedHTTPRebuild{options: agentsync.RebuildOptions{
 		Contributors: []agentsync.RebuildContributor{{
 			Name: "http-box",
-			AfterSync: func(*agentsync.Engine, *db.DB) error {
+			AfterSync: func(*agentsync.Engine, *archivedb.DB) error {
 				order = append(order, "http contributor")
 				return nil
 			},
@@ -267,7 +268,7 @@ func TestDoSyncAutomaticResyncUsesUnifiedHTTPContributor(t *testing.T) {
 	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 0")
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	database, err = db.Open(t.Context(), cfg.DBPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.True(t, database.NeedsResync())
@@ -347,7 +348,7 @@ func TestDoSyncContributorFailureMapsRemotePreservesCause(t *testing.T) {
 	prepared := &fakeCLIPreparedHTTPRebuild{options: agentsync.RebuildOptions{
 		Contributors: []agentsync.RebuildContributor{{
 			Name:      "http-box",
-			AfterSync: func(*agentsync.Engine, *db.DB) error { return cause },
+			AfterSync: func(*agentsync.Engine, *archivedb.DB) error { return cause },
 		}},
 	}}
 	originalPrepare := prepareHTTPRebuildCLI
@@ -474,7 +475,7 @@ func TestRunConfiguredLocalAndRemotesKeepsPendingCleanupBlocked(t *testing.T) {
 	}}
 	originalRun := runLocalSyncWithRebuildCLI
 	runLocalSyncWithRebuildCLI = func(
-		context.Context, config.Config, *db.DB, bool, agentsync.ProgressFunc,
+		context.Context, config.Config, *archivedb.DB, bool, agentsync.ProgressFunc,
 		func() (agentsync.RebuildOptions, agentsync.RebuildCleanup, error),
 		func(bool, bool) error,
 	) (bool, error) {
@@ -498,7 +499,7 @@ func TestRunConfiguredLocalAndRemotesKeepsPendingCleanupBlocked(t *testing.T) {
 func TestRunLocalSyncWithRebuildReturnsAbortedSentinelWithoutSummary(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db")}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	missingPath := filepath.Join(dataDir, "missing.jsonl")
@@ -556,7 +557,7 @@ func TestRunLocalSyncWithRebuildCancellationPreservesContextError(t *testing.T) 
 func TestRunLocalSyncZeroContributorRetainsAbortFallback(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db")}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	missingPath := filepath.Join(dataDir, "missing.jsonl")
@@ -801,7 +802,7 @@ token = "remote-token"
 	prepared := &fakeCLIPreparedHTTPRebuild{options: agentsync.RebuildOptions{
 		Contributors: []agentsync.RebuildContributor{{
 			Name:      "http-box",
-			AfterSync: func(*agentsync.Engine, *db.DB) error { return cause },
+			AfterSync: func(*agentsync.Engine, *archivedb.DB) error { return cause },
 		}},
 	}}
 	originalPrepare := prepareHTTPRebuildCLI
@@ -861,7 +862,7 @@ token = "remote-token"
 		0o600,
 	))
 	runConfiguredLocalAndRemotesCLI = func(
-		context.Context, config.Config, *db.DB, []config.RemoteHost,
+		context.Context, config.Config, *archivedb.DB, []config.RemoteHost,
 		bool, agentsync.ProgressFunc,
 	) (bool, []remoteHostFailure, error) {
 		return true, nil, errUnifiedRebuildAborted
@@ -920,7 +921,7 @@ token = "remote-token"
 	httpCalls := 0
 	originalHTTP := runRemoteHostSync
 	runRemoteHostSync = func(
-		_ context.Context, _ config.Config, _ *db.DB,
+		_ context.Context, _ config.Config, _ *archivedb.DB,
 		rh config.RemoteHost, full bool, _ agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
 		httpCalls++
@@ -1044,7 +1045,7 @@ func TestRunRemoteHostsSkipsOfflineConfiguredHTTPHost(t *testing.T) {
 func TestRunRemoteSyncOnceDispatchesHTTP(t *testing.T) {
 	original := runRemoteHostSync
 	t.Cleanup(func() { runRemoteHostSync = original })
-	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, rh config.RemoteHost, full bool, progress agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *archivedb.DB, rh config.RemoteHost, full bool, progress agentsync.ProgressFunc) (remotesync.SyncStats, error) {
 		assert.Equal(t, "http://devbox:8080", rh.URL)
 		assert.True(t, full)
 		progress(agentsync.Progress{Detail: "Skipped Goose on devbox: not supported by remote sync"})
@@ -1152,7 +1153,7 @@ func stubRemoteHostSyncForTest(
 	runRemoteHostSync = func(
 		ctx context.Context,
 		_ config.Config,
-		_ *db.DB,
+		_ *archivedb.DB,
 		rh config.RemoteHost,
 		full bool, _ agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
@@ -1883,7 +1884,7 @@ func TestRemoteProgressPrinterKeepsResyncLabelOnDoneProgress(t *testing.T) {
 func TestRunLocalSyncUsesCallerContextForResync(t *testing.T) {
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
@@ -1893,7 +1894,7 @@ func TestRunLocalSyncUsesCallerContextForResync(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	database, err = db.Open(t.Context(), dbPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { database.Close() })
 	require.True(t, database.NeedsResync())
@@ -2946,7 +2947,7 @@ func TestDoSyncBuildsFirstImportIndexes(t *testing.T) {
 	t.Cleanup(func() { coordinateLocalSyncRunner = original })
 	var available, rebuilding bool
 	coordinateLocalSyncRunner = func(
-		ctx context.Context, cfg config.Config, database *db.DB, full bool, progress agentsync.ProgressFunc, fallback bool,
+		ctx context.Context, cfg config.Config, database *archivedb.DB, full bool, progress agentsync.ProgressFunc, fallback bool,
 		prepare func() (agentsync.RebuildOptions, agentsync.RebuildCleanup, error), work func(bool, bool) error,
 	) (bool, agentsync.SyncStats, error) {
 		available = syncTestHasFTS5(t, database)

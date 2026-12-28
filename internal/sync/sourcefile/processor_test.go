@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1822,7 +1825,7 @@ func writeCodexIndexForTest(
 // folded index mtime (the index is newer than the transcript). That is the
 // exact shape where a later title-only rename whose index mtime lands at or
 // below the watermark is invisible to an mtime comparison.
-func seedCodexRenameCase(t *testing.T, database *db.DB) codexRenameFixture {
+func seedCodexRenameCase(t *testing.T, database *archivedb.DB) codexRenameFixture {
 	t.Helper()
 
 	root := t.TempDir()
@@ -2066,7 +2069,7 @@ func TestProviderStoredFreshnessDecision(t *testing.T) {
 			t.Parallel()
 			archive := openTestDB(t)
 			const path = "/data/source"
-			stored := db.VirtualContainerMemberFreshness{Agent: string(tc.agent), Project: "app", MTimeNS: 100, Hash: "digest", DataVersion: db.CurrentDataVersion()}
+			stored := sourcedb.VirtualContainerMemberFreshness{Agent: string(tc.agent), Project: "app", MTimeNS: 100, Hash: "digest", DataVersion: db.CurrentDataVersion()}
 			if tc.project != "" {
 				stored.Project = tc.project
 			}
@@ -2098,12 +2101,10 @@ func TestProviderStoredFreshnessDecision(t *testing.T) {
 // sessions.file_hash. Serving readers cache prepared statements, so repeated
 // executions of the same SQL count once: use it to tell whether a path reads
 // the hash at all, not how many times it runs a query.
-func countSessionFileHashReads(t *testing.T, archive *db.DB) *atomic.Int32 {
+func countSessionFileHashReads(t *testing.T, archive *archivedb.DB) *atomic.Int32 {
 	t.Helper()
 	reads := &atomic.Int32{}
-	reader := archive.Reader().(interface {
-		Conn(context.Context) (*sql.Conn, error)
-	})
+	reader := archive.Reader()
 	conn, err := reader.Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {

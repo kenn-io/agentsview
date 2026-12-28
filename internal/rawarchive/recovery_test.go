@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -36,7 +37,7 @@ func TestRecoveryPreservesSetupClaim(t *testing.T) {
 	seed := filepath.Join(t.TempDir(), "seed")
 	_, err = Seed(ctx, filepath.Join(opts.Destination, "capture.json"), seed, nil)
 	require.NoError(t, err)
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	archive, err := Open(ctx, database, seed, nil)
@@ -79,7 +80,7 @@ func TestRecoveryPreservesBlockedResultCategories(t *testing.T) {
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, cfg.ResultContentBlockedCategories)
-			database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+			database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			archive, err := Open(ctx, database, seed, nil)
@@ -107,7 +108,7 @@ func TestRecoveryPreservesBlockedResultCategories(t *testing.T) {
 func TestRecoveryLargeApplicationExtra(t *testing.T) {
 	ctx := t.Context()
 	data := t.TempDir()
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.NoError(t, database.EnableArchiveOnly(ctx))
@@ -172,7 +173,7 @@ func TestRecoveryLargeApplicationExtra(t *testing.T) {
 func TestRecoveryRejectsRepositorySymlinkInsideSource(t *testing.T) {
 	ctx := t.Context()
 	data := t.TempDir()
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	defer database.Close()
 	require.NoError(t, database.EnableArchiveOnly(ctx))
@@ -195,7 +196,7 @@ func TestRecoveryRejectsRepositorySymlinkInsideSource(t *testing.T) {
 func TestRecoveryRejectsMissingReferencedAsset(t *testing.T) {
 	ctx := t.Context()
 	data := t.TempDir()
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	defer database.Close()
 	require.NoError(t, database.EnableArchiveOnly(ctx))

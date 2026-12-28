@@ -22,7 +22,9 @@ import (
 	chnative "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/money"
@@ -31,9 +33,9 @@ import (
 )
 
 var (
-	_ db.ActivityReportArtifactStore = (*Store)(nil)
-	_ db.ActivityReportProbeStore    = (*Store)(nil)
-	_ db.ActivityReportTokenStore    = (*Store)(nil)
+	_ archivedb.ActivityReportArtifactStore = (*Store)(nil)
+	_ archivedb.ActivityReportProbeStore    = (*Store)(nil)
+	_ archivedb.ActivityReportTokenStore    = (*Store)(nil)
 )
 
 // activityReportRangeBoundsUTC returns the exact [start, end) UTC bounds
@@ -1015,7 +1017,7 @@ const chSnapshotMessageRecordedCost = "m_recorded_cost"
 // not a price: it is moved out of cost_microdollars into
 // recorded_cost_microdollars, so price keys and the SQL sums treat the row as
 // computed, and Go decides per row whether the recorded cost prices it
-// (db.ReportedCostForPricing). chUsageRawSQL applies the same split. A
+// (usagedb.ReportedCostForPricing). chUsageRawSQL applies the same split. A
 // message's recorded cost comes from messageRecordedCost, an expression over
 // messageFrom, and its cost_microdollars stays NULL.
 func clickUsageNormalizedQueryFrom(ctes, messageWhere, eventWhere, messageFrom, messageRecordedCost, eventFrom, currentVersion, revision string) string {
@@ -1276,14 +1278,14 @@ func clickActivityUsagePrice(
 	var price clickActivityUsagePriced
 	costRow := r
 	unattributed := false
-	if r.costSource == db.CopilotReportedCostSource && r.cost.Valid {
+	if r.costSource == usagedb.CopilotReportedCostSource && r.cost.Valid {
 		v := money.Money{Microdollars: r.cost.Int64}
 		price.sessionCost = &v
 		costRow.cost = sql.NullInt64{}
 		unattributed = true
 	}
 	if !costRow.cost.Valid {
-		costRow.cost = db.ReportedCostForPricing(costRow.recordedCost,
+		costRow.cost = usagedb.ReportedCostForPricing(costRow.recordedCost,
 			usagefacts.CostStatusRecorded,
 			chCatalogPricesAt(pricing, costRow.model, costRow.pricingTS))
 	}
@@ -1342,7 +1344,7 @@ func clickActivityReportRowPrice(
 		}
 		return fee, false, true, record, nil
 	}
-	requestScoped := db.UsageSourceIsRequestScoped(r.source) || r.messageOrdinal.Valid
+	requestScoped := usagedb.UsageSourceIsRequestScoped(r.source) || r.messageOrdinal.Valid
 	cost, err = lookup.Rates.CostForTokensScoped(
 		requestScoped,
 		r.inputTok, r.outputTok, r.reasoningTok, r.cacheCr, r.cacheCr1h, r.cacheRd)

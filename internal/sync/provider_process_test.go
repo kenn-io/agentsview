@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1414,7 +1415,7 @@ func transcriptProcessProviderMtime(t *testing.T, transcriptPath string) int64 {
 
 func assertProviderProcessMessageContent(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	sessionID string,
 	want ...string,
 ) {

@@ -20,8 +20,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -199,7 +201,7 @@ func TestGetRecentReads_GeminiDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, written.Errors)
 	const sid = "gemini:directory"
-	checkReads := func(d *db.DB) {
+	checkReads := func(d *archivedb.DB) {
 		t.Helper()
 		st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
 		defer func() {
@@ -316,7 +318,7 @@ func TestGetRecentReads_PagesByFile(t *testing.T) {
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{"path": "write-only"}))
 	require.NoError(t, err)
 	empty := decodeStructured[recentFilesOut](t, res)
-	assert.Equal(t, []db.FileActivity{}, empty.Files)
+	assert.Equal(t, []analyticsdb.FileActivity{}, empty.Files)
 	assert.Nil(t, empty.NextCursor)
 }
 
@@ -775,7 +777,7 @@ func TestGetToolCalls_IncludesResults(t *testing.T) {
 
 type changingCallsService struct {
 	service.SessionService
-	d *db.DB
+	d *archivedb.DB
 }
 
 func (s changingCallsService) ToolCalls(ctx context.Context, id string) (*service.ToolCallList, error) {
@@ -792,7 +794,7 @@ func (s changingCallsService) ToolCalls(ctx context.Context, id string) (*servic
 type appendAfterToolCallsService struct {
 	service.SessionService
 	t *testing.T
-	d *db.DB
+	d *archivedb.DB
 }
 
 func (s appendAfterToolCallsService) ToolCalls(ctx context.Context, id string) (*service.ToolCallList, error) {
@@ -876,7 +878,7 @@ func (s *recordingMessageService) Messages(ctx context.Context, id string, filte
 
 type changingMessagesService struct {
 	service.SessionService
-	d     *db.DB
+	d     *archivedb.DB
 	reads int
 }
 
@@ -917,12 +919,12 @@ func (s mismatchedCallsService) ToolCalls(ctx context.Context, id string) (*serv
 func TestGetToolCalls_RejectsMismatchedCall(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		wrap func(service.SessionService, *db.DB) service.SessionService
+		wrap func(service.SessionService, *archivedb.DB) service.SessionService
 	}{
-		{"changed call ID", func(s service.SessionService, d *db.DB) service.SessionService {
+		{"changed call ID", func(s service.SessionService, d *archivedb.DB) service.SessionService {
 			return changingCallsService{SessionService: s, d: d}
 		}},
-		{"changed tool name", func(s service.SessionService, _ *db.DB) service.SessionService {
+		{"changed tool name", func(s service.SessionService, _ *archivedb.DB) service.SessionService {
 			return mismatchedCallsService{SessionService: s}
 		}},
 	} {

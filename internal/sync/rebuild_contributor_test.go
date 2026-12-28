@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -53,7 +54,7 @@ func TestMergeSyncStatsIncludesAdditiveRebuildFields(t *testing.T) {
 func TestResyncAllLegacyOmitsContributorDiagnostics(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -96,7 +97,7 @@ func TestResyncContributorsRunInOrderWithCumulativeProgress(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(testjsonl.NewSessionBuilder().
 			AddClaudeUser("2026-01-01T00:00:00Z", fixture.content).String()), 0o644))
 	}
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -135,7 +136,7 @@ func TestResyncContributorsRunInOrderWithCumulativeProgress(t *testing.T) {
 						Machine:   "A", IDPrefix: "A~", Ephemeral: true,
 					},
 					Progress: labelProgress("A"),
-					AfterSync: func(*Engine, *db.DB) error {
+					AfterSync: func(*Engine, *archivedb.DB) error {
 						order = append(order, "A")
 						return nil
 					},
@@ -147,14 +148,14 @@ func TestResyncContributorsRunInOrderWithCumulativeProgress(t *testing.T) {
 						Machine:   "B", IDPrefix: "B~", Ephemeral: true,
 					},
 					Progress: labelProgress("B"),
-					AfterSync: func(*Engine, *db.DB) error {
+					AfterSync: func(*Engine, *archivedb.DB) error {
 						order = append(order, "B")
 						return nil
 					},
 				},
 			},
 		}, rebuildOperations{
-			rebuildFTS: func(ctx context.Context, database *db.DB) error {
+			rebuildFTS: func(ctx context.Context, database *archivedb.DB) error {
 				ftsCalls++
 				return database.RebuildFTS(t.Context())
 			},
@@ -202,7 +203,7 @@ func TestResyncAbortsWhenContributorLosesHistoricalSource(t *testing.T) {
 	}
 	writeSession(localRoot, "local", "local", "local source")
 	remotePath := writeSession(remoteRoot, "remote", "remote", "remote source")
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -236,7 +237,7 @@ func TestResyncAbortsWhenContributorLosesHistoricalSource(t *testing.T) {
 func TestResyncPreservesAllOfflineRemoteHistoryAsOrphans(t *testing.T) {
 	t.Parallel()
 	localRoot := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	missingPath := filepath.Join(t.TempDir(), "offline-session.jsonl")
@@ -280,7 +281,7 @@ func TestResyncAbortsWhenLabeledLocalSourceDisappearsAlongsideHealthyContributor
 		require.NoError(t, os.WriteFile(path, []byte(testjsonl.NewSessionBuilder().
 			AddClaudeUser("2026-01-01T00:00:00Z", content).String()), 0o644))
 	}
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -334,7 +335,7 @@ func TestResyncDoesNotTreatSameNamedContributorAsLocalHistory(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(remotePath), 0o755))
 	require.NoError(t, os.WriteFile(remotePath, []byte(testjsonl.NewSessionBuilder().
 		AddClaudeUser("2026-01-01T00:00:00Z", "same-name remote source").String()), 0o644))
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -367,7 +368,7 @@ func TestResyncDoesNotTreatSameNamedContributorAsLocalHistory(t *testing.T) {
 func TestResyncContributorPostSwapReopenFailureReturnsCoordinatorError(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	emitter := &fakeEmitter{}
@@ -413,7 +414,7 @@ func TestResyncContributorPostSwapReopenFailureReturnsCoordinatorError(t *testin
 func TestResyncContributorPostSwapReopenRecoversOnRetry(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -454,7 +455,7 @@ func TestResyncContributorPostSwapReopenRecoversOnRetry(t *testing.T) {
 func TestResyncContributorFTSFailureAbortsAndCleansTempDB(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -477,7 +478,7 @@ func TestResyncContributorFTSFailureAbortsAndCleansTempDB(t *testing.T) {
 	engine.syncMu.Lock()
 	stats, err := engine.resyncAllWithOptionsLocked(
 		t.Context(), nil, RebuildOptions{}, rebuildOperations{
-			rebuildFTS: func(context.Context, *db.DB) error { return sentinel },
+			rebuildFTS: func(context.Context, *archivedb.DB) error { return sentinel },
 		},
 	)
 	engine.syncMu.Unlock()
@@ -567,7 +568,7 @@ func TestResyncContributorCancellationPreservesArchiveAndCleansTempDB(t *testing
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		root := t.TempDir()
-		database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+		database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, database.Close()) })
 		engine := NewEngine(t.Context(), database, EngineConfig{
@@ -617,7 +618,7 @@ func TestResyncContributorCancellationPreservesArchiveAndCleansTempDB(t *testing
 								parser.AgentCowork: parser.ProviderMigrationProviderAuthoritative,
 							},
 						},
-						AfterSync: func(*Engine, *db.DB) error {
+						AfterSync: func(*Engine, *archivedb.DB) error {
 							firstHookCalls++
 							return nil
 						},
@@ -634,7 +635,7 @@ func TestResyncContributorCancellationPreservesArchiveAndCleansTempDB(t *testing
 								parser.AgentCowork: parser.ProviderMigrationProviderAuthoritative,
 							},
 						},
-						AfterSync: func(*Engine, *db.DB) error {
+						AfterSync: func(*Engine, *archivedb.DB) error {
 							secondHookCalls++
 							return nil
 						},
@@ -757,11 +758,11 @@ func TestSyncThenRunWithRebuildRejectsIncompleteContributor(t *testing.T) {
 						parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative,
 					},
 				},
-				AfterSync: func(*Engine, *db.DB) error {
+				AfterSync: func(*Engine, *archivedb.DB) error {
 					afterSyncCalls++
 					return nil
 				},
-				AfterFailure: func(_ *Engine, active *db.DB) error {
+				AfterFailure: func(_ *Engine, active *archivedb.DB) error {
 					afterFailureCalls++
 					assert.Same(t, engine.writer.DB, active)
 					return nil
@@ -839,7 +840,7 @@ func TestResyncLocalCancellationPreventsContributors(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		root := t.TempDir()
-		database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+		database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, database.Close()) })
 		oldPath := filepath.Join(root, "old", "old.jsonl")
@@ -960,7 +961,7 @@ func (p *staticUsageRebuildProvider) Parse(
 
 func TestResyncContributorForceParseReachesProvider(t *testing.T) {
 	t.Parallel()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{})
@@ -1040,7 +1041,7 @@ func newStaticUsageRebuildProvider(id, path string, input, output int) *staticUs
 func TestResyncContributorBatchFailureAbortsAndCleansTempDB(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -1131,7 +1132,7 @@ func (f malformedRebuildFactory) NewProvider(parser.ProviderConfig) parser.Provi
 func TestResyncContributorParserFailuresAbortAndCleanTempDB(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -1186,7 +1187,7 @@ func TestResyncContributorParserFailuresAbortAndCleanTempDB(t *testing.T) {
 // a baselined stale fork row under it, so a complete rebuild would tombstone
 // the fork once the replacement archive is installed.
 func seedRebuildStaleForkFixture(
-	t *testing.T, root string, database *db.DB,
+	t *testing.T, root string, database *archivedb.DB,
 ) string {
 	t.Helper()
 
@@ -1220,7 +1221,7 @@ func seedRebuildStaleForkFixture(
 func TestResyncBuildFailureDoesNotReportDiscardedTombstones(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	emitter := &fakeEmitter{}
@@ -1236,7 +1237,7 @@ func TestResyncBuildFailureDoesNotReportDiscardedTombstones(t *testing.T) {
 	sentinel := errors.New("fts sentinel")
 	stats, err := engine.resyncAllWithOptionsAndOperations(
 		t.Context(), nil, RebuildOptions{}, rebuildOperations{
-			rebuildFTS: func(context.Context, *db.DB) error { return sentinel },
+			rebuildFTS: func(context.Context, *archivedb.DB) error { return sentinel },
 		},
 	)
 	require.ErrorIs(t, err, sentinel)
@@ -1259,7 +1260,7 @@ func TestResyncPreInstallSwapFailureDoesNotReportDiscardedTombstones(
 	t *testing.T,
 ) {
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	emitter := &fakeEmitter{}
@@ -1324,7 +1325,7 @@ func countArchiveUsageIndexes(t *testing.T, path string) int {
 func TestResyncDropsAndRebuildsUsageIndexes(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -1341,7 +1342,7 @@ func TestResyncDropsAndRebuildsUsageIndexes(t *testing.T) {
 	duringRebuild := -1
 	stats, err := engine.resyncAllWithOptionsAndOperations(
 		t.Context(), nil, RebuildOptions{}, rebuildOperations{
-			rebuildUsageIndexes: func(ctx context.Context, newDB *db.DB) error {
+			rebuildUsageIndexes: func(ctx context.Context, newDB *archivedb.DB) error {
 				rebuildCalls++
 				duringRebuild = countArchiveUsageIndexes(t, newDB.Path())
 				return newDB.RebuildBulkImportIndexes(t.Context())
@@ -1360,7 +1361,7 @@ func TestResyncDropsAndRebuildsUsageIndexes(t *testing.T) {
 func TestResyncUsageIndexRebuildFailureAbortsSwap(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -1377,7 +1378,7 @@ func TestResyncUsageIndexRebuildFailureAbortsSwap(t *testing.T) {
 	sentinel := errors.New("usage index sentinel")
 	stats, err := engine.resyncAllWithOptionsAndOperations(
 		t.Context(), nil, RebuildOptions{}, rebuildOperations{
-			rebuildUsageIndexes: func(context.Context, *db.DB) error { return sentinel },
+			rebuildUsageIndexes: func(context.Context, *archivedb.DB) error { return sentinel },
 		},
 	)
 	require.ErrorIs(t, err, sentinel)
@@ -1420,7 +1421,7 @@ func TestResyncOrphanRelinkCountsAndAbortsOnFailure(t *testing.T) {
 						AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {t.TempDir()}},
 						Machine:   "fixture", IDPrefix: "fixture~", Ephemeral: true,
 					},
-					AfterSync: func(_ *Engine, tempDB *db.DB) error {
+					AfterSync: func(_ *Engine, tempDB *archivedb.DB) error {
 						return tempDB.Update(t.Context(), func(tx *sql.Tx) error {
 							_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_orphan_link
         BEFORE UPDATE OF parent_session_id ON sessions
@@ -1454,7 +1455,7 @@ func TestResyncOrphanRelinkCountsAndAbortsOnFailure(t *testing.T) {
 
 func TestSyncThenRunReportsSwapFailureWithoutIncrementalFallback(t *testing.T) {
 	root := t.TempDir()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := NewEngine(t.Context(), database, EngineConfig{

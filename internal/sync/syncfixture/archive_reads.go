@@ -3,12 +3,13 @@ package syncfixture
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func MessageContents(t *testing.T, database *db.DB, id string) []string {
+func MessageContents(t *testing.T, database *archivedb.DB, id string) []string {
 	t.Helper()
 	messages, err := database.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)

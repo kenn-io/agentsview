@@ -9,7 +9,7 @@ import (
 	"sort"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -376,7 +376,7 @@ type Importer struct {
 	Full                     bool
 	ForceFullParseAfterCache bool
 	RequireComplete          bool
-	DB                       *db.DB
+	DB                       *archivedb.DB
 	BlockedResultCategories  []string
 	Progress                 syncpkg.ProgressFunc
 	Targets                  TargetSet
@@ -387,5 +387,5 @@ type Importer struct {
 	completeSourceMirror      bool
 	replaceRemoteSkippedFiles func(context.Context, string, map[string]int64) error
 	applyRemoteSkippedChanges func(context.Context, string, []string, map[string]int64) error
-	saveSkipCache             func(*db.DB, *syncpkg.Engine, remotePathMap) error
+	saveSkipCache             func(*archivedb.DB, *syncpkg.Engine, remotePathMap) error
 }

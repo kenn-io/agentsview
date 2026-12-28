@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -328,7 +329,7 @@ func TestUsageOnlyUpgradeRestoresUsageInPlace(t *testing.T) {
 			dir := t.TempDir()
 			tc.write(t, dir)
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(ctx, archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{tc.agent: {dir}},
@@ -352,7 +353,7 @@ func TestUsageOnlyUpgradeRestoresUsageInPlace(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
 
-			reopened, err := db.OpenIsolated(ctx, archivePath)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, reopened.Close()) }()
 			assert.False(t, reopened.NeedsResync(), "the archive upgrades in place")

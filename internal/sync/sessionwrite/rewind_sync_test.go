@@ -9,7 +9,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -74,7 +76,7 @@ func TestSyncRewind(t *testing.T) {
 				require.NoError(t, err)
 				require.NotEmpty(t, before.Results)
 			}
-			exported, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			exported, err := d.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 			require.NoError(t, err)
@@ -113,12 +115,12 @@ func TestSyncRewind(t *testing.T) {
 				}
 			}
 			require.NotEmpty(t, withdrawn)
-			changes, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{Checkpoint: exported.Checkpoint})
+			changes, err := d.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{Checkpoint: exported.Checkpoint})
 			require.NoError(t, err)
 			assert.True(t, slices.ContainsFunc(changes.Changes, func(c db.ConversationChange) bool {
 				return c.MessageID == withdrawn && c.Deleted
 			}), "the rewound message is published as deleted")
-			full, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			full, err := d.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			var live []int
 			for _, change := range full.Changes {
@@ -150,7 +152,7 @@ func TestSyncRewind(t *testing.T) {
 	}
 }
 
-func checkRewoundCalls(t *testing.T, d *db.DB, id string, rows []db.Message) {
+func checkRewoundCalls(t *testing.T, d *archivedb.DB, id string, rows []db.Message) {
 	t.Helper()
 	ctx := t.Context()
 	timing, err := d.GetSessionTiming(ctx, id)

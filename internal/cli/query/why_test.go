@@ -14,9 +14,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/testutil"
@@ -90,7 +92,7 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			dataDir := clitest.NewAgentDataDir(t)
 			daemontest.SeedSession(t, dataDir, "s-commit", "project-a")
-			d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
+			d, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(dataDir)))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = d.Close() })
 			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
@@ -131,7 +133,7 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 func TestWhyHumanCommitMessageEvidence(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 	daemontest.SeedSession(t, dataDir, "s-commit", "project-a")
-	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
@@ -216,7 +218,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 
 	dataDir := clitest.NewAgentDataDir(t)
 	daemontest.SeedSession(t, dataDir, "recorded", "project-a")
-	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	clitest.RecordFixtureInstallation(t, d)
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
@@ -324,7 +326,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 	})
 	t.Run("argument validation", func(t *testing.T) {
 		_, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", "invalid")
-		require.ErrorContains(t, err, db.ErrInvalidCommitSHA.Error())
+		require.ErrorContains(t, err, annotationdb.ErrInvalidCommitSHA.Error())
 		for _, args := range [][]string{{"why"}, {"why", "file.go", "--commit", firstSHA}} {
 			_, err := clitest.ExecuteCommand(newRootCommand(), args...)
 			require.ErrorContains(t, err, "exactly one")
@@ -337,7 +339,7 @@ func TestWhyOriginScoping(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 	daemontest.SeedSession(t, dataDir, "sess-a", "repo-a")
 	daemontest.SeedSession(t, dataDir, "sess-b", "repo-b")
-	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
+	d, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(dataDir)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/repo-a", "https://github.com/example/repo-a.git", []gitlog.TrailerCommit{{
@@ -359,5 +361,5 @@ func TestWhyOriginScoping(t *testing.T) {
 	assert.Equal(t, "github.com/example/repo-b", got.Commits[0].Links[0].Origin)
 
 	_, err = clitest.ExecuteCommand(newRootCommand(), "why", "--commit", sha, "--origin", "/local/path")
-	require.ErrorContains(t, err, db.ErrInvalidCommitOrigin.Error())
+	require.ErrorContains(t, err, annotationdb.ErrInvalidCommitOrigin.Error())
 }

@@ -14,6 +14,8 @@ import (
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/server"
 )
 
@@ -34,7 +36,7 @@ func TestServeSessionsMessagesAndSearch(t *testing.T) {
 
 	w := get("/api/v1/sessions?include_one_shot=true")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var page db.SessionPage
+	var page listingdb.SessionPage
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
 	ids := make([]string, len(page.Sessions))
 	for i, sess := range page.Sessions {
@@ -64,7 +66,7 @@ func TestServeSessionsMessagesAndSearch(t *testing.T) {
 	w = get("/api/v1/search?q=secret+token")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var search struct {
-		Results []db.SearchResult `json:"results"`
+		Results []searchdb.SearchResult `json:"results"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &search))
 	require.NotEmpty(t, search.Results)

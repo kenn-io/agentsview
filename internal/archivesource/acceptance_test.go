@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
@@ -80,7 +81,7 @@ func TestAttachedArchiveOtherRoutesKeepOwnership(t *testing.T) {
 	}
 }
 
-func otherRouteImport(t *testing.T, receiver *db.DB, route, origin, native string) func() error {
+func otherRouteImport(t *testing.T, receiver *archivedb.DB, route, origin, native string) func() error {
 	t.Helper()
 	if route == "remote" {
 		root := t.TempDir()

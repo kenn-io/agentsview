@@ -10,12 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -109,7 +110,7 @@ func forbidStartBackgroundServeForTransport(t *testing.T, msg string) {
 func requireOpenWriteDBForTest(
 	t *testing.T,
 	cfg config.Config,
-) (*db.DB, *runtimestate.WriteOwnerLock) {
+) (*archivedb.DB, *runtimestate.WriteOwnerLock) {
 	t.Helper()
 
 	database, lock, err := OpenWriteDB(t.Context(), cfg)

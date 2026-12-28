@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -159,11 +160,11 @@ func OpenCodeContainerPathForChangedPathEvent(
 // watched sessions also poll the per-session composite for child edits.
 func (fp *Processor) StoredMemberFreshnessPager(
 	container, idPrefix string,
-	coverage func(db.VirtualContainerMemberFreshness) (int64, bool),
+	coverage func(sourcedb.VirtualContainerMemberFreshness) (int64, bool),
 ) parser.StoredMemberFreshnessPager {
 	if coverage == nil {
 		current := db.CurrentDataVersion()
-		coverage = func(row db.VirtualContainerMemberFreshness) (int64, bool) {
+		coverage = func(row sourcedb.VirtualContainerMemberFreshness) (int64, bool) {
 			return storedSessionRowWatermarkNS(row), row.DataVersion >= current
 		}
 	}
@@ -225,7 +226,7 @@ func (fp *Processor) StoredMemberFreshnessPager(
 // composite, the conservative pre-digest behavior that self-heals on the
 // row's next reparse.
 func storedSessionRowWatermarkNS(
-	member db.VirtualContainerMemberFreshness,
+	member sourcedb.VirtualContainerMemberFreshness,
 ) int64 {
 	if metadata, ok := opencode.OpenCodeChildDigestMetadataWatermarkNS(
 		member.Hash,

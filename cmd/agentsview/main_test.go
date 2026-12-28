@@ -30,6 +30,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -38,6 +39,9 @@ import (
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -59,11 +63,11 @@ type cursorSecretRecorder struct {
 func TestRepairMessageFTSRecoversAfterFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "archive.db")
-		database, err := db.Open(t.Context(), path)
+		database, err := archivedb.Wrap(db.Open(t.Context(), path))
 		require.NoError(t, err)
 		require.NoError(t, database.DropFTS(t.Context()))
 		require.NoError(t, database.Close())
-		database, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+		database, err = archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, database.Close()) })
 		raw, err := sql.Open("sqlite3", path)
@@ -116,7 +120,7 @@ func TestRepairMessageFTSRetryStopsOnCancellation(t *testing.T) {
 func TestDeferredMessageFTSHTTP(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Config{Host: "127.0.0.1", DBPath: filepath.Join(dir, "archive.db"), DataDir: dir, ArchiveContent: config.ArchiveContentFull}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	for id, content := range map[string]string{"first": "searchneedle deploy window", "second": "searchneedle deploy during the window"} {
 		dbtest.SeedSession(t, database, id, "project", func(s *db.Session) {
@@ -218,7 +222,7 @@ func TestServeStartsUsageCacheBackfillWithoutIdleTracker(t *testing.T) {
 }
 
 func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
-	path := filepath.Join(dbtest.MkdirTempWithCleanup(t), "archive.db")
+	path := filepath.Join(coretest.MkdirTempWithCleanup(t), "archive.db")
 	database := dbtest.OpenTestDBAt(t, path)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "session", Agent: "claude", Project: "project"}))
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
@@ -237,7 +241,7 @@ func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
 	defer finishSync()
 	startDaemonUsageCacheBackfill(t.Context(), database, tracker)
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
-	_, err := database.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+	_, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	paths, err := filepath.Glob(filepath.Join(filepath.Dir(path), "usage-cache-v*.db"))
 	require.NoError(t, err)
@@ -284,7 +288,7 @@ func TestUsageNotificationHoldsIdleWorkAfterSync(t *testing.T) {
 	reopened := dbtest.OpenTestDBAt(t, path)
 	var revisionBefore, revisionAfter int64
 	require.NoError(t, cache.QueryRowContext(t.Context(), "SELECT SUM(install_revision) FROM usage_rollup_installs").Scan(&revisionBefore))
-	daily, err := reopened.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+	daily, err := reopened.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 17, daily.Totals.InputTokens)
 	require.NoError(t, cache.QueryRowContext(t.Context(), "SELECT SUM(install_revision) FROM usage_rollup_installs").Scan(&revisionAfter))
@@ -366,7 +370,7 @@ func TestServeSkipInitialSyncStillReparsesStaleArchive(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
 			cfg.Host = "127.0.0.1"
-			database, err := db.Open(t.Context(), cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			dbtest.SeedSessionWithMessages(t, database, "retained", "project", []db.Message{dbtest.UserMsg("retained", 0, "retained transcript")})
 			if kind == "archive only" || kind == "archive only schema repair" {
@@ -425,7 +429,7 @@ func TestServeLegacyImageTextAfterRestart(t *testing.T) {
 		INSERT INTO tool_calls(message_id, session_id, tool_name, category, result_content) VALUES (2, 'retained-image', 'Read', 'file', '[{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgppbWFnZQ=="}]');`)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "replacement", []db.Message{{SessionID: "replacement", Role: "user", Content: "updated transcript"}}))
 	require.NoError(t, database.Close())
@@ -1443,7 +1447,7 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	syncFn := remoteHostSyncFunc(t.Context(), config.Config{}, database, engine,
 		config.RemoteHost{Host: "test-host", Transport: config.RemoteTransportHTTP},
-		func(context.Context, config.Config, *db.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+		func(context.Context, config.Config, *archivedb.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
 			close(entered)
 			<-release
 			return remotesync.SyncStats{}, nil
@@ -1459,7 +1463,7 @@ func TestRemoteHostSyncFuncAllowsLocalWorkDuringFetch(t *testing.T) {
 	localDone := make(chan error, 1)
 	go func() {
 		localDone <- engine.RunExclusive(func() error {
-			_, err := database.InsertInsight(t.Context(), db.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
+			_, err := database.InsertInsight(t.Context(), annotationdb.Insight{Type: "daily_activity", DateFrom: "2025-01-15", DateTo: "2025-01-15", Agent: "claude", Content: "summary"})
 			return err
 		})
 	}()
@@ -1534,7 +1538,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 	originalHTTP := runRemoteHostSync
 	httpCalls := 0
 	runRemoteHostSync = func(
-		ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, _ agentsync.ProgressFunc,
+		ctx context.Context, _ config.Config, _ *archivedb.DB, _ config.RemoteHost, _ bool, _ agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
 		release, err := agentsync.HoldWriteTurn(ctx)
 		if err != nil {
@@ -1551,7 +1555,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 		t.Context(), config.Config{}, database, runner,
 		config.RemoteHost{Host: "http-host", Transport: config.RemoteTransportHTTP},
 		func(
-			ctx context.Context, cfg config.Config, database *db.DB,
+			ctx context.Context, cfg config.Config, database *archivedb.DB,
 			rh config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
@@ -1585,7 +1589,7 @@ func TestRemoteHostSyncFuncUsesCallerContext(t *testing.T) {
 		engine,
 		config.RemoteHost{Host: "test-host"},
 		func(
-			runCtx context.Context, _ config.Config, _ *db.DB,
+			runCtx context.Context, _ config.Config, _ *archivedb.DB,
 			_ config.RemoteHost, _ bool,
 		) (remotesync.SyncStats, error) {
 			return remotesync.SyncStats{}, runCtx.Err()
@@ -1625,7 +1629,7 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 			URL:       "https://test-host.example.test",
 		},
 		func(
-			ctx context.Context, cfg config.Config, database *db.DB,
+			ctx context.Context, cfg config.Config, database *archivedb.DB,
 			rh config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
@@ -1643,7 +1647,7 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 
 func TestRemoteHostSyncFuncDoesNotForceFullWhenDatabaseNeedsResync(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
@@ -1653,7 +1657,7 @@ func TestRemoteHostSyncFuncDoesNotForceFullWhenDatabaseNeedsResync(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	database, err = db.Open(t.Context(), dbPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.True(t, database.NeedsResync())
@@ -1670,7 +1674,7 @@ func TestRemoteHostSyncFuncDoesNotForceFullWhenDatabaseNeedsResync(t *testing.T)
 		engine,
 		config.RemoteHost{Host: "test-host"},
 		func(
-			_ context.Context, _ config.Config, _ *db.DB,
+			_ context.Context, _ config.Config, _ *archivedb.DB,
 			_ config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			gotFull = full
@@ -1696,7 +1700,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 		String()), 0o644))
 
 	remoteDataDir := t.TempDir()
-	remoteDB, err := db.Open(t.Context(), filepath.Join(remoteDataDir, "sessions.db"))
+	remoteDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(remoteDataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, remoteDB.Close()) })
 
@@ -1733,7 +1737,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 			Token:     "remote-token",
 		}},
 	}
-	database, err := db.Open(t.Context(), collectorCfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), collectorCfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if database != nil {
@@ -1743,11 +1747,11 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 	engine1 := agentsync.NewEngine(t.Context(), database, workerEngineConfig(collectorCfg))
 
 	var lastStats remotesync.SyncStats
-	newSyncFn := func(targetDB *db.DB, runner remoteSyncExclusiveRunner) func() (bool, error) {
+	newSyncFn := func(targetDB *archivedb.DB, runner remoteSyncExclusiveRunner) func() (bool, error) {
 		return remoteHostSyncFunc(
 			t.Context(), collectorCfg, targetDB, runner, collectorCfg.RemoteHosts[0],
 			func(
-				ctx context.Context, cfg config.Config, d *db.DB,
+				ctx context.Context, cfg config.Config, d *archivedb.DB,
 				rh config.RemoteHost, full bool,
 			) (remotesync.SyncStats, error) {
 				stats, err := runRemoteSyncTransportWithCleanup(ctx, cfg, d, rh, full, false, nil)
@@ -1770,7 +1774,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 	database = nil
 	clitest.MarkArchiveStale(t, collectorCfg.DBPath)
 
-	database, err = db.Open(t.Context(), collectorCfg.DBPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), collectorCfg.DBPath))
 	require.NoError(t, err)
 	require.True(t, database.NeedsResync())
 	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), "remote-box", 1))
@@ -3274,7 +3278,7 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 
 func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 	_, path := clitest.StaleExportArchive(t)
-	recovery, err := db.OpenReadOnly(t.Context(), path)
+	recovery, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), path))
 	require.NoError(t, err)
 	assert.True(t, recovery.NeedsResync())
 	require.NoError(t, recovery.Close())
@@ -3303,7 +3307,7 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, raw.Close())
 			}
-			var reader *db.DB
+			var reader *archivedb.DB
 			var err error
 			if tc.allowScoped {
 				reader, err = daemonctl.OpenReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
@@ -4693,7 +4697,7 @@ func TestDeferredSearchIndexesBlockCatchup(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "gemini")
 	cfg := config.Config{Host: "127.0.0.1", DBPath: filepath.Join(dir, "archive.db"), DataDir: dir, ArchiveContent: config.ArchiveContentFull, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	dbtest.SeedSession(t, database, "session", "project", func(s *db.Session) {
 		s.UserMessageCount = 2
@@ -4702,7 +4706,7 @@ func TestDeferredSearchIndexesBlockCatchup(t *testing.T) {
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []db.Message{{SessionID: "session", Role: "user", Content: "needleexample"}}))
 	require.NoError(t, database.DropFTS(t.Context()))
 	require.NoError(t, database.Close())
-	database, err = db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, config.ArchiveContentFull, nil)
+	database, err = archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, config.ArchiveContentFull, nil))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{ArchiveContent: config.ArchiveContentFull, AgentDirs: cfg.AgentDirs})

@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -42,7 +43,7 @@ type testConfig struct {
 
 // newTestProcessor returns a processor with the defaults that an engine gives
 // it, including skip entries that an earlier processor saved in the archive.
-func newTestProcessor(tb testing.TB, database *db.DB, cfg testConfig) *Processor {
+func newTestProcessor(tb testing.TB, database *archivedb.DB, cfg testConfig) *Processor {
 	tb.Helper()
 	ctx := tb.Context()
 	home, err := os.UserHomeDir()
@@ -114,7 +115,7 @@ func newTestProcessor(tb testing.TB, database *db.DB, cfg testConfig) *Processor
 		processor.StagedCodexDir = tb.TempDir()
 	}
 	if !cfg.Ephemeral {
-		require.NoError(tb, processor.Failures.Load(ctx, database))
+		require.NoError(tb, processor.Failures.Load(ctx, database.DB))
 	}
 	return processor
 }

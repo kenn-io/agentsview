@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -22,8 +23,8 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	sources := make([]db.SessionSourcePath, 0, db.WatchReconcileSourcePageSize+1)
-	for i := range db.WatchReconcileSourcePageSize + 1 {
+	sources := make([]db.SessionSourcePath, 0, sourcedb.WatchReconcileSourcePageSize+1)
+	for i := range sourcedb.WatchReconcileSourcePageSize + 1 {
 		path := filepath.Join(root, fmt.Sprintf("source-%04d.jsonl", i))
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("session-%04d", i), Agent: "claude", Project: "project", Machine: "local", FilePath: &path}))
 		sources = append(sources, db.SessionSourcePath{Agent: "claude", FilePath: path})
@@ -52,7 +53,7 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 			}
 			state.startTurn(-time.Second)
 		}
-		if calls == db.WatchReconcileSourcePageSize+1 {
+		if calls == sourcedb.WatchReconcileSourcePageSize+1 {
 			select {
 			case <-live:
 			default:
@@ -64,7 +65,7 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	scopes := []reconciliationProviderScope{{agent: parser.AgentClaude, roots: []string{root}, proofScopes: []parser.StoredSourceHintScope{{Path: root}}, coverageIdentities: []string{root}, requiredCoverageIdentities: []string{root}}}
 	deleted, withheld, err := engine.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
 	require.NoError(t, err)
-	assert.Equal(t, db.WatchReconcileSourcePageSize, deleted)
+	assert.Equal(t, sourcedb.WatchReconcileSourcePageSize, deleted)
 	assert.Equal(t, []string{root}, withheld)
 	assert.True(t, state.yielded.Load())
 }

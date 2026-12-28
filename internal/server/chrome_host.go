@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/chromehost"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/safefileio"
@@ -41,7 +41,7 @@ type chromeHost struct {
 // the socket, its lock file, and the socket directory if this call created it.
 // A later call keeps the endpoint already serving.
 func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
-	if _, local := s.db.(*db.DB); !local || s.db.ReadOnly() {
+	if _, local := s.db.(*archivedb.DB); !local || s.db.ReadOnly() {
 		return nil
 	}
 	s.chrome.mu.Lock()

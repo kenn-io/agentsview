@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"context"
 	"database/sql"
 	"os"
 	"sync/atomic"
@@ -57,9 +56,7 @@ func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
 				fx.engine.SetSoleArchiveWriter(enabled)
 				var statHashReads, fileSizeReads atomic.Int32
 				if scenario == "unchanged" {
-					reader := fx.db.Reader().(interface {
-						Conn(context.Context) (*sql.Conn, error)
-					})
+					reader := fx.db.Reader()
 					// Hold all four reader connections while registering, so every
 					// worker uses an observed connection once they're released.
 					var conns []*sql.Conn

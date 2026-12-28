@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -23,7 +24,7 @@ const fakeAWSKey = "AKIA" + "7QHWN2DKR4FYPLJM"
 // whose content contains the given text. The session has UserMessageCount=2
 // so it is not excluded by the default one-shot filter.
 func seedServiceSearchSession(
-	t *testing.T, d *db.DB, id, project, msgContent string,
+	t *testing.T, d *archivedb.DB, id, project, msgContent string,
 ) {
 	t.Helper()
 	dbtest.SeedSessionWithMessages(t, d, id, project, []db.Message{
@@ -72,13 +73,13 @@ func TestDirectSearchContentFTSSourceGuard(t *testing.T) {
 	assert.Contains(t, err.Error(), "messages only")
 }
 
-// fakeContentStore is a minimal db.Store fake for context-enrichment tests:
+// fakeContentStore is a minimal archivedb.Store fake for context-enrichment tests:
 // only SearchContent and GetMessagesWindow are implemented; every other
 // Store method comes from the embedded nil interface and would panic if a
 // test path reached it (none of these tests exercise anything else).
 type fakeContentStore struct {
 	mu sync.Mutex
-	db.Store
+	archivedb.Store
 	page           db.ContentSearchPage
 	pagesByPattern map[string]db.ContentSearchPage
 	lastFilter     db.ContentSearchFilter
@@ -605,7 +606,7 @@ func TestDirectSearchContentContextSkipsNegativeOrdinal(t *testing.T) {
 }
 
 type cancelConceptStore struct {
-	db.Store
+	archivedb.Store
 	started     chan struct{}
 	canceledErr error
 }

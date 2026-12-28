@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -18,7 +18,7 @@ const dropResyncPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42
 
 // resyncUnderDrop syncs path under keep, loses it, rebuilds the archive under
 // drop, and puts returned back at the same path.
-func resyncUnderDrop(t *testing.T, agent parser.AgentType, root, path, original, returned string) (*Engine, *db.DB) {
+func resyncUnderDrop(t *testing.T, agent parser.AgentType, root, path, original, returned string) (*Engine, *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))

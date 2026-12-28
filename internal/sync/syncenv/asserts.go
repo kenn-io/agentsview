@@ -8,6 +8,8 @@ import (
 	stdsync "sync"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	_ "github.com/mattn/go-sqlite3"
@@ -40,7 +42,7 @@ const TsEarlyS1 = "2024-01-01T10:00:01Z"
 
 const TsEarlyS5 = "2024-01-01T10:00:05Z"
 
-func AssertSessionState(t *testing.T, database *db.DB, sessionID string, check func(*db.Session)) {
+func AssertSessionState(t *testing.T, database *archivedb.DB, sessionID string, check func(*db.Session)) {
 	t.Helper()
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err, "GetSession(%q)", sessionID)
@@ -50,7 +52,7 @@ func AssertSessionState(t *testing.T, database *db.DB, sessionID string, check f
 	}
 }
 
-func AssertSessionMessageCount(t *testing.T, database *db.DB, sessionID string, want int) {
+func AssertSessionMessageCount(t *testing.T, database *archivedb.DB, sessionID string, want int) {
 	t.Helper()
 	AssertSessionState(t, database, sessionID, func(sess *db.Session) {
 		assert.Equal(t, want, sess.MessageCount, "session %q message_count", sessionID)
@@ -68,7 +70,7 @@ func RunSyncAndAssert(t *testing.T, engine *sync.Engine, want sync.SyncStats) sy
 	return stats
 }
 
-func FetchMessages(t *testing.T, database *db.DB, sessionID string) []db.Message {
+func FetchMessages(t *testing.T, database *archivedb.DB, sessionID string) []db.Message {
 	t.Helper()
 	msgs, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err, "GetAllMessages(%q)", sessionID)

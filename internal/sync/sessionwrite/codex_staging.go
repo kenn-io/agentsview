@@ -14,7 +14,7 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -47,7 +47,7 @@ type CodexStagingSink struct {
 	IDPrefix string
 
 	ToolResultImages config.ToolResultImages
-	Database         *db.DB
+	Database         *archivedb.DB
 
 	// blocked marks categories whose stored content is blanked. Their raw
 	// content never enters scratch storage; only digest, original length,

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
@@ -551,7 +553,7 @@ func TestPrepareForegroundServeDaemonBackstopRefusesSecondWritableDaemon(t *test
 func TestPrepareForegroundServeDaemonReplaceChecksTooNewDatabaseBeforeStop(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
 	dbPath := filepath.Join(dir, "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
@@ -591,7 +593,7 @@ func TestPrepareForegroundServeDaemonReplaceChecksTooNewDatabaseBeforeStop(t *te
 func TestPrepareForegroundServeDaemonReplaceChecksDatabaseEvenWithCurrentRuntimeData(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
 	dbPath := filepath.Join(dir, "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
@@ -627,7 +629,7 @@ func TestPrepareForegroundServeDaemonReplaceChecksDatabaseEvenWithCurrentRuntime
 func TestPrepareForegroundServeDaemonRejectsArchiveUpgradedBeforeReplacement(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
 	dbPath := filepath.Join(dir, "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	host, port := runtimetest.PingServer(t)
@@ -666,7 +668,7 @@ func TestPrepareForegroundServeDaemonRejectsArchiveUpgradedBeforeReplacement(t *
 func TestPrepareForegroundServeDaemonAutoReplaceChecksTooNewDatabaseBeforeStop(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
 	dbPath := filepath.Join(dir, "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 

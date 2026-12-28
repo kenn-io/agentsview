@@ -10,6 +10,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -42,7 +43,7 @@ func TestPiebaldDisconnectedCycleUpgrade(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "archive.db")
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPiebald: {root}}, Machine: "local"}
-	archive, err := db.OpenIsolated(ctx, path)
+	archive, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	engine := sync.NewEngine(ctx, archive, cfg)
 	stats := engine.SyncAll(ctx, nil)
@@ -59,7 +60,7 @@ func TestPiebaldDisconnectedCycleUpgrade(t *testing.T) {
 	assertMessageContent(t, archive, id, "Prompt", "Answer")
 	require.NoError(t, archive.Close())
 
-	reopened, err := db.OpenIsolated(ctx, path)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	upgraded := sync.NewEngine(ctx, reopened, cfg)

@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
@@ -144,7 +145,7 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 	cfg.Host = "127.0.0.1"
 	cfg.NoSync = true
 	ctx := t.Context()
-	d, err := db.Open(ctx, cfg.DBPath)
+	d, err := archivedb.Wrap(db.Open(ctx, cfg.DBPath))
 	require.NoError(t, err)
 	firstMessage := "Explain this function."
 	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "a", Project: "p", Machine: "m", Agent: "claude", FirstMessage: &firstMessage, UserMessageCount: 1}))
@@ -159,7 +160,7 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 	require.NoError(t, conn.QueryRowContext(ctx, `SELECT automation_audit FROM sessions WHERE id = 'a'`).Scan(&audit))
 	require.Equal(t, 1, audit)
 
-	daemon, err := db.OpenDaemonWithProgress(ctx, cfg.DBPath, config.ArchiveContentFull, nil)
+	daemon, err := archivedb.Wrap(db.OpenDaemonWithProgress(ctx, cfg.DBPath, config.ArchiveContentFull, nil))
 	require.NoError(t, err)
 	require.False(t, daemon.DeferredMaintenancePending())
 	require.NoError(t, daemon.Close())

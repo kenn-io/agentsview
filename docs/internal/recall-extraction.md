@@ -3,7 +3,7 @@
 This document records the design contracts of automatic recall extraction: the
 subsystem that distills ended sessions into recall entries with a local model.
 The implementation lives in `internal/recall/extract` (segmenter, client,
-manager), `internal/db/recall_extract.go` (generation and progress storage),
+manager), `internal/db/recalldb/recall_extract.go` (generation and progress storage),
 `internal/config/recall.go` (the `[recall.extract]` section), and
 `internal/cli/recallcmd/recall_extract.go` plus
 `internal/cli/vectors/extract_scheduler.go` (CLI and daemon wiring).

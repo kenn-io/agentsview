@@ -15,8 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -78,31 +80,31 @@ func frictionTestSnapshot(date string) review.Snapshot {
 	}
 }
 
-func seedFrictionDigest(t *testing.T, d *db.DB, date string) {
+func seedFrictionDigest(t *testing.T, d *archivedb.DB, date string) {
 	t.Helper()
 	snap := frictionTestSnapshot(date)
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
 	summary := friction.RenderSummaryJSON(snap.DigestSnapshot)
 	md := friction.RenderMarkdown(snap.DigestSnapshot)
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1,
 		SessionsScanned: 1, SnapshotJSON: snapJSON, SummaryJSON: summary,
 		Markdown: md, MarkdownSHA256: "sha", RunID: "run",
-	}, []db.FrictionDigestSubject{{SubjectID: "claude:s1", Date: date, SubjectKind: "session"}},
+	}, []frictiondb.FrictionDigestSubject{{SubjectID: "claude:s1", Date: date, SubjectKind: "session"}},
 		frictionTestPatterns(snap.Signals, date)))
 }
 
 // frictionTestPatterns records each digest signal's pattern plus one pattern
 // from another digest, so reads can tell the two apart.
-func frictionTestPatterns(sigs []friction.Signal, date string) []db.FrictionPatternUpdate {
-	out := []db.FrictionPatternUpdate{{
+func frictionTestPatterns(sigs []friction.Signal, date string) []frictiondb.FrictionPatternUpdate {
+	out := []frictiondb.FrictionPatternUpdate{{
 		Fingerprint: "fl1:" + strings.Repeat("0", 64), Kind: "error", Title: "elsewhere",
 		Date: date, SubjectID: "claude:other", Occurrences: 9,
 	}}
 	for _, sig := range sigs {
-		out = append(out, db.FrictionPatternUpdate{
+		out = append(out, frictiondb.FrictionPatternUpdate{
 			Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
 			Date: date, SubjectID: sig.SubjectID, Occurrences: 1,
 		})
@@ -162,7 +164,7 @@ func TestFrictionDigestRoutes(t *testing.T) {
 		}}
 		raw, err := review.EncodeSnapshot(snap)
 		require.NoError(t, err)
-		require.NoError(t, te.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+		require.NoError(t, te.db.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 			Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 			BuiltAt: time.Now().UTC(), Revision: 1, SnapshotJSON: raw,
 			SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot), Markdown: friction.RenderMarkdown(snap.DigestSnapshot),
@@ -209,7 +211,7 @@ func TestFrictionDigestRoutes(t *testing.T) {
 		assertStatus(t, te.get(t, "/base/api/v1/friction/digests?from=2026-09-30&to=2026-09-01"), http.StatusBadRequest)
 	})
 	t.Run("corrupt_summary_is_500", func(t *testing.T) {
-		require.NoError(t, te.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+		require.NoError(t, te.db.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 			Date: "2026-09-10", Timezone: "UTC", RulesVersion: friction.RulesVersion,
 			BuiltAt: time.Now().UTC(), Revision: 1, SnapshotJSON: []byte("{}"),
 			SummaryJSON: []byte("not json"), Markdown: []byte("x"), MarkdownSHA256: "x", RunID: "r",
@@ -283,7 +285,7 @@ func TestFrictionRoutesMaskSecrets(t *testing.T) {
 	}}}
 	raw, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
-	require.NoError(t, te.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, te.db.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion, Revision: 1, SnapshotJSON: raw,
 		// Saved before rendering masked secrets.
 		SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot), Markdown: []byte("- " + text + "\n- " + text + "\n"),
@@ -529,17 +531,17 @@ func TestFrictionRunRouteDisabled(t *testing.T) {
 	}
 }
 
-type oldFrictionStore struct{ db.Store }
+type oldFrictionStore struct{ archivedb.Store }
 
-func (oldFrictionStore) FrictionErrorGroups(context.Context, string, int) ([]db.FrictionErrorGroup, error) {
-	return nil, db.ErrFrictionGroupsUnavailable
+func (oldFrictionStore) FrictionErrorGroups(context.Context, string, int) ([]frictiondb.FrictionErrorGroup, error) {
+	return nil, frictiondb.ErrFrictionGroupsUnavailable
 }
 
 func TestFrictionErrorGroupsRoute(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	for _, tt := range []struct {
 		name, query string
-		store       db.Store
+		store       archivedb.Store
 		wantStatus  int
 		wantBody    string
 	}{
@@ -547,7 +549,7 @@ func TestFrictionErrorGroupsRoute(t *testing.T) {
 		{"max_limit", "?limit=1000", d, http.StatusOK, `"groups":[]`},
 		{"invalid_limit", "?limit=1001", d, http.StatusBadRequest, "limit must be between 1 and 1000"},
 		{"unsupported_backend", "", readOnlyTestStore{d}, http.StatusNotImplemented, "friction error groups are not available from this backend"},
-		{"old_schema", "", oldFrictionStore{d}, http.StatusNotImplemented, db.ErrFrictionGroupsUnavailable.Error()},
+		{"old_schema", "", oldFrictionStore{d}, http.StatusNotImplemented, frictiondb.ErrFrictionGroupsUnavailable.Error()},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir()}

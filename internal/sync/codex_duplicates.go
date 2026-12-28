@@ -5,7 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -114,7 +115,7 @@ func (e *Engine) pickPreferredCodexIndexDiscoveredFile(ctx context.Context,
 }
 
 func pickPreferredCodexDiscoveredFile(ctx context.Context,
-	database *db.DB, candidates []parser.DiscoveredFile,
+	database *archivedb.DB, candidates []parser.DiscoveredFile,
 ) parser.DiscoveredFile {
 	if len(candidates) == 0 {
 		return parser.DiscoveredFile{}

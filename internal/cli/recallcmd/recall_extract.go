@@ -14,13 +14,12 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
@@ -114,7 +113,7 @@ func resolveExtractDistillation(
 
 // buildExtractManager resolves cfg into an extraction Manager over database.
 func buildExtractManager(
-	cfg config.RecallExtractConfig, database *db.DB,
+	cfg config.RecallExtractConfig, database *archivedb.DB,
 ) (*extract.Manager, error) {
 	dist, err := resolveExtractDistillation(cfg)
 	if err != nil {
@@ -139,7 +138,7 @@ func buildExtractManager(
 // section is disabled it returns a reconcile-only scheduler if a generation
 // exists, and nil when none does.
 func SetupRecallExtraction(
-	ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker,
+	ctx context.Context, cfg config.Config, database *archivedb.DB, idle *server.IdleTracker,
 ) (*vectors.ExtractScheduler, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil
@@ -177,7 +176,7 @@ func SetupRecallExtraction(
 // extraction was never run, so there is nothing to retract and a
 // default-disabled daemon starts no scheduler.
 func setupExtractReconcileOnly(
-	ctx context.Context, database *db.DB, idle *server.IdleTracker,
+	ctx context.Context, database *archivedb.DB, idle *server.IdleTracker,
 ) (*vectors.ExtractScheduler, error) {
 	generations, err := database.ExtractGenerations(ctx)
 	if err != nil {
@@ -211,7 +210,7 @@ const extractReconcileDebounce = 2 * time.Second
 // direct writer or a resync swapping the database underneath it.
 func OpenWritableExtractDB(
 	ctx context.Context, cfg config.Config, extractionRun bool,
-) (*db.DB, *runtimestate.WriteOwnerLock, error) {
+) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
 	}

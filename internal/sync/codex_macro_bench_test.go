@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -44,13 +45,13 @@ func BenchmarkMacroCodexQuietAppend1GB(b *testing.B) {
 	benchCodexQuietAppendSignals(b, 790000)
 }
 
-func openMacroBenchDB(b *testing.B, parentDir string) (*db.DB, string, func()) {
+func openMacroBenchDB(b *testing.B, parentDir string) (*archivedb.DB, string, func()) {
 	b.Helper()
 	iterDir := filepath.Join(parentDir, "iter")
 	require.NoError(b, os.RemoveAll(iterDir))
 	require.NoError(b, os.MkdirAll(iterDir, 0o700))
 	dbPath := filepath.Join(iterDir, "macro.db")
-	database, err := db.Open(b.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(b.Context(), dbPath))
 	if err != nil {
 		_ = os.RemoveAll(iterDir)
 		require.NoError(b, err)

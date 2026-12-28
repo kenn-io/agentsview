@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -23,7 +23,7 @@ func TestProjectInventoryRulesAndCandidates(t *testing.T) {
 	_, err = syncer.syncWorktreeMappings(ctx, 0, true)
 	require.NoError(t, err)
 
-	inventory, err := store.GetProjectInventory(ctx, db.ProjectDateFilter{})
+	inventory, err := store.GetProjectInventory(ctx, projectdb.ProjectDateFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 2, inventory.TotalProjects)
 	assert.Equal(t, 3, inventory.TotalSessions, "inventory includes the alpha subagent child")
@@ -37,7 +37,7 @@ func TestProjectInventoryRulesAndCandidates(t *testing.T) {
 	projects, err := store.BuildProjectIdentityMap(ctx, []string{"alpha"})
 	require.NoError(t, err)
 	require.Contains(t, projects, "alpha")
-	candidates, err := store.ListArchiveWorktreeCandidates(ctx, db.ArchiveWorktreeCandidateRequest{
+	candidates, err := store.ListArchiveWorktreeCandidates(ctx, projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: export.SafeProjectDisplayLabel("alpha"),
 		ProjectKey:   projects["alpha"].ProjectKey,
 	})

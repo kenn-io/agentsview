@@ -17,10 +17,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -42,7 +43,7 @@ func TestPrintRecallEntryReviewLineDefaultsReviewStateToUnreviewedAuto(
 ) {
 	var out bytes.Buffer
 
-	printRecallEntryReviewLine(&out, db.RecallEntry{})
+	printRecallEntryReviewLine(&out, recalldb.RecallEntry{})
 
 	assert.Contains(t, out.String(), "review_state=unreviewed_auto")
 	assert.NotContains(t, out.String(), "human_reviewed")
@@ -52,7 +53,7 @@ func TestPrintRecallEntryHumanDefaultsReviewStateToUnreviewedAuto(t *testing.T) 
 	t.Parallel()
 	var out bytes.Buffer
 
-	err := printRecallEntryHuman(&out, &db.RecallEntry{})
+	err := printRecallEntryHuman(&out, &recalldb.RecallEntry{})
 
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "Review:   unreviewed_auto")
@@ -107,7 +108,7 @@ func TestRecallQuery_JSONWithContext(t *testing.T) {
 	var got struct {
 		QueryID       string                     `json:"query_id"`
 		MissReason    string                     `json:"miss_reason"`
-		RecallEntries []db.RecallResult          `json:"entries"`
+		RecallEntries []recalldb.RecallResult    `json:"entries"`
 		Context       string                     `json:"context"`
 		ContextMeta   *service.RecallContextMeta `json:"context_meta"`
 	}
@@ -231,8 +232,8 @@ func TestRecallQueryUsesExplicitServerURL(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if !assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
 			QueryID: "remote-query-id",
-			Mode:    db.RecallQueryModeHybrid,
-			RecallEntries: []db.RecallResult{{
+			Mode:    recalldb.RecallQueryModeHybrid,
+			RecallEntries: []recalldb.RecallResult{{
 				ID:              "m-remote",
 				Type:            "procedure",
 				Scope:           "project",
@@ -257,7 +258,7 @@ func TestRecallQueryUsesExplicitServerURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/api/v1/recall/query", gotPath)
 	assert.Equal(t, "remote daemon recall", gotReq.Query)
-	assert.Equal(t, db.RecallQueryModeHybrid, gotReq.Mode)
+	assert.Equal(t, recalldb.RecallQueryModeHybrid, gotReq.Mode)
 	assert.Equal(t, "query", gotReq.Surface)
 	assert.NoFileExists(t, filepath.Join(dataDir, "sessions.db"))
 	var got service.RecallQueryResult
@@ -347,7 +348,7 @@ func TestRecallListUsesExplicitServerURL(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if !assert.NoError(t, json.MarshalWrite(w, service.RecallList{
-			RecallEntries: []db.RecallResult{{
+			RecallEntries: []recalldb.RecallResult{{
 				ID:      "m-list-remote",
 				Type:    "procedure",
 				Scope:   "project",
@@ -387,7 +388,7 @@ func TestRecallGetUsesExplicitServerURL(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if !assert.NoError(t, json.MarshalWrite(w, db.RecallEntry{
+		if !assert.NoError(t, json.MarshalWrite(w, recalldb.RecallEntry{
 			ID:     "m-get-remote",
 			Type:   "procedure",
 			Scope:  "project",
@@ -407,7 +408,7 @@ func TestRecallGetUsesExplicitServerURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/api/v1/recall/entries/m-get-remote", gotPath)
 	assert.NoFileExists(t, filepath.Join(dataDir, "sessions.db"))
-	var got db.RecallEntry
+	var got recalldb.RecallEntry
 	require.NoError(t, json.Unmarshal([]byte(out), &got),
 		"stdout should be valid JSON: %q", out)
 	assert.Equal(t, "m-get-remote", got.ID)
@@ -430,7 +431,7 @@ func TestRecallBriefUsesExplicitServerURL(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if !assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
 			QueryID: "remote-brief-id",
-			RecallEntries: []db.RecallResult{{
+			RecallEntries: []recalldb.RecallResult{{
 				ID:     "m-brief-remote",
 				Type:   "procedure",
 				Scope:  "project",
@@ -490,7 +491,7 @@ func TestRecallBriefJSONReportsTrustedOnlyOverride(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if !assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{{
+			RecallEntries: []recalldb.RecallResult{{
 				ID:     "m-brief-untrusted",
 				Type:   "procedure",
 				Scope:  "project",
@@ -540,7 +541,7 @@ func TestRecallImportRefusesExplicitServerURLWithoutRemoteConfirmation(t *testin
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(t, json.MarshalWrite(w, db.RecallImportResult{
+		assert.NoError(t, json.MarshalWrite(w, recalldb.RecallImportResult{
 			Imported: 1,
 		}))
 	}))
@@ -585,7 +586,7 @@ func TestRecallImportExplicitServerURLWithRemoteConfirmation(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(t, json.MarshalWrite(w, db.RecallImportResult{
+		assert.NoError(t, json.MarshalWrite(w, recalldb.RecallImportResult{
 			Imported: 1,
 		}))
 	}))
@@ -603,7 +604,7 @@ func TestRecallImportExplicitServerURLWithRemoteConfirmation(t *testing.T) {
 	assert.Empty(t, gotDryRun)
 	assert.Empty(t, gotAuth)
 	assert.NoFileExists(t, filepath.Join(dataDir, "sessions.db"))
-	var result db.RecallImportResult
+	var result recalldb.RecallImportResult
 	require.NoError(t, json.Unmarshal([]byte(out), &result),
 		"stdout should be valid JSON: %q", out)
 	assert.Equal(t, 1, result.Imported)
@@ -631,7 +632,7 @@ func TestRecallImportExplicitServerURLUsesServerTokenFile(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(t, json.MarshalWrite(w, db.RecallImportResult{
+		assert.NoError(t, json.MarshalWrite(w, recalldb.RecallImportResult{
 			Imported: 1,
 		}))
 	}))
@@ -776,8 +777,8 @@ func TestRecallBriefJSONIncludesContextMetadata(t *testing.T) {
 		ContextMeta    *service.RecallContextMeta  `json:"context_meta"`
 		Summary        *service.RecallQuerySummary `json:"summary"`
 		EntryIDs       []string                    `json:"entry_ids"`
-		RecallEntries  []db.RecallResult           `json:"entries"`
-		ContextEntries []db.RecallResult           `json:"context_entries"`
+		RecallEntries  []recalldb.RecallResult     `json:"entries"`
+		ContextEntries []recalldb.RecallResult     `json:"context_entries"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &got),
 		"stdout should be valid JSON: %q", out)
@@ -817,8 +818,8 @@ func TestRecallBriefJSONUsesOnlyPackedContextEntryIDs(t *testing.T) {
 		Context        string                     `json:"context"`
 		ContextMeta    *service.RecallContextMeta `json:"context_meta"`
 		EntryIDs       []string                   `json:"entry_ids"`
-		ContextEntries []db.RecallResult          `json:"context_entries"`
-		RecallEntries  []db.RecallResult          `json:"entries"`
+		ContextEntries []recalldb.RecallResult    `json:"context_entries"`
+		RecallEntries  []recalldb.RecallResult    `json:"entries"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &got),
 		"stdout should be valid JSON: %q", out)
@@ -1110,7 +1111,7 @@ func TestRecallImportJSONLImportsReviewedKeepers(t *testing.T) {
 		"--format", "json")
 
 	require.NoError(t, err)
-	var result db.RecallImportResult
+	var result recalldb.RecallImportResult
 	require.NoError(t, json.Unmarshal([]byte(out), &result),
 		"stdout should be valid JSON: %q", out)
 	assert.Equal(t, 1, result.Imported)
@@ -1121,7 +1122,7 @@ func TestRecallImportJSONLImportsReviewedKeepers(t *testing.T) {
 		"--format", "json")
 
 	require.NoError(t, err)
-	var recall db.RecallEntry
+	var recall recalldb.RecallEntry
 	require.NoError(t, json.Unmarshal([]byte(got), &recall))
 	assert.Equal(t, "Check cwd before file reads", recall.Title)
 	assert.Equal(t, "recall-session", recall.SourceSessionID)
@@ -1285,7 +1286,7 @@ func TestRecallImportJSONLAllowPlaceholderSessionsImportsMissingSession(t *testi
 		"--format", "json")
 
 	require.NoError(t, err)
-	var result db.RecallImportResult
+	var result recalldb.RecallImportResult
 	require.NoError(t, json.Unmarshal([]byte(out), &result),
 		"stdout should be valid JSON: %q", out)
 	assert.Equal(t, 1, result.Imported)
@@ -1295,7 +1296,7 @@ func TestRecallImportJSONLAllowPlaceholderSessionsImportsMissingSession(t *testi
 		"--format", "json")
 
 	require.NoError(t, err)
-	var recall db.RecallEntry
+	var recall recalldb.RecallEntry
 	require.NoError(t, json.Unmarshal([]byte(got), &recall))
 	assert.Equal(t, "s-placeholder", recall.SourceSessionID)
 }
@@ -1316,7 +1317,7 @@ func TestRecallImportJSONLDryRunDoesNotInsert(t *testing.T) {
 		"--format", "json")
 
 	require.NoError(t, err)
-	var result db.RecallImportResult
+	var result recalldb.RecallImportResult
 	require.NoError(t, json.Unmarshal([]byte(out), &result),
 		"stdout should be valid JSON: %q", out)
 	assert.Equal(t, 0, result.Imported)
@@ -1853,7 +1854,7 @@ func TestRecallStatsHumanSummarizesAcceptedRecallEntryCorpus(t *testing.T) {
 func TestRecallStatsJSONClampsOversizedLimitConsistently(t *testing.T) {
 	dataDir := t.TempDir()
 	setRecallTestEnv(t, dataDir)
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:      "limit-session",
@@ -1861,8 +1862,8 @@ func TestRecallStatsJSONClampsOversizedLimitConsistently(t *testing.T) {
 		Machine: "test",
 		Agent:   "codex",
 	}))
-	for i := range db.DefaultRecallEntryLimit + 1 {
-		_, err := d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	for i := range recalldb.DefaultRecallEntryLimit + 1 {
+		_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 			ID:              fmt.Sprintf("limit-entry-%03d", i),
 			Type:            "fact",
 			Scope:           "project",
@@ -1877,7 +1878,7 @@ func TestRecallStatsJSONClampsOversizedLimitConsistently(t *testing.T) {
 
 	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"recall", "stats",
-		"--limit", strconv.Itoa(db.MaxRecallEntryLimit+1),
+		"--limit", strconv.Itoa(recalldb.MaxRecallEntryLimit+1),
 		"--format", "json")
 
 	require.NoError(t, err)
@@ -1888,8 +1889,8 @@ func TestRecallStatsJSONClampsOversizedLimitConsistently(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &got),
 		"stdout should be valid JSON: %q", out)
-	assert.Equal(t, db.DefaultRecallEntryLimit+1, got.Count)
-	assert.Equal(t, db.MaxRecallEntryLimit, got.Limit)
+	assert.Equal(t, recalldb.DefaultRecallEntryLimit+1, got.Count)
+	assert.Equal(t, recalldb.MaxRecallEntryLimit, got.Limit)
 	assert.False(t, got.Truncated)
 }
 
@@ -2228,7 +2229,7 @@ func setRecallTestEnv(t *testing.T, dataDir string) {
 func seedRecallEntryFixture(t *testing.T, dataDir string) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2274,7 +2275,7 @@ func seedRecallEntryFixture(t *testing.T, dataDir string) {
 		},
 	})
 	require.NoError(t, err)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID:              "m-cli",
 		Type:            "procedure",
 		Scope:           "project",
@@ -2287,7 +2288,7 @@ func seedRecallEntryFixture(t *testing.T, dataDir string) {
 		GitBranch:       "main",
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
-		Evidence: []db.RecallEvidence{
+		Evidence: []recalldb.RecallEvidence{
 			{
 				SessionID:           "recall-session",
 				MessageStartOrdinal: 3,
@@ -2302,11 +2303,11 @@ func seedRecallEntryFixture(t *testing.T, dataDir string) {
 
 func seedSupersededRecallEntryFixture(t *testing.T, dataDir string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
-	_, err = d.SupersedeRecallEntry(t.Context(), "m-cli", db.RecallEntry{
+	_, err = d.SupersedeRecallEntry(t.Context(), "m-cli", recalldb.RecallEntry{
 		ID:              "m-cli-replacement",
 		Type:            "procedure",
 		Scope:           "project",
@@ -2325,11 +2326,11 @@ func seedSupersededRecallEntryFixture(t *testing.T, dataDir string) {
 
 func seedPromptInjectionRecallEntryFixture(t *testing.T, dataDir string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID:              "m-injection",
 		Type:            "warning",
 		Scope:           "project",
@@ -2346,12 +2347,12 @@ func seedPromptInjectionRecallEntryFixture(t *testing.T, dataDir string) {
 
 func seedExtractedRecallEntryFixture(t *testing.T, dataDir string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
 	confidence := 0.82
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID:              "m-extracted",
 		Type:            "procedure",
 		Scope:           "project",
@@ -2378,11 +2379,11 @@ func seedExtractedRecallEntryFixture(t *testing.T, dataDir string) {
 
 func seedRecallReviewStateEntries(t *testing.T, dataDir string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
-	for _, entry := range []db.RecallEntry{
+	for _, entry := range []recalldb.RecallEntry{
 		{
 			ID:          "m-unreviewed-auto",
 			ReviewState: "unreviewed_auto",
@@ -2416,7 +2417,7 @@ func seedRecallReviewStateEntries(t *testing.T, dataDir string) {
 func seedRecallEntryEpisodeFixture(t *testing.T, dataDir string) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2429,7 +2430,7 @@ func seedRecallEntryEpisodeFixture(t *testing.T, dataDir string) {
 		UserMessageCount: 3,
 	})
 	require.NoError(t, err)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID:              "m-episode",
 		Type:            "procedure",
 		Scope:           "project",
@@ -2447,7 +2448,7 @@ func seedRecallEntryEpisodeFixture(t *testing.T, dataDir string) {
 func seedRecallEntryCWDFixture(t *testing.T, dataDir, recallID, cwd string) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2462,7 +2463,7 @@ func seedRecallEntryCWDFixture(t *testing.T, dataDir, recallID, cwd string) {
 		UserMessageCount: 3,
 	})
 	require.NoError(t, err)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID:              recallID,
 		Type:            "procedure",
 		Scope:           "project",
@@ -2480,7 +2481,7 @@ func seedRecallEntryCWDFixture(t *testing.T, dataDir, recallID, cwd string) {
 func seedRecallEntryBranchFixture(t *testing.T, dataDir, recallID, branch string) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2495,7 +2496,7 @@ func seedRecallEntryBranchFixture(t *testing.T, dataDir, recallID, branch string
 		UserMessageCount: 3,
 	})
 	require.NoError(t, err)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID:              recallID,
 		Type:            "procedure",
 		Scope:           "branch",
@@ -2515,7 +2516,7 @@ func seedRecallEntryWorktreeFixture(
 ) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2531,7 +2532,7 @@ func seedRecallEntryWorktreeFixture(
 		UserMessageCount: 3,
 	})
 	require.NoError(t, err)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID:              recallID,
 		Type:            "procedure",
 		Scope:           "branch",
@@ -2549,11 +2550,11 @@ func seedRecallEntryWorktreeFixture(
 
 func seedRecallEntryRunFixture(t *testing.T, dataDir, id, runID string) {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID:              id,
 		Type:            "procedure",
 		Scope:           "project",
@@ -2578,7 +2579,7 @@ func seedRecallEntrySourceSessionFixture(
 ) {
 	t.Helper()
 
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 
@@ -2591,7 +2592,7 @@ func seedRecallEntrySourceSessionFixture(
 		UserMessageCount: 2,
 	})
 	require.NoError(t, err)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID:              id,
 		Type:            "procedure",
 		Scope:           "project",
@@ -2609,9 +2610,9 @@ func TestRecallListHumanShowsCursor(t *testing.T) {
 	dataDir := t.TempDir()
 	setRecallTestEnv(t, dataDir)
 	seedRecallEntryFixture(t, dataDir)
-	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "m-cli-second", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Second entry", Body: "Second entry", SourceSessionID: "recall-session",
 	})

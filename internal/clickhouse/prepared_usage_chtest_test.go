@@ -16,8 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -219,7 +221,7 @@ func TestPreparedUsageServesRangeUsageReads(t *testing.T) {
 	require.Zero(t, result.Errors)
 	// The project and model filters select sessions whose Claude snapshot
 	// facts are attributed to a session outside the filter.
-	filters := []db.UsageFilter{
+	filters := []usagedb.UsageFilter{
 		{Timezone: "UTC", From: "2026-01-12", To: "2026-01-12", Breakdowns: true},
 		{Timezone: "America/New_York", From: "2026-01-11", To: "2026-01-13", Breakdowns: true},
 		{Timezone: "UTC", From: "2026-01-01", To: "2026-01-31", Agent: "claude", ExcludeOneShot: true},
@@ -231,9 +233,9 @@ func TestPreparedUsageServesRangeUsageReads(t *testing.T) {
 		{Timezone: "UTC", Breakdowns: true},
 	}
 	type reads struct {
-		daily  []db.DailyUsageResult
-		top    [][]db.TopSessionEntry
-		counts []db.UsageSessionCounts
+		daily  []usagedb.DailyUsageResult
+		top    [][]usagedb.TopSessionEntry
+		counts []usagedb.UsageSessionCounts
 	}
 	read := func() reads {
 		t.Helper()
@@ -404,16 +406,16 @@ func TestPreparedUsageServesReadsBetweenRefreshes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	local, syncer, store := newPreparedUsageStore(t)
-	filters := []db.UsageFilter{
+	filters := []usagedb.UsageFilter{
 		{Timezone: "UTC", From: "2026-01-12", To: "2026-01-12", Breakdowns: true},
 		{Timezone: "UTC", From: "2026-01-01", To: "2026-01-31", Agent: "claude", ExcludeOneShot: true},
 		{Timezone: "UTC", Project: "delta", Breakdowns: true},
 		{Timezone: "UTC", Breakdowns: true},
 	}
 	type reads struct {
-		daily  []db.DailyUsageResult
-		top    [][]db.TopSessionEntry
-		counts []db.UsageSessionCounts
+		daily  []usagedb.DailyUsageResult
+		top    [][]usagedb.TopSessionEntry
+		counts []usagedb.UsageSessionCounts
 	}
 	read := func() reads {
 		t.Helper()
@@ -664,7 +666,7 @@ func TestUsageDeltaReusesKeptSnapshotRows(t *testing.T) {
 		require.NoError(t, err)
 		push()
 	}
-	f := db.UsageFilter{Timezone: "UTC", Breakdowns: true}
+	f := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 	requireFresh := func() {
 		t.Helper()
 		got, err := store.GetDailyUsage(ctx, f)
@@ -696,9 +698,11 @@ func TestPreparedUsageCoversSnapshotsWithoutPreparedRows(t *testing.T) {
 	const ts = "2026-01-12T05:00:00.000Z"
 	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{
 		{Session: fixtureSession(unreportedID, "delta", "no tokens", ts, 1), Messages: []db.Message{
-			usagePriceMessage(unreportedID, 0, ts, "round-test", "")}, ReplaceMessages: true, DataVersion: 1},
+			usagePriceMessage(unreportedID, 0, ts, "round-test", ""),
+		}, ReplaceMessages: true, DataVersion: 1},
 		{Session: fixtureSession(syntheticID, "delta", "synthetic", ts, 1), Messages: []db.Message{
-			usagePriceMessage(syntheticID, 0, ts, "<synthetic>", `{"input_tokens":10}`)}, ReplaceMessages: true, DataVersion: 1},
+			usagePriceMessage(syntheticID, 0, ts, "<synthetic>", `{"input_tokens":10}`),
+		}, ReplaceMessages: true, DataVersion: 1},
 	})
 	require.NoError(t, err)
 	require.NoError(t, local.SoftDeleteSession(ctx, usagePriceTierID))
@@ -724,7 +728,8 @@ func TestPreparedUsageCoversSnapshotsWithoutPreparedRows(t *testing.T) {
 	const reportedID = "ch-usage-reported"
 	_, err = local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{
 		{Session: fixtureSession(reportedID, "delta", "tokens", ts, 1), Messages: []db.Message{
-			usagePriceMessage(reportedID, 0, ts, "round-test", `{"input_tokens":10}`)}, ReplaceMessages: true, DataVersion: 1},
+			usagePriceMessage(reportedID, 0, ts, "round-test", `{"input_tokens":10}`),
+		}, ReplaceMessages: true, DataVersion: 1},
 	})
 	require.NoError(t, err)
 	pushPreparedUsage(t, syncer)
@@ -1168,7 +1173,7 @@ func execPreparedUsage(t *testing.T, store *Store, stmts ...string) {
 
 // newPreparedUsageStore pushes the price fixture and refreshes its prepared
 // rows once, leaving the refresh stopped.
-func newPreparedUsageStore(t *testing.T) (*db.DB, *Sync, *Store) {
+func newPreparedUsageStore(t *testing.T) (*archivedb.DB, *Sync, *Store) {
 	t.Helper()
 	local, target := seedUsagePriceFixture(t)
 	syncer := newTestSync(t, local, target, storage.PusherOptions{})
@@ -1193,12 +1198,12 @@ func pushPreparedUsage(t *testing.T, syncer *Sync) {
 }
 
 type preparedUsageRead struct {
-	daily  db.DailyUsageResult
-	top    []db.TopSessionEntry
-	counts db.UsageSessionCounts
+	daily  usagedb.DailyUsageResult
+	top    []usagedb.TopSessionEntry
+	counts usagedb.UsageSessionCounts
 }
 
-func readPreparedUsage(t *testing.T, store *Store, f db.UsageFilter) preparedUsageRead {
+func readPreparedUsage(t *testing.T, store *Store, f usagedb.UsageFilter) preparedUsageRead {
 	t.Helper()
 	daily, err := store.GetDailyUsage(t.Context(), f)
 	require.NoError(t, err)
@@ -1216,7 +1221,7 @@ const preparedUsageLongID = "ch-price-long"
 
 // writeLongUsageSession writes preparedUsageLongID with 300 usage messages,
 // each with input tokens of base plus its ordinal.
-func writeLongUsageSession(t *testing.T, local *db.DB, base int) {
+func writeLongUsageSession(t *testing.T, local *archivedb.DB, base int) {
 	t.Helper()
 	messages := make([]db.Message, 0, 300)
 	for i := range 300 {
@@ -1233,7 +1238,7 @@ func writeLongUsageSession(t *testing.T, local *db.DB, base int) {
 
 // republishRoundSession changes the usage of the one-row-per-message round
 // session, a change far below the rebuild limit.
-func republishRoundSession(t *testing.T, local *db.DB, inputTokens int) {
+func republishRoundSession(t *testing.T, local *archivedb.DB, inputTokens int) {
 	t.Helper()
 	session, err := local.GetSessionFull(t.Context(), usagePriceRoundID)
 	require.NoError(t, err)
@@ -1370,7 +1375,7 @@ func TestPreparedUsageRefreshSpacing(t *testing.T) {
 			pushPreparedUsage(t, syncer)
 			require.Equal(t, []string{preparedUsageLongID}, changed(),
 				"a push past the limit right after a refresh must not refresh again")
-			got := readPreparedUsage(t, store, db.UsageFilter{})
+			got := readPreparedUsage(t, store, usagedb.UsageFilter{})
 			require.NotEmpty(t, got.daily.Daily, "reads prepare the long session themselves meanwhile")
 
 			// Wait for the server clock, which dates the refresh, to pass

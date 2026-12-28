@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
@@ -286,7 +286,7 @@ type splitSessionSnapshot struct {
 	HasPeakContextTokens bool
 }
 
-func snapshotSplitMessages(t *testing.T, database *db.DB, sessionID string) []splitMessageSnapshot {
+func snapshotSplitMessages(t *testing.T, database *archivedb.DB, sessionID string) []splitMessageSnapshot {
 	t.Helper()
 	msgs := syncenv.FetchMessages(t, database, sessionID)
 	out := make([]splitMessageSnapshot, 0, len(msgs))
@@ -311,7 +311,7 @@ func snapshotSplitMessages(t *testing.T, database *db.DB, sessionID string) []sp
 	return out
 }
 
-func snapshotSplitSession(t *testing.T, database *db.DB, sessionID string) splitSessionSnapshot {
+func snapshotSplitSession(t *testing.T, database *archivedb.DB, sessionID string) splitSessionSnapshot {
 	t.Helper()
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err, "GetSession(%q)", sessionID)

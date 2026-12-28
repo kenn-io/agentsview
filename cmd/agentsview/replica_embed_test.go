@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -84,7 +85,7 @@ func (r *embedPushReplica) OpenStore(context.Context, storage.ReplicaTarget) (st
 }
 
 func (r *embedPushReplica) NewPusher(
-	_ context.Context, _ storage.ReplicaTarget, archive *db.DB, opts storage.PusherOptions,
+	_ context.Context, _ storage.ReplicaTarget, archive *archivedb.DB, opts storage.PusherOptions,
 ) (storage.Pusher, error) {
 	r.record("connect")
 	r.source = opts.VectorSource
@@ -98,7 +99,7 @@ func (embedRecipeStore) Close() error { return nil }
 // embedExportSpy observes the source boundary after the session phase.
 type embedExportSpy struct {
 	replica *embedPushReplica
-	archive *db.DB
+	archive *archivedb.DB
 }
 
 func (p *embedExportSpy) EnsureSchema(context.Context) error { return nil }
@@ -188,7 +189,7 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 			}
 			backend := &localArchiveWriteBackend{
 				appCfg: cfg, database: dbtest.OpenTestDBAt(t, cfg.DBPath),
-				ensurePricing: func(context.Context, *db.DB) error { return nil },
+				ensurePricing: func(context.Context, *archivedb.DB) error { return nil },
 			}
 			var result storage.PushResult
 			var err error
@@ -235,7 +236,7 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 		replica := &embedPushReplica{}
 		backend := &localArchiveWriteBackend{
 			appCfg: cfg, database: dbtest.OpenTestDBAt(t, cfg.DBPath),
-			ensurePricing: func(context.Context, *db.DB) error { return nil },
+			ensurePricing: func(context.Context, *archivedb.DB) error { return nil },
 		}
 		var result storage.PushResult
 		var err error
@@ -260,7 +261,7 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 		archive := dbtest.OpenTestDBAt(t, cfg.DBPath)
 		backend := &localArchiveWriteBackend{
 			appCfg: cfg, database: archive,
-			ensurePricing: func(context.Context, *db.DB) error { return nil },
+			ensurePricing: func(context.Context, *archivedb.DB) error { return nil },
 		}
 		var result storage.PushResult
 		var err error
@@ -525,7 +526,7 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 			var recoverPush func()
 			backend := &localArchiveWriteBackend{
 				appCfg: cfg, database: archive,
-				ensurePricing: func(context.Context, *db.DB) error { return nil },
+				ensurePricing: func(context.Context, *archivedb.DB) error { return nil },
 				watchHooks: &archivePushWatchHooks{
 					newLoop: func(label string, debounce, interval time.Duration, work func(context.Context, pushReason, *filewatch.WatchBatch) error) (*pushLoop, func()) {
 						loopPush = work
@@ -624,7 +625,7 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 	var afterStartup func()
 	backend := &localArchiveWriteBackend{
 		appCfg: cfg, database: archive,
-		ensurePricing: func(context.Context, *db.DB) error { return nil },
+		ensurePricing: func(context.Context, *archivedb.DB) error { return nil },
 		watchHooks: &archivePushWatchHooks{
 			newLoop: func(label string, debounce, interval time.Duration, work func(context.Context, pushReason, *filewatch.WatchBatch) error) (*pushLoop, func()) {
 				push = work

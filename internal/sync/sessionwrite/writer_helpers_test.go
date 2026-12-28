@@ -6,15 +6,16 @@ import (
 	"runtime"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 )
 
 // newTestWriter completes a writer with the defaults that an engine gives it.
-func newTestWriter(tb testing.TB, database *db.DB, w *Writer) *Writer {
+func newTestWriter(tb testing.TB, database *archivedb.DB, w *Writer) *Writer {
 	tb.Helper()
 	home, err := os.UserHomeDir()
 	require.NoError(tb, err)

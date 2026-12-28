@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -89,7 +89,7 @@ func ResolveService(
 	}
 	mode, _ := cmd.Flags().GetString("mode")
 	mode = strings.ToLower(strings.TrimSpace(mode))
-	if mode == db.RecallQueryModeVector || mode == db.RecallQueryModeHybrid {
+	if mode == recalldb.RecallQueryModeVector || mode == recalldb.RecallQueryModeHybrid {
 		scope |= config.ScopeVector
 	}
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), scope)

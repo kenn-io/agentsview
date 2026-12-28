@@ -7,7 +7,10 @@ import (
 	"runtime"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	syncengine "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -23,13 +26,13 @@ type observation struct {
 type report struct {
 	Provenance       buildProvenance `json:"provenance"`
 	completedUpdates int
-	Options          options       `json:"options"`
-	GoVersion        string        `json:"go_version"`
-	GOOS             string        `json:"goos"`
-	GOARCH           string        `json:"goarch"`
-	Observations     []observation `json:"observations"`
-	Initial          db.Stats      `json:"initial_stats"`
-	Final            db.Stats      `json:"final_stats"`
+	Options          options           `json:"options"`
+	GoVersion        string            `json:"go_version"`
+	GOOS             string            `json:"goos"`
+	GOARCH           string            `json:"goarch"`
+	Observations     []observation     `json:"observations"`
+	Initial          analyticsdb.Stats `json:"initial_stats"`
+	Final            analyticsdb.Stats `json:"final_stats"`
 }
 
 func (r *report) measure(phase, name string, fn func() error) error {
@@ -46,7 +49,7 @@ func (r *report) measure(phase, name string, fn func() error) error {
 	return nil
 }
 
-func (r *report) ingest(ctx context.Context, o options, dir string) (_ []source, _ *db.DB, _ *syncengine.Engine, err error) {
+func (r *report) ingest(ctx context.Context, o options, dir string) (_ []source, _ *archivedb.DB, _ *syncengine.Engine, err error) {
 	sources, roots, err := corpus(ctx, dir, o)
 	if err != nil {
 		return nil, nil, nil, err
@@ -58,7 +61,7 @@ func (r *report) ingest(ctx context.Context, o options, dir string) (_ []source,
 			}
 		}()
 	}
-	database, err := db.OpenIsolated(ctx, filepath.Join(dir, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(dir, "sessions.db")))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -120,7 +123,7 @@ func run(ctx context.Context, o options, dir string) (report, error) {
 		{"analytics_summary", func() error { _, err := database.GetAnalyticsSummary(ctx, filter); return err }},
 		{"analytics_activity", func() error { _, err := database.GetAnalyticsActivity(ctx, filter, "day"); return err }},
 		{"daily_usage", func() error {
-			_, err := database.GetDailyUsage(ctx, db.UsageFilter{From: filter.From, To: filter.To, Timezone: "UTC"})
+			_, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{From: filter.From, To: filter.To, Timezone: "UTC"})
 			return err
 		}},
 		{"search", func() error { _, err := database.Search(ctx, db.SearchFilter{Query: "latency", Limit: 50}); return err }},

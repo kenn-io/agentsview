@@ -11,6 +11,7 @@ import (
 	gosync "sync"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
@@ -205,7 +206,7 @@ func runSyncWorkerContext(
 
 // prepareScopedConversationExport finishes a pending visible-text backfill
 // before a scoped reparse. The first export builds a missing index.
-func prepareScopedConversationExport(ctx context.Context, database *db.DB) error {
+func prepareScopedConversationExport(ctx context.Context, database *archivedb.DB) error {
 	if database.NeedsResync() {
 		return nil
 	}
@@ -381,7 +382,7 @@ func runSyncWorkerResyncBuild(
 	// other worker modes inherit this through openWorkerWriteDB -> OpenDB.
 	cli.ApplyClassifierConfig(cfg)
 
-	origRO, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	origRO, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 	if err != nil {
 		return fmt.Errorf("resync-build: open read-only archive: %w", err)
 	}
@@ -513,8 +514,8 @@ func workerResultFromStats(
 // must tear down through CloseWriteDB so a failed database close (undrained
 // connections) retains the write-owner flock instead of letting another
 // process acquire writer ownership alongside a surviving SQLite connection.
-func openWorkerWriteDB(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*db.DB, *runtimestate.WriteOwnerLock, error) {
-	return daemonctl.OpenWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+func openWorkerWriteDB(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
+	return daemonctl.OpenWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 		return daemonctl.OpenDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, progress,
 			db.WithEagerRepositoryProjectRepair(),
 		)

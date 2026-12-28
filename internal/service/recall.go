@@ -8,7 +8,9 @@ import (
 	"log"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -22,12 +24,12 @@ const (
 func NormalizeRecallQuerySurface(surface string) (string, error) {
 	surface = strings.TrimSpace(surface)
 	if surface == "" {
-		return db.RecallQuerySurfaceQuery, nil
+		return recalldb.RecallQuerySurfaceQuery, nil
 	}
 	switch surface {
-	case db.RecallQuerySurfaceQuery,
-		db.RecallQuerySurfaceBrief,
-		db.RecallQuerySurfaceCalibration:
+	case recalldb.RecallQuerySurfaceQuery,
+		recalldb.RecallQuerySurfaceBrief,
+		recalldb.RecallQuerySurfaceCalibration:
 		return surface, nil
 	default:
 		return "", fmt.Errorf("invalid recall query surface %q", surface)
@@ -39,7 +41,7 @@ func NormalizeRecallQuerySurface(surface string) (string, error) {
 // transports cannot drift or double-record.
 func QueryRecallStore(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	req RecallQuery,
 ) (*RecallQueryResult, error) {
 	if err := ValidateRecallEntryLimit(req.Limit); err != nil {
@@ -54,7 +56,7 @@ func QueryRecallStore(
 	if err != nil {
 		return nil, err
 	}
-	query := db.RecallQuery{
+	query := recalldb.RecallQuery{
 		Text:                req.Query,
 		Mode:                req.Mode,
 		Project:             req.Project,
@@ -73,7 +75,7 @@ func QueryRecallStore(
 		TrustedOnly:         req.TrustedOnly,
 		Limit:               req.Limit,
 	}
-	if err := db.ValidateRecallQuery(query); err != nil {
+	if err := recalldb.ValidateRecallQuery(query); err != nil {
 		return nil, err
 	}
 	page, err := store.QueryRecallEntries(ctx, query)
@@ -81,10 +83,10 @@ func QueryRecallStore(
 		return nil, err
 	}
 	if page.RecallEntries == nil {
-		page.RecallEntries = []db.RecallResult{}
+		page.RecallEntries = []recalldb.RecallResult{}
 	}
 	resp := &RecallQueryResult{
-		Mode:          db.NormalizeRecallQuery(query).Mode,
+		Mode:          recalldb.NormalizeRecallQuery(query).Mode,
 		RecallEntries: page.RecallEntries,
 		TrustedOnly:   req.TrustedOnly,
 		Summary:       BuildRecallQuerySummary(page.RecallEntries),
@@ -142,7 +144,7 @@ type recallQueryEventFilters struct {
 
 func recordRecallQueryOutcome(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	req RecallQuery,
 	surface string,
 	resp *RecallQueryResult,
@@ -183,10 +185,10 @@ func recordRecallQueryOutcome(
 			packedIDs[id] = struct{}{}
 		}
 	}
-	exposures := make([]db.RecallQueryExposure, 0, len(resp.RecallEntries))
+	exposures := make([]recalldb.RecallQueryExposure, 0, len(resp.RecallEntries))
 	for i, result := range resp.RecallEntries {
 		_, packed := packedIDs[result.ID]
-		exposures = append(exposures, db.RecallQueryExposure{
+		exposures = append(exposures, recalldb.RecallQueryExposure{
 			Rank:    i + 1,
 			EntryID: result.ID,
 			Score:   result.Score,
@@ -197,7 +199,7 @@ func recordRecallQueryOutcome(
 	if len(resp.RecallEntries) > 0 {
 		topScore = resp.RecallEntries[0].Score
 	}
-	queryID, err := store.RecordRecallQueryEvent(ctx, db.RecallQueryEvent{
+	queryID, err := store.RecordRecallQueryEvent(ctx, recalldb.RecallQueryEvent{
 		Query:              req.Query,
 		Surface:            surface,
 		FiltersJSON:        string(filtersJSON),
@@ -225,12 +227,12 @@ func recordRecallQueryOutcome(
 
 func recallScorePolicyVersion(mode string) string {
 	switch mode {
-	case db.RecallQueryModeVector:
-		return db.RecallVectorScorePolicyVersion
-	case db.RecallQueryModeHybrid:
-		return db.RecallHybridScorePolicyVersion
+	case recalldb.RecallQueryModeVector:
+		return recalldb.RecallVectorScorePolicyVersion
+	case recalldb.RecallQueryModeHybrid:
+		return recalldb.RecallHybridScorePolicyVersion
 	default:
-		return db.RecallLexicalScorePolicyVersion
+		return recalldb.RecallLexicalScorePolicyVersion
 	}
 }
 
@@ -252,7 +254,7 @@ func ValidateRecallEntryLimit(limit int) error {
 }
 
 func BuildRecallContext(
-	results []db.RecallResult, maxBytes int, focusText string,
+	results []recalldb.RecallResult, maxBytes int, focusText string,
 ) (string, *RecallContextMeta, error) {
 	normalizedMaxBytes, err := NormalizeRecallContextMaxBytes(maxBytes)
 	if err != nil {
@@ -271,7 +273,7 @@ func BuildRecallContext(
 	return block.Text, meta, nil
 }
 
-func BuildRecallQuerySummary(results []db.RecallResult) *RecallQuerySummary {
+func BuildRecallQuerySummary(results []recalldb.RecallResult) *RecallQuerySummary {
 	summary := &RecallQuerySummary{
 		Count:             len(results),
 		ByType:            map[string]int{},
@@ -350,7 +352,7 @@ func BuildRecallQuerySummary(results []db.RecallResult) *RecallQuerySummary {
 // BuildRecallContextSummary summarizes the ranked results that were actually
 // included in an assembled recall context.
 func BuildRecallContextSummary(
-	results []db.RecallResult,
+	results []recalldb.RecallResult,
 	meta *RecallContextMeta,
 ) *RecallQuerySummary {
 	if meta == nil {
@@ -360,19 +362,19 @@ func BuildRecallContextSummary(
 }
 
 func RecallContextResults(
-	results []db.RecallResult,
+	results []recalldb.RecallResult,
 	meta *RecallContextMeta,
-) []db.RecallResult {
+) []recalldb.RecallResult {
 	if meta == nil || len(meta.IncludedIDs) == 0 {
 		return nil
 	}
-	byID := make(map[string]db.RecallResult, len(results))
+	byID := make(map[string]recalldb.RecallResult, len(results))
 	for _, result := range results {
 		if result.ID != "" {
 			byID[result.ID] = result
 		}
 	}
-	included := make([]db.RecallResult, 0, len(meta.IncludedIDs))
+	included := make([]recalldb.RecallResult, 0, len(meta.IncludedIDs))
 	for _, id := range meta.IncludedIDs {
 		if result, ok := byID[id]; ok {
 			included = append(included, result)
@@ -382,7 +384,7 @@ func RecallContextResults(
 }
 
 func ValidateRecallContextEntries(
-	contextEntries []db.RecallResult,
+	contextEntries []recalldb.RecallResult,
 	meta *RecallContextMeta,
 ) error {
 	if meta == nil {
@@ -458,12 +460,12 @@ func RecallContextMetaFromBlock(block corerecall.ContextBlock) *RecallContextMet
 
 func enrichRecallContextMeta(
 	meta *RecallContextMeta,
-	results []db.RecallResult,
+	results []recalldb.RecallResult,
 ) {
 	if meta == nil || len(meta.IncludedIDs) == 0 || len(results) == 0 {
 		return
 	}
-	byID := make(map[string]db.RecallResult, len(results))
+	byID := make(map[string]recalldb.RecallResult, len(results))
 	for _, result := range results {
 		if result.ID != "" {
 			byID[result.ID] = result
@@ -508,7 +510,7 @@ func uniqueTrimmedStrings(values []string) []string {
 	return out
 }
 
-func toCoreRecallResults(results []db.RecallResult) []corerecall.Result {
+func toCoreRecallResults(results []recalldb.RecallResult) []corerecall.Result {
 	out := make([]corerecall.Result, 0, len(results))
 	for _, result := range results {
 		out = append(out, corerecall.Result{
@@ -543,7 +545,7 @@ func toCoreRecallResults(results []db.RecallResult) []corerecall.Result {
 	return out
 }
 
-func toCoreRecallEvidence(evidence []db.RecallEvidence) []corerecall.Evidence {
+func toCoreRecallEvidence(evidence []recalldb.RecallEvidence) []corerecall.Evidence {
 	out := make([]corerecall.Evidence, 0, len(evidence))
 	for _, item := range evidence {
 		out = append(out, corerecall.Evidence{

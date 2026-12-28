@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -349,7 +351,7 @@ func TestCollectAndBatchFailureRevokesOnlyRejectedMissingMemberBaseline(
 }
 
 func seedPartialSourceMissingFailure(
-	t *testing.T, database *db.DB, parentID, path string,
+	t *testing.T, database *archivedb.DB, parentID, path string,
 ) (string, string) {
 	t.Helper()
 
@@ -739,7 +741,7 @@ func TestReconcileWatchRootsRevokesSourceWideRejectedBaselineOnFinalizationFailu
 	lookupCalls := 0
 	fx.engine.sourceAttributionLookupOverride = func(
 		_ context.Context, requested []db.SessionSourcePath,
-	) ([]db.SessionSourceAttribution, error) {
+	) ([]sourcedb.SessionSourceAttribution, error) {
 		lookupCalls++
 		assert.Equal(t, []db.SessionSourcePath{{
 			Agent: "claude", FilePath: path,

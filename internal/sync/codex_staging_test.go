@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -200,7 +201,7 @@ func TestCodexStreamingParseParityWithLegacy(t *testing.T) {
 // syncCodexParityEngine builds an engine over the fixture root with the
 // given staged threshold and runs one cold sync.
 func syncCodexParityEngine(
-	t *testing.T, database *db.DB, root string, stagedMin int64,
+	t *testing.T, database *archivedb.DB, root string, stagedMin int64,
 ) *Engine {
 	t.Helper()
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -239,7 +240,7 @@ func TestCodexEngineStagedSyncParity(t *testing.T) {
 	)
 	sessionID := "codex:" + uuid
 
-	assert.Zero(t, stagedDB.MessagesLoadCount(),
+	assert.Zero(t, stagedDB.MessagesLoads.Load(),
 		"staged sync leaves friction to backfill instead of reloading history")
 	_, err = stagedEngine.BackfillFriction(t.Context())
 	require.NoError(t, err)
@@ -404,7 +405,7 @@ func TestCodexEngineStagedSanitizesToolResultContent(t *testing.T) {
 		t, stagedDB, syncfixture.WriteCodexTranscriptRoot(t, uuid, transcript), 1,
 	)
 
-	assertStored := func(t *testing.T, database *db.DB) []db.Message {
+	assertStored := func(t *testing.T, database *archivedb.DB) []db.Message {
 		t.Helper()
 
 		msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
@@ -463,7 +464,7 @@ func TestCodexEngineStagedSubagentEventIDPrefix(t *testing.T) {
 		),
 	)
 
-	syncPrefixed := func(t *testing.T, stagedMin int64) *db.DB {
+	syncPrefixed := func(t *testing.T, stagedMin int64) *archivedb.DB {
 		t.Helper()
 		database := openTestDB(t)
 		engine := NewEngine(t.Context(), database, EngineConfig{
@@ -485,7 +486,7 @@ func TestCodexEngineStagedSubagentEventIDPrefix(t *testing.T) {
 	stagedDB := syncPrefixed(t, 1)
 	sessionID := "remote-host~codex:" + uuid
 
-	assertPrefixed := func(t *testing.T, database *db.DB) db.ToolResultEvent {
+	assertPrefixed := func(t *testing.T, database *archivedb.DB) db.ToolResultEvent {
 		t.Helper()
 		msgs, err := database.GetAllMessages(t.Context(), sessionID)
 		require.NoError(t, err)

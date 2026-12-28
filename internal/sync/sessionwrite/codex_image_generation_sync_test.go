@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -94,7 +95,7 @@ func TestCodexGeneratedImageUpgradeReparsesUnchangedSource(t *testing.T) {
 		testjsonl.CodexImageGenerationCallJSON("ig_1", "A green square", png, "2024-01-01T10:00:02Z"),
 	))
 	sessionID := "codex:" + uuid
-	resultContent := func(t *testing.T, database *db.DB) string {
+	resultContent := func(t *testing.T, database *archivedb.DB) string {
 		t.Helper()
 		messages, err := database.GetAllMessages(t.Context(), sessionID)
 		require.NoError(t, err)
@@ -135,7 +136,7 @@ func TestCodexGeneratedImageUpgradeReparsesUnchangedSource(t *testing.T) {
 	dbPath := database.Path()
 	require.NoError(t, database.Close())
 
-	database, err := db.OpenIsolated(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.False(t, database.NeedsResync(), "the archive upgrades in place")

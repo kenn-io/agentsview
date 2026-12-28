@@ -12,9 +12,9 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/service"
@@ -52,7 +52,7 @@ const tokenUseResolveMatchLimit = 2
 // cannot produce meaningful output.
 func resolveRawSessionID(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	agentDirs map[parser.AgentType][]string,
 	input string,
 ) (resolved string, known bool) {

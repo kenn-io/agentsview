@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -140,7 +141,7 @@ func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
 	)
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	dbPath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage)
+	database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTraeX: {root}}, Machine: "local", ArchiveContent: config.ArchiveContentUsage}
@@ -166,7 +167,7 @@ func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
 	}))
 	engine.Close()
 	require.NoError(t, database.Close())
-	database, err = db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage)
+	database, err = archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	info, found := database.GetSessionForIncremental(t.Context(), path, "traex")
 	require.True(t, found)

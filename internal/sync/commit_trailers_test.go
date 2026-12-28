@@ -15,8 +15,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -31,7 +33,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func commitTrailerFixture(t *testing.T) (*db.DB, *Engine, string, string, func(string, ...string) string) {
+func commitTrailerFixture(t *testing.T) (*archivedb.DB, *Engine, string, string, func(string, ...string) string) {
 	t.Helper()
 	testutil.IsolateGit(t)
 	database := openTestDB(t)
@@ -449,7 +451,7 @@ func TestReconcileCommitTrailersRecordsUpdatedOrigin(t *testing.T) {
 }
 
 func TestReconcileCommitTrailersQuotedRemoteOrigin(t *testing.T) {
-	runCase := func(t *testing.T, configLine, queryOrigin, wantOrigin string) (string, *db.CommitSessionList) {
+	runCase := func(t *testing.T, configLine, queryOrigin, wantOrigin string) (string, *annotationdb.CommitSessionList) {
 		t.Helper()
 		database, engine, repo, sha, _ := commitTrailerFixture(t)
 		cfgPath := filepath.Join(repo, ".git", "config")

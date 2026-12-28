@@ -18,7 +18,11 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
@@ -189,7 +193,7 @@ func (s *Sync) PushWithOptions(
 	if completed {
 		err = completedErr.err
 	}
-	if err != nil && !completed && !errors.Is(err, db.ErrDiagnosticConflict) {
+	if err != nil && !completed && !errors.Is(err, frictiondb.ErrDiagnosticConflict) {
 		// The failure may come from a schema changed under this process,
 		// so the next push runs the schema step again.
 		s.schemaMu.Lock()
@@ -197,7 +201,7 @@ func (s *Sync) PushWithOptions(
 		s.schemaMu.Unlock()
 	}
 	switch {
-	case err == nil || errors.Is(err, db.ErrDiagnosticConflict) || completed:
+	case err == nil || errors.Is(err, frictiondb.ErrDiagnosticConflict) || completed:
 		err = errors.Join(err, s.replaceRetainedCommitLinks(ctx))
 	case run != nil:
 		// Keep what the run committed since its last checkpoint. The push
@@ -1130,13 +1134,13 @@ func (s *Sync) syncProjectIdentityObservations(
 
 	var observations []export.ProjectIdentityObservation
 	var snapshots []export.ProjectIdentityObservation
-	var delta db.ProjectIdentityPublicationDelta
+	var delta projectdb.ProjectIdentityPublicationDelta
 	if fullPublication {
 		observations, err = s.local.ListProjectIdentityObservations(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("loading project identity observations: %w", err)
 		}
-		observations = db.FilterIdentityScope(
+		observations = projectdb.FilterIdentityScope(
 			observations, s.projects, s.excludeProjects,
 		)
 		snapshots, err = s.local.ListPublishableSessionProjectIdentitySnapshots(
@@ -1166,7 +1170,7 @@ func (s *Sync) syncProjectIdentityObservations(
 				loadErr,
 			)
 		}
-		snapshots = db.MergeProjectIdentitySnapshots(snapshots, refreshSnapshots)
+		snapshots = projectdb.MergeProjectIdentitySnapshots(snapshots, refreshSnapshots)
 	}
 
 	archiveID, err := s.local.GetArchiveID(ctx)
@@ -3011,7 +3015,7 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 // row. An empty watermark is the intentional one-time full-scan path.
 func listPGProjectScopeMoveCandidates(
 	ctx context.Context,
-	local *db.DB,
+	local *archivedb.DB,
 	lastPush string,
 ) ([]db.Session, error) {
 	return local.ListSessionsForMirrorWindow(ctx, lastPush, nil, nil)
@@ -4472,7 +4476,7 @@ func preferResolvedPostgresPin(
 }
 
 func localMessageRoleTimePGFingerprint(ctx context.Context,
-	local *db.DB, sessionID string,
+	local *archivedb.DB, sessionID string,
 ) (string, error) {
 	return local.MessageRoleTimeFingerprintWithTimestampNormalizer(ctx,
 		sessionID,
@@ -4725,7 +4729,7 @@ func bulkInsertCursorUsageEvents(
 				sanitizePG(agent),
 			)
 			if conversations {
-				args = append(args, sanitizePG(db.CursorUsageFingerprint(ev.DedupKey)))
+				args = append(args, sanitizePG(usagedb.CursorUsageFingerprint(ev.DedupKey)))
 			}
 		}
 		b.WriteString(` ON CONFLICT DO NOTHING`)
@@ -5152,7 +5156,7 @@ func (s *Sync) syncCursorUsageTable(ctx context.Context, full, conversations boo
 
 	selected := make([]db.CursorUsageEvent, 0, len(events))
 	for _, ev := range events {
-		ev, ok := db.CursorUsageMirrorRow(ev, conversations)
+		ev, ok := usagedb.CursorUsageMirrorRow(ev, conversations)
 		if !ok {
 			continue
 		}

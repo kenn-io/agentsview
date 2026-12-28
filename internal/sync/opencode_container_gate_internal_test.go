@@ -16,7 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
@@ -311,7 +311,7 @@ func newCompositeContainerTestDB(t *testing.T) (string, *sql.DB) {
 // fully covers watermarkMS, stamped with the current data version as a
 // completed parse would be (UpsertSession seeds data_version 0 by design).
 func seedCoveredVirtualMember(
-	t *testing.T, database *db.DB, sessionID, virtualPath string,
+	t *testing.T, database *archivedb.DB, sessionID, virtualPath string,
 	watermarkMS int64,
 ) {
 	t.Helper()

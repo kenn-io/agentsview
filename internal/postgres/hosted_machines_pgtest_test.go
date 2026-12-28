@@ -14,6 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/server"
@@ -142,7 +145,7 @@ func TestHostedSourceMachinesFilterCoalescedSessions(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, summary.TotalSessions)
 			assert.Equal(t, 2, summary.TotalMessages)
-			usage, err := h.GetDailyUsage(t.Context(), db.UsageFilter{Machine: machine, From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"})
+			usage, err := h.GetDailyUsage(t.Context(), usagedb.UsageFilter{Machine: machine, From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"})
 			require.NoError(t, err)
 			assert.Equal(t, 11, usage.Totals.InputTokens)
 			assert.Equal(t, 7, usage.Totals.OutputTokens)
@@ -169,7 +172,7 @@ func TestHostedSourceMachinesFilterCoalescedSessions(t *testing.T) {
 	response := httptest.NewRecorder()
 	app.Handler().ServeHTTP(response, req)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	var httpPage db.SessionPage
+	var httpPage listingdb.SessionPage
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &httpPage))
 	require.Len(t, httpPage.Sessions, 1)
 	assert.Equal(t, "codex:portable", httpPage.Sessions[0].ID)
@@ -264,7 +267,7 @@ func TestHostedSourceMachinesIncludePrefixCopies(t *testing.T) {
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, b), b, hostedMachineOutcome("shared prefix")))
 	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 	require.NoError(t, err)
-	inventory, err := h.GetProjectInventory(t.Context(), db.ProjectDateFilter{})
+	inventory, err := h.GetProjectInventory(t.Context(), projectdb.ProjectDateFilter{})
 	require.NoError(t, err)
 	require.Len(t, inventory.Projects, 1)
 	assert.Equal(t, 1, inventory.Projects[0].Sessions)

@@ -11,13 +11,13 @@ import (
 	"path/filepath"
 	"time"
 
-	"go.kenn.io/kit/atomicfile"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/atomicfile"
 )
 
 type PendingLaunch struct {
@@ -40,7 +40,7 @@ func SavePendingLaunch(dataDir, child, parent string, started time.Time) error {
 	return atomicfile.WriteFile(path, data, atomicfile.WithPerm(0o600))
 }
 
-func LaunchParentJob(dataDir string, database *db.DB, emitter sync.Emitter, idle *server.IdleTracker) poller.Job {
+func LaunchParentJob(dataDir string, database *archivedb.DB, emitter sync.Emitter, idle *server.IdleTracker) poller.Job {
 	return poller.Job{Name: "pending-launcher-links", Interval: LaunchParentPollInterval, RunAtStart: true, Run: func(ctx context.Context) error {
 		dir := service.PendingLauncherDir(dataDir)
 		entries, err := os.ReadDir(dir)
@@ -75,14 +75,14 @@ func LaunchParentJob(dataDir string, database *db.DB, emitter sync.Emitter, idle
 	}}
 }
 
-func replayPendingLaunch(ctx context.Context, dataDir, path string, database *db.DB, emitter sync.Emitter) error {
+func replayPendingLaunch(ctx context.Context, dataDir, path string, database *archivedb.DB, emitter sync.Emitter) error {
 	err := database.WithSessionParentWriter(ctx, func(writer *db.SessionParentWriter) error {
 		return replayPendingLaunchLocked(ctx, dataDir, path, database, writer, emitter)
 	})
 	return pendingReplayError(path, err)
 }
 
-func replayPendingLaunchLocked(ctx context.Context, dataDir, path string, database *db.DB, writer *db.SessionParentWriter, emitter sync.Emitter) error {
+func replayPendingLaunchLocked(ctx context.Context, dataDir, path string, database *archivedb.DB, writer *db.SessionParentWriter, emitter sync.Emitter) error {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil

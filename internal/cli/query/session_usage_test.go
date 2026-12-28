@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -167,10 +168,10 @@ func TestSessionUsageJSONSchemaIncludesCostContract(t *testing.T) {
 		Cost:              cost,
 		HasCost:           true,
 		// A caller normally gets CostUSD from the shared
-		// db.CostUSDFromCost helper (called by every backend and
+		// usagedb.CostUSDFromCost helper (called by every backend and
 		// the subagent combiner); set here directly since this
 		// test pins the JSON contract, not the computation.
-		CostUSD:           db.CostUSDFromCost(true, cost),
+		CostUSD:           usagedb.CostUSDFromCost(true, cost),
 		Models:            []string{"gpt-5.1"},
 		UnpricedModels:    []string{"local-model"},
 		ServerRunning:     true,
@@ -244,7 +245,7 @@ func TestSessionUsageJSONSchemaIncludesSubagentContract(t *testing.T) {
 		Models:         []string{"claude-opus-4-7"},
 		BreakdownCount: 2,
 		SubagentCount:  1,
-		Breakdown: []db.SessionUsageBreakdownEntry{
+		Breakdown: []usagedb.SessionUsageBreakdownEntry{
 			{Ordinal: 1, Source: "message", Label: "usage"},
 			{
 				Ordinal:           2,
@@ -328,7 +329,7 @@ func TestRenderSessionUsageHuman_AgentRecordedCost(t *testing.T) {
 	require.NoError(t, renderSessionUsageHuman(&b, out))
 	assert.NotContains(t, b.String(), "Agent cost", "no line without a recorded cost")
 
-	out.RecordedCost = &db.SessionRecordedCost{
+	out.RecordedCost = &usagedb.SessionRecordedCost{
 		Recorded: money.MustParseDollars("0.50"), Computed: money.MustParseDollars("0.42"),
 		Rows: 3, FallbackRows: 1, UnpricedRows: 1,
 	}

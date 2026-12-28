@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -43,7 +44,7 @@ func TestPrepareSessionWriteStopsDuringMessageConversion(t *testing.T) {
 			}},
 		}
 	}
-	writer := &Writer{}
+	writer := &Writer{DB: dbtest.OpenTestDB(t)}
 
 	_, _, _, err := writer.PrepareSessionWriteContext(
 		newCancelAfterErrChecksContext(t, 20),

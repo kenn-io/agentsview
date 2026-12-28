@@ -5,7 +5,8 @@ import (
 	"fmt"
 	gosync "sync"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
@@ -50,7 +51,7 @@ func (fp *Processor) MissingMemberTombstoneAllowed(
 	if fp.Writer.CwdFilter.Empty() {
 		return true, nil
 	}
-	store := db.Store(fp.Writer.DB)
+	store := archivedb.Store(fp.Writer.DB)
 	if fp.Writer.ArchiveStore != nil {
 		store = fp.Writer.ArchiveStore
 	}
@@ -265,7 +266,7 @@ func (fp *Processor) ReconcileSourceCwdAtPath(ctx context.Context,
 }
 
 func (fp *Processor) ApplyDeferredSourceCwd(ctx context.Context,
-	target *db.DB, batch *sourceCwdReconciliationBatch,
+	target *archivedb.DB, batch *sourceCwdReconciliationBatch,
 ) (int, error) {
 	if batch == nil {
 		return 0, nil

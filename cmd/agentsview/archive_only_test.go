@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
@@ -35,7 +36,7 @@ import (
 func TestArchiveOnlyRefusesReceivingHostOnRestart(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())
@@ -48,7 +49,7 @@ func TestArchiveOnlyRefusesReceivingHostOnRestart(t *testing.T) {
 		require.NoError(t, err, string(out))
 		// Read only: a writable open can truncate the WAL while Windows still
 		// maps it for the helper process that just exited.
-		database, err = db.OpenReadOnly(t.Context(), cfg.DBPath)
+		database, err = archivedb.Wrap(db.OpenReadOnly(t.Context(), cfg.DBPath))
 		require.NoError(t, err)
 		var count int
 		require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT count(*) FROM sessions").Scan(&count))
@@ -134,7 +135,7 @@ func TestArchiveOnlyRefusesRawSyncWatch(t *testing.T) {
 	for _, command := range []string{"watch", "backfill"} {
 		t.Run(command, func(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
-			database, err := db.Open(t.Context(), cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			require.NoError(t, database.EnableArchiveOnly(t.Context()))
 			require.NoError(t, database.Close())
@@ -147,7 +148,7 @@ func TestArchiveOnlyRefusesRawSyncWatch(t *testing.T) {
 func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host, cfg.NoBrowser, cfg.NoSync = "127.0.0.1", true, true
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())
@@ -210,7 +211,7 @@ func ordinaryImportInputs(t *testing.T) map[string]string {
 // stored asset bytes.
 func archiveImportState(t *testing.T, dataDir string) (map[string]string, map[string]string) {
 	t.Helper()
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, database.Close()) }()
 	rows, err := database.Reader().Query(t.Context(), "SELECT id, coalesce(first_message,'') FROM sessions ORDER BY id")
@@ -242,7 +243,7 @@ func TestArchiveOnlyRefusesOrdinaryImports(t *testing.T) {
 	for _, importType := range []string{"chatgpt"} {
 		t.Run(importType, func(t *testing.T) {
 			preserved := clitest.DataDir(t)
-			database, err := db.Open(t.Context(), filepath.Join(preserved, "sessions.db"))
+			database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(preserved, "sessions.db")))
 			require.NoError(t, err)
 			first := "preserved history"
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -265,7 +266,7 @@ func TestArchiveOnlyRefusesOrdinaryImports(t *testing.T) {
 
 func TestArchiveOnlyRefusesDaemonPushWatch(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())

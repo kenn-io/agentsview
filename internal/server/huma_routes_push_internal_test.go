@@ -18,6 +18,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
@@ -232,7 +233,7 @@ func TestPGPushEnsuresPricingAfterLocalSync(t *testing.T) {
 			}}, nil
 		},
 	}))
-	srv.ensurePricing = func(_ context.Context, got *db.DB) error {
+	srv.ensurePricing = func(_ context.Context, got *archivedb.DB) error {
 		require.Same(t, f.db, got)
 		require.NoError(t, got.UpsertModelPricing([]db.ModelPricing{{
 			ModelPattern:  "new-model",
@@ -308,7 +309,7 @@ func TestReplicaPushUnreachableTargetFailsBeforeDiscoveryAndSync(t *testing.T) {
 					return syncpkg.SyncStats{}, nil
 				}))
 				f.writeClaudeSession(t, "proj/uningested.jsonl", "must not be scanned")
-				f.srv.ensurePricing = func(context.Context, *db.DB) error {
+				f.srv.ensurePricing = func(context.Context, *archivedb.DB) error {
 					pricingCalls++
 					return nil
 				}
@@ -386,7 +387,7 @@ func TestPushRoutesAreStreaming(t *testing.T) {
 func TestPushRoutesReturn503WhileWriterClosedForSSE(t *testing.T) {
 	t.Parallel()
 	s := testServer(t, 30*time.Second)
-	database := s.db.(*db.DB)
+	database := s.db.(*archivedb.DB)
 	require.NoError(t, database.CloseWriter())
 	defer func() { assert.NoError(t, database.ReopenWriter()) }()
 
@@ -927,7 +928,7 @@ func TestPGPushFullRoutesResyncThroughWorkerRunner(t *testing.T) {
 		}),
 	)
 	f.writeClaudeSession(t, "proj/session.jsonl", "full push worker routing")
-	srv.ensurePricing = func(context.Context, *db.DB) error { return nil }
+	srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
 
 	w := serveJSON(t, srv.Handler(), http.MethodPost, "/api/v1/push/pg",
 		map[string]any{
@@ -1015,7 +1016,7 @@ func TestReplicaPushTargetOmittedPushVectorsDefaultsOn(t *testing.T) {
 // Serial: subtests push through one shared server.
 func TestReplicaPushUsesConfiguredProjectFilters(t *testing.T) {
 	f := newSyncRouteFixture(t)
-	f.srv.ensurePricing = func(context.Context, *db.DB) error { return nil }
+	f.srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
 	f.srv.cfg.PG = config.PGConfig{
 		URL: "postgres://127.0.0.1:5432/agentsview?sslmode=disable", MachineName: "test",
 		ExcludeProjects: []string{"private"},
@@ -1140,7 +1141,7 @@ type stubReplica struct {
 }
 
 func (r stubReplica) NewPusher(
-	_ context.Context, _ storage.ReplicaTarget, _ *db.DB, opts storage.PusherOptions,
+	_ context.Context, _ storage.ReplicaTarget, _ *archivedb.DB, opts storage.PusherOptions,
 ) (storage.Pusher, error) {
 	if r.gotOptions != nil {
 		*r.gotOptions = opts
@@ -1296,7 +1297,7 @@ func TestSyncThenRunForPushRejectsDeferredRebuildWithAttachmentFailure(t *testin
 func TestReplicaPushSkipsIfUnchangedOnlyForChangePushes(t *testing.T) {
 	t.Parallel()
 	f := newSyncRouteFixture(t)
-	f.srv.ensurePricing = func(context.Context, *db.DB) error { return nil }
+	f.srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
 	changed := f.writeClaudeSession(t, "proj/session.jsonl", "watch batch push")
 	var got []storage.PushOptions
 	replica := stubReplica{newPusher: func() (storage.Pusher, error) {

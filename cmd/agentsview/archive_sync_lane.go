@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/storage"
@@ -30,7 +30,7 @@ type archivePushWatch struct {
 	appCfg config.Config
 	engine *syncpkg.Engine
 	// database is the archive for engine. Set both fields together.
-	database           *db.DB
+	database           *archivedb.DB
 	label              string
 	debounce, interval time.Duration
 	full               bool
@@ -199,7 +199,7 @@ type archiveSyncLane struct {
 	full        bool
 	// database and startDatabaseID detect a rebuild since the watch started:
 	// a rebuild gives the archive a new database ID. Local owners only.
-	database        *db.DB
+	database        *archivedb.DB
 	startDatabaseID string
 	// ready is set once the archive has caught up: after a complete local
 	// sync, or after the first successful push when the daemon owns the

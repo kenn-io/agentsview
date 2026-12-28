@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
@@ -150,7 +152,7 @@ func (fp *Processor) providerSourceUnchangedInDB(
 		return false
 	}
 	project, _ := fp.Writer.DB.GetProjectByAgentPath(ctx, lookupPath, string(agent))
-	stored := db.VirtualContainerMemberFreshness{
+	stored := sourcedb.VirtualContainerMemberFreshness{
 		Project:     project,
 		DataVersion: fp.Writer.DB.GetDataVersionByAgentPath(ctx, lookupPath, string(agent)),
 	}
@@ -225,7 +227,7 @@ func (fp *Processor) claudeSubagentMetaTitleChanged(
 	return storedName == ""
 }
 
-func ProviderSourceMetadataFresh(stored db.VirtualContainerMemberFreshness) bool {
+func ProviderSourceMetadataFresh(stored sourcedb.VirtualContainerMemberFreshness) bool {
 	return stored.DataVersion >= db.CurrentDataVersion() &&
 		!parser.NeedsProjectReparse(stored.Project)
 }

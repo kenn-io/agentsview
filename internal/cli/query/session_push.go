@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
@@ -61,7 +62,7 @@ func NewPushSessionCommand() *cobra.Command {
 				return errors.New("push: cannot read local archive configuration")
 			}
 			cli.ApplyClassifierConfig(cfg)
-			database, err := db.OpenReadOnly(cmd.Context(), cfg.DBPath)
+			database, err := archivedb.Wrap(db.OpenReadOnly(cmd.Context(), cfg.DBPath))
 			if err != nil {
 				return errors.New("push: cannot open local archive; upgrade and sync it before pushing")
 			}

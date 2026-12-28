@@ -6,13 +6,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func storedPRURLs(t *testing.T, d *db.DB, id string) []string {
+func storedPRURLs(t *testing.T, d *archivedb.DB, id string) []string {
 	t.Helper()
 	sess, err := d.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)

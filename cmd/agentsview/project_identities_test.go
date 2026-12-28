@@ -11,15 +11,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
 func TestProjectIdentitiesExportsThisMachinesResolvedSessions(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	upsert := func(id, machine, remote string) {
 		t.Helper()
@@ -52,7 +54,7 @@ func TestProjectIdentitiesExportsThisMachinesResolvedSessions(t *testing.T) {
 
 	data, err := os.ReadFile(out)
 	require.NoError(t, err)
-	file, err := db.ParseProjectIdentityFile(data)
+	file, err := projectdb.ParseProjectIdentityFile(data)
 	require.NoError(t, err)
 	require.Len(t, file.Sessions, 1)
 	assert.Equal(t, "own-session", file.Sessions[0].SessionID)
@@ -66,7 +68,7 @@ func TestProjectIdentitiesExportsThisMachinesResolvedSessions(t *testing.T) {
 func TestProjectIdentitiesExportsSessionsStoredUnderReportingMachine(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err)
 	require.NoError(t, database.UpsertSessionWithProjectIdentity(t.Context(), db.Session{
 		ID: "new-host-session", Project: "widget", Machine: "new-host", Agent: "claude",
@@ -92,7 +94,7 @@ func TestProjectIdentitiesExportsSessionsStoredUnderReportingMachine(t *testing.
 
 	data, err := os.ReadFile(out)
 	require.NoError(t, err)
-	file, err := db.ParseProjectIdentityFile(data)
+	file, err := projectdb.ParseProjectIdentityFile(data)
 	require.NoError(t, err)
 	require.Len(t, file.Sessions, 1)
 	assert.Equal(t, "new-host-session", file.Sessions[0].SessionID)

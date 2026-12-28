@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
@@ -64,7 +66,7 @@ func (e *Engine) RefreshSourceIdentities(ctx context.Context) {
 // applySourceIdentitiesTo applies every loaded identities file to database,
 // whatever the archive already took. A rebuild uses it after copying the old
 // archive's snapshots, which predate the current files.
-func (e *Engine) applySourceIdentitiesTo(ctx context.Context, database *db.DB) error {
+func (e *Engine) applySourceIdentitiesTo(ctx context.Context, database *archivedb.DB) error {
 	files := e.writer.Sources().SourceIdentityFiles
 	for _, machine := range slices.Sorted(maps.Keys(files)) {
 		file := e.writer.SourceIdentities.Get(files[machine])
@@ -106,7 +108,7 @@ func (e *Engine) loadSourceIdentityFile(machine, path string) (*sessionwrite.Sou
 		current.Size, current.ModTime = info.Size(), info.ModTime()
 		return current, nil
 	}
-	parsed, err := db.ParseProjectIdentityFile(data)
+	parsed, err := projectdb.ParseProjectIdentityFile(data)
 	if err != nil {
 		return current, fmt.Errorf("%s: %w", path, err)
 	}

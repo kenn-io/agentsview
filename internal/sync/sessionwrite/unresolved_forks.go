@@ -7,7 +7,8 @@ import (
 	"slices"
 	gosync "sync"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -198,7 +199,7 @@ func (t *unresolvedCodexForkTracker) removeWaiterLocked(parentID string, key Ver
 	}
 }
 
-func (t *unresolvedCodexForkTracker) ensureWaitersLoaded(ctx context.Context, database *db.DB) {
+func (t *unresolvedCodexForkTracker) ensureWaitersLoaded(ctx context.Context, database *archivedb.DB) {
 	t.mu.Lock()
 	loaded := t.waitersLoaded
 	epoch := t.epoch
@@ -231,7 +232,7 @@ func (t *unresolvedCodexForkTracker) ensureWaitersLoaded(ctx context.Context, da
 }
 
 func (t *unresolvedCodexForkTracker) WaitersForParent(
-	ctx context.Context, database *db.DB, parentID string,
+	ctx context.Context, database *archivedb.DB, parentID string,
 ) []VerifiedSourceKey {
 	if parentID == "" {
 		return nil

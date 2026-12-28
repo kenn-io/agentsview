@@ -10,8 +10,10 @@ import (
 	"reflect"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -70,7 +72,7 @@ func (s *Server) handleSessionPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session ingest requires bearer authentication", http.StatusForbidden)
 		return
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok || local.ReadOnly() {
 		http.Error(w, "session ingest requires writable SQLite", http.StatusNotImplemented)
 		return
@@ -152,7 +154,7 @@ func (s *Server) handleSessionPush(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, db.ErrSessionPushNeedsUpgrade) || rebuilding {
 			w.Header().Set("X-AgentsView-Push-Error", "archive-rebuild-required")
 		}
-		if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) || errors.Is(err, db.ErrWriterClosed) || errors.Is(err, db.ErrSessionPushNeedsUpgrade) || r.Context().Err() != nil {
+		if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, rebuilddb.ErrCompactInProgress) || errors.Is(err, db.ErrWriterClosed) || errors.Is(err, db.ErrSessionPushNeedsUpgrade) || r.Context().Err() != nil {
 			status = http.StatusServiceUnavailable
 		}
 		http.Error(w, "session ingest failed", status)

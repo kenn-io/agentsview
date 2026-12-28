@@ -16,8 +16,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -1359,7 +1361,7 @@ func TestAntigravityCLIRecentEdits(t *testing.T) {
 			}))
 			path := archive.Path()
 			require.NoError(t, archive.Close())
-			upgraded, err := db.OpenIsolatedWithArchiveContent(ctx, path, policy)
+			upgraded, err := archivedb.Wrap(db.OpenIsolatedWithArchiveContent(ctx, path, policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { upgraded.Close() })
 			reparse := sync.NewEngine(ctx, upgraded, sync.EngineConfig{
@@ -1368,7 +1370,7 @@ func TestAntigravityCLIRecentEdits(t *testing.T) {
 			})
 			t.Cleanup(reparse.Close)
 			require.Equal(t, 1, reparse.SyncAll(ctx, nil).Synced)
-			result, err := upgraded.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: ".ini"})
+			result, err := upgraded.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{Search: ".ini"})
 			require.NoError(t, err)
 			var paths []string
 			for _, file := range result.Files {

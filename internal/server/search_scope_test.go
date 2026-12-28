@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
@@ -35,7 +36,7 @@ func TestSearchSharesKeywordDeadlineThroughHTTP(t *testing.T) {
 			if mode == "hybrid" {
 				assert.False(t, searcher.hadDeadline, "the primary semantic phase keeps its existing wait")
 			}
-			deadline := db.ContentScanDeadline(ctx)
+			deadline := searchdb.ContentScanDeadline(ctx)
 			require.False(t, deadline.IsZero(), "the daemon returned the initial keyword deadline")
 			followup, cancelFollowup := service.ContentSearchFollowupContext(ctx, svc, req)
 			defer cancelFollowup()
@@ -96,7 +97,7 @@ func TestSearchContentScopeRejectedForFTS(t *testing.T) {
 
 	w := te.get(t, "/api/v1/search/content?pattern=fox&mode=fts&scope=subordinate")
 	assertStatus(t, w, http.StatusBadRequest)
-	assert.Contains(t, w.Body.String(), db.ContentSearchScopeUnsupportedMsg)
+	assert.Contains(t, w.Body.String(), searchdb.ContentSearchScopeUnsupportedMsg)
 }
 
 func TestSearchContentTermsAndExactFiltersThroughHTTP(t *testing.T) {

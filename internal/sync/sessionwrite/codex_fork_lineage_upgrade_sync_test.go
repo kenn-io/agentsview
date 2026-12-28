@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -34,7 +35,7 @@ func TestCodexOrdinaryForkLinkSurvivesSyncAndUpgrade(t *testing.T) {
 {"timestamp":"2026-09-10T10:00:03Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Synthetic child answer"}]}}
 `)
 	childID := "codex:" + child
-	assertForkLink := func(t *testing.T, database *db.DB) {
+	assertForkLink := func(t *testing.T, database *archivedb.DB) {
 		t.Helper()
 		sess, err := database.GetSession(t.Context(), childID)
 		require.NoError(t, err)
@@ -75,7 +76,7 @@ func TestCodexOrdinaryForkLinkSurvivesSyncAndUpgrade(t *testing.T) {
 	dbPath := database.Path()
 	require.NoError(t, database.Close())
 
-	database, err := db.OpenIsolated(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.False(t, database.NeedsResync(), "the archive upgrades in place")

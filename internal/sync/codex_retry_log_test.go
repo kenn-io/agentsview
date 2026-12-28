@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -317,7 +318,7 @@ func TestCodexRetryLogSurvivesReopenAndRebuild(t *testing.T) {
 	root := filepath.Join(home, "sessions")
 	require.NoError(t, os.MkdirAll(root, 0o700))
 	path := filepath.Join(t.TempDir(), "archive.db")
-	archive, err := db.OpenIsolated(ctx, path)
+	archive, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
@@ -335,7 +336,7 @@ func TestCodexRetryLogSurvivesReopenAndRebuild(t *testing.T) {
 	// Reopening and rebuilding preserve the diagnostic row and its cursor even
 	// though the source log no longer holds it.
 	require.NoError(t, archive.Close())
-	upgraded, err := db.OpenIsolated(ctx, path)
+	upgraded, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 	require.False(t, upgraded.NeedsResync())

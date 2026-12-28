@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
@@ -312,10 +313,10 @@ func chBillable(in chUsagePriceInput, tokens int) int {
 // models as a long-lived mirror prices. Every push and every reader catalog
 // reload pays this.
 func BenchmarkUsagePricingDigest(b *testing.B) {
-	embedded := db.EmbeddedGenAIPricingDocument()
+	embedded := usagedb.EmbeddedGenAIPricingDocument()
 	genAI, err := db.GenAIEffectivePricingRow(&embedded)
 	require.NoError(b, err)
-	rows := append(db.MirrorPricingRows(db.FallbackRateMap()), genAI)
+	rows := append(usagedb.MirrorPricingRows(db.FallbackRateMap()), genAI)
 	patterns := make([]string, 0, len(rows))
 	for _, row := range rows {
 		if row.ModelPattern != "" {
@@ -355,7 +356,7 @@ func genAIHistoryDocument(t *testing.T, histBase, otherBase string) db.GenAIPric
 	require.NoError(t, err)
 	return db.GenAIPricingDocument{
 		Version: prices.Version(), SourceRef: "test",
-		Source: db.GenAIPricingSourceFetched, Data: data,
+		Source: usagedb.GenAIPricingSourceFetched, Data: data,
 		UpdatedAt: "2026-01-01T00:00:00Z",
 	}
 }

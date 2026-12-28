@@ -7,20 +7,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/service"
 )
 
-func seedServiceDigest(t *testing.T, d *db.DB, date string) {
+func seedServiceDigest(t *testing.T, d *archivedb.DB, date string) {
 	t.Helper()
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1,
 		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{\n  \"schema_version\": 1\n}\n"),
 		Markdown: []byte("# Friction Log — " + date + "\n"), MarkdownSHA256: "s", RunID: "r",
-	}, nil, []db.FrictionPatternUpdate{
+	}, nil, []frictiondb.FrictionPatternUpdate{
 		{Fingerprint: "fl1:" + date, Kind: "error", Title: "t", Date: date, SubjectID: "claude:s1", Ordinal: new(2), Occurrences: 1},
 	}))
 }
@@ -104,11 +106,11 @@ func TestDirectFrictionReadsMaskSecrets(t *testing.T) {
 			Text: "text " + key, Evidence: "evidence " + key, Title: "denied for " + key,
 		}},
 	}}))
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2026-09-13", Timezone: "UTC", RulesVersion: "friction-v1", Revision: 1,
 		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"),
 		Markdown: []byte("- `denied for " + key + "`\n"), MarkdownSHA256: "s", RunID: "r",
-	}, nil, []db.FrictionPatternUpdate{
+	}, nil, []frictiondb.FrictionPatternUpdate{
 		{Fingerprint: "fl1:a", Kind: "error", Title: "denied for " + key, Date: "2026-09-13", SubjectID: "s1", Occurrences: 1},
 	}))
 	fs := service.NewDirectBackend(d, nil).(service.FrictionService)

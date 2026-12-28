@@ -14,7 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -195,7 +197,7 @@ func TestHandleSessionUsage_RollupUsesCopilotReportedSessionCost(t *testing.T) {
 			Source: "shutdown", Model: controlledSessionUsageModel,
 			InputTokens: 1000, OutputTokens: 500,
 			Cost: &reportedRootCost, CostStatus: "exact",
-			CostSource: db.CopilotReportedCostSource,
+			CostSource: usagedb.CopilotReportedCostSource,
 			OccurredAt: tsSeed, DedupKey: "final",
 		},
 	}))
@@ -316,7 +318,7 @@ func TestHandleSessionUsage_RollupDBError(t *testing.T) {
 	assertSessionUsageError(t, w, "usage_query_failed", "failed to query session usage")
 }
 
-func seedSessionUsagePricing(t *testing.T, d *db.DB) {
+func seedSessionUsagePricing(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:         controlledSessionUsageModel,
@@ -441,7 +443,7 @@ func TestHandleSessionUsage_SubagentRefreshFailureUsesArchivedUsage(t *testing.T
 
 // TestHandleSessionUsage_BreakdownRoundTripsWebSearchRequests pins that the
 // REST breakdown rows carry `web_search_requests`, matching the CLI/local
-// (db.SessionUsageBreakdownEntry) shape documented in docs/session-api.md.
+// (usagedb.SessionUsageBreakdownEntry) shape documented in docs/session-api.md.
 // Before this fix, sessionUsageBreakdownResponse had no field to copy it
 // into, so the REST endpoint silently dropped the count on every row.
 func TestHandleSessionUsage_BreakdownRoundTripsWebSearchRequests(t *testing.T) {

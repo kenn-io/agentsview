@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -103,7 +105,7 @@ type CLISessionList struct {
 // SeedUsageSession upserts a session carrying total-output-token data so
 // the offline `session usage` path has something to report.
 func SeedUsageSession(
-	t *testing.T, d *db.DB, id, project, agent string, outputTokens int,
+	t *testing.T, d *archivedb.DB, id, project, agent string, outputTokens int,
 ) {
 	t.Helper()
 	RecordFixtureInstallation(t, d)
