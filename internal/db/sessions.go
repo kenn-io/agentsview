@@ -4037,8 +4037,10 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		ordinal := int(reasoningOrdinal.Int64)
 		info.NewestReasoningUsageOrdinal = &ordinal
 	}
-	info.HasTotalOutputTokens = info.HasTotalOutputTokens || info.TotalOutputTokens != 0
-	info.HasPeakContextTokens = info.HasPeakContextTokens || info.PeakContextTokens != 0
+	info.HasTotalOutputTokens =
+		info.HasTotalOutputTokens || info.TotalOutputTokens != 0
+	info.HasPeakContextTokens =
+		info.HasPeakContextTokens || info.PeakContextTokens != 0
 	return &info, true
 }
 
