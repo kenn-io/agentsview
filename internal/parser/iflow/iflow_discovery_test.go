@@ -1,4 +1,4 @@
-package sync
+package iflow
 
 import (
 	"os"
@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestIflowProviderDiscoversProjects(t *testing.T) {
@@ -42,7 +41,7 @@ func TestIflowProviderDiscoversProjects(t *testing.T) {
 	subDir := filepath.Join(proj1, "subdir")
 	require.NoError(t, os.MkdirAll(subDir, 0o755))
 
-	provider, ok := providers.New(parser.AgentIflow, parser.ProviderConfig{
+	provider, ok := newTestProvider(parser.AgentIflow, parser.ProviderConfig{
 		Roots: []string{tmpDir},
 	})
 	require.True(t, ok)
@@ -90,7 +89,7 @@ func TestIflowProviderFindsSourceFile(t *testing.T) {
 	sessionFile := filepath.Join(proj, "session-"+sessionID+".jsonl")
 	require.NoError(t, os.WriteFile(sessionFile, []byte(`{"test":"data"}`), 0o644))
 
-	provider, ok := providers.New(parser.AgentIflow, parser.ProviderConfig{
+	provider, ok := newTestProvider(parser.AgentIflow, parser.ProviderConfig{
 		Roots: []string{tmpDir},
 	})
 	require.True(t, ok)
