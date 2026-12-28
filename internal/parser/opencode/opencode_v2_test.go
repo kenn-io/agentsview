@@ -17,8 +17,8 @@ import (
 	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
-func openCodeV2BetaDB(t *testing.T) (string, *sql.DB) {
-	t.Helper()
+func TestOpenCodeV2BetaWorkflow(t *testing.T) {
+	t.Parallel()
 	// The beta CLI produced these tables through four real prompts. Keeping
 	// its schema catches assumptions about legacy tables that hand-built
 	// projection-only fixtures cannot catch.
@@ -30,34 +30,6 @@ func openCodeV2BetaDB(t *testing.T) (string, *sql.DB) {
 	t.Cleanup(func() { writer.Close() })
 	_, err = writer.ExecContext(t.Context(), string(raw))
 	require.NoError(t, err)
-	return path, writer
-}
-
-func TestOpenCodeV2ProjectDigest(t *testing.T) {
-	t.Parallel()
-	path, writer := openCodeV2BetaDB(t)
-	digest := func() string {
-		t.Helper()
-		metas, err := ListOpenCodeSessionMeta(t.Context(), path)
-		require.NoError(t, err)
-		require.NotEmpty(t, metas)
-		_, hash, _, err := openCodeSessionCompositeMtime(t.Context(), writer, path, metas[0].SessionID)
-		require.NoError(t, err)
-		require.Equal(t, metas[0].ChildDigest, hash)
-		return hash
-	}
-	before := digest()
-	_, err := writer.ExecContext(t.Context(), "UPDATE project SET time_updated = time_updated + 1000000")
-	require.NoError(t, err)
-	assert.Equal(t, before, digest())
-	_, err = writer.ExecContext(t.Context(), "UPDATE project SET worktree = '/workspace/renamed'")
-	require.NoError(t, err)
-	assert.NotEqual(t, before, digest())
-}
-
-func TestOpenCodeV2BetaWorkflow(t *testing.T) {
-	t.Parallel()
-	path, writer := openCodeV2BetaDB(t)
 
 	const id = "ses_f78f34fafffeIugr4PB2oXkVD0"
 	metas, err := ListOpenCodeSessionMeta(t.Context(), path)
@@ -103,6 +75,26 @@ func TestOpenCodeV2BetaWorkflow(t *testing.T) {
 	require.Len(t, shell.ResultEvents, 2)
 	assert.Equal(t, "errored", shell.ResultEvents[1].Status)
 	assert.Contains(t, shell.ResultEvents[1].Content, "Command exited with code 7.")
+
+	// Opening the project changes its timestamp, but only a move should
+	// change the digest in either discovery or a single-session lookup.
+	projectDigest := func() string {
+		t.Helper()
+		listed, err := ListOpenCodeSessionMeta(t.Context(), path)
+		require.NoError(t, err)
+		require.Len(t, listed, len(metas))
+		require.Equal(t, metas[0].SessionID, listed[0].SessionID)
+		_, hash, _, err := openCodeSessionCompositeMtime(t.Context(), writer, path, listed[0].SessionID)
+		require.NoError(t, err)
+		require.Equal(t, listed[0].ChildDigest, hash)
+		return hash
+	}
+	_, err = writer.ExecContext(t.Context(), "UPDATE project SET time_updated = time_updated + 1000000")
+	require.NoError(t, err)
+	assert.Equal(t, metas[0].ChildDigest, projectDigest())
+	_, err = writer.ExecContext(t.Context(), "UPDATE project SET worktree = '/workspace/renamed'")
+	require.NoError(t, err)
+	assert.NotEqual(t, metas[0].ChildDigest, projectDigest())
 
 	// Streaming finalization updates only the projection, not session metadata.
 	before, digest, composite, err := openCodeSessionCompositeMtime(t.Context(), writer, path, id)

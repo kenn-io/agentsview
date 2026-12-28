@@ -25,6 +25,9 @@ func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 				seedOpenCodeSQLiteTextSessions(t, oc, n, 1779012030000)
 				require.Equal(t, n, env.engine.SyncAll(t.Context(), nil).Synced)
 				before := openCodeLocalModifiedSnapshot(t, env.db, "opencode:ses00001")
+				if watcher {
+					oc.mustExec(t, "open project before editing", "UPDATE project SET time_updated = 1779015599000")
+				}
 				oc.updateSessionTime(t, "ses00000", 1779015630000)
 				oc.replaceTextContent(t, "ses00000", "changed prompt", "changed answer", 1779015600000)
 				engine := env.engine
@@ -100,14 +103,6 @@ func TestOpenCodeLaunchSkipsUnchangedSessions(t *testing.T) {
 	require.False(t, stats.Aborted)
 	assert.Zero(t, stats.Synced)
 	assert.Equal(t, 3, stats.Skipped)
-
-	oc.mustExec(t, "reopen project", "UPDATE project SET time_updated = 1779014000000")
-	oc.addMessage(t, "next", "ses00000", "user", 1779014001000)
-	oc.addTextPart(t, "part-next", "ses00000", "next", "next prompt", 1779014001000)
-	oc.updateSessionTime(t, "ses00000", 1779014001000)
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{oc.path}))
-	assert.Equal(t, 1, engine.LastSyncStats().Synced)
-	assertMessageContent(t, env.db, "opencode:ses00000", "prompt", "answer", "next prompt")
 }
 
 func TestOpenCodeWatcherPassDefersChildOnlyEditToFullDiscovery(t *testing.T) {
