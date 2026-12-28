@@ -616,3 +616,20 @@ func TestCodexForkRecoveredFullSourceStopsHydrating(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexForkEmptiedTranscript(t *testing.T) {
+	t.Parallel()
+	e, d, child, parent, meta := forkReviewEngine(t, 1<<30, parser.AgentCodex)
+	replay := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent", forkReviewTime), testjsonl.CodexMsgJSON("user", "parent prompt", forkReviewTime))
+	own := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", forkReviewTime), testjsonl.CodexMsgJSON("user", "child prompt", forkReviewTime))
+	header := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))
+	require.NoError(t, os.WriteFile(parent, []byte(header+replay), 0o600))
+	for _, content := range []string{meta + replay + own, meta + strings.Repeat(" ", 2000), meta} {
+		require.NoError(t, os.WriteFile(child, []byte(content), 0o600))
+		e.SyncAll(t.Context(), nil)
+		msgs, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+		assert.Equal(t, "child prompt", msgs[0].Content)
+	}
+}

@@ -1,4 +1,4 @@
-package sync
+package sync_test
 
 import (
 	"os"
@@ -8,14 +8,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestEmptiedTranscript(t *testing.T) {
 	t.Parallel()
-	const id = forkReviewChild
-	const ts = forkReviewTime
+	const id = "22222222-2222-4222-8222-222222222222"
+	const ts = "2026-09-01T10:00:00Z"
 	const claudePath = "project/" + id + ".jsonl"
 	const codexPath = "rollout-2026-09-01T11-00-00-" + id + ".jsonl"
 	claude := testjsonl.JoinJSONL(testjsonl.ClaudeEntryJSON("user", "old", ts, "u1", ""))
@@ -51,8 +54,8 @@ func TestEmptiedTranscript(t *testing.T) {
 			}
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			require.NoError(t, os.WriteFile(path, []byte(tc.initial), 0o600))
-			d := openTestDB(t)
-			e := NewEngine(ctx, d, EngineConfig{AgentDirs: dirs, Machine: "local", DisableFilesystemProjectDiscovery: true})
+			d := dbtest.OpenTestDB(t)
+			e := sync.NewEngine(ctx, d, sync.EngineConfig{AgentDirs: dirs, Machine: "local", DisableFilesystemProjectDiscovery: true})
 			t.Cleanup(e.Close)
 			require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
 			before, err := d.GetAllMessages(ctx, sid)
@@ -111,22 +114,5 @@ func TestEmptiedTranscript(t *testing.T) {
 			assert.Equal(t, "new", msgs[0].Content)
 			assert.Equal(t, "reply", msgs[1].Content)
 		})
-	}
-}
-
-func TestCodexForkEmptiedTranscript(t *testing.T) {
-	t.Parallel()
-	e, d, child, parent, meta := forkReviewEngine(t, 1<<30, parser.AgentCodex)
-	replay := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent", forkReviewTime), testjsonl.CodexMsgJSON("user", "parent prompt", forkReviewTime))
-	own := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", forkReviewTime), testjsonl.CodexMsgJSON("user", "child prompt", forkReviewTime))
-	header := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))
-	require.NoError(t, os.WriteFile(parent, []byte(header+replay), 0o600))
-	for _, content := range []string{meta + replay + own, meta + strings.Repeat(" ", 2000), meta} {
-		require.NoError(t, os.WriteFile(child, []byte(content), 0o600))
-		e.SyncAll(t.Context(), nil)
-		msgs, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
-		require.NoError(t, err)
-		require.Len(t, msgs, 1)
-		assert.Equal(t, "child prompt", msgs[0].Content)
 	}
 }
