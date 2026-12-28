@@ -93,13 +93,11 @@
       : m.header_actions_more_actions(),
   );
 
-  const themeLabel = $derived(
-    {
-      light: m.appearance_light(),
-      dark: m.appearance_dark(),
-      system: m.appearance_match_device(),
-    }[ui.themeMode],
-  );
+  const themeLabels = $derived({
+    light: m.appearance_light(),
+    dark: m.appearance_dark(),
+    system: m.appearance_match_device(),
+  });
 
   const frictionNavVisible = $derived(sync.serverVersion?.friction_readable === true);
 
@@ -375,8 +373,17 @@
                 <MonitorIcon size="14" />
               {/if}
             {/snippet}
-            {#snippet trailing()}<span class="menu-mode">{themeLabel}</span>{/snippet}
-            {m.appearance_theme()}
+            <!-- The choice shares the label's row so their baselines line up.
+                 All three choices take the same cell, so the widest one sets
+                 the menu's width whichever is current. -->
+            <span class="menu-choice-row">
+              {m.appearance_theme()}
+              <span class="menu-hint menu-choices">
+                {#each Object.entries(themeLabels) as [mode, label] (mode)}
+                  <span class:current={mode === ui.themeMode}>{label}</span>
+                {/each}
+              </span>
+            </span>
           </MenuItem>
           <MenuItem onselect={() => router.navigate("settings")}>
             {#snippet icon()}<SettingsIcon size="14" />{/snippet}
@@ -680,9 +687,25 @@
     color: var(--text-muted);
   }
 
-  .menu-mode {
-    font-size: var(--font-size-xs);
-    color: var(--text-muted);
+  .menu-choice-row {
+    display: flex;
+    flex: 1;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-7);
+  }
+
+  .menu-choices {
+    display: inline-grid;
+    justify-items: end;
+  }
+
+  .menu-choices > span {
+    grid-area: 1 / 1;
+  }
+
+  .menu-choices > span:not(.current) {
+    visibility: hidden;
   }
 
   .menu-key {

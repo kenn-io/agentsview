@@ -768,10 +768,16 @@ describe("AppHeader export actions", () => {
         ui.themeMode = mode;
       });
       ui.themeMode = "dark";
+      const choice = () => menuItem("Theme")!.querySelector(".current")?.textContent;
       await openMoreActions();
+      expect(choice()).toBe("Dark");
       menuItem("Theme")!.click();
       await tick();
       expect(ui.themeMode).toBe("system");
+      await openMoreActions();
+      expect(choice()).toBe("Match device");
+      menuItem("Theme")!.click();
+      await tick();
 
       await openMoreActions();
       menuItem("Settings")!.click();
