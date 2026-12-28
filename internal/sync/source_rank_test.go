@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 type sourceRankCountingFactory struct {
@@ -65,7 +66,7 @@ func TestOpenClawUnchangedSourcesSkipStoredRankLookup(t *testing.T) {
 				require.NoError(t, os.Rename(path, path+".deleted.2026-09-22T10-00-00.000Z"))
 			}
 			database := openTestDB(t)
-			factory, ok := parser.ProviderFactoryByType(parser.AgentOpenClaw)
+			factory, ok := providers.FactoryByType(parser.AgentOpenClaw)
 			require.True(t, ok)
 			lookups := 0
 			cfg := EngineConfig{
@@ -110,7 +111,7 @@ func TestStoredSourceRankUsesPhysicalPathsWhenAvailable(t *testing.T) {
 	older := newer.Add(-time.Hour)
 	require.NoError(t, os.Chtimes(stored, newer, newer))
 	require.NoError(t, os.Chtimes(candidatePath, older, older))
-	provider, ok := parser.NewProvider(parser.AgentOpenClaw, parser.ProviderConfig{Roots: []string{root, other}})
+	provider, ok := providers.New(parser.AgentOpenClaw, parser.ProviderConfig{Roots: []string{root, other}})
 	require.True(t, ok)
 	candidate, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{
 		StoredFilePath: candidatePath, PreferStoredSource: true,
@@ -164,7 +165,7 @@ func TestReconciliationMissingMemberSkipsStoredRankLookup(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	stored := writeSourceRankOpenClawSession(t, root, "missing", "saved question")
-	provider, ok := parser.NewProvider(parser.AgentOpenClaw, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentOpenClaw, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	require.NoError(t, os.Remove(stored))
 	lookups := 0

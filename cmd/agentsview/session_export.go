@@ -18,6 +18,12 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/hermes"
+	"go.kenn.io/agentsview/internal/parser/trae"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/kit/daemon"
 )
@@ -170,7 +176,7 @@ func writeSessionSource(
 				id,
 			)
 		}
-		if got, ok := parser.AiderRawIDAt(historyPath, idx); !ok || got != rawID {
+		if got, ok := aider.AiderRawIDAt(historyPath, idx); !ok || got != rawID {
 			if _, statErr := os.Stat(historyPath); statErr != nil {
 				if os.IsNotExist(statErr) {
 					return fmt.Errorf(
@@ -179,7 +185,7 @@ func writeSessionSource(
 				}
 				return statErr
 			}
-			resolved, found := parser.AiderVirtualPathForRawID(
+			resolved, found := aider.AiderVirtualPathForRawID(
 				historyPath, rawID,
 			)
 			if !found {
@@ -190,7 +196,7 @@ func writeSessionSource(
 			}
 			historyPath, idx, _ = parser.ParseAiderVirtualPath(resolved)
 		}
-		err := parser.WriteAiderRunMarkdown(
+		err := aider.WriteAiderRunMarkdown(
 			out, historyPath, idx,
 		)
 		if errors.Is(err, os.ErrNotExist) {
@@ -203,8 +209,8 @@ func writeSessionSource(
 	// A Visual Studio Copilot trace file holds spans for several
 	// conversations, so streaming the whole file would disclose
 	// unrelated conversations. Filter to the requested conversation.
-	if tracePath, conversationID, ok := parser.SplitVisualStudioCopilotVirtualPath(storedPath); ok {
-		err := parser.WriteVisualStudioCopilotConversationJSONL(
+	if tracePath, conversationID, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(storedPath); ok {
+		err := visualstudio.WriteVisualStudioCopilotConversationJSONL(
 			out, tracePath, conversationID,
 		)
 		if errors.Is(err, os.ErrNotExist) {
@@ -217,7 +223,7 @@ func writeSessionSource(
 	switch session.Agent {
 	case string(parser.AgentWindsurf):
 		if dbPath, sessionID, ok := parser.SplitWindsurfVirtualPath(storedPath); ok {
-			err := parser.WriteWindsurfSessionJSON(
+			err := windsurf.WriteWindsurfSessionJSON(
 				ctx, out, dbPath, sessionID,
 			)
 			if errors.Is(err, os.ErrNotExist) {
@@ -228,8 +234,8 @@ func writeSessionSource(
 			return err
 		}
 	case string(parser.AgentTrae):
-		if dbPath, sessionID, ok := parser.SplitTraeVirtualPath(storedPath); ok {
-			err := parser.WriteTraeSessionJSON(ctx,
+		if dbPath, sessionID, ok := trae.SplitTraeVirtualPath(storedPath); ok {
+			err := trae.WriteTraeSessionJSON(ctx,
 				out, dbPath, sessionID,
 			)
 			if errors.Is(err, os.ErrNotExist) {
@@ -257,7 +263,7 @@ func writeSessionSource(
 		// IDs are a separate namespace from Hermes, so falling back
 		// to Hermes roots could export an unrelated session that
 		// happens to share the raw ID.
-		err := parser.WriteHermesSessionJSONL(ctx,
+		err := hermes.WriteHermesSessionJSONL(ctx,
 			out,
 			storedPath,
 			agentDirs[agent],
@@ -278,7 +284,7 @@ func writeSessionSource(
 				"use `agentsview session messages %s --local` to read it", id, id,
 		)
 	}
-	path = parser.CodexCurrentRolloutPath(path)
+	path = codex.CodexCurrentRolloutPath(path)
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {

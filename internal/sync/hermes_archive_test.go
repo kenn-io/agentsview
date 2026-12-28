@@ -19,6 +19,8 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/hermes"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
 
@@ -78,7 +80,7 @@ func TestHermesProviderFingerprintAggregatesDirectTranscripts(t *testing.T) {
 
 	wantSize, wantMtime := hermesArchiveAggregateFileInfo(t, stateDB)
 
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 		Roots:   []string{filepath.Join(root, "sessions")},
 		Machine: "local",
 	})
@@ -106,7 +108,7 @@ func TestHermesProviderFingerprintChangesWhenTranscriptRemoved(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(transcriptPath), 0o755))
 	require.NoError(t, os.WriteFile(transcriptPath, []byte("{}\n{}\n"), 0o644))
 
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 		Roots:   []string{filepath.Join(root, "sessions")},
 		Machine: "local",
 	})
@@ -285,7 +287,7 @@ func TestProcessFileHermesArchiveSkipCacheUsesAggregateMtime(t *testing.T) {
 		},
 		Machine: "local",
 	})
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 		Roots: []string{filepath.Join(root, "sessions")},
 	})
 	require.True(t, ok)
@@ -511,7 +513,7 @@ func TestReconcileHermesStateMemberDetectsSameStatTranscriptRewrite(t *testing.T
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), nil, true))
 	assertMessages("original prompt", "Done.")
 
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 		Roots: []string{sessionsDir},
 	})
 	require.True(t, ok)
@@ -1432,11 +1434,11 @@ func TestHermesFingerprintSeedingDoesNotParseSiblingTranscripts(t *testing.T) {
 			t.Cleanup(engine.Close)
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 
-			before := parser.HermesTranscriptParses()
+			before := hermes.HermesTranscriptParses()
 			stats := engine.SyncAll(t.Context(), nil)
 			assert.Zero(t, stats.Synced, "an unchanged full sync must not resync any sibling")
 			assert.Zero(t, stats.Failed)
-			after := parser.HermesTranscriptParses()
+			after := hermes.HermesTranscriptParses()
 			assert.Zero(t, after-before,
 				"fingerprint-cache seeding must not decode any sibling transcript on an unchanged full sync")
 		})
@@ -1508,7 +1510,7 @@ func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 						(session_id, role, content, timestamp)
 						VALUES ('sibling', 'user', 'sibling message', 1778767310)`)
 
-					provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{archiveRoot}})
+					provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{archiveRoot}})
 					require.True(t, ok)
 					sources, err := provider.Discover(t.Context())
 					require.NoError(t, err)

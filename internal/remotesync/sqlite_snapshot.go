@@ -15,6 +15,7 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
 )
 
 const sqliteSnapshotBusyTimeoutMS = 5000
@@ -261,7 +262,7 @@ func sqliteSnapshotTargets(targets TargetSet) map[string]struct{} {
 // antigravitySummaryStores names each home's store, expanding a configured
 // parent folder to the homes it holds.
 func antigravitySummaryStores(roots []string, agent parser.AgentType) map[string]struct{} {
-	homes, err := parser.ExpandAntigravityRoots(agent, roots)
+	homes, err := antigravity.ExpandAntigravityRoots(agent, roots)
 	if err != nil {
 		log.Printf("%s summary stores: %v", agent, err)
 	}

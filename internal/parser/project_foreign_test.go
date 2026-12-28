@@ -38,10 +38,10 @@ func TestExtractProjectFromCwd_AutofsUnresolved_SkipsWalk(t *testing.T) {
 	autofsPrefixes = []string{"/home/"}
 	resetAutofsProbes()
 
-	orig := osStat
-	defer func() { osStat = orig }()
+	orig := OsStat
+	defer func() { OsStat = orig }()
 	var count atomic.Int64
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		count.Add(1)
 		return nil, os.ErrNotExist
 	}
@@ -67,10 +67,10 @@ func TestExtractProjectFromCwd_AutofsUnresolved_ProbeCached(t *testing.T) {
 	autofsPrefixes = []string{"/home/"}
 	resetAutofsProbes()
 
-	orig := osStat
-	defer func() { osStat = orig }()
+	orig := OsStat
+	defer func() { OsStat = orig }()
 	var count atomic.Int64
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		count.Add(1)
 		return nil, os.ErrNotExist
 	}
@@ -106,10 +106,10 @@ func TestExtractProjectFromCwd_AutofsResolved_Walks(t *testing.T) {
 	realInfo, err := os.Stat(realDir)
 	require.NoError(t, err)
 
-	orig := osStat
-	defer func() { osStat = orig }()
+	orig := OsStat
+	defer func() { OsStat = orig }()
 	var count atomic.Int64
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		count.Add(1)
 		if path == "/home/wes" {
 			return realInfo, nil
@@ -136,10 +136,10 @@ func TestExtractProjectFromCwd_NativePath_StillWalks(t *testing.T) {
 	autofsPrefixes = []string{"/home/"}
 	resetAutofsProbes()
 
-	orig := osStat
-	defer func() { osStat = orig }()
+	orig := OsStat
+	defer func() { OsStat = orig }()
 	var count atomic.Int64
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		count.Add(1)
 		return orig(path)
 	}
@@ -168,13 +168,13 @@ func TestExtractProjectFromCwd_HomePathWithoutAutofs_StillWalks(t *testing.T) {
 	realInfo, err := os.Stat(realDir)
 	require.NoError(t, err)
 
-	orig := osStat
-	origLstat := osLstat
-	defer func() { osStat = orig; osLstat = origLstat }()
+	orig := OsStat
+	origLstat := OsLstat
+	defer func() { OsStat = orig; OsLstat = origLstat }()
 	var count atomic.Int64
 	cwd := "/home/nobody-agentsview-test/code/example"
-	// The walk types .git candidates through osLstat and falls back to
-	// osStat elsewhere; count both so the assertion tracks the walk
+	// The walk types .git candidates through OsLstat and falls back to
+	// OsStat elsewhere; count both so the assertion tracks the walk
 	// regardless of which seam a level uses.
 	statFn := func(path string) (os.FileInfo, error) {
 		count.Add(1)
@@ -183,8 +183,8 @@ func TestExtractProjectFromCwd_HomePathWithoutAutofs_StillWalks(t *testing.T) {
 		}
 		return nil, os.ErrNotExist
 	}
-	osStat = statFn
-	osLstat = statFn
+	OsStat = statFn
+	OsLstat = statFn
 
 	_ = ExtractProjectFromCwdWithBranch(cwd, "")
 	assert.GreaterOrEqual(t, count.Load(), int64(2),
@@ -254,14 +254,14 @@ func TestExtractProjectFromCwd_AutofsConcurrent_SingleProbe(t *testing.T) {
 	autofsPrefixes = []string{"/home/"}
 	resetAutofsProbes()
 
-	// Hold osStat open so later callers have a chance to pile
+	// Hold OsStat open so later callers have a chance to pile
 	// up against the first one. Without single-flight all of
 	// them will issue their own stat before the cache populates.
 	release := make(chan struct{})
-	orig := osStat
-	defer func() { osStat = orig }()
+	orig := OsStat
+	defer func() { OsStat = orig }()
 	var count atomic.Int64
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		count.Add(1)
 		<-release
 		return nil, os.ErrNotExist
@@ -309,10 +309,10 @@ func TestExtractProjectFromCwd_AutofsProbe_TTLExpires(t *testing.T) {
 	current := time.Now()
 	nowFn = func() time.Time { return current }
 
-	orig := osStat
-	defer func() { osStat = orig }()
+	orig := OsStat
+	defer func() { OsStat = orig }()
 	var count atomic.Int64
-	osStat = func(path string) (os.FileInfo, error) {
+	OsStat = func(path string) (os.FileInfo, error) {
 		count.Add(1)
 		return nil, os.ErrNotExist
 	}

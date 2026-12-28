@@ -8,9 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 )
 
 // Claude Code records the running cost of a session many times. Each record
@@ -48,7 +49,7 @@ func TestClaudeAppendedCostStateUpdatesTotalWithoutFullParse(t *testing.T) {
 		total, err := env.db.GetSessionUsageTotal(t.Context(), "cost")
 		require.NoError(t, err)
 		require.NotNil(t, total, step.name)
-		assert.Equal(t, parser.ClaudeCostStateSource, total.Source, step.name)
+		assert.Equal(t, claude.ClaudeCostStateSource, total.Source, step.name)
 		assert.Equal(t, &money.Money{Microdollars: step.want}, total.Cost, step.name)
 		assert.Len(t, fetchMessages(t, env.db, "cost"), step.messages, step.name)
 	}

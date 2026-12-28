@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawderive"
 )
 
@@ -133,7 +134,7 @@ func TestRawProjectionRefreshesLinksWhenDialogueChanges(t *testing.T) {
 	path := filepath.Join(project, "portable.jsonl")
 	input := `{"type":"user","sessionId":"portable","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Review https://github.com/o/r/pull/1"},{"type":"thinking","thinking":"https://github.com/o/r/pull/2"}]}}` + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -178,7 +179,7 @@ func TestRawProjectionClaudeRecordedLinksKeepSharedSession(t *testing.T) {
 {"type":"pr-link","prUrl":"http://github.com/o/r/pull/7","prRepository":"o/r","prNumber":7}
 `
 	require.NoError(t, os.WriteFile(path, []byte(transcript), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

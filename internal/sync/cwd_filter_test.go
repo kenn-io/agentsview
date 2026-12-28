@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 type cwdFilterCase struct {
@@ -708,7 +709,7 @@ func TestStartupReconciliationRevokesRejectedBaselineBeforeVanishedRetry(t *test
 			fx.appendClaudeMessage(t, filteredPath, "changed")
 			fx.appendClaudeMessage(t, vanishedPath, "changed")
 			fx.engine.Close()
-			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			factory, ok := providers.FactoryByType(parser.AgentClaude)
 			require.True(t, ok)
 			fx.engine = NewEngine(t.Context(), fx.db, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {fx.claudeDir}},

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/sync"
 
 	"github.com/stretchr/testify/assert"
@@ -31,8 +32,8 @@ func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 					engine = newOpenCodeFamilySQLiteTestEngine(t, parser.AgentOpenCode, env.opencodeDir, env.db)
 					t.Cleanup(engine.Close)
 				}
-				scansBefore := parser.OpenCodeContainerChildScans()
-				lookupsBefore := parser.OpenCodeSessionChildLookups()
+				scansBefore := opencode.OpenCodeContainerChildScans()
+				lookupsBefore := opencode.OpenCodeSessionChildLookups()
 				var stats sync.SyncStats
 				switch mode {
 				case "streamed":
@@ -51,8 +52,8 @@ func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 				} else {
 					assert.Equal(t, n-1, stats.Skipped)
 				}
-				assert.Zero(t, parser.OpenCodeContainerChildScans()-scansBefore)
-				lookups := parser.OpenCodeSessionChildLookups() - lookupsBefore
+				assert.Zero(t, opencode.OpenCodeContainerChildScans()-scansBefore)
+				lookups := opencode.OpenCodeSessionChildLookups() - lookupsBefore
 				switch mode {
 				case "watcher":
 					watcherLookups[n] = lookups
@@ -65,11 +66,11 @@ func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 				assert.Equal(t, before, openCodeLocalModifiedSnapshot(t, env.db, "opencode:ses00001"))
 				assertMessageContent(t, env.db, "opencode:ses00001", "prompt", "answer")
 				if watcher {
-					lookupsBefore = parser.OpenCodeSessionChildLookups()
+					lookupsBefore = opencode.OpenCodeSessionChildLookups()
 					settled := engine.SyncAll(t.Context(), nil)
 					assert.Zero(t, settled.Synced)
 					assert.Equal(t, n, settled.Skipped)
-					assert.Zero(t, parser.OpenCodeSessionChildLookups()-lookupsBefore)
+					assert.Zero(t, opencode.OpenCodeSessionChildLookups()-lookupsBefore)
 				}
 			})
 		}
@@ -101,10 +102,10 @@ func TestOpenCodeWatcherPassDefersChildOnlyEditToFullDiscovery(t *testing.T) {
 			default:
 				oc.mustExec(t, "retitle below child timestamps", "UPDATE session SET title = ?, time_updated = ? WHERE id = ?", "renamed by watcher", 1779012040000, "probe")
 			}
-			scansBefore := parser.OpenCodeContainerChildScans()
-			lookupsBefore := parser.OpenCodeSessionChildLookups()
+			scansBefore := opencode.OpenCodeContainerChildScans()
+			lookupsBefore := opencode.OpenCodeSessionChildLookups()
 			require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{oc.path}))
-			assert.Zero(t, parser.OpenCodeContainerChildScans()-scansBefore)
+			assert.Zero(t, opencode.OpenCodeContainerChildScans()-scansBefore)
 			stats := env.engine.LastSyncStats()
 			if mode == "metadata below children" {
 				assert.Equal(t, 1, stats.Synced)
@@ -112,7 +113,7 @@ func TestOpenCodeWatcherPassDefersChildOnlyEditToFullDiscovery(t *testing.T) {
 				require.NotNil(t, name)
 				assert.Equal(t, "renamed by watcher", *name)
 			} else {
-				assert.Zero(t, parser.OpenCodeSessionChildLookups()-lookupsBefore)
+				assert.Zero(t, opencode.OpenCodeSessionChildLookups()-lookupsBefore)
 			}
 			assertMessageContent(t, env.db, "opencode:probe", "original prompt", "original answer")
 		})

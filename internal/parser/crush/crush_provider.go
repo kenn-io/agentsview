@@ -1,0 +1,750 @@
+package crush
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"maps"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"go.kenn.io/agentsview/internal/parser"
+)
+
+const crushRawProjectsDir = "projects"
+
+type crushChildRelationshipsCacheEntry struct {
+	mu       sync.Mutex
+	known    bool
+	state    parser.SQLiteContainerState
+	children map[string][]string
+}
+
+type crushChildRelationshipsCache struct {
+	mu      sync.Mutex
+	entries map[string]*crushChildRelationshipsCacheEntry
+}
+
+type crushProviderFactory struct {
+	def     parser.AgentDef
+	tracker *parser.SqliteChangeTracker
+}
+
+func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
+	return &crushProviderFactory{
+		def: parser.CloneAgentDef(def),
+		tracker: &parser.SqliteChangeTracker{
+			Agent: parser.AgentCrush, Open: openCrushDB, Schema: crushCursorSchema,
+		},
+	}
+}
+
+func (f *crushProviderFactory) Definition() parser.AgentDef {
+	return parser.CloneAgentDef(f.def)
+}
+
+func (f *crushProviderFactory) Capabilities() parser.Capabilities {
+	return parser.WithDBBackedRawCapture(crushProviderCapabilities())
+}
+
+func (f *crushProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	cfg = cfg.Clone()
+	originalRoots := make([]string, len(cfg.Roots))
+	copy(originalRoots, cfg.Roots)
+	expandedRoots, registryMapping, projectMapping, rootErr := normalizeCrushRoots(cfg.Roots)
+	maps.Copy(projectMapping, cfg.RawCaptureProjectDirs)
+	if cfg.StableSourceSnapshots {
+		// crush.db does not store the project path, so hosted snapshots recover
+		// it from the provider-owned logical manifest path.
+		for _, root := range expandedRoots {
+			if projectDir, ok := crushRawProjectDir(root); ok {
+				projectMapping[filepath.Clean(root)] = projectDir
+			}
+		}
+	}
+	cfg.Roots = expandedRoots
+	spec := crushProviderSpec(cfg.StableSourceSnapshots)
+	base := &parser.DBBackedProvider{
+		Def:     parser.CloneAgentDef(f.def),
+		Caps:    parser.WithDBBackedRawCapture(spec.Caps),
+		Config:  cfg,
+		Spec:    spec,
+		Sources: parser.NewDBBackedSourceSet(spec, cfg.Roots),
+	}
+	base.Sources.Tracker = f.tracker
+	base.Sources.StableSnapshot = cfg.StableSourceSnapshots
+	p := &crushProvider{
+		DBBackedProvider: base,
+		originalRoots:    originalRoots,
+		registryMapping:  registryMapping,
+		projectMapping:   projectMapping,
+		rootErr:          rootErr,
+		configuredRoot:   crushConfiguredRootByExpanded(originalRoots, registryMapping),
+	}
+	// Replace the parse closure to capture the project mapping so
+	// parseCrushSession can attribute sessions to the correct project
+	// when the data directory does not follow the default layout.
+	p.Spec.Parse = func(
+		ctx context.Context, dbPath, sessionID, machine string,
+	) ([]parser.ParseResult, error) {
+		sess, msgs, err := parseCrushSession(
+			ctx, dbPath, sessionID, machine,
+			cfg.StableSourceSnapshots, p.projectMapping,
+		)
+		if err != nil || sess == nil {
+			return nil, err
+		}
+		return []parser.ParseResult{{
+			Session:     *sess,
+			Messages:    msgs,
+			UsageEvents: sess.UsageEvents,
+		}}, nil
+	}
+	return p
+}
+
+type crushProvider struct {
+	*parser.DBBackedProvider
+	originalRoots   []string
+	registryMapping map[string][]string
+	projectMapping  map[string]string
+	rootErr         error
+	childCache      crushChildRelationshipsCache
+	// configuredRoot maps each expanded data directory back onto the
+	// configured registry, crush.db, or data-directory root that produced
+	// it, so source-machine mapping stays bound to the user's spelling.
+	configuredRoot map[string]string
+}
+
+// RawCaptureProjectPath returns project metadata that lives outside a raw
+// database. Other providers preserve their project metadata in the source.
+func RawCaptureProjectPath(provider parser.Provider, root string) (string, error) {
+	if p, ok := provider.(*crushProvider); ok {
+		if p.rootErr != nil {
+			return "", p.rootErr
+		}
+		return crushProjectDir(filepath.Join(root, parser.CrushDBName), p.projectMapping), nil
+	}
+	return "", nil
+}
+
+func crushRawCaptureEntryPath(projectDir string) string {
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(projectDir))
+	return crushRawProjectsDir + "/" + encoded + "/" + parser.CrushDBName
+}
+
+func crushRawProjectDir(dataDir string) (string, bool) {
+	if filepath.Base(filepath.Dir(dataDir)) != crushRawProjectsDir {
+		return "", false
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(filepath.Base(dataDir))
+	if err != nil || len(decoded) == 0 || !utf8.Valid(decoded) {
+		return "", false
+	}
+	return string(decoded), true
+}
+
+func (p *crushProvider) currentRawCaptureProvider() (*parser.DBBackedProvider, map[string]string) {
+	// Periodic raw-sync audits reuse one provider. Re-read projects.json so a
+	// project registered after startup enters the next bounded audit.
+	currentRoots, _, currentProjects, _ := normalizeCrushRoots(p.originalRoots)
+	roots, _, _, _ := normalizeCrushRoots(
+		append(append([]string(nil), p.Config.Roots...), currentRoots...),
+	)
+	projects := maps.Clone(p.projectMapping)
+	maps.Copy(projects, currentProjects)
+	base := *p.DBBackedProvider
+	base.Sources = parser.NewDBBackedSourceSet(p.Spec, roots)
+	return &base, projects
+}
+
+func (p *crushProvider) DiscoverRawCaptureSourcesEach(
+	ctx context.Context, yield func(parser.SourceRef) error,
+) (bool, error) {
+	provider, _ := p.currentRawCaptureProvider()
+	return provider.DiscoverRawCaptureSourcesEach(ctx, yield)
+}
+
+func (p *crushProvider) PlanRawCapture(
+	ctx context.Context, source parser.SourceRef,
+) (parser.RawCapturePlan, error) {
+	plan, err := p.DBBackedProvider.PlanRawCapture(ctx, source)
+	if err != nil {
+		return parser.RawCapturePlan{}, err
+	}
+	raw, ok := source.Opaque.(parser.DBBackedRawSource)
+	if !ok {
+		return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan("Crush project path unavailable")
+	}
+	_, projects := p.currentRawCaptureProvider()
+	plan.Entries[0].Path = crushRawCaptureEntryPath(
+		crushProjectDir(raw.DBPath, projects),
+	)
+	return plan, nil
+}
+
+// crushConfiguredRootByExpanded maps every expanded data directory onto the
+// configured root that produced it. Later originals do not overwrite earlier
+// ones: the first configured spelling wins when roots collapse together.
+func crushConfiguredRootByExpanded(
+	originalRoots []string, registryMapping map[string][]string,
+) map[string]string {
+	mapping := make(map[string]string, len(originalRoots))
+	add := func(expanded, original string) {
+		expanded = filepath.Clean(expanded)
+		original = filepath.Clean(original)
+		if expanded == "" || original == "" || expanded == "." || original == "." {
+			return
+		}
+		if _, ok := mapping[expanded]; !ok {
+			mapping[expanded] = original
+		}
+	}
+	for _, root := range originalRoots {
+		cleaned := filepath.Clean(root)
+		if cleaned == "" || cleaned == "." {
+			continue
+		}
+		physical := cleaned
+		if container, _, ok := parser.ParseVirtualSourcePath(physical); ok {
+			physical = container
+		}
+		if filepath.Base(physical) == parser.CrushDBName {
+			add(filepath.Dir(physical), cleaned)
+			continue
+		}
+		if dataDirs, ok := registryMapping[cleaned]; ok {
+			for _, dir := range dataDirs {
+				add(dir, cleaned)
+			}
+			continue
+		}
+		add(cleaned, cleaned)
+	}
+	return mapping
+}
+
+// withConfiguredRoot stamps the original configured root onto a source whose
+// expanded data directory came from a registry or crush.db spelling.
+func (p *crushProvider) withConfiguredRoot(source parser.SourceRef) parser.SourceRef {
+	if source.ConfiguredRoot != "" {
+		return source
+	}
+	src, ok := source.Opaque.(parser.DBBackedSource)
+	if !ok {
+		return source
+	}
+	if configured, ok := p.configuredRoot[src.Root]; ok {
+		source.ConfiguredRoot = configured
+	}
+	return source
+}
+
+func (p *crushProvider) withConfiguredRoots(sources []parser.SourceRef) []parser.SourceRef {
+	for i := range sources {
+		sources[i] = p.withConfiguredRoot(sources[i])
+	}
+	return sources
+}
+
+// ResolveReconciliationScopes expands registry roots to their per-project
+// data directories before scope resolution. The configured roots contain
+// only expanded data directories, so a request root that is a registry
+// directory would otherwise match no scope. A crush.db database-file root
+// or virtual member widens through the container topology onto the owning
+// data directory so virtual session members stay in the proof scope.
+// TraversalRoots are rewritten back onto the original configured spelling
+// so a scoped NewProvider reconstruction re-applies registry expansion,
+// project mapping, and configured-root machine attribution.
+func (p *crushProvider) ResolveReconciliationScopes(
+	_ context.Context, req parser.ReconciliationScopeRequest,
+) (parser.ReconciliationScopePlan, error) {
+	expanded := make([]string, 0, len(req.Roots))
+	for _, root := range req.Roots {
+		if dataDirs, ok := p.registryMapping[filepath.Clean(root)]; ok {
+			expanded = append(expanded, dataDirs...)
+			continue
+		}
+		expanded = append(expanded, root)
+	}
+	if err := parser.ValidateReconciliationScopeRoots(
+		p.Def.Type, p.Config.Roots, expanded,
+	); err != nil {
+		return parser.ReconciliationScopePlan{}, err
+	}
+	plan := parser.ContainerAwareReconciliationScopePlan(
+		p.Config.Roots, expanded, p.reconciliationContainer,
+	)
+	for i := range plan.Scopes {
+		plan.Scopes[i].TraversalRoots = p.withOriginalTraversalRoots(
+			plan.Scopes[i].TraversalRoots,
+		)
+	}
+	return plan, nil
+}
+
+// withOriginalTraversalRoots maps each expanded data directory back onto the
+// configured registry, crush.db, or data-directory root that produced it. A
+// registry traversal also includes all of its expanded data directories so
+// sibling projects discovered through the registry stay inside the declared
+// traversal boundary.
+func (p *crushProvider) withOriginalTraversalRoots(roots []string) []string {
+	out := make([]string, 0, len(roots))
+	seen := make(map[string]struct{}, len(roots))
+	appendRoot := func(root string) {
+		root = filepath.Clean(root)
+		if _, ok := seen[root]; ok {
+			return
+		}
+		seen[root] = struct{}{}
+		out = append(out, root)
+	}
+	for _, root := range roots {
+		if original, ok := p.configuredRoot[filepath.Clean(root)]; ok {
+			appendRoot(original)
+			for _, dataDir := range p.registryMapping[filepath.Clean(original)] {
+				appendRoot(dataDir)
+			}
+			continue
+		}
+		appendRoot(root)
+	}
+	return out
+}
+
+// reconciliationContainer maps a crush.db path or virtual member onto the
+// owning data directory, which is the spelling configured roots carry after
+// normalizeCrushRoots. Classification must not stat: a deleted database must
+// still resolve so its members remain reclaimable.
+func (p *crushProvider) reconciliationContainer(requested string) (string, bool) {
+	physical := requested
+	if container, _, ok := parser.ParseVirtualSourcePath(physical); ok {
+		physical = container
+	}
+	if filepath.Base(physical) != parser.CrushDBName {
+		return "", false
+	}
+	return filepath.Dir(physical), true
+}
+
+func (p *crushProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
+	sources, err := p.DBBackedProvider.Discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return p.withConfiguredRoots(sources), nil
+}
+
+func (p *crushProvider) DiscoverEach(
+	ctx context.Context, yield func(parser.SourceRef) error,
+) error {
+	return p.DBBackedProvider.DiscoverEach(ctx, func(source parser.SourceRef) error {
+		return yield(p.withConfiguredRoot(source))
+	})
+}
+
+func (p *crushProvider) SourcesForChangedPath(
+	ctx context.Context, req parser.ChangedPathRequest,
+) ([]parser.SourceRef, error) {
+	sources, err := p.DBBackedProvider.SourcesForChangedPath(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return p.withConfiguredRoots(sources), nil
+}
+
+func (p *crushProvider) FindSource(
+	ctx context.Context, req parser.FindSourceRequest,
+) (parser.SourceRef, bool, error) {
+	source, found, err := p.DBBackedProvider.FindSource(ctx, req)
+	if err != nil || !found {
+		return source, found, err
+	}
+	return p.withConfiguredRoot(source), true, nil
+}
+
+func (p *crushProvider) Fingerprint(
+	ctx context.Context, source parser.SourceRef,
+) (parser.SourceFingerprint, error) {
+	fingerprint, err := p.DBBackedProvider.Fingerprint(ctx, source)
+	if err != nil {
+		return parser.SourceFingerprint{}, err
+	}
+	src, ok := p.Sources.SourceFromRef(source)
+	if !ok || !parser.IsRegularFile(src.DBPath) {
+		return fingerprint, nil
+	}
+	hash, found, err := crushSessionFingerprint(
+		ctx, src.DBPath, src.SessionID, p.Config.StableSourceSnapshots,
+		&p.childCache,
+	)
+	if err != nil {
+		return parser.SourceFingerprint{}, err
+	}
+	if found {
+		hasher := sha256.New()
+		crushWriteFingerprintField(hasher, hash)
+		crushWriteFingerprintField(
+			hasher, crushProjectDir(src.DBPath, p.projectMapping),
+		)
+		fingerprint.Hash = hex.EncodeToString(hasher.Sum(nil))
+	}
+	return fingerprint, nil
+}
+
+func crushProviderCapabilities() parser.Capabilities {
+	source := parser.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
+	// Crush does not consume stored source hints; scheduling them would
+	// enumerate every session for each WAL event.
+	source.StoredSourceHints = parser.CapabilityUnsupported
+	source.ExplicitDeletionOnly = parser.CapabilitySupported
+	return parser.Capabilities{
+		Source: source,
+		Content: parser.ContentCapabilities{
+			FirstMessage:         parser.CapabilitySupported,
+			SessionName:          parser.CapabilitySupported,
+			Cwd:                  parser.CapabilitySupported,
+			Relationships:        parser.CapabilitySupported,
+			Thinking:             parser.CapabilitySupported,
+			ToolCalls:            parser.CapabilitySupported,
+			ToolResults:          parser.CapabilitySupported,
+			AggregateUsageEvents: parser.CapabilitySupported,
+			Model:                parser.CapabilitySupported,
+			StopReason:           parser.CapabilitySupported,
+		},
+		Sync: parser.ProviderSyncSemantics{
+			FingerprintHashInCacheKey:           true,
+			FingerprintHashRequiredForFreshness: true,
+		},
+	}
+}
+
+func crushProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
+	return parser.DBBackedProviderSpec{
+		Agent:  parser.AgentCrush,
+		DBName: parser.CrushDBName,
+		FindDB: crushDBPath,
+		StreamMeta: func(
+			ctx context.Context, dbPath string, yield func(parser.DBBackedSessionMeta) error,
+		) error {
+			return forEachCrushSessionMeta(ctx, dbPath, stableSnapshot, yield)
+		},
+		MetaForID: func(
+			ctx context.Context, dbPath, sessionID string,
+		) (parser.DBBackedSessionMeta, bool, error) {
+			return crushSessionMeta(ctx, dbPath, sessionID, stableSnapshot)
+		},
+		Parse: func(
+			ctx context.Context, dbPath, sessionID, machine string,
+		) ([]parser.ParseResult, error) {
+			sess, msgs, err := parseCrushSession(ctx, dbPath, sessionID, machine, stableSnapshot, nil)
+			if err != nil || sess == nil {
+				return nil, err
+			}
+			// The engine writes usage rows only from ParseResult
+			// .UsageEvents; the ParsedSession field feeds ID validation.
+			return []parser.ParseResult{{
+				Session:     *sess,
+				Messages:    msgs,
+				UsageEvents: sess.UsageEvents,
+			}}, nil
+		},
+		Caps: crushProviderCapabilities(),
+	}
+}
+
+// normalizeCrushRoots expands configured roots into per-project data
+// directories and returns the expanded roots alongside a mapping from
+// each original registry root to its expanded data directories. A root
+// is one of:
+//   - a directory directly holding crush.db (a <project>/.crush data dir)
+//   - the path to a crush.db file itself
+//   - a Crush data directory holding projects.json, whose listed data
+//     dirs are each expanded (deduplicated). An unreadable or empty registry
+//     leaves the root in place; read/decode errors also prevent a new backfill
+//     from treating unresolved registry roots as a complete selection.
+func normalizeCrushRoots(roots []string) ([]string, map[string][]string, map[string]string, error) {
+	cleaned := parser.CleanJSONLRoots(roots)
+	out := make([]string, 0, len(cleaned))
+	seen := make(map[string]struct{}, len(cleaned))
+	registryMapping := make(map[string][]string)
+	projectMapping := make(map[string]string)
+	var rootErr error
+	add := func(root string) {
+		if _, ok := seen[root]; ok {
+			return
+		}
+		seen[root] = struct{}{}
+		out = append(out, root)
+	}
+	for _, root := range cleaned {
+		root = filepath.Clean(root)
+		if root == "" || root == "." {
+			continue
+		}
+		if filepath.Base(root) == parser.CrushDBName {
+			add(filepath.Dir(root))
+			continue
+		}
+		if parser.IsRegularFile(filepath.Join(root, parser.CrushDBName)) {
+			add(root)
+			continue
+		}
+		expanded, mapping, err := readCrushProjects(filepath.Join(root, CrushProjectsFileName))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			rootErr = errors.Join(rootErr, err)
+		}
+		if len(expanded) == 0 {
+			add(root)
+			continue
+		}
+		registryMapping[root] = expanded
+		maps.Copy(projectMapping, mapping)
+		for _, dir := range expanded {
+			add(dir)
+		}
+	}
+	return out, registryMapping, projectMapping, rootErr
+}
+
+func crushDBPath(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	path := filepath.Join(dir, parser.CrushDBName)
+	if !parser.IsRegularFile(path) {
+		return ""
+	}
+	return path
+}
+
+// crushSessionFingerprint hashes the session row and every message row so a
+// same-second metadata or parts edit produces a fresh fingerprint even
+// though the store's second-resolution timestamps did not move.
+func crushSessionFingerprint(
+	ctx context.Context, dbPath, sessionID string, stableSnapshot bool,
+	childCache *crushChildRelationshipsCache,
+) (string, bool, error) {
+	db, err := openCrushDB(ctx, dbPath, stableSnapshot)
+	if err != nil {
+		return "", false, err
+	}
+	defer db.Close()
+	row, err := scanCrushSessionRow(db.QueryRowContext(
+		ctx, crushSessionSelect+" WHERE sessions.id = ?", sessionID,
+	))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("fingerprinting crush session %s: %w", sessionID, err)
+	}
+	hasher := sha256.New()
+	for _, value := range []string{
+		row.id, row.title, row.parentSessionID,
+		strconv.FormatInt(row.messageCount, 10),
+		strconv.FormatInt(row.promptTokens, 10),
+		strconv.FormatInt(row.completionTokens, 10),
+		strconv.FormatFloat(row.cost, 'g', -1, 64),
+		strconv.FormatInt(row.createdAt, 10),
+		strconv.FormatInt(row.updatedAt, 10),
+		strconv.FormatInt(row.maxMessageAt.Int64, 10),
+	} {
+		crushWriteFingerprintField(hasher, value)
+	}
+	messageColumns, err := crushTableColumns(ctx, db, "messages")
+	if err != nil {
+		return "", false, fmt.Errorf("fingerprinting crush messages: %w", err)
+	}
+	columns := []struct {
+		name    string
+		exists  bool
+		express string
+	}{
+		{"id", true, "id"},
+		{"session_id", true, "session_id"},
+		{"role", true, "COALESCE(role, '')"},
+		{"parts", true, "COALESCE(parts, '')"},
+		{"model", true, "COALESCE(model, '')"},
+		{"provider", messageColumns["provider"], "COALESCE(provider, '')"},
+		{"created_at", true, "CAST(COALESCE(created_at, 0) AS TEXT)"},
+		{"updated_at", messageColumns["updated_at"], "CAST(COALESCE(updated_at, 0) AS TEXT)"},
+		{"finished_at", messageColumns["finished_at"], "COALESCE(CAST(finished_at AS TEXT), '')"},
+		{"is_summary_message", messageColumns["is_summary_message"], "CAST(COALESCE(is_summary_message, 0) AS TEXT)"},
+	}
+	selectExprs := make([]string, 0, len(columns))
+	for _, col := range columns {
+		if col.exists {
+			selectExprs = append(selectExprs, col.express)
+		}
+	}
+	selectStmt := "SELECT " + strings.Join(selectExprs, ", ") +
+		" FROM messages WHERE session_id = ? ORDER BY rowid"
+	messageRows, err := db.QueryContext(ctx, selectStmt, sessionID)
+	if err != nil {
+		return "", false, fmt.Errorf("fingerprinting crush messages: %w", err)
+	}
+	defer messageRows.Close()
+	for messageRows.Next() {
+		values := make([]string, len(selectExprs))
+		destinations := make([]any, len(values))
+		for i := range values {
+			destinations[i] = &values[i]
+		}
+		if err := messageRows.Scan(destinations...); err != nil {
+			return "", false, fmt.Errorf("scanning crush fingerprint message: %w", err)
+		}
+		for _, value := range values {
+			crushWriteFingerprintField(hasher, value)
+		}
+	}
+	if err := messageRows.Err(); err != nil {
+		return "", false, err
+	}
+	children, err := crushChildSessionIDsCached(ctx, db, dbPath, childCache)
+	if err != nil {
+		return "", false, fmt.Errorf("fingerprinting crush child sessions: %w", err)
+	}
+	for _, childID := range children[sessionID] {
+		crushWriteFingerprintField(hasher, childID)
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), true, nil
+}
+
+// crushChildSessionIDsCached scans the unindexed parent relationship once and
+// reuses the grouped result until SQLiteContainerState proves the DB changed.
+func crushChildSessionIDsCached(
+	ctx context.Context, db *sql.DB, dbPath string,
+	cache *crushChildRelationshipsCache,
+) (map[string][]string, error) {
+	entry := cache.entry(dbPath)
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+
+	state, ok := parser.StatSQLiteContainerState(dbPath)
+	if !ok {
+		return loadCrushChildSessionIDs(ctx, db)
+	}
+	if entry.known && entry.state == state {
+		return entry.children, nil
+	}
+	children, err := loadCrushChildSessionIDs(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	after, unchanged := parser.StatSQLiteContainerState(dbPath)
+	if unchanged && after == state {
+		entry.known = true
+		entry.state = state
+		entry.children = children
+	} else {
+		entry.known = false
+		entry.children = nil
+	}
+	return children, nil
+}
+
+func (c *crushChildRelationshipsCache) entry(
+	dbPath string,
+) *crushChildRelationshipsCacheEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := filepath.Clean(dbPath)
+	if c.entries == nil {
+		c.entries = make(map[string]*crushChildRelationshipsCacheEntry)
+	}
+	entry := c.entries[key]
+	if entry == nil {
+		entry = &crushChildRelationshipsCacheEntry{}
+		c.entries[key] = entry
+	}
+	return entry
+}
+
+func loadCrushChildSessionIDs(
+	ctx context.Context, db *sql.DB,
+) (map[string][]string, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT parent_session_id, id
+		FROM sessions
+		WHERE parent_session_id IS NOT NULL
+		ORDER BY parent_session_id, id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	children := make(map[string][]string)
+	for rows.Next() {
+		var parentID, childID string
+		if err := rows.Scan(&parentID, &childID); err != nil {
+			return nil, err
+		}
+		if idx := strings.LastIndex(childID, "$$"); idx >= 0 && idx+2 < len(childID) {
+			children[parentID] = append(children[parentID], childID)
+		}
+	}
+	return children, rows.Err()
+}
+
+func crushWriteFingerprintField(hasher hash.Hash, value string) {
+	_, _ = hasher.Write([]byte(strconv.Itoa(len(value))))
+	_, _ = hasher.Write([]byte{':'})
+	_, _ = hasher.Write([]byte(value))
+}
+
+func crushCursorSchema(
+	ctx context.Context, db *sql.DB,
+) (int, []parser.SqliteCursorTable, error) {
+	version, err := crushSchemaVersion(ctx, db)
+	if err != nil {
+		return 0, nil, err
+	}
+	columns, err := crushTableColumns(ctx, db, "messages")
+	if err != nil {
+		return 0, nil, fmt.Errorf("inspecting crush messages columns: %w", err)
+	}
+	messageIdentity := "session_id || char(31) || COALESCE(role, '') || char(31) || " +
+		"COALESCE(created_at, 0)"
+	if columns["finished_at"] {
+		messageIdentity += " || char(31) || COALESCE(finished_at, '')"
+	}
+	return version, []parser.SqliteCursorTable{
+		{
+			Name: "sessions", RowID: "rowid", SessionID: "id",
+			Identity: "CAST(id AS TEXT)",
+		},
+		{
+			Name: "messages", RowID: "rowid", SessionID: "session_id",
+			Identity: messageIdentity,
+		},
+	}, nil
+}
+
+// crushSchemaVersion reads the vendored goose migration version so a
+// re-written or downgraded database invalidates stored cursors.
+func crushSchemaVersion(ctx context.Context, db *sql.DB) (int, error) {
+	hasVersion, err := crushTableExists(ctx, db, "goose_db_version")
+	if err != nil {
+		return 0, err
+	}
+	if !hasVersion {
+		return 0, nil
+	}
+	var version int
+	if err := db.QueryRowContext(
+		ctx, "SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version",
+	).Scan(&version); err != nil {
+		return 0, fmt.Errorf("reading crush schema version: %w", err)
+	}
+	return version, nil
+}

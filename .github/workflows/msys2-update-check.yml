@@ -44,7 +44,7 @@ jobs:
             skip: '^Test[A-P]'
           - name: Capture, Parser
             timeout: 38
-            package: ./internal/capture ./internal/parser
+            package: ./internal/capture ./internal/parser/...
           # The full database suite exceeds the per-package timeout on Windows.
           # Complementary filters run every test on exactly one runner.
           - name: Database A-M
@@ -134,7 +134,7 @@ jobs:
               'go.kenn.io/agentsview/internal/parser'
               'go.kenn.io/agentsview/internal/sync'
             )
-            $packages = $packages | Where-Object { $_ -notin $isolatedPackages }
+            $packages = $packages | Where-Object { $_ -notin $isolatedPackages -and $_ -notlike 'go.kenn.io/agentsview/internal/parser/*' }
           }
           go test -tags "fts5" $packages -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -v -count=1 -timeout=20m
         env:

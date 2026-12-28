@@ -13,10 +13,10 @@ import (
 	"sync"
 )
 
-// sqliteCursorTable describes producer-owned SQL, never user input. Each table
+// SqliteCursorTable describes producer-owned SQL, never user input. Each table
 // has an indexed integer cursor and an identity that detects tail-row reuse.
-type sqliteCursorTable struct {
-	name, rowID, identity, sessionID string
+type SqliteCursorTable struct {
+	Name, RowID, Identity, SessionID string
 }
 
 type sqliteRowCursor struct {
@@ -27,7 +27,7 @@ type sqliteRowCursor struct {
 type sqliteTrackedDatabase struct {
 	schemaVersion int
 	inode, device uint64
-	tables        []sqliteCursorTable
+	tables        []SqliteCursorTable
 	cursors       []sqliteRowCursor
 }
 
@@ -36,13 +36,13 @@ type sqliteDiscoveryWatermark struct {
 	state  sqliteTrackedDatabase
 }
 
-// sqliteChangeTracker retains only table tails per database. Inserts are
+// SqliteChangeTracker retains only table tails per database. Inserts are
 // delivered on watcher events; edits and deletions remain reconciliation's job.
 // The factory owns it so short-lived provider instances share the same cursors.
-type sqliteChangeTracker struct {
-	agent  AgentType
-	open   func(context.Context, string, bool) (*sql.DB, error)
-	schema func(context.Context, *sql.DB) (int, []sqliteCursorTable, error)
+type SqliteChangeTracker struct {
+	Agent  AgentType
+	Open   func(context.Context, string, bool) (*sql.DB, error)
+	Schema func(context.Context, *sql.DB) (int, []SqliteCursorTable, error)
 
 	mu      sync.Mutex
 	entries map[string]*sqliteTrackedDatabaseEntry
@@ -55,7 +55,7 @@ type sqliteTrackedDatabaseEntry struct {
 }
 
 // Each database has its own lock so a busy container cannot block other roots.
-func (t *sqliteChangeTracker) entry(dbPath string) *sqliteTrackedDatabaseEntry {
+func (t *SqliteChangeTracker) entry(dbPath string) *sqliteTrackedDatabaseEntry {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.entries == nil {
@@ -70,7 +70,7 @@ func (t *sqliteChangeTracker) entry(dbPath string) *sqliteTrackedDatabaseEntry {
 	return entry
 }
 
-func (t *sqliteChangeTracker) storeDiscoveryWatermarks(watermarks []sqliteDiscoveryWatermark) {
+func (t *SqliteChangeTracker) storeDiscoveryWatermarks(watermarks []sqliteDiscoveryWatermark) {
 	for _, watermark := range watermarks {
 		t.commit(watermark.dbPath, watermark.state)
 	}
@@ -78,7 +78,7 @@ func (t *sqliteChangeTracker) storeDiscoveryWatermarks(watermarks []sqliteDiscov
 
 // commit publishes a pre-enumeration snapshot only after enumeration succeeds.
 // An older discovery must not retreat cursors advanced by a concurrent watcher.
-func (t *sqliteChangeTracker) commit(dbPath string, state sqliteTrackedDatabase) {
+func (t *SqliteChangeTracker) commit(dbPath string, state sqliteTrackedDatabase) {
 	entry := t.entry(dbPath)
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
@@ -96,7 +96,7 @@ func (t *sqliteChangeTracker) commit(dbPath string, state sqliteTrackedDatabase)
 // changedSessionIDs returns cold for a new or replaced database. Its caller
 // must enumerate that container and commit the returned snapshot on success.
 // A retreated or rewritten table tail skips that table, not the other tables.
-func (t *sqliteChangeTracker) changedSessionIDs(
+func (t *SqliteChangeTracker) changedSessionIDs(
 	ctx context.Context, dbPath string, stableSnapshot bool,
 ) (ids []string, cold bool, snapshot sqliteTrackedDatabase, err error) {
 	entry := t.entry(dbPath)
@@ -104,9 +104,9 @@ func (t *sqliteChangeTracker) changedSessionIDs(
 	defer entry.mu.Unlock()
 	info, err := os.Stat(dbPath)
 	if err != nil {
-		return nil, false, sqliteTrackedDatabase{}, fmt.Errorf("stat %s sessions database: %w", t.agent, err)
+		return nil, false, sqliteTrackedDatabase{}, fmt.Errorf("stat %s sessions database: %w", t.Agent, err)
 	}
-	db, err := t.open(ctx, dbPath, stableSnapshot)
+	db, err := t.Open(ctx, dbPath, stableSnapshot)
 	if err != nil {
 		return nil, false, sqliteTrackedDatabase{}, err
 	}
@@ -148,14 +148,14 @@ func sqliteTrackedDatabaseReplaced(previous, current sqliteTrackedDatabase) bool
 		!slices.Equal(previous.tables, current.tables)
 }
 
-func (t *sqliteChangeTracker) read(
+func (t *SqliteChangeTracker) read(
 	ctx context.Context, dbPath string, stableSnapshot bool,
 ) (sqliteTrackedDatabase, error) {
 	info, err := os.Stat(dbPath)
 	if err != nil {
-		return sqliteTrackedDatabase{}, fmt.Errorf("stat %s sessions database: %w", t.agent, err)
+		return sqliteTrackedDatabase{}, fmt.Errorf("stat %s sessions database: %w", t.Agent, err)
 	}
-	db, err := t.open(ctx, dbPath, stableSnapshot)
+	db, err := t.Open(ctx, dbPath, stableSnapshot)
 	if err != nil {
 		return sqliteTrackedDatabase{}, err
 	}
@@ -163,31 +163,31 @@ func (t *sqliteChangeTracker) read(
 	return t.readFrom(ctx, db, info)
 }
 
-func (t *sqliteChangeTracker) readFrom(
+func (t *SqliteChangeTracker) readFrom(
 	ctx context.Context, db *sql.DB, info os.FileInfo,
 ) (sqliteTrackedDatabase, error) {
-	version, tables, err := t.schema(ctx, db)
+	version, tables, err := t.Schema(ctx, db)
 	if err != nil {
 		return sqliteTrackedDatabase{}, err
 	}
-	inode, device := sourceFileIdentity(info)
+	inode, device := SourceFileIdentity(info)
 	state := sqliteTrackedDatabase{
 		schemaVersion: version, inode: inode, device: device,
 		tables: tables, cursors: make([]sqliteRowCursor, len(tables)),
 	}
 	for i, table := range tables {
-		query := "SELECT " + table.rowID + ", " + table.identity + " FROM " + table.name +
-			" ORDER BY " + table.rowID + " DESC LIMIT 1"
+		query := "SELECT " + table.RowID + ", " + table.Identity + " FROM " + table.Name +
+			" ORDER BY " + table.RowID + " DESC LIMIT 1"
 		err := db.QueryRowContext(ctx, query).Scan(&state.cursors[i].id, &state.cursors[i].identity)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return sqliteTrackedDatabase{}, fmt.Errorf("reading latest %s %s row: %w", t.agent, table.name, err)
+			return sqliteTrackedDatabase{}, fmt.Errorf("reading latest %s %s row: %w", t.Agent, table.Name, err)
 		}
 	}
 	return state, nil
 }
 
-func (t *sqliteChangeTracker) cursorStillValid(
-	ctx context.Context, db *sql.DB, table sqliteCursorTable, previous, current sqliteRowCursor,
+func (t *SqliteChangeTracker) cursorStillValid(
+	ctx context.Context, db *sql.DB, table SqliteCursorTable, previous, current sqliteRowCursor,
 ) (bool, error) {
 	if current.id < previous.id {
 		return false, nil
@@ -195,32 +195,32 @@ func (t *sqliteChangeTracker) cursorStillValid(
 	if previous.id == 0 {
 		return true, nil
 	}
-	query := "SELECT " + table.identity + " FROM " + table.name + " WHERE " + table.rowID + " = ?"
+	query := "SELECT " + table.Identity + " FROM " + table.Name + " WHERE " + table.RowID + " = ?"
 	var identity string
 	err := db.QueryRowContext(ctx, query, previous.id).Scan(&identity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("reading %s %s cursor identity: %w", t.agent, table.name, err)
+		return false, fmt.Errorf("reading %s %s cursor identity: %w", t.Agent, table.Name, err)
 	}
 	return identity == previous.identity, nil
 }
 
-func (t *sqliteChangeTracker) listChangedSessionIDs(
-	ctx context.Context, db *sql.DB, table sqliteCursorTable, after int64, seen map[string]struct{},
+func (t *SqliteChangeTracker) listChangedSessionIDs(
+	ctx context.Context, db *sql.DB, table SqliteCursorTable, after int64, seen map[string]struct{},
 ) error {
-	query := "SELECT " + table.sessionID + " FROM " + table.name +
-		" WHERE " + table.rowID + " > ? ORDER BY " + table.rowID
+	query := "SELECT " + table.SessionID + " FROM " + table.Name +
+		" WHERE " + table.RowID + " > ? ORDER BY " + table.RowID
 	rows, err := db.QueryContext(ctx, query, after)
 	if err != nil {
-		return fmt.Errorf("listing changed %s sessions: %w", t.agent, err)
+		return fmt.Errorf("listing changed %s sessions: %w", t.Agent, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return fmt.Errorf("scanning changed %s session ID: %w", t.agent, err)
+			return fmt.Errorf("scanning changed %s session ID: %w", t.Agent, err)
 		}
 		if id = strings.TrimSpace(id); id != "" {
 			seen[id] = struct{}{}

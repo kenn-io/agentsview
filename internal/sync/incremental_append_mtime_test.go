@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -42,7 +44,7 @@ func TestCodexIncrementalAppendRequiresReplacementAfterFingerprintShrink(t *test
 	// Shrink after the fingerprint, while leaving the stored prefix intact.
 	require.NoError(t, os.Truncate(path, int64(len(initial)+len(firstAppend))))
 
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	source := parser.SourceRef{Provider: parser.AgentCodex, Key: path, DisplayPath: path, FingerprintKey: path}
 	result, applied := engine.tryProviderIncrementalAppend(ctx, provider, source,
@@ -79,7 +81,7 @@ func TestClaudeIncrementalAppendBoundsSidecarGrowth(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	provider = growingIncrementalProvider{Provider: provider, grow: func() {
 		require.NoError(t, os.WriteFile(sidecar, []byte(strings.Repeat("x", 2<<20)), 0o644))
@@ -129,7 +131,7 @@ func TestClaudePlainAppendDoesNotReserveSplitScanWindow(t *testing.T) {
 	require.NoError(t, err)
 	appendFile(t, path, testjsonl.ClaudeUserJSON(
 		strings.Repeat("x", 600<<10), "2024-01-01T10:00:02Z")+"\n")
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	source := parser.SourceRef{Provider: parser.AgentClaude, Key: path, DisplayPath: path, FingerprintKey: path}
 	result, applied := engine.tryProviderIncrementalAppend(ctx, provider, source,
@@ -159,7 +161,7 @@ func TestClaudeSplitScanDoesNotWaitWhenBudgetCannotExtend(t *testing.T) {
 	t.Cleanup(otherLease.Release)
 
 	lease, err := engine.reserveClaudeSplitScan(
-		appendLease, parser.ClaudeSplitScanWindow,
+		appendLease, claude.ClaudeSplitScanWindow,
 	)
 	require.ErrorIs(t, err, errSplitScanNoCapacity)
 	assert.Nil(t, lease)
@@ -225,7 +227,7 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 		return p
 	}
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentClaude,
 		parser.ProviderConfig{Roots: []string{root}, Machine: "local"},
 	)

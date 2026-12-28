@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
@@ -146,7 +147,7 @@ func TestCapturerClaudeLineageParentGrowthReusesFork(t *testing.T) {
 	forkPath := filepath.Join(project, "fork.jsonl")
 	require.NoError(t, os.WriteFile(parentPath, []byte(`{"type":"user","uuid":"u1","parentUuid":null,"message":{"content":"question"}}`+"\n"), 0o600))
 	require.NoError(t, os.WriteFile(forkPath, []byte(`{"type":"user","uuid":"u1","parentUuid":null,"sessionKind":"bg","message":{"content":"question"}}`+"\n"), 0o600))
-	provider, supported := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+	provider, supported := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, supported)
 	sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: forkPath})
 	require.NoError(t, err)
@@ -182,7 +183,7 @@ func TestCapturerEvenerLineageParentGrowthReusesFork(t *testing.T) {
 	require.NoError(t, os.WriteFile(parentPath, []byte("parent prefix\n"), 0o600))
 	require.NoError(t, os.WriteFile(forkPath, []byte("fork transcript\n"), 0o600))
 	require.NoError(t, os.WriteFile(metaPath, []byte(`{"id":"fork","parent_session_id":"parent","divergence_turn":2}`), 0o600))
-	provider, supported := parser.NewProvider(parser.AgentEvener, parser.ProviderConfig{Roots: []string{root}})
+	provider, supported := providers.New(parser.AgentEvener, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, supported)
 	source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{RawSessionID: "fork"})
 	require.NoError(t, err)
@@ -1792,7 +1793,7 @@ func TestCapturerSkipsDamagedAntigravityDatabase(t *testing.T) {
 	require.NoError(t, other.Close())
 	data[47] = 5 // SQLite supports schema formats 1 through 4.
 	require.NoError(t, os.WriteFile(unsupported, data, 0o600))
-	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	store, _ := openCapturerTestStore(t, 1<<20)
 	capturer := New(store)

@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -48,7 +48,7 @@ func downloadOptionalS3Object(uri, localPath string) (bool, error) {
 }
 
 func hydrateS3ClaudeSubagentMeta(sessionPath, sessionURI string) error {
-	metaURI, ok := parser.ClaudeS3SubagentMetaURI(sessionURI)
+	metaURI, ok := claude.ClaudeS3SubagentMetaURI(sessionURI)
 	if !ok {
 		return nil
 	}

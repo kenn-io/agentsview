@@ -14,50 +14,50 @@ import (
 // .jsonl.meta sidecar) is the first provider built on it; the other
 // sidecar-fingerprint providers (vibe, commandcode, ...) can follow.
 //
-// Like multiSessionContainerSourceSet, all agent-specific behavior is supplied
+// Like MultiSessionContainerSourceSet, all agent-specific behavior is supplied
 // through functional options (withFile*()), and the type implements SourceSet
 // so it plugs into NewSourceSetFactory. The composite/sidecar fingerprint
 // variance lives entirely inside each provider's WithFileFingerprint closure,
 // so the base stays agnostic about sidecars until a shared helper is warranted.
 
-// singleFileSource is the engine-visible Opaque payload for a single-file
+// SingleFileSource is the engine-visible Opaque payload for a single-file
 // source: one physical file under a configured root.
-type singleFileSource struct {
+type SingleFileSource struct {
 	Root string
 	Path string
 }
 
-// singleFileMatch is what discovery, classification, and lookup resolve to: the
+// SingleFileMatch is what discovery, classification, and lookup resolve to: the
 // canonical source path plus an optional project hint surfaced on the SourceRef.
-type singleFileMatch struct {
+type SingleFileMatch struct {
 	Path        string
 	ProjectHint string
 }
 
-func (m singleFileMatch) toSource(root string) singleFileSource {
-	return singleFileSource{Root: root, Path: m.Path}
+func (m SingleFileMatch) toSource(root string) SingleFileSource {
+	return SingleFileSource{Root: root, Path: m.Path}
 }
 
 type singleFileConfig struct {
 	// discoverFiles returns the source files under one root.
-	discoverFiles func(root string) []singleFileMatch
-	discoverEach  func(context.Context, string, func(singleFileMatch) error) error
+	discoverFiles func(root string) []SingleFileMatch
+	discoverEach  func(context.Context, string, func(SingleFileMatch) error) error
 	// watchRoots returns the provider WatchPlan roots for the configured roots.
 	watchRoots func(roots []string) []WatchRoot
 	// classifyPath maps a stored or changed path (including a sidecar event) to
 	// its source. allowMissing relaxes existence checks for changed-path
 	// tombstones.
-	classifyPath func(root, path string, allowMissing bool) (singleFileMatch, bool)
+	classifyPath func(root, path string, allowMissing bool) (SingleFileMatch, bool)
 	// findFile resolves a raw session ID to its source under one root.
-	findFile func(ctx context.Context, root, rawID string) (singleFileMatch, bool)
+	findFile func(ctx context.Context, root, rawID string) (SingleFileMatch, bool)
 	// fingerprint returns the source freshness fingerprint (Size/MTime/Hash);
 	// the base supplies the Key. Sidecar/composite folding lives here.
-	fingerprint func(ctx context.Context, src singleFileSource) (SourceFingerprint, error)
+	fingerprint func(ctx context.Context, src SingleFileSource) (SourceFingerprint, error)
 	// parseFile parses the single file into zero or more sessions plus the IDs
 	// of any sessions to exclude (remove). Empty results with no exclusions is a
 	// clean no-session. The full ParseRequest is passed so the closure can apply
 	// its own fingerprint stamping and project-hint fallback.
-	parseFile func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error)
+	parseFile func(ctx context.Context, src SingleFileSource, req ParseRequest) ([]ParseResult, []string, error)
 	// alwaysComplete reports the result set as complete even when parseFile
 	// yields nothing, instead of emitting SkipNoSession. Providers whose parse
 	// drives session removal through exclusions (cowork) set this.
@@ -72,13 +72,13 @@ type singleFileConfig struct {
 type SingleFileOption func(*singleFileConfig)
 
 func WithFileDiscovery(
-	fn func(root string) []singleFileMatch,
+	fn func(root string) []SingleFileMatch,
 ) SingleFileOption {
 	return func(c *singleFileConfig) { c.discoverFiles = fn }
 }
 
 func WithStreamingFileDiscovery(
-	fn func(context.Context, string, func(singleFileMatch) error) error,
+	fn func(context.Context, string, func(SingleFileMatch) error) error,
 ) SingleFileOption {
 	return func(c *singleFileConfig) { c.discoverEach = fn }
 }
@@ -90,25 +90,25 @@ func WithFileWatchRoots(
 }
 
 func WithFileChangedPathClassifier(
-	fn func(root, path string, allowMissing bool) (singleFileMatch, bool),
+	fn func(root, path string, allowMissing bool) (SingleFileMatch, bool),
 ) SingleFileOption {
 	return func(c *singleFileConfig) { c.classifyPath = fn }
 }
 
 func WithFileLookup(
-	fn func(ctx context.Context, root, rawID string) (singleFileMatch, bool),
+	fn func(ctx context.Context, root, rawID string) (SingleFileMatch, bool),
 ) SingleFileOption {
 	return func(c *singleFileConfig) { c.findFile = fn }
 }
 
 func WithFileFingerprint(
-	fn func(ctx context.Context, src singleFileSource) (SourceFingerprint, error),
+	fn func(ctx context.Context, src SingleFileSource) (SourceFingerprint, error),
 ) SingleFileOption {
 	return func(c *singleFileConfig) { c.fingerprint = fn }
 }
 
 func WithFileParse(
-	fn func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error),
+	fn func(ctx context.Context, src SingleFileSource, req ParseRequest) ([]ParseResult, []string, error),
 ) SingleFileOption {
 	return func(c *singleFileConfig) { c.parseFile = fn }
 }
@@ -135,7 +135,7 @@ func NewSingleFileSourceSet(
 	agent AgentType,
 	roots []string,
 	opts ...SingleFileOption,
-) singleFileSourceSet {
+) SingleFileSourceSet {
 	cfg := singleFileConfig{}
 	for _, opt := range opts {
 		opt(&cfg)
@@ -154,40 +154,40 @@ func NewSingleFileSourceSet(
 	case cfg.parseFile == nil:
 		panic("single-file source set: missing WithFileParse")
 	}
-	return singleFileSourceSet{
-		agent: agent,
-		roots: cleanJSONLRoots(roots),
+	return SingleFileSourceSet{
+		Agent: agent,
+		Roots: CleanJSONLRoots(roots),
 		cfg:   cfg,
 	}
 }
 
-type singleFileSourceSet struct {
-	agent AgentType
-	roots []string
+type SingleFileSourceSet struct {
+	Agent AgentType
+	Roots []string
 	cfg   singleFileConfig
 }
 
-var _ SourceSet = singleFileSourceSet{}
+var _ SourceSet = SingleFileSourceSet{}
 
-func (s singleFileSourceSet) Discover(
+func (s SingleFileSourceSet) Discover(
 	ctx context.Context,
 ) ([]SourceRef, error) {
-	return collectDiscoveredSources(ctx, s.DiscoverEach)
+	return CollectDiscoveredSources(ctx, s.DiscoverEach)
 }
 
-func (s singleFileSourceSet) DiscoverEach(
+func (s SingleFileSourceSet) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
-	for _, root := range s.roots {
+	for _, root := range s.Roots {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if s.cfg.discoverEach != nil {
-			if err := s.cfg.discoverEach(ctx, root, func(match singleFileMatch) error {
+			if err := s.cfg.discoverEach(ctx, root, func(match SingleFileMatch) error {
 				if match.Path == "" {
 					return nil
 				}
-				return yield(s.sourceRef(root, match))
+				return yield(s.SourceRef(root, match))
 			}); err != nil {
 				return err
 			}
@@ -197,7 +197,7 @@ func (s singleFileSourceSet) DiscoverEach(
 			if match.Path == "" {
 				continue
 			}
-			if err := yield(s.sourceRef(root, match)); err != nil {
+			if err := yield(s.SourceRef(root, match)); err != nil {
 				return err
 			}
 		}
@@ -205,32 +205,32 @@ func (s singleFileSourceSet) DiscoverEach(
 	return nil
 }
 
-func (s singleFileSourceSet) WatchPlan(
+func (s SingleFileSourceSet) WatchPlan(
 	context.Context,
 ) (WatchPlan, error) {
-	return WatchPlan{Roots: s.cfg.watchRoots(s.roots)}, nil
+	return WatchPlan{Roots: s.cfg.watchRoots(s.Roots)}, nil
 }
 
-func (s singleFileSourceSet) WatchRoots(
+func (s SingleFileSourceSet) WatchRoots(
 	ctx context.Context,
 ) ([]WatchRoot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return watchRootMetadata(s.cfg.watchRoots(s.roots)), nil
+	return WatchRootMetadata(s.cfg.watchRoots(s.Roots)), nil
 }
 
 // StoredSourceHintScopes implements StoredSourceHintScopeProvider for
 // single-file providers with the optional WithFileStoredSourceHintScope hook
 // (Cline). Sources without the hook return nothing so the engine keeps its
 // existing exact-file ownership scope.
-func (s singleFileSourceSet) StoredSourceHintScopes(
+func (s SingleFileSourceSet) StoredSourceHintScopes(
 	req ChangedPathRequest,
 ) []StoredSourceHintScope {
 	if s.cfg.storedSourceHintScope == nil {
 		return nil
 	}
-	for _, root := range s.roots {
+	for _, root := range s.Roots {
 		if scope, ok := s.cfg.storedSourceHintScope(root, req.Path); ok {
 			return []StoredSourceHintScope{scope}
 		}
@@ -238,39 +238,39 @@ func (s singleFileSourceSet) StoredSourceHintScopes(
 	return nil
 }
 
-func (s singleFileSourceSet) SourcesForChangedPath(
+func (s SingleFileSourceSet) SourcesForChangedPath(
 	ctx context.Context,
 	req ChangedPathRequest,
 ) ([]SourceRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	allowMissing := jsonlMissingPathFallbackAllowed(req)
+	allowMissing := JSONLMissingPathFallbackAllowed(req)
 	// A watch event may originate from a configured root or one of its watched
 	// subdirectories; resolve it back to the owning configured root before
 	// classifying, so per-subdir watches attribute correctly.
 	if req.WatchRoot != "" {
 		watchRoot := filepath.Clean(req.WatchRoot)
-		for _, configured := range s.roots {
-			if watchRoot == configured || samePath(watchRoot, configured) ||
-				pathUnderRoot(configured, watchRoot) {
+		for _, configured := range s.Roots {
+			if watchRoot == configured || SamePath(watchRoot, configured) ||
+				PathUnderRoot(configured, watchRoot) {
 				if match, ok := s.cfg.classifyPath(configured, req.Path, allowMissing); ok {
-					return []SourceRef{s.sourceRef(configured, match)}, nil
+					return []SourceRef{s.SourceRef(configured, match)}, nil
 				}
 				return nil, nil
 			}
 		}
 		return nil, nil
 	}
-	for _, root := range s.roots {
+	for _, root := range s.Roots {
 		if match, ok := s.cfg.classifyPath(root, req.Path, allowMissing); ok {
-			return []SourceRef{s.sourceRef(root, match)}, nil
+			return []SourceRef{s.SourceRef(root, match)}, nil
 		}
 	}
 	return nil, nil
 }
 
-func (s singleFileSourceSet) FindSource(
+func (s SingleFileSourceSet) FindSource(
 	ctx context.Context,
 	req FindSourceRequest,
 ) (SourceRef, bool, error) {
@@ -281,7 +281,7 @@ func (s singleFileSourceSet) FindSource(
 		if path == "" {
 			continue
 		}
-		for _, root := range s.roots {
+		for _, root := range s.Roots {
 			match, ok := s.cfg.classifyPath(root, path, false)
 			if !ok {
 				continue
@@ -289,47 +289,47 @@ func (s singleFileSourceSet) FindSource(
 			// classifyPath accepts a stored single-file path by shape, without
 			// confirming it still exists. A fresh-source lookup must not return a
 			// moved or deleted transcript: fall through to raw-ID re-resolution
-			// instead, mirroring the multiSessionContainerSourceSet.FindSource
+			// instead, mirroring the MultiSessionContainerSourceSet.FindSource
 			// freshness guard. Only RequireFreshSource gates this, so
 			// PreferStoredSource semantics for still-present paths are unchanged.
 			if req.RequireFreshSource && !IsRegularFile(match.Path) {
 				continue
 			}
-			return s.sourceRef(root, match), true, nil
+			return s.SourceRef(root, match), true, nil
 		}
 	}
 	if req.RawSessionID == "" {
 		return SourceRef{}, false, nil
 	}
-	for _, root := range s.roots {
+	for _, root := range s.Roots {
 		if err := ctx.Err(); err != nil {
 			return SourceRef{}, false, err
 		}
 		if match, ok := s.cfg.findFile(ctx, root, req.RawSessionID); ok {
-			return s.sourceRef(root, match), true, nil
+			return s.SourceRef(root, match), true, nil
 		}
 	}
 	return SourceRef{}, false, nil
 }
 
-func (s singleFileSourceSet) Fingerprint(
+func (s SingleFileSourceSet) Fingerprint(
 	ctx context.Context,
 	source SourceRef,
 ) (SourceFingerprint, error) {
 	if err := ctx.Err(); err != nil {
 		return SourceFingerprint{}, err
 	}
-	src, ok := s.sourceFromRef(source)
+	src, ok := s.SourceFromRef(source)
 	if !ok {
 		return SourceFingerprint{}, fmt.Errorf(
-			"%s source path unavailable", s.agent,
+			"%s source path unavailable", s.Agent,
 		)
 	}
 	fingerprint, err := s.cfg.fingerprint(ctx, src)
 	if err != nil {
 		return SourceFingerprint{}, err
 	}
-	fingerprint.Key = firstNonEmptyJSONLString(
+	fingerprint.Key = FirstNonEmptyJSONLString(
 		source.FingerprintKey, source.Key, src.Path,
 	)
 	return fingerprint, nil
@@ -339,16 +339,16 @@ func (s singleFileSourceSet) Fingerprint(
 // session. It satisfies the SourceSet interface; SourceSetProvider applies the
 // request/config machine fallback before calling in, so req.Machine is already
 // resolved here.
-func (s singleFileSourceSet) Parse(
+func (s SingleFileSourceSet) Parse(
 	ctx context.Context,
 	req ParseRequest,
 ) (ParseOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return ParseOutcome{}, err
 	}
-	src, ok := s.sourceFromRef(req.Source)
+	src, ok := s.SourceFromRef(req.Source)
 	if !ok {
-		return ParseOutcome{}, fmt.Errorf("%s source path unavailable", s.agent)
+		return ParseOutcome{}, fmt.Errorf("%s source path unavailable", s.Agent)
 	}
 	results, excluded, err := s.cfg.parseFile(ctx, src, req)
 	if err != nil {
@@ -363,7 +363,7 @@ func (s singleFileSourceSet) Parse(
 	out := make([]ParseResultOutcome, 0, len(results))
 	replace := len(results) > 0
 	for i := range results {
-		replace = replace && results[i].replacesStored
+		replace = replace && results[i].ReplacesStored
 		out = append(out, ParseResultOutcome{
 			Result:      results[i],
 			DataVersion: DataVersionCurrent,
@@ -377,11 +377,11 @@ func (s singleFileSourceSet) Parse(
 	}, nil
 }
 
-func (s singleFileSourceSet) sourceRef(
-	root string, match singleFileMatch,
+func (s SingleFileSourceSet) SourceRef(
+	root string, match SingleFileMatch,
 ) SourceRef {
 	return SourceRef{
-		Provider:       s.agent,
+		Provider:       s.Agent,
 		Key:            match.Path,
 		DisplayPath:    match.Path,
 		FingerprintKey: match.Path,
@@ -390,13 +390,13 @@ func (s singleFileSourceSet) sourceRef(
 	}
 }
 
-func (s singleFileSourceSet) sourceFromRef(
+func (s SingleFileSourceSet) SourceFromRef(
 	source SourceRef,
-) (singleFileSource, bool) {
+) (SingleFileSource, bool) {
 	switch src := source.Opaque.(type) {
-	case singleFileSource:
+	case SingleFileSource:
 		return src, src.Path != ""
-	case *singleFileSource:
+	case *SingleFileSource:
 		if src != nil && src.Path != "" {
 			return *src, true
 		}
@@ -407,13 +407,13 @@ func (s singleFileSourceSet) sourceFromRef(
 		if candidate == "" {
 			continue
 		}
-		for _, root := range s.roots {
+		for _, root := range s.Roots {
 			if match, ok := s.cfg.classifyPath(root, candidate, false); ok {
 				return match.toSource(root), true
 			}
 		}
 	}
-	return singleFileSource{}, false
+	return SingleFileSource{}, false
 }
 
 // NewSingleFileProviderFactory builds a ProviderFactory for a single-file
@@ -422,7 +422,7 @@ func (s singleFileSourceSet) sourceFromRef(
 func NewSingleFileProviderFactory(
 	def AgentDef,
 	caps Capabilities,
-	build func(cfg ProviderConfig) singleFileSourceSet,
+	build func(cfg ProviderConfig) SingleFileSourceSet,
 ) ProviderFactory {
 	return NewSourceSetFactory(
 		def, caps,
@@ -430,8 +430,8 @@ func NewSingleFileProviderFactory(
 	)
 }
 
-// pathUnderRoot reports whether candidate is root itself or nested under it.
-func pathUnderRoot(root, candidate string) bool {
-	_, ok := relUnder(filepath.Clean(root), filepath.Clean(candidate))
+// PathUnderRoot reports whether candidate is root itself or nested under it.
+func PathUnderRoot(root, candidate string) bool {
+	_, ok := RelUnder(filepath.Clean(root), filepath.Clean(candidate))
 	return ok
 }

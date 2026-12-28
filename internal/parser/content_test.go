@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -129,7 +130,7 @@ func TestRedactToolUseRenderingHandlesProviderRenderers(t *testing.T) {
 		{
 			name: "antigravity header", category: "Bash", tool: "run_command",
 			input: `{"CommandLine":"env | grep TOKEN"}`,
-			full:  formatToolHeader("Bash", agyToolDetail(antigravityToolCall("", "run_command", `{"CommandLine":"env | grep TOKEN"}`))),
+			full:  FormatToolHeader("Bash", AgyToolDetail(AntigravityToolCall("", "run_command", `{"CommandLine":"env | grep TOKEN"}`))),
 			want:  "[Bash: run_command]",
 		},
 		{
@@ -186,4 +187,11 @@ func TestReduceToolInputToPathsStable(t *testing.T) {
 	for range 20 {
 		assert.Equal(t, `{"dir_path":"src","file_path":"src/other.go","notebook_path":"notes.ipynb","path":"src/main.go"}`, reduceToolInputToPaths(input))
 	}
+}
+
+func TestToolUseBlockRefusesExcessiveNesting(t *testing.T) {
+	t.Parallel()
+	n := NestingCheckBytes/2 + 1
+	_, ok := toolUseBlock("exec_command", strings.Repeat("[", n)+strings.Repeat("]", n))
+	assert.False(t, ok)
 }

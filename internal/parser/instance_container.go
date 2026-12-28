@@ -135,7 +135,7 @@ func (s InstanceContainerSpec) IsContainer(root string) bool {
 // belongs directly to containerRoot rather than to a nested instance.
 func (s InstanceContainerSpec) InstanceRootForPath(containerRoot, changedPath string) (string, bool) {
 	cleanRoot := filepath.Clean(containerRoot)
-	rel, ok := relUnder(cleanRoot, filepath.Clean(changedPath))
+	rel, ok := RelUnder(cleanRoot, filepath.Clean(changedPath))
 	if !ok {
 		return "", false
 	}

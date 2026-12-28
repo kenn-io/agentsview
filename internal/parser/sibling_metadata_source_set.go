@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 )
 
-// siblingMetadataFileInfo preserves the legacy companion behavior: a symlink
+// SiblingMetadataFileInfo preserves the legacy companion behavior: a symlink
 // to a regular companion is followed. Providers that require strict symlink
-// rejection must use siblingMetadataFileInfoStrict instead.
-func siblingMetadataFileInfo(path string) (os.FileInfo, error) {
+// rejection must use SiblingMetadataFileInfoStrict instead.
+func SiblingMetadataFileInfo(path string) (os.FileInfo, error) {
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -24,10 +24,10 @@ func siblingMetadataFileInfo(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
-// siblingMetadataFileInfoStrict inspects the directory entry itself and never
+// SiblingMetadataFileInfoStrict inspects the directory entry itself and never
 // follows a symlink. It is used by providers whose companion files are part of
 // a security-sensitive source boundary.
-func siblingMetadataFileInfoStrict(path string) (os.FileInfo, error) {
+func SiblingMetadataFileInfoStrict(path string) (os.FileInfo, error) {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -41,16 +41,16 @@ func siblingMetadataFileInfoStrict(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
-// addSiblingMetadataFingerprintPart folds a source or companion file's name,
+// AddSiblingMetadataFingerprintPart folds a source or companion file's name,
 // size, mtime, and content hash into the fingerprint hasher.
-func addSiblingMetadataFingerprintPart(
+func AddSiblingMetadataFingerprintPart(
 	ctx context.Context,
 	h interface{ Write([]byte) (int, error) },
 	label string,
 	path string,
 	info os.FileInfo,
 ) error {
-	hash, err := hashJSONLSourceFileContext(ctx, path)
+	hash, err := HashJSONLSourceFileContext(ctx, path)
 	if err != nil {
 		return err
 	}

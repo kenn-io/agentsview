@@ -8,8 +8,8 @@ import "context"
 // SourceSetFactory builds those providers from an AgentDef + Capabilities + a
 // per-config constructor.
 //
-// The point is that a base such as multiSessionContainerSourceSet (or
-// singleFileSourceSet) implements SourceSet once and reuses this factory and
+// The point is that a base such as MultiSessionContainerSourceSet (or
+// SingleFileSourceSet) implements SourceSet once and reuses this factory and
 // this delegating provider, instead of each base re-hand-rolling the
 // Definition/Capabilities/NewProvider factory and the six forwarding provider
 // methods. Provider-level concerns that every provider shares -- folding the
@@ -52,19 +52,19 @@ type SourceSet interface {
 // (unsupported) until a base opts in.
 type SourceSetProvider struct {
 	ProviderBase
-	sources SourceSet
+	Sources SourceSet
 }
 
 var _ StreamingDiscoverer = (*SourceSetProvider)(nil)
 
 func (p *SourceSetProvider) Discover(ctx context.Context) ([]SourceRef, error) {
-	return p.sources.Discover(ctx)
+	return p.Sources.Discover(ctx)
 }
 
 func (p *SourceSetProvider) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
-	discoverer, ok := p.sources.(StreamingDiscoverer)
+	discoverer, ok := p.Sources.(StreamingDiscoverer)
 	if !ok {
 		return UnsupportedProviderFeatureError{
 			Provider: p.Def.Type,
@@ -78,40 +78,40 @@ func (p *SourceSetProvider) DiscoverEach(
 func (p *SourceSetProvider) DiscoverScopesEach(
 	ctx context.Context, scopes []ReconciliationScope, yield func(SourceRef) error,
 ) error {
-	if scoped, ok := p.sources.(ScopedStreamingDiscoverer); ok {
+	if scoped, ok := p.Sources.(ScopedStreamingDiscoverer); ok {
 		return scoped.DiscoverScopesEach(ctx, scopes, yield)
 	}
 	return UnsupportedProviderFeatureError{Provider: p.Def.Type, Feature: ProviderFeatureScopedDiscovery}
 }
 
 func (p *SourceSetProvider) WatchPlan(ctx context.Context) (WatchPlan, error) {
-	return p.sources.WatchPlan(ctx)
+	return p.Sources.WatchPlan(ctx)
 }
 
 func (p *SourceSetProvider) WatchRoots(
 	ctx context.Context,
 ) ([]WatchRoot, error) {
-	if planner, ok := p.sources.(WatchRootPlanner); ok {
+	if planner, ok := p.Sources.(WatchRootPlanner); ok {
 		return planner.WatchRoots(ctx)
 	}
-	plan, err := p.sources.WatchPlan(ctx)
+	plan, err := p.Sources.WatchPlan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return watchRootMetadata(plan.Roots), nil
+	return WatchRootMetadata(plan.Roots), nil
 }
 
 func (p *SourceSetProvider) SourcesForChangedPath(
 	ctx context.Context,
 	req ChangedPathRequest,
 ) ([]SourceRef, error) {
-	return p.sources.SourcesForChangedPath(ctx, req)
+	return p.Sources.SourcesForChangedPath(ctx, req)
 }
 
 func (p *SourceSetProvider) ChangedPathRelevance(
 	ctx context.Context, req ChangedPathRequest,
 ) (ChangedPathRelevance, error) {
-	resolver, ok := p.sources.(ChangedPathRelevanceProvider)
+	resolver, ok := p.Sources.(ChangedPathRelevanceProvider)
 	if !ok {
 		return ChangedPathUnclassified, nil
 	}
@@ -134,7 +134,7 @@ type reconciliationContainerTopologyProvider interface {
 func (p *SourceSetProvider) ResolveReconciliationScopes(
 	ctx context.Context, req ReconciliationScopeRequest,
 ) (ReconciliationScopePlan, error) {
-	topology, ok := p.sources.(reconciliationContainerTopologyProvider)
+	topology, ok := p.Sources.(reconciliationContainerTopologyProvider)
 	if !ok {
 		return p.ProviderBase.ResolveReconciliationScopes(ctx, req)
 	}
@@ -143,7 +143,7 @@ func (p *SourceSetProvider) ResolveReconciliationScopes(
 	); err != nil {
 		return ReconciliationScopePlan{}, err
 	}
-	return containerAwareReconciliationScopePlan(
+	return ContainerAwareReconciliationScopePlan(
 		p.Config.Roots, req.Roots, topology.ReconciliationContainer,
 	), nil
 }
@@ -151,7 +151,7 @@ func (p *SourceSetProvider) ResolveReconciliationScopes(
 func (p *SourceSetProvider) StoredSourceHintScopes(
 	req ChangedPathRequest,
 ) []StoredSourceHintScope {
-	resolver, ok := p.sources.(StoredSourceHintScopeProvider)
+	resolver, ok := p.Sources.(StoredSourceHintScopeProvider)
 	if !ok {
 		return nil
 	}
@@ -161,7 +161,7 @@ func (p *SourceSetProvider) StoredSourceHintScopes(
 func (p *SourceSetProvider) StoredMemberFreshnessContainer(
 	path string,
 ) (string, bool) {
-	resolver, ok := p.sources.(StoredMemberFreshnessContainerResolver)
+	resolver, ok := p.Sources.(StoredMemberFreshnessContainerResolver)
 	if !ok {
 		return "", false
 	}
@@ -172,7 +172,7 @@ func (p *SourceSetProvider) FindSource(
 	ctx context.Context,
 	req FindSourceRequest,
 ) (SourceRef, bool, error) {
-	return p.sources.FindSource(
+	return p.Sources.FindSource(
 		ctx, ProviderFindRequestWithRawSessionID(p.Def, req),
 	)
 }
@@ -181,15 +181,15 @@ func (p *SourceSetProvider) Fingerprint(
 	ctx context.Context,
 	source SourceRef,
 ) (SourceFingerprint, error) {
-	return p.sources.Fingerprint(ctx, source)
+	return p.Sources.Fingerprint(ctx, source)
 }
 
 func (p *SourceSetProvider) Parse(
 	ctx context.Context,
 	req ParseRequest,
 ) (ParseOutcome, error) {
-	req.Machine = firstNonEmptyJSONLString(req.Machine, p.Config.Machine)
-	return p.sources.Parse(ctx, req)
+	req.Machine = FirstNonEmptyJSONLString(req.Machine, p.Config.Machine)
+	return p.Sources.Parse(ctx, req)
 }
 
 // ParseEach parses req through p and passes every result to yield in order.
@@ -202,8 +202,8 @@ func ParseEach(
 	yield func(ParseResultOutcome) error,
 ) (ParseOutcome, error) {
 	if sp, ok := p.(*SourceSetProvider); ok {
-		if streaming, ok := sp.sources.(multiSessionStreamingSourceSet); ok {
-			req.Machine = firstNonEmptyJSONLString(req.Machine, sp.Config.Machine)
+		if streaming, ok := sp.Sources.(multiSessionStreamingSourceSet); ok {
+			req.Machine = FirstNonEmptyJSONLString(req.Machine, sp.Config.Machine)
 			return streaming.parseEach(ctx, req, yield)
 		}
 	}
@@ -223,7 +223,7 @@ func ParseEach(
 func (p *SourceSetProvider) SourceForReconciliation(
 	ctx context.Context, path, project string,
 ) (SourceRef, bool, error) {
-	resolver, ok := p.sources.(ReconciliationSourceResolver)
+	resolver, ok := p.Sources.(ReconciliationSourceResolver)
 	if !ok {
 		return SourceRef{}, false, nil
 	}
@@ -233,7 +233,7 @@ func (p *SourceSetProvider) SourceForReconciliation(
 func (p *SourceSetProvider) SourceForReconciliationWithState(
 	ctx context.Context, path, project string, state ReconciliationSourceState,
 ) (SourceRef, bool, error) {
-	resolver, ok := p.sources.(ReconciliationSourceStateResolver)
+	resolver, ok := p.Sources.(ReconciliationSourceStateResolver)
 	if !ok {
 		return p.SourceForReconciliation(ctx, path, project)
 	}
@@ -243,7 +243,7 @@ func (p *SourceSetProvider) SourceForReconciliationWithState(
 func (p *SourceSetProvider) ReconciliationSourceState(ctx context.Context,
 	source SourceRef,
 ) (ReconciliationSourceState, bool) {
-	provider, ok := p.sources.(ReconciliationSourceStateProvider)
+	provider, ok := p.Sources.(ReconciliationSourceStateProvider)
 	if !ok {
 		return ReconciliationSourceState{}, false
 	}
@@ -253,7 +253,7 @@ func (p *SourceSetProvider) ReconciliationSourceState(ctx context.Context,
 func (p *SourceSetProvider) ApplyReconciliationSourceState(ctx context.Context,
 	source *SourceRef, state ReconciliationSourceState,
 ) error {
-	provider, ok := p.sources.(ReconciliationSourceStateProvider)
+	provider, ok := p.Sources.(ReconciliationSourceStateProvider)
 	if !ok {
 		if state.Version == 0 {
 			return nil
@@ -268,7 +268,7 @@ func (p *SourceSetProvider) ApplyReconciliationSourceState(ctx context.Context,
 func (p *SourceSetProvider) ReconciliationMemberIdentity(
 	fullSessionID string,
 ) string {
-	resolver, ok := p.sources.(ReconciliationMemberIdentityResolver)
+	resolver, ok := p.Sources.(ReconciliationMemberIdentityResolver)
 	if !ok {
 		return ""
 	}
@@ -278,7 +278,7 @@ func (p *SourceSetProvider) ReconciliationMemberIdentity(
 func (p *SourceSetProvider) PersistentArchiveSource(
 	path string, fullSessionID string,
 ) (string, bool) {
-	resolver, ok := p.sources.(PersistentArchiveSourceResolver)
+	resolver, ok := p.Sources.(PersistentArchiveSourceResolver)
 	if !ok {
 		return "", false
 	}
@@ -301,7 +301,7 @@ func (p *SourceSetProvider) PersistentArchiveSource(
 // (Claude, Codex, Roocode, ...) and the engine should keep using the
 // existing size/mtime composite freshness path.
 func (p *SourceSetProvider) ComputeMultiFileStatHash(chatPath string) uint64 {
-	hasher, ok := p.sources.(MultiFileStatHasher)
+	hasher, ok := p.Sources.(MultiFileStatHasher)
 	if !ok {
 		return 0
 	}
@@ -329,14 +329,14 @@ func NewSourceSetFactory(
 ) ProviderFactory {
 	caps.Source.StreamingDiscovery = CapabilitySupported
 	return SourceSetFactory{
-		def:   cloneAgentDef(def),
+		def:   CloneAgentDef(def),
 		caps:  withWatchRootPlanningCapability(caps),
 		build: build,
 	}
 }
 
 func (f SourceSetFactory) Definition() AgentDef {
-	return cloneAgentDef(f.def)
+	return CloneAgentDef(f.def)
 }
 
 func (f SourceSetFactory) Capabilities() Capabilities {
@@ -357,9 +357,9 @@ func (f SourceSetFactory) NewProvider(cfg ProviderConfig) Provider {
 		caps.Source.StoredSourceHints = CapabilityUnsupported
 	}
 	return &SourceSetProvider{
-		Def:     cloneAgentDef(f.def),
+		Def:     CloneAgentDef(f.def),
 		Caps:    caps,
 		Config:  cfg,
-		sources: sources,
+		Sources: sources,
 	}
 }

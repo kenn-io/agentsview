@@ -8,7 +8,7 @@ env:
   # Go build cache across checkouts and worktrees.
   GOFLAGS: -trimpath
 
-# Scheduled fuzz exploration of every fuzz target in internal/parser:
+# Scheduled fuzz exploration of every fuzz target below internal/parser:
 # one FuzzProvider<Name> target per session provider, plus the
 # Antigravity wire-walk targets (GitHub #648). Every CI run already
 # replays the committed seed corpus through plain `go test`; this
@@ -55,7 +55,9 @@ jobs:
           FUZZTIME: ${{ github.event.inputs.fuzztime || '2m' }}
           FUZZ_SHARDS: "8"
         run: |
-          targets=$(grep -ho '^func Fuzz[A-Za-z0-9_]*' internal/parser/*_test.go | cut -c6- | sort | tr '\n' ' ')
+          # Each target is <package directory>:<function>.
+          targets=$(grep -ro --include='*_test.go' '^func Fuzz[A-Za-z0-9_]*' internal/parser |
+            sed 's|/[^/]*:func |:|' | sort | tr '\n' ' ')
           export FUZZ_TARGETS="$targets"
           cat > "$RUNNER_TEMP/fuzz-budget.go" <<'GO'
           package main
@@ -164,10 +166,11 @@ jobs:
           status=0
           for i in "${!targets[@]}"; do
             (( i % shards == SHARD )) || continue
-            target=${targets[$i]}
+            package=${targets[$i]%:*}
+            target=${targets[$i]#*:}
             echo "::group::$target"
             if ! go test -tags "fts5" -run "^${target}\$" -fuzz "^${target}\$" \
-              -fuzztime "$FUZZTIME" ./internal/parser/; then
+              -fuzztime "$FUZZTIME" "./$package"; then
               echo "::error::$target found a failing input"
               status=1
             fi
@@ -191,5 +194,5 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: fuzz-failures-shard-${{ matrix.shard }}
-          path: internal/parser/testdata/fuzz/
+          path: internal/parser/**/testdata/fuzz/
           if-no-files-found: ignore

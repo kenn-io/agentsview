@@ -9,7 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/volumeid"
 )
 
-func sourceFileIdentity(info os.FileInfo) (inode, device uint64) {
+func SourceFileIdentity(info os.FileInfo) (inode, device uint64) {
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
 		return stat.Ino, volumeid.Stable(stat.Dev)
 	}

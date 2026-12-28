@@ -16,6 +16,11 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/shelley"
+	"go.kenn.io/agentsview/internal/parser/zed"
 )
 
 // pdBaseSession returns a stored/prepared session pair that compares
@@ -1915,11 +1920,11 @@ func TestParseDiffCodexTranscriptChangedRecomputesConsumedSize(t *testing.T) {
 func TestParseDiffSourceReliableForRaced(t *testing.T) {
 	// Each virtual-path constructor is paired with a basename its parser
 	// accepts; stripVirtualSourceSuffix only recognizes the real shapes.
-	kiroPath := parser.KiroSQLiteVirtualPath(
+	kiroPath := kiro.KiroSQLiteVirtualPath(
 		"/data/data.sqlite3", "kiro_sess",
 	)
-	zedPath := parser.ZedSQLiteVirtualPath("/data/threads.db", "zed_thread")
-	shelleyPath := parser.ShelleyVirtualPath(
+	zedPath := zed.ZedSQLiteVirtualPath("/data/threads.db", "zed_thread")
+	shelleyPath := shelley.ShelleyVirtualPath(
 		"/data/shelley.db", "shelley_conv",
 	)
 	vsCopilotPath := parser.VisualStudioCopilotVirtualPath(
@@ -1947,7 +1952,7 @@ func TestParseDiffSourceReliableForRaced(t *testing.T) {
 		{
 			name:  "aider virtual run-index path is unreliable",
 			agent: parser.AgentAider,
-			path:  parser.AiderVirtualPath("/repo/.aider.chat.history.md", 3),
+			path:  aider.AiderVirtualPath("/repo/.aider.chat.history.md", 3),
 			want:  false,
 		},
 		{
@@ -2146,8 +2151,8 @@ func TestParseDiffPresenceSweepSkipsIncompleteProviderResults(t *testing.T) {
 func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
 	t.Parallel()
 	dbPath := "/tmp/opencode.db"
-	firstPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
-	secondPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
+	firstPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
+	secondPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
 	first := &db.Session{
 		ID:          "opencode:ses_one",
 		Agent:       string(parser.AgentOpenCode),
@@ -2268,8 +2273,8 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 	t.Parallel()
 	dbPath := "/tmp/opencode.db"
-	firstPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
-	secondPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
+	firstPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
+	secondPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
 	first := &db.Session{
 		ID:          "opencode:ses_one",
 		Agent:       string(parser.AgentOpenCode),
@@ -2330,8 +2335,8 @@ func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 func TestParseDiffProviderVirtualSQLiteLimitUsesExactSource(t *testing.T) {
 	t.Parallel()
 	dbPath := "/tmp/opencode.db"
-	firstPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
-	secondPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
+	firstPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
+	secondPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
 	_, cutPaths, limited := sortAndLimitParseDiffFiles(t.Context(),
 		[]parser.DiscoveredFile{
 			{Path: firstPath, Agent: parser.AgentOpenCode},

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 func TestTranscriptContains(t *testing.T) {
@@ -50,7 +51,7 @@ func TestTranscriptContains(t *testing.T) {
 	codexTranscript := filepath.Join(root, ".codex", "sessions", "2026", "01", "rollout.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(codexTranscript), 0o700))
 	require.NoError(t, os.WriteFile(codexTranscript, []byte(`{"message":"ordinary"}`), 0o600))
-	codexIndex := parser.CodexSessionIndexPath(codexTranscript)
+	codexIndex := codex.CodexSessionIndexPath(codexTranscript)
 	require.NoError(t, os.WriteFile(codexIndex, []byte(`{"id":"session","title":"sidecar-only-marker"}`), 0o600))
 	codexRunTranscript := filepath.Join(root, ".codex-run-v1-test", "sessions", "2026", "01", "02", "rollout-2026-01-02T03-04-05-019eb791-cf7d-75c1-8439-9ed74c1229e1.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(codexRunTranscript), 0o700))

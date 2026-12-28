@@ -12,16 +12,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestJSONLSourceSetDiscoverRecursiveStableSources(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	writeSourceFile(t, filepath.Join(root, "b.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "a.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "nested", "c.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "nested", "ignored.txt"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "nested", "upper.JSONL"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "b.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "a.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "c.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "ignored.txt"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "upper.JSONL"), "{}\n")
 
 	roots := []string{root}
 	sources := NewJSONLSourceSet(AgentCodex, roots,
@@ -47,8 +48,8 @@ func TestJSONLSourceSetDiscoverRecursiveStableSources(t *testing.T) {
 		"a.jsonl",
 		"b.jsonl",
 		"nested/c.jsonl",
-	}, sourceKeys(discovered))
-	assert.Equal(t, []string{"", "", "nested"}, sourceProjects(discovered))
+	}, refKeys(discovered))
+	assert.Equal(t, []string{"", "", "nested"}, refProjects(discovered))
 	for _, source := range discovered {
 		assert.Equal(t, AgentCodex, source.Provider)
 		assert.Equal(t, source.DisplayPath, source.FingerprintKey)
@@ -60,7 +61,7 @@ func TestJSONLSourceSetDiscoverRecursiveStableSources(t *testing.T) {
 func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T) {
 	t.Run("configured root is not a directory", func(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "root.jsonl")
-		writeSourceFile(t, root, "{}\n")
+		testkit.WriteSourceFile(t, root, "{}\n")
 		set := NewJSONLSourceSet(AgentCodex, []string{root})
 
 		err := set.DiscoverEach(t.Context(), func(SourceRef) error { return nil })
@@ -74,7 +75,7 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 		require.NoError(t, os.Symlink(
 			filepath.Join(root, "missing-target"), filepath.Join(root, "a-broken.jsonl"),
 		))
-		writeSourceFile(t, filepath.Join(root, "z-healthy.jsonl"), "{}\n")
+		testkit.WriteSourceFile(t, filepath.Join(root, "z-healthy.jsonl"), "{}\n")
 		set := NewJSONLSourceSet(
 			AgentCodex, []string{root}, WithFollowSymlinkFiles(),
 		)
@@ -101,7 +102,7 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 			t.Skipf("symlink not supported: %v", err)
 		}
 		require.NoError(t, os.RemoveAll(target))
-		writeSourceFile(t, filepath.Join(root, "z-healthy.jsonl"), "{}\n")
+		testkit.WriteSourceFile(t, filepath.Join(root, "z-healthy.jsonl"), "{}\n")
 		// No exported option follows directory symlinks without also
 		// following file symlinks, whose own stat failure would mask
 		// the directory-descent path under test; build the
@@ -125,12 +126,12 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 	t.Run("entry info race continues healthy sibling", func(t *testing.T) {
 		root := t.TempDir()
 		healthy := filepath.Join(root, "z-healthy.jsonl")
-		writeSourceFile(t, healthy, "{}\n")
-		ctx := withStreamingDirectoryReader(t.Context(), func(
+		testkit.WriteSourceFile(t, healthy, "{}\n")
+		ctx := WithStreamingDirectoryReader(t.Context(), func(
 			_ context.Context, _ string, yield func(os.DirEntry) error,
 		) error {
-			if err := yield(failingInfoDirEntry{
-				name: "a-vanished.jsonl", err: os.ErrNotExist,
+			if err := yield(testkit.FailingInfoDirEntry{
+				Entry: "a-vanished.jsonl", Err: os.ErrNotExist,
 			}); err != nil {
 				return err
 			}
@@ -159,12 +160,12 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 		nested := filepath.Join(root, "a-nested")
 		require.NoError(t, os.Mkdir(nested, 0o755))
 		healthy := filepath.Join(root, "z-healthy.jsonl")
-		writeSourceFile(t, healthy, "{}\n")
+		testkit.WriteSourceFile(t, healthy, "{}\n")
 		injected := errors.New("nested directory read failed")
-		ctx := withStreamingDirectoryReader(t.Context(), func(
+		ctx := WithStreamingDirectoryReader(t.Context(), func(
 			ctx context.Context, dir string, yield func(os.DirEntry) error,
 		) error {
-			if samePath(dir, nested) {
+			if SamePath(dir, nested) {
 				return injected
 			}
 			entries, err := os.ReadDir(dir)
@@ -194,8 +195,8 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 
 	t.Run("yield error aborts immediately", func(t *testing.T) {
 		root := t.TempDir()
-		writeSourceFile(t, filepath.Join(root, "a.jsonl"), "{}\n")
-		writeSourceFile(t, filepath.Join(root, "b.jsonl"), "{}\n")
+		testkit.WriteSourceFile(t, filepath.Join(root, "a.jsonl"), "{}\n")
+		testkit.WriteSourceFile(t, filepath.Join(root, "b.jsonl"), "{}\n")
 		set := NewJSONLSourceSet(AgentCodex, []string{root})
 		injected := errors.New("stop consumer")
 		calls := 0
@@ -210,21 +211,11 @@ func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T)
 	})
 }
 
-type failingInfoDirEntry struct {
-	name string
-	err  error
-}
-
-func (entry failingInfoDirEntry) Name() string               { return entry.name }
-func (failingInfoDirEntry) IsDir() bool                      { return false }
-func (failingInfoDirEntry) Type() os.FileMode                { return 0 }
-func (entry failingInfoDirEntry) Info() (os.FileInfo, error) { return nil, entry.err }
-
 func TestJSONLScopedDiscoveryRetainsConfiguredSourceIdentity(t *testing.T) {
 	root := t.TempDir()
 	requested := filepath.Join(root, "project", "child")
 	path := filepath.Join(requested, "session.jsonl")
-	writeSourceFile(t, path, "{}\n")
+	testkit.WriteSourceFile(t, path, "{}\n")
 	unrelated := filepath.Join(root, "unrelated")
 	require.NoError(t, os.Mkdir(unrelated, 0o755))
 	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(unrelated, "broken")); err != nil {
@@ -253,7 +244,7 @@ func TestJSONLScopedDiscoveryRetainsConfiguredSourceIdentity(t *testing.T) {
 func TestJSONLScopedDiscoveryPreservesSymlinkPolicy(t *testing.T) {
 	root := t.TempDir()
 	target := t.TempDir()
-	writeSourceFile(t, filepath.Join(target, "session.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(target, "session.jsonl"), "{}\n")
 	link := filepath.Join(root, "linked")
 	file := filepath.Join(root, "copy.jsonl")
 	if err := os.Symlink(target, link); err != nil {
@@ -292,10 +283,10 @@ func TestJSONLScopedDiscoveryPreservesSymlinkPolicy(t *testing.T) {
 func TestJSONLSourceSetShallowDiscoveryAndFilters(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	writeSourceFile(t, filepath.Join(root, "keep.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "keep.ndjson"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "drop.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "nested", "skip.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "keep.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "keep.ndjson"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "drop.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "skip.jsonl"), "{}\n")
 
 	sources := NewJSONLSourceSet(AgentGptme, []string{root},
 		WithExtensions(".jsonl", ".ndjson"),
@@ -310,7 +301,7 @@ func TestJSONLSourceSetShallowDiscoveryAndFilters(t *testing.T) {
 	assert.Equal(t, []string{
 		filepath.Join(root, "keep.jsonl"),
 		filepath.Join(root, "keep.ndjson"),
-	}, sourceDisplayPaths(discovered))
+	}, refPaths(discovered))
 }
 
 func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
@@ -318,8 +309,8 @@ func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "nested", "session-1.jsonl")
 	content := "{\"role\":\"user\"}\n"
-	writeSourceFile(t, path, content)
-	writeSourceFile(t, filepath.Join(root, "nested", "notes.txt"), "{}\n")
+	testkit.WriteSourceFile(t, path, content)
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "notes.txt"), "{}\n")
 
 	sources := NewJSONLSourceSet(AgentCodex, []string{root},
 		WithRecursive(),
@@ -511,8 +502,8 @@ func TestJSONLSourceSetDescendPathPrunesSources(t *testing.T) {
 	root := t.TempDir()
 	keepPath := filepath.Join(root, "keep", "session.jsonl")
 	skipPath := filepath.Join(root, "skip", "session.jsonl")
-	writeSourceFile(t, keepPath, "{}\n")
-	writeSourceFile(t, skipPath, "{}\n")
+	testkit.WriteSourceFile(t, keepPath, "{}\n")
+	testkit.WriteSourceFile(t, skipPath, "{}\n")
 
 	sources := NewJSONLSourceSet(AgentCodex, []string{root},
 		WithRecursive(),
@@ -551,8 +542,8 @@ func TestJSONLSourceSetDuplicateKeysKeepFirstConfiguredRoot(t *testing.T) {
 	secondRoot := t.TempDir()
 	firstPath := filepath.Join(firstRoot, "session.jsonl")
 	secondPath := filepath.Join(secondRoot, "session.jsonl")
-	writeSourceFile(t, firstPath, "{}\n")
-	writeSourceFile(t, secondPath, "{}\n")
+	testkit.WriteSourceFile(t, firstPath, "{}\n")
+	testkit.WriteSourceFile(t, secondPath, "{}\n")
 
 	sources := NewJSONLSourceSet(AgentCodex, []string{firstRoot, secondRoot},
 		WithKey(func(_, path string) string {
@@ -589,7 +580,7 @@ func TestJSONLSourceSetFindSourceNormalizesRawSessionID(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-1.jsonl")
-	writeSourceFile(t, path, "{}\n")
+	testkit.WriteSourceFile(t, path, "{}\n")
 
 	// LookupIDValid rejects the raw, un-normalized form, so a lookup only
 	// succeeds when RawSessionIDForLookup runs before the validity gate and
@@ -649,43 +640,12 @@ func TestJSONLSourceSetMissingRootAndInvalidLookupAreNoops(t *testing.T) {
 	assert.Empty(t, found)
 }
 
-func writeSourceFile(tb testing.TB, path, content string) {
-	tb.Helper()
-
-	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(tb, os.WriteFile(path, []byte(content), 0o644))
-}
-
 func mustRelSlash(t *testing.T, root, path string) string {
 	t.Helper()
 
 	rel, err := filepath.Rel(root, path)
 	require.NoError(t, err)
 	return filepath.ToSlash(rel)
-}
-
-func sourceKeys(sources []SourceRef) []string {
-	keys := make([]string, 0, len(sources))
-	for _, source := range sources {
-		keys = append(keys, source.Key)
-	}
-	return keys
-}
-
-func sourceProjects(sources []SourceRef) []string {
-	projects := make([]string, 0, len(sources))
-	for _, source := range sources {
-		projects = append(projects, source.ProjectHint)
-	}
-	return projects
-}
-
-func sourceDisplayPaths(sources []SourceRef) []string {
-	paths := make([]string, 0, len(sources))
-	for _, source := range sources {
-		paths = append(paths, source.DisplayPath)
-	}
-	return paths
 }
 
 func TestCleanJSONLRootsPreservesS3Scheme(t *testing.T) {
@@ -727,7 +687,7 @@ func TestCleanJSONLRootsPreservesS3Scheme(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// filepath.Clean would collapse "s3://" to "s3:/", which defeats the
 			// HasPrefix("s3://") checks that route discovery to the object store.
-			assert.Equal(t, tt.want, cleanJSONLRoots(tt.roots))
+			assert.Equal(t, tt.want, CleanJSONLRoots(tt.roots))
 		})
 	}
 }

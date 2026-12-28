@@ -65,14 +65,14 @@ func NewPRLink(
 	}, true
 }
 
-// prLinkCollector deduplicates links by URL, keeping first-appearance
+// PRLinkCollector deduplicates links by URL, keeping first-appearance
 // order.
-type prLinkCollector struct {
+type PRLinkCollector struct {
 	links []PRLink
 	seen  map[string]struct{}
 }
 
-func (c *prLinkCollector) add(link PRLink) {
+func (c *PRLinkCollector) Add(link PRLink) {
 	if _, ok := c.seen[link.URL]; ok {
 		return
 	}
@@ -83,22 +83,22 @@ func (c *prLinkCollector) add(link PRLink) {
 	c.links = append(c.links, link)
 }
 
-func (c *prLinkCollector) result() []PRLink {
+func (c *PRLinkCollector) Result() []PRLink {
 	if len(c.links) == 0 {
 		return nil
 	}
 	return c.links
 }
 
-// mergePRLinks combines link lists with the collector's deduplication.
-func mergePRLinks(lists ...[]PRLink) []PRLink {
-	var c prLinkCollector
+// MergePRLinks combines link lists with the collector's deduplication.
+func MergePRLinks(lists ...[]PRLink) []PRLink {
+	var c PRLinkCollector
 	for _, list := range lists {
 		for _, link := range list {
-			c.add(link)
+			c.Add(link)
 		}
 	}
-	return c.result()
+	return c.Result()
 }
 
 // CombinePRLinks combines links to the same pull request for display and search.
@@ -135,7 +135,7 @@ func PromptPRLinksContext(ctx context.Context, text string) ([]PRLink, error) {
 	if !strings.Contains(text, "://") {
 		return nil, nil
 	}
-	var links prLinkCollector
+	var links PRLinkCollector
 	for pos := 0; pos < len(text); {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -232,7 +232,7 @@ func PromptPRLinksContext(ctx context.Context, text string) ([]PRLink, error) {
 			u.Path = routePath
 			u.RawPath, u.RawQuery, u.Fragment = "", "", ""
 			if link, ok := NewPRLink(u.String(), repository, n); ok {
-				links.add(link)
+				links.Add(link)
 			}
 		}
 		if pos < len(text) {
@@ -240,7 +240,7 @@ func PromptPRLinksContext(ctx context.Context, text string) ([]PRLink, error) {
 			pos += n
 		}
 	}
-	return CombinePRLinks(links.result()), nil
+	return CombinePRLinks(links.Result()), nil
 }
 
 // promptPRRoute finds the pull or merge request route in a prompt URL path.

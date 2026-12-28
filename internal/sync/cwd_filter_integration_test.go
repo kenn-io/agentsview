@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -163,7 +164,7 @@ func TestSyncEngineCursorCwdPrefixFilterAndProjectIdentity(t *testing.T) {
 	allowedID := "cursor:11111111-2222-4333-8444-555555555555"
 	assertSessionState(t, env.db, allowedID, func(sess *db.Session) {
 		assert.Equal(t, matchingWorkspace, sess.Cwd)
-		assert.Equal(t, parser.DecodeCursorProjectDir(matchingDir), sess.Project)
+		assert.Equal(t, cursor.DecodeCursorProjectDir(matchingDir), sess.Project)
 	})
 	for _, id := range []string{
 		"cursor:22222222-3333-4444-8555-666666666666",
@@ -224,7 +225,7 @@ func TestSyncEngineCursorIssue1418ShapeRetainsMatchingSession(t *testing.T) {
 		"the exact issue shape must not receive an invented cwd")
 	assertSessionState(t, env.db, "cursor:"+authoritativeSessionID, func(sess *db.Session) {
 		assert.Equal(t, workspace, sess.Cwd)
-		assert.Equal(t, parser.DecodeCursorProjectDir(projectDir), sess.Project)
+		assert.Equal(t, cursor.DecodeCursorProjectDir(projectDir), sess.Project)
 	})
 }
 
@@ -391,7 +392,7 @@ func TestSyncEngineCursorCwdConsumerPaths(t *testing.T) {
 	})
 
 	t.Run("snapshot candidate keeps Cursor cwd", func(t *testing.T) {
-		project := parser.DecodeCursorProjectDir(projectDir)
+		project := cursor.DecodeCursorProjectDir(projectDir)
 		candidates := db.BuildWorktreeCandidates(
 			[]db.WorktreeCandidateSession{{
 				ID: "cursor:snapshot", Project: project,

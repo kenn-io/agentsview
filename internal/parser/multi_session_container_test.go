@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 const fakeContainerHash = "container-hash"
@@ -32,16 +33,16 @@ func newFakeContainerProvider(t *testing.T, container string, opts ...MultiSessi
 	base := []MultiSessionOption{
 		WithContainerDiscovery(func(string) []string { return []string{container} }),
 		WithWatchRoots(func([]string) []WatchRoot { return nil }),
-		WithChangedPathClassifier(func(string, string, bool) (multiSessionMatch, bool) {
-			return multiSessionMatch{}, false
+		WithChangedPathClassifier(func(string, string, bool) (MultiSessionMatch, bool) {
+			return MultiSessionMatch{}, false
 		}),
-		WithMemberLookup(func(context.Context, string, string) (multiSessionMatch, bool) {
-			return multiSessionMatch{}, false
+		WithMemberLookup(func(context.Context, string, string) (MultiSessionMatch, bool) {
+			return MultiSessionMatch{}, false
 		}),
-		WithFingerprint(func(multiSessionSource) (SourceFingerprint, error) {
+		WithFingerprint(func(MultiSessionSource) (SourceFingerprint, error) {
 			return SourceFingerprint{}, nil
 		}),
-		WithMemberParse(func(src multiSessionSource, _ ParseRequest) (*ParseResult, error) {
+		WithMemberParse(func(src MultiSessionSource, _ ParseRequest) (*ParseResult, error) {
 			return &ParseResult{Session: ParsedSession{
 				ID: "zed:" + src.MemberID, Agent: AgentZed,
 				File: FileInfo{Path: src.Path},
@@ -52,7 +53,7 @@ func newFakeContainerProvider(t *testing.T, container string, opts ...MultiSessi
 	factory := NewMultiSessionProviderFactory(
 		AgentDef{Type: AgentZed, IDPrefix: "zed:"},
 		Capabilities{},
-		func(cfg ProviderConfig) multiSessionContainerSourceSet {
+		func(cfg ProviderConfig) MultiSessionContainerSourceSet {
 			return NewMultiSessionContainerSourceSet(AgentZed, cfg.Roots, append(base, opts...)...)
 		},
 	)
@@ -60,7 +61,7 @@ func newFakeContainerProvider(t *testing.T, container string, opts ...MultiSessi
 }
 
 func fakeContainerRequest(container, memberID string) ParseRequest {
-	src := multiSessionSource{
+	src := MultiSessionSource{
 		Root: filepath.Dir(container), Path: container,
 		Container: container, MemberID: memberID,
 	}
@@ -80,18 +81,6 @@ func fakeContainerPath(t *testing.T) string {
 	return container
 }
 
-func collectParseEach(
-	t *testing.T, provider Provider, req ParseRequest,
-) (ParseOutcome, []ParseResultOutcome, error) {
-	t.Helper()
-	var got []ParseResultOutcome
-	outcome, err := ParseEach(t.Context(), provider, req, func(r ParseResultOutcome) error {
-		got = append(got, r)
-		return nil
-	})
-	return outcome, got, err
-}
-
 func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -99,18 +88,18 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 		opt      func(container string) MultiSessionOption
 	}{
 		{name: "container parse", opt: func(container string) MultiSessionOption {
-			return WithContainerParse(func(multiSessionSource, ParseRequest) ([]ParseResult, error) {
+			return WithContainerParse(func(MultiSessionSource, ParseRequest) ([]ParseResult, error) {
 				return fakeContainerResults(container), nil
 			})
 		}},
 		{name: "context container parse", opt: func(container string) MultiSessionOption {
-			return WithContextContainerParse(func(context.Context, multiSessionSource, ParseRequest) ([]ParseResult, error) {
+			return WithContextContainerParse(func(context.Context, MultiSessionSource, ParseRequest) ([]ParseResult, error) {
 				return fakeContainerResults(container), nil
 			})
 		}},
 		{name: "container parse each", opt: func(container string) MultiSessionOption {
 			return WithContextContainerParseEach(func(
-				_ context.Context, _ multiSessionSource, _ ParseRequest, yield func(ParseResult) error,
+				_ context.Context, _ MultiSessionSource, _ ParseRequest, yield func(ParseResult) error,
 			) error {
 				for _, r := range fakeContainerResults(container) {
 					if err := yield(r); err != nil {
@@ -121,7 +110,7 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 			})
 		}},
 		{name: "container parse outcome", opt: func(container string) MultiSessionOption {
-			return WithContainerParseOutcome(func(context.Context, multiSessionSource, ParseRequest) (ParseOutcome, error) {
+			return WithContainerParseOutcome(func(context.Context, MultiSessionSource, ParseRequest) (ParseOutcome, error) {
 				outcome := ParseOutcome{ResultSetComplete: true, ForceReplace: true}
 				for _, r := range fakeContainerResults(container) {
 					outcome.Results = append(outcome.Results, ParseResultOutcome{
@@ -132,7 +121,7 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 			})
 		}},
 		{name: "member parse", memberID: "alpha", opt: func(container string) MultiSessionOption {
-			return WithContainerParse(func(multiSessionSource, ParseRequest) ([]ParseResult, error) {
+			return WithContainerParse(func(MultiSessionSource, ParseRequest) ([]ParseResult, error) {
 				return fakeContainerResults(container), nil
 			})
 		}},
@@ -147,7 +136,7 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, collected.Results)
 
-			outcome, got, err := collectParseEach(t, provider, req)
+			outcome, got, err := collectEach(t, provider, req)
 			require.NoError(t, err)
 			assert.Equal(t, collected.Results, got)
 			for _, r := range got {
@@ -162,7 +151,7 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 
 func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 	emptyEach := WithContextContainerParseEach(func(
-		context.Context, multiSessionSource, ParseRequest, func(ParseResult) error,
+		context.Context, MultiSessionSource, ParseRequest, func(ParseResult) error,
 	) error {
 		return nil
 	})
@@ -170,7 +159,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 	t.Run("zero yields with the container present", func(t *testing.T) {
 		container := fakeContainerPath(t)
 		provider := newFakeContainerProvider(t, container, emptyEach)
-		outcome, got, err := collectParseEach(t, provider, fakeContainerRequest(container, ""))
+		outcome, got, err := collectEach(t, provider, fakeContainerRequest(container, ""))
 		require.NoError(t, err)
 		assert.Empty(t, got)
 		assert.True(t, outcome.ResultSetComplete)
@@ -182,7 +171,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 		container := fakeContainerPath(t)
 		provider := newFakeContainerProvider(t, container, emptyEach)
 		require.NoError(t, os.Remove(container))
-		outcome, got, err := collectParseEach(t, provider, fakeContainerRequest(container, ""))
+		outcome, got, err := collectEach(t, provider, fakeContainerRequest(container, ""))
 		require.NoError(t, err)
 		assert.Empty(t, got)
 		assert.True(t, outcome.ResultSetComplete)
@@ -197,7 +186,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 			SkipReason:         SkipUnsupportedSource,
 		}
 		provider := newFakeContainerProvider(t, container, WithContainerParseOutcome(
-			func(context.Context, multiSessionSource, ParseRequest) (ParseOutcome, error) {
+			func(context.Context, MultiSessionSource, ParseRequest) (ParseOutcome, error) {
 				outcome := want
 				outcome.Results = []ParseResultOutcome{{
 					Result: fakeContainerResults(container)[0], DataVersion: DataVersionCurrent,
@@ -205,7 +194,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 				return outcome, nil
 			},
 		))
-		outcome, got, err := collectParseEach(t, provider, fakeContainerRequest(container, ""))
+		outcome, got, err := collectEach(t, provider, fakeContainerRequest(container, ""))
 		require.NoError(t, err)
 		assert.Len(t, got, 1)
 		assert.Equal(t, want, outcome)
@@ -214,7 +203,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 	t.Run("yield error returns unchanged", func(t *testing.T) {
 		container := fakeContainerPath(t)
 		provider := newFakeContainerProvider(t, container, WithContextContainerParseEach(func(
-			_ context.Context, _ multiSessionSource, _ ParseRequest, yield func(ParseResult) error,
+			_ context.Context, _ MultiSessionSource, _ ParseRequest, yield func(ParseResult) error,
 		) error {
 			for _, r := range fakeContainerResults(container) {
 				if err := yield(r); err != nil {
@@ -237,35 +226,6 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 	})
 }
 
-func TestParseEachKeepsOmnigentParseOverride(t *testing.T) {
-	t.Parallel()
-	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 5)
-	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
-		Roots: []string{filepath.Dir(path)}, Machine: "host",
-	})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	req := ParseRequest{Source: sources[0]}
-
-	collected, err := provider.Parse(t.Context(), req)
-	require.NoError(t, err)
-	var want []string
-	for _, r := range collected.Results {
-		want = append(want, r.Result.Session.ID)
-	}
-	require.NotEmpty(t, want)
-
-	_, got, err := collectParseEach(t, provider, req)
-	require.NoError(t, err)
-	var gotIDs []string
-	for _, r := range got {
-		gotIDs = append(gotIDs, r.Result.Session.ID)
-	}
-	assert.Equal(t, want, gotIDs)
-}
-
 // TestSQLiteContainerPathForEventIgnoresFramelessWAL pins the shared rule
 // every SQLite container provider routes events through: while the database
 // exists, a "-wal" event for a missing or header-only WAL (what a read
@@ -283,7 +243,7 @@ func TestSQLiteContainerPathForEventIgnoresFramelessWAL(t *testing.T) {
 		{name: "missing WAL", event: "-wal"},
 		{name: "empty WAL", wal: []byte{}, event: "-wal"},
 		{name: "header-only WAL", wal: make([]byte, 32), event: "-wal"},
-		{name: "WAL with frames", wal: []byte(walWithFramesFixture), event: "-wal", wantOK: true},
+		{name: "WAL with frames", wal: []byte(testkit.WALWithFrames), event: "-wal", wantOK: true},
 		{name: "database file", event: "", wantOK: true},
 		{name: "journal", event: "-journal", wantOK: true},
 		{name: "deleted database WAL", noDB: true, event: "-wal", wantOK: true},

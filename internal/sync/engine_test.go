@@ -29,6 +29,10 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -929,7 +933,7 @@ func TestSyncAllBaselinesSuccessfulSkipDespiteUnrelatedProviderFailure(t *testin
 			String()),
 		0o644,
 	))
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	failing := failingDBBackedProvider{
 		Def: parser.AgentDef{
@@ -981,7 +985,7 @@ func TestOmitMissingPersistentContainerPathsSkipsOmnigentDatabase(t *testing.T) 
 	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "chat.db")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentOmnigent)
+	factory, ok := providers.FactoryByType(parser.AgentOmnigent)
 	require.True(t, ok)
 	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}})
 	sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{
@@ -3347,7 +3351,7 @@ func TestStartupReconcilesCursorDeletedAfterDiscovery(t *testing.T) {
 	path := filepath.Join(root, "project-a", "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(`{"role":"user","message":{"content":"hello"}}`+"\n"), 0o644))
-	factory, ok := parser.ProviderFactoryByType(parser.AgentCursor)
+	factory, ok := providers.FactoryByType(parser.AgentCursor)
 	require.True(t, ok)
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -8128,7 +8132,7 @@ func TestProcessFileSkipCacheReparsesStaleCodexProject(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8190,7 +8194,7 @@ func TestProcessFileSkipCacheReparsesStaleCodexDataVersion(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8484,7 +8488,7 @@ func TestProcessFileCodexDBFreshSkipIsNotCached(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	// Missing optimization state must not force an unchanged remote source
@@ -8607,7 +8611,7 @@ func TestProcessCodexAppendedStaleProjectDoesFullReparse(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -8705,7 +8709,7 @@ func TestProcessCodexAppendedStaleProjectCarriesForceReplace(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -9152,7 +9156,7 @@ func writeAiderHistory(t *testing.T) string {
 	t.Helper()
 	repo := filepath.Join(t.TempDir(), "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
-	path := filepath.Join(repo, parser.AiderHistoryFileName())
+	path := filepath.Join(repo, aider.AiderHistoryFileName())
 	content := "# aider chat started at 2026-06-09 14:01:00\n" +
 		"#### first prompt  \nanswer one\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
@@ -9180,7 +9184,7 @@ func newAiderProviderTestEngine(
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentAider: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 }
 
@@ -9411,8 +9415,8 @@ func TestFindSourceFileProviderAuthoritativePrefersProviderOverStoredPath(t *tes
 // file rather than the run-scoped virtual path.
 func TestStripVirtualSourceSuffixAider(t *testing.T) {
 	t.Parallel()
-	historyPath := "/home/user/myrepo/" + parser.AiderHistoryFileName()
-	virtual := parser.AiderVirtualPath(historyPath, 3)
+	historyPath := "/home/user/myrepo/" + aider.AiderHistoryFileName()
+	virtual := aider.AiderVirtualPath(historyPath, 3)
 	assert.Equal(t, historyPath, stripVirtualSourceSuffix(virtual),
 		"the run-index suffix must strip to the physical history path")
 }
@@ -9699,7 +9703,7 @@ func TestPrepareSessionWriteReclampsMessageDerivedTokenTotals(t *testing.T) {
 	}
 
 	// Message-derived totals (the parser accumulated them via
-	// accumulateMessageTokenUsage): sum of output and peak context, raw.
+	// AccumulateMessageTokenUsage): sum of output and peak context, raw.
 	sess := newSess()
 	sess.TotalOutputTokens = 1_000_000 + 1_500_000 + 999_999_999
 	sess.HasTotalOutputTokens = true
@@ -10854,7 +10858,7 @@ func TestEngine_ClassifyPathsOpenCodeSQLiteWALFile(
 
 	files := requireClassifyPaths(t, engine, []string{walPath})
 	require.Len(t, files, 1)
-	assert.Equal(t, parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_wal"),
+	assert.Equal(t, opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_wal"),
 		files[0].Path,
 	)
 	assert.Equal(t, parser.AgentOpenCode, files[0].Agent)
@@ -12305,7 +12309,7 @@ func seedCodexRenameCase(t *testing.T, database *db.DB) codexRenameFixture {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err, "stat codex fixture")
-	effectiveMtime := parser.CodexEffectiveMtime(path, info.ModTime().UnixNano())
+	effectiveMtime := codex.CodexEffectiveMtime(path, info.ModTime().UnixNano())
 	require.Equal(t, origIndexMtime.UnixNano(), effectiveMtime,
 		"folded watermark should be the index mtime")
 
@@ -12357,11 +12361,11 @@ func TestCodexIndexSessionNameChangedDetectsTitleRenameBelowStoredMtime(t *testi
 	// skip; the mtime-independent title check must catch the rename.
 	writeCodexIndexForTest(t, f.root, f.uuid, "Renamed Title",
 		time.Unix(0, f.effectiveMtime))
-	renamedEff := parser.CodexEffectiveMtime(f.path, f.info.ModTime().UnixNano())
+	renamedEff := codex.CodexEffectiveMtime(f.path, f.info.ModTime().UnixNano())
 	require.LessOrEqual(t, renamedEff, f.effectiveMtime,
 		"renamed index mtime must be at or below the stored watermark")
 	require.Equal(t, "Renamed Title",
-		parser.LookupCodexThreadName(f.path, f.uuid),
+		codex.LookupCodexThreadName(f.path, f.uuid),
 		"live index must report the renamed title")
 
 	assert.True(t, f.e.codexIndexSessionNameChanged(t.Context(), f.path),

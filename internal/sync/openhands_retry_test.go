@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/openhands"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestProcessFileOpenHandsUsesSnapshotMtimeForRetryCache(t *testing.T) {
@@ -49,7 +51,7 @@ func TestProcessFileOpenHandsUsesSnapshotMtimeForRetryCache(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentOpenHands: {root},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	dbtest.WriteTestFile(t, eventPath, []byte(`{
@@ -65,7 +67,7 @@ func TestProcessFileOpenHandsUsesSnapshotMtimeForRetryCache(t *testing.T) {
 	require.NoError(t, os.Chtimes(eventPath, eventMtime, eventMtime))
 	require.NoError(t, os.Chtimes(sessionDir, oldDirMtime, oldDirMtime))
 
-	snapshot, err := parser.OpenHandsSnapshot(sessionDir)
+	snapshot, err := openhands.OpenHandsSnapshot(sessionDir)
 	require.NoError(t, err)
 	require.NotEqual(t, oldDirMtime.UnixNano(), snapshot.Mtime)
 
