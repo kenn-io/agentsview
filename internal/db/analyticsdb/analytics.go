@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -176,7 +175,7 @@ const analyticsModelsFromIndexSQL = `
 	WHERE model IS NOT NULL AND EXISTS (
 		SELECT 1 FROM messages m
 		WHERE m.model <> '' AND m.model = used.model
-			AND m.session_id IN (SELECT value FROM json_each(?))
+			AND m.%s
 	)
 	ORDER BY model`
 
@@ -192,11 +191,11 @@ func (store *Analytics) getAnalyticsModelsForSessionIDs(
 		return nil, err
 	}
 	if ready {
-		ids, err := json.Marshal(sessionIDs)
+		scope, args, err := db.ContentSessionScope(sessionIDs)
 		if err != nil {
 			return nil, fmt.Errorf("encoding analytics session IDs: %w", err)
 		}
-		return store.queryAnalyticsModels(ctx, analyticsModelsFromIndexSQL, []any{string(ids)})
+		return store.queryAnalyticsModels(ctx, fmt.Sprintf(analyticsModelsFromIndexSQL, scope), args)
 	}
 
 	unique := UniqueAnalyticsIDs(sessionIDs)
