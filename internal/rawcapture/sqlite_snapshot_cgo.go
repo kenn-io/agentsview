@@ -15,8 +15,10 @@ void sqlite3_free(void*);
 #define RAWCAPTURE_SQLITE_FCNTL_FILE_POINTER 7
 #define RAWCAPTURE_SQLITE_FCNTL_VFSNAME 12
 #define RAWCAPTURE_SQLITE_SOURCE_ID \
-	"2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
+	"2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985"
 
+// Verified against unixFile in go-sqlite3 v1.14.55 sqlite3-binding.c.
+// Only the prefix through the file descriptor is accessed below.
 typedef struct rawcaptureUnixFile {
 	const void *methods;
 	void *vfs;

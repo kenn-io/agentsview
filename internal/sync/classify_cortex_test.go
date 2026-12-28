@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestClassifyOnePath_Cortex(t *testing.T) {
@@ -29,7 +30,7 @@ func TestClassifyOnePath_Cortex(t *testing.T) {
 		agentDirs: map[parser.AgentType][]string{
 			parser.AgentCortex: {dir},
 		},
-		providerFactories: providerFactoryMap(parser.ProviderFactories()),
+		providerFactories: providerFactoryMap(providers.Factories()),
 	})
 
 	tests := []struct {

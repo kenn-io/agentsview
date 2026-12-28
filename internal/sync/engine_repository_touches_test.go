@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -81,7 +82,7 @@ func TestNativeParserRepositoryTouches(t *testing.T) {
 			}
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
+			provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -147,7 +148,7 @@ func checkConversationRepositoryTouches(t *testing.T, agent parser.AgentType) {
 	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
+	provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)

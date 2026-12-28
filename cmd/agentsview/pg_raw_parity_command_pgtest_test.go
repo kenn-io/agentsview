@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -80,7 +81,7 @@ func TestPGRawParityCommand(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -103,7 +104,7 @@ func TestPGRawParityCommand(t *testing.T) {
 	service, err := rawsync.NewService(objects, metadata, limits, version)
 	require.NoError(t, err)
 
-	dispatch, err := rawderive.NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := rawderive.NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 	sink, err := postgres.NewRawProjectionStore(t.Context(), hostedRuntime, postgres.RawProjectionOptions{Tenant: hostedCfg.PG.RawTenant})
 	require.NoError(t, err)

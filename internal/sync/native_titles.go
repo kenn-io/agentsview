@@ -12,12 +12,15 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/qoder"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 type appliedNativeTitleStore struct {
 	state         parser.SQLiteContainerState
 	primaryExists bool
-	annState      parser.AntigravityAnnotationsState
+	annState      antigravity.AntigravityAnnotationsState
 	readAt        time.Time
 	// pendingAnnotationIDs names annotation files changed since the titles
 	// were applied. While the primary store is unchanged, only these are read.
@@ -44,14 +47,14 @@ type nativeTitleSource struct {
 var nativeTitleSources = []nativeTitleSource{
 	{
 		agent:       parser.AgentAntigravity,
-		expandRoots: parser.ExpandAntigravityRoot,
-		ownsStore:   parser.AntigravityTitleStoreOwner,
+		expandRoots: antigravity.ExpandAntigravityRoot,
+		ownsStore:   antigravity.AntigravityTitleStoreOwner,
 		storePath: func(root string) (string, bool) {
 			return filepath.Join(root, parser.AntigravitySummariesDBName), true
 		},
-		read:                parser.AntigravityResolvedTitles,
-		readIDs:             parser.AntigravityResolvedTitlesFor,
-		sessionRoot:         parser.AntigravitySessionRoot,
+		read:                antigravity.AntigravityResolvedTitles,
+		readIDs:             antigravity.AntigravityResolvedTitlesFor,
+		sessionRoot:         antigravity.AntigravitySessionRoot,
 		hasAnnotations:      true,
 		blankClears:         true,
 		ignoreFramelessWAL:  true,
@@ -59,14 +62,14 @@ var nativeTitleSources = []nativeTitleSource{
 	},
 	{
 		agent:       parser.AgentAntigravityCLI,
-		expandRoots: parser.ExpandAntigravityCLIRoot,
+		expandRoots: antigravity.ExpandAntigravityCLIRoot,
 		storePath: func(root string) (string, bool) {
 			return filepath.Join(root, parser.AntigravitySummariesDBName), true
 		},
-		ownsStore:           parser.AntigravityTitleStoreOwner,
-		read:                parser.AntigravityResolvedTitles,
-		readIDs:             parser.AntigravityResolvedTitlesFor,
-		sessionRoot:         parser.AntigravityCLISessionRoot,
+		ownsStore:           antigravity.AntigravityTitleStoreOwner,
+		read:                antigravity.AntigravityResolvedTitles,
+		readIDs:             antigravity.AntigravityResolvedTitlesFor,
+		sessionRoot:         antigravity.AntigravityCLISessionRoot,
 		hasAnnotations:      true,
 		blankClears:         true,
 		ignoreFramelessWAL:  true,
@@ -74,12 +77,12 @@ var nativeTitleSources = []nativeTitleSource{
 	},
 	{
 		agent:     parser.AgentQoder,
-		storePath: parser.QoderTitleDatabase,
+		storePath: qoder.QoderTitleDatabase,
 		read: func(ctx context.Context, path string) (map[string]string, parser.SQLiteContainerState, error, error) {
-			titles, state, err := parser.QoderStoreTitles(ctx, path)
+			titles, state, err := qoder.QoderStoreTitles(ctx, path)
 			return titles, state, nil, err
 		},
-		sessionRoot:         parser.QoderSessionRoot,
+		sessionRoot:         qoder.QoderSessionRoot,
 		blankClears:         false,
 		outsideWatchedRoots: true,
 	},
@@ -127,12 +130,12 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 				}
 				seen[store] = true
 				if staleStores {
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 				}
 				state, exists := parser.StatSQLiteContainerState(store)
-				var annState parser.AntigravityAnnotationsState
+				var annState antigravity.AntigravityAnnotationsState
 				if source.hasAnnotations {
-					annState = parser.StatAntigravityAnnotationsState(root)
+					annState = antigravity.StatAntigravityAnnotationsState(root)
 				}
 				now := time.Now()
 				prior, cached := e.appliedNativeTitles[store]
@@ -158,7 +161,7 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					titles, fallbackErr, err = source.readIDs(ctx, store, prior.pendingAnnotationIDs)
 				} else {
 					delete(e.appliedNativeTitles, store)
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 					titles, state, fallbackErr, err = source.read(ctx, store)
 				}
 				if err == nil {
@@ -179,7 +182,7 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch); ok && !source.outsideWatchedRoots {
 						retry.Paths = watchAppendUniqueString(retry.Paths, store)
 					}
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 					log.Printf("%s titles %s: %v", source.agent, store, err)
 					continue
 				}
@@ -241,7 +244,7 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 		for _, path := range paths {
 			if source.hasAnnotations {
 				for _, root := range configuredRoots {
-					store, id, ok := parser.AntigravityAnnotationTitleStore(source.agent, root, path)
+					store, id, ok := antigravity.AntigravityAnnotationTitleStore(source.agent, root, path)
 					if !ok {
 						continue
 					}
@@ -272,12 +275,12 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 				continue
 			}
 			if source.ignoreFramelessWAL {
-				if _, ok := parser.SQLiteContainerPathForEvent(filepath.Dir(store), path, parser.AntigravitySummariesDBName, true); !ok {
+				if _, ok := sourceset.SQLiteContainerPathForEvent(filepath.Dir(store), path, parser.AntigravitySummariesDBName, true); !ok {
 					continue
 				}
 			}
 			delete(e.appliedNativeTitles, store)
-			parser.InvalidateSQLiteTitles(store)
+			sourceset.InvalidateSQLiteTitles(store)
 		}
 	}
 }
@@ -331,7 +334,7 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 		title := titles[conversationID]
 		if session.AntigravityT3 {
 			var readErr error
-			title, readErr = parser.AntigravityT3Title(root, conversationID, title)
+			title, readErr = antigravity.AntigravityT3Title(root, conversationID, title)
 			if readErr != nil {
 				annotationErr = errors.Join(annotationErr, readErr)
 				continue

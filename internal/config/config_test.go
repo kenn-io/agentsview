@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const configFileName = "config.toml"
@@ -564,7 +566,7 @@ func TestLoadEnv_GoosePathRootUsesProducerLayout(t *testing.T) {
 			cfg, err := Default()
 			require.NoError(t, err)
 			cfg.loadEnv()
-			provider, ok := parser.NewProvider(parser.AgentGoose, parser.ProviderConfig{
+			provider, ok := providers.New(parser.AgentGoose, parser.ProviderConfig{
 				Roots: cfg.ResolveDirs(parser.AgentGoose),
 			})
 			require.True(t, ok)
@@ -3526,7 +3528,7 @@ func TestCursorMaxTranscriptMBSetsParserCap(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, parser.CursorMaxTranscriptBytes())
+			assert.Equal(t, tt.want, cursor.CursorMaxTranscriptBytes())
 		})
 	}
 }

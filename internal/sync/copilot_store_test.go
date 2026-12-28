@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/copilot"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -288,9 +289,9 @@ VALUES ('session-0000','gpt-5.4',100,7,'2026-09-04T17:00:03Z')`)
 			engine.Close()
 			restarted := agentsync.NewEngine(t.Context(), archive, cfg)
 			t.Cleanup(restarted.Close)
-			bytesBefore := parser.CopilotTranscriptBytesRead()
+			bytesBefore := copilot.CopilotTranscriptBytesRead()
 			stats = restarted.SyncAll(t.Context(), nil)
-			assert.Zero(t, parser.CopilotTranscriptBytesRead()-bytesBefore, "cold engines reuse verified transcript fingerprints")
+			assert.Zero(t, copilot.CopilotTranscriptBytesRead()-bytesBefore, "cold engines reuse verified transcript fingerprints")
 			assert.Zero(t, stats.Synced)
 			assert.Equal(t, count, stats.Skipped)
 

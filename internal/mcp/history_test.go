@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -181,7 +182,7 @@ func TestGetRecentReads_GeminiDirectory(t *testing.T) {
 		{"type":"gemini","timestamp":"2026-04-23T16:12:44Z","content":"Listing","toolCalls":[
 			{"id":"list-1","name":"list_directory","args":{"dir_path":"src"},"displayName":"ReadFolder"}]}
 	]}`), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := providers.New(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	sources, err := provider.Discover(ctx)
 	require.NoError(t, err)

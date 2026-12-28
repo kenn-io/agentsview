@@ -13,7 +13,7 @@ import (
 
 // TestAssembleTiming_HermesBackfilledEndedAtStopsReportingRunning is proof
 // row 9, a named intended consequence of the hermes state.db EndedAt
-// back-fill (internal/parser/hermes.go): AssembleTiming reads sess.EndedAt
+// back-fill (internal/parser/hermes/hermes.go): AssembleTiming reads sess.EndedAt
 // straight off the archive row, so a live hermes session that used to
 // publish a nil EndedAt and now publishes the newest message time stops
 // reporting Running: true and starts reporting a bounded duration, matching

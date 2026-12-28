@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawclient"
@@ -603,7 +604,7 @@ func TestAuditSkipsAHermesHomeWithAnUnreadableTranscript(t *testing.T) {
 		rawcheckpoint.Options{SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 		Roots: []string{filepath.Join(root, "profiles", "alpha", "sessions"), filepath.Join(root, "profiles", "beta", "sessions")}, Machine: "local",
 	})
 	require.True(t, ok)
@@ -730,7 +731,7 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentGoose, parser.ProviderConfig{Roots: []string{root}},
 	)
 	require.True(t, ok)

@@ -16,6 +16,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"go.kenn.io/agentsview/internal/remotesync"
 )
 
@@ -105,11 +107,11 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 	devinDir := filepath.Join(root, "devin")
 	warpDir := filepath.Join(root, "warp")
 	aiderRoot := filepath.Join(root, "code")
-	aiderHistory := filepath.Join(aiderRoot, "repo", parser.AiderHistoryFileName())
+	aiderHistory := filepath.Join(aiderRoot, "repo", aider.AiderHistoryFileName())
 	windsurfUserRoot := filepath.Join(root, "Windsurf", "User")
 	windsurfWorkspaceRoot := filepath.Join(windsurfUserRoot, "workspaceStorage")
 	windsurfWorkspaceDir := filepath.Join(windsurfWorkspaceRoot, "workspace-a")
-	windsurfStateDB := filepath.Join(windsurfWorkspaceDir, parser.WindsurfStateDBName)
+	windsurfStateDB := filepath.Join(windsurfWorkspaceDir, windsurf.WindsurfStateDBName)
 	windsurfStateWAL := windsurfStateDB + "-wal"
 	windsurfStateSHM := windsurfStateDB + "-shm"
 	windsurfWorkspaceJSON := filepath.Join(windsurfWorkspaceDir, "workspace.json")
@@ -579,7 +581,7 @@ func TestResolveTargetsSkipsAiderHomeRoot(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	aiderHistory := filepath.Join(home, "repo", parser.AiderHistoryFileName())
+	aiderHistory := filepath.Join(home, "repo", aider.AiderHistoryFileName())
 	require.NoError(t, os.MkdirAll(filepath.Dir(aiderHistory), 0o755))
 	require.NoError(t, os.WriteFile(aiderHistory, []byte("# aider\n"), 0o644))
 

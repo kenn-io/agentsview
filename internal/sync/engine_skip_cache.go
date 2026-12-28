@@ -13,6 +13,11 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/trae"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/parser/zcode"
 )
 
 func providerProcessCacheKey(
@@ -45,7 +50,7 @@ func providerProcessCacheKey(
 	// stay intact if a later process runs without the key.
 	if agent == parser.AgentAntigravityCLI &&
 		strings.EqualFold(filepath.Ext(providerSkipLookupPath(file, source, fingerprint)), ".pb") &&
-		parser.HasAntigravityKey() {
+		antigravity.HasAntigravityKey() {
 		key = appendCacheKeyParam(key, "antigravity_key=1")
 	}
 	return key
@@ -269,10 +274,10 @@ func (e *Engine) shouldCacheSkip(
 		}
 	}
 	if file.Agent == parser.AgentZCode {
-		if filepath.Base(file.Path) == parser.ZCodeDBName {
+		if filepath.Base(file.Path) == zcode.ZCodeDBName {
 			return false
 		}
-		if _, _, ok := parser.ParseVirtualSourcePathForBase(file.Path, parser.ZCodeDBName); ok {
+		if _, _, ok := parser.ParseVirtualSourcePathForBase(file.Path, zcode.ZCodeDBName); ok {
 			return false
 		}
 	}
@@ -298,7 +303,7 @@ func (e *Engine) shouldCacheSkip(
 		if filepath.Base(file.Path) == "state.vscdb" {
 			return false
 		}
-		if _, _, ok := parser.SplitTraeVirtualPath(file.Path); ok {
+		if _, _, ok := trae.SplitTraeVirtualPath(file.Path); ok {
 			return false
 		}
 	}
@@ -311,7 +316,7 @@ func (e *Engine) shouldCacheSkip(
 		if parser.IsVisualStudioCopilotTraceFile(file.Path) {
 			return false
 		}
-		if _, _, ok := parser.SplitVisualStudioCopilotVirtualPath(file.Path); ok {
+		if _, _, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(file.Path); ok {
 			return false
 		}
 	}
@@ -643,7 +648,7 @@ func (e *Engine) clearWatcherOverflowCaches(ctx context.Context) {
 	e.clearTrustedSQLiteContainers()
 	e.clearVerifiedSources()
 	e.unresolvedCodexForks.clear()
-	parser.EvictAllCodexSessionIndexes()
+	codex.EvictAllCodexSessionIndexes()
 	// An in-place annotation rewrite leaves every title-store marker
 	// unchanged, so a lost event would otherwise keep its old title until
 	// the cache check expires.

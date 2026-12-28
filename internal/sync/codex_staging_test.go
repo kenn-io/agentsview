@@ -18,6 +18,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -744,7 +746,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 		Roots:   []string{root},
 		Machine: "local",
 	}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{
@@ -755,8 +757,8 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 	require.True(t, found)
 
 	// Legacy collecting parse.
-	legacySink := parser.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, legacyCursor, legacyHash, legacyAnchor, legacyRetry, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
+	legacySink := codex.NewCodexCollectingSink(0)
+	legacySess, legacyMsgs, legacyCursor, legacyHash, legacyAnchor, legacyRetry, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
 
@@ -764,7 +766,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 	stagedSink, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
+	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
 
@@ -975,7 +977,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(t, ok)
 	source, found, err := provider.FindSource(
 		t.Context(), parser.FindSourceRequest{
@@ -987,8 +989,8 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 
 	// Legacy collecting parse: the blocked map blanks Bash content, so the
 	// status-less "command not found" output is not a content failure.
-	legacySink := parser.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
+	legacySink := codex.NewCodexCollectingSink(0)
+	legacySess, legacyMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
 	legacyDBMsgs := toDBMessages(pendingWrite{
@@ -1003,7 +1005,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	stagedSink, err := newCodexStagingSink(t.Context(), "", blocked)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
+	stagedSess, stagedMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
 	stagedDBMsgs := toDBMessages(pendingWrite{
@@ -1197,7 +1199,7 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 // newCodexTestProvider builds the Codex provider a staged parse reads through.
 func newCodexTestProvider(tb testing.TB, cfg parser.ProviderConfig) parser.Provider {
 	tb.Helper()
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(tb, ok)
 	return provider
 }

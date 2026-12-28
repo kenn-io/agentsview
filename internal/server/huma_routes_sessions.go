@@ -27,6 +27,9 @@ import (
 	"go.kenn.io/agentsview/internal/launch"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -1805,14 +1808,14 @@ func (s *Server) humaUploadSession(
 		return nil, apiError(http.StatusInternalServerError, "failed to save upload")
 	}
 	defer func() { _ = os.RemoveAll(upload.tempDir) }()
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentClaude, parser.ProviderConfig{Machine: machine},
 	)
 	if !ok {
 		return nil, apiError(http.StatusInternalServerError,
 			"claude provider unavailable")
 	}
-	uploader, ok := provider.(parser.ClaudeUploadParser)
+	uploader, ok := provider.(claude.ClaudeUploadParser)
 	if !ok {
 		return nil, apiError(http.StatusInternalServerError,
 			"claude provider does not support uploads")
@@ -2256,7 +2259,7 @@ func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy 
 	if session.Agent != "antigravity-cli" {
 		return nil
 	}
-	if parser.IsAntigravityCLIImplicitID(rawID) {
+	if antigravity.IsAntigravityCLIImplicitID(rawID) {
 		return apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
 	}
 	if session.Cwd == "" || (host == "" && !mirrorCopy && !launch.IsDir(session.Cwd)) {
@@ -2264,7 +2267,7 @@ func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy 
 	}
 	if session.FilePath != nil && *session.FilePath != "" {
 		path := filepath.FromSlash(strings.ReplaceAll(*session.FilePath, `\`, "/"))
-		root, ok := parser.AntigravityCLISessionRoot(path)
+		root, ok := antigravity.AntigravityCLISessionRoot(path)
 		if !ok || !strings.HasSuffix(filepath.ToSlash(root), "/.gemini/antigravity-cli") {
 			return apiError(http.StatusConflict, "resuming Antigravity CLI sessions from isolated profiles is unsupported")
 		}

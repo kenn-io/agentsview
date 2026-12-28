@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/remotesync"
 )
@@ -318,7 +319,7 @@ func ownsLocalFile(cfg config.Config, session *db.Session, agent parser.AgentTyp
 // directory reads must stay within.
 func findLocalSource(ctx context.Context, cfg config.Config, session *db.Session, agent parser.AgentType, stored string, match func(string) (bool, error)) (name, boundary string, err error) {
 	roots := ownedLocalRoots(cfg, session, agent)
-	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: roots, Machine: cfg.LocalSessionMachine(), SourceMachines: cfg.SourceMachines[agent]})
+	provider, ok := providers.New(agent, parser.ProviderConfig{Roots: roots, Machine: cfg.LocalSessionMachine(), SourceMachines: cfg.SourceMachines[agent]})
 	if !ok {
 		return "", "", errors.New("native source provider unavailable")
 	}
@@ -532,7 +533,7 @@ func s3SourceMachine(cfg config.Config, agent parser.AgentType, root string) str
 }
 
 func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id string, limit int64) ([]sourceFile, error) {
-	p, ok := parser.S3ProviderFor(parser.AgentClaude)
+	p, ok := providers.S3ProviderFor(parser.AgentClaude)
 	if !ok || p.S3SessionID(uri) != id {
 		return nil, errors.New("S3 source identity mismatch")
 	}

@@ -11,6 +11,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 // verifiedSourceSignature is the complete local filesystem identity trusted
@@ -330,7 +332,7 @@ func (e *Engine) invalidateVerifiedDiscoveredSource(file parser.DiscoveredFile) 
 // not a regular file or has no reliable change time fails closed. The
 // second result is the newest mtime across every index, matching
 // parser.CodexEffectiveMtime.
-func codexSidecarSignature(path string, metadata parser.CodexMetadata) (verifiedSourceSignature, int64, bool) {
+func codexSidecarSignature(path string, metadata codex.CodexMetadata) (verifiedSourceSignature, int64, bool) {
 	sig := verifiedSourceSignature{}
 	indexPaths := metadata.IndexPaths(path)
 	if len(indexPaths) == 0 {
@@ -384,7 +386,7 @@ func codexSidecarSignature(path string, metadata parser.CodexMetadata) (verified
 // verified-source trust without changing the transcript's own mtime or content
 // hash. Non-regular files or unreliable change times fail closed.
 func claudeSubagentMetaSidecarSignature(ctx context.Context, path string) (verifiedSourceSignature, bool) {
-	metaPaths, err := parser.ClaudeSubagentMetaPaths(ctx, path)
+	metaPaths, err := claude.ClaudeSubagentMetaPaths(ctx, path)
 	if err != nil {
 		return verifiedSourceSignature{}, false
 	}
@@ -413,7 +415,7 @@ func claudeSubagentMetaSidecarSignature(ctx context.Context, path string) (verif
 		return verifiedSourceSignature{}, false
 	}
 	if len(metaPaths) > 1 {
-		digest := parser.ClaudeSubagentMetaStatHash(ctx, path)
+		digest := claude.ClaudeSubagentMetaStatHash(ctx, path)
 		if digest == 0 {
 			return verifiedSourceSignature{}, false
 		}

@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 func init() {
@@ -179,9 +180,9 @@ func TestSyncGeminiCapturedPages(t *testing.T) {
 	require.NoError(t, err)
 	var fullPage []jsontext.Value
 	require.NoError(t, json.Unmarshal(full, &fullPage))
-	assembled, err := json.Marshal(parser.GeminiAppsWebConversation{ID: chat, Turns: []jsontext.Value{fullPage[0]}})
+	assembled, err := json.Marshal(webchat.GeminiAppsWebConversation{ID: chat, Turns: []jsontext.Value{fullPage[0]}})
 	require.NoError(t, err)
-	want, err := parser.ParseGeminiAppsWebConversation(assembled)
+	want, err := webchat.ParseGeminiAppsWebConversation(assembled)
 	require.NoError(t, err)
 	require.Len(t, messages, 4)
 	require.Len(t, want.Messages, 4)
@@ -729,7 +730,7 @@ func TestFetchGeminiConversationStopsOnEmptyPage(t *testing.T) {
 	}}
 	detail, err := fetchGeminiConversation(t.Context(), geminiAppsPlatform(), fake.fetch, geminiChat{id: geminiTestChat})
 	require.NoError(t, err)
-	result, err := parser.ParseGeminiAppsWebConversation(detail)
+	result, err := webchat.ParseGeminiAppsWebConversation(detail)
 	require.NoError(t, err)
 	var contents []string
 	for _, message := range result.Messages {

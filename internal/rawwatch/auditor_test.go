@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -415,7 +416,7 @@ func TestAuditorHermesAuditAcceptsMissingOptionalSessionsRoot(t *testing.T) {
 			state := hermesfixture.OpenState(t, home)
 			require.NoError(t, state.Close())
 
-			provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+			provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
 				Roots: []string{home},
 			})
 			require.True(t, ok)
@@ -942,7 +943,7 @@ func TestAuditorPeriodicPassBoundsSparseDirectoryTraversal(t *testing.T) {
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -1079,7 +1080,7 @@ func TestAuditorClaudePartialDiscoveryDoesNotTombstone(t *testing.T) {
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{
 		Roots: []string{root, healthyRoot},
 	})
 	require.True(t, ok)
@@ -1262,7 +1263,7 @@ func TestAuditorFullCapturesPhysicalCodexDuplicatesWithinRoot(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		livePath, []byte(metadata+`{"copy":"live"}`+"\n"), 0o600,
 	))
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
