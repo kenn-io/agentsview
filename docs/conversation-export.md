@@ -493,22 +493,21 @@ For Claude Code and Codex, a session that starts in `app` and runs
   entries with `resolution: "resolved"` to group or assign sessions.
 - Commands that name only the session's starting repository add nothing;
   `project` already identifies it.
-- AgentsView reads commands without running them. It misses paths built from
-  variables other than `$HOME` or from command output, files a script opens
-  itself, here-document text, bare names such as `ls payments`, folder names
-  with wildcards or braces such as `../pay*/x` or `../{payments,vault}/x`,
-  paths inside long options such as `--file=../payments/x`, Git Bash paths such
-  as `/c/work`, text typed into a running shell, such as Codex `write_stdin`
-  input, and commands you enter with `!`.
-- AgentsView doesn't read command lists passed to PowerShell or `cmd /c`.
-- AgentsView assumes each `cd` with a literal path succeeds and changes the
-  directory for later commands. A `cd` in one side of a pipeline affects only
-  that side. If a `cd` fails or gets skipped, AgentsView can miss a later
-  relative path or list it under the wrong repository.
-- AgentsView misses relative paths that depend on a `cd` in an earlier tool call
-  or follow `cd -`, a bare `cd`, or a `cd` to an unknown directory.
-- AgentsView treats a leading `~` in a Codex argument list as your home
-  directory, even when the program receives it literally.
+- AgentsView looks for paths in a command's text without running it or parsing
+  shell syntax, so entries from commands can be extra or missing.
+- Extra entries come from paths in quoted text, comments, here-documents, and
+  steps that never ran, as in `false && cd ../payments`. AgentsView also tries
+  each relative path from the starting directory and from the directories named
+  by `cd`, `pushd`, and `-C`. For example, `cd ../tools/bin && cat ../lib/x` can
+  list both `tools/lib` and `lib` if both are repositories.
+- Missing entries come from paths that use variables other than `$HOME`, command
+  output, wildcards, braces, or spaces, such as `$DIR/x`, `../pay*/x`, or
+  `"../my lib/x"`. AgentsView also misses bare names such as `ls payments`, paths
+  joined to a short option such as `-I../payments`, files a script opens itself,
+  and relative paths that depend on a `cd` in an earlier tool call or follow
+  several `cd`s in one command.
+- AgentsView doesn't read text typed into a running shell, such as Codex
+  `write_stdin` input, or commands you enter with `!`.
 - Upgrading adds these entries to existing sessions only if their transcript
   files still exist.
 - Sessions imported through artifact folder sync omit repositories found only in
