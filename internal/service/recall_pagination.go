@@ -146,7 +146,7 @@ func RecallListFilterHash(query recalldb.RecallQuery) (string, error) {
 	query.ProbeNext = false
 	data, err := json.Marshal(query)
 	if err != nil {
-		return "", fmt.Errorf("%w: encode recall filters: %w", db.ErrInvalidRecallQuery, err)
+		return "", fmt.Errorf("%w: encode recall filters: %w", recalldb.ErrInvalidRecallQuery, err)
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]), nil
