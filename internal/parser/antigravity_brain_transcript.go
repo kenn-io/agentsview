@@ -425,13 +425,11 @@ func parseAntigravityBrainTranscriptSession(
 	var firstMessage string
 	var userCount int
 	var startedAt, endedAt time.Time
-	for _, m := range messages {
+	for i, m := range messages {
 		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
-				firstMessage = truncate(
-					strings.ReplaceAll(m.Content, "\n", " "), 300,
-				)
+				firstMessage = antigravityNameFromMessage(&messages[i])
 			}
 		}
 		if m.Timestamp.IsZero() {

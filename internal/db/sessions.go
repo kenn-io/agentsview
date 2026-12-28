@@ -5116,12 +5116,13 @@ const sessionMachineBatchSize = 500
 // SessionWriteIdentity is the stored state used to preserve immutable source
 // attribution and parser-owned Codex titles across session writes and rebuilds.
 type SessionWriteIdentity struct {
-	Machine     string
-	Agent       string
-	Cwd         string
-	FilePath    string
-	FileHash    string
-	SessionName *string
+	Machine       string
+	Agent         string
+	Cwd           string
+	FilePath      string
+	FileHash      string
+	SessionName   *string
+	AntigravityT3 bool
 }
 
 // ListSessionWriteIdentitiesByID returns stored source attribution and parser
@@ -5160,7 +5161,13 @@ func (db *DB) ListSessionWriteIdentitiesByID(
 			rows, err := db.getReader().QueryContext(ctx, `
 			SELECT id, machine, agent, cwd,
 			       COALESCE(file_path, ''), COALESCE(file_hash, ''),
-			       session_name
+			       session_name,
+			       CASE WHEN agent IN ('antigravity', 'antigravity-cli') THEN COALESCE((
+			           SELECT source_subtype = 'accepted_plan' FROM messages
+			           WHERE session_id = sessions.id AND role = 'user' AND is_system = 0
+			             AND source_subtype <> 'tool_result' AND content_length > 0
+			           ORDER BY ordinal LIMIT 1
+			       ), 0) ELSE 0 END
 			FROM sessions
 			WHERE id IN (`+placeholders+`)
 			ORDER BY id`, args...)
@@ -5173,7 +5180,7 @@ func (db *DB) ListSessionWriteIdentitiesByID(
 				var identity SessionWriteIdentity
 				if err := rows.Scan(
 					&id, &identity.Machine, &identity.Agent, &identity.Cwd,
-					&identity.FilePath, &identity.FileHash, &identity.SessionName,
+					&identity.FilePath, &identity.FileHash, &identity.SessionName, &identity.AntigravityT3,
 				); err != nil {
 					_ = rows.Close()
 					return fmt.Errorf(

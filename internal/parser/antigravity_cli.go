@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -412,14 +413,11 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	var firstMessage string
 	var userCount int
 	var startedAt, endedAt time.Time
-	for _, m := range messages {
+	for i, m := range messages {
 		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
-				firstMessage = truncate(
-					strings.ReplaceAll(m.Content, "\n", " "),
-					300,
-				)
+				firstMessage = antigravityNameFromMessage(&messages[i])
 			}
 		}
 		if !m.Timestamp.IsZero() {
@@ -1007,6 +1005,38 @@ func canonicalAntigravityWorkspace(workspace string) string {
 		cleaned = strings.ToLower(cleaned[:1]) + cleaned[1:]
 	}
 	return cleaned
+}
+
+// T3 Code can put its instructions on either side of the request.
+// Match greedily so a request can quote </user_request>.
+const (
+	antigravityT3Instructions = `<t3_code_instructions>.*?</t3_code_instructions>`
+	antigravityT3Request      = `<user_request>\s*(\S.*)</user_request>`
+)
+
+var antigravityT3RequestRegex = regexp.MustCompile(
+	`(?s)^\s*(?:<USER_REQUEST>\s*)?(?:` +
+		antigravityT3Instructions + `\s*` + antigravityT3Request + `|` +
+		antigravityT3Request + `\s*` + antigravityT3Instructions + `)\s*(?:<|$)`,
+)
+
+func antigravityFirstMessage(content string) string {
+	if match := antigravityT3RequestRegex.FindStringSubmatch(content); match != nil {
+		content = strings.ReplaceAll(cmp.Or(match[1], match[2]), "\r\n", "\n")
+		if line, rest, _ := strings.Cut(content, "\n"); strings.HasPrefix(line, "[T3 Code: ") && isHarnessMessage(line) {
+			content = cmp.Or(strings.TrimSpace(rest), content)
+		}
+	}
+	return truncate(strings.ReplaceAll(content, "\n", " "), 300)
+}
+
+// antigravityNameFromMessage names a session from m, and keeps a request a
+// person sent through T3 Code out of built-in automation patterns.
+func antigravityNameFromMessage(m *ParsedMessage) string {
+	if antigravityT3RequestRegex.MatchString(m.Content) {
+		m.SourceSubtype = SourceSubtypeAcceptedPlan
+	}
+	return antigravityFirstMessage(m.Content)
 }
 
 var antigravityCLIUserRequestRegex = regexp.MustCompile(
