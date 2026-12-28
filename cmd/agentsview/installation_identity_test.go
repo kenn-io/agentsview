@@ -13,7 +13,9 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -23,7 +25,7 @@ import (
 )
 
 func TestSessionSyncUsesInstallationIdentityAndPreservesHistoricalNames(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	t.Setenv("AGENTSVIEW_TELEMETRY_ENABLED", "0")
@@ -41,7 +43,7 @@ func TestSessionSyncUsesInstallationIdentityAndPreservesHistoricalNames(t *testi
 		cfg, err := config.LoadMinimal()
 		require.NoError(t, err)
 		cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {filepath.Dir(root)}}
-		svc, closeService, err := syncService(t.Context(), cfg, daemonctl.Transport{Mode: daemonctl.TransportDirect})
+		svc, closeService, err := query.SyncService(t.Context(), cfg, daemonctl.Transport{Mode: daemonctl.TransportDirect})
 		require.NoError(t, err)
 		detail, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
 		closeService()

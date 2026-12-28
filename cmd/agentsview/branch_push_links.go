@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
@@ -32,7 +33,7 @@ func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTra
 			defer cancel()
 			if !tokenChecked {
 				tokenChecked = true
-				token = resolveGitHubTokenForHost(ctx, "github.com")
+				token = query.ResolveGitHubTokenForHost(ctx, "github.com")
 				if token == "" {
 					tokenErr = errors.New("push link lookup needs a GitHub token; set AGENTSVIEW_GITHUB_TOKEN or run gh auth login")
 				}

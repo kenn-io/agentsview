@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -1126,7 +1127,7 @@ func TestLocalSyncStoresSessionsUnderReportingMachine(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ReportingMachineID = host
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := sync.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	t.Cleanup(engine.Close)
 
 	engine.SyncAll(t.Context(), nil)

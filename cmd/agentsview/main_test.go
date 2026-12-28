@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -3220,7 +3221,7 @@ func TestFormatAnomalySummary(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := formatAnomalySummary(tc.anomalies)
+			got := syncutil.FormatAnomalySummary(tc.anomalies)
 			if tc.wantEmpty {
 				assert.Empty(t, got)
 				return
@@ -3238,7 +3239,7 @@ func TestFormatAnomalySummary(t *testing.T) {
 func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 	t.Run("clean run omits anomaly section", func(t *testing.T) {
 		out := clitest.CaptureStdout(t, func() {
-			printSyncSummary(agentsync.SyncStats{Synced: 3}, time.Now())
+			syncutil.PrintSummary(agentsync.SyncStats{Synced: 3}, time.Now())
 		})
 		assert.Contains(t, out, "Sync complete: 3 sessions synced")
 		assert.NotContains(t, out, "Parser anomalies")
@@ -3256,7 +3257,7 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 			},
 		}
 		out := clitest.CaptureStdout(t, func() {
-			printSyncSummary(stats, time.Now())
+			syncutil.PrintSummary(stats, time.Now())
 		})
 		assert.Contains(t, out, "Parser anomalies (this run):")
 		assert.Contains(t, out, "malformed lines: 5 total")

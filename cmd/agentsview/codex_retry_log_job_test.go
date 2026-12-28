@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -28,8 +29,8 @@ func TestCodexRetryLogJob(t *testing.T) {
 	t.Cleanup(engine.Close)
 	const thread = "11111111-1111-4111-8111-111111111111"
 	const turn = "33333333-3333-4333-8333-333333333333"
-	store := newSessionRetryLog(t, home)
-	writeSessionRetryWarning(t, store, thread, turn, "Selected model is at capacity.", time.Date(2026, 2, 1, 14, 0, 0, 0, time.UTC))
+	store := clitest.NewSessionRetryLog(t, home)
+	clitest.WriteSessionRetryWarning(t, store, thread, turn, "Selected model is at capacity.", time.Date(2026, 2, 1, 14, 0, 0, 0, time.UTC))
 	list := func() []db.CodexRetryEvent {
 		t.Helper()
 		events, err := archive.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})

@@ -13,11 +13,11 @@ import (
 func newCLISearchCommand(root *cobra.Command) *cobra.Command {
 	// Distinguish source discovery from parsing a single file without changing
 	// either command's help text.
-	clisearch.SetKeywords(directCLICommand(directCLICommand(root, "source"), "sync"), "scan ingest local agent sources")
-	clisearch.SetKeywords(directCLICommand(directCLICommand(root, "session"), "sync"), "parse reparse session file")
-	clisearch.SetKeywords(directCLICommand(directCLICommand(root, "session"), "export"), "raw source JSONL")
+	clisearch.SetKeywords(cli.DirectCommand(cli.DirectCommand(root, "source"), "sync"), "scan ingest local agent sources")
+	clisearch.SetKeywords(cli.DirectCommand(cli.DirectCommand(root, "session"), "sync"), "parse reparse session file")
+	clisearch.SetKeywords(cli.DirectCommand(cli.DirectCommand(root, "session"), "export"), "raw source JSONL")
 	// Prioritize explicit MCP queries over generic daemon startup.
-	clisearch.SetKeywords(directCLICommand(root, "mcp"), "MCP")
+	clisearch.SetKeywords(cli.DirectCommand(root, "mcp"), "MCP")
 	cmd := clisearch.NewCommand(root, clisearch.Options{
 		Synonyms: map[string][]string{
 			"conversation": {"session"}, "chat": {"session"}, "transcript": {"session"},
@@ -39,7 +39,7 @@ func newCLISearchCommand(root *cobra.Command) *cobra.Command {
 	})
 	cmd.GroupID = cli.GroupMeta
 	cmd.Long = "Discover commands locally from a task description, without configuration, an archive, or a daemon."
-	search := directCLICommand(cmd, "search")
+	search := cli.DirectCommand(cmd, "search")
 	cli.RegisterFormatFlags(search.Flags())
 	// Diagnostics are installed on root after construction. Resolve its flag
 	// handler at execution time so malformed values retain validation exit 65.

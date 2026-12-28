@@ -114,3 +114,12 @@ func LocalTimezone() string {
 func FormatCost(v money.Money) string {
 	return money.FormatUSD(v, money.DisplayCents)
 }
+
+// WriteJSONLine writes value as one line of JSON.
+func WriteJSONLine(w io.Writer, value any) error {
+	if err := json.MarshalWrite(w, value); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(w)
+	return err
+}

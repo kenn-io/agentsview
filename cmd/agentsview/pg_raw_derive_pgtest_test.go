@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -92,7 +93,7 @@ func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 	require.NoError(t, err)
 	startup.cleanup()
 	startup.cleanup()
-	store, closeStore, err := openPGReadStore(t.Context(), cfg, cfg.PG)
+	store, closeStore, err := query.OpenPGReadStore(t.Context(), cfg, cfg.PG)
 	require.NoError(t, err)
 	defer closeStore()
 	_, ok := store.(*postgres.HostedStore)

@@ -123,7 +123,7 @@ func TestCLISearchMCPWithoutServiceActions(t *testing.T) {
 		service, _, err := root.Find([]string{"replica", backend, "service"})
 		require.NoError(t, err)
 		for _, action := range []string{"uninstall", "status", "start", "stop"} {
-			cmd := directCLICommand(service, action)
+			cmd := cli.DirectCommand(service, action)
 			require.NotNil(t, cmd)
 			service.RemoveCommand(cmd)
 		}
@@ -418,7 +418,7 @@ func TestCLISearchRetainsActionsAndSkippedParentsChildren(t *testing.T) {
 		parent := &cobra.Command{Use: name, Short: "Fixture action", RunE: run}
 		parent.AddCommand(&cobra.Command{Use: "child", Short: "Fixture child action", RunE: run})
 		root.AddCommand(parent)
-		doctor := directCLICommand(root, "doctor")
+		doctor := cli.DirectCommand(root, "doctor")
 		require.NotNil(ht, doctor)
 		doctor.AddCommand(&cobra.Command{Use: name, Short: "Fixture diagnostic", RunE: run})
 		out, err := clitest.ExecuteCommand(root, "cli", "search", name, "--json", "--limit", "20")

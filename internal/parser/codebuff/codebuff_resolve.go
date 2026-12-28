@@ -66,7 +66,7 @@ func (c CodebuffFamilyMatch) CanonicalID() string {
 // Note: Freebuff is intentionally absent from parser.Registry, so
 // cfg.ResolveDirs(parser.AgentFreebuff) is always empty
 // (FREEBUFF_CONFIG_DIR re-roots the shared Codebuff entry). Callers
-// (e.g. cmd/agentsview/session_get.go resolveBareCodebuffID) must
+// (e.g. internal/cli/query/session_get.go resolveBareCodebuffID) must
 // test both AgentCodebuff and AgentFreebuff prefixes against the
 // service per matched (project, rawID) location, because the
 // shared codebuff root list may contain freebuff sessions the

@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -36,7 +37,7 @@ func TestArchiveSourcesDrainAfterWatcherStartupFailure(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	watcher, err := syncpkg.NewWatcherWithCallback(0, 0,
 		func(context.Context, syncpkg.WatchBatch) error { return nil }, nil, syncpkg.WatcherOptions{})
@@ -129,7 +130,7 @@ func TestArchiveSourceDaemonPushDrainsBeforeCopy(t *testing.T) {
 					}
 					var engine *syncpkg.Engine
 					if !cfg.NoSync {
-						engine = syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+						engine = syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 						t.Cleanup(engine.Close)
 						manager, err := archivesource.NewManager(t.Context(), cfg, database, engine, nil)
 						require.NoError(t, err)

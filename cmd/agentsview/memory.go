@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
@@ -135,7 +136,7 @@ func runMemorySessionStartCommand(
 	err := applyMemorySessionEnv(cmd)
 	mode, _ := cmd.Flags().GetString("mode")
 	if err == nil && memorySessionStartMode(strings.TrimSpace(mode)) == memoryModeHostedReader {
-		err = applySavedRemote(cmd)
+		err = query.ApplySavedRemote(cmd)
 	}
 	target, _ := cmd.Flags().GetString("target")
 	server, _ := cmd.Flags().GetString("server")
@@ -171,7 +172,7 @@ func runMemorySessionStartCommand(
 		return nil
 	}
 	if req.Server != "" {
-		token, err := explicitServerToken(cmd)
+		token, err := query.ExplicitServerToken(cmd)
 		if err != nil {
 			return err
 		}

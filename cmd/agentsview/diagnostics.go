@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -38,7 +39,7 @@ func newDiagnosticsCommand() *cobra.Command {
 			}
 		}
 		e := db.DiagnosticEvent{ID: id, Source: source, Message: message, OccurredAt: occurred, OccurredAtSupplied: at != ""}
-		svc, cleanup, err := resolveWritableService(cmd)
+		svc, cleanup, err := query.ResolveWritableService(cmd)
 		if err != nil {
 			return err
 		}

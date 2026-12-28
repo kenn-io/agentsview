@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 )
 
@@ -58,7 +59,7 @@ func legacyRecoveryProcess(t *testing.T, args ...string) (int, string, string) {
 func legacyRecoveryEnv(t *testing.T) string {
 	t.Helper()
 	clitest.ClearConfiguredAgentEnvVars(t)
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	return clitest.NewAgentDataDir(t)
@@ -137,7 +138,7 @@ func TestLegacyUsageBatchKeepsPerIDExitCodes(t *testing.T) {
 	)
 	assert.Zero(t, code)
 	assert.Empty(t, stderr)
-	var document sessionUsageBatchOutput
+	var document query.SessionUsageBatchOutput
 	require.NoError(t, json.Unmarshal([]byte(stdout), &document), stdout)
 	require.Len(t, document.Results, 3)
 	assert.Equal(t, "codex:missing", document.Results[0].RequestedID)

@@ -94,7 +94,7 @@ cache_read_microdollars_per_mtok = 150000000
 }
 
 // UpdateGolden toggles regeneration of stats_golden.json.
-// Pass `go test ./cmd/agentsview -run TestStatsGolden -update`
+// Pass `go test ./internal/cli/query -run TestStatsGolden -update`
 // after intentionally changing the fixture or the stats pipeline.
 var UpdateGolden = flag.Bool(
 	"update", false,

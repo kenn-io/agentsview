@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -145,7 +146,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 				opts.Token = token
 				opts.DiscoveryDirectory = filepath.Join(cfg.DataDir, "mcp")
 				opts.BackendURL, _ = cmd.Flags().GetString("server")
-				if opts.BackendURL == "" && !pgReadRequested(cmd) {
+				if opts.BackendURL == "" && !query.PgReadRequested(cmd) {
 					if runtime := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); runtime != nil {
 						opts.BackendURL = daemonctl.URLFromDaemonRuntime(runtime)
 					}
@@ -182,7 +183,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 		"File containing bearer token for explicit --server requests")
 	cmd.Flags().Bool("pg", false,
 		"Read session data from configured PostgreSQL")
-	addLocalReadFlag(cmd, cmd.Flags())
+	query.AddLocalReadFlag(cmd, cmd.Flags())
 	cmd.Flags().StringVar(&profileName, "profile", string(mcpserver.ProfileFull),
 		"Tool profile to advertise (full or memory)")
 
@@ -239,17 +240,17 @@ func applyMemoryTargetEnv(cmd *cobra.Command) error {
 func resolveMCPService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
-	if err := applySavedRemote(cmd); err != nil {
+	if err := query.ApplySavedRemote(cmd); err != nil {
 		return nil, nil, err
 	}
 	remote, _ := cmd.Flags().GetString("server")
 	if remote != "" {
-		if pgReadRequested(cmd) {
+		if query.PgReadRequested(cmd) {
 			return nil, nil, errors.New(
 				"--server and --pg are mutually exclusive",
 			)
 		}
-		token, err := explicitServerToken(cmd)
+		token, err := query.ExplicitServerToken(cmd)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -266,7 +267,7 @@ func resolveMCPService(
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading config: %w", err)
 	}
-	pgCfg, usePG, err := resolvePGReadConfig(cmd, cfg)
+	pgCfg, usePG, err := query.ResolvePGReadConfig(cmd, cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -274,7 +275,7 @@ func resolveMCPService(
 		if err := cfg.ApplyDeploymentEmbeddings(); err != nil {
 			return nil, nil, fmt.Errorf("loading deployment embeddings: %w", err)
 		}
-		return newPGReadService(cmd.Context(), cfg, pgCfg, true)
+		return query.NewPGReadService(cmd.Context(), cfg, pgCfg, true)
 	}
 	if err := cfg.ApplyDeploymentAuth(); err != nil {
 		return nil, nil, fmt.Errorf("loading daemon auth: %w", err)

@@ -15,17 +15,13 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
-// exportFakeAWSKey is an obviously fake AWS access key ID, split so this file
-// does not hold the whole token.
-const exportFakeAWSKey = "AKIA" + "7QHWN2DKR4FYPLJM"
-
 func TestExportConversationMessageMasksSecretsUnlessRevealed(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(clitest.DataDir(t), "sessions.db"))
 	clitest.InsertExportSessionsTestSession(t, database, db.Session{
 		ID: "leaky", Project: "sample", Machine: "local", Agent: "claude",
 		MessageCount: 1, UserMessageCount: 1,
 	})
-	stored := "use key " + exportFakeAWSKey + " for the deploy"
+	stored := "use key " + clitest.ExportFakeAWSKey + " for the deploy"
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "leaky", Ordinal: 0, Role: "user", Content: stored, SourceUUID: "native-leaky"},
 	}))
@@ -49,7 +45,7 @@ func TestExportConversationMessageMasksSecretsUnlessRevealed(t *testing.T) {
 		stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)
 		require.NoError(t, err)
 		require.Empty(t, stderr)
-		assert.NotContains(t, stdout, exportFakeAWSKey[4:], "no chunk may carry the unmasked key body")
+		assert.NotContains(t, stdout, clitest.ExportFakeAWSKey[4:], "no chunk may carry the unmasked key body")
 		var body db.ConversationMessage
 		require.NoError(t, json.Unmarshal([]byte(stdout), &body))
 		require.NotNil(t, body.Text)

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -31,13 +32,13 @@ func TestDirectArchiveReportsResolveMachineAliases(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.NoError(t, database.SetSyncState(t.Context(), db.MachineAliasKeyPrefix+"old-host", "installation-a"))
-	backend := localArchiveQueryBackend{database: database, offline: true, skipFreshData: true}
-	usage, err := backend.DailyUsage(t.Context(), dailyUsageQuery{
+	backend := query.LocalArchiveQueryBackend{Database: database, Offline: true, SkipFreshData: true}
+	usage, err := backend.DailyUsage(t.Context(), query.DailyUsageQuery{
 		Filter: db.UsageFilter{From: "2026-06-15", To: "2026-06-15", Machine: "old-host"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 500, usage.Totals.OutputTokens)
-	activity, err := backend.ActivityReport(t.Context(), ActivityReportConfig{
+	activity, err := backend.ActivityReport(t.Context(), query.ActivityReportConfig{
 		Preset: "day", Date: "2026-06-15", Timezone: "UTC", Machine: "old-host", Offline: true,
 	})
 	require.NoError(t, err)

@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/cli/vectors"
@@ -390,12 +391,12 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 		}))
 		defer ts.Close()
 
-		backend := daemonArchiveQueryBackend{
-			tr:     daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
-			noSync: true,
-			hosted: true,
+		backend := query.DaemonArchiveQueryBackend{
+			Tr:     daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
+			NoSync: true,
+			Hosted: true,
 		}
-		out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{
+		out, code, err := backend.SessionUsage(t.Context(), query.SessionUsageQuery{
 			SessionID: "claude:missing",
 			Wait:      true,
 		})
@@ -423,11 +424,11 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 			DBPath:  dbPath,
 			RawSync: config.RawSyncConfig{Hosted: true},
 		}
-		backend, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), cfg, archiveQueryPolicy{Offline: true})
+		backend, cleanup, err := query.ResolveArchiveQueryBackendWithConfig(t.Context(), cfg, query.ArchiveQueryPolicy{Offline: true})
 		require.NoError(t, err)
 		defer cleanup()
 
-		report, err := backend.DailyUsage(t.Context(), dailyUsageQuery{
+		report, err := backend.DailyUsage(t.Context(), query.DailyUsageQuery{
 			Filter: db.UsageFilter{From: "2026-05-01", To: "2026-05-31", Timezone: "UTC"},
 		})
 		require.NoError(t, err)

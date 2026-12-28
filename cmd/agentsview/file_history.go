@@ -36,7 +36,7 @@ type fileHistoryOutput struct {
 }
 
 func newFileCommand() *cobra.Command {
-	root := newCommandDomain("file", "Inspect recorded file activity", "Read file activity from the local archive.", cli.GroupData, "agentsview file history config.toml --writes-only --since 7d --json")
+	root := cli.NewCommandDomain("file", "Inspect recorded file activity", "Read file activity from the local archive.", cli.GroupData, "agentsview file history config.toml --writes-only --since 7d --json")
 	cli.RegisterFormatFlags(root.PersistentFlags())
 	var p db.FileHistoryParams
 	var since string

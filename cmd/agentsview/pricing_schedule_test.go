@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/poller"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -95,7 +96,7 @@ func TestPricingWritesWaitForResyncSwap(t *testing.T) {
 			runDone := make(chan error, 1)
 			go func() {
 				if tc.seed {
-					seedPricing(t.Context(), database, engine)
+					query.SeedPricing(t.Context(), database, engine)
 					runDone <- nil
 				} else {
 					job := pricingRefreshJob(database, engine)

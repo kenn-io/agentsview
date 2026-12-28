@@ -48,6 +48,7 @@ func requireHostedSandbox(t *testing.T) {
 		t.Skip("kernel isolation unavailable")
 	}
 }
+
 func startParityRuntime(t *testing.T, policy config.ArchiveContent, configure ...func(*config.Config, *sql.DB)) (*replicaServeStartup, *postgres.HostedStore, *sql.DB) {
 	return startParityRuntimeConfigured(t, policy, true, configure...)
 }
@@ -67,8 +68,8 @@ func startParityRuntimeConfigured(t *testing.T, policy config.ArchiveContent, ch
 	}
 	// An occupied archive path makes an accidental hosted archive open fail.
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
-	require.NoError(t, os.Mkdir(cfg.DBPath, 0700))
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DBPath, "sentinel"), []byte("not an archive"), 0600))
+	require.NoError(t, os.Mkdir(cfg.DBPath, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DBPath, "sentinel"), []byte("not an archive"), 0o600))
 	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(startup.ctx)
@@ -94,6 +95,7 @@ func startParityRuntimeConfigured(t *testing.T, policy config.ArchiveContent, ch
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	return &startup, store, admin
 }
+
 func newHostedCaptureClient(t *testing.T, startup *replicaServeStartup, store *postgres.HostedStore, agent parser.AgentType, root string) *hostedCaptureClient {
 	t.Helper()
 	authStore, err := postgres.NewTenantRawDeviceAuthStore(store.DB(), "tenant-runtime")
@@ -117,6 +119,7 @@ func newHostedCaptureClient(t *testing.T, startup *replicaServeStartup, store *p
 	c.token = token.Token
 	return c
 }
+
 func (c *hostedCaptureClient) request(t *testing.T, method, path, token, kind string, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1"+path, bytes.NewReader(body))
@@ -128,6 +131,7 @@ func (c *hostedCaptureClient) request(t *testing.T, method, path, token, kind st
 	c.startup.srv.Handler().ServeHTTP(rec, req)
 	return rec
 }
+
 func (c *hostedCaptureClient) commit(t *testing.T, m rawsync.Manifest) rawsync.CommitResult {
 	t.Helper()
 	body, err := json.Marshal(m)
@@ -143,6 +147,7 @@ func (c *hostedCaptureClient) commit(t *testing.T, m rawsync.Manifest) rawsync.C
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
 	return rawsync.CommitResult{ManifestID: result.ManifestID, Receipt: result.Receipt, Generation: result.Generation, Created: result.Created}
 }
+
 func (c *hostedCaptureClient) flush(t *testing.T) rawsync.CommitResult {
 	t.Helper()
 	m, found, err := c.checkpoint.FinalizeNextManifest(t.Context(), c.device)
@@ -175,6 +180,7 @@ func (c *hostedCaptureClient) flush(t *testing.T) rawsync.CommitResult {
 	c.last = m
 	return result
 }
+
 func (c *hostedCaptureClient) capture(t *testing.T) rawsync.CommitResult {
 	t.Helper()
 	sources, err := parser.DiscoverRawCaptureSources(t.Context(), c.provider)
@@ -186,6 +192,7 @@ func (c *hostedCaptureClient) capture(t *testing.T) rawsync.CommitResult {
 	require.Equal(t, rawcapture.StatusCaptured, result.Status)
 	return c.flush(t)
 }
+
 func waitCaptureJob(t *testing.T, pg *sql.DB, manifest, state string, attempts int) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -429,7 +436,6 @@ func TestHostedRuntimeCapturedRelationships(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, children, 1)
 			assert.Equal(t, rawtest.ClaudeChildID, children[0].ID)
-
 		})
 	}
 }

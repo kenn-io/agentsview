@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/querytest"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -34,7 +36,7 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 			t.Setenv("AGENTSVIEW_HOST", "")
 			t.Setenv("AGENTSVIEW_EMBEDDINGS_ENDPOINT", "http://127.0.0.1:30000/v1")
 			store := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db"))
-			stubPGReadStore(t, store)
+			querytest.StubPGReadStore(t, store)
 			orig := vectors.WireReplicaReadVectorSearchFn
 			var adopted config.Config
 			var warmer *vectors.QueryWarmer
@@ -51,7 +53,7 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 			t.Cleanup(func() { vectors.WireReplicaReadVectorSearchFn = orig })
 			cmd := parseCommand(t, args)
 			cmd.SetContext(t.Context())
-			resolve := resolveService
+			resolve := query.ResolveService
 			if args[0] == "mcp" {
 				resolve = resolveMCPService
 			}
@@ -91,8 +93,8 @@ func TestScopedConfigPGDeploymentEmbeddingsValidation(t *testing.T) {
 			t.Setenv("AGENTSVIEW_MODE", "pg-serve")
 			t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/archive")
 			t.Setenv("AGENTSVIEW_EMBEDDINGS_BATCH_SIZE", "invalid")
-			stubPGReadStore(t, dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db")))
-			resolve := resolveService
+			querytest.StubPGReadStore(t, dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db")))
+			resolve := query.ResolveService
 			if args[0] == "mcp" {
 				resolve = resolveMCPService
 			}
@@ -117,11 +119,11 @@ func TestScopedConfigPGDeploymentEmbeddingsValidation(t *testing.T) {
 // TestNewPGReadServiceRunsVectorWiring proves the CLI direct-read constructor
 // (shared by `session search --pg` and `mcp --pg`) runs the replica vector
 // gate on the store it opened, with the caller's config and the PostgreSQL
-// backend. Dropping the wiring call from newPGReadService, or passing it a
+// backend. Dropping the wiring call from NewPGReadService, or passing it a
 // different store, backend, or config, fails this test.
 func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 	fakeStore := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db"))
-	stubPGReadStore(t, fakeStore)
+	querytest.StubPGReadStore(t, fakeStore)
 
 	var gotCfg config.Config
 	var gotStore db.Store
@@ -138,7 +140,7 @@ func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 
 	cfg := config.Config{}
 	cfg.Vector.Enabled = true
-	svc, cleanup, err := newPGReadService(t.Context(), cfg, config.PGConfig{
+	svc, cleanup, err := query.NewPGReadService(t.Context(), cfg, config.PGConfig{
 		URL:    "postgres://example.test/agentsview",
 		Schema: "agentsview",
 	}, false)

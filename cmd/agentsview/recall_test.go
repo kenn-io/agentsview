@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/service"
@@ -942,7 +942,7 @@ func TestRecallBriefCurrentCWDScopesToWorkingDirectory(t *testing.T) {
 func TestRecallBriefCurrentGitBranchScopesToBranch(t *testing.T) {
 	dataDir := t.TempDir()
 	setRecallTestEnv(t, dataDir)
-	workdir := initGitRepoOnBranch(t, "feat/recall-api")
+	workdir := clitest.InitGitRepoOnBranch(t, "feat/recall-api")
 	t.Chdir(workdir)
 	seedRecallEntryBranchFixture(t, dataDir, "m-current-branch", "feat/recall-api")
 	seedRecallEntryBranchFixture(t, dataDir, "m-other-branch", "main")
@@ -965,7 +965,7 @@ func TestRecallBriefCurrentGitBranchScopesToBranch(t *testing.T) {
 func TestRecallBriefCurrentWorktreeScopesToGitRootAndBranch(t *testing.T) {
 	dataDir := t.TempDir()
 	setRecallTestEnv(t, dataDir)
-	repo := initGitRepoOnBranch(t, "feat/recall-api")
+	repo := clitest.InitGitRepoOnBranch(t, "feat/recall-api")
 	subdir := filepath.Join(repo, "cmd", "agentsview")
 	require.NoError(t, os.MkdirAll(subdir, 0o700))
 	t.Chdir(subdir)
@@ -1057,7 +1057,7 @@ func TestRecallListCurrentCWDScopesToWorkingDirectory(t *testing.T) {
 func TestRecallListCurrentWorktreeScopesToGitRootAndBranch(t *testing.T) {
 	dataDir := t.TempDir()
 	setRecallTestEnv(t, dataDir)
-	repo := initGitRepoOnBranch(t, "feat/recall-api")
+	repo := clitest.InitGitRepoOnBranch(t, "feat/recall-api")
 	subdir := filepath.Join(repo, "internal", "recall")
 	require.NoError(t, os.MkdirAll(subdir, 0o700))
 	t.Chdir(subdir)
@@ -2222,7 +2222,7 @@ func TestRecallListHumanShowsSupersessionLifecycle(t *testing.T) {
 func setRecallTestEnv(t *testing.T, dataDir string) {
 	t.Helper()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	registerSQLiteWritableDaemonRuntime(t, dataDir)
+	daemontest.RegisterSQLiteWritableDaemonRuntime(t, dataDir)
 }
 
 func seedRecallEntryFixture(t *testing.T, dataDir string) {
@@ -2545,22 +2545,6 @@ func seedRecallEntryWorktreeFixture(
 		SourceSessionID: sessionID,
 	})
 	require.NoError(t, err)
-}
-
-func initGitRepoOnBranch(t *testing.T, branch string) string {
-	t.Helper()
-	dir := t.TempDir()
-	runGit(t, dir, "init")
-	runGit(t, dir, "checkout", "-b", branch)
-	return dir
-}
-
-func runGit(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "git %s: %s", strings.Join(args, " "), string(out))
 }
 
 func seedRecallEntryRunFixture(t *testing.T, dataDir, id, runID string) {

@@ -36,7 +36,7 @@ func TestFileHistoryCommand(t *testing.T) {
 	}
 	out, err := clitest.ExecuteCommand(newRootCommand(), "file", "history", `//Server/Share/CFG.toml`, "--json")
 	require.NoError(t, err)
-	result := decodeCLIJSON[fileHistoryOutput](t, out)
+	result := clitest.DecodeCLIJSON[fileHistoryOutput](t, out)
 	require.Len(t, result.Calls, 1)
 	assert.Equal(t, "codex:unc", result.Calls[0].SessionID)
 	assert.Equal(t, "http://"+host+":"+strconv.Itoa(port)+"/sessions/codex/unc?msg=1", result.Calls[0].WebURL)
@@ -54,14 +54,14 @@ func TestFileHistoryCommand(t *testing.T) {
 			tc.write(t, dir, host, port, "test", tc.readOnly)
 			out, err := clitest.ExecuteCommand(newRootCommand(), "file", "history", `//Server/Share/CFG.toml`, "--json")
 			require.NoError(t, err)
-			result := decodeCLIJSON[fileHistoryOutput](t, out)
+			result := clitest.DecodeCLIJSON[fileHistoryOutput](t, out)
 			require.Len(t, result.Calls, 1)
 			assert.Equal(t, tc.want+"/sessions/codex/unc?msg=1", result.Calls[0].WebURL)
 		})
 	}
 	out, err = clitest.ExecuteCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--writes-only", "--json")
 	require.NoError(t, err)
-	result = decodeCLIJSON[fileHistoryOutput](t, out)
+	result = clitest.DecodeCLIJSON[fileHistoryOutput](t, out)
 	assert.Equal(t, 1, result.Total)
 	require.Len(t, result.Calls, 1)
 	assert.NotContains(t, out, "AKIA7QHWN2DKR4FYPLJM")
@@ -69,7 +69,7 @@ func TestFileHistoryCommand(t *testing.T) {
 	assert.Contains(t, out, "+new")
 	out, err = clitest.ExecuteCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--limit", "1", "--offset", "1", "--json")
 	require.NoError(t, err)
-	result = decodeCLIJSON[fileHistoryOutput](t, out)
+	result = clitest.DecodeCLIJSON[fileHistoryOutput](t, out)
 	assert.Equal(t, "codex:read", result.Calls[0].SessionID)
 	out, err = clitest.ExecuteCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--writes-only")
 	require.NoError(t, err)
@@ -84,7 +84,7 @@ func TestFileHistoryCommand(t *testing.T) {
 	assert.Contains(t, out, "requested hunk")
 	out, err = clitest.ExecuteCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--since", "2024-01-02T00:00:00Z", "--json")
 	require.NoError(t, err)
-	assert.Equal(t, 1, decodeCLIJSON[fileHistoryOutput](t, out).Total)
+	assert.Equal(t, 1, clitest.DecodeCLIJSON[fileHistoryOutput](t, out).Total)
 	for _, tc := range []struct{ tool, category, input, diff string }{
 		{"edit_file", "Edit", `{"old_string":"before","new_string":"after"}`, "+after"},
 		{"replace", "Edit", `{"old_string":"before","new_string":"after"}`, "+after"},
@@ -112,7 +112,7 @@ func TestFileHistoryCommandMachinesAndOutcomes(t *testing.T) {
 	}
 	out, err := clitest.ExecuteCommand(newRootCommand(), "file", "history", "/work/file.txt", "--json")
 	require.NoError(t, err)
-	result := decodeCLIJSON[fileHistoryOutput](t, out)
+	result := clitest.DecodeCLIJSON[fileHistoryOutput](t, out)
 	require.Len(t, result.Calls, 2)
 	assert.Equal(t, 1, result.EditCount)
 	assert.Equal(t, "machine-b", result.Calls[0].Machine)
@@ -121,7 +121,7 @@ func TestFileHistoryCommandMachinesAndOutcomes(t *testing.T) {
 	assert.Equal(t, "content", result.Calls[1].Outcome)
 	out, err = clitest.ExecuteCommand(newRootCommand(), "file", "history", "/work/file.txt", "--writes-only", "--json")
 	require.NoError(t, err)
-	result = decodeCLIJSON[fileHistoryOutput](t, out)
+	result = clitest.DecodeCLIJSON[fileHistoryOutput](t, out)
 	require.Len(t, result.Calls, 1)
 	assert.Equal(t, "successful", result.Calls[0].SessionID)
 }

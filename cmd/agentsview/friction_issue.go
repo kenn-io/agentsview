@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction/filing"
@@ -133,11 +134,11 @@ func newFrictionUnlinkCommand() *cobra.Command {
 // resolveFrictionIssueTarget follows friction run: --server, else a running
 // (or auto-started) daemon, else the local archive (AGENTSVIEW_NO_DAEMON=1).
 func resolveFrictionIssueTarget(cmd *cobra.Command) (frictionIssueTarget, error) {
-	if pgReadRequested(cmd) {
+	if query.PgReadRequested(cmd) {
 		return frictionIssueTarget{}, errors.New("--pg is read-only; file from the hub's daemon or with --server")
 	}
 	if remote, _ := cmd.Flags().GetString("server"); strings.TrimSpace(remote) != "" {
-		token, err := explicitServerToken(cmd)
+		token, err := query.ExplicitServerToken(cmd)
 		if err != nil {
 			return frictionIssueTarget{}, err
 		}

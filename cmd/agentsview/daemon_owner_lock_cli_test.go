@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -40,7 +41,7 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 		assert.True(t, runtimestate.HasLiveDaemonRuntime(t.Context(), dir))
 		assert.True(t, runtimestate.IsLocalDaemonActive(t.Context(), dir))
 		assert.Len(t, runtimestate.LiveDaemonRecords(t.Context(), dir), 1)
-		assert.Equal(t, apiclient.NotCollectingWarning, exportCollectionWarning(t.Context(), cfg))
+		assert.Equal(t, apiclient.NotCollectingWarning, query.ExportCollectionWarning(t.Context(), cfg))
 
 		writers, err := runtimestate.WritableDaemonRecords(t.Context(), dir, "")
 		require.NoError(t, err)
@@ -159,7 +160,7 @@ func TestForeignOwnerLockedRecordPreservedWhileHeldAndReclaimedAfterHardKill(t *
 			name: "read-only export collection warning ignores stale record without deleting it",
 			run: func(t *testing.T, _ string, cfg config.Config, recordPath string) {
 				t.Helper()
-				assert.Empty(t, exportCollectionWarning(t.Context(), cfg))
+				assert.Empty(t, query.ExportCollectionWarning(t.Context(), cfg))
 				assert.FileExists(t, recordPath)
 			},
 		},

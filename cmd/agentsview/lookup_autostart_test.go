@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -53,7 +54,7 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o700))
 			database, err := db.Open(t.Context(), cfg.DBPath)
 			require.NoError(t, err)
-			seedUsageSession(t, database, "stored", "project", "claude", 42)
+			clitest.SeedUsageSession(t, database, "stored", "project", "claude", 42)
 			if tc.archiveOnly {
 				require.NoError(t, database.EnableArchiveOnly(t.Context()))
 			}

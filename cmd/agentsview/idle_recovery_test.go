@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -84,7 +85,7 @@ func TestIdleDirectReadWakesDaemon(t *testing.T) {
 			}
 
 			stderr := clitest.CaptureStderr(t, func() {
-				ensureFreshData(t.Context(), f.cfg, f.database, false)
+				query.EnsureFreshData(t.Context(), f.cfg, f.database, false)
 			})
 
 			assert.True(t, f.ingestion.Active(), "the direct reader wakes daemon collection")
@@ -134,7 +135,7 @@ func TestIdleDirectReadSkipsSyncWhileDaemonOwnsArchive(t *testing.T) {
 			writeReloadGeminiSession(t, root, "overnight")
 
 			stderr := clitest.CaptureStderr(t, func() {
-				ensureFreshData(t.Context(), cfg, database, false)
+				query.EnsureFreshData(t.Context(), cfg, database, false)
 			})
 
 			assert.Equal(t, apiclient.ArchiveStaleWarning+"\n", stderr)

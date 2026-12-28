@@ -28,8 +28,10 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -132,11 +134,6 @@ func newDirectSyncFixture(t *testing.T) (config.Config, *db.DB) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	return cfg, database
-}
-
-func isolateDirectCLISources(t *testing.T) {
-	t.Helper()
-	clitest.IsolateCLISources(t, t.TempDir())
 }
 
 func TestDoSyncConfiguredFullUsesUnifiedHTTPContributor(t *testing.T) {
@@ -781,7 +778,7 @@ token = "remote-token"
 	}
 	t.Cleanup(func() { prepareHTTPRebuildCLI = originalPrepare })
 
-	hadRemoteFailures := doSync(t.Context(), SyncConfig{Full: true})
+	hadRemoteFailures := doSync(t.Context(), syncutil.Config{Full: true})
 
 	assert.True(t, hadRemoteFailures)
 }
@@ -789,7 +786,7 @@ token = "remote-token"
 func TestDoSyncContributorFailureReturnsRemoteFailureOutcome(t *testing.T) {
 	env := newSyncCLIEnv(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(env.DataDir, "config.toml"),
 		[]byte(`[[remote_hosts]]
@@ -818,7 +815,7 @@ token = "remote-token"
 	httpRemoteCleanupRegistry = new(remotesync.CleanupRegistry)
 	t.Cleanup(func() { httpRemoteCleanupRegistry = originalRegistry })
 
-	hadRemoteFailures := doSync(t.Context(), SyncConfig{Full: true})
+	hadRemoteFailures := doSync(t.Context(), syncutil.Config{Full: true})
 
 	assert.True(t, hadRemoteFailures)
 	assert.Equal(t, 1, prepared.closed)
@@ -869,7 +866,7 @@ token = "remote-token"
 	) (bool, []remoteHostFailure, error) {
 		return true, nil, errUnifiedRebuildAborted
 	}
-	doSync(t.Context(), SyncConfig{Full: true})
+	doSync(t.Context(), syncutil.Config{Full: true})
 	os.Exit(0)
 }
 
@@ -882,7 +879,7 @@ func TestDoSyncUnknownHostFailsBeforeDaemonStartup(t *testing.T) {
 		) (*runtimestate.DaemonRuntime, error) {
 			return nil, errors.New("unexpected daemon startup")
 		})
-		doSync(t.Context(), SyncConfig{Host: "missing"})
+		doSync(t.Context(), syncutil.Config{Host: "missing"})
 		return
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0],
@@ -933,7 +930,7 @@ token = "remote-token"
 	}
 	t.Cleanup(func() { runRemoteHostSync = originalHTTP })
 
-	hadRemoteFailures := doSync(t.Context(), SyncConfig{Host: "one-box", Full: true})
+	hadRemoteFailures := doSync(t.Context(), syncutil.Config{Host: "one-box", Full: true})
 
 	assert.False(t, hadRemoteFailures)
 	assert.Equal(t, 0, prepareCalls)
@@ -959,7 +956,7 @@ token = "remote-token"
 
 	var failed bool
 	stderr := clitest.CaptureStderr(t, func() {
-		failed = doSync(t.Context(), SyncConfig{Host: "devbox"})
+		failed = doSync(t.Context(), syncutil.Config{Host: "devbox"})
 	})
 
 	assert.True(t, failed)
@@ -1079,7 +1076,7 @@ destination = "user@ssh-box.example.test"
 	})
 	defer restore()
 
-	hadRemoteFailures := doSync(t.Context(), SyncConfig{Host: "ssh-box"})
+	hadRemoteFailures := doSync(t.Context(), syncutil.Config{Host: "ssh-box"})
 
 	assert.False(t, hadRemoteFailures)
 	assert.Equal(t, []config.RemoteHost{{
@@ -1413,11 +1410,11 @@ func TestParseDaemonSyncSSEReportsProgressEvents(t *testing.T) {
 func TestWriteSyncProgressClearsShorterOverwritesInTerminalStyle(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	writeSyncProgress(&out, true, agentsync.Progress{
+	syncutil.WriteProgress(&out, true, agentsync.Progress{
 		Detail: "Rebuilding search index",
 		Hint:   "Rebuilding the search index may take a while on large archives.",
 	})
-	writeSyncProgress(&out, true, agentsync.Progress{
+	syncutil.WriteProgress(&out, true, agentsync.Progress{
 		Detail: "Swapping rebuilt database into place",
 	})
 
@@ -1430,7 +1427,7 @@ func TestWriteSyncProgressClearsShorterOverwritesInTerminalStyle(t *testing.T) {
 
 func TestPrintSyncProgressStaysCleanOnNonTerminalStdout(t *testing.T) {
 	out := clitest.CaptureStdout(t, func() {
-		printProgress := newSyncProgressPrinter(os.Stdout)
+		printProgress := syncutil.NewProgressPrinter(os.Stdout)
 		for _, progress := range []agentsync.Progress{
 			{Phase: agentsync.PhaseDiscovering, Detail: "Discovering sessions"},
 			{Phase: agentsync.PhaseSyncing, Detail: "Syncing sessions", SessionsTotal: 3},
@@ -1441,7 +1438,7 @@ func TestPrintSyncProgressStaysCleanOnNonTerminalStdout(t *testing.T) {
 		} {
 			printProgress(progress)
 		}
-		printSyncSummary(agentsync.SyncStats{Synced: 3}, time.Now())
+		syncutil.PrintSummary(agentsync.SyncStats{Synced: 3}, time.Now())
 	})
 
 	assert.NotContains(t, out, "\r")
@@ -1456,7 +1453,7 @@ func TestResyncProgressPrinterStaysLineOrientedOnNonTerminalFile(t *testing.T) {
 	defer file.Close()
 
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
-	printer := newResyncProgressPrinter(file, func() time.Time { return now })
+	printer := syncutil.NewResyncProgressPrinter(file, func() time.Time { return now })
 	printer.Print(agentsync.Progress{
 		Phase: agentsync.PhasePreparingResync, Detail: "Preparing full resync", Resync: true,
 	})
@@ -1550,7 +1547,7 @@ func TestIsTerminalWriterClassifiesDestinations(t *testing.T) {
 func TestUsageResyncProgressStaysCleanOnNonTerminalStderr(t *testing.T) {
 	stdout := clitest.CaptureStdout(t, func() {
 		stderr := clitest.CaptureStderr(t, func() {
-			printer := newResyncProgressPrinter(os.Stderr, time.Now)
+			printer := syncutil.NewResyncProgressPrinter(os.Stderr, time.Now)
 			printer.Print(agentsync.Progress{
 				Phase: agentsync.PhasePreparingResync, Detail: "Preparing full resync",
 			})
@@ -1560,7 +1557,7 @@ func TestUsageResyncProgressStaysCleanOnNonTerminalStderr(t *testing.T) {
 			})
 			printer.Print(agentsync.Progress{Phase: agentsync.PhaseDone, SessionsTotal: 1})
 			printer.Finish()
-			printSyncSummaryStderr(agentsync.SyncStats{Synced: 1}, time.Now())
+			query.PrintSyncSummaryStderr(agentsync.SyncStats{Synced: 1}, time.Now())
 		})
 		assert.NotContains(t, stderr, "\r")
 		assert.NotContains(t, stderr, "\x1b[K")
@@ -1599,8 +1596,8 @@ func TestResyncProgressPrinterShowsRepairCounts(t *testing.T) {
 		t.Run(fmt.Sprintf("terminal=%t", terminal), func(t *testing.T) {
 			var out bytes.Buffer
 			now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
-			printer := newResyncProgressPrinter(&out, func() time.Time { return now })
-			printer.terminal = terminal
+			printer := syncutil.NewResyncProgressPrinter(&out, func() time.Time { return now })
+			printer.Terminal = terminal
 			p := agentsync.Progress{
 				Phase: agentsync.PhaseFinalizing, Resync: true,
 				Detail: "Finalizing sync: repairing subagent relationships",
@@ -1635,8 +1632,8 @@ func TestResyncProgressPrinterWritesPhaseTimingsOnNewLines(t *testing.T) {
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var out bytes.Buffer
-	printer := newResyncProgressPrinter(&out, clock)
-	printer.terminal = true
+	printer := syncutil.NewResyncProgressPrinter(&out, clock)
+	printer.Terminal = true
 
 	printer.Print(agentsync.Progress{
 		Phase:  agentsync.PhasePreparingResync,
@@ -1703,8 +1700,8 @@ func TestResyncProgressPrinterRendersDoneProgressBeforeCompletion(t *testing.T) 
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var out bytes.Buffer
-	printer := newResyncProgressPrinter(&out, clock)
-	printer.terminal = true
+	printer := syncutil.NewResyncProgressPrinter(&out, clock)
+	printer.Terminal = true
 
 	printer.Print(agentsync.Progress{
 		Phase:           agentsync.PhaseSyncing,
@@ -1934,7 +1931,7 @@ func TestDoSyncUsesDaemonRouteWhenWritableDaemonRunning(t *testing.T) {
 
 	runtimetest.RegisterSyncRouteTestRuntime(t, env.DataDir, ts.URL)
 
-	hadFailures := doSync(t.Context(), SyncConfig{})
+	hadFailures := doSync(t.Context(), syncutil.Config{})
 	require.False(t, hadFailures)
 	assert.True(t, syncCalled)
 	env.assertNoLocalDB(t)
@@ -1967,7 +1964,7 @@ func TestDoSyncFullUsesDaemonResyncRoute(t *testing.T) {
 
 	var hadFailures bool
 	out := clitest.CaptureStdout(t, func() {
-		hadFailures = doSync(t.Context(), SyncConfig{Full: true})
+		hadFailures = doSync(t.Context(), syncutil.Config{Full: true})
 	})
 	require.False(t, hadFailures)
 	assert.True(t, resyncCalled)
@@ -2013,7 +2010,7 @@ func TestDoSyncPrintsStatusBeforeWaitingForDaemonStartup(t *testing.T) {
 
 	done := make(chan bool, 1)
 	go func() {
-		done <- doSync(t.Context(), SyncConfig{Full: true})
+		done <- doSync(t.Context(), syncutil.Config{Full: true})
 	}()
 	<-startupEntered
 	require.NoError(t, outFile.Sync())
@@ -2031,11 +2028,11 @@ func TestDoSyncPrintsStatusBeforeWaitingForDaemonStartup(t *testing.T) {
 func TestDoSyncSkipsRedundantDaemonInitialSync(t *testing.T) {
 	tests := []struct {
 		name     string
-		cfg      SyncConfig
+		cfg      syncutil.Config
 		wantPath string
 	}{
-		{name: "incremental", cfg: SyncConfig{}, wantPath: "/api/v1/sync"},
-		{name: "full", cfg: SyncConfig{Full: true}, wantPath: "/api/v1/resync"},
+		{name: "incremental", cfg: syncutil.Config{}, wantPath: "/api/v1/sync"},
+		{name: "full", cfg: syncutil.Config{Full: true}, wantPath: "/api/v1/resync"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2086,7 +2083,7 @@ token = "remote-token"
 		return &runtimestate.DaemonRuntime{Host: endpoint.Host, Port: endpoint.Port}, nil
 	})
 
-	hadFailures := doSync(t.Context(), SyncConfig{Host: "host-a.example"})
+	hadFailures := doSync(t.Context(), syncutil.Config{Host: "host-a.example"})
 
 	assert.False(t, hadFailures)
 	assert.False(t, skipInitialSync,
@@ -2242,7 +2239,7 @@ token = "remote-token"
 	ts := remoteSyncRouteTestServer(t, handler)
 	runtimetest.RegisterSyncRouteTestRuntime(t, env.DataDir, ts.URL)
 
-	hadFailures := doSync(t.Context(), SyncConfig{
+	hadFailures := doSync(t.Context(), syncutil.Config{
 		Host: "devbox",
 		Full: true,
 	})
@@ -2292,7 +2289,7 @@ token = "remote-token"
 
 	var hadFailures bool
 	out := clitest.CaptureStdout(t, func() {
-		hadFailures = doSync(t.Context(), SyncConfig{Host: "devbox"})
+		hadFailures = doSync(t.Context(), syncutil.Config{Host: "devbox"})
 	})
 
 	require.False(t, hadFailures)
@@ -2330,7 +2327,7 @@ token = "remote-token"
 			var stdout string
 			stderr := clitest.CaptureStderr(t, func() {
 				stdout = clitest.CaptureStdout(t, func() {
-					hadFailures = doSync(t.Context(), SyncConfig{Host: "devbox"})
+					hadFailures = doSync(t.Context(), syncutil.Config{Host: "devbox"})
 				})
 			})
 
@@ -2603,7 +2600,7 @@ token = "remote-token"
 	})
 	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
 
-	doSync(t.Context(), SyncConfig{Full: true})
+	doSync(t.Context(), syncutil.Config{Full: true})
 	os.Exit(0)
 }
 
@@ -2625,7 +2622,7 @@ token = "remote-token"
 	ts := remoteSyncRouteTestServer(t, handler)
 	runtimetest.RegisterSyncRouteTestRuntime(t, env.DataDir, ts.URL)
 
-	hadFailures := doSync(t.Context(), SyncConfig{})
+	hadFailures := doSync(t.Context(), syncutil.Config{})
 
 	require.False(t, hadFailures)
 	assert.True(t, got.IncludeLocal)
@@ -2857,7 +2854,7 @@ func TestResyncProgressPrinterFailDoesNotReportCompletion(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	var out bytes.Buffer
-	printer := newResyncProgressPrinter(&out, func() time.Time { return now })
+	printer := syncutil.NewResyncProgressPrinter(&out, func() time.Time { return now })
 	printer.Print(agentsync.Progress{
 		Phase:  agentsync.PhaseCopyingMetadata,
 		Detail: "Closing current database before swap",
@@ -2880,7 +2877,7 @@ func TestRefusedRebuildExchangesLocalTarget(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(cfg.DataDir, "local-claude", "project", "session.jsonl")))
 	target := t.TempDir()
 	out := clitest.CaptureStdout(t, func() {
-		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, SyncConfig{Full: true, Target: target})
+		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, syncutil.Config{Full: true, Target: target})
 	})
 	require.ErrorContains(t, err, "full rebuild refused: kept the existing archive")
 	assert.Contains(t, out, "Full rebuild refused; ran an incremental sync instead")
@@ -2891,7 +2888,7 @@ func TestRefusedRebuildExchangesLocalTarget(t *testing.T) {
 func TestDaemonRebuildTarget(t *testing.T) {
 	if mode := os.Getenv("AGENTSVIEW_TEST_REBUILD"); mode != "" {
 		target := os.Getenv("AGENTSVIEW_TEST_TARGET")
-		doSync(t.Context(), SyncConfig{Full: true, Target: target})
+		doSync(t.Context(), syncutil.Config{Full: true, Target: target})
 		return
 	}
 	for _, mode := range []string{"no target", "exchange", "exchange failure"} {
@@ -2937,7 +2934,7 @@ func TestDaemonRebuildTarget(t *testing.T) {
 }
 
 func TestDoSyncBuildsFirstImportIndexes(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	env := newSyncCLIEnv(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	root := t.TempDir()
@@ -2962,7 +2959,7 @@ func TestDoSyncBuildsFirstImportIndexes(t *testing.T) {
 		}
 		return original(ctx, cfg, database, full, observe, fallback, prepare, work)
 	}
-	require.False(t, doSync(t.Context(), SyncConfig{}))
+	require.False(t, doSync(t.Context(), syncutil.Config{}))
 	assertSyncIndexes(t, env.DBPath, 1, true, true)
 	assert.Equal(t, available, rebuilding)
 }

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -228,7 +229,7 @@ func requestDBCompact(
 		if err != nil {
 			return db.CompactResult{}, err
 		}
-		result, err := consumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
+		result, err := query.ConsumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
 		if incomplete, ok := errors.AsType[storage.PushNotStartedError](err); ok {
 			return result, fmt.Errorf("lost the daemon's compaction stream, so the compaction outcome is unknown, including whether saving resumed; restart the daemon to finish or roll back an interrupted compaction: %w", incomplete.Err)
 		}
