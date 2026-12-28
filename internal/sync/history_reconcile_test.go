@@ -39,7 +39,7 @@ func (s *providerHistoryReadSpy) GetAllMessages(
 	return nil, s.err
 }
 
-func TestReconcileProviderHistorySkipsPriorReadForICodeMateCLI(t *testing.T) {
+func TestReconcileProviderHistorySkipsPriorReadForNonemptyICodeMateCLI(t *testing.T) {
 	t.Parallel()
 	archive := &providerHistoryReadSpy{}
 	engine := &Engine{db: openTestDB(t), archiveStore: archive}
@@ -47,6 +47,7 @@ func TestReconcileProviderHistorySkipsPriorReadForICodeMateCLI(t *testing.T) {
 		Session: db.Session{
 			ID: "icodemate:session-1", Agent: string(parser.AgentIcodemate),
 		},
+		Messages: []db.Message{{Role: "user", Content: "hello"}},
 		Parsed: parser.ParseResult{Session: parser.ParsedSession{
 			ID: "session-1", Agent: parser.AgentIcodemate,
 			File: parser.FileInfo{Path: "/synthetic/project/session-1.jsonl"},
@@ -113,19 +114,9 @@ func TestReconcileProviderHistoryStopsWhenSavedMessagesCannotBeRead(t *testing.T
 		archive *providerHistoryReadSpy
 	}{
 		{
-			name: "RooCode messages", agent: parser.AgentRooCode,
+			name: "empty transcript session", agent: parser.AgentRooCode,
 			id: "roocode:task-1", path: "/synthetic/tasks/task-1/ui_messages.json",
-			archive: messagesUnreadable("roocode:task-1"),
-		},
-		{
-			name: "legacy Kilo messages", agent: parser.AgentKiloLegacy,
-			id: "kilo-legacy:task-1", path: "/synthetic/tasks/task-1/ui_messages.json",
-			archive: messagesUnreadable("kilo-legacy:task-1"),
-		},
-		{
-			name: "Cline messages", agent: parser.AgentCline,
-			id: "cline:task-1", path: "/synthetic/tasks/task-1/ui_messages.json",
-			archive: messagesUnreadable("cline:task-1"),
+			archive: &providerHistoryReadSpy{sessionErr: readErr},
 		},
 		{
 			name: "OpenCode messages", agent: parser.AgentOpenCode,

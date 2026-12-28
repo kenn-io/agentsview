@@ -2884,7 +2884,7 @@ func resyncSwapAbortReason(
 		stats.TotalSessions > 0 &&
 		stats.Failed == 0 &&
 		(oldFileSessions == 0 || trashedCopied > 0)
-	// Deferred Codex files and preserved Antigravity CLI fallbacks can be mixed
+	// Preserved transcripts and deferred provider results can be mixed
 	// with files intentionally filtered or excluded. Every successful file must
 	// still be accounted for, and the only failures allowed are the preserved
 	// fallbacks, whose saved rows the orphan copy restores.
@@ -9300,6 +9300,11 @@ func (e *Engine) collectAndBatchWithOptions(
 			// User-excluded and trashed members are already resolved by policy;
 			// a crash, veto, or failed active member still leaves the source stale.
 			for i, pw := range pending {
+				// A file can produce several chats. Count it once, and only
+				// when the archive will supply every result from this file.
+				if n := pw.rebuildMemberCount; n > 0 && i+n <= len(outcome.preserved) && !slices.Contains(outcome.preserved[i:i+n], false) {
+					stats.deferredPreservedFiles++
+				}
 				if pw.sourceWriteCount == 0 {
 					continue
 				}
@@ -9870,7 +9875,10 @@ func (e *Engine) collectAndBatchWithOptions(
 			if cwdChanged && e.deferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)
 			}
-			if len(r.excludedSessionIDs) > 0 ||
+			if e.archiveStore != nil && r.emptySharedTranscript {
+				recordFileOK(r)
+				stats.deferredPreservedFiles++
+			} else if len(r.excludedSessionIDs) > 0 ||
 				len(deletedPlaceholders) > 0 ||
 				len(r.sourceMissingMembers) > 0 ||
 				(e.archiveStore != nil && len(r.emptyPlaceholderSessionIDs) > 0) {
@@ -10128,6 +10136,9 @@ func (e *Engine) collectAndBatchWithOptions(
 				}
 				if i == 0 {
 					pw.staged = r.staged
+					if e.archiveStore != nil {
+						pw.rebuildMemberCount = len(allowed)
+					}
 				}
 				pending = append(pending, pw)
 				pendingBytes += max(pw.sourceBytes, parseResultPayloadBytes(pr))
@@ -12172,6 +12183,7 @@ type pendingWrite struct {
 	// other digest-backed providers currently use one.
 	providerStatHash         *pendingProviderStatHash
 	sourceWriteCount         int
+	rebuildMemberCount       int
 	sourceCompletionEligible bool
 	promoteSourceOnComplete  bool
 	// sourceCompletionSkipped marks a user-excluded or trashed member that
@@ -12329,6 +12341,7 @@ type writeBatchOutcome struct {
 	failedSessions  int
 	cwdFiltered     int
 	written         []bool
+	preserved       []bool
 	// resolved includes actual writes plus user-excluded or trashed sessions.
 	// It stays separate from written so stats and baselines count real writes.
 	resolved []bool
@@ -12373,11 +12386,11 @@ func (e *Engine) markStaleFailedMemberWrite(ctx context.Context, pw pendingWrite
 	}
 }
 
-// markPreservedTruncatedClaudeForFullReparse marks a preserved Claude session
+// markPreservedForFullReparse marks a preserved session
 // stale so the next sync performs a full replacing parse instead of
 // incrementally appending from the old file_size offset after an in-place
 // rewrite grows past the original file length.
-func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
+func (e *Engine) markPreservedForFullReparse(
 	ctx context.Context, sessionID string,
 ) error {
 	if e.forceParse || e.archiveStore != nil || sessionID == "" {
@@ -12387,7 +12400,7 @@ func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
 	if e.db.GetSessionDataVersion(ctx, sessionID) > staleVersion {
 		if err := e.db.SetSessionDataVersion(ctx, sessionID, staleVersion); err != nil {
 			return fmt.Errorf(
-				"mark preserved claude session %s stale: %w", sessionID, err,
+				"mark preserved session %s stale: %w", sessionID, err,
 			)
 		}
 	}
@@ -12776,14 +12789,14 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		}
 		if verdict != sessionWriteOK {
 			switch verdict {
-			case sessionWriteOK, sessionWritePreserved:
+			case sessionWriteOK, sessionWritePreserved, sessionWritePreservedFromArchive:
 			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
 			case sessionWriteLongerCopyKept:
 				outcome.resolved[i] = true
 				e.cacheLongerCopyKept(pw)
 			case sessionWritePreservedNeedsFullReparse:
-				if err := e.markPreservedTruncatedClaudeForFullReparse(
+				if err := e.markPreservedForFullReparse(
 					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
 				); err != nil {
 					outcome.err = err
@@ -13019,6 +13032,7 @@ const (
 	sessionWriteOK sessionWriteVerdict = iota
 	sessionWritePreserved
 	sessionWritePreservedNeedsFullReparse
+	sessionWritePreservedFromArchive
 	sessionWriteCwdFiltered
 	sessionWriteLongerCopyKept
 )
@@ -13143,17 +13157,19 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
+	if e.archiveStore != nil && history.Action == ingest.HistoryPreserve && ingest.IsEmptiedTranscript(candidate) {
+		return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
+	}
 	if candidate.Parsed.Session.HasOpenClawStrippedNavigation &&
 		len(history.Candidate.Messages) == 0 {
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
-		if candidate.Parsed.Session.IsTruncated &&
-			ingest.IsClaudeFormatTranscript(
-				candidate.Parsed.Session.Agent,
-				candidate.Parsed.Session.File.Path,
-			) {
+		s := candidate.Parsed.Session
+		empty := ingest.IsEmptiedTranscript(candidate)
+		if ((s.IsTruncated || empty) && ingest.IsClaudeFormatTranscript(s.Agent, s.File.Path)) ||
+			(empty && parser.IsCodexFormatAgent(s.Agent)) {
 			return preparedSessionWrite{}, sessionWritePreservedNeedsFullReparse, nil
 		}
 		return preparedSessionWrite{}, sessionWritePreserved, nil
@@ -13443,14 +13459,21 @@ func (e *Engine) reconcileProviderHistoryContext(
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
 	var prior *ingest.PriorSession
-	if candidate.Parsed.Session.KeepStoredGroupKey {
+	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) ||
+		agent == parser.AgentGrok || agent == parser.AgentQwenPaw ||
+		agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI {
 		store := e.historyStore()
 		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
 			return ingest.HistoryResult{}, err
 		}
 		if stored != nil {
-			prior = &ingest.PriorSession{Session: *stored}
+			prior = &ingest.PriorSession{
+				Session: *stored,
+				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+					return store.GetAllMessages(ctx, candidate.Session.ID)
+				},
+			}
 		}
 	}
 	if ingest.RestoresPersistedToolResults(
@@ -13506,20 +13529,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentGrok, parser.AgentQwenPaw:
-			store := e.historyStore()
-			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
-			if err != nil {
-				return ingest.HistoryResult{}, err
-			}
-			if stored != nil {
-				prior = &ingest.PriorSession{
-					Session: *stored,
-					LoadMessages: func(ctx context.Context) ([]db.Message, error) {
-						return store.GetAllMessages(ctx, candidate.Session.ID)
-					},
-				}
-			}
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
 			_, _, sqliteMember := parser.ParseVirtualSourcePathForBase(path, "openclaw-agent.sqlite")
@@ -13572,22 +13581,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 				log.Printf("codex-cloud: kept the saved copy of %s because %s; the saved copy stays until a copy with as many messages replaces it",
 					candidate.Session.ID, reason)
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
-			}
-		case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
-			if len(candidate.Messages) > 0 {
-				break
-			}
-			store := e.historyStore()
-			messages, err := store.GetAllMessages(
-				ctx, candidate.Session.ID,
-			)
-			if err != nil {
-				return ingest.HistoryResult{}, err
-			}
-			if len(messages) > 0 {
-				prior = &ingest.PriorSession{
-					Session: candidate.Session, Messages: messages,
-				}
 			}
 		case parser.AgentVSCopilot:
 			store := e.historyStore()
@@ -13643,7 +13636,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 	case ingest.HistoryPreserve:
 		log.Printf(
 			"preserve %s %s: reparse looks incomplete relative to archived transcript (%d stored messages, %d parsed messages)",
-			agent, candidate.Session.ID, len(prior.Messages), len(candidate.Messages),
+			agent, candidate.Session.ID, prior.Session.MessageCount, len(candidate.Messages),
 		)
 	case ingest.HistoryMerge:
 		log.Printf(
@@ -13804,8 +13797,9 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 	ctx context.Context, batch []pendingWrite, forceReplace bool,
 ) writeBatchOutcome {
 	outcome := writeBatchOutcome{
-		written:  make([]bool, len(batch)),
-		resolved: make([]bool, len(batch)),
+		written:   make([]bool, len(batch)),
+		resolved:  make([]bool, len(batch)),
+		preserved: make([]bool, len(batch)),
 	}
 	writes := make([]db.SessionBatchWrite, 0, len(batch))
 	pendingIndexes := make([]int, 0, len(batch))
@@ -14031,10 +14025,12 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
+		if agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI {
+			return hasCompactBoundary(pw.msgs)
+		}
 		return agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
-			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
-				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary }))
+			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary || hasCompactBoundary(pw.msgs))
 	}
 
 	prepWorkers := 1
@@ -14151,6 +14147,8 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			}
 			if item.verdict != sessionWriteOK {
 				switch item.verdict {
+				case sessionWritePreservedFromArchive:
+					outcome.preserved[pendingIndex] = true
 				case sessionWriteOK, sessionWritePreserved:
 				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
@@ -14158,7 +14156,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 					outcome.resolved[pendingIndex] = true
 					e.cacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:
-					if err := e.markPreservedTruncatedClaudeForFullReparse(
+					if err := e.markPreservedForFullReparse(
 						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
 					); err != nil {
 						outcome.err = errors.Join(outcome.err, err)
@@ -14251,6 +14249,10 @@ func revisesEarlierMessages(agent parser.AgentType) bool {
 	}, agent)
 }
 
+func hasCompactBoundary(messages []parser.ParsedMessage) bool {
+	return slices.ContainsFunc(messages, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })
+}
+
 func shouldReplaceFullParseMessages(
 	pw pendingWrite, forceReplace, stale, revivingSourceMissing bool,
 ) bool {
@@ -14304,6 +14306,9 @@ func shouldReplaceFullParseMessages(
 		// Resuming Command Code v2 rewrites it as v3 and merges tool/user
 		// turns. Ordinals shrink, so appending would lose new turns.
 		pw.sess.Agent == parser.AgentCommandCode ||
+		// A CodeWhale compaction shortens the source. Its archived messages
+		// are merged back first, so appending by ordinal would lose new ones.
+		(pw.sess.Agent == parser.AgentDeepSeekTUI && hasCompactBoundary(pw.msgs)) ||
 		// Grok CLI 2.x (agent-host) sessions emit a complete reconciled
 		// projection from ReconcileProviderHistory: summary-only refreshes and
 		// compacted snapshots merge retained archive rows, while complete
@@ -14373,7 +14378,7 @@ func (e *Engine) writeSessionFullWithResolver(
 	}
 	if verdict != sessionWriteOK {
 		if verdict == sessionWritePreservedNeedsFullReparse {
-			if err := e.markPreservedTruncatedClaudeForFullReparse(
+			if err := e.markPreservedForFullReparse(
 				ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
 			); err != nil {
 				return err

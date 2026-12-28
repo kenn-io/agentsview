@@ -510,13 +510,17 @@ func BuildSessionPage(
 	total int,
 	f SessionFilter,
 	rs []ResolvedSort,
-	encode func(SessionCursor) string,
-) SessionPage {
+	encode func(SessionCursor) (string, error),
+) (SessionPage, error) {
 	page := SessionPage{Sessions: sessions, Total: total}
 	if len(sessions) > f.Limit {
 		page.Sessions = sessions[:f.Limit]
 		last := &page.Sessions[f.Limit-1]
-		page.NextCursor = encode(NextSessionCursor(last, rs, total, f))
+		next, err := encode(NextSessionCursor(last, rs, total, f))
+		if err != nil {
+			return SessionPage{}, err
+		}
+		page.NextCursor = next
 	}
-	return page
+	return page, nil
 }

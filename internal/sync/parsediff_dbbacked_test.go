@@ -163,7 +163,7 @@ func TestParseDiffCoversForge(t *testing.T) {
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
 		t, "forge-clean-1", "Forge Clean",
-		forgeTestContext("Add Forge coverage.", "Added Forge coverage."),
+		forgeTestContext(t, "Add Forge coverage.", "Added Forge coverage."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":360,"output_tokens":55,"cached_input_tokens":85}`,
@@ -230,7 +230,7 @@ func TestParseDiffForgeDetectsStoredDrift(t *testing.T) {
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
 		t, "forge-drift-1", "Forge Drift",
-		forgeTestContext("Original prompt.", "Original answer."),
+		forgeTestContext(t, "Original prompt.", "Original answer."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":360,"output_tokens":55,"cached_input_tokens":85}`,
@@ -272,13 +272,13 @@ func TestParseDiffDBBackedLimitScopesPerSession(t *testing.T) {
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
 		t, "forge-a", "Conversation A",
-		forgeTestContext("Prompt A.", "Answer A."),
+		forgeTestContext(t, "Prompt A.", "Answer A."),
 		"2026-05-02 09:00:00", "2026-05-02 09:01:00",
 		`{"input_tokens":100,"output_tokens":20}`,
 	)
 	forge.addConversation(
 		t, "forge-b", "Conversation B",
-		forgeTestContext("Prompt B.", "Answer B."),
+		forgeTestContext(t, "Prompt B.", "Answer B."),
 		"2026-05-02 09:00:00", "2026-05-02 09:02:00",
 		`{"input_tokens":120,"output_tokens":25}`,
 	)
@@ -328,14 +328,14 @@ func TestParseDiffDBBackedLimitOrdersByPerSessionMtime(t *testing.T) {
 	// forge-a: sorts first by path, older updated_at.
 	forge.addConversation(
 		t, "forge-a", "Older A",
-		forgeTestContext("Prompt A.", "Answer A."),
+		forgeTestContext(t, "Prompt A.", "Answer A."),
 		"2026-05-01 09:00:00", "2026-05-01 09:00:00",
 		`{"input_tokens":100,"output_tokens":20}`,
 	)
 	// forge-b: sorts later by path, newer updated_at.
 	forge.addConversation(
 		t, "forge-b", "Newer B",
-		forgeTestContext("Prompt B.", "Answer B."),
+		forgeTestContext(t, "Prompt B.", "Answer B."),
 		"2026-06-01 09:00:00", "2026-06-01 09:00:00",
 		`{"input_tokens":120,"output_tokens":25}`,
 	)
