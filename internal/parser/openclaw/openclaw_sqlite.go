@@ -21,7 +21,9 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const openClawSQLiteDBName = "openclaw-agent.sqlite"
+// OpenClawSQLiteDBName is the name of the session database that each OpenClaw
+// agent has.
+const OpenClawSQLiteDBName = "openclaw-agent.sqlite"
 
 type openClawSQLiteUnsupportedSchemaError struct {
 	reason string
@@ -188,8 +190,8 @@ func openClawSQLiteWatchRoots(roots []string) []parser.WatchRoot {
 			Path:      root,
 			Recursive: true,
 			IncludeGlobs: []string{
-				openClawSQLiteDBName,
-				openClawSQLiteDBName + "-*",
+				OpenClawSQLiteDBName,
+				OpenClawSQLiteDBName + "-*",
 			},
 			DebounceKey: string(parser.AgentOpenClaw) + ":sqlite:" + root,
 		})
@@ -198,7 +200,7 @@ func openClawSQLiteWatchRoots(roots []string) []parser.WatchRoot {
 }
 
 func openClawSQLiteDBPath(root, agentID string) string {
-	return filepath.Join(root, agentID, "agent", openClawSQLiteDBName)
+	return filepath.Join(root, agentID, "agent", OpenClawSQLiteDBName)
 }
 
 func openClawSQLiteClassifyPath(
@@ -207,7 +209,7 @@ func openClawSQLiteClassifyPath(
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 	if dbPath, memberID, ok := parser.ParseVirtualSourcePathForBase(
-		path, openClawSQLiteDBName,
+		path, OpenClawSQLiteDBName,
 	); ok {
 		agentID, valid := openClawSQLiteAgentForDB(root, dbPath)
 		if !valid || !openClawSQLiteMemberMatchesAgent(memberID, agentID) {
@@ -216,7 +218,7 @@ func openClawSQLiteClassifyPath(
 		match, ok := parser.ClassifySQLiteContainerPath(
 			filepath.Join(root, agentID),
 			path,
-			filepath.ToSlash(filepath.Join("agent", openClawSQLiteDBName)),
+			filepath.ToSlash(filepath.Join("agent", OpenClawSQLiteDBName)),
 			allowMissing,
 			true,
 			openClawSQLiteParseVirtualPath,
@@ -237,7 +239,7 @@ func openClawSQLiteClassifyPath(
 	match, ok := parser.ClassifySQLiteContainerPath(
 		filepath.Join(root, agentID),
 		path,
-		filepath.ToSlash(filepath.Join("agent", openClawSQLiteDBName)),
+		filepath.ToSlash(filepath.Join("agent", OpenClawSQLiteDBName)),
 		allowMissing,
 		true,
 		openClawSQLiteParseVirtualPath,
@@ -260,8 +262,8 @@ func openClawSQLiteAgentForEvent(root, path string) (string, bool) {
 		return "", false
 	}
 	base := parts[2]
-	if base != openClawSQLiteDBName &&
-		!strings.HasPrefix(base, openClawSQLiteDBName+"-") {
+	if base != OpenClawSQLiteDBName &&
+		!strings.HasPrefix(base, OpenClawSQLiteDBName+"-") {
 		return "", false
 	}
 	return parts[0], true
@@ -274,7 +276,7 @@ func openClawSQLiteAgentForDB(root, dbPath string) (string, bool) {
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	if len(parts) != 3 || parts[1] != "agent" ||
-		parts[2] != openClawSQLiteDBName || !parser.IsValidSessionID(parts[0]) {
+		parts[2] != OpenClawSQLiteDBName || !parser.IsValidSessionID(parts[0]) {
 		return "", false
 	}
 	return parts[0], true
@@ -284,7 +286,7 @@ func openClawSQLiteParseVirtualPath(
 	path string,
 ) (string, string, bool) {
 	dbPath, memberID, ok := parser.ParseVirtualSourcePathForBase(
-		path, openClawSQLiteDBName,
+		path, OpenClawSQLiteDBName,
 	)
 	if !ok || !openClawSQLiteMemberIDValid(memberID) {
 		return "", "", false

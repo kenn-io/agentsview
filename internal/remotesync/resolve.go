@@ -17,7 +17,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/parser/gemini"
+	"go.kenn.io/agentsview/internal/parser/icodemate"
 	"go.kenn.io/agentsview/internal/parser/muse"
+	"go.kenn.io/agentsview/internal/parser/openclaw"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"go.kenn.io/agentsview/internal/parser/zed"
@@ -1635,12 +1638,32 @@ func isAbsRemotePath(p string) bool {
 	return len(p) >= 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
 }
 
-// Match paths without stat: a listed WAL can disappear before the delta request.
+// homeSessionEntries lists what remote sync takes from an agent home that holds
+// more than sessions. A name in dirs stands for its whole tree, and database is
+// taken with its companions.
+type homeSessionEntries struct {
+	dirs     []string
+	database string
+}
+
+var sessionEntriesByAgent = map[parser.AgentType]homeSessionEntries{
+	parser.AgentCopilot:  {dirs: []string{"session-state"}, database: "session-store.db"},
+	parser.AgentReasonix: {dirs: []string{"sessions", "archive", "projects"}},
+	parser.AgentShelley:  {database: "shelley.db"},
+}
+
+// sessionEntry reports whether remote sync takes the entry at path. It matches
+// its name without stat: a listed WAL can disappear before the delta request.
 func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
-	switch agent {
-	case parser.AgentGemini, parser.AgentOpenCode, parser.AgentAntigravity, parser.AgentAntigravityCLI:
-	default:
-		return true
+	entries, isHome := sessionEntriesByAgent[agent]
+	if !isHome {
+		switch agent {
+		case parser.AgentGemini, parser.AgentAntigravity, parser.AgentAntigravityCLI,
+			parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate,
+			parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentPositron:
+		default:
+			return true
+		}
 	}
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
@@ -1650,15 +1673,93 @@ func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 		return dir
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
+	inside := dir || len(parts) > 1
 	switch agent {
 	case parser.AgentGemini:
 		return gemini.GeminiSessionEntry(parts, dir)
-	case parser.AgentOpenCode:
-		if parts[0] == "storage" {
-			return dir || len(parts) > 1
+	case parser.AgentAntigravity, parser.AgentAntigravityCLI:
+		return antigravity.AntigravitySessionEntry(agent, parts[0], inside)
+	case parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate:
+		if agent == parser.AgentIcodemate && icodemate.IcodemateCLIRoot(root) {
+			return icodemateCLISessionEntry(parts, dir)
 		}
-		return len(parts) == 1 && !dir && parser.OpenCodeDatabaseEntry(parts[0])
+		if parts[0] == "storage" {
+			return inside
+		}
+		return len(parts) == 1 && !dir && opencode.OpenCodeFormatDatabaseEntry(agent, sqliteMainName(parts[0]))
+	case parser.AgentOpenClaw, parser.AgentQClaw:
+		return clawSessionEntry(agent, parts, dir)
+	case parser.AgentPositron:
+		return positronSessionEntry(parts, dir)
 	default:
-		return antigravity.AntigravitySessionEntry(agent, parts[0], dir || len(parts) > 1)
+		if slices.Contains(entries.dirs, parts[0]) {
+			return inside
+		}
+		return len(parts) == 1 && !dir && entries.database != "" && sqliteMainName(parts[0]) == entries.database
 	}
+}
+
+// icodemateCLISessionEntry reports whether an entry below a projects folder of the
+// IcodeMate terminal client is a transcript, or a saved tool result of one:
+// <project>/<session>.jsonl, <project>/<session>/subagents/**/agent-*.jsonl, or a
+// file in a tool-results folder below <project>/<session>.
+func icodemateCLISessionEntry(parts []string, dir bool) bool {
+	if dir {
+		return true
+	}
+	if slices.Index(parts, "tool-results") >= 2 {
+		return true
+	}
+	name := parts[len(parts)-1]
+	if !strings.HasSuffix(name, ".jsonl") {
+		return false
+	}
+	return len(parts) == 2 || len(parts) > 3 && parts[2] == "subagents" && strings.HasPrefix(name, "agent-")
+}
+
+// positronSessionEntry reports whether an entry below a Positron User folder is a
+// chat session, or the workspace.json that names the project of one.
+func positronSessionEntry(parts []string, dir bool) bool {
+	if parts[0] != "workspaceStorage" {
+		return false
+	}
+	switch {
+	case len(parts) < 3:
+		return dir
+	case parts[2] == "chatSessions":
+		return dir || len(parts) > 3
+	default:
+		return len(parts) == 3 && !dir && parts[2] == "workspace.json"
+	}
+}
+
+// clawSessionEntry reports whether an entry below the agents folder of OpenClaw or
+// QClaw holds sessions: a transcript in <agent>/sessions/ or, for OpenClaw, the
+// session database in <agent>/agent/.
+func clawSessionEntry(agent parser.AgentType, parts []string, dir bool) bool {
+	if len(parts) > 3 || !parser.IsValidSessionID(parts[0]) {
+		return false
+	}
+	if len(parts) < 3 {
+		return dir && (len(parts) == 1 || parts[1] == "sessions" || parts[1] == "agent" && agent == parser.AgentOpenClaw)
+	}
+	if dir {
+		return false
+	}
+	name := parts[2]
+	switch {
+	case parts[1] == "sessions" && agent == parser.AgentQClaw:
+		return openclaw.IsQClawSessionFile(name) && parser.IsValidSessionID(openclaw.QClawSessionID(name))
+	case parts[1] == "sessions":
+		return openclaw.IsOpenClawSessionFile(name) && parser.IsValidSessionID(openclaw.OpenClawSessionID(name))
+	default:
+		return parts[1] == "agent" && agent == parser.AgentOpenClaw && sqliteMainName(name) == openclaw.OpenClawSQLiteDBName
+	}
+}
+
+// sqliteMainName returns the database name for the name of its write-ahead log or
+// rollback journal, and any other name unchanged. A copy of a live database needs
+// both companions; SQLite rebuilds the third one, -shm.
+func sqliteMainName(name string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(name, "-wal"), "-journal")
 }

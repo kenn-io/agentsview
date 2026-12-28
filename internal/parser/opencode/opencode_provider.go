@@ -2120,3 +2120,10 @@ func OpenCodeFormatProviderCapabilities() parser.Capabilities {
 		},
 	}
 }
+
+// OpenCodeFormatDatabaseEntry reports whether name is the session database of an
+// OpenCode-family agent.
+func OpenCodeFormatDatabaseEntry(agent parser.AgentType, name string) bool {
+	format := OpenCodeProviderSpecForAgent(agent).format
+	return format.DBName != "" && format.MatchesDBName(name)
+}
