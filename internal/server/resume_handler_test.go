@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -1026,10 +1027,10 @@ func TestResumeSession(t *testing.T) {
 		projectDir := t.TempDir()
 		runDir := filepath.Join(projectDir, "frontend")
 		require.NoError(t, os.MkdirAll(runDir, 0o755))
-		runDirJSON, _ := json.Marshal(runDir)
+		runDirJSON := stringutil.QuoteJSON(runDir)
 		sessionFile := filepath.Join(t.TempDir(), "cursor.jsonl")
 		content := `{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":` +
-			string(runDirJSON) + `}}]}}` + "\n"
+			runDirJSON + `}}]}}` + "\n"
 		require.NoError(t, os.WriteFile(sessionFile, []byte(content), 0o644))
 		te.seedSession(t, "cursor:chat-1", projectDir, 3, func(s *db.Session) {
 			s.Agent = "cursor"
@@ -1056,10 +1057,10 @@ func TestResumeSession(t *testing.T) {
 	t.Run("cursor command only omits unresolved workspace", func(t *testing.T) {
 		runDir := filepath.Join(t.TempDir(), "frontend")
 		require.NoError(t, os.MkdirAll(runDir, 0o755))
-		runDirJSON, _ := json.Marshal(runDir)
+		runDirJSON := stringutil.QuoteJSON(runDir)
 		sessionFile := filepath.Join(t.TempDir(), "cursor.jsonl")
 		content := `{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":` +
-			string(runDirJSON) + `}}]}}` + "\n"
+			runDirJSON + `}}]}}` + "\n"
 		require.NoError(t, os.WriteFile(sessionFile, []byte(content), 0o644))
 		te.seedSession(t, "cursor:chat-2", "li_tools", 3, func(s *db.Session) {
 			s.Agent = "cursor"
@@ -1953,10 +1954,10 @@ func TestGetSessionDirectory(t *testing.T) {
 		projectDir := t.TempDir()
 		runDir := filepath.Join(projectDir, "frontend")
 		require.NoError(t, os.MkdirAll(runDir, 0o755))
-		runDirJSON, _ := json.Marshal(runDir)
+		runDirJSON := stringutil.QuoteJSON(runDir)
 		sessionFile := filepath.Join(t.TempDir(), "cursor.jsonl")
 		content := `{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":` +
-			string(runDirJSON) + `}}]}}` + "\n"
+			runDirJSON + `}}]}}` + "\n"
 		require.NoError(t, os.WriteFile(sessionFile, []byte(content), 0o644))
 		te.seedSession(t, "dir-cursor", projectDir, 3, func(s *db.Session) {
 			s.Agent = "cursor"
