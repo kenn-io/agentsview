@@ -517,9 +517,9 @@ archived size) stopped inside the tail message or trailing `tool_result` line
 sides under the active `archive_content` policy (`transcripts` or `usage`)
 without modifying the candidate, and allow `web_search_requests <= archived`
 because response-wide search counts come from later `tool_result` lines.
-Complete edits (`IsTruncated` false), diverged prefixes, valid branch changes,
-longer parses, and equal-length parses whose file grew replace the archive as
-usual.
+Complete edits with messages (`IsTruncated` false), diverged prefixes, valid
+branch changes, longer parses, and equal-length parses whose file grew replace
+the archive as usual.
 
 Preserving a truncated rewrite marks the live archived session stale
 (`data_version` below current) without modifying its messages, search index, or
@@ -530,6 +530,16 @@ Incremental appends also decline and force a full replacing parse whenever a
 stored session has `is_truncated` set, because a truncated full parse records
 the raw file size including its unfinished final line. While a Claude parse
 reports truncation, omitted fork branches are not tombstoned as source-missing.
+
+### Emptied transcripts
+
+Keep the archived messages when a Claude-format, Codex-format, Gemini, or
+Pi-format transcript parses to no messages, even if the file grew. Count
+withdrawn messages as present. Read a refilled transcript from the start.
+
+For a Codex fork with a readable parent, keep the fork's own messages when
+the file shrinks and no messages remain after removing parent replay. A
+refilled fork keeps saved messages alongside new ones.
 
 ### Codex deletion scope
 

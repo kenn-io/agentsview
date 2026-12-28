@@ -1405,3 +1405,35 @@ func TestQwenPawMatchesSavedLinesWithoutID(t *testing.T) {
 		})
 	}
 }
+
+func TestReconcileEmptiedTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		agent parser.AgentType
+		fork  *parser.CodexForkInfo
+		count int
+		want  ingest.HistoryAction
+	}{
+		{"saved", parser.AgentClaude, nil, 1, ingest.HistoryPreserve},
+		{"no saved messages", parser.AgentClaude, nil, 0, ingest.HistoryReplace},
+		{"Factory", parser.AgentFactory, nil, 1, ingest.HistoryReplace},
+		{"fork", parser.AgentCodex, &parser.CodexForkInfo{}, 1, ingest.HistoryReplace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
+				Agent: tc.agent, File: parser.FileInfo{Path: "session.jsonl"}, CodexFork: tc.fork,
+			}}}
+			prior := &ingest.PriorSession{Session: db.Session{MessageCount: tc.count}}
+			if tc.count > 0 {
+				prior.Messages = []db.Message{{Content: "saved"}}
+			}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Action)
+			if tc.want == ingest.HistoryPreserve {
+				assert.True(t, result.PriorContributed)
+				assert.Equal(t, prior.Messages, result.Candidate.Messages)
+			}
+		})
+	}
+}

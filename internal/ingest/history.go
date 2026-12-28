@@ -61,6 +61,18 @@ type HistoryResult struct {
 	PriorContributed bool
 }
 
+// IsEmptiedTranscript identifies message-free parses that need the saved
+// transcript. Codex forks reconcile their own history after trimming replay.
+func IsEmptiedTranscript(c Candidate) bool {
+	s := c.Parsed.Session
+	if len(c.Messages) != 0 || s.CodexFork != nil {
+		return false
+	}
+	agent := cmp.Or(s.Agent, parser.AgentType(c.Session.Agent))
+	return IsClaudeFormatTranscript(agent, s.File.Path) || parser.IsCodexFormatAgent(agent) ||
+		agent == parser.AgentGemini || parser.IsPiRawCaptureAgent(agent) || agent == parser.AgentDirectAPI
+}
+
 // ReconcileProviderHistory applies provider-specific archive preservation to
 // explicitly supplied current and same-source prior rows. Only policies that
 // inspect retained content invoke the caller's optional message loader.
@@ -98,6 +110,16 @@ func ReconcileProviderHistory(
 			return HistoryResult{}, err
 		}
 		return mergeQwenPawHistory(ctx, candidate, prior, options)
+	}
+	if prior.Session.MessageCount > 0 && IsEmptiedTranscript(candidate) {
+		if err := prior.loadMessages(ctx); err != nil {
+			return HistoryResult{}, err
+		}
+		result.Candidate.Session = prior.Session
+		result.Candidate.Messages = prior.Messages
+		result.Action = HistoryPreserve
+		result.PriorContributed = true
+		return result, ctx.Err()
 	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
 	// shared Claude transcript layout for its CLI path, so an icodemate

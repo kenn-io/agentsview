@@ -12373,11 +12373,11 @@ func (e *Engine) markStaleFailedMemberWrite(ctx context.Context, pw pendingWrite
 	}
 }
 
-// markPreservedTruncatedClaudeForFullReparse marks a preserved Claude session
+// markPreservedForFullReparse marks a preserved session
 // stale so the next sync performs a full replacing parse instead of
 // incrementally appending from the old file_size offset after an in-place
 // rewrite grows past the original file length.
-func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
+func (e *Engine) markPreservedForFullReparse(
 	ctx context.Context, sessionID string,
 ) error {
 	if e.forceParse || e.archiveStore != nil || sessionID == "" {
@@ -12387,7 +12387,7 @@ func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
 	if e.db.GetSessionDataVersion(ctx, sessionID) > staleVersion {
 		if err := e.db.SetSessionDataVersion(ctx, sessionID, staleVersion); err != nil {
 			return fmt.Errorf(
-				"mark preserved claude session %s stale: %w", sessionID, err,
+				"mark preserved session %s stale: %w", sessionID, err,
 			)
 		}
 	}
@@ -12783,7 +12783,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				outcome.resolved[i] = true
 				e.cacheLongerCopyKept(pw)
 			case sessionWritePreservedNeedsFullReparse:
-				if err := e.markPreservedTruncatedClaudeForFullReparse(
+				if err := e.markPreservedForFullReparse(
 					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
 				); err != nil {
 					outcome.err = err
@@ -13149,11 +13149,10 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
-		if candidate.Parsed.Session.IsTruncated &&
-			ingest.IsClaudeFormatTranscript(
-				candidate.Parsed.Session.Agent,
-				candidate.Parsed.Session.File.Path,
-			) {
+		s := candidate.Parsed.Session
+		empty := ingest.IsEmptiedTranscript(candidate)
+		if ((s.IsTruncated || empty) && ingest.IsClaudeFormatTranscript(s.Agent, s.File.Path)) ||
+			(empty && parser.IsCodexFormatAgent(s.Agent)) {
 			return preparedSessionWrite{}, sessionWritePreservedNeedsFullReparse, nil
 		}
 		return preparedSessionWrite{}, sessionWritePreserved, nil
@@ -13443,14 +13442,19 @@ func (e *Engine) reconcileProviderHistoryContext(
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
 	var prior *ingest.PriorSession
-	if candidate.Parsed.Session.KeepStoredGroupKey {
+	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) {
 		store := e.historyStore()
 		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
 			return ingest.HistoryResult{}, err
 		}
 		if stored != nil {
-			prior = &ingest.PriorSession{Session: *stored}
+			prior = &ingest.PriorSession{
+				Session: *stored,
+				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+					return store.GetAllMessages(ctx, candidate.Session.ID)
+				},
+			}
 		}
 	}
 	if ingest.RestoresPersistedToolResults(
@@ -14158,7 +14162,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 					outcome.resolved[pendingIndex] = true
 					e.cacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:
-					if err := e.markPreservedTruncatedClaudeForFullReparse(
+					if err := e.markPreservedForFullReparse(
 						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
 					); err != nil {
 						outcome.err = errors.Join(outcome.err, err)
@@ -14373,7 +14377,7 @@ func (e *Engine) writeSessionFullWithResolver(
 	}
 	if verdict != sessionWriteOK {
 		if verdict == sessionWritePreservedNeedsFullReparse {
-			if err := e.markPreservedTruncatedClaudeForFullReparse(
+			if err := e.markPreservedForFullReparse(
 				ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
 			); err != nil {
 				return err
