@@ -38,7 +38,8 @@ on:
       - "scripts/build-simple-fts.sh"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # github.ref names the pull request, so one never cancels the run of another.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
