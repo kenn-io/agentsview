@@ -12,8 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -68,10 +66,7 @@ type sessionExportTxCache struct {
 	usageCachePin   *sessionExportUsageCachePin
 	usageCacheTried bool
 	bulkUsageCache  *sessionExportBulkUsageCache
-	worktrees       map[string]map[string]sessionExportWorktreeValue
-	worktreesLoaded bool
 	projectRefMemo  map[export.ProjectIdentityObservation]export.ProjectReference
-	allPages        bool
 }
 
 func (c *sessionExportTxCache) close() {
@@ -84,11 +79,6 @@ func (c *sessionExportTxCache) close() {
 		c.usageCache.Close()
 		c.usageCache = nil
 	}
-}
-
-type sessionExportWorktreeValue struct {
-	name     string
-	rootPath string
 }
 
 type sessionExportOrderedEntry struct {
@@ -143,11 +133,9 @@ type SessionSummaryRow struct {
 	ProjectReference      export.ProjectReference      `json:"project"`
 	Machine               string                       `json:"-"`
 	Agent                 string                       `json:"agent"`
-	Cwd                   string                       `json:"-"`
 	StartFolder           string                       `json:"start_folder,omitempty"`
 	ProjectRoot           string                       `json:"project_root,omitempty"`
 	Locality              string                       `json:"locality,omitempty"`
-	GitBranch             string                       `json:"-"`
 	StartedAt             *string                      `json:"started_at"`
 	EndedAt               *string                      `json:"ended_at"`
 	LastActivityAt        string                       `json:"last_activity_at"`
@@ -161,7 +149,6 @@ type SessionSummaryRow struct {
 	ModelUsage            *SessionModelUsage           `json:"model_usage"`
 	ParentSessionID       *string                      `json:"parent_session_id"`
 	RelationshipType      *string                      `json:"relationship_type"`
-	Worktree              *SessionExportWorktree       `json:"-"`
 	TotalOutputTokens     int                          `json:"total_output_tokens"`
 	PeakContextTokens     int                          `json:"peak_context_tokens"`
 	HasTotalOutputTokens  bool                         `json:"has_total_output_tokens"`
@@ -197,11 +184,6 @@ type SessionModelUsageBreakdown struct {
 	Cost                     money.Money       `json:"cost"`
 	HasCost                  bool              `json:"has_cost"`
 	CostSource               export.CostSource `json:"cost_source"`
-}
-
-type SessionExportWorktree struct {
-	Name     *string `json:"name"`
-	RootPath *string `json:"root_path"`
 }
 
 type sessionExportCursorPayload struct {
@@ -337,7 +319,7 @@ func (db *DB) exportAllSessionSummaries(
 		return nil, fmt.Errorf("starting complete session export snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	txCache := &sessionExportTxCache{allPages: true, usageCachePin: pin}
+	txCache := &sessionExportTxCache{usageCachePin: pin}
 	defer txCache.close()
 	if err := db.sessionExportFolderMachines(ctx, tx, txCache, &normalized.Filter); err != nil {
 		return nil, err
@@ -591,7 +573,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 		return nil, fmt.Errorf("starting complete session export snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	txCache := &sessionExportTxCache{usageCachePin: pin, allPages: true}
+	txCache := &sessionExportTxCache{usageCachePin: pin}
 	defer txCache.close()
 
 	identity, err := loadExportArchiveIdentity(ctx, tx)
@@ -705,13 +687,6 @@ func (db *DB) exportAllSessionSummariesBulk(
 		return nil, err
 	}
 
-	if opts.Fields == nil {
-		if err := db.attachSessionExportWorktreesWithCache(ctx, tx, rows, txCache); err != nil {
-			return nil, err
-		}
-		txCache.worktrees = nil
-	}
-
 	if bulkDone != nil {
 		<-bulkDone
 		if bulkErr != nil {
@@ -815,9 +790,7 @@ func sessionExportBaseColumnsSQL(idExpr, startCwdExpr, activityCols string) stri
 	sessions.project,
 	sessions.machine,
 	sessions.agent,
-	sessions.cwd,
 	` + startCwdExpr + `,
-	sessions.git_branch,
 	sessions.started_at,
 	sessions.ended_at,` + activityCols + `
 	sessions.message_count,
@@ -873,9 +846,7 @@ func (db *DB) querySessionExportAllRows(
 	col(wantProject, "sessions.project", &row.Project)
 	col(wantProject || opts.StartFolders || opts.Locality, "sessions.machine", &row.Machine)
 	col(wantUsage || wantPlan || opts.Locality || opts.wantsProjectRoot() || wants("agent"), "sessions.agent", &row.Agent)
-	col(opts.Fields == nil, "sessions.cwd", &row.Cwd)
 	col(opts.StartFolders, "sessions.start_cwd", &row.StartFolder)
-	col(opts.Fields == nil, "sessions.git_branch", &row.GitBranch)
 	col(wantUsage || wants("started_at", "duration_seconds"), "sessions.started_at", &startedAt)
 	col(wants("ended_at", "duration_seconds"), "sessions.ended_at", &endedAt)
 	col(true, sessionExportLastActivityExprFor("sessions"), &row.LastActivityAt)
@@ -1243,11 +1214,6 @@ func (db *DB) exportSessionSummariesTx(
 	var pricing *export.PricingBlock
 	if opts.wants("model_usage") {
 		if pricing, err = db.attachSessionExportUsageWithCache(ctx, tx, resultRows, txCache); err != nil {
-			return SessionExportResult{}, err
-		}
-	}
-	if opts.Fields == nil {
-		if err := db.attachSessionExportWorktreesWithCache(ctx, tx, resultRows, txCache); err != nil {
 			return SessionExportResult{}, err
 		}
 	}
@@ -1747,9 +1713,7 @@ WHERE sessions.id IN ` + placeholders
 			&row.Project,
 			&row.Machine,
 			&row.Agent,
-			&row.Cwd,
 			&row.StartFolder,
-			&row.GitBranch,
 			&startedAt,
 			&endedAt,
 			&row.MessageCount,
@@ -2008,9 +1972,7 @@ func (db *DB) querySessionExportRowsFrom(
 			&row.Project,
 			&row.Machine,
 			&row.Agent,
-			&row.Cwd,
 			&row.StartFolder,
-			&row.GitBranch,
 			&startedAt,
 			&endedAt,
 			&row.LastActivityAt,
@@ -2741,122 +2703,6 @@ func scanSessionIDAndPlanUsage(rows *sql.Rows) (string, *SessionPlanUsage, error
 	return sessionID, p, err
 }
 
-func (db *DB) attachSessionExportWorktreesWithCache(
-	ctx context.Context, q sessionExportQuerier, rows []SessionSummaryRow,
-	txCache *sessionExportTxCache,
-) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	var byProjectMachine map[string]map[string]sessionExportWorktreeValue
-	if txCache != nil && txCache.allPages && txCache.worktreesLoaded {
-		byProjectMachine = txCache.worktrees
-	} else {
-		var labels []string
-		if txCache == nil || !txCache.allPages {
-			labels = SortedKeys(sessionExportProjectLabels(rows))
-		}
-		var err error
-		byProjectMachine, err = listSessionExportWorktreeIndex(ctx, q, labels)
-		if err != nil {
-			return err
-		}
-		if txCache != nil && txCache.allPages {
-			txCache.worktrees = byProjectMachine
-			txCache.worktreesLoaded = true
-		}
-	}
-	if len(byProjectMachine) == 0 {
-		return nil
-	}
-	for i := range rows {
-		byRoot := byProjectMachine[rows[i].Project+"\x00"+rows[i].Machine]
-		if len(byRoot) == 0 {
-			continue
-		}
-		if wt, ok := sessionExportWorktreeForRow(rows[i], byRoot); ok {
-			w := wt
-			rows[i].Worktree = &w
-		}
-	}
-	return nil
-}
-
-func sessionExportWorktreeKeyForGOOS(cleanPath, goos string) string {
-	if goos == "windows" {
-		return strings.ToLower(cleanPath)
-	}
-	return cleanPath
-}
-
-// listSessionExportWorktreeIndex indexes worktree observations by
-// (project, machine) -> cleaned root path -> first candidate in deterministic
-// SQL order so per-session matching walks ancestor directories in O(depth).
-func listSessionExportWorktreeIndex(
-	ctx context.Context, q sessionExportQuerier, labels []string,
-) (map[string]map[string]sessionExportWorktreeValue, error) {
-	return listSessionExportWorktreeIndexForGOOS(ctx, q, labels, runtime.GOOS)
-}
-
-func listSessionExportWorktreeIndexForGOOS(
-	ctx context.Context, q sessionExportQuerier, labels []string, goos string,
-) (map[string]map[string]sessionExportWorktreeValue, error) {
-	out := make(map[string]map[string]sessionExportWorktreeValue)
-	loadChunk := func(chunk []string) error {
-		query := `SELECT project, machine, root_path, worktree_name, worktree_root_path
-			FROM project_identity_observations
-			WHERE (worktree_name != '' OR worktree_root_path != '')`
-		var args []any
-		if len(chunk) > 0 {
-			var placeholders string
-			placeholders, args = InPlaceholders(chunk)
-			query += ` AND project IN ` + placeholders
-		}
-		query += ` ORDER BY project, machine, root_path, git_remote`
-		sqlRows, err := q.QueryContext(ctx, query, args...)
-		if err != nil {
-			return fmt.Errorf("listing project identity observations: %w", err)
-		}
-		defer sqlRows.Close()
-		for sqlRows.Next() {
-			var project, machine, rootPath, wtName, wtRoot string
-			if err := sqlRows.Scan(&project, &machine, &rootPath, &wtName, &wtRoot); err != nil {
-				return fmt.Errorf("scanning project identity observation: %w", err)
-			}
-			key := project + "\x00" + machine
-			byRoot := out[key]
-			if byRoot == nil {
-				byRoot = make(map[string]sessionExportWorktreeValue)
-				out[key] = byRoot
-			}
-			val := sessionExportWorktreeValue{name: wtName, rootPath: wtRoot}
-			for _, root := range [2]string{wtRoot, rootPath} {
-				if root == "" {
-					continue
-				}
-				clean := sessionExportWorktreeKeyForGOOS(filepath.Clean(root), goos)
-				if _, exists := byRoot[clean]; !exists {
-					byRoot[clean] = val
-				}
-			}
-		}
-		return sqlRows.Err()
-	}
-	if labels == nil {
-		if err := loadChunk(nil); err != nil {
-			return nil, err
-		}
-		return out, nil
-	}
-	if len(labels) == 0 {
-		return out, nil
-	}
-	if err := queryChunked(labels, loadChunk); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 const (
 	sessionExportFolderCursorVersion   = 9
 	sessionExportIDFolderCursorVersion = 10
@@ -3083,14 +2929,6 @@ func sessionExportLastActivitySortExprFor(sessionAlias string) string {
 		"julianday(" + sessionAlias + ".created_at))"
 }
 
-func sessionExportProjectLabels(rows []SessionSummaryRow) map[string]struct{} {
-	labels := make(map[string]struct{})
-	for _, row := range rows {
-		labels[row.Project] = struct{}{}
-	}
-	return labels
-}
-
 func sessionExportIDs(rows []SessionSummaryRow) []string {
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -3175,37 +3013,6 @@ func sessionExportCostSource(computed, reported bool) export.CostSource {
 		return export.CostSourceReported
 	default:
 		return export.CostSourceComputed
-	}
-}
-
-func sessionExportWorktreeForRow(
-	row SessionSummaryRow,
-	byCleanRoot map[string]sessionExportWorktreeValue,
-) (SessionExportWorktree, bool) {
-	return sessionExportWorktreeForRowForGOOS(row, byCleanRoot, runtime.GOOS)
-}
-
-func sessionExportWorktreeForRowForGOOS(
-	row SessionSummaryRow,
-	byCleanRoot map[string]sessionExportWorktreeValue,
-	goos string,
-) (SessionExportWorktree, bool) {
-	cwd := filepath.Clean(row.Cwd)
-	if cwd == "." {
-		return SessionExportWorktree{}, false
-	}
-	for dir := cwd; ; {
-		if best, ok := byCleanRoot[sessionExportWorktreeKeyForGOOS(dir, goos)]; ok {
-			return SessionExportWorktree{
-				Name:     optionalStringPtr(best.name),
-				RootPath: optionalStringPtr(best.rootPath),
-			}, true
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return SessionExportWorktree{}, false
-		}
-		dir = parent
 	}
 }
 
