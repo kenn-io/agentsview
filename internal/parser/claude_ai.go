@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type claudeAIConversation struct {
@@ -64,6 +66,12 @@ type ClaudeAIExportParser interface {
 	) error
 }
 
+// validExportedChatID reports whether id can become a session ID. Changing a
+// damaged one could give two chats the same ID.
+func validExportedChatID(id string) bool {
+	return id != "" && stringutil.SanitizeUTF8(id) == id
+}
+
 // claudeAIAttachment holds content emitted by Claude attachments.
 type claudeAIAttachment struct {
 	FileName         string `json:"file_name"`
@@ -97,7 +105,7 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 		var result ParseResult
 		err = json.Unmarshal(raw, &conv)
 		if err == nil {
-			if len(conv.Messages) == 0 {
+			if len(conv.Messages) == 0 || !validExportedChatID(conv.UUID) {
 				continue
 			}
 			result, err = convertClaudeAIConversation(conv)
@@ -128,7 +136,7 @@ func ParseClaudeAIDetail(data []byte) (ParseResult, error) {
 	if err := json.Unmarshal(data, &conv); err != nil {
 		return ParseResult{}, err
 	}
-	if conv == nil || conv.UUID == "" || len(conv.Messages) == 0 {
+	if conv == nil || !validExportedChatID(conv.UUID) || len(conv.Messages) == 0 {
 		return ParseResult{}, errors.New("expected conversation with chat_messages")
 	}
 	messages, err := selectedClaudeAIPath(*conv)

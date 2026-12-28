@@ -1152,6 +1152,7 @@ func (s *Sync) syncProjectIdentityObservations(
 		if err != nil {
 			return err
 		}
+		preparePGIdentityDeletes(&delta)
 		observations = delta.Observations
 		snapshots = delta.Snapshots
 	}
@@ -1230,6 +1231,7 @@ func (s *Sync) syncProjectIdentityObservations(
 		obs.SourceArchiveSalt = archiveSalt
 		observations[i] = export.SanitizeStoredProjectIdentityObservation(obs)
 	}
+	observations = storablePGIdentities(observations)
 	if err := syncProjectIdentityObservationsBatch(
 		ctx, tx, observations,
 	); err != nil {
@@ -1243,6 +1245,7 @@ func (s *Sync) syncProjectIdentityObservations(
 	for i := range snapshots {
 		snapshots[i] = export.SanitizeStoredProjectIdentityObservation(snapshots[i])
 	}
+	snapshots = storablePGIdentities(snapshots)
 	if err := insertSessionProjectIdentitySnapshots(
 		ctx, tx, archiveID, databaseGeneration, snapshots,
 	); err != nil {

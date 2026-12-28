@@ -197,7 +197,7 @@ func convertChatGPTConversation(
 	if convID == "" {
 		convID = conv.RawID
 	}
-	if convID == "" {
+	if !validExportedChatID(convID) {
 		return ParseResult{}, false
 	}
 
