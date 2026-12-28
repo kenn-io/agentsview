@@ -296,22 +296,24 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	add func(project, cwd, recorded, resolved, display string) error,
 ) (int, bool, error) {
 	b := NewQueryBuilder(dialect, 0)
-	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
-	var filters string
-	selectClause, groupBy := "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path", ""
-	if dialect.fileActivityCopy {
-		from, filters = fileActivityCopyFromAndFilters(p, b)
-		selectClause = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, COALESCE(MAX(" + dialect.instant("tc.timestamp") + "), '')"
-		groupBy = "\n\t  GROUP BY 1, 2, 3"
-	} else {
-		filters = fileActivityFilters(p, b)
-		if dialect.name != "sqlite" {
-			from = "tool_calls" + fileActivityServerJoins
-			selectClause = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, MAX(m.timestamp)"
-			groupBy = "\n\t  GROUP BY 1, 2, 3"
-		}
+	var sqlText string
+	switch {
+	case dialect.fileActivityCopy:
+		from, filters := fileActivityCopyFromAndFilters(p, b)
+		sqlText = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, COALESCE(MAX(" + dialect.instant("tc.timestamp") + "), '') FROM " + from + " " + filters + " GROUP BY 1, 2, 3"
+	case dialect.name == "sqlite":
+		sqlText = "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id " + fileActivityFilters(p, b)
+	case dialect.name == "clickhouse":
+		sqlText = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, row_number() OVER (ORDER BY max(tuple(isNotNull(m.timestamp), m.timestamp, tc.session_id, m.ordinal, tc.call_index))) FROM tool_calls" + fileActivityServerJoins + " " + fileActivityFilters(p, b) + " GROUP BY 1, 2, 3"
+	default:
+		// Use the server's session ordering even when every timestamp is missing.
+		sqlText = `SELECT project, cwd, file_path, MAX(position) FROM (
+		  SELECT s.project AS project, COALESCE(s.cwd, '') AS cwd, tc.file_path AS file_path,
+		         ROW_NUMBER() OVER (ORDER BY m.timestamp ASC NULLS FIRST, tc.session_id, m.ordinal, tc.call_index) AS position
+		  FROM tool_calls` + fileActivityServerJoins + " " + fileActivityFilters(p, b) + `
+		) calls GROUP BY 1, 2, 3`
 	}
-	rows, err := query(ctx, selectClause+" FROM "+from+" "+filters+groupBy, b.Args()...)
+	rows, err := query(ctx, sqlText, b.Args()...)
 	if err != nil {
 		return 0, false, fmt.Errorf("querying recorded paths: %w", err)
 	}
@@ -331,11 +333,9 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		if dialect.fileActivityCopy {
 			err = rows.Scan(&project, &cwd, &recorded, &newest)
 		} else if dialect.name != "sqlite" {
-			var timestamp sql.NullTime
-			err = rows.Scan(&project, &cwd, &recorded, &timestamp)
-			if timestamp.Valid {
-				newest = diagnosticTime(timestamp.Time)
-			}
+			var position int64
+			err = rows.Scan(&project, &cwd, &recorded, &position)
+			newest = fmt.Sprintf("%019d", position)
 		} else {
 			err = rows.Scan(&project, &cwd, &recorded)
 		}

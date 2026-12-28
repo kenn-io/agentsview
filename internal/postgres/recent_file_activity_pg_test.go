@@ -515,3 +515,27 @@ func TestPGRecentFileActivityPagePaths(t *testing.T) {
 	}
 	assert.Equal(t, all.Files, files)
 }
+
+func TestPGRecentFileActivityPageWithoutTimestamps(t *testing.T) {
+	t.Parallel()
+	url := testPGSchemaURL(t, reTestSchema)
+	pg := reEnsureSchema(t, url)
+	defer pg.Close()
+	reSeedEdit(t, pg, "proj", "a", 5, 0, "z.go", "")
+	reSeedEdit(t, pg, "proj", "b", 1, 0, "y.go", "")
+	reAddEdit(t, pg, "b", 2, 0, "x.go", "")
+	reInsertToolCall(t, pg, "b", 2, 1, "a.go", "Edit")
+
+	for i, want := range []string{"a.go", "x.go", "y.go", "z.go"} {
+		var paths []string
+		p := db.RecentFileActivityParams{Limit: 1, Offset: i}
+		offset, more, err := db.ResolveActivityPaths(t.Context(), p, db.PostgresQueryDialect(), pg.QueryContext, func(_, _, recorded, _, _ string) error {
+			paths = append(paths, recorded)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{want}, paths)
+		assert.Zero(t, offset)
+		assert.Equal(t, i < 3, more)
+	}
+}
