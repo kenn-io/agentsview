@@ -2452,6 +2452,10 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		titleKey = pageID
 		parentSessionID, relationshipType = pageParent, parser.RelContinuation
 	}
+	// Keep the rollout ID even if new messages arrive without a header.
+	if sessionID == "" {
+		sessionID = parser.CodexSessionUUIDFromFilename(filepath.Base(path))
+	}
 	if sessionID == "" {
 		sessionID = parser.CodexRolloutStem(filepath.Base(path))
 	}

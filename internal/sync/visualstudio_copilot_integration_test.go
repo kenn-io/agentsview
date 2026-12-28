@@ -270,6 +270,7 @@ func TestSyncEngineVisualStudioCopilotMultipleConversationsPerFile(t *testing.T)
 		Machine: "local",
 	})
 
+	t.Cleanup(engine.Close)
 	stats := engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 2, stats.Synced,
 		"both conversations in the file should sync")
@@ -289,6 +290,14 @@ func TestSyncEngineVisualStudioCopilotMultipleConversationsPerFile(t *testing.T)
 	require.NoError(t, err,
 		"resolved source path should open: %s", resolved)
 	require.NoError(t, f.Close())
+
+	require.NoError(t, os.Truncate(tracePath, 0))
+	engine.SyncPaths([]string{tracePath})
+	for _, id := range []string{dominant, secondary} {
+		archived, err := database.GetSessionFull(t.Context(), "visualstudio-copilot:"+id)
+		require.NoError(t, err)
+		assertSourceMissingState(t, archived)
+	}
 }
 
 // TestSyncEngineVisualStudioCopilotReadErrorNotCachedAsSkip verifies that a
