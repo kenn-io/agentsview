@@ -49,12 +49,12 @@ func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
 		debug.SetGCPercent(sessionwrite.StagedColdSyncGCPercent),
 		"the staged parse must lower the GC target")
 
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		Staged:          sink,
 		StagedGCRelease: guard,
 	}
-	drainResults(results, 1)
+	DrainFileResults(results, 1)
 
 	require.Equal(t, 200, debug.SetGCPercent(200),
 		"draining must restore the process GC target")
@@ -73,14 +73,14 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 	dir := t.TempDir()
 	previousGC := debug.SetGCPercent(200)
 	t.Cleanup(func() { debug.SetGCPercent(previousGC) })
-	results := make(chan syncJob, 2)
+	results := make(chan FileResult, 2)
 	for _, id := range []string{"pending", "received"} {
 		sink, err := sessionwrite.NewCodexStagingSink(t.Context(), dir, nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sink.Close() })
 		guard := sessionwrite.BeginStagedColdSync()
 		t.Cleanup(guard)
-		results <- syncJob{
+		results <- FileResult{
 			Staged: sink, StagedGCRelease: guard,
 			Results: []parser.ParseResult{{
 				Session: parser.ParsedSession{ID: id, Agent: parser.AgentCodex},
@@ -93,7 +93,7 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 	observed := 0
 	stats := engine.collectAndBatchWithOptions(
 		ctx, results, 2, 2, nil, sessionwrite.ModeDefault,
-		collectAndBatchOptions{observeResult: func(syncJob) {
+		collectAndBatchOptions{observeResult: func(FileResult) {
 			observed++
 			if observed == 2 {
 				cancel()
@@ -112,7 +112,7 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c11"
-	root := writeCodexParityRoot(t, uuid)
+	root := syncfixture.WriteCodexParityRoot(t, uuid)
 	stagingDir := t.TempDir()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -153,36 +153,6 @@ func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, entries,
 		"the single-session path must release its scratch file")
-}
-
-func TestParseDiffLargeCodexDoesNotStagePlaceholders(t *testing.T) {
-	t.Parallel()
-	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c12"
-	root := writeCodexParityRoot(t, uuid)
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentCodex: {root},
-		},
-		Machine:                  "local",
-		StagedCodexParseMinBytes: 1,
-	})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-
-	diff := NewDiffEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentCodex: {root},
-		},
-		Machine: "local",
-	})
-	t.Cleanup(diff.Close)
-	report, err := diff.ParseDiff(t.Context(), ParseDiffOptions{
-		Agents: []parser.AgentType{parser.AgentCodex},
-	})
-	require.NoError(t, err)
-	require.Zero(t, report.Totals.Changed,
-		"parse-diff must compare real content, not staged placeholders")
 }
 
 // TestCodexStreamingParseParityWithLegacy drives one Codex transcript
@@ -227,16 +197,6 @@ func TestCodexStreamingParseParityWithLegacy(t *testing.T) {
 	require.Equal(t, 1, sess.SecretLeakCount)
 }
 
-// CodexParityTranscript is the deterministic dual-path fixture: a session
-// meta, one token-counted turn with a secret-bearing output, a
-// status-errored output, and a status-less content-failure output.
-// writeCodexParityRoot writes the dual-path fixture into a fresh codex
-// session root and returns the root path.
-func writeCodexParityRoot(t *testing.T, uuid string) string {
-	t.Helper()
-	return syncfixture.WriteCodexTranscriptRoot(t, uuid, syncfixture.CodexParityTranscript(uuid))
-}
-
 // syncCodexParityEngine builds an engine over the fixture root with the
 // given staged threshold and runs one cold sync.
 func syncCodexParityEngine(
@@ -270,12 +230,12 @@ func TestCodexEngineStagedSyncParity(t *testing.T) {
 	legacyDB := openTestDB(t)
 	stagedDB := openTestDB(t)
 	legacyEngine := syncCodexParityEngine(
-		t, legacyDB, writeCodexParityRoot(t, uuid), 0,
+		t, legacyDB, syncfixture.WriteCodexParityRoot(t, uuid), 0,
 	)
 	_, err := legacyEngine.BackfillFriction(t.Context())
 	require.NoError(t, err)
 	stagedEngine := syncCodexParityEngine(
-		t, stagedDB, writeCodexParityRoot(t, uuid), 1,
+		t, stagedDB, syncfixture.WriteCodexParityRoot(t, uuid), 1,
 	)
 	sessionID := "codex:" + uuid
 
@@ -559,13 +519,13 @@ func TestCodexEngineResyncBulkStagedParity(t *testing.T) {
 
 	legacyDB := openTestDB(t)
 	syncCodexParityEngine(
-		t, legacyDB, writeCodexParityRoot(t, uuid), 0,
+		t, legacyDB, syncfixture.WriteCodexParityRoot(t, uuid), 0,
 	)
 
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentCodex: {writeCodexParityRoot(t, uuid)},
+			parser.AgentCodex: {syncfixture.WriteCodexParityRoot(t, uuid)},
 		},
 		Machine:                  "local",
 		StagedCodexParseMinBytes: 1,

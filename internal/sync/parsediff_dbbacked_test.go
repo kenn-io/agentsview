@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 )
 
 // warpTestDB is a minimal Warp SQLite store for the sync test package,
@@ -170,10 +171,10 @@ func TestParseDiffCoversForge(t *testing.T) {
 	)
 	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentForge},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1},
 		report.Totals, "forge conversation must be examined, not skipped")
 	assert.Equal(t, 1, report.FilesExamined, ".forge.db examined")
 	assert.False(t, report.HasFailures(), "clean forge run")
@@ -190,10 +191,10 @@ func TestParseDiffCoversPiebald(t *testing.T) {
 		"2026-05-01T10:05:00Z")
 	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentPiebald},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1},
 		report.Totals, "piebald chat must be examined, not skipped")
 	assert.Equal(t, 1, report.FilesExamined, "app.db examined")
 	assert.False(t, report.HasFailures(), "clean piebald run")
@@ -209,10 +210,10 @@ func TestParseDiffCoversWarp(t *testing.T) {
 		"Fix the JSON parsing bug.")
 	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentWarp},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1},
 		report.Totals, "warp conversation must be examined, not skipped")
 	assert.Equal(t, 1, report.FilesExamined, "warp.sqlite examined")
 	assert.False(t, report.HasFailures(), "clean warp run")
@@ -242,18 +243,18 @@ func TestParseDiffForgeDetectsStoredDrift(t *testing.T) {
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "forge:forge-drift-1")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentForge},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Changed: 1},
 		report.Totals, "forge drift must be detected as changed")
 
 	sd := findSessionDiff(report, "forge:forge-drift-1")
 	require.NotNil(t, sd, "drifted forge session must be listed")
-	assert.Equal(t, sync.DiffChanged, sd.Class, "class")
-	assert.ElementsMatch(t, []string{sync.FieldFirstMessage},
+	assert.Equal(t, parsediff.DiffChanged, sd.Class, "class")
+	assert.ElementsMatch(t, []string{parsediff.FieldFirstMessage},
 		sessionDiffFieldNames(sd, false), "non-informational fields")
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldFirstMessage],
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldFirstMessage],
 		"FieldCounts[first_message]")
 	assert.True(t, report.HasFailures(), "drift must trip --fail-on-change")
 }
@@ -284,13 +285,13 @@ func TestParseDiffDBBackedLimitScopesPerSession(t *testing.T) {
 	)
 	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentForge},
 		Limit:  1,
 	})
 
 	assert.True(t, report.FilesLimited, "files limited")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, Skipped: 1,
 	}, report.Totals, "one conversation sampled, one cut")
 	// The cut conversation must never be counted as parser drift.
@@ -300,9 +301,9 @@ func TestParseDiffDBBackedLimitScopesPerSession(t *testing.T) {
 		"no field drift from an unsampled sibling")
 
 	// Exactly one session is listed: the cut one, as a not-sampled skip.
-	var skipped []sync.SessionDiff
+	var skipped []parsediff.SessionDiff
 	for _, s := range report.Sessions {
-		if s.Class == sync.DiffSkipped {
+		if s.Class == parsediff.DiffSkipped {
 			skipped = append(skipped, s)
 		}
 	}
@@ -341,22 +342,22 @@ func TestParseDiffDBBackedLimitOrdersByPerSessionMtime(t *testing.T) {
 	)
 	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentForge},
 		Limit:  1,
 	})
 
 	assert.True(t, report.FilesLimited, "files limited")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, Skipped: 1,
 	}, report.Totals, "the newer conversation is sampled, the older cut")
 
 	// A clean identical sample is not listed, so the sole listed session is the
 	// cut (older) one -- and it must be forge-a, proving the newer forge-b won
 	// the --limit slot by mtime rather than by lexicographic path.
-	var skipped []sync.SessionDiff
+	var skipped []parsediff.SessionDiff
 	for _, s := range report.Sessions {
-		if s.Class == sync.DiffSkipped {
+		if s.Class == parsediff.DiffSkipped {
 			skipped = append(skipped, s)
 		}
 	}
@@ -390,7 +391,7 @@ func TestParseDiffOpenClawSQLiteLimitNewestFirst(t *testing.T) {
 		Machine:   "local",
 	})
 	defer diffEngine.Close()
-	report, err := diffEngine.ParseDiff(t.Context(), sync.ParseDiffOptions{
+	report, err := parsediff.Run(t.Context(), diffEngine, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentOpenClaw},
 		Limit:  1,
 	})
@@ -398,14 +399,14 @@ func TestParseDiffOpenClawSQLiteLimitNewestFirst(t *testing.T) {
 	require.NotNil(t, report)
 
 	assert.True(t, report.FilesLimited)
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, Skipped: 1,
 	}, report.Totals)
 	assert.Zero(t, report.Totals.Changed)
 
 	skipped := findSessionDiff(report, "openclaw:main:a-older")
 	require.NotNil(t, skipped)
-	assert.Equal(t, sync.DiffSkipped, skipped.Class)
+	assert.Equal(t, parsediff.DiffSkipped, skipped.Class)
 	assert.Contains(t, skipped.Reason, "limit")
 	assert.Nil(t, findSessionDiff(report, "openclaw:main:z-newer"))
 }
@@ -448,13 +449,13 @@ func TestParseDiffWindsurfLimitScopesPerSession(t *testing.T) {
 	}`)
 	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentWindsurf},
 		Limit:  1,
 	})
 
 	assert.True(t, report.FilesLimited, "files limited")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, Skipped: 1,
 	}, report.Totals, "one Windsurf tab sampled, one cut")
 	assert.Zero(t, report.Totals.Changed,
@@ -462,9 +463,9 @@ func TestParseDiffWindsurfLimitScopesPerSession(t *testing.T) {
 	assert.Empty(t, report.FieldCounts,
 		"no field drift from an unsampled Windsurf sibling")
 
-	var skipped []sync.SessionDiff
+	var skipped []parsediff.SessionDiff
 	for _, s := range report.Sessions {
-		if s.Class == sync.DiffSkipped {
+		if s.Class == parsediff.DiffSkipped {
 			skipped = append(skipped, s)
 		}
 	}
@@ -495,18 +496,18 @@ func TestParseDiffTraePartialRemovalUsesContainerPresenceSweep(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentTrae},
 	})
 
 	assert.Equal(t, 1, report.FilesExamined, "Trae parses one container source")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 2, Identical: 1, Changed: 1,
 	}, report.Totals)
 	sd := findSessionDiff(report, "trae:trae-b")
 	require.NotNil(t, sd, "removed Trae sibling must be listed")
-	assert.Equal(t, sync.DiffChanged, sd.Class)
-	assert.ElementsMatch(t, []string{sync.FieldPresence},
+	assert.Equal(t, parsediff.DiffChanged, sd.Class)
+	assert.ElementsMatch(t, []string{parsediff.FieldPresence},
 		sessionDiffFieldNames(sd, false))
 	assert.True(t, report.HasFailures(),
 		"partial Trae removal must trip --fail-on-change")

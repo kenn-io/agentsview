@@ -93,17 +93,6 @@ func newCodexRevertEngine(t *testing.T, database *db.DB, roots ...string) *Engin
 	return engine
 }
 
-func messageContents(t *testing.T, database *db.DB, id string) []string {
-	t.Helper()
-	messages, err := database.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	texts := make([]string, 0, len(messages))
-	for _, m := range messages {
-		texts = append(texts, m.Content)
-	}
-	return texts
-}
-
 func TestCodexRevertPagesFormATree(t *testing.T) {
 	t.Parallel()
 	const (
@@ -147,13 +136,13 @@ func TestCodexRevertPagesFormATree(t *testing.T) {
 	headID := "codex:" + syncfixture.PaginationThread
 	assert.Equal(t,
 		[]string{"turn 1", "reply 1", "turn 2", "reply 2", "turn 3", "reply 3"},
-		messageContents(t, database, headID),
+		syncfixture.MessageContents(t, database, headID),
 		"the head keeps the undone turns")
 	for _, tc := range []struct{ rollout, label string }{{pageA, "A"}, {pageB, "B"}, {pageC, "C"}} {
 		id := headID + "_" + tc.rollout
 		assert.Equal(t,
 			[]string{"page " + tc.label + " turn", "page " + tc.label + " reply"},
-			messageContents(t, database, id))
+			syncfixture.MessageContents(t, database, id))
 		sess, err := database.GetSession(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, sess)
@@ -523,12 +512,12 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 				for page := 1; page < 3; page++ {
 					assert.Equal(t,
 						[]string{fmt.Sprintf("Request %d", page), fmt.Sprintf("Response %d", page)},
-						messageContents(t, reopened, paginationSessionID(page)))
+						syncfixture.MessageContents(t, reopened, paginationSessionID(page)))
 				}
 				got, _ := syncfixture.DailyOutputTokens(t, reopened)
 				assert.Equal(t, map[string]int{"2026-09-25": 20, "2026-09-26": 30}, got)
 			} else if tc.pageMissing {
-				assert.Equal(t, []string{"Request 2", "Response 2"}, messageContents(t, reopened, paginationSessionID(2)))
+				assert.Equal(t, []string{"Request 2", "Response 2"}, syncfixture.MessageContents(t, reopened, paginationSessionID(2)))
 				got, _ := syncfixture.DailyOutputTokens(t, reopened)
 				assert.Equal(t, map[string]int{"2026-09-24": 10, "2026-09-25": 20, "2026-09-26": 30}, got)
 				page, err := reopened.GetSession(t.Context(), paginationSessionID(2))
@@ -540,8 +529,8 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 				assertCodexPaginationUsage(t, reopened, 3, true)
 				assert.Equal(t, headPath, reopened.GetSessionFilePath(t.Context(), threadID))
 			}
-			assert.Equal(t, []string{"Retain this archived message"}, messageContents(t, reopened, "retained"))
-			assert.Equal(t, []string{"Codex orphan"}, messageContents(t, reopened, "codex:"+goneOrphan))
+			assert.Equal(t, []string{"Retain this archived message"}, syncfixture.MessageContents(t, reopened, "retained"))
+			assert.Equal(t, []string{"Codex orphan"}, syncfixture.MessageContents(t, reopened, "codex:"+goneOrphan))
 		})
 	}
 }
@@ -631,13 +620,13 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 						// The saved transcript belongs to this page, while the
 						// thread row retains the inherited trash scope.
 						assert.True(t, reopened.IsSessionTrashed(t.Context(), threadID))
-						assert.Equal(t, []string{"Hidden thread"}, messageContents(t, reopened, id))
+						assert.Equal(t, []string{"Hidden thread"}, syncfixture.MessageContents(t, reopened, id))
 						continue
 					}
 					if tc.trash {
 						assert.True(t, reopened.IsSessionTrashed(t.Context(), id))
 						assert.Equal(t, []string{fmt.Sprintf("Request %d", page), fmt.Sprintf("Response %d", page)},
-							messageContents(t, reopened, id), "trash retains the page's content")
+							syncfixture.MessageContents(t, reopened, id), "trash retains the page's content")
 					} else {
 						assert.True(t, reopened.IsSessionExcluded(t.Context(), id))
 					}
@@ -660,7 +649,7 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 					assert.Nil(t, page, "a returning file must stay deleted after the upgrade")
 				} else {
 					require.NotNil(t, page, "new per-file deletions must allow sibling pages")
-					assert.Equal(t, []string{"Request 2", "Response 2"}, messageContents(t, reopened, page.ID))
+					assert.Equal(t, []string{"Request 2", "Response 2"}, syncfixture.MessageContents(t, reopened, page.ID))
 				}
 			}
 		})

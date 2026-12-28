@@ -97,14 +97,14 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 				return len(pending), 0, 0, 0
 			}
 
-			results := make(chan syncJob, batchSize+1)
+			results := make(chan FileResult, batchSize+1)
 			finalized := make(chan struct{})
 			func() {
 				if staged {
 					sink, err := sessionwrite.NewCodexStagingSink(t.Context(), t.TempDir(), nil)
 					require.NoError(t, err)
 					runtime.SetFinalizer(sink, func(*sessionwrite.CodexStagingSink) { close(finalized) })
-					results <- syncJob{
+					results <- FileResult{
 						Staged: sink,
 						Results: []parser.ParseResult{{Session: parser.ParsedSession{
 							ID: "first", Agent: parser.AgentCodex,
@@ -116,7 +116,7 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 				runtime.SetFinalizer(marker, func(*parseRetentionFinalizerMarker) {
 					close(finalized)
 				})
-				results <- syncJob{
+				results <- FileResult{
 					Results: []parser.ParseResult{{
 						Session: parser.ParsedSession{
 							ID: "first", Agent: parser.AgentClaude,
@@ -126,7 +126,7 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 				}
 			}()
 			for i := 1; i < batchSize; i++ {
-				results <- syncJob{
+				results <- FileResult{
 					Results: []parser.ParseResult{{
 						Session: parser.ParsedSession{
 							ID:    fmt.Sprintf("session-%d", i),
@@ -162,7 +162,7 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 			}, 2*time.Second, 10*time.Millisecond,
 				"flushed parsed batch remained live while the collector awaited more results")
 
-			results <- syncJob{Err: errors.New("finish")}
+			results <- FileResult{Err: errors.New("finish")}
 			close(results)
 			select {
 			case <-done:
@@ -229,10 +229,10 @@ func TestCollectAndBatchFlushesOnByteCap(t *testing.T) {
 		batchLengths = append(batchLengths, len(batch))
 		return len(batch), 0, 0, 0
 	}
-	results := make(chan syncJob, 2)
+	results := make(chan FileResult, 2)
 	for i := range 2 {
-		results <- syncJob{
-			path:        fmt.Sprintf("/sessions/large-%d.jsonl", i),
+		results <- FileResult{
+			Path:        fmt.Sprintf("/sessions/large-%d.jsonl", i),
 			SourceBytes: sessionwrite.ParseBatchBytesLimit,
 			Results: []parser.ParseResult{{
 				Session: parser.ParsedSession{
@@ -272,9 +272,9 @@ func TestCollectAndBatchRetainsParseLeaseThroughWrite(t *testing.T) {
 			<-allowWrite
 			return len(batch), 0, 0, 0
 		}
-		results := make(chan syncJob, 1)
-		results <- syncJob{
-			path:           "/sessions/one.jsonl",
+		results := make(chan FileResult, 1)
+		results <- FileResult{
+			Path:           "/sessions/one.jsonl",
 			retentionLease: lease,
 			Results: []parser.ParseResult{{
 				Session: parser.ParsedSession{ID: "one", Agent: parser.AgentClaude},
@@ -360,9 +360,9 @@ func TestArchiveCollectorReleasesParseLeaseBeforeWrite(t *testing.T) {
 					<-allowWrite
 					return len(batch), 0, 0, 0
 				}
-				results := make(chan syncJob, 1)
-				results <- syncJob{
-					path:           "/sessions/one.jsonl",
+				results := make(chan FileResult, 1)
+				results <- FileResult{
+					Path:           "/sessions/one.jsonl",
 					retentionLease: lease,
 					Results: []parser.ParseResult{{
 						Session: parser.ParsedSession{
@@ -443,10 +443,10 @@ func TestBulkCollectorBoundsPendingParsedBytesBetweenWrites(t *testing.T) {
 	require.NoError(t, err)
 	second, err := budget.Acquire(t.Context(), sourceBytes)
 	require.NoError(t, err)
-	results := make(chan syncJob, 2)
+	results := make(chan FileResult, 2)
 	for i, lease := range []*sessionwrite.ParseRetentionLease{first, second} {
-		results <- syncJob{
-			path:           fmt.Sprintf("/sessions/%d.jsonl", i),
+		results <- FileResult{
+			Path:           fmt.Sprintf("/sessions/%d.jsonl", i),
 			retentionLease: lease,
 			Results: []parser.ParseResult{{Session: parser.ParsedSession{
 				ID: fmt.Sprintf("session-%d", i), Agent: parser.AgentClaude,
@@ -480,7 +480,7 @@ func TestCollectAndBatchReportsSubagentRepairProgress(t *testing.T) {
 		ids[i] = fmt.Sprintf("queued-%03d", i)
 	}
 	require.NoError(t, database.QueueSubagentParentRepairs(t.Context(), ids))
-	results := make(chan syncJob)
+	results := make(chan FileResult)
 	close(results)
 	var counts [][2]int
 	var details []string
@@ -536,10 +536,10 @@ func TestCollectAndBatchReportsFinalizingOnlyBeforeBulkTerminalFlush(t *testing.
 					<-allowWrite
 					return len(batch), 0, 0, 0
 				}
-				results := make(chan syncJob, tt.jobs)
+				results := make(chan FileResult, tt.jobs)
 				for i := range tt.jobs {
-					results <- syncJob{
-						path: fmt.Sprintf("/sessions/%03d.jsonl", i),
+					results <- FileResult{
+						Path: fmt.Sprintf("/sessions/%03d.jsonl", i),
 						Results: []parser.ParseResult{{Session: parser.ParsedSession{
 							ID: fmt.Sprintf("session-%03d", i), Agent: parser.AgentClaude,
 						}}},
@@ -607,9 +607,9 @@ func TestCollectAndBatchReportsOrderedBulkFinalization(t *testing.T) {
 		) (int, int, int, int) {
 			return len(batch), 0, 0, 0
 		}
-		results := make(chan syncJob, 1)
-		results <- syncJob{
-			path: "/sessions/one.jsonl", retentionLease: lease,
+		results := make(chan FileResult, 1)
+		results <- FileResult{
+			Path: "/sessions/one.jsonl", retentionLease: lease,
 			Results: []parser.ParseResult{{Session: parser.ParsedSession{
 				ID: "one", Agent: parser.AgentClaude,
 			}}},
@@ -677,19 +677,19 @@ func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
 	lease, err := budget.Acquire(t.Context(), sessionwrite.DefaultParseRetentionBytes)
 	require.NoError(t, err)
 
-	results := make(chan syncJob, 2)
-	results <- syncJob{
+	results := make(chan FileResult, 2)
+	results <- FileResult{
 		Results: []parser.ParseResult{{
 			Session: parser.ParsedSession{ID: "one", Agent: parser.AgentClaude},
 		}},
-		path:           "/sessions/one.jsonl",
+		Path:           "/sessions/one.jsonl",
 		retentionLease: lease,
 	}
-	results <- syncJob{
+	results <- FileResult{
 		Results: []parser.ParseResult{{
 			Session: parser.ParsedSession{ID: "two", Agent: parser.AgentClaude},
 		}},
-		path: "/sessions/two.jsonl",
+		Path: "/sessions/two.jsonl",
 	}
 	close(results)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -704,7 +704,7 @@ func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
 	observed := 0
 	stats := engine.collectAndBatchWithOptions(
 		ctx, results, 2, 2, nil, sessionwrite.ModeDefault,
-		collectAndBatchOptions{observeResult: func(syncJob) {
+		collectAndBatchOptions{observeResult: func(FileResult) {
 			observed++
 			if observed == 2 {
 				cancel()
@@ -725,11 +725,11 @@ func TestDrainResultsReleasesParseLeases(t *testing.T) {
 		budget := sessionwrite.NewParseRetentionBudget(sessionwrite.DefaultParseRetentionBytes)
 		lease, err := budget.Acquire(t.Context(), sessionwrite.DefaultParseRetentionBytes)
 		require.NoError(t, err)
-		results := make(chan syncJob, 1)
-		results <- syncJob{retentionLease: lease}
+		results := make(chan FileResult, 1)
+		results <- FileResult{retentionLease: lease}
 		close(results)
 
-		drainResults(results, 1)
+		DrainFileResults(results, 1)
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
@@ -759,14 +759,14 @@ func TestCollectAndBatchPromotesClaudeSourceAfterShutdownCancellation(t *testing
 		cancel()
 		return len(batch), 0, 0, 0
 	}
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{ID: "root", Agent: parser.AgentClaude}},
 			{Session: parser.ParsedSession{ID: "fork", Agent: parser.AgentClaude}},
 		},
 		agent: parser.AgentClaude,
-		path:  "/sessions/root.jsonl",
+		Path:  "/sessions/root.jsonl",
 	}
 	close(results)
 
@@ -798,9 +798,9 @@ func TestCollectAndBatchKeepsFanoutUnderOneLeaseUntilOneWrite(t *testing.T) {
 			batchLengths = append(batchLengths, len(batch))
 			return len(batch), 0, 0, 0
 		}
-		results := make(chan syncJob, 1)
-		results <- syncJob{
-			path:           "/sessions/data.sqlite3",
+		results := make(chan FileResult, 1)
+		results <- FileResult{
+			Path:           "/sessions/data.sqlite3",
 			retentionLease: lease,
 			Results:        parsed,
 		}
@@ -1300,7 +1300,7 @@ func TestProcessProviderFileUsesResolvedSourceAfterStaleMetadataDiscard(t *testi
 	engine.files.ContainerMu.Unlock()
 	assert.Zero(t, completed,
 		"a storage shadow must not count as a completed SQLite member")
-	job.releaseAll()
+	job.ReleaseAll()
 }
 
 func TestRehydrateStorageShadowRemovesSQLiteMembership(t *testing.T) {
@@ -1357,13 +1357,13 @@ func TestCollectAndBatchFlushesUnderestimatedParsedPayload(t *testing.T) {
 
 	const jobCount = 5
 	bigRaw := `"` + strings.Repeat("x", 1500<<10) + `"`
-	results := make(chan syncJob, jobCount)
+	results := make(chan FileResult, jobCount)
 	for i := range jobCount {
 		lease, err := budget.Acquire(t.Context(), 1024) // severely underestimated source size
 		require.NoError(t, err)
-		results <- syncJob{
+		results <- FileResult{
 			agent:          parser.AgentClaude,
-			path:           fmt.Sprintf("/sessions/s-%d.jsonl", i),
+			Path:           fmt.Sprintf("/sessions/s-%d.jsonl", i),
 			SourceBytes:    1024,
 			retentionLease: lease,
 			Results: []parser.ParseResult{{
@@ -1409,11 +1409,11 @@ func TestBulkSyncLogsPeriodicProgress(t *testing.T) {
 
 	// Full/startup sync runs with ModeDefault under the bulk retention pass.
 	finishBulk := engine.beginBulkRetentionPass()
-	results := make(chan syncJob, 3)
+	results := make(chan FileResult, 3)
 	for i := range 3 {
-		results <- syncJob{
+		results <- FileResult{
 			agent: parser.AgentClaude,
-			path:  fmt.Sprintf("/sessions/skip-%d.jsonl", i),
+			Path:  fmt.Sprintf("/sessions/skip-%d.jsonl", i),
 			Skip:  true,
 		}
 	}
@@ -1421,7 +1421,7 @@ func TestBulkSyncLogsPeriodicProgress(t *testing.T) {
 
 	stats := engine.collectAndBatchWithOptions(
 		t.Context(), results, 3, 3, nil, sessionwrite.ModeDefault,
-		collectAndBatchOptions{observeResult: func(syncJob) {
+		collectAndBatchOptions{observeResult: func(FileResult) {
 			now = now.Add(15 * time.Second)
 		}},
 	)
@@ -1432,12 +1432,12 @@ func TestBulkSyncLogsPeriodicProgress(t *testing.T) {
 
 	// Non-bulk watcher syncs must not emit periodic bulk progress lines.
 	logBuf.Reset()
-	single := make(chan syncJob, 1)
-	single <- syncJob{agent: parser.AgentClaude, path: "/sessions/watch.jsonl", Skip: true}
+	single := make(chan FileResult, 1)
+	single <- FileResult{agent: parser.AgentClaude, Path: "/sessions/watch.jsonl", Skip: true}
 	close(single)
 	engine.collectAndBatchWithOptions(
 		t.Context(), single, 1, 1, nil, sessionwrite.ModeDefault,
-		collectAndBatchOptions{observeResult: func(syncJob) {
+		collectAndBatchOptions{observeResult: func(FileResult) {
 			now = now.Add(60 * time.Second)
 		}},
 	)

@@ -16,12 +16,12 @@ import (
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
-// exclusionGateJob builds a syncJob whose parse supersedes the
+// exclusionGateJob builds a FileResult whose parse supersedes the
 // archived "stale" row (via ExcludedSessionIDs) with a replacement
 // session recorded at the given cwd.
-func exclusionGateJob(cwd string) syncJob {
-	return syncJob{
-		path:               "/src/session.jsonl",
+func exclusionGateJob(cwd string) FileResult {
+	return FileResult{
+		Path:               "/src/session.jsonl",
 		ExcludedSessionIDs: []string{"stale"},
 		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{
@@ -52,7 +52,7 @@ func TestCollectAndBatchGatesParserExclusionsByCwdFilter(t *testing.T) {
 			IncludeCwdPrefixes: []string{"/allowed"},
 		})
 
-		results := make(chan syncJob, 1)
+		results := make(chan FileResult, 1)
 		results <- exclusionGateJob("/outside/repo")
 		close(results)
 		stats := e.collectAndBatch(
@@ -83,7 +83,7 @@ func TestCollectAndBatchGatesParserExclusionsByCwdFilter(t *testing.T) {
 			IncludeCwdPrefixes: []string{"/allowed"},
 		})
 
-		results := make(chan syncJob, 1)
+		results := make(chan FileResult, 1)
 		results <- exclusionGateJob("/allowed/repo")
 		close(results)
 		stats := e.collectAndBatch(
@@ -110,10 +110,10 @@ func TestCollectAndBatchKeepsAllowedSourceSiblingCurrent(t *testing.T) {
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{"/allowed"},
 	})
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		agent: parser.AgentCowork,
-		path:  "/src/shared.jsonl",
+		Path:  "/src/shared.jsonl",
 		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{
 				ID: "cowork:allowed", Agent: parser.AgentCowork,
@@ -162,10 +162,10 @@ func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 	})
 
 	syncSource := func() SyncStats {
-		results := make(chan syncJob, 1)
-		results <- syncJob{
+		results := make(chan FileResult, 1)
+		results <- FileResult{
 			agent:   parser.AgentClaude,
-			path:    path,
+			Path:    path,
 			machine: "local",
 			Results: []parser.ParseResult{
 				{Session: parser.ParsedSession{
@@ -240,15 +240,15 @@ func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
 	})
 	t.Cleanup(engine.Close)
 	ctx, cancel := context.WithCancel(t.Context())
-	results := make(chan syncJob, 2)
-	results <- syncJob{
-		agent: parser.AgentClaude, path: path, machine: "local",
+	results := make(chan FileResult, 2)
+	results <- FileResult{
+		agent: parser.AgentClaude, Path: path, machine: "local",
 		SourceMissingMembers: []sessionwrite.SourceMissingMember{
 			{SessionID: allowedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 			{SessionID: rejectedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 		},
 	}
-	results <- syncJob{Err: context.Canceled}
+	results <- FileResult{Err: context.Canceled}
 	close(results)
 
 	stats := engine.collectAndBatch(
@@ -318,9 +318,9 @@ func TestCollectAndBatchFailureRevokesOnlyRejectedMissingMemberBaseline(
 		IncludeCwdPrefixes: []string{"/workspace/work"},
 	})
 	t.Cleanup(engine.Close)
-	results := make(chan syncJob, 1)
-	results <- syncJob{
-		agent: parser.AgentClaude, path: path, machine: "local",
+	results := make(chan FileResult, 1)
+	results <- FileResult{
+		agent: parser.AgentClaude, Path: path, machine: "local",
 		SourceMissingMembers: []sessionwrite.SourceMissingMember{
 			{SessionID: failingID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 			{SessionID: rejectedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},

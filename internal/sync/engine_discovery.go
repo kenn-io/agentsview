@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
-func dedupeDiscoveredFiles(
+func DedupeDiscoveredFiles(
 	files []parser.DiscoveredFile,
 ) []parser.DiscoveredFile {
 	return dedupeDiscoveredFilesByPreference(files, preferDiscoveredFile)

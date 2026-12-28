@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -34,7 +35,7 @@ func TestCodexForkMessageFreeBoundarySurvivesShortening(t *testing.T) {
 				} else {
 					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
 				}
-				assert.Equal(t, []string{"retained idless child"}, messageContents(t, d, "codex:"+forkReviewChild))
+				assert.Equal(t, []string{"retained idless child"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 				usage, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
 				require.NoError(t, err)
 				require.NotNil(t, usage)
@@ -66,7 +67,7 @@ func TestCodexForkMessageFreeChildBoundary(t *testing.T) {
 				child := testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "idless child answer", forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
 				require.NoError(t, os.WriteFile(cp, []byte(meta+replay+boundary+child), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-				t.Logf("UNRESOLVED_TRANSCRIPT: %q", messageContents(t, d, "codex:"+forkReviewChild))
+				t.Logf("UNRESOLVED_TRANSCRIPT: %q", syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 				parent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime)) + replay
 				if tc.parentIdless {
 					parent += testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "different old idless parent answer", forkReviewTime))
@@ -93,7 +94,7 @@ func TestCodexForkMessageFreeChildBoundary(t *testing.T) {
 				}
 				require.Equal(t, parserWant, parsedContents)
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				got := messageContents(t, d, "codex:"+forkReviewChild)
+				got := syncfixture.MessageContents(t, d, "codex:"+forkReviewChild)
 				usage, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
 				require.NoError(t, err)
 				require.NotNil(t, usage)
@@ -126,7 +127,7 @@ func TestCodexForkReorderedArchivedReplay(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(cp, []byte(second), 0o600))
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				t.Logf("AFTER_SECOND_SNAPSHOT: %q", messageContents(t, d, "codex:"+forkReviewChild))
+				t.Logf("AFTER_SECOND_SNAPSHOT: %q", syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 				saved, err := d.GetCodexForkState(t.Context(), "codex:"+forkReviewChild)
 				require.NoError(t, err)
 				require.NotNil(t, saved)
@@ -135,7 +136,7 @@ func TestCodexForkReorderedArchivedReplay(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))+replay), 0o600))
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				got := messageContents(t, d, "codex:"+forkReviewChild)
+				got := syncfixture.MessageContents(t, d, "codex:"+forkReviewChild)
 				usage, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
 				require.NoError(t, err)
 				require.NotNil(t, usage)

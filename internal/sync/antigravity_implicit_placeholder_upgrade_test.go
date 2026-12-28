@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 )
 
 func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testing.T) {
@@ -618,19 +619,19 @@ func TestParseDiffAntigravityCLIImplicitPlaceholders(t *testing.T) {
 
 	require.NoError(t, os.Remove(historyPath))
 
-	report, err := engine.ParseDiff(t.Context(), sync.ParseDiffOptions{})
+	report, err := parsediff.Run(t.Context(), engine, parsediff.Options{})
 	require.NoError(t, err)
 	assert.Zero(t, report.Totals.Changed, "kept and eligible placeholders must not report parser drift")
 	assert.Equal(t, 1, report.Totals.ExcludedByParser)
 	assert.Equal(t, 2, report.Totals.Skipped)
 
-	byID := make(map[string]sync.DiffClass, len(report.Sessions))
+	byID := make(map[string]parsediff.DiffClass, len(report.Sessions))
 	for _, s := range report.Sessions {
 		byID[s.SessionID] = s.Class
 	}
-	assert.Equal(t, sync.DiffExcluded, byID[emptySessionID])
-	assert.Equal(t, sync.DiffSkipped, byID[curatedSessionID])
-	assert.Equal(t, sync.DiffSkipped, byID[populatedSessionID])
+	assert.Equal(t, parsediff.DiffExcluded, byID[emptySessionID])
+	assert.Equal(t, parsediff.DiffSkipped, byID[curatedSessionID])
+	assert.Equal(t, parsediff.DiffSkipped, byID[populatedSessionID])
 }
 
 func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T) {
@@ -738,17 +739,17 @@ func TestSyncAntigravityCLIImplicitPlaceholderPreservesExternalParentLinks(t *te
 	})
 	t.Cleanup(engine.Close)
 
-	diffReport, err := engine.ParseDiff(t.Context(), sync.ParseDiffOptions{
+	diffReport, err := parsediff.Run(t.Context(), engine, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentAntigravityCLI},
 	})
 	require.NoError(t, err)
-	diffByID := make(map[string]sync.SessionDiff, len(diffReport.Sessions))
+	diffByID := make(map[string]parsediff.SessionDiff, len(diffReport.Sessions))
 	for _, s := range diffReport.Sessions {
 		diffByID[s.SessionID] = s
 	}
-	assert.Equal(t, sync.DiffSkipped, diffByID[childLinkSessionID].Class)
-	assert.Equal(t, sync.DiffSkipped, diffByID[parentLinkSessionID].Class)
-	assert.Equal(t, sync.DiffExcluded, diffByID[emptySessionID].Class)
+	assert.Equal(t, parsediff.DiffSkipped, diffByID[childLinkSessionID].Class)
+	assert.Equal(t, parsediff.DiffSkipped, diffByID[parentLinkSessionID].Class)
+	assert.Equal(t, parsediff.DiffExcluded, diffByID[emptySessionID].Class)
 
 	stats := engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 1, stats.PlaceholdersDeleted())

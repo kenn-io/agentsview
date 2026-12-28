@@ -1,4 +1,4 @@
-package sync
+package parsediff
 
 // Parse-diff report model. Renderer-agnostic: the text renderer in
 // cmd/agentsview and --json output share these structs, so field names
@@ -178,7 +178,7 @@ type SessionDiff struct {
 }
 
 // ParseDiffTotals aggregates per-class session counts.
-type ParseDiffTotals struct {
+type Totals struct {
 	// Examined counts stored sessions compared against a fresh parse
 	// (identical + changed + pending_resync).
 	Examined         int `json:"examined"`
@@ -209,7 +209,7 @@ type ParseDiffTotals struct {
 // ParseDiffReport is the full result of one report-only re-parse
 // comparison. Sessions is sorted by (class, agent, file path, session
 // id) for deterministic output.
-type ParseDiffReport struct {
+type Report struct {
 	GeneratedAt string `json:"generated_at"`
 	// DataVersion is db.CurrentDataVersion() of the running binary.
 	DataVersion int `json:"data_version"`
@@ -222,7 +222,7 @@ type ParseDiffReport struct {
 	FilesExamined int  `json:"files_examined"`
 	FilesLimited  bool `json:"files_limited"`
 
-	Totals ParseDiffTotals `json:"totals"`
+	Totals Totals `json:"totals"`
 	// FieldCounts maps a compared-field name to the number of
 	// DiffChanged sessions with a non-informational diff on that field.
 	FieldCounts map[string]int `json:"field_counts"`
@@ -234,7 +234,7 @@ type ParseDiffReport struct {
 // Raced sessions are deliberately excluded -- a change masked by a
 // live-write skew is inconclusive, not a parser regression, so it must
 // not trip the gate.
-func (r *ParseDiffReport) HasFailures() bool {
+func (r *Report) HasFailures() bool {
 	return r.Totals.Changed > 0 || r.Totals.ParseErrors > 0
 }
 
@@ -245,7 +245,7 @@ func (r *ParseDiffReport) HasFailures() bool {
 // not evidence the parser is unchanged. Parser PRs that bump
 // dataVersion in the same commit hit this; the caller should warn and
 // not treat the run as a passing vet.
-func (r *ParseDiffReport) VacuousResync() bool {
+func (r *Report) VacuousResync() bool {
 	return r.Totals.Examined > 0 &&
 		r.Totals.Examined == r.Totals.PendingResync
 }

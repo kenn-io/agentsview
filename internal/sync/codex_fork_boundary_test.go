@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -40,7 +41,7 @@ func TestCodexForkArchivedIdlessAfterChildBoundary(t *testing.T) {
 				)
 				require.NoError(t, os.WriteFile(cp, []byte(prefix+idless), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-				require.Equal(t, []string{"replayed parent question", "child boundary question", "retained idless child question"}, messageContents(t, d, "codex:"+forkReviewChild))
+				require.Equal(t, []string{"replayed parent question", "child boundary question", "retained idless child question"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 				parentBody := testjsonl.JoinJSONL(
 					testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime),
 					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime),
@@ -56,7 +57,7 @@ func TestCodexForkArchivedIdlessAfterChildBoundary(t *testing.T) {
 				require.NoError(t, os.WriteFile(cp, []byte(current), 0o600))
 				require.NoError(t, os.WriteFile(pp, []byte(parentBody), 0o600))
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				got := messageContents(t, d, "codex:"+forkReviewChild)
+				got := syncfixture.MessageContents(t, d, "codex:"+forkReviewChild)
 				t.Logf("RECOVERED_TRANSCRIPT: %q", got)
 				assert.Equal(t, []string{"child boundary question", "retained idless child question"}, got)
 			})
@@ -82,7 +83,7 @@ func TestCodexForkArchivedPreTurnReplayRecovery(t *testing.T) {
 				)
 				require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-				require.Equal(t, []string{"pre-turn replay question", "named parent replay question", "genuine child question"}, messageContents(t, d, "codex:"+forkReviewChild))
+				require.Equal(t, []string{"pre-turn replay question", "named parent replay question", "genuine child question"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
 				parentBody := testjsonl.JoinJSONL(
 					testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime),
 					testjsonl.CodexMsgJSON("user", "pre-turn replay question", forkReviewTime),
@@ -94,7 +95,7 @@ func TestCodexForkArchivedPreTurnReplayRecovery(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(pp, []byte(parentBody), 0o600))
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				got := messageContents(t, d, "codex:"+forkReviewChild)
+				got := syncfixture.MessageContents(t, d, "codex:"+forkReviewChild)
 				sess, err := d.GetSession(t.Context(), "codex:"+forkReviewChild)
 				require.NoError(t, err)
 				require.NotNil(t, sess)
@@ -132,11 +133,11 @@ func TestCodexForkReplayCannotClaimIdlessChild(t *testing.T) {
 						}
 						require.NoError(t, os.WriteFile(cp, []byte(full), 0o600))
 						require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-						require.Equal(t, initialContents, messageContents(t, d, id))
+						require.Equal(t, initialContents, syncfixture.MessageContents(t, d, id))
 						require.NoError(t, os.WriteFile(cp, []byte(meta+child), 0o600))
 						for range unresolvedRetries {
 							require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
-							assert.Len(t, messageContents(t, d, id), 2, "unresolved retries preserve both observed occurrences")
+							assert.Len(t, syncfixture.MessageContents(t, d, id), 2, "unresolved retries preserve both observed occurrences")
 							usage, err := d.GetSessionUsage(t.Context(), id, true)
 							require.NoError(t, err)
 							require.NotNil(t, usage)
@@ -145,7 +146,7 @@ func TestCodexForkReplayCannotClaimIdlessChild(t *testing.T) {
 						require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))+replay), 0o600))
 						for range 2 {
 							require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
-							assert.Equal(t, []string{"same answer"}, messageContents(t, d, id), "only the genuine child occurrence remains")
+							assert.Equal(t, []string{"same answer"}, syncfixture.MessageContents(t, d, id), "only the genuine child occurrence remains")
 							usage, err := d.GetSessionUsage(t.Context(), id, true)
 							require.NoError(t, err)
 							require.NotNil(t, usage)

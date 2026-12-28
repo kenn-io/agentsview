@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -80,8 +81,8 @@ func TestParseDiffIgnoresLauncherParents(t *testing.T) {
 	_, err := env.db.SetSessionExternalParent(
 		t.Context(), "gemini:pd-worker", "pd-prs")
 	require.NoError(t, err)
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 2, Identical: 2}, report.Totals)
+	report := runParseDiff(t, env, parsediff.Options{})
+	assert.Equal(t, parsediff.Totals{Examined: 2, Identical: 2}, report.Totals)
 }
 
 func TestCodexPromptPRLinks(t *testing.T) {
@@ -140,10 +141,10 @@ func TestParseDiffDetectsPRLinkChanges(t *testing.T) {
 		`{"type":"pr-link","prNumber":2,"prUrl":"https://github.com/owner/repo/pull/2","prRepository":"owner/repo","timestamp":"2024-01-01T00:00:02Z"}`,
 	))
 	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	report := runParseDiff(t, env, parsediff.Options{})
 	assert.Equal(t, 1, report.Totals.Identical)
 	mutateDB(t, env, `UPDATE sessions SET pr_links='' WHERE id='changed-pr'`)
-	report = runParseDiff(t, env, sync.ParseDiffOptions{})
+	report = runParseDiff(t, env, parsediff.Options{})
 	assert.Equal(t, 1, report.Totals.Changed)
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldPRLinks])
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldPRLinks])
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -150,7 +151,7 @@ func TestCodexForkAccountingReviewFractionalActivity(t *testing.T) {
 			newBody := testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, forkReviewParent, "/work/project", "user", tc.newStart), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tc.newStart), testjsonl.CodexMsgJSON("assistant", "current answer", tc.newEnd))
 			require.NoError(t, os.WriteFile(cp, []byte(newBody), 0o600))
 			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
-			assert.Equal(t, []string{"saved answer", "current answer"}, messageContents(t, d, id))
+			assert.Equal(t, []string{"saved answer", "current answer"}, syncfixture.MessageContents(t, d, id))
 			s, err := d.GetSessionFull(t.Context(), id)
 			require.NoError(t, err)
 			require.NotNil(t, s)

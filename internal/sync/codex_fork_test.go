@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -157,7 +158,7 @@ func TestMissingParentForkPreservesLegacySourceHistory(t *testing.T) {
 	stats := engine.ResyncAll(t.Context(), nil)
 	require.True(t, stats.ArchiveRebuilt)
 	assert.Equal(t, 1, stats.Deferred)
-	assert.Equal(t, []string{"legacy-only history", "available child history"}, messageContents(t, database, "codex:"+child))
+	assert.Equal(t, []string{"legacy-only history", "available child history"}, syncfixture.MessageContents(t, database, "codex:"+child))
 }
 
 func TestMissingParentForkWithholdsUnverifiableArchivedUsage(t *testing.T) {
@@ -177,7 +178,7 @@ func TestMissingParentForkWithholdsUnverifiableArchivedUsage(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
 	t.Cleanup(engine.Close)
 	assert.Equal(t, 1, engine.SyncAll(t.Context(), nil).Deferred)
-	assert.Equal(t, []string{"archived answer", "available child history"}, messageContents(t, database, id))
+	assert.Equal(t, []string{"archived answer", "available child history"}, syncfixture.MessageContents(t, database, id))
 	usage, err := database.GetSessionUsage(t.Context(), id, true)
 	require.NoError(t, err)
 	require.NotNil(t, usage)
@@ -194,7 +195,7 @@ func TestMissingParentForkWithholdsUnverifiableArchivedUsage(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "available child history", ts),
 	)), 0o600))
 	assert.Zero(t, engine.SyncAll(t.Context(), nil).Deferred)
-	assert.Equal(t, []string{"archived answer", "available child history"}, messageContents(t, database, id))
+	assert.Equal(t, []string{"archived answer", "available child history"}, syncfixture.MessageContents(t, database, id))
 	usage, err = database.GetSessionUsage(t.Context(), id, true)
 	require.NoError(t, err)
 	require.NotNil(t, usage)
@@ -268,12 +269,12 @@ func TestCodexForkReconcilesLateParentPage(t *testing.T) {
 			initial := engine.SyncAll(t.Context(), nil)
 			require.Zero(t, initial.Failed)
 			require.Zero(t, initial.Deferred)
-			require.Equal(t, []string{"page answer", "child answer"}, messageContents(t, database, "codex:"+child))
+			require.Equal(t, []string{"page answer", "child answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 			pagePath := filepath.Join(dir, "rollout-2026-09-01T09-00-00-"+parent+"_"+page+".jsonl")
 			pageBody := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaWithFieldsJSON(parent, "/work/project", "user", ts, map[string]any{"history_mode": "paginated", "history_base": map[string]any{"thread_id": parent, "end_ordinal_exclusive": 3}}), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", ts), testjsonl.CodexMsgJSON("assistant", "page answer", ts), testjsonl.CodexTokenCountJSON(ts, 100, 40, 0))
 			require.NoError(t, os.WriteFile(pagePath, []byte(pageBody), 0o600))
 			require.NoError(t, engine.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+child))
-			assert.Equal(t, []string{"child answer"}, messageContents(t, database, "codex:"+child))
+			assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, database, "codex:"+child))
 			u, err := database.GetSessionUsage(t.Context(), "codex:"+child, true)
 			require.NoError(t, err)
 			require.NotNil(t, u)

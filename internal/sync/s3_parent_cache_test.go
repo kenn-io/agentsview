@@ -91,10 +91,10 @@ func TestStartWorkersDownloadsSharedS3CodexParentOnce(t *testing.T) {
 	for job := range e.startWorkers(t.Context(), files) {
 		require.NoError(t, job.Err)
 		require.Len(t, job.Results, 1)
-		assert.Zero(t, job.DeferredCount, "the fork parent must resolve for %s", job.path)
+		assert.Zero(t, job.DeferredCount, "the fork parent must resolve for %s", job.Path)
 		require.NotEmpty(t, job.Results[0].Messages)
 		firstMessages[job.Results[0].Session.ID] = job.Results[0].Messages[0].Content
-		job.releaseAll()
+		job.ReleaseAll()
 	}
 
 	assert.Equal(t, 1, fetches(parentPath),
@@ -226,7 +226,7 @@ func TestS3CodexParentCacheRefetchesGrownParent(t *testing.T) {
 			require.Len(t, job.Results, 1)
 			require.NotEmpty(t, job.Results[0].Messages)
 			got = job.Results[0].Messages[0].Content
-			job.releaseAll()
+			job.ReleaseAll()
 		}
 		return got
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -25,13 +26,13 @@ func TestCodexForkRestoredOrderKeepsUsage(t *testing.T) {
 					require.NoError(t, os.WriteFile(cp, []byte(meta+snapshot), 0o600))
 					require.Zero(t, e.SyncAll(t.Context(), nil).Failed)
 				}
-				require.Equal(t, []string{"answer B", "answer A"}, messageContents(t, d, id))
+				require.Equal(t, []string{"answer B", "answer A"}, syncfixture.MessageContents(t, d, id))
 				require.NoError(t, os.WriteFile(cp, []byte(meta+a+b), 0o600))
 				if resolveFirst {
 					require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
 				}
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
-				assert.Equal(t, []string{"answer A", "answer B"}, messageContents(t, d, id))
+				assert.Equal(t, []string{"answer A", "answer B"}, syncfixture.MessageContents(t, d, id))
 				if !resolveFirst {
 					state, err := d.GetCodexForkState(t.Context(), id)
 					require.NoError(t, err)

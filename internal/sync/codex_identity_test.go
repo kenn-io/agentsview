@@ -69,8 +69,8 @@ func TestCodexForeignMetadataKeepsSessionsSeparate(t *testing.T) {
 			for _, path := range paths {
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
 			}
-			assert.Equal(t, aMessages, messageContents(t, database, "codex:"+identityThreadA))
-			assert.Equal(t, bMessages, messageContents(t, database, "codex:"+identityThreadB))
+			assert.Equal(t, aMessages, syncfixture.MessageContents(t, database, "codex:"+identityThreadA))
+			assert.Equal(t, bMessages, syncfixture.MessageContents(t, database, "codex:"+identityThreadB))
 
 			// A later foreign header forces a full parse even after a checkpoint.
 			f, err := os.OpenFile(pathB, os.O_APPEND|os.O_WRONLY, 0o600)
@@ -82,8 +82,8 @@ func TestCodexForeignMetadataKeepsSessionsSeparate(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
 			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{pathB}))
-			assert.Equal(t, aMessages, messageContents(t, database, "codex:"+identityThreadA))
-			assert.Equal(t, []string{"other question", "other answer"}, messageContents(t, database, "codex:"+identityThreadB))
+			assert.Equal(t, aMessages, syncfixture.MessageContents(t, database, "codex:"+identityThreadA))
+			assert.Equal(t, []string{"other question", "other answer"}, syncfixture.MessageContents(t, database, "codex:"+identityThreadB))
 		})
 	}
 }
@@ -196,16 +196,16 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					if name == "trashed" {
 						wantA = bMessages
 					}
-					assert.Equal(t, wantA, messageContents(t, reopened, a))
+					assert.Equal(t, wantA, syncfixture.MessageContents(t, reopened, a))
 					if name == "b_missing" || name == "trashed" {
 						session, err := reopened.GetSessionFull(ctx, b)
 						require.NoError(t, err)
 						assert.Nil(t, session)
 					} else {
-						assert.Equal(t, bMessages, messageContents(t, reopened, b))
+						assert.Equal(t, bMessages, syncfixture.MessageContents(t, reopened, b))
 					}
 					if name == "chain" {
-						assert.Equal(t, []string{"third thread"}, messageContents(t, reopened, c))
+						assert.Equal(t, []string{"third thread"}, syncfixture.MessageContents(t, reopened, c))
 						second, err := reopened.GetSessionFull(ctx, b)
 						require.NoError(t, err)
 						require.NotNil(t, second)

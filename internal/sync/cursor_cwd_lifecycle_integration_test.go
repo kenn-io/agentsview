@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 )
 
 type unavailableCursorFactory struct {
@@ -312,7 +313,7 @@ func TestParseDiffCursorCwdDoesNotWriteOnParseError(t *testing.T) {
 		},
 	})
 	t.Cleanup(func() { diff.Close() })
-	_, err = diff.ParseDiff(t.Context(), sync.ParseDiffOptions{
+	_, err = parsediff.Run(t.Context(), diff, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentCursor},
 	})
 	require.NoError(t, err)

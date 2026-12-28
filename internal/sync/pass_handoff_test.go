@@ -438,14 +438,14 @@ func TestPendingWritesFlushWhileLiveWaits(t *testing.T) {
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	results := make(chan syncJob, 2)
-	jobs := make([]syncJob, 0, 2)
+	results := make(chan FileResult, 2)
+	jobs := make([]FileResult, 0, 2)
 	for _, name := range []string{"first", "second"} {
 		writeGroupedClaudeFixture(t, root, name)
 		path := filepath.Join(root, "project", name+".jsonl")
 		job := engine.files.Process(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
 		require.NoError(t, job.Err)
-		jobs = append(jobs, syncJob{Result: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.RetentionLease})
+		jobs = append(jobs, FileResult{Result: job, agent: parser.AgentClaude, Path: path, machine: "local", retentionLease: job.RetentionLease})
 	}
 	ctx := engine.withPassGate(t.Context(), sessionwrite.ModeDefault)
 	gate := passGateFrom(ctx)
@@ -461,7 +461,7 @@ func TestPendingWritesFlushWhileLiveWaits(t *testing.T) {
 	finished := make(chan SyncStats, 1)
 	results <- jobs[0]
 	go func() {
-		finished <- engine.collectAndBatchWithOptions(ctx, results, 2, 2, nil, sessionwrite.ModeDefault, collectAndBatchOptions{observeResult: func(syncJob) { observed <- struct{}{} }})
+		finished <- engine.collectAndBatchWithOptions(ctx, results, 2, 2, nil, sessionwrite.ModeDefault, collectAndBatchOptions{observeResult: func(FileResult) { observed <- struct{}{} }})
 	}()
 	testutil.RequireReceiveWithin(t, observed, 10*time.Second)
 	live := make(chan struct{})
@@ -635,8 +635,8 @@ func TestFlushDrainRetriesFailedPath(t *testing.T) {
 // observed when it returns.
 type turnTestPass struct {
 	engine       *Engine
-	jobs         []syncJob
-	results      chan syncJob
+	jobs         []FileResult
+	results      chan FileResult
 	closeResults func()
 	observed     chan struct{}
 	finished     chan SyncStats
@@ -650,13 +650,13 @@ func startTurnTestPass(t *testing.T, turn time.Duration) turnTestPass {
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
 	engine.passTurnOverride = func(time.Duration) time.Duration { return turn }
-	p := turnTestPass{engine: engine, results: make(chan syncJob, 3), observed: make(chan struct{}, 3), finished: make(chan SyncStats, 1)}
+	p := turnTestPass{engine: engine, results: make(chan FileResult, 3), observed: make(chan struct{}, 3), finished: make(chan SyncStats, 1)}
 	for _, name := range []string{"first", "second", "third"} {
 		writeGroupedClaudeFixture(t, root, name)
 		path := filepath.Join(root, "project", name+".jsonl")
 		job := engine.files.Process(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
 		require.NoError(t, job.Err)
-		p.jobs = append(p.jobs, syncJob{Result: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.RetentionLease})
+		p.jobs = append(p.jobs, FileResult{Result: job, agent: parser.AgentClaude, Path: path, machine: "local", retentionLease: job.RetentionLease})
 	}
 	ctx := engine.withPassGate(t.Context(), sessionwrite.ModeDefault)
 	engine.syncMu.Lock()
@@ -677,7 +677,7 @@ func startTurnTestPass(t *testing.T, turn time.Duration) turnTestPass {
 	p.results <- p.jobs[0]
 	go func() {
 		defer close(collected)
-		p.finished <- engine.collectAndBatchWithOptions(ctx, p.results, 3, 3, nil, sessionwrite.ModeDefault, collectAndBatchOptions{observeResult: func(syncJob) { p.observed <- struct{}{} }})
+		p.finished <- engine.collectAndBatchWithOptions(ctx, p.results, 3, 3, nil, sessionwrite.ModeDefault, collectAndBatchOptions{observeResult: func(FileResult) { p.observed <- struct{}{} }})
 	}()
 	testutil.RequireReceiveWithin(t, p.observed, 10*time.Second)
 	return p

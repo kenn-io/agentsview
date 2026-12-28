@@ -36,15 +36,15 @@ func TestCodexForkRebuildBeforeProvenanceSchema(t *testing.T) {
 	require.True(t, stats.ArchiveRebuilt)
 	require.Zero(t, stats.Failed)
 	assert.Equal(t, 1, stats.Deferred)
-	assert.Equal(t, []string{"fork answer"}, messageContents(t, database, id))
-	assert.Equal(t, []string{"archived answer"}, messageContents(t, database, "codex:orphan"))
+	assert.Equal(t, []string{"fork answer"}, syncfixture.MessageContents(t, database, id))
+	assert.Equal(t, []string{"archived answer"}, syncfixture.MessageContents(t, database, "codex:orphan"))
 	require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
 	require.Zero(t, e.SyncAll(t.Context(), nil).Deferred)
 	usage, err := database.GetSessionUsage(t.Context(), id, true)
 	require.NoError(t, err)
 	require.NotNil(t, usage)
 	assert.Equal(t, 5, usage.TotalOutputTokens)
-	assert.Equal(t, []string{"archived answer"}, messageContents(t, database, "codex:orphan"))
+	assert.Equal(t, []string{"archived answer"}, syncfixture.MessageContents(t, database, "codex:orphan"))
 }
 
 func TestCodexForkUpgradeDoesNotRestoreReparsedParentIdentity(t *testing.T) {
@@ -121,7 +121,7 @@ func TestCodexForkUpgradeDoesNotRestoreReparsedParentIdentity(t *testing.T) {
 			stale, err := reopened.GetSession(t.Context(), legacyID)
 			require.NoError(t, err)
 			assert.Nil(t, stale, "the reparsed fork must not also survive under its old parent identity")
-			assert.Equal(t, []string{"fork question", "fork answer"}, messageContents(t, reopened, "codex:"+fork))
+			assert.Equal(t, []string{"fork question", "fork answer"}, syncfixture.MessageContents(t, reopened, "codex:"+fork))
 			usage, err := reopened.GetDailyUsage(t.Context(), db.UsageFilter{
 				From: "2026-09-01", To: "2026-09-01", Timezone: "UTC",
 			})

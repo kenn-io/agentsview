@@ -1,4 +1,4 @@
-package sync
+package parsediff
 
 // Parse-diff comparator: compares one freshly parsed, sync-normalized
 // session against its stored SQLite rows and emits FieldDiff entries.
@@ -49,14 +49,14 @@ const maxRenderedValueRunes = 80
 // compareStoredSession compares the prepared (normalized) parse output
 // against the stored session row, lazily reading message and usage
 // event rows from the archive only when needed.
-func (e *Engine) compareStoredSession(
+func (d *comparer) compareStoredSession(
 	ctx context.Context,
 	stored *db.Session,
 	prepared db.Session,
 	msgs []db.Message,
 	events []db.UsageEvent,
 ) ([]FieldDiff, error) {
-	prepared, err := e.withExternalParent(ctx, prepared)
+	prepared, err := d.withExternalParent(ctx, prepared)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func (e *Engine) compareStoredSession(
 	if err != nil {
 		return nil, err
 	}
-	pushLinks, err := e.writer.DB.SessionBranchPushPRLinks(ctx, stored.ID)
+	pushLinks, err := d.writer.DB.SessionBranchPushPRLinks(ctx, stored.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -80,21 +80,21 @@ func (e *Engine) compareStoredSession(
 	// body hash. Equal fingerprints prove the messages match on the
 	// compared fields without materializing full rows; only a
 	// mismatch loads them for attribution.
-	storedTokenFP, err := e.writer.DB.MessageTokenFingerprint(ctx, stored.ID)
+	storedTokenFP, err := d.writer.DB.MessageTokenFingerprint(ctx, stored.ID)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"parse-diff: message fingerprint for %s: %w",
 			stored.ID, err,
 		)
 	}
-	storedRoleTimeFP, err := e.writer.DB.MessageRoleTimeFingerprint(ctx, stored.ID)
+	storedRoleTimeFP, err := d.writer.DB.MessageRoleTimeFingerprint(ctx, stored.ID)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"parse-diff: role/time fingerprint for %s: %w",
 			stored.ID, err,
 		)
 	}
-	storedContentFP, err := e.writer.DB.MessageContentHashFingerprint(ctx, stored.ID)
+	storedContentFP, err := d.writer.DB.MessageContentHashFingerprint(ctx, stored.ID)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"parse-diff: content fingerprint for %s: %w",
@@ -106,7 +106,7 @@ func (e *Engine) compareStoredSession(
 	// tool_calls rows. Neither is reachable through the token, role/time,
 	// or content fingerprints, so without them a change confined to those
 	// columns would never load the rows and would report identical.
-	storedFlagsFP, storedToolFP, err := e.parseDiffToolFingerprints(ctx, stored.ID)
+	storedFlagsFP, storedToolFP, err := d.parseDiffToolFingerprints(ctx, stored.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -114,28 +114,28 @@ func (e *Engine) compareStoredSession(
 	tokenFPDiffers := messageTokenFingerprintTwin(msgs) != storedTokenFP
 	roleTimeFPDiffers := messageRoleTimeFingerprintTwin(msgs) != storedRoleTimeFP
 	contentFPDiffers := messageContentHashFingerprintTwin(msgs) != storedContentFP
-	flagsFPDiffers := messageFlagsFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedFlagsFP
-	toolFPDiffers := toolCallParseDiffFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedToolFP
+	flagsFPDiffers := messageFlagsFingerprintTwin(d.parseDiffComparableMessages(msgs)) != storedFlagsFP
+	toolFPDiffers := toolCallParseDiffFingerprintTwin(d.parseDiffComparableMessages(msgs)) != storedToolFP
 	if tokenFPDiffers || roleTimeFPDiffers || contentFPDiffers ||
 		flagsFPDiffers || toolFPDiffers {
 		// Tier 2: load stored rows (with tool calls attached) and
 		// attribute the mismatch to the per-message contract fields. A
 		// mismatch that lands on none of them still yields a fallback
 		// diff so a fingerprint inequality is never reported identical.
-		storedMsgs, err := e.writer.DB.GetAllMessages(ctx, stored.ID)
+		storedMsgs, err := d.writer.DB.GetAllMessages(ctx, stored.ID)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"parse-diff: messages for %s: %w", stored.ID, err,
 			)
 		}
 		diffs = append(diffs, compareMessageMetadata(
-			e.parseDiffComparableMessages(storedMsgs), e.parseDiffComparableMessages(msgs),
+			d.parseDiffComparableMessages(storedMsgs), d.parseDiffComparableMessages(msgs),
 			tokenFPDiffers || roleTimeFPDiffers || flagsFPDiffers,
 			contentFPDiffers, toolFPDiffers,
 		)...)
 	}
 
-	storedEvents, err := e.writer.DB.GetUsageEvents(ctx, stored.ID)
+	storedEvents, err := d.writer.DB.GetUsageEvents(ctx, stored.ID)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"parse-diff: usage events for %s: %w", stored.ID, err,
@@ -145,28 +145,28 @@ func (e *Engine) compareStoredSession(
 	return diffs, nil
 }
 
-func (e *Engine) parseDiffToolFingerprints(ctx context.Context, sessionID string) (string, string, error) {
-	if e.writer.DB.ArchiveContent().UsageOnly() {
-		msgs, err := e.writer.DB.GetAllMessages(ctx, sessionID)
+func (d *comparer) parseDiffToolFingerprints(ctx context.Context, sessionID string) (string, string, error) {
+	if d.writer.DB.ArchiveContent().UsageOnly() {
+		msgs, err := d.writer.DB.GetAllMessages(ctx, sessionID)
 		if err != nil {
 			return "", "", err
 		}
-		msgs = e.parseDiffComparableMessages(msgs)
+		msgs = d.parseDiffComparableMessages(msgs)
 		return messageFlagsFingerprintTwin(msgs), toolCallParseDiffFingerprintTwin(msgs), nil
 	}
-	flags, err := e.writer.DB.MessageFlagsFingerprint(ctx, sessionID)
+	flags, err := d.writer.DB.MessageFlagsFingerprint(ctx, sessionID)
 	if err != nil {
 		return "", "", fmt.Errorf("parse-diff: flags fingerprint for %s: %w", sessionID, err)
 	}
-	tools, err := e.writer.DB.ToolCallParseDiffFingerprint(ctx, sessionID)
+	tools, err := d.writer.DB.ToolCallParseDiffFingerprint(ctx, sessionID)
 	if err != nil {
 		return "", "", fmt.Errorf("parse-diff: tool-call fingerprint for %s: %w", sessionID, err)
 	}
 	return flags, tools, nil
 }
 
-func (e *Engine) parseDiffComparableMessages(msgs []db.Message) []db.Message {
-	if !e.writer.DB.ArchiveContent().UsageOnly() {
+func (d *comparer) parseDiffComparableMessages(msgs []db.Message) []db.Message {
+	if !d.writer.DB.ArchiveContent().UsageOnly() {
 		return msgs
 	}
 	result := slices.Clone(msgs)
@@ -1436,13 +1436,13 @@ func parseDiffSourceRaced(
 // withExternalParent applies a launcher-supplied parent link to the parsed
 // session the way the archive does when it stores a parse with no parent,
 // so a linked session is not reported as parser drift.
-func (e *Engine) withExternalParent(
+func (d *comparer) withExternalParent(
 	ctx context.Context, prepared db.Session,
 ) (db.Session, error) {
 	if sessionwrite.DerefString(prepared.ParentSessionID) != "" {
 		return prepared, nil
 	}
-	link, err := e.writer.DB.GetSessionExternalParent(ctx, prepared.ID)
+	link, err := d.writer.DB.GetSessionExternalParent(ctx, prepared.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return prepared, nil
 	}

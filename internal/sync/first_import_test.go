@@ -745,7 +745,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := tc.files(t)
-			sortDiscoveredFilesByMtime(t.Context(), files)
+			SortDiscoveredFilesByMtime(t.Context(), files)
 			tc.check(t, files)
 		})
 	}
@@ -869,12 +869,12 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	defer engine.Close()
 	const total = 252
-	results := make(chan syncJob, total)
+	results := make(chan FileResult, total)
 	for i := range total {
-		job := syncJob{Skip: true}
+		job := FileResult{Skip: true}
 		if i == 0 || i == 100 || i == 200 {
 			path := filepath.Join(t.TempDir(), fmt.Sprintf("%d.jsonl", i))
-			job = syncJob{Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: fmt.Sprintf("session-%d", i), Project: "project", Machine: "local", Agent: parser.AgentClaude, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}, agent: parser.AgentClaude, path: path, machine: "local"}
+			job = FileResult{Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: fmt.Sprintf("session-%d", i), Project: "project", Machine: "local", Agent: parser.AgentClaude, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}, agent: parser.AgentClaude, Path: path, machine: "local"}
 		}
 		results <- job
 	}
@@ -883,7 +883,7 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	var commits []int
 	engine.collectAndBatchWithOptions(t.Context(), results, total, total, nil, sessionwrite.ModeDefault, collectAndBatchOptions{
 		flushOnNoWrite: true,
-		observeResult:  func(syncJob) { seen++ },
+		observeResult:  func(FileResult) { seen++ },
 		afterWrite:     func() { commits = append(commits, seen) },
 	})
 	require.GreaterOrEqual(t, len(commits), 2)

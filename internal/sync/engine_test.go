@@ -26,7 +26,6 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
@@ -772,7 +771,7 @@ func TestCollectAndBatchBaselinesHealthySourceBesideFailedSource(t *testing.T) {
 	require.NoError(t, err)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	results := make(chan syncJob, 2)
+	results := make(chan FileResult, 2)
 	started := time.Unix(1704067200, 0)
 	for _, source := range []struct {
 		path    string
@@ -781,9 +780,9 @@ func TestCollectAndBatchBaselinesHealthySourceBesideFailedSource(t *testing.T) {
 		{path: failedPath, project: "failed-project"},
 		{path: healthyPath, project: "healthy-project"},
 	} {
-		results <- syncJob{
+		results <- FileResult{
 			agent: agent,
-			path:  source.path,
+			Path:  source.path,
 			Results: []parser.ParseResult{{
 				Session: parser.ParsedSession{
 					ID: "duplicate", Agent: agent, Project: source.project, Machine: "local",
@@ -4278,10 +4277,10 @@ func TestCollectAndBatchPrefixesParserExcludedIDs(t *testing.T) {
 	require.NoError(t, database.UpsertSession(ctx, raw))
 	require.NoError(t, database.UpsertSession(ctx, prefixed))
 
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		ExcludedSessionIDs: []string{"probe"},
-		path:               "/remote/probe.jsonl",
+		Path:               "/remote/probe.jsonl",
 	}
 	close(results)
 
@@ -4318,10 +4317,10 @@ func TestCollectAndBatchClearsDanglingParentAfterParserExclusion(t *testing.T) {
 		}},
 	}}))
 
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		ExcludedSessionIDs: []string{parentID},
-		path:               "/archive/excluded-spawner.jsonl",
+		Path:               "/archive/excluded-spawner.jsonl",
 	}
 	close(results)
 
@@ -4375,8 +4374,8 @@ func TestCollectAndBatchCompletesPostWriteLinksAfterCancellation(t *testing.T) {
 	require.NoError(t, database.QueueSubagentParentRepairs(t.Context(), []string{"repair-child"}))
 
 	sourcePath := filepath.Join(t.TempDir(), "link-child.jsonl")
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		Results: []parser.ParseResult{{
 			Session: parser.ParsedSession{
 				ID: "link-child", Project: "project", Machine: "local",
@@ -4384,7 +4383,7 @@ func TestCollectAndBatchCompletesPostWriteLinksAfterCancellation(t *testing.T) {
 				File:  parser.FileInfo{Path: sourcePath, Size: 1, Mtime: 1},
 			},
 		}},
-		agent: parser.AgentZencoder, path: sourcePath, machine: "local",
+		agent: parser.AgentZencoder, Path: sourcePath, machine: "local",
 	}
 	close(results)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -4392,7 +4391,7 @@ func TestCollectAndBatchCompletesPostWriteLinksAfterCancellation(t *testing.T) {
 
 	stats := engine.collectAndBatchWithOptions(
 		ctx, results, 1, 1, nil, sessionwrite.ModeDefault,
-		collectAndBatchOptions{observeResult: func(syncJob) { cancel() }},
+		collectAndBatchOptions{observeResult: func(FileResult) { cancel() }},
 	)
 
 	assert.Equal(t, 1, stats.Synced)
@@ -4411,23 +4410,6 @@ func TestCollectAndBatchCompletesPostWriteLinksAfterCancellation(t *testing.T) {
 		"SELECT count(*) FROM subagent_parent_repair_queue",
 	).Scan(&queued))
 	assert.Zero(t, queued)
-}
-
-// writeAiderHistory writes a two-content-run plus one header-only-run
-// history file under a fresh repo dir and returns its path. The header-only
-// trailing run produces no session, so a fan-out parse yields two sessions.
-func writeAiderHistory(t *testing.T) string {
-	t.Helper()
-	repo := filepath.Join(t.TempDir(), "myrepo")
-	require.NoError(t, os.MkdirAll(repo, 0o755))
-	path := filepath.Join(repo, aider.AiderHistoryFileName())
-	content := "# aider chat started at 2026-06-09 14:01:00\n" +
-		"#### first prompt  \nanswer one\n" +
-		"# aider chat started at 2026-06-09 15:30:00\n" +
-		"#### second prompt  \nanswer two\n" +
-		"# aider chat started at 2026-06-09 16:45:00\n"
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-	return path
 }
 
 func newAiderProviderTestEngine(
@@ -4493,7 +4475,7 @@ func persistAiderProviderResults(
 func TestProcessFileAiderProviderFanOut(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
-	path := writeAiderHistory(t)
+	path := syncfixture.WriteAiderHistory(t)
 	file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
 
 	res := newAiderProviderTestEngine(database, path, false).
@@ -4529,7 +4511,7 @@ func TestProcessFileAiderProviderFanOut(t *testing.T) {
 func TestProcessFileAiderProviderSameMtimeContentChangeIgnoresSkipCache(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
-	path := writeAiderHistory(t)
+	path := syncfixture.WriteAiderHistory(t)
 	file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
 
 	initial := newAiderProviderTestEngine(database, path, false).
@@ -4594,7 +4576,7 @@ func TestProcessFileAiderProviderSkipCacheDoesNotHidePartialOrStaleRows(t *testi
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			database := openTestDB(t)
-			path := writeAiderHistory(t)
+			path := syncfixture.WriteAiderHistory(t)
 			file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
 			initial := newAiderProviderTestEngine(database, path, false).
 				files.Process(t.Context(), file)
@@ -4680,18 +4662,6 @@ func TestFindSourceFileProviderAuthoritativePrefersProviderOverStoredPath(t *tes
 	assert.Equal(t, stalePath, provider.findRequests[0].StoredFilePath)
 	assert.Equal(t, stalePath, provider.findRequests[0].FingerprintKey)
 	assert.True(t, provider.findRequests[0].RequireFreshSource)
-}
-
-// TestStripVirtualSourceSuffixAider verifies that an aider
-// <history>#<runIdx> virtual path strips back to its physical history file,
-// so parse-diff missing-run and parse-error reporting keys on the on-disk
-// file rather than the run-scoped virtual path.
-func TestStripVirtualSourceSuffixAider(t *testing.T) {
-	t.Parallel()
-	historyPath := "/home/user/myrepo/" + aider.AiderHistoryFileName()
-	virtual := aider.AiderVirtualPath(historyPath, 3)
-	assert.Equal(t, historyPath, stripVirtualSourceSuffix(virtual),
-		"the run-index suffix must strip to the physical history path")
 }
 
 type lookupSourceFactory struct {
@@ -6783,7 +6753,7 @@ func TestDiscoveredFileMtimeVisualStudioCopilotResolvesVirtualPath(t *testing.T)
 	virtual := parser.VisualStudioCopilotVirtualPath(
 		tracePath, "4a8f63f6-7626-4416-a874-fc7bd2c3f005",
 	)
-	mtime, err := discoveredFileMtime(t.Context(), parser.DiscoveredFile{
+	mtime, err := DiscoveredFileMtime(t.Context(), parser.DiscoveredFile{
 		Path:  virtual,
 		Agent: parser.AgentVSCopilot,
 	})

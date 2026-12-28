@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestCodexStagedArchiveProjection(t *testing.T) {
@@ -16,7 +17,7 @@ func TestCodexStagedArchiveProjection(t *testing.T) {
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			t.Parallel()
-			root := writeCodexParityRoot(t, uuid)
+			root := syncfixture.WriteCodexParityRoot(t, uuid)
 			database := openTestDB(t)
 			engine := NewEngine(t.Context(), database, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},

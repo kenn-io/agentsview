@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -261,7 +262,7 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 
 	require.Equal(t, []parser.AgentType{parser.AgentAider}, db.ScopedDataVersionProviders(270, 271))
 	database := openTestDB(t)
-	path := writeAiderHistory(t)
+	path := syncfixture.WriteAiderHistory(t)
 	file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
 	before := newAiderProviderTestEngine(database, path, false).files.Process(t.Context(), file)
 	require.NoError(t, before.Err)

@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 )
 
 func TestGrokNativeSubagentsSurviveParentLoss(t *testing.T) {
@@ -141,7 +142,7 @@ func TestGrokPromptContextSubagentMatchesParseDiff(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local",
 	})
 	t.Cleanup(diff.Close)
-	report, err := diff.ParseDiff(t.Context(), sync.ParseDiffOptions{Agents: []parser.AgentType{parser.AgentGrok}})
+	report, err := parsediff.Run(t.Context(), diff, parsediff.Options{Agents: []parser.AgentType{parser.AgentGrok}})
 	require.NoError(t, err)
 	assert.Equal(t, 1, report.Totals.Identical)
 	assert.False(t, report.HasFailures())

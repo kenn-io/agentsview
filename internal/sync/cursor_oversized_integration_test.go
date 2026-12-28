@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 )
 
 // A Cursor transcript over the read cap is skipped, not failed, so one
@@ -86,7 +87,7 @@ func TestSyncEngineCursorOversizedTranscriptIsSkipped(t *testing.T) {
 		Machine:   "local",
 	})
 	t.Cleanup(func() { diff.Close() })
-	report, err := diff.ParseDiff(t.Context(), sync.ParseDiffOptions{
+	report, err := parsediff.Run(t.Context(), diff, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentCursor},
 	})
 	require.NoError(t, err)

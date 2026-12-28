@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -67,12 +68,10 @@ func parseDiffAgentDirs(env *testEnv) map[parser.AgentType][]string {
 // runParseDiff runs ParseDiff with the given options and fails the
 // test on error or a nil report.
 func runParseDiff(
-	t *testing.T, env *testEnv, opts sync.ParseDiffOptions,
-) *sync.ParseDiffReport {
+	t *testing.T, env *testEnv, opts parsediff.Options,
+) *parsediff.Report {
 	t.Helper()
-	report, err := newParseDiffEngine(t.Context(), env).ParseDiff(
-		t.Context(), opts,
-	)
+	report, err := parsediff.Run(t.Context(), newParseDiffEngine(t.Context(), env), opts)
 	require.NoError(t, err, "ParseDiff")
 	require.NotNil(t, report, "ParseDiff report")
 	return report
@@ -81,8 +80,8 @@ func runParseDiff(
 // findSessionDiff returns the listed SessionDiff for the given
 // session ID, or nil when the session is not listed.
 func findSessionDiff(
-	report *sync.ParseDiffReport, sessionID string,
-) *sync.SessionDiff {
+	report *parsediff.Report, sessionID string,
+) *parsediff.SessionDiff {
 	for i := range report.Sessions {
 		if report.Sessions[i].SessionID == sessionID {
 			return &report.Sessions[i]
@@ -95,7 +94,7 @@ func findSessionDiff(
 // session diff. Informational diffs are excluded unless
 // includeInformational is set.
 func sessionDiffFieldNames(
-	sd *sync.SessionDiff, includeInformational bool,
+	sd *parsediff.SessionDiff, includeInformational bool,
 ) []string {
 	var names []string
 	for _, f := range sd.Fields {
@@ -203,13 +202,13 @@ func TestParseDiffCleanArchiveIsIdentical(t *testing.T) {
 		TotalSessions: 3, Synced: 3,
 	})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	report := runParseDiff(t, env, parsediff.Options{})
 
 	assert.Equal(t, db.CurrentDataVersion(), report.DataVersion,
 		"report data version")
 	assert.Equal(t, 3, report.FilesExamined, "files examined")
 	assert.False(t, report.FilesLimited, "files limited")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 3, Identical: 3,
 	}, report.Totals, "totals")
 	assert.Empty(t, report.FieldCounts, "field counts")
@@ -247,12 +246,11 @@ func TestParseDiffUsageOnlyArchiveIsIdentical(t *testing.T) {
 
 	diff := sync.NewDiffEngine(t.Context(), env.db, cfg)
 	t.Cleanup(diff.Close)
-	report, err := diff.ParseDiff(
-		t.Context(),
-		sync.ParseDiffOptions{Agents: []parser.AgentType{parser.AgentClaude}},
+	report, err := parsediff.Run(t.Context(), diff,
+		parsediff.Options{Agents: []parser.AgentType{parser.AgentClaude}},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1},
 		report.Totals)
 	assert.Empty(t, report.FieldCounts)
 	assert.Empty(t, report.Sessions)
@@ -291,11 +289,11 @@ func TestParseDiffOffloadDoesNotWriteAssets(t *testing.T) {
 
 	diff := sync.NewDiffEngine(t.Context(), env.db, cfg)
 	t.Cleanup(diff.Close)
-	report, err := diff.ParseDiff(t.Context(), sync.ParseDiffOptions{
+	report, err := parsediff.Run(t.Context(), diff, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentClaude},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1}, report.Totals)
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1}, report.Totals)
 
 	entries, err = os.ReadDir(assetsDir)
 	require.NoError(t, err)
@@ -380,10 +378,10 @@ func TestParseDiffDetectsStoredDrift(t *testing.T) {
 		}},
 	), "insert synthetic usage event")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	report := runParseDiff(t, env, parsediff.Options{})
 
 	assert.Equal(t, 10, report.FilesExamined, "files examined")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 10, Identical: 1, Changed: 9,
 	}, report.Totals, "totals")
 
@@ -399,21 +397,21 @@ func TestParseDiffDetectsStoredDrift(t *testing.T) {
 		// (a synthetic usage event may also move totals).
 		exact bool
 	}{
-		{"message count drift", "pd-count", sync.FieldMessageCount, 1, true},
-		{"first message drift", "pd-first", sync.FieldFirstMessage, 1, true},
-		{"model drift", "pd-model", sync.FieldModels, 1, true},
-		{"role-only drift", "pd-role", sync.FieldMessageMetadata, 2, true},
-		{"timestamp-only drift", "pd-time", sync.FieldMessageMetadata, 2, true},
-		{"equal-length body drift", "pd-body", sync.FieldMessageContent, 2, true},
-		{"aggregate-collision length swap", "pd-swap", sync.FieldMessageContent, 2, true},
-		{"termination status drift", "pd-term", sync.FieldTerminationStatus, 1, true},
-		{"usage event drift", "pd-usage", sync.FieldUsageEventCount, 1, false},
+		{"message count drift", "pd-count", parsediff.FieldMessageCount, 1, true},
+		{"first message drift", "pd-first", parsediff.FieldFirstMessage, 1, true},
+		{"model drift", "pd-model", parsediff.FieldModels, 1, true},
+		{"role-only drift", "pd-role", parsediff.FieldMessageMetadata, 2, true},
+		{"timestamp-only drift", "pd-time", parsediff.FieldMessageMetadata, 2, true},
+		{"equal-length body drift", "pd-body", parsediff.FieldMessageContent, 2, true},
+		{"aggregate-collision length swap", "pd-swap", parsediff.FieldMessageContent, 2, true},
+		{"termination status drift", "pd-term", parsediff.FieldTerminationStatus, 1, true},
+		{"usage event drift", "pd-usage", parsediff.FieldUsageEventCount, 1, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sd := findSessionDiff(report, tc.sessionID)
 			require.NotNil(t, sd, "session %q not listed", tc.sessionID)
-			assert.Equal(t, sync.DiffChanged, sd.Class,
+			assert.Equal(t, parsediff.DiffChanged, sd.Class,
 				"class for %q", tc.sessionID)
 			got := sessionDiffFieldNames(sd, false)
 			if tc.exact {
@@ -429,7 +427,7 @@ func TestParseDiffDetectsStoredDrift(t *testing.T) {
 	}
 
 	if sd := findSessionDiff(report, "pd-control"); sd != nil {
-		assert.Equal(t, sync.DiffIdentical, sd.Class,
+		assert.Equal(t, parsediff.DiffIdentical, sd.Class,
 			"control session class")
 		assert.Empty(t, sessionDiffFieldNames(sd, false),
 			"control session non-informational fields")
@@ -462,16 +460,16 @@ func TestParseDiffToleratesNullStoredTimestamp(t *testing.T) {
 
 	// runParseDiff requires no error and a non-nil report: before the
 	// COALESCE guard the NULL row aborted the run inside the fingerprint.
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	report := runParseDiff(t, env, parsediff.Options{})
 
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Changed: 1,
 	}, report.Totals, "totals")
 
 	sd := findSessionDiff(report, "pd-nullts")
 	require.NotNil(t, sd, "session not listed")
-	assert.Equal(t, sync.DiffChanged, sd.Class, "class")
-	assert.ElementsMatch(t, []string{sync.FieldMessageMetadata},
+	assert.Equal(t, parsediff.DiffChanged, sd.Class, "class")
+	assert.ElementsMatch(t, []string{parsediff.FieldMessageMetadata},
 		sessionDiffFieldNames(sd, false),
 		"non-informational fields")
 	assert.True(t, report.HasFailures(), "HasFailures")
@@ -481,7 +479,7 @@ func TestParseDiffToleratesNullStoredTimestamp(t *testing.T) {
 	// detail to the timestamp column to match this test's intent.
 	var metaDetail string
 	for _, f := range sd.Fields {
-		if f.Field == sync.FieldMessageMetadata {
+		if f.Field == parsediff.FieldMessageMetadata {
 			metaDetail = f.Detail
 		}
 	}
@@ -535,9 +533,9 @@ func TestParseDiffDetectsExtendedFieldDrift(t *testing.T) {
 		"UPDATE sessions SET git_branch = ? WHERE id = ?",
 		"feature-x", "gemini:pd-ext-branch")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	report := runParseDiff(t, env, parsediff.Options{})
 
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 4, Identical: 1, Changed: 3, InformationalOnly: 1,
 	}, report.Totals, "totals")
 
@@ -546,15 +544,15 @@ func TestParseDiffDetectsExtendedFieldDrift(t *testing.T) {
 		sessionID string
 		field     string
 	}{
-		{"tool call drift", "pd-ext-tool", sync.FieldToolCalls},
-		{"flag drift", "pd-ext-flag", sync.FieldMessageMetadata},
-		{"git_branch drift", "gemini:pd-ext-branch", sync.FieldGitBranch},
+		{"tool call drift", "pd-ext-tool", parsediff.FieldToolCalls},
+		{"flag drift", "pd-ext-flag", parsediff.FieldMessageMetadata},
+		{"git_branch drift", "gemini:pd-ext-branch", parsediff.FieldGitBranch},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sd := findSessionDiff(report, tc.sessionID)
 			require.NotNil(t, sd, "session %q not listed", tc.sessionID)
-			assert.Equal(t, sync.DiffChanged, sd.Class,
+			assert.Equal(t, parsediff.DiffChanged, sd.Class,
 				"class for %q", tc.sessionID)
 			assert.ElementsMatch(t, []string{tc.field},
 				sessionDiffFieldNames(sd, false),
@@ -567,13 +565,13 @@ func TestParseDiffDetectsExtendedFieldDrift(t *testing.T) {
 	t.Run("incremental cwd drift is informational", func(t *testing.T) {
 		sd := findSessionDiff(report, "pd-ext-cwd")
 		require.NotNil(t, sd, "pd-ext-cwd not listed")
-		assert.Equal(t, sync.DiffIdentical, sd.Class,
+		assert.Equal(t, parsediff.DiffIdentical, sd.Class,
 			"informational-only session stays identical")
 		assert.Empty(t, sessionDiffFieldNames(sd, false),
 			"no non-informational fields")
-		assert.Contains(t, sessionDiffFieldNames(sd, true), sync.FieldCwd,
+		assert.Contains(t, sessionDiffFieldNames(sd, true), parsediff.FieldCwd,
 			"informational cwd diff must be attached")
-		assert.Zero(t, report.FieldCounts[sync.FieldCwd],
+		assert.Zero(t, report.FieldCounts[parsediff.FieldCwd],
 			"informational diffs are excluded from FieldCounts")
 	})
 
@@ -605,8 +603,8 @@ func TestParseDiffWritesNothing(t *testing.T) {
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "pd-keep")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{
+	report := runParseDiff(t, env, parsediff.Options{})
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Changed: 1, ParseErrors: 1,
 	}, report.Totals, "totals")
 
@@ -648,11 +646,11 @@ func TestParseDiffBypassesSkipLayers(t *testing.T) {
 		TotalSessions: 1, Synced: 0, Skipped: 1,
 	})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	report := runParseDiff(t, env, parsediff.Options{})
 	assert.Equal(t, 1, report.FilesExamined,
 		"skip layers must not hide files from ParseDiff")
 	assert.Positive(t, report.Totals.Examined, "examined sessions")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1,
 	}, report.Totals, "totals before append")
 
@@ -679,17 +677,17 @@ func TestParseDiffBypassesSkipLayers(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, origInfo.ModTime(), origInfo.ModTime()),
 		"restore source mtime so the change is not classified raced")
 
-	report = runParseDiff(t, env, sync.ParseDiffOptions{})
+	report = runParseDiff(t, env, parsediff.Options{})
 	assert.Equal(t, 1, report.FilesExamined, "files examined")
 	assert.Equal(t, 1, report.Totals.Changed, "changed sessions")
 
 	sd := findSessionDiff(report, "pd-skip")
 	require.NotNil(t, sd, "session pd-skip not listed")
-	assert.Equal(t, sync.DiffChanged, sd.Class, "class")
+	assert.Equal(t, parsediff.DiffChanged, sd.Class, "class")
 	assert.Contains(t, sessionDiffFieldNames(sd, false),
-		sync.FieldMessageCount,
+		parsediff.FieldMessageCount,
 		"appended message must surface as a message_count diff")
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldMessageCount],
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldMessageCount],
 		"FieldCounts[message_count]")
 }
 
@@ -710,15 +708,15 @@ func TestParseDiffBuckets(t *testing.T) {
 		})
 		require.NoError(t, os.Remove(path), "remove source file")
 
-		report := runParseDiff(t, env, sync.ParseDiffOptions{})
+		report := runParseDiff(t, env, parsediff.Options{})
 		assert.Equal(t, 0, report.FilesExamined, "files examined")
-		assert.Equal(t, sync.ParseDiffTotals{
+		assert.Equal(t, parsediff.Totals{
 			Skipped: 1,
 		}, report.Totals, "totals")
 
 		sd := findSessionDiff(report, "pd-gone")
 		require.NotNil(t, sd, "session pd-gone not listed")
-		assert.Equal(t, sync.DiffSkipped, sd.Class, "class")
+		assert.Equal(t, parsediff.DiffSkipped, sd.Class, "class")
 		assert.NotEmpty(t, sd.Reason, "skip reason")
 	})
 
@@ -734,15 +732,15 @@ func TestParseDiffBuckets(t *testing.T) {
 		env.writeClaudeSession(t, "test-proj", "pd-new.jsonl",
 			parseDiffClaudeContent("new prompt", "new reply"))
 
-		report := runParseDiff(t, env, sync.ParseDiffOptions{})
+		report := runParseDiff(t, env, parsediff.Options{})
 		assert.Equal(t, 2, report.FilesExamined, "files examined")
-		assert.Equal(t, sync.ParseDiffTotals{
+		assert.Equal(t, parsediff.Totals{
 			Examined: 1, Identical: 1, NewOnDisk: 1,
 		}, report.Totals, "totals")
 
 		sd := findSessionDiff(report, "pd-new")
 		require.NotNil(t, sd, "session pd-new not listed")
-		assert.Equal(t, sync.DiffNewOnDisk, sd.Class, "class")
+		assert.Equal(t, parsediff.DiffNewOnDisk, sd.Class, "class")
 	})
 
 	t.Run("pending resync", func(t *testing.T) {
@@ -762,8 +760,8 @@ func TestParseDiffBuckets(t *testing.T) {
 			"UPDATE sessions SET first_message = ? WHERE id = ?",
 			"drifted first message", "pd-stale")
 
-		report := runParseDiff(t, env, sync.ParseDiffOptions{})
-		assert.Equal(t, sync.ParseDiffTotals{
+		report := runParseDiff(t, env, parsediff.Options{})
+		assert.Equal(t, parsediff.Totals{
 			Examined: 1, PendingResync: 1,
 		}, report.Totals, "totals")
 		assert.Empty(t, report.FieldCounts,
@@ -771,12 +769,12 @@ func TestParseDiffBuckets(t *testing.T) {
 
 		sd := findSessionDiff(report, "pd-stale")
 		require.NotNil(t, sd, "session pd-stale not listed")
-		assert.Equal(t, sync.DiffPendingResync, sd.Class, "class")
+		assert.Equal(t, parsediff.DiffPendingResync, sd.Class, "class")
 		assert.Equal(t, staleVersion, sd.StoredDataVersion,
 			"stored data version")
 		// Field diffs are still attached for drill-down.
 		assert.Contains(t, sessionDiffFieldNames(sd, true),
-			sync.FieldFirstMessage,
+			parsediff.FieldFirstMessage,
 			"pending_resync field diffs attached for drill-down")
 		assert.False(t, report.HasFailures(),
 			"pending_resync must not trip HasFailures")
@@ -799,14 +797,14 @@ func TestParseDiffBuckets(t *testing.T) {
 		dbtest.WriteTestFile(t, geminiPath, []byte("{corrupt"))
 
 		// The corrupt file must not abort the run.
-		report := runParseDiff(t, env, sync.ParseDiffOptions{})
-		assert.Equal(t, sync.ParseDiffTotals{
+		report := runParseDiff(t, env, parsediff.Options{})
+		assert.Equal(t, parsediff.Totals{
 			Examined: 1, Identical: 1, ParseErrors: 1,
 		}, report.Totals, "totals")
 
 		sd := findSessionDiff(report, "gemini:pd-bad")
 		require.NotNil(t, sd, "session gemini:pd-bad not listed")
-		assert.Equal(t, sync.DiffParseError, sd.Class, "class")
+		assert.Equal(t, parsediff.DiffParseError, sd.Class, "class")
 		assert.True(t, report.HasFailures(),
 			"parse errors must trip HasFailures")
 	})
@@ -839,25 +837,25 @@ func TestParseDiffLimitNewestFirst(t *testing.T) {
 		TotalSessions: 3, Synced: 3,
 	})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{Limit: 1})
+	report := runParseDiff(t, env, parsediff.Options{Limit: 1})
 
 	assert.Equal(t, 1, report.FilesExamined, "files examined")
 	assert.True(t, report.FilesLimited, "files limited")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, Skipped: 2,
 	}, report.Totals, "totals")
 
 	for _, id := range []string{"pd-oldest", "pd-middle"} {
 		sd := findSessionDiff(report, id)
 		require.NotNil(t, sd, "session %q not listed", id)
-		assert.Equal(t, sync.DiffSkipped, sd.Class,
+		assert.Equal(t, parsediff.DiffSkipped, sd.Class,
 			"class for %q", id)
 		assert.NotEmpty(t, sd.Reason, "skip reason for %q", id)
 	}
 	// The newest file was the one examined; it round-trips clean so
 	// it is either unlisted or listed as identical.
 	if sd := findSessionDiff(report, "pd-newest"); sd != nil {
-		assert.Equal(t, sync.DiffIdentical, sd.Class,
+		assert.Equal(t, parsediff.DiffIdentical, sd.Class,
 			"newest session class")
 	}
 }
@@ -881,17 +879,16 @@ func TestParseDiffAgentScope(t *testing.T) {
 	})
 
 	engine := newParseDiffEngine(t.Context(), env)
-	report, err := engine.ParseDiff(
-		t.Context(), sync.ParseDiffOptions{
-			Agents: []parser.AgentType{parser.AgentCodex},
-		},
+	report, err := parsediff.Run(t.Context(), engine, parsediff.Options{
+		Agents: []parser.AgentType{parser.AgentCodex},
+	},
 	)
 	require.NoError(t, err, "ParseDiff scoped to codex")
 	require.NotNil(t, report, "ParseDiff report")
 
 	assert.Equal(t, 1, report.FilesExamined,
 		"claude files must not be counted in a codex-scoped run")
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1,
 	}, report.Totals, "totals")
 	for _, s := range report.Sessions {
@@ -904,10 +901,9 @@ func TestParseDiffAgentScope(t *testing.T) {
 		"report.Agents must reflect the scoped run")
 
 	// Import-only agents are outside parse-diff support.
-	_, err = engine.ParseDiff(
-		t.Context(), sync.ParseDiffOptions{
-			Agents: []parser.AgentType{parser.AgentClaudeAI},
-		},
+	_, err = parsediff.Run(t.Context(), engine, parsediff.Options{
+		Agents: []parser.AgentType{parser.AgentClaudeAI},
+	},
 	)
 	require.Error(t, err,
 		"ParseDiff must reject import-only agents")
@@ -933,12 +929,12 @@ func TestParseDiffCoversProviderAuthoritativePiFamily(t *testing.T) {
 		TotalSessions: 2, Synced: 2,
 	})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentPi, parser.AgentOMP},
 	})
 	assert.Equal(t, []string{"pi", "omp"}, report.Agents)
 	assert.Equal(t, 2, report.FilesExamined)
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 2, Identical: 2,
 	}, report.Totals)
 }
@@ -962,7 +958,7 @@ func TestParseDiffCoversKiroSQLite(t *testing.T) {
 		TotalSessions: 1, Synced: 1,
 	})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentKiro},
 	})
 	// Examined:1/Identical:1 proves the data.sqlite3 session was
@@ -970,7 +966,7 @@ func TestParseDiffCoversKiroSQLite(t *testing.T) {
 	// Identical sessions are intentionally not listed, so a Skipped or
 	// NewOnDisk count here would mean the synthesized discovery or the
 	// force-parse guard regressed.
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1,
 	}, report.Totals, "kiro sqlite session must be examined, not skipped")
 	assert.Equal(t, 1, report.FilesExamined, "data.sqlite3 examined")
@@ -1027,7 +1023,7 @@ func TestParseDiffCoversMixedOpenCodeRoot(t *testing.T) {
 		TotalSessions: 2, Synced: 2,
 	})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentOpenCode},
 	})
 	// Examined:2/Identical:2 proves the DB-only legacy session was
@@ -1035,7 +1031,7 @@ func TestParseDiffCoversMixedOpenCodeRoot(t *testing.T) {
 	// count here means opencode.db was not synthesized for the
 	// storage-mode root; a Changed count means the storage-ID filter
 	// let the SQLite duplicate shadow the storage transcript.
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 2, Identical: 2,
 	}, report.Totals, "both opencode sources must be examined")
 	assert.Equal(t, 2, report.FilesExamined,
@@ -1091,12 +1087,12 @@ func TestParseDiffCoversMixedKiloRoot(t *testing.T) {
 		TotalSessions: 2, Synced: 2,
 	})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentKilo},
 	})
 	// Examined:2/Identical:2 proves the DB-only legacy session was
 	// re-parsed and compared alongside the storage session.
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 2, Identical: 2,
 	}, report.Totals, "both kilo sources must be examined")
 	assert.Equal(t, 2, report.FilesExamined,
@@ -1121,10 +1117,10 @@ func TestParseDiffCoversShelley(t *testing.T) {
 		TotalSessions: 1, Synced: 1,
 	})
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentShelley},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1,
 	}, report.Totals, "shelley conversation must be examined, not skipped")
 	assert.Equal(t, 1, report.FilesExamined, "shelley.db examined")
@@ -1158,15 +1154,15 @@ func TestParseDiffShelleyDBErrorAttributed(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentShelley},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{ParseErrors: 1}, report.Totals,
+	assert.Equal(t, parsediff.Totals{ParseErrors: 1}, report.Totals,
 		"unreadable shelley.db is a parse error for the stored conversation")
 
 	sd := findSessionDiff(report, "shelley:cMAIN1")
 	require.NotNil(t, sd, "stored conversation attributed by session ID")
-	assert.Equal(t, sync.DiffParseError, sd.Class, "class")
+	assert.Equal(t, parsediff.DiffParseError, sd.Class, "class")
 	assert.True(t, report.HasFailures(),
 		"a DB read failure must trip --fail-on-change")
 }
@@ -1199,10 +1195,10 @@ func TestParseDiffKiroSQLitePerSessionError(t *testing.T) {
 		"{corrupt", 1779012040000, 1779012050000,
 	)
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentKiro},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, ParseErrors: 2,
 	}, report.Totals,
 		"good session compared; both malformed sessions are parse errors")
@@ -1211,12 +1207,12 @@ func TestParseDiffKiroSQLitePerSessionError(t *testing.T) {
 
 	stored := findSessionDiff(report, "kiro:sqlite-session")
 	require.NotNil(t, stored, "stored session must be attributed by ID")
-	assert.Equal(t, sync.DiffParseError, stored.Class, "stored class")
+	assert.Equal(t, parsediff.DiffParseError, stored.Class, "stored class")
 	assert.Contains(t, stored.Reason, "malformed payload", "stored reason")
 
-	var unstored *sync.SessionDiff
+	var unstored *parsediff.SessionDiff
 	for i := range report.Sessions {
-		if report.Sessions[i].Class == sync.DiffParseError &&
+		if report.Sessions[i].Class == parsediff.DiffParseError &&
 			strings.Contains(report.Sessions[i].FilePath, "bad-session") {
 			unstored = &report.Sessions[i]
 		}
@@ -1258,17 +1254,17 @@ func TestParseDiffKiloSQLitePerSessionError(t *testing.T) {
 		badID, "proj-1", "not-a-number", good+40000,
 	)
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentKilo},
 	})
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1, ParseErrors: 1,
 	}, report.Totals,
 		"good session compared; malformed session is a parse error")
 
-	var errEntry *sync.SessionDiff
+	var errEntry *parsediff.SessionDiff
 	for i := range report.Sessions {
-		if report.Sessions[i].Class == sync.DiffParseError {
+		if report.Sessions[i].Class == parsediff.DiffParseError {
 			errEntry = &report.Sessions[i]
 		}
 	}
@@ -1316,33 +1312,33 @@ func TestParseDiffRacedSourceSkew(t *testing.T) {
 	require.NoError(t, os.Chtimes(racedPath, future, future),
 		"advance raced source mtime")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	report := runParseDiff(t, env, parsediff.Options{})
 
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 2, Changed: 1, Raced: 1,
 	}, report.Totals, "totals")
 	// Only the untouched-source change is counted as drift; the raced
 	// session's masked field diff is excluded from FieldCounts.
-	assert.Equal(t, map[string]int{sync.FieldFirstMessage: 1},
+	assert.Equal(t, map[string]int{parsediff.FieldFirstMessage: 1},
 		report.FieldCounts,
 		"only the genuine change contributes to FieldCounts")
 
 	raced := findSessionDiff(report, "pd-raced")
 	require.NotNil(t, raced, "raced session not listed")
-	assert.Equal(t, sync.DiffRaced, raced.Class, "raced class")
+	assert.Equal(t, parsediff.DiffRaced, raced.Class, "raced class")
 	assert.NotEmpty(t, raced.Reason, "raced reason")
 	// The would-be change is attached for drill-down even though it is
 	// not counted, so an operator can see what the skew masked.
 	assert.Contains(t, sessionDiffFieldNames(raced, true),
-		sync.FieldFirstMessage,
+		parsediff.FieldFirstMessage,
 		"raced field diff attached for drill-down")
 
 	changed := findSessionDiff(report, "pd-control")
 	require.NotNil(t, changed, "control session not listed")
-	assert.Equal(t, sync.DiffChanged, changed.Class,
+	assert.Equal(t, parsediff.DiffChanged, changed.Class,
 		"untouched-source drift stays changed")
 	assert.Contains(t, sessionDiffFieldNames(changed, false),
-		sync.FieldFirstMessage, "control change field")
+		parsediff.FieldFirstMessage, "control change field")
 
 	// The run fails because of the genuine change, not the raced one.
 	assert.True(t, report.HasFailures(),
@@ -1370,8 +1366,8 @@ func TestParseDiffRacedAloneDoesNotFail(t *testing.T) {
 	require.NoError(t, os.Chtimes(racedPath, future, future),
 		"advance raced source mtime")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{
+	report := runParseDiff(t, env, parsediff.Options{})
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Raced: 1,
 	}, report.Totals, "totals")
 	assert.Empty(t, report.FieldCounts,
@@ -1400,8 +1396,8 @@ func TestParseDiffRacedDoesNotMaskCleanRun(t *testing.T) {
 	future := time.Now().Add(72 * time.Hour)
 	require.NoError(t, os.Chtimes(path, future, future), "advance mtime")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{
+	report := runParseDiff(t, env, parsediff.Options{})
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Identical: 1,
 	}, report.Totals, "an unchanged session must stay identical, not raced")
 	assert.False(t, report.HasFailures(), "clean run")
@@ -1478,33 +1474,33 @@ func TestParseDiffIncrementalAppendSkewNotCountedAsChange(t *testing.T) {
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "pd-full")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	report := runParseDiff(t, env, parsediff.Options{})
 
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 2, Changed: 1, IncrementalSkew: 1,
 	}, report.Totals, "totals")
 	// Only the full-write session's drift contributes to FieldCounts; the
 	// incrementally written session's metadata drift is suppressed.
-	assert.Equal(t, map[string]int{sync.FieldFirstMessage: 1},
+	assert.Equal(t, map[string]int{parsediff.FieldFirstMessage: 1},
 		report.FieldCounts,
 		"only the full-write change contributes to FieldCounts")
 
 	skew := findSessionDiff(report, "pd-skew")
 	require.NotNil(t, skew, "skew session not listed")
-	assert.Equal(t, sync.DiffIncrementalSkew, skew.Class, "skew class")
+	assert.Equal(t, parsediff.DiffIncrementalSkew, skew.Class, "skew class")
 	assert.NotEmpty(t, skew.Reason, "skew reason")
 	// The would-be change is attached for drill-down even though it is
 	// not counted, so an operator can see what the skew suppressed.
 	assert.Contains(t, sessionDiffFieldNames(skew, true),
-		sync.FieldMessageMetadata,
+		parsediff.FieldMessageMetadata,
 		"skew field diff attached for drill-down")
 
 	changed := findSessionDiff(report, "pd-full")
 	require.NotNil(t, changed, "full session not listed")
-	assert.Equal(t, sync.DiffChanged, changed.Class,
+	assert.Equal(t, parsediff.DiffChanged, changed.Class,
 		"full-write drift stays changed, never masked as skew")
 	assert.Contains(t, sessionDiffFieldNames(changed, false),
-		sync.FieldFirstMessage, "control change field")
+		parsediff.FieldFirstMessage, "control change field")
 
 	// The run fails because of the full-write change, not the skew one.
 	assert.True(t, report.HasFailures(),
@@ -1532,8 +1528,8 @@ func TestParseDiffIncrementalAppendSkewAloneDoesNotFail(t *testing.T) {
 		"UPDATE messages SET timestamp = ? WHERE session_id = ? AND ordinal = 0",
 		"2020-01-01T00:00:00Z", "pd-solo-skew")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{
+	report := runParseDiff(t, env, parsediff.Options{})
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, IncrementalSkew: 1,
 	}, report.Totals, "totals")
 	assert.Empty(t, report.FieldCounts,
@@ -1573,15 +1569,15 @@ func TestParseDiffIncrementalMarkerDoesNotMaskNonArtifactDrift(t *testing.T) {
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "pd-nomask")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{
+	report := runParseDiff(t, env, parsediff.Options{})
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Changed: 1,
 	}, report.Totals, "a non-artifact diff on a marked row must stay changed")
 	changed := findSessionDiff(report, "pd-nomask")
 	require.NotNil(t, changed, "session not listed")
-	assert.Equal(t, sync.DiffChanged, changed.Class,
+	assert.Equal(t, parsediff.DiffChanged, changed.Class,
 		"marker must not reclassify a first_message regression as skew")
-	assert.Equal(t, map[string]int{sync.FieldFirstMessage: 1},
+	assert.Equal(t, map[string]int{parsediff.FieldFirstMessage: 1},
 		report.FieldCounts, "the regression must contribute to FieldCounts")
 	assert.True(t, report.HasFailures(),
 		"a non-artifact regression on a marked row must trip --fail-on-change")
@@ -1608,10 +1604,10 @@ func TestParseDiffFullResyncClearsIncrementalSkew(t *testing.T) {
 	mutateDB(t, env,
 		"UPDATE messages SET timestamp = ? WHERE session_id = ? AND ordinal = 0",
 		"2020-01-01T00:00:00Z", "pd-heal")
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	report := runParseDiff(t, env, parsediff.Options{})
 	skew := findSessionDiff(report, "pd-heal")
 	require.NotNil(t, skew, "skew session not listed pre-resync")
-	require.Equal(t, sync.DiffIncrementalSkew, skew.Class,
+	require.Equal(t, parsediff.DiffIncrementalSkew, skew.Class,
 		"skew class pre-resync")
 
 	// A full resync rewrites every row through normalization, clearing the
@@ -1629,10 +1625,10 @@ func TestParseDiffFullResyncClearsIncrementalSkew(t *testing.T) {
 	mutateDB(t, env,
 		"UPDATE messages SET timestamp = ? WHERE session_id = ? AND ordinal = 0",
 		"2020-01-01T00:00:00Z", "pd-heal")
-	report = runParseDiff(t, env, sync.ParseDiffOptions{})
+	report = runParseDiff(t, env, parsediff.Options{})
 	changed := findSessionDiff(report, "pd-heal")
 	require.NotNil(t, changed, "session not listed post-resync")
-	assert.Equal(t, sync.DiffChanged, changed.Class,
+	assert.Equal(t, parsediff.DiffChanged, changed.Class,
 		"a full resync clears the marker, restoring drift detection")
 	assert.True(t, report.HasFailures(),
 		"post-resync drift must trip --fail-on-change again")
@@ -1667,14 +1663,14 @@ func TestParseDiffIncrementalSkewNeverSetForDBBackedProviders(t *testing.T) {
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "kiro:kiro-db")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentKiro},
 	})
 	assert.Zero(t, report.Totals.IncrementalSkew,
 		"DB-backed drift must never classify as incremental skew")
 	changed := findSessionDiff(report, "kiro:kiro-db")
 	require.NotNil(t, changed, "kiro session not listed")
-	assert.Equal(t, sync.DiffChanged, changed.Class,
+	assert.Equal(t, parsediff.DiffChanged, changed.Class,
 		"DB-backed drift stays changed, never skew")
 	assert.True(t, report.HasFailures(),
 		"DB-backed drift must trip --fail-on-change")
@@ -1708,13 +1704,13 @@ func TestParseDiffRacedWinsOverIncrementalSkew(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, future, future),
 		"advance source mtime")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{
+	report := runParseDiff(t, env, parsediff.Options{})
+	assert.Equal(t, parsediff.Totals{
 		Examined: 1, Raced: 1,
 	}, report.Totals, "raced wins over incremental skew")
 	both := findSessionDiff(report, "pd-both")
 	require.NotNil(t, both, "session not listed")
-	assert.Equal(t, sync.DiffRaced, both.Class,
+	assert.Equal(t, parsediff.DiffRaced, both.Class,
 		"raced takes precedence over incremental skew")
 	assert.False(t, report.HasFailures(),
 		"a raced/skew session must not trip --fail-on-change")
@@ -1770,14 +1766,14 @@ func TestParseDiffDBBackedSourceNotMaskedAsRaced(t *testing.T) {
 	// DB-backed (virtual-path) source entirely, so the drift stays genuine.
 	ks.updateSession(t, advancedID, payload, initialUpdatedAt+60000)
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentKiro},
 	})
 
 	// Neither session is masked as raced: a DB-backed source has no
 	// basis-matching live mtime, so both genuine drifts are reported as
 	// changes and --fail-on-change fires.
-	assert.Equal(t, sync.ParseDiffTotals{
+	assert.Equal(t, parsediff.Totals{
 		Examined: 2, Changed: 2,
 	}, report.Totals, "DB-backed drift must not be masked as raced")
 	// Both seeded first_message drifts are counted; the advanced session's
@@ -1785,24 +1781,24 @@ func TestParseDiffDBBackedSourceNotMaskedAsRaced(t *testing.T) {
 	// raced reclassification the advanced session (and all its field diffs)
 	// would have been masked, hiding genuine drift from --fail-on-change.
 	assert.Equal(t, map[string]int{
-		sync.FieldFirstMessage: 2,
-		sync.FieldEndedAt:      1,
+		parsediff.FieldFirstMessage: 2,
+		parsediff.FieldEndedAt:      1,
 	}, report.FieldCounts,
 		"genuine drift on DB-backed sources is no longer masked")
 
 	advanced := findSessionDiff(report, "kiro:"+advancedID)
 	require.NotNil(t, advanced, "advanced session not listed")
-	assert.Equal(t, sync.DiffChanged, advanced.Class,
+	assert.Equal(t, parsediff.DiffChanged, advanced.Class,
 		"advanced DB-backed drift stays changed, not raced")
 	assert.Contains(t, sessionDiffFieldNames(advanced, false),
-		sync.FieldFirstMessage, "advanced field")
+		parsediff.FieldFirstMessage, "advanced field")
 
 	quiescent := findSessionDiff(report, "kiro:"+quiescentID)
 	require.NotNil(t, quiescent, "quiescent session not listed")
-	assert.Equal(t, sync.DiffChanged, quiescent.Class,
+	assert.Equal(t, parsediff.DiffChanged, quiescent.Class,
 		"untouched-source drift stays changed")
 	assert.Contains(t, sessionDiffFieldNames(quiescent, false),
-		sync.FieldFirstMessage, "quiescent field")
+		parsediff.FieldFirstMessage, "quiescent field")
 
 	assert.True(t, report.HasFailures(),
 		"genuine DB-backed drift must trip --fail-on-change")
@@ -1866,17 +1862,17 @@ func TestParseDiffCodexIndexSkewDoesNotMaskTranscriptDrift(t *testing.T) {
 	require.NoError(t, os.Chtimes(indexPath, future, future),
 		"advance index mtime")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentCodex},
 	})
 
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Changed: 1},
 		report.Totals, "index-only skew must not mask transcript drift")
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldFirstMessage],
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldFirstMessage],
 		"first_message drift must remain counted")
 	changed := findSessionDiff(report, "codex:"+uuid)
 	require.NotNil(t, changed, "codex session not listed")
-	assert.Equal(t, sync.DiffChanged, changed.Class, "changed class")
+	assert.Equal(t, parsediff.DiffChanged, changed.Class, "changed class")
 	assert.True(t, report.HasFailures(),
 		"transcript drift must trip --fail-on-change")
 }
@@ -1945,17 +1941,17 @@ func TestParseDiffCodexTranscriptSkewUsesTranscriptStoredMtime(t *testing.T) {
 	require.NoError(t, os.Chtimes(sessionPath, transcriptWrite, transcriptWrite),
 		"advance transcript below index-folded stored mtime")
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentCodex},
 	})
 
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Raced: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Raced: 1},
 		report.Totals, "transcript write should be raced")
 	assert.Empty(t, report.FieldCounts,
 		"raced field diffs must not count as parser drift")
 	raced := findSessionDiff(report, "codex:"+uuid)
 	require.NotNil(t, raced, "codex session not listed")
-	assert.Equal(t, sync.DiffRaced, raced.Class, "raced class")
+	assert.Equal(t, parsediff.DiffRaced, raced.Class, "raced class")
 	assert.False(t, report.HasFailures(),
 		"transcript write skew must not trip --fail-on-change")
 }
@@ -2002,17 +1998,17 @@ func TestParseDiffCodexIncrementalAppendDoesNotLookRaced(t *testing.T) {
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "codex:"+uuid)
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentCodex},
 	})
 
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Changed: 1},
 		report.Totals, "unchanged-source drift must stay changed")
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldFirstMessage],
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldFirstMessage],
 		"first_message drift must be counted")
 	changed := findSessionDiff(report, "codex:"+uuid)
 	require.NotNil(t, changed, "codex session not listed")
-	assert.Equal(t, sync.DiffChanged, changed.Class, "changed class")
+	assert.Equal(t, parsediff.DiffChanged, changed.Class, "changed class")
 	assert.True(t, report.HasFailures(),
 		"stable-source parser drift must trip --fail-on-change")
 }
@@ -2067,17 +2063,17 @@ func TestParseDiffCodexLegacyStaleIncrementalHashDoesNotLookRaced(t *testing.T) 
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "codex:"+uuid)
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentCodex},
 	})
 
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Changed: 1},
 		report.Totals, "legacy stale hash drift must stay changed")
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldFirstMessage],
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldFirstMessage],
 		"first_message drift must be counted")
 	changed := findSessionDiff(report, "codex:"+uuid)
 	require.NotNil(t, changed, "codex session not listed")
-	assert.Equal(t, sync.DiffChanged, changed.Class, "changed class")
+	assert.Equal(t, parsediff.DiffChanged, changed.Class, "changed class")
 	assert.True(t, report.HasFailures(),
 		"stable-source parser drift must trip --fail-on-change")
 }
@@ -2120,17 +2116,17 @@ func TestParseDiffCodexFullParsePartialTailDoesNotLookRaced(t *testing.T) {
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "codex:"+uuid)
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentCodex},
 	})
 
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Changed: 1},
 		report.Totals, "unchanged full-parse partial tail drift must stay changed")
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldFirstMessage],
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldFirstMessage],
 		"first_message drift must be counted")
 	changed := findSessionDiff(report, "codex:"+uuid)
 	require.NotNil(t, changed, "codex session not listed")
-	assert.Equal(t, sync.DiffChanged, changed.Class, "changed class")
+	assert.Equal(t, parsediff.DiffChanged, changed.Class, "changed class")
 	assert.True(t, report.HasFailures(),
 		"stable-source parser drift must trip --fail-on-change")
 }
@@ -2174,17 +2170,17 @@ func TestParseDiffCodexIncrementalPartialTailDoesNotLookRaced(t *testing.T) {
 		"UPDATE sessions SET first_message = ? WHERE id = ?",
 		"drifted first message", "codex:"+uuid)
 
-	report := runParseDiff(t, env, sync.ParseDiffOptions{
+	report := runParseDiff(t, env, parsediff.Options{
 		Agents: []parser.AgentType{parser.AgentCodex},
 	})
 
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1},
+	assert.Equal(t, parsediff.Totals{Examined: 1, Changed: 1},
 		report.Totals, "unchanged consumed prefix drift must stay changed")
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldFirstMessage],
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldFirstMessage],
 		"first_message drift must be counted")
 	changed := findSessionDiff(report, "codex:"+uuid)
 	require.NotNil(t, changed, "codex session not listed")
-	assert.Equal(t, sync.DiffChanged, changed.Class, "changed class")
+	assert.Equal(t, parsediff.DiffChanged, changed.Class, "changed class")
 	assert.True(t, report.HasFailures(),
 		"stable-source parser drift must trip --fail-on-change")
 }
@@ -2278,19 +2274,18 @@ func TestParseDiffHermesSharedStateDBNotMaskedAsRaced(t *testing.T) {
 		filepath.Join(root, "state.db"), future, future,
 	), "advance state.db mtime")
 
-	report, err := sync.NewDiffEngine(t.Context(), database, cfg).ParseDiff(
-		t.Context(),
-		sync.ParseDiffOptions{Agents: []parser.AgentType{parser.AgentHermes}},
+	report, err := parsediff.Run(t.Context(), sync.NewDiffEngine(t.Context(), database, cfg),
+		parsediff.Options{Agents: []parser.AgentType{parser.AgentHermes}},
 	)
 	require.NoError(t, err, "ParseDiff")
 	require.NotNil(t, report)
 
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 2, Changed: 2},
+	assert.Equal(t, parsediff.Totals{Examined: 2, Changed: 2},
 		report.Totals, "shared-source drift must not be masked as raced")
 	for _, id := range []string{"hermes:alpha", "hermes:beta"} {
 		sd := findSessionDiff(report, id)
 		require.NotNil(t, sd, "%s not listed", id)
-		assert.Equal(t, sync.DiffChanged, sd.Class,
+		assert.Equal(t, parsediff.DiffChanged, sd.Class,
 			"%s stays changed, not raced", id)
 	}
 	assert.True(t, report.HasFailures(),
@@ -2422,18 +2417,18 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 			"pd-phantom", db.CurrentDataVersion(),
 		), "stamp current data version")
 
-		report := runParseDiff(t, env, sync.ParseDiffOptions{})
-		assert.Equal(t, sync.ParseDiffTotals{
+		report := runParseDiff(t, env, parsediff.Options{})
+		assert.Equal(t, parsediff.Totals{
 			Examined: 2, Identical: 1, Changed: 1,
 		}, report.Totals, "totals")
-		assert.Equal(t, map[string]int{sync.FieldPresence: 1},
+		assert.Equal(t, map[string]int{parsediff.FieldPresence: 1},
 			report.FieldCounts, "field counts")
 
 		sd := findSessionDiff(report, "pd-phantom")
 		require.NotNil(t, sd, "phantom session not listed")
-		assert.Equal(t, sync.DiffChanged, sd.Class, "class")
+		assert.Equal(t, parsediff.DiffChanged, sd.Class, "class")
 		assert.Contains(t, sessionDiffFieldNames(sd, false),
-			sync.FieldPresence, "presence diff")
+			parsediff.FieldPresence, "presence diff")
 		assert.True(t, report.HasFailures(),
 			"a current-version missing fork is parser drift")
 	})
@@ -2454,8 +2449,8 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 			Agent: "claude", RelationshipType: "root", FilePath: &path,
 		}), "insert zombie session")
 
-		report := runParseDiff(t, env, sync.ParseDiffOptions{})
-		assert.Equal(t, sync.ParseDiffTotals{
+		report := runParseDiff(t, env, parsediff.Options{})
+		assert.Equal(t, parsediff.Totals{
 			Examined: 2, Identical: 1, PendingResync: 1,
 		}, report.Totals, "totals")
 		assert.Empty(t, report.FieldCounts,
@@ -2463,9 +2458,9 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 
 		sd := findSessionDiff(report, "pd-zombie")
 		require.NotNil(t, sd, "zombie session not listed")
-		assert.Equal(t, sync.DiffPendingResync, sd.Class, "class")
+		assert.Equal(t, parsediff.DiffPendingResync, sd.Class, "class")
 		assert.Contains(t, sessionDiffFieldNames(sd, true),
-			sync.FieldPresence, "presence field attached for drill-down")
+			parsediff.FieldPresence, "presence field attached for drill-down")
 		assert.False(t, report.HasFailures(),
 			"stale rows must not trip --fail-on-change")
 	})
@@ -2486,8 +2481,8 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 			RelationshipType: "fork", FilePath: &path,
 		}), "insert legacy fork")
 
-		report := runParseDiff(t, env, sync.ParseDiffOptions{})
-		assert.Equal(t, sync.ParseDiffTotals{
+		report := runParseDiff(t, env, parsediff.Options{})
+		assert.Equal(t, parsediff.Totals{
 			Examined: 1, Identical: 1, ExcludedByParser: 1,
 		}, report.Totals, "totals")
 		assert.Empty(t, report.FieldCounts,
@@ -2495,7 +2490,7 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 
 		sd := findSessionDiff(report, "pd-legacy-fork")
 		require.NotNil(t, sd, "legacy fork not listed")
-		assert.Equal(t, sync.DiffExcluded, sd.Class, "class")
+		assert.Equal(t, parsediff.DiffExcluded, sd.Class, "class")
 		assert.Equal(t, "member source missing (would record source state)", sd.Reason)
 		assert.False(t, report.HasFailures(),
 			"an intentional source-state change must not trip --fail-on-change")
@@ -2530,18 +2525,16 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 			IncludeCwdPrefixes: []string{"/workspace/work"},
 		})
 		t.Cleanup(diffEngine.Close)
-		report, err := diffEngine.ParseDiff(
-			t.Context(), sync.ParseDiffOptions{},
-		)
+		report, err := parsediff.Run(t.Context(), diffEngine, parsediff.Options{})
 		require.NoError(t, err)
 		require.NotNil(t, report)
 
-		assert.Equal(t, sync.ParseDiffTotals{
+		assert.Equal(t, parsediff.Totals{
 			Examined: 1, Identical: 1, Skipped: 1,
 		}, report.Totals, "totals")
 		sd := findSessionDiff(report, "pd-filtered-fork")
 		require.NotNil(t, sd, "filtered legacy fork not listed")
-		assert.Equal(t, sync.DiffSkipped, sd.Class, "class")
+		assert.Equal(t, parsediff.DiffSkipped, sd.Class, "class")
 		assert.Equal(t, "member source missing (policy-preserved by CWD filter)",
 			sd.Reason)
 		assert.False(t, report.HasFailures(),
@@ -2582,16 +2575,16 @@ func TestParseDiffCheckoutDiscoveredGitBranchIsIdentical(t *testing.T) {
 
 	// Checkout-discovered branch matches the stored snapshot even after HEAD moves.
 	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1}, report.Totals)
+	report := runParseDiff(t, env, parsediff.Options{})
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1}, report.Totals)
 	assert.False(t, report.HasFailures())
 
 	// Tampered or unhealed-blank sessions.git_branch still fail as FieldGitBranch drift.
 	for _, mutated := range []string{"tampered-branch", ""} {
 		mutateDB(t, env, "UPDATE sessions SET git_branch = ? WHERE id = ?", mutated, sessionID)
-		drifted := runParseDiff(t, env, sync.ParseDiffOptions{})
-		assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1}, drifted.Totals, "mutated=%q", mutated)
-		assert.Equal(t, 1, drifted.FieldCounts[sync.FieldGitBranch], "mutated=%q", mutated)
+		drifted := runParseDiff(t, env, parsediff.Options{})
+		assert.Equal(t, parsediff.Totals{Examined: 1, Changed: 1}, drifted.Totals, "mutated=%q", mutated)
+		assert.Equal(t, 1, drifted.FieldCounts[parsediff.FieldGitBranch], "mutated=%q", mutated)
 		assert.True(t, drifted.HasFailures(), "mutated=%q", mutated)
 	}
 }
@@ -2637,9 +2630,9 @@ func TestParseDiffBranchEmittingParserRegressionIsNotMaskedBySnapshot(t *testing
 
 	diffEngine := sync.NewDiffEngine(t.Context(), database, cfg)
 	t.Cleanup(diffEngine.Close)
-	unchanged, err := diffEngine.ParseDiff(t.Context(), sync.ParseDiffOptions{})
+	unchanged, err := parsediff.Run(t.Context(), diffEngine, parsediff.Options{})
 	require.NoError(t, err)
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1}, unchanged.Totals)
+	assert.Equal(t, parsediff.Totals{Examined: 1, Identical: 1}, unchanged.Totals)
 	assert.False(t, unchanged.HasFailures())
 
 	// If a stored session previously held a parser-supplied branch and the
@@ -2652,9 +2645,9 @@ func TestParseDiffBranchEmittingParserRegressionIsNotMaskedBySnapshot(t *testing
 		return err
 	}))
 
-	report, err := diffEngine.ParseDiff(t.Context(), sync.ParseDiffOptions{})
+	report, err := parsediff.Run(t.Context(), diffEngine, parsediff.Options{})
 	require.NoError(t, err)
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1}, report.Totals)
-	assert.Equal(t, 1, report.FieldCounts[sync.FieldGitBranch])
+	assert.Equal(t, parsediff.Totals{Examined: 1, Changed: 1}, report.Totals)
+	assert.Equal(t, 1, report.FieldCounts[parsediff.FieldGitBranch])
 	assert.True(t, report.HasFailures())
 }

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -82,7 +83,7 @@ func TestStalledCLISummaryDoesNotBlockEditorSync(t *testing.T) {
 // way context cancellation cannot interrupt, like os.ReadDir on a wedged
 // volume, until the test releases it.
 type stalledDiscoveryProviderFactory struct {
-	s3ParseDiffProviderFactory
+	syncfixture.S3ProviderFactory
 	release chan struct{}
 	calls   *atomic.Int32
 }
@@ -90,21 +91,21 @@ type stalledDiscoveryProviderFactory struct {
 func (f stalledDiscoveryProviderFactory) NewProvider(
 	parser.ProviderConfig,
 ) parser.Provider {
-	base, ok := f.s3ParseDiffProviderFactory.NewProvider(
+	base, ok := f.S3ProviderFactory.NewProvider(
 		parser.ProviderConfig{},
-	).(s3ParseDiffProvider)
+	).(syncfixture.S3Provider)
 	if !ok {
 		panic("unexpected provider type")
 	}
 	return stalledDiscoveryProvider{
-		s3ParseDiffProvider: base,
-		release:             f.release,
-		calls:               f.calls,
+		S3Provider: base,
+		release:    f.release,
+		calls:      f.calls,
 	}
 }
 
 type stalledDiscoveryProvider struct {
-	s3ParseDiffProvider
+	syncfixture.S3Provider
 	release chan struct{}
 	calls   *atomic.Int32
 }
@@ -114,7 +115,7 @@ func (p stalledDiscoveryProvider) Discover(
 ) ([]parser.SourceRef, error) {
 	p.calls.Add(1)
 	<-p.release
-	return p.s3ParseDiffProvider.Discover(ctx)
+	return p.S3Provider.Discover(ctx)
 }
 
 func newStalledDiscoveryEngine(
@@ -128,7 +129,7 @@ func newStalledDiscoveryEngine(
 	release = make(chan struct{})
 	calls = new(atomic.Int32)
 	const root = "s3://bucket/remote-box/raw/claude"
-	inner := s3ParseDiffProviderFactory{uri: root + "/proj/session.jsonl"}
+	inner := syncfixture.S3ProviderFactory{URI: root + "/proj/session.jsonl"}
 	factory := stalledDiscoveryProviderFactory{inner, release, calls}
 	e = NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -326,7 +327,7 @@ func newStalledGuardProvider(
 	release chan struct{}, calls *atomic.Int32,
 ) parser.Provider {
 	return stalledDiscoveryProviderFactory{
-		s3ParseDiffProviderFactory{uri: "s3://bucket/box/raw/claude/p/s.jsonl"},
+		syncfixture.S3ProviderFactory{URI: "s3://bucket/box/raw/claude/p/s.jsonl"},
 		release, calls,
 	}.NewProvider(parser.ProviderConfig{})
 }
@@ -388,7 +389,7 @@ func TestDiscoveryGuardCancelsListingWithSync(t *testing.T) {
 	t.Cleanup(g.close)
 	started := make(chan struct{})
 	var calls atomic.Int32
-	p := s3ParseDiffProviderFactory{uri: "s3://bucket/box/raw/claude/p/s.jsonl"}.NewProvider(parser.ProviderConfig{})
+	p := syncfixture.S3ProviderFactory{URI: "s3://bucket/box/raw/claude/p/s.jsonl"}.NewProvider(parser.ProviderConfig{})
 	req := discoveryRequest{agent: parser.AgentClaude, roots: []string{"/r"}, plan: discoveryPlan{
 		list: func(ctx context.Context, result *discoveryResult) {
 			result.provider = p
@@ -504,14 +505,14 @@ func TestDiscoveryStartsProvidersTogether(t *testing.T) {
 }
 
 type growingDiscoveryFactory struct {
-	s3ParseDiffProviderFactory
+	syncfixture.S3ProviderFactory
 	release chan struct{}
 	calls   *atomic.Int32
 	added   *atomic.Bool
 }
 
 func (f growingDiscoveryFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return growingDiscoveryProvider{Provider: f.s3ParseDiffProviderFactory.NewProvider(cfg), release: f.release, calls: f.calls, added: f.added}
+	return growingDiscoveryProvider{Provider: f.S3ProviderFactory.NewProvider(cfg), release: f.release, calls: f.calls, added: f.added}
 }
 
 type growingDiscoveryProvider struct {
@@ -539,7 +540,7 @@ func TestLateListingRequiresFreshPass(t *testing.T) {
 	e, release, calls := newStalledDiscoveryEngine(t)
 	var added atomic.Bool
 	root := "s3://bucket/remote-box/raw/claude"
-	e.writer.Sources().ProviderFactories[parser.AgentClaude] = growingDiscoveryFactory{s3ParseDiffProviderFactory{uri: root + "/proj/session.jsonl"}, release, calls, &added}
+	e.writer.Sources().ProviderFactories[parser.AgentClaude] = growingDiscoveryFactory{syncfixture.S3ProviderFactory{URI: root + "/proj/session.jsonl"}, release, calls, &added}
 	require.Len(t, runDiscoveryPass(t, e).failures, 1)
 	added.Store(true)
 	close(release)

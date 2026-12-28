@@ -187,14 +187,14 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			}
 		}, sessionwrite.ModeDefault, collectAndBatchOptions{
 			skipVanishedSources: true,
-			observeResult: func(job syncJob) {
+			observeResult: func(job FileResult) {
 				result.FilesProcessed++
 				affectedSessionIDs.observe(job, e.writer.IDPrefix)
 				if !job.CachedSkip {
 					return
 				}
 				key := changedPathSourceKey(parser.DiscoveredFile{
-					Agent: job.agent, Path: job.path,
+					Agent: job.agent, Path: job.Path,
 				})
 				if _, exact := exactKeys[key]; exact {
 					result.CachedSourceKeys[key] = struct{}{}
