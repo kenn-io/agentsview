@@ -1,3 +1,5 @@
+// ABOUTME: Tests for token usage storage in sessions and messages.
+// ABOUTME: Verifies migration, insert, and retrieval of token fields.
 package db_test
 
 import (

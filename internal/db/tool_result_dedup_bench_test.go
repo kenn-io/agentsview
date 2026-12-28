@@ -10,6 +10,12 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
+// Read-path cost of deriving tool-result summaries from events. Every call
+// with events pays the summarizer on load, so the worst case is a session
+// where each call carries several events from several agents, which takes
+// the multi-agent rendering path. The single-event case is what almost every
+// real call looks like.
+
 func benchGetMessagesWithEvents(b *testing.B, eventsPerCall int) {
 	b.Helper()
 
