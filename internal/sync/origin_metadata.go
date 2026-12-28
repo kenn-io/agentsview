@@ -112,44 +112,28 @@ func (e *Engine) snapshotProjectForWrite(ctx context.Context, pw pendingWrite, s
 // verified for a session earlier. A reparse here cannot verify it again and
 // would publish the working directory as an unverified folder instead.
 func (e *Engine) storedOriginCheckout(
-	ctx context.Context, s db.Session, recordedRemote string,
-) (db.RemoteOriginSessionIdentity, bool) {
+	ctx context.Context, pw pendingWrite, s db.Session,
+) (export.ProjectIdentityObservation, bool) {
 	if !e.hasOriginIdentities(s.Machine) || e.db == nil {
-		return db.RemoteOriginSessionIdentity{}, false
+		return export.ProjectIdentityObservation{}, false
 	}
 	snapshots, err := e.historyDB().ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
 	if err != nil {
 		log.Printf("stored origin checkout %s: %v", s.ID, err)
-		return db.RemoteOriginSessionIdentity{}, false
+		return export.ProjectIdentityObservation{}, false
 	}
-	stored, ok := snapshots[s.ID]
-	if !ok || stored.WorktreeRelationship != export.WorktreeMain && stored.WorktreeRelationship != export.WorktreeLinked {
-		return db.RemoteOriginSessionIdentity{}, false
+	obs, ok := snapshots[s.ID]
+	if !ok || obs.WorktreeRelationship != export.WorktreeMain && obs.WorktreeRelationship != export.WorktreeLinked {
+		return export.ProjectIdentityObservation{}, false
 	}
-	recorded, hasRecorded := export.NormalizeGitRemote(recordedRemote)
-	known, hasKnown := export.NormalizeGitRemote(stored.GitRemote)
-	if hasRecorded && hasKnown && recorded != known {
-		return db.RemoteOriginSessionIdentity{}, false
-	}
-	return db.RemoteOriginSessionIdentity{
-		Project:              stored.Project,
-		RootPath:             stored.RootPath,
-		GitRemote:            stored.GitRemote,
-		GitRemoteName:        stored.GitRemoteName,
-		RepositoryPath:       stored.RepositoryPath,
-		WorktreeName:         stored.WorktreeName,
-		WorktreeRootPath:     stored.WorktreeRootPath,
-		WorktreeRelationship: stored.WorktreeRelationship,
-		CheckoutState:        stored.CheckoutState,
-		GitBranch:            stored.GitBranch,
-		RemoteResolution:     stored.RemoteResolution,
-		RemoteCandidateCount: stored.RemoteCandidateCount,
-		ObservedAt:           stored.ObservedAt.UTC().Format(time.RFC3339Nano),
-	}, true
+	root, _, exact := sourceRecordedRoot(pw, s)
+	obs.PathExact = exact && root == obs.RootPath
+	obs.Project, obs.OriginImported = s.Project, true
+	obs.NormalizedRemote, obs.KeySource, obs.Key = "", "", ""
+	return export.WithRecordedGitRemote(obs, pw.sess.GitRemote), true
 }
 
 func (e *Engine) originProjectIdentityObservation(
-	ctx context.Context,
 	s db.Session,
 	parserRecordedRemote string,
 ) (export.ProjectIdentityObservation, bool) {
@@ -162,9 +146,6 @@ func (e *Engine) originProjectIdentityObservation(
 		return export.ProjectIdentityObservation{}, false
 	}
 	orig, ok := e.lookupOriginSession(machine, e.rawSessionID(s.ID), s.FilePath)
-	if !ok {
-		orig, ok = e.storedOriginCheckout(ctx, s, parserRecordedRemote)
-	}
 	if !ok {
 		return export.ProjectIdentityObservation{}, false
 	}

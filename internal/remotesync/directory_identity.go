@@ -51,13 +51,12 @@ func (p *PreparedRemote) resolveDirectoryIdentities(ctx context.Context) (int, e
 	if err != nil {
 		return 0, err
 	}
-	dirs := sessionDirectories(sessions)
 	key := unresolvedKey(sessions)
 	if key == asked && !p.sync.Full {
 		return 0, nil
 	}
 	updated := 0
-	if len(dirs) > 0 {
+	if dirs := sessionDirectories(sessions); len(dirs) > 0 {
 		started := time.Now()
 		identities, supported, err := source.DirectoryIdentities(ctx, dirs)
 		logRemotePhase(host, "directory-identities", started)

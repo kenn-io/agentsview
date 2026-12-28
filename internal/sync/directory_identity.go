@@ -42,15 +42,14 @@ func (e *Engine) directoryIdentity(
 	if !e.mayDiscoverLocalProject("", dir) {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
-	project := parser.ExtractProjectFromCwdWithBranchContext(ctx, dir, "")
-	obs, ok := e.projectIdentityObservation(db.Session{Project: project, Machine: "local", Cwd: dir})
+	obs, ok := e.projectIdentityObservation(db.Session{Project: "unnamed", Machine: "local", Cwd: dir})
 	// The relationship stays unknown for a missing directory, one outside any
 	// repository, and a checkout whose Git metadata may not be read.
 	if !ok || obs.WorktreeRelationship != export.WorktreeMain && obs.WorktreeRelationship != export.WorktreeLinked {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
 	return db.RemoteOriginSessionIdentity{
-		Project:              project,
+		Project:              parser.ExtractProjectFromCwdWithBranchContext(ctx, dir, ""),
 		RootPath:             obs.RootPath,
 		GitRemote:            export.SanitizeGitRemoteForStorage(obs.GitRemote),
 		GitRemoteName:        obs.GitRemoteName,

@@ -232,7 +232,7 @@ func waitForSnapshotDir(t *testing.T, created <-chan struct{}) {
 }
 
 func TestServeProcessLeavesNoState(t *testing.T) {
-	for _, op := range []Op{OpTargets, OpManifest, OpOriginMetadata, OpArchive} {
+	for _, op := range []Op{OpTargets, OpManifest, OpOriginMetadata, OpDirectoryIdentities, OpArchive} {
 		t.Run(string(op), func(t *testing.T) {
 			home := hermesFixtureHome(t)
 			tmpdir := t.TempDir()

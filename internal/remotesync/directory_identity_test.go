@@ -44,11 +44,13 @@ func TestDirectoryIdentitiesKeepWhatTheSessionRecorded(t *testing.T) {
 		name, project, recorded string
 		wantProject, wantRepo   string
 		wantRemote              string
+		ambiguous               bool
 	}{
-		{"folder name", "wt", "", "widgets", "/work/widgets", widgets},
-		{"name from the agent", "nightly-review", "", "nightly-review", "/work/widgets", widgets},
-		{"same recorded remote", "wt", "git@example.com:acme/widgets.git", "widgets", "/work/widgets", widgets},
-		{"folder reused by another repository", "wt", gadgets, "wt", "", gadgets},
+		{"folder name", "wt", "", "widgets", "/work/widgets", widgets, false},
+		{"name from the agent", "nightly-review", "", "nightly-review", "/work/widgets", widgets, false},
+		{"same recorded remote", "wt", "git@example.com:acme/widgets.git", "widgets", "/work/widgets", widgets, false},
+		{"folder reused by another repository", "wt", gadgets, "wt", "", gadgets, false},
+		{"several remotes and no clear choice", "wt", gadgets, "wt", "", gadgets, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -59,9 +61,11 @@ func TestDirectoryIdentitiesKeepWhatTheSessionRecorded(t *testing.T) {
 				SessionID: session.ID, Project: tt.project, Machine: "devbox", RootPath: "/work/wt",
 			}, tt.recorded)
 			require.NoError(t, database.UpsertSessionWithProjectIdentity(ctx, session, obs, tt.project))
-			source := &directoryLookup{found: map[string]db.RemoteOriginSessionIdentity{
-				"/work/wt": linkedCheckout("widgets", widgets),
-			}}
+			found := linkedCheckout("widgets", widgets)
+			if tt.ambiguous {
+				found.GitRemote, found.RemoteResolution, found.RemoteCandidateCount = "", export.ProjectResolutionAmbiguous, 2
+			}
+			source := &directoryLookup{found: map[string]db.RemoteOriginSessionIdentity{"/work/wt": found}}
 			prepared := &PreparedRemote{sync: RemoteSync{Host: "devbox", DB: database, Source: source}}
 
 			_, err := prepared.resolveDirectoryIdentities(ctx)
@@ -199,16 +203,4 @@ func TestDirectoryIdentitiesResolveNewSessionInReusedFolder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/work/widgets", snapshots["devbox~new"].RepositoryPath)
 	assert.Empty(t, snapshots["devbox~old"].RepositoryPath)
-}
-
-func TestRecordedAnotherRepository(t *testing.T) {
-	t.Parallel()
-	const widgets = "https://example.com/acme/widgets.git"
-	ambiguous := linkedCheckout("gadgets", "")
-	ambiguous.RemoteResolution, ambiguous.RemoteCandidateCount = export.ProjectResolutionAmbiguous, 2
-	assert.False(t, recordedAnotherRepository(widgets, linkedCheckout("widgets", widgets)))
-	assert.False(t, recordedAnotherRepository(widgets, linkedCheckout("widgets", "")), "no remote on disk")
-	assert.True(t, recordedAnotherRepository(widgets, linkedCheckout("gadgets", "https://example.com/acme/gadgets.git")))
-	assert.True(t, recordedAnotherRepository(widgets, ambiguous), "several remotes and no clear choice")
-	assert.False(t, recordedAnotherRepository("", ambiguous), "the session recorded nothing")
 }

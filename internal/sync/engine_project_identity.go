@@ -109,7 +109,10 @@ func (e *Engine) projectIdentityObservationForWrite(
 	if pw.sourceIdentityUnverified {
 		return export.ProjectIdentityObservation{}, false
 	}
-	if obs, ok := e.originProjectIdentityObservation(ctx, s, pw.sess.GitRemote); ok {
+	if obs, ok := e.originProjectIdentityObservation(s, pw.sess.GitRemote); ok {
+		return obs, true
+	}
+	if obs, ok := e.storedOriginCheckout(ctx, pw, s); ok {
 		return obs, true
 	}
 	obs, ok := e.projectIdentityObservation(s)

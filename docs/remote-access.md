@@ -233,9 +233,10 @@ imported before. A project name that the agent recorded itself is kept. A
 session that recorded a different Git remote than its directory has now is left
 unchanged.
 
-The directory must still exist when it is looked up. A session keeps its
-repository after its worktree is deleted, but one whose worktree was deleted
-before the first lookup keeps its folder name.
+The directory must still exist when it is looked up. A session whose worktree
+was deleted before the first lookup keeps its folder name. One that was looked
+up in time keeps its repository, unless the remote gains an AgentsView archive
+later that reports something else.
 
 Directories without a repository are checked again when a session arrives from
 another unresolved directory or with another recorded Git remote, or with

@@ -271,6 +271,10 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 	// Codex records a remote URL, which outranks an older path in a rebuild.
 	codexPath := writeCodexSessionIn(t, filepath.Join(env.ssh.Home, ".codex"), filepath.Join(worktree, "cmd"), widgetsRemote)
 	require.NoError(t, os.MkdirAll(filepath.Join(worktree, "cmd"), 0o755))
+	mainPath := filepath.Join(env.ssh.Home, ".claude", "projects", "main", "main.jsonl")
+	gadgets := filepath.Join(env.ssh.Home, "code", "gadgets")
+	gitIn(t, env.ssh.Home, "init", "-q", gadgets)
+	writeClaudeSessionIn(t, mainPath, gadgets, "tidy up")
 
 	env.rebuild(t)
 	session := env.sessionAt(t, path)
@@ -288,6 +292,18 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 		assert.Equal(t, export.WorktreeLinked, snapshot.WorktreeRelationship, path)
 	}
 	env.requireOnlyFolder(t, "widgets", worktree, repo)
+
+	// Exports rely on where the evidence came from, so it must survive too.
+	var recorded string
+	require.NoError(t, env.database.Reader().QueryRow(t.Context(),
+		`SELECT recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`,
+		env.sessionAt(t, codexPath).ID).Scan(&recorded))
+	assert.Equal(t, widgetsRemote, recorded)
+	var exact bool
+	require.NoError(t, env.database.Reader().QueryRow(t.Context(),
+		`SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`,
+		env.sessionAt(t, mainPath).ID).Scan(&exact))
+	assert.True(t, exact, "the transcript names the main checkout itself")
 }
 
 // requireOnlyFolder checks the folders that exports and replica pushes read
