@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/omnigent"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -1192,7 +1193,7 @@ func TestSyncOmnigentPersistsJSONStringToolResult(t *testing.T) {
 	})
 	engine.SyncAll(t.Context(), nil)
 
-	messages := fetchMessages(t, archive, "omnigent:0:conv_0000")
+	messages := syncenv.FetchMessages(t, archive, "omnigent:0:conv_0000")
 	require.Len(t, messages, 2)
 	require.Len(t, messages[1].ToolCalls, 1)
 	assert.Equal(t, `{"ok":true}`, messages[1].ToolCalls[0].ResultContent)

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 // TestAntigravityBrainToolOutputUpgradeReparsesInPlace pins that version 199
@@ -96,7 +97,7 @@ func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 
 			assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), sessionID))
 			results := map[string]string{}
-			for _, msg := range fetchMessages(t, reopened, sessionID) {
+			for _, msg := range syncenv.FetchMessages(t, reopened, sessionID) {
 				for _, call := range msg.ToolCalls {
 					results[call.ToolUseID] = call.ResultContent
 				}

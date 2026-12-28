@@ -10655,7 +10655,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 			file.Project = "unknown"
 		}
 	case parser.AgentIflow:
-		// path is <iflowDir>/<project>/session-<uuid>.jsonl
+		// path is <IflowDir>/<project>/session-<uuid>.jsonl
 		// Extract project dir name from parent directory
 		if sess, _ := e.writer.DB.GetSession(ctx, sessionID); sess != nil &&
 			sess.Project != "" &&
