@@ -55,7 +55,7 @@ func TestActivityKeptSpawnEdgeChangesLauncher(t *testing.T) {
 	coretest.KeptActivitySession(t, d.DB, "child", "project-b", "2026-06-14")
 	_, err := d.SetSessionExternalParent(ctx, "child", "parent")
 	require.NoError(t, err)
-	q := dayQuery(t, "2026-06-14", "UTC")
+	q := coretest.DayQuery(t, "2026-06-14", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
 	assert.Equal(t, 1, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
 	keptActivityBuild(t, d, f, q, false)
@@ -80,7 +80,7 @@ func TestActivityKeptHiddenRunEligibility(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	coretest.KeptActivitySession(t, d.DB, "visible", "project-a", "2026-06-13")
-	q := dayQuery(t, "2026-06-14", "UTC")
+	q := coretest.DayQuery(t, "2026-06-14", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
 	revision, err := d.UsageChangeRevision(ctx)
 	require.NoError(t, err)
@@ -124,7 +124,7 @@ func TestActivityReportKeptReuse(t *testing.T) {
 	d := testDB(t)
 	keptActivitySessionWithClaudePair(t, d, "past", "project-a", "2026-06-14", "past-message", "past-request")
 	coretest.KeptActivitySession(t, d.DB, "current", "project-a", "2026-06-17")
-	q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
+	q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
 	first := keptActivityBuild(t, d, f, q, true)
 	require.Equal(t, 500, first.Report.Totals.OutputTokens)
 	require.Equal(t, first, keptActivityBuild(t, d, f, q, false))
@@ -144,7 +144,7 @@ func TestActivityReportKeptSkipsTimeDependentTermination(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	coretest.KeptActivitySession(t, d.DB, "past", "project-a", "2026-06-14")
-	q := dayQuery(t, "2026-06-14", "UTC")
+	q := coretest.DayQuery(t, "2026-06-14", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC", Termination: "active"}
 
 	keptActivityBuild(t, d, f, q, true)
@@ -164,7 +164,7 @@ func TestActivityReportKeptManyFacts(t *testing.T) {
 		}
 	}
 	coretest.InsertMessages(t, d.DB, messages...)
-	q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
+	q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
 	q.Partial = true
 	q.EffectiveEnd = time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	f.IncludeSubagents = true
@@ -198,7 +198,7 @@ func TestActivityReportKeptReinsertsOnlyWhenWatermarkAdvances(t *testing.T) {
 			d := testDB(t)
 			coretest.KeptActivitySession(t, d.DB, "past", "project-a", "2026-06-14")
 			coretest.KeptActivitySession(t, d.DB, "today", "project-a", "2026-06-15")
-			q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
+			q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
 			if partial {
 				q.Partial = true
 				q.EffectiveEnd = time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
@@ -253,7 +253,7 @@ func TestActivityReportKeptResumedSessionPeerChanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			keptActivitySessionWithClaudePair(t, d, "past", "project-a", "2026-06-14", "past-message", "past-request")
-			q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
+			q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
 			first := keptActivityBuild(t, d, f, q, true)
 			require.Len(t, first.Sessions, 1)
 
@@ -303,7 +303,7 @@ func TestActivityReportKeptUnrelatedPeerReplayDoesNotRebuild(t *testing.T) {
 			ClaudeMessageID: "other-message", ClaudeRequestID: "other-request",
 		},
 	)
-	q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
+	q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
 	before := keptActivityBuild(t, d, f, q, true)
 	require.Equal(t, before, keptActivityBuild(t, d, f, q, false))
 
@@ -328,7 +328,7 @@ func TestActivityReportKeptJournalReadsChangesPastSnapshot(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	coretest.KeptActivitySession(t, d.DB, "past", "project-a", "2026-06-14")
-	q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
+	q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
 	f.IncludeForks = true
 	f.IncludeSubagents = true
 	keptActivityBuild(t, d, f, q, true)
@@ -355,7 +355,7 @@ func TestActivityReportKeptInvalidatesForTerminalEventAfterRange(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	coretest.KeptActivitySession(t, d.DB, "old", "project-a", "2026-06-12")
-	q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
+	q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
 	first := keptActivityBuild(t, d, f, q, true)
 	assert.Empty(t, first.Sessions)
 
@@ -386,7 +386,7 @@ func TestActivityReportKeptIgnoresSameIdentityObservationFromToday(t *testing.T)
 	identity.SessionID = "past"
 	identity.ObservedAt = time.Date(2026, 6, 14, 11, 0, 0, 0, time.UTC)
 	require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), identity))
-	q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
+	q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
 	first := keptActivityBuild(t, d, f, q, true)
 	beforeIdentityRevision, err := d.ProjectIdentityPublicationRevision(t.Context())
 	require.NoError(t, err)
@@ -417,7 +417,7 @@ func TestActivityReportKeptValidationWaitsForBulkReadPermit(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	coretest.KeptActivitySession(t, d.DB, "past", "project-a", "2026-06-14")
-	q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
+	q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
 	keptActivityBuild(t, d, f, q, true)
 
 	releases := make([]func(), 0, db.BulkReadSlots)
@@ -531,7 +531,7 @@ func TestActivityReportKeptChanges(t *testing.T) {
 			if tc.prepare != nil {
 				tc.prepare(t, d)
 			}
-			q, f := dayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
+			q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
 			before := keptActivityBuild(t, d, f, q, true)
 			require.Equal(t, before, keptActivityBuild(t, d, f, q, false))
 			tc.write(t, d)
@@ -550,7 +550,7 @@ func TestActivityReportKeptReadOnlyAndSwappedArchives(t *testing.T) {
 	d := testDB(t)
 	coretest.KeptActivitySession(t, d.DB, "past", "project-a", "2026-06-14")
 	f := db.AnalyticsFilter{Timezone: "UTC"}
-	q := dayQuery(t, "2026-06-14", "UTC")
+	q := coretest.DayQuery(t, "2026-06-14", "UTC")
 	before := keptActivityBuild(t, d, f, q, true)
 	require.Equal(t, before, keptActivityBuild(t, d, f, q, false))
 	databaseID, err := d.GetDatabaseID(t.Context())
@@ -595,7 +595,7 @@ func TestActivityOngoingUsageClock(t *testing.T) {
 		s.StartedAt = new("2026-06-14T09:00:00Z")
 		s.EndedAt = new("2026-06-14T09:01:00Z")
 	})
-	q := dayQuery(t, "2026-06-14", "UTC")
+	q := coretest.DayQuery(t, "2026-06-14", "UTC")
 	q.Partial = true
 	q.EffectiveEnd = time.Date(2026, 6, 14, 10, 0, 30, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
@@ -677,7 +677,7 @@ func TestActivityOngoingUsageChanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			keptActivitySessionWithClaudePair(t, d, "past", "project-a", "2026-06-14", "shared", "request")
-			q := dayQuery(t, "2026-06-14", "UTC")
+			q := coretest.DayQuery(t, "2026-06-14", "UTC")
 			q.Partial = true
 			q.EffectiveEnd = time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 			f := tc.filter
@@ -704,7 +704,7 @@ func TestActivityOngoingUsageLateTerminal(t *testing.T) {
 	})
 	coretest.InsertMessages(t, d.DB, db.Message{SessionID: "old", Ordinal: 0, Role: "assistant", Content: "x", Timestamp: "2026-06-15T09:00:00Z", HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: "old", ToolName: "exec_command", Category: "Bash", ToolUseID: "late"}}})
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "old", []db.UsageEvent{{Source: "request", Model: "model", OutputTokens: 700, OccurredAt: "2026-06-16T10:00:00Z", DedupKey: "request"}}))
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	q.Partial = true
 	q.EffectiveEnd = time.Date(2026, 6, 16, 12, 0, 0, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
@@ -746,7 +746,7 @@ func TestActivityKeptInvalidatesOnExternalParentRenameAndRestore(t *testing.T) {
 	coretest.SeedMessage(t, d.DB, "child", 1, "user", "2026-06-14T10:00:00Z", "")
 	coretest.SeedMessage(t, d.DB, "child", 2, "assistant", "2026-06-14T10:05:00Z", "opus")
 
-	q := dayQuery(t, "2026-06-14", "UTC")
+	q := coretest.DayQuery(t, "2026-06-14", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
 
 	first := keptActivityBuild(t, d, f, q, true)
@@ -802,7 +802,7 @@ func TestActivityKeptInvalidatesThroughSoftDeletedIntermediateSubagent(t *testin
 	coretest.SeedMessage(t, d.DB, "leaf", 1, "user", "2026-06-14T10:00:00Z", "")
 	coretest.SeedMessage(t, d.DB, "leaf", 2, "assistant", "2026-06-14T10:05:00Z", "opus")
 
-	q := dayQuery(t, "2026-06-14", "UTC")
+	q := coretest.DayQuery(t, "2026-06-14", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
 
 	first := keptActivityBuild(t, d, f, q, true)

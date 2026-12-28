@@ -11,27 +11,6 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-func fillTestSnapshot(t *testing.T, d *Annotation, query string, args ...any) [][]any {
-	t.Helper()
-	rows, err := d.RawReader().QueryContext(t.Context(), query, args...)
-	require.NoError(t, err)
-	defer rows.Close()
-	cols, err := rows.Columns()
-	require.NoError(t, err)
-	var out [][]any
-	for rows.Next() {
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
-		require.NoError(t, rows.Scan(ptrs...))
-		out = append(out, vals)
-	}
-	require.NoError(t, rows.Err())
-	return out
-}
-
 func TestWriteSessionBatchAtomicFillsEmptyToolResults(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -77,8 +56,8 @@ func TestWriteSessionBatchAtomicFillsEmptyToolResults(t *testing.T) {
 		WHERE tc.session_id = ? AND NOT (m.ordinal = 0 AND tc.call_index = 0)
 		  AND NOT (m.ordinal = 1 AND tc.call_index = 1)
 		ORDER BY m.ordinal, tc.call_index`
-	beforeMessages := fillTestSnapshot(t, d, messagesQuery, id)
-	beforeCalls := fillTestSnapshot(t, d, unfilledCallsQuery, id)
+	beforeMessages := coretest.FillTestSnapshot(t, d.DB, messagesQuery, id)
+	beforeCalls := coretest.FillTestSnapshot(t, d.DB, unfilledCallsQuery, id)
 	require.Len(t, beforeCalls, 2)
 
 	// Two of three archived messages get a fill; the completed call on the
@@ -98,10 +77,10 @@ func TestWriteSessionBatchAtomicFillsEmptyToolResults(t *testing.T) {
 	}})
 	require.NoError(t, err)
 
-	afterMessages := fillTestSnapshot(t, d, messagesQuery, id)
+	afterMessages := coretest.FillTestSnapshot(t, d.DB, messagesQuery, id)
 	require.Len(t, afterMessages, 4)
 	require.Equal(t, beforeMessages, afterMessages[:3], "no archived message row may change")
-	require.Equal(t, beforeCalls, fillTestSnapshot(t, d, unfilledCallsQuery, id))
+	require.Equal(t, beforeCalls, coretest.FillTestSnapshot(t, d.DB, unfilledCallsQuery, id))
 
 	msgs, err := d.GetAllMessages(ctx, id)
 	require.NoError(t, err)

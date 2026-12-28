@@ -41,7 +41,7 @@ func TestActivityReportSecondReadLane(t *testing.T) {
 	})
 	coretest.SeedMessage(t, d.DB, "s", 1, "user", "2026-06-16T10:00:00Z", "")
 	coretest.SeedMessage(t, d.DB, "s", 2, "assistant", "2026-06-16T10:02:00Z", "opus")
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	assertLaneFree := func(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -82,19 +82,6 @@ func TestActivityReportSecondReadLane(t *testing.T) {
 		})
 		assertLaneFree(t)
 	}
-}
-
-// dayQuery resolves a single-day "day" Query for date/tz against a fixed
-// far-future now, so the candidate range is the full local day and the
-// report is never partial regardless of the wall clock.
-func dayQuery(t *testing.T, date, tz string) activity.Query {
-	t.Helper()
-	now, err := time.Parse(time.RFC3339, "2030-01-01T00:00:00Z")
-	require.NoError(t, err)
-	q, err := activity.ResolveQuery(
-		activity.QueryInput{Preset: "day", Date: date, Timezone: tz}, now)
-	require.NoError(t, err)
-	return q
 }
 
 func TestGetActivityReportAutomatedSubagentPrecedence(t *testing.T) {
@@ -138,7 +125,7 @@ func TestGetActivityReportAutomatedSubagentPrecedence(t *testing.T) {
 	require.Nil(t, dangling.ParentSessionID)
 	require.Equal(t, "subagent", dangling.RelationshipType)
 	require.True(t, dangling.IsAutomated)
-	report, err := d.GetActivityReport(t.Context(), db.AnalyticsFilter{Timezone: "UTC"}, dayQuery(t, "2026-06-14", "UTC"))
+	report, err := d.GetActivityReport(t.Context(), db.AnalyticsFilter{Timezone: "UTC"}, coretest.DayQuery(t, "2026-06-14", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, 2, report.Totals.SubagentSessions)
 	assert.Equal(t, 1, report.Totals.AutomatedSessions)
@@ -251,7 +238,7 @@ func TestSQLiteActivityReportCandidatesMatchGoPairingAtScanBounds(t *testing.T) 
 	for _, event := range events {
 		coretest.SeedMessage(t, d.DB, event.SessionID, event.Ordinal, event.Role, event.Timestamp, event.Model)
 	}
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	want := activity.PairActivityEvents(
 		events, q.RangeStart, q.EffectiveEnd,
 		time.Duration(q.GapCapSeconds)*time.Second,
@@ -294,7 +281,7 @@ func TestSQLiteActivityReportCandidatesMatchGoPairingWithoutModels(t *testing.T)
 	for _, event := range events {
 		coretest.SeedMessage(t, d.DB, event.SessionID, event.Ordinal, event.Role, event.Timestamp, event.Model)
 	}
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	want := activity.PairActivityEvents(
 		events, q.RangeStart, q.EffectiveEnd,
 		time.Duration(q.GapCapSeconds)*time.Second,
@@ -327,7 +314,7 @@ func TestSQLiteActivityReportTerminalQuerySeeksSessionsWithStaleStats(t *testing
 	reader, err := db.OpenReadOnly(ctx, d.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	plan := coretest.QueryPlanOf(t, reader, activityReportTerminalCandidatesSQL, `["session"]`,
 		q.RangeStart.Add(-5*time.Minute).UnixMicro(), q.EffectiveEnd.UnixMicro())
 	assert.Contains(t, plan, "MATERIALIZE terminal_events")
@@ -355,7 +342,7 @@ func TestSQLiteActivityReportCandidateSourceStopsOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	seen := 0
 	err := d.activityReportCandidateSource(
-		[]string{"cancel"}, dayQuery(t, "2026-06-16", "UTC"),
+		[]string{"cancel"}, coretest.DayQuery(t, "2026-06-16", "UTC"),
 	)(ctx, func(activity.IntervalCandidate) error {
 		seen++
 		cancel()
@@ -380,7 +367,7 @@ func TestSQLiteActivityReportCandidateSourceDoesNotRequireGlobalTimestampIndex(
 
 	candidates, err := d.activityReportCandidates(
 		t.Context(), []string{"legacy-index"},
-		dayQuery(t, "2026-06-16", "UTC"),
+		coretest.DayQuery(t, "2026-06-16", "UTC"),
 	)
 	require.NoError(t, err)
 	require.Len(t, candidates, 1)
@@ -405,7 +392,7 @@ func TestGetActivityReport_InlineToolCompletionResetsGapCap(t *testing.T) {
 
 	report, err := d.GetActivityReport(
 		t.Context(), db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"),
+		coretest.DayQuery(t, "2026-06-16", "UTC"),
 	)
 	require.NoError(t, err)
 	require.Len(t, report.BySession, 1)
@@ -428,7 +415,7 @@ func TestGetActivityReport_ToolCompletionAfterRangeClosesFinalMessage(t *testing
 
 	report, err := d.GetActivityReport(
 		t.Context(), db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"),
+		coretest.DayQuery(t, "2026-06-16", "UTC"),
 	)
 	require.NoError(t, err)
 	require.Len(t, report.BySession, 1)
@@ -705,7 +692,7 @@ func TestGetActivityReport_BasicConcurrency(t *testing.T) {
 	coretest.SeedMessage(t, d.DB, "b", 2, "assistant", "2026-06-16T10:03:00Z", "gpt5")
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, 2, r.Peak.Agents)
 	assert.Equal(t, 2, r.Totals.Sessions)
@@ -720,7 +707,7 @@ func TestActivityReportEmptyProjectsMapExcludesUnrelatedObservations(t *testing.
 	coretest.SeedProjectIdentityObservation(t, d.DB, "unrelated-project")
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	assert.Empty(t, r.BySession)
 	assert.Empty(t, r.Projects)
@@ -752,7 +739,7 @@ func TestGetActivityReport_UsageCostAndTokens(t *testing.T) {
 	})
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, 1, r.Totals.Sessions)
 	assert.Equal(t, 500, r.Totals.OutputTokens)
@@ -801,7 +788,7 @@ func TestGetActivityReportFiltersAfterCrossSessionSnapshotSelection(t *testing.T
 
 	parentReport, err := d.GetActivityReport(ctx, db.AnalyticsFilter{
 		Project: "parent-project", Timezone: "UTC",
-	}, dayQuery(t, "2026-06-16", "UTC"))
+	}, coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, 1, parentReport.Totals.Sessions)
 	assert.Equal(t, 631, parentReport.Totals.OutputTokens,
@@ -809,7 +796,7 @@ func TestGetActivityReportFiltersAfterCrossSessionSnapshotSelection(t *testing.T
 
 	childReport, err := d.GetActivityReport(ctx, db.AnalyticsFilter{
 		Project: "child-project", Timezone: "UTC",
-	}, dayQuery(t, "2026-06-16", "UTC"))
+	}, coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, 1, childReport.Totals.Sessions)
 	assert.Zero(t, childReport.Totals.OutputTokens,
@@ -848,7 +835,7 @@ func TestGetActivityReportDeduplicatesAfterProjectFilter(t *testing.T) {
 
 	report, err := d.GetActivityReport(ctx, db.AnalyticsFilter{
 		Project: "included-project", Timezone: "UTC",
-	}, dayQuery(t, "2026-06-16", "UTC"))
+	}, coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, 631, report.Totals.OutputTokens,
 		"an excluded duplicate must not suppress included usage")
@@ -1198,7 +1185,7 @@ func TestGetActivityReport_CopilotReportedCostReplacesSessionEstimates(t *testin
 	))
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, reportedCost, r.Totals.Cost)
 	require.Len(t, r.BySession, 1)
@@ -1256,7 +1243,7 @@ func TestGetActivityReport_PricingModelsOnlyIncludeDedupSurvivors(t *testing.T) 
 	})
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	require.NotNil(t, r.Pricing)
 	assert.Contains(t, r.Pricing.Models, "complete-model")
@@ -1320,7 +1307,7 @@ func TestGetActivityReport_IncludesSubagentUsage(t *testing.T) {
 	})
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	ids := reportSessionIDs(r.BySession)
 	assert.Contains(t, ids, "root")
@@ -1363,7 +1350,7 @@ func TestGetActivityReport_ExcludesOtherDays(t *testing.T) {
 	coretest.SeedMessage(t, d.DB, "yesterday", 2, "assistant", "2026-06-10T10:02:00Z", "gpt5")
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	// Only the in-day session has timed intervals on 2026-06-16.
 	assert.Equal(t, 1, r.Peak.Agents)
@@ -1397,7 +1384,7 @@ func TestGetActivityReport_PriorDayWithinPadExcluded(t *testing.T) {
 	})
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	ids := reportSessionIDs(r.BySession)
 	assert.Contains(t, ids, "today")
@@ -1420,7 +1407,7 @@ func TestGetActivityReport_UntimedSessionOnDayIncluded(t *testing.T) {
 	})
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	ids := reportSessionIDs(r.BySession)
 	assert.Contains(t, ids, "untimed")
@@ -1443,7 +1430,7 @@ func TestGetActivityReport_EmptyStringEndedAtIncluded(t *testing.T) {
 	})
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	ids := reportSessionIDs(r.BySession)
 	assert.Contains(t, ids, "empty-end", "empty ended_at must fall back to started_at")
@@ -1469,7 +1456,7 @@ func TestGetActivityReport_SubSecondDayStartIncluded(t *testing.T) {
 	coretest.SeedMessage(t, d.DB, "subsec", 1, "assistant", "2026-06-14T00:00:00.456Z", "opus")
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-14", "UTC"))
+		coretest.DayQuery(t, "2026-06-14", "UTC"))
 	require.NoError(t, err)
 	ids := reportSessionIDs(r.BySession)
 	assert.Contains(t, ids, "subsec",
@@ -1519,7 +1506,7 @@ func TestGetActivityReport_ExcludesIneligibleUsage(t *testing.T) {
 	})
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, 500, r.Totals.OutputTokens, "synthetic message excluded")
 	assert.Equal(t, money.MustParseDollars("0.0105"), r.Totals.Cost)
@@ -1612,7 +1599,7 @@ func TestGetActivityReport_UsageDedupOrdering(t *testing.T) {
 			})
 
 			r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-				dayQuery(t, "2026-06-16", "UTC"))
+				coretest.DayQuery(t, "2026-06-16", "UTC"))
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantOutput, r.Totals.OutputTokens,
 				"first-seen dedup follows parsed time, then session ID")
@@ -1643,7 +1630,7 @@ func TestGetActivityReport_TitleSkipsEmptyDisplayName(t *testing.T) {
 	coretest.SeedMessage(t, d.DB, "s", 2, "assistant", "2026-06-16T10:02:00Z", "opus")
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	require.Len(t, r.BySession, 1)
 	assert.Equal(t, "real-session-name", r.BySession[0].Title,
@@ -1672,7 +1659,7 @@ func TestGetActivityReport_TitleNeverFallsBackToFirstMessage(t *testing.T) {
 	}
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	require.Len(t, r.BySession, len(ids))
 	for _, row := range r.BySession {
@@ -1701,7 +1688,7 @@ func TestGetActivityReport_OpenSessionWithInRangeMessageIncluded(t *testing.T) {
 	coretest.SeedMessage(t, d.DB, "open", 2, "assistant", "2026-06-16T10:02:00Z", "opus")
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-06-16", "UTC"))
+		coretest.DayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
 	ids := reportSessionIDs(r.BySession)
 	assert.Contains(t, ids, "open",
@@ -1775,7 +1762,7 @@ func TestGetActivityReport_AutomationFilterAndSessionSplit(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			r, err := d.GetActivityReport(ctx, tc.filter,
-				dayQuery(t, "2026-06-16", "UTC"))
+				coretest.DayQuery(t, "2026-06-16", "UTC"))
 			require.NoError(t, err)
 			assert.Equal(t, len(tc.wantIDs), r.Totals.Sessions)
 			assert.Equal(t, tc.wantAutomated, r.Totals.AutomatedSessions)
@@ -1812,7 +1799,7 @@ func TestGetActivityReport_ManySessionsWithinSQLiteVarLimit(t *testing.T) {
 	require.Error(t, probeErr, "reader variable limit was not constrained")
 
 	r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2024-06-01", "UTC"))
+		coretest.DayQuery(t, "2024-06-01", "UTC"))
 	require.NoError(t, err)
 	assert.Len(t, reportSessionIDs(r.BySession),
 		chunkedAnalyticsFixtureSessionCount,
@@ -1838,7 +1825,7 @@ func TestActivityReportLauncherFiltersAndLinkChanges(t *testing.T) {
 	coretest.SeedMessage(t, d.DB, "run", 2, "assistant", "2026-06-16T10:04:00Z", "")
 	_, err := d.SetSessionExternalParent(t.Context(), "run", "visible")
 	require.NoError(t, err)
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	filter := db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
 	before, err := d.GetActivityReport(t.Context(), filter, q)
 	require.NoError(t, err)
@@ -1879,7 +1866,7 @@ func TestActivityReportFilteredRunsKeepMatchingLauncherActive(t *testing.T) {
 			coretest.SeedMessage(t, d.DB, "child", 1, "user", "2026-06-16T10:00:00Z", "")
 			coretest.SeedMessage(t, d.DB, "child", 2, "assistant", "2026-06-16T10:04:00Z", "")
 			tc.filter.Timezone = "UTC"
-			q := dayQuery(t, "2026-06-16", "UTC")
+			q := coretest.DayQuery(t, "2026-06-16", "UTC")
 			before, err := d.GetActivityReport(t.Context(), tc.filter, q)
 			require.NoError(t, err)
 			assert.Zero(t, before.Peak.Agents)
@@ -1904,7 +1891,7 @@ func TestActivityReportEvidenceIncludesLaunchedRuns(t *testing.T) {
 	}
 	_, err := d.SetSessionExternalParent(t.Context(), "child", "root")
 	require.NoError(t, err)
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	backend := activityReportBackend{Analytics: d, filter: db.AnalyticsFilter{Timezone: "UTC"}}
 	sessions, err := backend.ActivityReportEvidence(t.Context(), q)
 	require.NoError(t, err)
@@ -2090,7 +2077,7 @@ func TestGetActivityReport_SubagentFallsBackToParentTitle(t *testing.T) {
 			coretest.SeedMessage(t, d.DB, "child", 2, "assistant", "2026-06-16T10:05:00Z", "opus")
 
 			r, err := d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
-				dayQuery(t, "2026-06-16", "UTC"))
+				coretest.DayQuery(t, "2026-06-16", "UTC"))
 			require.NoError(t, err)
 			var childRow *activity.SessionRow
 			for i := range r.BySession {

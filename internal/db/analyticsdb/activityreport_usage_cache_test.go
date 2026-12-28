@@ -43,7 +43,7 @@ func TestActivityReportCachedUsageSignedCosts(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "b", []db.UsageEvent{
 		{Source: "request", Model: "model", Cost: &negative, OccurredAt: "2026-06-16T10:00:00Z", DedupKey: "b1"},
 	}))
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	q.Partial = true
 	q.EffectiveEnd = time.Date(2026, 6, 16, 12, 0, 0, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
@@ -64,7 +64,7 @@ func TestActivityReportCachedUsageSignedCosts(t *testing.T) {
 
 func TestSumActivityUsageRowsPreservesSessionTotals(t *testing.T) {
 	t.Parallel()
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	reported := money.Money{Microdollars: 100}
 	rows := []activity.UsageRow{
 		{SessionID: "ordinary", Model: "model", Timestamp: "2026-06-16T10:00:00Z", InputTokens: 10, OutputTokens: 3, Cost: money.Money{Microdollars: 2}},

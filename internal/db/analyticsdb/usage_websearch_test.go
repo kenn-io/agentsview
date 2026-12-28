@@ -32,7 +32,7 @@ func TestPositUsagePremiumLeavesWebSearchFeeUnadjusted(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("0.68"), daily.Totals.TotalCost)
 
 	report, err := d.GetActivityReport(ctx,
-		db.AnalyticsFilter{Timezone: "UTC"}, dayQuery(t, "2026-07-30", "UTC"))
+		db.AnalyticsFilter{Timezone: "UTC"}, coretest.DayQuery(t, "2026-07-30", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("0.68"), report.Totals.Cost)
 	t.Logf("observed Posit model cost: $%.6f at 11/10=1.1; fixed fee remains $0.02",
@@ -75,7 +75,7 @@ func TestAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
 
 	report, err := d.GetActivityReport(ctx,
 		db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-07-30", "UTC"))
+		coretest.DayQuery(t, "2026-07-30", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("0.82"), report.Totals.Cost)
 
@@ -93,7 +93,7 @@ func TestActivityReportBillsWebSearchRequests(t *testing.T) {
 
 	report, err := d.GetActivityReport(ctx,
 		db.AnalyticsFilter{Timezone: "UTC"},
-		dayQuery(t, "2026-07-30", "UTC"))
+		coretest.DayQuery(t, "2026-07-30", "UTC"))
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("0.62"),
 		report.Totals.Cost)
