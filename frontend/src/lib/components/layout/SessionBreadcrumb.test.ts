@@ -472,7 +472,9 @@ describe("SessionBreadcrumb", () => {
       props: { session: makeSession("claude"), onBack: () => {} },
     });
     await openMenuRename();
-    document.querySelector<HTMLInputElement>(".rename-input")!.dispatchEvent(new FocusEvent("blur"));
+    document
+      .querySelector<HTMLInputElement>(".rename-input")!
+      .dispatchEvent(new FocusEvent("blur"));
     await tick();
     expect(rename).not.toHaveBeenCalled();
     expect(document.querySelector(".rename-input")).toBeNull();
