@@ -220,7 +220,7 @@ func WriteStartupFallbackFixture(
 	t *testing.T, dir, host string, port, pid int, createTime string,
 ) {
 	t.Helper()
-	runtimestate.MarkDaemonStarting(t.Context(), dir)
+	require.NoError(t, runtimestate.MarkDaemonStarting(t.Context(), dir))
 	t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dir) })
 	WriteStartupFallbackState(t, dir, host, port, pid, createTime)
 }
