@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -308,6 +309,8 @@ var codexConnectionVars = []string{
 	"PGAPPNAME", "PGCONNECT_TIMEOUT", "PGTZ", "PGOPTIONS", "PGMINPROTOCOLVERSION", "PGMAXPROTOCOLVERSION",
 }
 
+var codexPGEnvName = regexp.MustCompile(`^PG_[A-Za-z0-9_]*$`)
+
 // codexMCPEnv returns what the Codex entry needs to read the archive this shell
 // reads, since Codex starts MCP servers with a short list of variables. It
 // saves the data folder by path and connection settings by name only.
@@ -315,7 +318,7 @@ func codexMCPEnv() (map[string]string, []string, error) {
 	names := slices.Clone(codexConnectionVars)
 	for _, item := range os.Environ() {
 		name, value, _ := strings.Cut(item, "=")
-		if value != "" && strings.HasPrefix(name, "PG_") {
+		if value != "" && codexPGEnvName.MatchString(name) {
 			names = append(names, name)
 		}
 	}

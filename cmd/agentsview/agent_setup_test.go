@@ -319,6 +319,7 @@ func TestAgentSetupForwardsShellVariables(t *testing.T) {
 	t.Setenv("AGENTSVIEW_AUTH_TOKEN", "example-secret")
 	t.Setenv("PGPASSWORD", "example-secret")
 	t.Setenv("PG_PASSWORD", "example-secret")
+	t.Setenv("PG_OTHER-SERVICE", "example-secret")
 	t.Setenv("PGP_PRIVATE_KEY", "example-secret")
 	t.Setenv("AGENTSVIEW_CURSOR_ADMIN_API_KEY", "example-secret")
 	setup := func(wantDir string) []byte {
@@ -340,6 +341,7 @@ func TestAgentSetupForwardsShellVariables(t *testing.T) {
 		assert.Equal(t, map[string]string{"AGENTSVIEW_DATA_DIR": wantDir}, server.Env)
 		assert.Equal(t, []string{"get_memory_status"}, server.EnabledTools)
 		assert.NotContains(t, server.EnvVars, "PGP_PRIVATE_KEY")
+		assert.NotContains(t, server.EnvVars, "PG_OTHER-SERVICE")
 		assert.NotContains(t, server.EnvVars, "AGENTSVIEW_CURSOR_ADMIN_API_KEY")
 		assert.Subset(t, server.EnvVars, []string{"CUSTOM_VAR", "AGENTSVIEW_AUTH_TOKEN", "PGPASSWORD", "PG_PASSWORD"})
 		assert.Subset(t, server.EnvVars, []string{"AGENTSVIEW_EMBEDDINGS_ENDPOINT", "AGENTSVIEW_MEMORY_SERVER"})
