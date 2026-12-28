@@ -19,6 +19,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -93,8 +97,8 @@ func startRestartServeOnEvents(t *testing.T, cfg config.Config, opts serveOption
 		err  error
 	}
 	ready := make(chan published, 1)
-	original := writeDaemonRuntimeWithAuthAndNoSync
-	writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *daemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
+	original := daemonctl.WriteDaemonRuntimeWithAuthAndNoSync
+	daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
 		path, err := original(lifetime, dataDir, host, port, version, browserURL, readOnly, requireAuth, noSync, explicitPort, caddyPID...)
 		select {
 		case ready <- published{fmt.Sprintf("http://%s:%d", host, port), err}:
@@ -102,7 +106,7 @@ func startRestartServeOnEvents(t *testing.T, cfg config.Config, opts serveOption
 		}
 		return path, err
 	}
-	t.Cleanup(func() { writeDaemonRuntimeWithAuthAndNoSync = original })
+	t.Cleanup(func() { daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = original })
 	ctx, cancel := context.WithCancel(t.Context())
 	exited := make(chan struct{})
 	var serveErr error
@@ -135,8 +139,8 @@ func waitRestartEvent(t *testing.T, event <-chan struct{}, exited <-chan struct{
 }
 
 func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
-	isolateServeTestHome(t)
-	cfg := testConfigWithClaudeFixture(t)
+	runtimetest.IsolateServeTestHome(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	cfg.NoSync = true
 	ctx := t.Context()
@@ -177,9 +181,9 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 		{name: "scoped upgrade with incomplete pass", fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			isolateServeTestHome(t)
-			t.Setenv(syncWorkerChildEnvVar, "1")
-			cfg := testConfigWithClaudeFixture(t)
+			runtimetest.IsolateServeTestHome(t)
+			t.Setenv(daemonctl.SyncWorkerChildEnvVar, "1")
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
 			cfg.Host = "127.0.0.1"
 			cfg.EventsCoalesceInterval = 0
@@ -194,14 +198,14 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-			require.Contains(t, db.ScopedDataVersionProviders(scopedUpgradeFixtureVersion, db.CurrentDataVersion()),
+			require.Contains(t, db.ScopedDataVersionProviders(clitest.ScopedUpgradeFixtureVersion, db.CurrentDataVersion()),
 				parser.AgentClaude, "fixture must exercise a scoped upgrade that reparses Claude")
 			conn, err := sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
 			require.NoError(t, err)
 			_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 			require.NoError(t, err)
 			if tc.persisted {
-				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, scopedUpgradeFixtureVersion)
+				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, clitest.ScopedUpgradeFixtureVersion)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
 				require.NoError(t, err)
@@ -209,9 +213,9 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
 				require.Equal(t, db.CurrentDataVersion(), version)
 			} else {
-				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, scopedUpgradeFixtureVersion)
+				_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=?`, clitest.ScopedUpgradeFixtureVersion)
 				require.NoError(t, err)
-				_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, scopedUpgradeFixtureVersion))
+				_, err = conn.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d`, clitest.ScopedUpgradeFixtureVersion))
 				require.NoError(t, err)
 			}
 			require.NoError(t, conn.Close())
@@ -263,7 +267,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			t.Cleanup(func() { runDeferredArchiveTaskFn = prevDeferredTask })
 			// The report pings the daemon record; a missed ping on a slow
 			// runner would skip the live daemon.
-			lengthenRuntimeProbeForTest(t)
+			runtimetest.LengthenRuntimeProbe(t)
 			base, exited := startRestartServeOnEvents(t, cfg, serveOptions{SkipInitialSync: tc.skip})
 			select {
 			case request := <-started:
@@ -356,8 +360,8 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 }
 
 func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
-	isolateServeTestHome(t)
-	cfg := testConfigWithClaudeFixture(t)
+	runtimetest.IsolateServeTestHome(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	cfg.EventsCoalesceInterval = 0
 	writeRestartSession(t, cfg, "visible-seed")
@@ -368,7 +372,7 @@ func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 	// Only the pending key is needed to exercise a worker that reports no changes.
 	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, scopedUpgradeFixtureVersion)
+	_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'`, clitest.ScopedUpgradeFixtureVersion)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	// The archived provider is unavailable on restart, so reconciliation has no source to change.
@@ -419,7 +423,7 @@ func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 		{name: "restart"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			isolateServeTestHome(t)
+			runtimetest.IsolateServeTestHome(t)
 			var cfg config.Config
 			var opts serveOptions
 			releaseWatchers := func() {}
@@ -427,7 +431,7 @@ func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 			var targetEntered <-chan struct{}
 			var releaseTarget func()
 			if tc.firstImport {
-				cfg = testConfigWithClaudeFixture(t)
+				cfg = clitest.ConfigWithClaudeFixture(t)
 				cfg.Host = "127.0.0.1"
 				database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 				require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Agent: "claude", Machine: "local"}))

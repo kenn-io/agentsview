@@ -19,6 +19,11 @@ import (
 	"golang.org/x/term"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -36,7 +41,7 @@ func newFrictionCommand() *cobra.Command {
 			"These summaries suggest patterns; open linked sessions to check what happened.",
 		Example: "  agentsview friction findings --json\n" +
 			"  agentsview friction patterns --json",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -60,7 +65,7 @@ func newFrictionCommand() *cobra.Command {
 
 // resolveFrictionService returns a service that can read the Friction Log.
 func resolveFrictionService(cmd *cobra.Command) (service.FrictionService, func(), error) {
-	svc, cleanup, err := resolveService(cmd)
+	svc, cleanup, err := query.ResolveService(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -88,19 +93,19 @@ func newFrictionRunCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "date"); err != nil {
+			if err := cli.RejectBlankFilters(cmd, "date"); err != nil {
 				return err
 			}
 			if format != "human" && format != "json" {
-				return cliValidationError(errors.New("--format must be human or json"), "")
+				return cli.ValidationError(errors.New("--format must be human or json"), "")
 			}
-			if pgReadRequested(cmd) {
+			if query.PgReadRequested(cmd) {
 				return errors.New("friction run builds digests in the local archive or daemon; --pg is read-only")
 			}
 			// Reject a malformed date before asking or saving anything.
 			if req.Date != "" {
 				if err := review.CheckDateFormat(req.Date); err != nil {
-					return cliValidationError(err, "")
+					return cli.ValidationError(err, "")
 				}
 			}
 			// A dry run writes nothing and JSON output is for scripts.
@@ -160,7 +165,7 @@ type frictionRunReport struct {
 // ask, it first offers to turn on Friction Log where it is off.
 func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]frictionRunReport, error) {
 	if remote, _ := cmd.Flags().GetString("server"); strings.TrimSpace(remote) != "" {
-		token, err := explicitServerToken(cmd)
+		token, err := query.ExplicitServerToken(cmd)
 		if err != nil {
 			return nil, err
 		}
@@ -178,11 +183,11 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := ensureTransportContext(cmd.Context(), &cfg, transportIntentArchiveWrite, 0)
+	tr, err := daemonctl.EnsureTransport(cmd.Context(), &cfg, daemonctl.IntentArchiveWrite, 0)
 	if err != nil {
 		return nil, err
 	}
-	if tr.Mode == transportHTTP {
+	if tr.Mode == daemonctl.TransportHTTP {
 		if ask {
 			if err := offerFrictionOnDaemon(cmd, tr.URL, cfg.AuthToken, req.Date); err != nil {
 				return nil, err
@@ -193,11 +198,11 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 	if err := cfg.Friction.Validate(); err != nil {
 		return nil, err
 	}
-	database, lock, err := openWriteDB(cmd.Context(), cfg)
+	database, lock, err := daemonctl.OpenWriteDB(cmd.Context(), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opening database: %w", err)
 	}
-	defer closeWriteDB(database, lock)
+	defer daemonctl.CloseWriteDB(database, lock)
 	supported := review.Supported(database, database.ReadOnly())
 	if ask && supported && !cfg.Friction.Enabled && req.Date != "" {
 		// Refuse a date that is not complete yet before changing any setting.
@@ -226,7 +231,7 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 		return nil, errors.New("Friction Log is off; set [friction] enabled = true in config.toml") //nolint:staticcheck // ST1005: Friction Log is the feature's name.
 	}
 	if !req.DryRun {
-		engine := sync.NewEngine(cmd.Context(), database, localSyncEngineConfig(cfg))
+		engine := sync.NewEngine(cmd.Context(), database, syncutil.EngineConfig(cfg))
 		defer engine.Close()
 		req.ReviewSession = engine.ReviewFrictionSession
 	}
@@ -243,11 +248,11 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 // frictionAtTerminal reports whether a person can answer a prompt.
 var frictionAtTerminal = func(cmd *cobra.Command) bool {
 	in, ok := cmd.InOrStdin().(*os.File)
-	return ok && term.IsTerminal(int(in.Fd())) && isTerminalWriter(cmd.OutOrStdout())
+	return ok && term.IsTerminal(int(in.Fd())) && cli.IsTerminalWriter(cmd.OutOrStdout())
 }
 
 func confirmFrictionEnable(cmd *cobra.Command) bool {
-	return confirm(cmd.InOrStdin(), cmd.OutOrStdout(), "Turn on Friction Log?")
+	return cli.Confirm(cmd.InOrStdin(), cmd.OutOrStdout(), "Turn on Friction Log?")
 }
 
 func printFrictionOn(cmd *cobra.Command) {
@@ -276,7 +281,7 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 		return fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", ver.JSON200.APIVersion)
 	}
 	if runDate != "" && ver.JSON200.APIVersion < server.FrictionRunDateAPIVersion {
-		return withCLIHint(errors.New("this server is too old to turn on Friction Log for a single date"), "upgrade AgentsView on the server, then try again")
+		return cli.WithHint(errors.New("this server is too old to turn on Friction Log for a single date"), "upgrade AgentsView on the server, then try again")
 	}
 	if !confirmFrictionEnable(cmd) {
 		return nil
@@ -287,7 +292,7 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 	}
 	if before.JSON200 == nil {
 		return fmt.Errorf("identifying the running server: %s",
-			daemonErrorMessage(before.StatusCode, before.Body))
+			vectors.DaemonErrorMessage(before.StatusCode, before.Body))
 	}
 	enabled := apiclient.SettingsUpdateRequestFrictionEnabled(true)
 	body := &apiclient.PutAPIV1SettingsBody{FrictionEnabled: &enabled}
@@ -298,11 +303,11 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 	saved, err := api.PutAPIV1SettingsWithResponse(ctx, &apiclient.PutAPIV1SettingsRequestOptions{Body: body})
 	if saved != nil && saved.StatusCode == http.StatusBadRequest {
 		// The server refused the run date, so nothing was turned on.
-		return errors.New(daemonErrorMessage(saved.StatusCode, saved.Body))
+		return errors.New(vectors.DaemonErrorMessage(saved.StatusCode, saved.Body))
 	}
 	if saved != nil && saved.StatusCode != http.StatusOK {
 		return fmt.Errorf("turning on Friction Log: %s",
-			daemonErrorMessage(saved.StatusCode, saved.Body))
+			vectors.DaemonErrorMessage(saved.StatusCode, saved.Body))
 	}
 	if err != nil {
 		return fmt.Errorf("turning on Friction Log: %w; Friction Log may be on but not running yet, so run this command again to finish", err)
@@ -311,12 +316,12 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 	// error status from the server ends the command here.
 	restarted, _ := api.PostAPIV1DaemonRestartWithResponse(ctx)
 	if restarted != nil && restarted.StatusCode >= http.StatusBadRequest {
-		return frictionNotRestarted(daemonErrorMessage(restarted.StatusCode, restarted.Body))
+		return frictionNotRestarted(vectors.DaemonErrorMessage(restarted.StatusCode, restarted.Body))
 	}
 	printFrictionOn(cmd)
 	progressTicker := time.NewTicker(5 * time.Second)
 	defer progressTicker.Stop()
-	return waitForFrictionRestart(ctx, api, before.JSON200.InstanceID.String(), backgroundAutoStartReadyTimeout, progressTicker.C, cmd.ErrOrStderr())
+	return waitForFrictionRestart(ctx, api, before.JSON200.InstanceID.String(), daemonctl.BackgroundAutoStartReadyTimeout, progressTicker.C, cmd.ErrOrStderr())
 }
 
 func waitForFrictionRestart(ctx context.Context, api *apiclient.Client, beforeID string, timeout time.Duration, progressCh <-chan time.Time, out io.Writer) error {
@@ -410,7 +415,7 @@ func frictionPendingNote(pending int) string {
 func frictionRunError(status int, body []byte) error {
 	err := fmt.Errorf("friction run: HTTP %d: %s", status, frictionRunErrorText(body))
 	if status >= http.StatusInternalServerError {
-		return withCLIHint(err, "check the server's log on the host serving this archive")
+		return cli.WithHint(err, "check the server's log on the host serving this archive")
 	}
 	return err
 }
@@ -476,7 +481,7 @@ func newFrictionDigestCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "md" && format != "json" {
-				return cliValidationError(errors.New("--format must be md or json"), "")
+				return cli.ValidationError(errors.New("--format must be md or json"), "")
 			}
 			if date != "" && (from != "" || to != "") {
 				return errors.New("--date cannot be combined with --from/--to")
@@ -543,7 +548,7 @@ func newFrictionFindingsCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
-				return cliValidationError(errors.New("--format must be table or json"), "")
+				return cli.ValidationError(errors.New("--format must be table or json"), "")
 			}
 			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {
@@ -581,7 +586,7 @@ func newFrictionPatternsCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
-				return cliValidationError(errors.New("--format must be table or json"), "")
+				return cli.ValidationError(errors.New("--format must be table or json"), "")
 			}
 			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {
@@ -622,8 +627,8 @@ func printFrictionFindings(w io.Writer, page *service.FrictionFindingPage) error
 			retry = fmt.Sprintf("%d:%d", f.Retry.MessageOrdinal, f.Retry.CallIndex)
 		}
 		rows = append(rows, []string{
-			sanitizeTerminal(f.SessionID), msg, retry,
-			sanitizeTerminal(f.Kind), sanitizeTerminal(f.Detector), sanitizeTerminal(f.Title),
+			cli.SanitizeTerminal(f.SessionID), msg, retry,
+			cli.SanitizeTerminal(f.Kind), cli.SanitizeTerminal(f.Detector), cli.SanitizeTerminal(f.Title),
 		})
 	}
 	if err := termtext.WriteTable(w, rows); err != nil {

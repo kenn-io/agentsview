@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -244,7 +245,7 @@ func TestRunScheduledSyncPassLogsLifecycle(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			logs := captureLogOutput(t)
+			logs := clitest.CaptureLogOutput(t)
 			engine := &fakeScheduledEngine{err: tc.err}
 			runScheduledSyncPass(t.Context(), engine,
 				[]scheduledReconcileTarget{{

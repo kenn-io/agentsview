@@ -13,6 +13,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 )
 
 // Isolate direct-exit handlers so the parent can observe whether they pass
@@ -27,7 +31,7 @@ func TestLegacyRecoveryProcess(t *testing.T) {
 			os.Args = append([]string{os.Args[0]}, args...)
 			err := executeCLIWithLegacyFlagCompat(args, os.Stdout, os.Stderr)
 			if err != nil {
-				os.Exit(reportCLIError(err, os.Stderr))
+				os.Exit(cli.ReportError(err, os.Stderr))
 			}
 			os.Exit(0)
 		}
@@ -54,11 +58,11 @@ func legacyRecoveryProcess(t *testing.T, args ...string) (int, string, string) {
 
 func legacyRecoveryEnv(t *testing.T) string {
 	t.Helper()
-	clearConfiguredAgentEnvVars(t)
-	isolateDirectCLISources(t)
+	clitest.ClearConfiguredAgentEnvVars(t)
+	clitest.IsolateDirectCLISources(t)
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	return newAgentDataDir(t)
+	return clitest.NewAgentDataDir(t)
 }
 
 func TestLegacyUsageMissingSessionRecovery(t *testing.T) {
@@ -92,9 +96,9 @@ func TestLegacyUsageNoDataKeepsSilentExit(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/sessions/codex:empty":
-			writeJSONResponse(w, `{"id":"codex:empty","agent":"codex"}`)
+			clitest.WriteJSONResponse(w, `{"id":"codex:empty","agent":"codex"}`)
 		case "/api/v1/sessions/codex:empty/usage":
-			writeJSONResponse(w, `{"session_id":"codex:empty","agent":"codex","has_token_data":false,"has_cost":false,"models":[],"unpriced_models":[]}`)
+			clitest.WriteJSONResponse(w, `{"session_id":"codex:empty","agent":"codex","has_token_data":false,"has_cost":false,"models":[],"unpriced_models":[]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -118,9 +122,9 @@ func TestLegacyUsageBatchKeepsPerIDExitCodes(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/sessions/codex:empty", "/api/v1/sessions/codex:failed":
-			writeJSONResponse(w, `{"id":"`+strings.TrimPrefix(r.URL.Path, "/api/v1/sessions/")+`","agent":"codex"}`)
+			clitest.WriteJSONResponse(w, `{"id":"`+strings.TrimPrefix(r.URL.Path, "/api/v1/sessions/")+`","agent":"codex"}`)
 		case "/api/v1/sessions/codex:empty/usage":
-			writeJSONResponse(w, `{"session_id":"codex:empty","agent":"codex","has_token_data":false,"has_cost":false,"models":[],"unpriced_models":[]}`)
+			clitest.WriteJSONResponse(w, `{"session_id":"codex:empty","agent":"codex","has_token_data":false,"has_cost":false,"models":[],"unpriced_models":[]}`)
 		case "/api/v1/sessions/codex:failed/usage":
 			http.Error(w, "usage unavailable", http.StatusInternalServerError)
 		default:
@@ -134,7 +138,7 @@ func TestLegacyUsageBatchKeepsPerIDExitCodes(t *testing.T) {
 	)
 	assert.Zero(t, code)
 	assert.Empty(t, stderr)
-	var document sessionUsageBatchOutput
+	var document query.SessionUsageBatchOutput
 	require.NoError(t, json.Unmarshal([]byte(stdout), &document), stdout)
 	require.Len(t, document.Results, 3)
 	assert.Equal(t, "codex:missing", document.Results[0].RequestedID)
@@ -150,14 +154,14 @@ func TestLegacyUsageBatchKeepsPerIDExitCodes(t *testing.T) {
 
 func TestLegacyHealthMissingSessionRecovery(t *testing.T) {
 	dataDir := legacyRecoveryEnv(t)
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/session-ids/resolve" {
-			writeJSONResponse(w, `{"ids":[]}`)
+			clitest.WriteJSONResponse(w, `{"ids":[]}`)
 			return
 		}
 		http.NotFound(w, r)
 	})
-	registerTestRuntime(t, dataDir, ts.URL, false)
+	runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, false)
 	code, stdout, stderr := legacyRecoveryProcess(t,
 		"health", "codex:missing", "--json",
 	)
@@ -171,23 +175,23 @@ func TestLegacyHealthMissingSessionRecovery(t *testing.T) {
 
 func TestLegacyCommandsUseCommandOutput(t *testing.T) {
 	dataDir := legacyRecoveryEnv(t)
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/usage/summary/stream":
-			writeUsageStreamResponse(t, w, r, `{"daily":[],"totals":{}}`)
+			clitest.WriteUsageStreamResponse(t, w, r, `{"daily":[],"totals":{}}`)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/usage/"):
-			writeJSONResponse(w, `{"daily":[],"totals":{}}`)
+			clitest.WriteJSONResponse(w, `{"daily":[],"totals":{}}`)
 		case r.URL.Path == "/api/v1/sync":
-			writeJSONResponse(w, `{}`)
+			clitest.WriteJSONResponse(w, `{}`)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/activity/"):
-			writeJSONResponse(w, `{}`)
+			clitest.WriteJSONResponse(w, `{}`)
 		case r.URL.Path == "/api/v1/sessions":
-			writeJSONResponse(w, `{"sessions":[],"total":0}`)
+			clitest.WriteJSONResponse(w, `{"sessions":[],"total":0}`)
 		default:
 			http.NotFound(w, r)
 		}
 	})
-	registerTestRuntime(t, dataDir, ts.URL, false)
+	runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, false)
 	for _, args := range [][]string{
 		{"usage", "daily", "--timezone", "UTC"},
 		{"usage", "statusline"},
@@ -199,7 +203,7 @@ func TestLegacyCommandsUseCommandOutput(t *testing.T) {
 			root.SetArgs(append(args, "--json"))
 			var output bytes.Buffer
 			root.SetOut(&output)
-			stdout := captureStdout(t, func() { require.NoError(t, root.Execute()) })
+			stdout := clitest.CaptureStdout(t, func() { require.NoError(t, root.Execute()) })
 			assert.Empty(t, stdout, "commands must honor their configured output writer")
 			var document any
 			require.NoError(t, json.Unmarshal(output.Bytes(), &document), output.String())
@@ -215,7 +219,7 @@ func TestLegacySelectionValidationBeforeTransport(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(ts.Close)
-	registerTestRuntime(t, dataDir, ts.URL, false)
+	runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, false)
 	for _, tc := range []struct {
 		name    string
 		args    []string

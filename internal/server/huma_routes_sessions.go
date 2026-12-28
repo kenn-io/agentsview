@@ -548,7 +548,7 @@ func (s *Server) humaGetMessages(
 
 // splitTrimmedNonEmpty splits s on commas, trims surrounding whitespace from
 // each part, and drops empty parts. This matches the CLI's `session search
-// --in` convention (cmd/agentsview/session_search.go) so a trailing or
+// --in` convention (internal/cli/query/session_search.go) so a trailing or
 // doubled comma (e.g. "user,") narrows the filter by one intended value
 // instead of silently adding a spurious "" element that matches nothing.
 func splitTrimmedNonEmpty(s string) []string {

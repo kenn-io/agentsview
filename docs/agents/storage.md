@@ -517,9 +517,9 @@ archived size) stopped inside the tail message or trailing `tool_result` line
 sides under the active `archive_content` policy (`transcripts` or `usage`)
 without modifying the candidate, and allow `web_search_requests <= archived`
 because response-wide search counts come from later `tool_result` lines.
-Complete edits (`IsTruncated` false), diverged prefixes, valid branch changes,
-longer parses, and equal-length parses whose file grew replace the archive as
-usual.
+Complete edits with messages (`IsTruncated` false), diverged prefixes, valid
+branch changes, longer parses, and equal-length parses whose file grew replace
+the archive as usual.
 
 Preserving a truncated rewrite marks the live archived session stale
 (`data_version` below current) without modifying its messages, search index, or
@@ -530,6 +530,21 @@ Incremental appends also decline and force a full replacing parse whenever a
 stored session has `is_truncated` set, because a truncated full parse records
 the raw file size including its unfinished final line. While a Claude parse
 reports truncation, omitted fork branches are not tombstoned as source-missing.
+
+### Emptied transcripts
+
+Keep archived messages when a transcript parses to no messages, even if the
+file grew. Count withdrawn messages as present. Factory and CodeBuddy allow
+empty replacements. Honor Grok summaries, Junie history edits, and Tau's
+selection of an empty branch.
+Honor explicit rollbacks in the Hermes and Augure Desktop databases.
+
+On refill, Claude and Codex can replace the saved transcript. Gemini, Pi, and
+OMP append only messages beyond the saved message count; new messages up to
+that count aren't shown by that append. A local Codex fork
+keeps its own messages after removing parent replay. If the fork header
+survives, saved messages can remain alongside new ones. A zero-byte file
+loses that header, so a refill can replace the saved messages.
 
 ### Compacted sources
 
@@ -903,7 +918,7 @@ their backend.
 1. Regenerate the OpenAPI document and clients with
    `cd frontend && bun run generate:api`, then add the backend's generated
    daemon operation to `replicaPushOperations` in
-   `cmd/agentsview/daemon_push.go`. The daemon route `/api/v1/push/<name>`
+   `internal/cli/query/daemon_push.go`. The daemon route `/api/v1/push/<name>`
    comes from the registry; `internal/server` needs no change.
    `TestReplicaBackendsHaveDaemonPushOperations` fails until the entry exists.
 1. Add tests: a `Backend` unit test for target mapping (no database), the
@@ -928,11 +943,11 @@ The push side needs no new interface: `storage.PusherOptions.VectorSource` is
 non-nil when the archive has an active generation and the target accepts vectors
 (`push_vectors`), and the pusher replicates what the export hands it.
 
-`cmd/agentsview/replica_vector_search.go` is the one serve-side gate. It runs
-for every replica in `prepareReplicaServeImpl` and on the CLI direct-read path,
-handles usage-only archives, `[vector]` disabled, fingerprint lookup, encoder
-construction, and the miss notice, then installs the searcher. A replica that
-implements neither interface gets a plain unsupported reason. PostgreSQL
+`internal/cli/vectors/replica_vector_search.go` is the one serve-side gate. It
+runs for every replica in `prepareReplicaServeImpl` and on the CLI direct-read
+path, handles usage-only archives, `[vector]` disabled, fingerprint lookup,
+encoder construction, and the miss notice, then installs the searcher. A replica
+that implements neither interface gets a plain unsupported reason. PostgreSQL
 (`internal/postgres/backend.go`, `vector_search.go`) and ClickHouse
 (`internal/clickhouse/backend.go`, `vector_search.go`, `vector_push.go`) are the
 two implementations; `internal/backendcontract` asserts both.

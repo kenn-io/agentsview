@@ -17,6 +17,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -26,11 +30,11 @@ import (
 
 // openTestWriteDB opens a writable DB and acquires the write-owner lock for cfg,
 // cleaning both up at test end.
-func openTestWriteDB(t *testing.T, cfg config.Config) (*db.DB, *writeOwnerLock) {
+func openTestWriteDB(t *testing.T, cfg config.Config) (*db.DB, *runtimestate.WriteOwnerLock) {
 	t.Helper()
-	database, lock, err := openWriteDB(t.Context(), cfg)
+	database, lock, err := daemonctl.OpenWriteDB(t.Context(), cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { closeWriteDB(database, lock) })
+	t.Cleanup(func() { daemonctl.CloseWriteDB(database, lock) })
 	return database, lock
 }
 
@@ -42,27 +46,6 @@ func writeOneSession(ctx context.Context, database *db.DB) error {
 		Machine: "local",
 		Agent:   "claude",
 	})
-}
-
-// assertWriteOwnerLockHeld verifies the write-owner flock for dataDir is held
-// by probing a competing acquisition, which must fail while the lock is held.
-func assertWriteOwnerLockHeld(t *testing.T, dataDir, msg string) {
-	t.Helper()
-	probe, err := tryAcquireWriteOwnerLock(dataDir)
-	if err == nil {
-		require.NoError(t, probe.Close())
-	}
-	var held writeOwnerLockHeldError
-	assert.ErrorAs(t, err, &held, msg)
-}
-
-// requireWriteOwnerLockReleased verifies the write-owner flock for dataDir is
-// free by acquiring and immediately releasing a probe lock.
-func requireWriteOwnerLockReleased(t *testing.T, dataDir, msg string) {
-	t.Helper()
-	probe, err := tryAcquireWriteOwnerLock(dataDir)
-	require.NoError(t, err, msg)
-	require.NoError(t, probe.Close())
 }
 
 // stubLaunchSyncWorker swaps the launchSyncWorker seam for a test double and
@@ -98,7 +81,7 @@ func stubCloseWriterFailure(t *testing.T) func() {
 func TestRunWorkerWritePassRecoversWriterWhenCloseFails(t *testing.T) {
 	for _, mode := range []string{"audit", "resync build"} {
 		t.Run(mode, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 			defer engine.Close()
@@ -126,14 +109,14 @@ func TestRunWorkerWritePassRecoversWriterWhenCloseFails(t *testing.T) {
 			}
 			require.ErrorContains(t, err, "close writer for "+mode)
 			assert.Zero(t, calls)
-			assertWriteOwnerLockHeld(t, cfg.DataDir, "failed close must keep ownership")
+			runtimetest.AssertWriteOwnerLockHeld(t, cfg.DataDir, "failed close must keep ownership")
 			assert.NoError(t, writeOneSession(t.Context(), database), "writes must recover without restart")
 		})
 	}
 }
 
 func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	defer engine.Close()
@@ -143,7 +126,7 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 	) (workerResult, error) {
 		mode := request.Mode
 		assert.Equal(t, "audit", mode)
-		requireWriteOwnerLockReleased(t, cfg.DataDir, "flock released before spawn")
+		runtimetest.RequireWriteOwnerLockReleased(t, cfg.DataDir, "flock released before spawn")
 		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
 	})
 	defer restore()
@@ -153,20 +136,20 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "ok", result.Status)
-	assertWriteOwnerLockHeld(t, cfg.DataDir, "flock reacquired after the worker")
+	runtimetest.AssertWriteOwnerLockHeld(t, cfg.DataDir, "flock reacquired after the worker")
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened")
 }
 
-func scopedConversationArchive(t *testing.T) (config.Config, *db.DB, *writeOwnerLock) {
+func scopedConversationArchive(t *testing.T) (config.Config, *db.DB, *runtimestate.WriteOwnerLock) {
 	t.Helper()
-	cfg := testConfigWithClaudeFixture(t)
-	cfg.DataDir = testDataDir(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	cfg.DataDir = clitest.DataDir(t)
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
 	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	require.NoError(t, seed.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	require.NoError(t, seed.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
 	require.NoError(t, seed.Close())
-	promoteScopedUpgradeForTest(t, cfg.DBPath)
+	clitest.PromoteScopedUpgrade(t, cfg.DBPath)
 	database, lock := openTestWriteDB(t, cfg)
 	return cfg, database, lock
 }
@@ -234,7 +217,7 @@ func TestConversationExportDuringScopedWorkerHandoff(t *testing.T) {
 // skip-cache reload before the pass's exclusive section returns. A reload
 // after unlocking could let a queued watcher persist stale entries again.
 func TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	hashKey := filepath.Join(t.TempDir(), "session.jsonl") + "?source_hash=unchanged"
 	require.NoError(t, database.ReplaceSkippedFiles(t.Context(), map[string]int64{hashKey: 123}))
@@ -276,7 +259,7 @@ func TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock(t *testing.T) {
 // skip state (which may be ahead of the last persisted snapshot) must be kept
 // rather than clobbered by a reload.
 func TestRunWorkerWritePassKeepsSkipCacheOnSpawnFailure(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	hashKey := filepath.Join(t.TempDir(), "session.jsonl") + "?source_hash=unchanged"
 	require.NoError(t, database.ReplaceSkippedFiles(t.Context(), map[string]int64{hashKey: 123}))
@@ -304,7 +287,7 @@ func TestRunWorkerWritePassKeepsSkipCacheOnSpawnFailure(t *testing.T) {
 }
 
 func TestRunWorkerWritePassReacquiresOnWorkerFailure(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	defer engine.Close()
@@ -323,14 +306,14 @@ func TestRunWorkerWritePassReacquiresOnWorkerFailure(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, workerErr, "worker error must propagate")
 	assert.Equal(t, "failed", result.Status)
-	assertWriteOwnerLockHeld(t, cfg.DataDir,
+	runtimetest.AssertWriteOwnerLockHeld(t, cfg.DataDir,
 		"flock reacquired even after worker failure")
 	assert.NoError(t, writeOneSession(t.Context(), database),
 		"writer reopened even after worker failure")
 }
 
 func TestRunWorkerWritePassRetriesReacquireUntilLockFree(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	defer engine.Close()
@@ -344,7 +327,7 @@ func TestRunWorkerWritePassRetriesReacquireUntilLockFree(t *testing.T) {
 
 	retrying := make(chan struct{}, 1)
 	originalLog := log.Writer()
-	log.SetOutput(observedOutput{Writer: originalLog, observe: func(p []byte) {
+	log.SetOutput(clitest.ObservedOutput{Writer: originalLog, Observe: func(p []byte) {
 		if bytes.Contains(p, []byte("reacquire write lock after")) {
 			select {
 			case retrying <- struct{}{}:
@@ -360,7 +343,7 @@ func TestRunWorkerWritePassRetriesReacquireUntilLockFree(t *testing.T) {
 		// The daemon released the flock for the pass; a contender grabs it and
 		// holds it until the first reacquire failure is observed, then releases
 		// so the retry loop must recover instead of stranding the writer.
-		contender, err := tryAcquireWriteOwnerLock(cfg.DataDir)
+		contender, err := runtimestate.TryAcquireWriteOwnerLock(cfg.DataDir)
 		require.NoError(t, err, "contender takes the freed lock")
 		go func() {
 			<-retrying
@@ -376,7 +359,7 @@ func TestRunWorkerWritePassRetriesReacquireUntilLockFree(t *testing.T) {
 	require.NoError(t, err, "pass recovers once the contender releases the lock")
 	require.NoError(t, <-closeErr, "contender released the lock cleanly")
 	assert.Equal(t, "ok", result.Status)
-	assertWriteOwnerLockHeld(t, cfg.DataDir, "flock eventually reacquired")
+	runtimetest.AssertWriteOwnerLockHeld(t, cfg.DataDir, "flock eventually reacquired")
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened after recovery")
 }
 
@@ -385,9 +368,9 @@ func TestRunWorkerWritePassRetriesReacquireUntilLockFree(t *testing.T) {
 // caller, last-sync state feeds /sync/status, startup is reconciled, and the
 // "sync" event is emitted for subscribers.
 func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
-	em := &scopedEmitter{scopes: make(chan string, 4)}
+	em := &clitest.ScopedEmitter{Scopes: make(chan string, 4)}
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Emitter: em})
 	defer engine.Close()
 
@@ -423,9 +406,9 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 		"last-sync state must reflect the worker-backed pass")
 	assert.Equal(t, stats, engine.LastSyncStats())
 	assert.True(t, engine.StartupReconciled())
-	require.Len(t, em.scopes, 2)
-	assert.Equal(t, "sessions", <-em.scopes)
-	assert.Equal(t, "sync", <-em.scopes)
+	require.Len(t, em.Scopes, 2)
+	assert.Equal(t, "sessions", <-em.Scopes)
+	assert.Equal(t, "sync", <-em.Scopes)
 }
 
 func TestRunForegroundWorkerSyncPassRejectsBusyEngineBeforeWorkerLaunch(
@@ -474,7 +457,7 @@ func TestRunForegroundWorkerSyncPassRejectsBusyEngineBeforeWorkerLaunch(
 func TestRunForegroundWorkerSyncPassPublishesAndClearsWorkerProgress(
 	t *testing.T,
 ) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	t.Cleanup(engine.Close)
@@ -543,11 +526,11 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 		{name: "explicit full on current archive", full: true, launch: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 			require.NoError(t, seed.Close())
 			if tc.stale {
-				markArchiveStale(t, cfg.DBPath)
+				clitest.MarkArchiveStale(t, cfg.DBPath)
 			}
 			database, _ := openTestWriteDB(t, cfg)
 			engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -576,13 +559,13 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 func TestStartupRebuildFailurePassesStartupAndReleasesWriter(t *testing.T) {
 	for _, outcome := range []string{"failed", "aborted", "unlaunchable"} {
 		t.Run(outcome, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			cfg.Host = "127.0.0.1"
 			seed, err := db.Open(t.Context(), cfg.DBPath)
 			require.NoError(t, err)
 			dbtest.SeedSessionWithMessages(t, seed, "retained", "project", []db.Message{dbtest.UserMsg("retained", 0, "retained transcript")})
 			require.NoError(t, seed.Close())
-			markArchiveStale(t, cfg.DBPath)
+			clitest.MarkArchiveStale(t, cfg.DBPath)
 			database, _ := openTestWriteDB(t, cfg)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{DeferStartupMaintenance: true})
 			t.Cleanup(engine.Close)
@@ -632,7 +615,7 @@ func TestStartupRebuildFailurePassesStartupAndReleasesWriter(t *testing.T) {
 }
 
 func TestRunWorkerResyncBuildPublishesAndClearsWorkerProgress(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, _ := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	t.Cleanup(engine.Close)
@@ -748,7 +731,7 @@ func TestRunWorkerSyncPassNoWorkerRecordsNothing(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
 			reconciled := make(chan error, 1)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -767,7 +750,7 @@ func TestRunWorkerSyncPassNoWorkerRecordsNothing(t *testing.T) {
 			if tt.failRelease {
 				// A nil inner flock makes Release fail after the writer close
 				// succeeded; the daemon's real flock stays held throughout.
-				passLock = &writeOwnerLock{}
+				passLock = &runtimestate.WriteOwnerLock{}
 			}
 			restoreLaunch := stubLaunchSyncWorker(t, func(
 				context.Context, config.Config, syncWorkerRequest, func(workerLine),
@@ -805,7 +788,7 @@ func TestRunWorkerSyncPassNoWorkerRecordsNothing(t *testing.T) {
 					"callback fired with: %v", cbErr)
 			default:
 			}
-			assertWriteOwnerLockHeld(t, cfg.DataDir,
+			runtimetest.AssertWriteOwnerLockHeld(t, cfg.DataDir,
 				"the daemon must keep write ownership across the failed pass")
 			require.NoError(t, writeOneSession(t.Context(), database),
 				"writes must recover without a daemon restart")
@@ -844,10 +827,10 @@ func TestRunWorkerSyncPassNoWorkerRecordsNothing(t *testing.T) {
 // true, last-sync stats carry the aborted pass, and the startup attempt is
 // acknowledged (with its error) rather than re-run.
 func TestRunWorkerSyncPassWorkerFailureStillRecords(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	reconciled := make(chan error, 1)
-	em := &scopedEmitter{scopes: make(chan string, 2)}
+	em := &clitest.ScopedEmitter{Scopes: make(chan string, 2)}
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		Emitter: em,
 		OnStartupReconciled: func(_ sync.SyncStats, err error) {
@@ -874,9 +857,9 @@ func TestRunWorkerSyncPassWorkerFailureStillRecords(t *testing.T) {
 		"an incomplete worker pass must surface as aborted stats")
 	assert.Equal(t, stats, engine.LastSyncStats(),
 		"the failed pass must reach last-sync bookkeeping")
-	require.Len(t, em.scopes, 2)
-	assert.Equal(t, "sessions", <-em.scopes)
-	assert.Equal(t, "sync", <-em.scopes)
+	require.Len(t, em.Scopes, 2)
+	assert.Equal(t, "sessions", <-em.Scopes)
+	assert.Equal(t, "sync", <-em.Scopes)
 	select {
 	case cbErr := <-reconciled:
 		require.ErrorIs(t, cbErr, workerErr,
@@ -927,7 +910,7 @@ func TestWorkerNeverRanClassifiesFallbackErrors(t *testing.T) {
 // and the deferred pass rechecks the gate while holding it, so exactly one
 // archive-scale worker runs.
 func TestRunWorkerSyncPassLockHeldRecheckSkipsDuplicate(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	defer engine.Close()
@@ -983,12 +966,12 @@ func TestRunWorkerSyncPassLockHeldRecheckSkipsDuplicate(t *testing.T) {
 		"the deferred pass must skip after the foreground pass reconciled startup")
 	assert.Empty(t, launches,
 		"exactly one archive-scale worker may launch across the race")
-	assertWriteOwnerLockHeld(t, cfg.DataDir, "flock restored after both passes")
+	runtimetest.AssertWriteOwnerLockHeld(t, cfg.DataDir, "flock restored after both passes")
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer restored after both passes")
 }
 
 func TestRunWorkerWritePassRecoversLockAfterRequestCancel(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	defer engine.Close()
@@ -1003,7 +986,7 @@ func TestRunWorkerWritePassRecoversLockAfterRequestCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	retrying := make(chan struct{}, 1)
 	originalLog := log.Writer()
-	log.SetOutput(observedOutput{Writer: originalLog, observe: func(p []byte) {
+	log.SetOutput(clitest.ObservedOutput{Writer: originalLog, Observe: func(p []byte) {
 		if bytes.Contains(p, []byte("reacquire write lock after")) {
 			select {
 			case retrying <- struct{}{}:
@@ -1018,7 +1001,7 @@ func TestRunWorkerWritePassRecoversLockAfterRequestCancel(t *testing.T) {
 	) (workerResult, error) {
 		// The client disconnects mid-pass while a contender briefly holds the
 		// freed lock: recovery must still reacquire and reopen the writer.
-		contender, err := tryAcquireWriteOwnerLock(cfg.DataDir)
+		contender, err := runtimestate.TryAcquireWriteOwnerLock(cfg.DataDir)
 		require.NoError(t, err, "contender takes the freed lock")
 		cancel()
 		go func() {
@@ -1036,14 +1019,14 @@ func TestRunWorkerWritePassRecoversLockAfterRequestCancel(t *testing.T) {
 		"recovery must survive request cancellation during contention")
 	require.NoError(t, <-closeErr, "contender released the lock cleanly")
 	assert.Equal(t, "ok", result.Status)
-	assertWriteOwnerLockHeld(t, cfg.DataDir,
+	runtimetest.AssertWriteOwnerLockHeld(t, cfg.DataDir,
 		"flock reacquired despite cancelled request")
 	assert.NoError(t, writeOneSession(t.Context(), database),
 		"writer reopened despite cancelled request")
 }
 
 func TestReacquireWriteOwnerLockStopsOnContextCancel(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	_, lock := openTestWriteDB(t, cfg)
 	require.NoError(t, lock.Release())
 
@@ -1052,7 +1035,7 @@ func TestReacquireWriteOwnerLockStopsOnContextCancel(t *testing.T) {
 	defer func() { reacquireBackoffInitial = prevInitial }()
 
 	// A contender holds the lock so every reacquire attempt fails.
-	contender, err := tryAcquireWriteOwnerLock(cfg.DataDir)
+	contender, err := runtimestate.TryAcquireWriteOwnerLock(cfg.DataDir)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, contender.Close()) }()
 
@@ -1129,7 +1112,7 @@ func TestReadWorkerResultRequiresExactlyOneResult(t *testing.T) {
 }
 
 func TestWorkerHandoffRetainsLinksWhenWorkerCannotStartSync(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	defer engine.Close()
@@ -1214,20 +1197,20 @@ func TestCollectWorkerResultOversizedLineDoesNotDeadlock(t *testing.T) {
 }
 
 func TestSyncWorkerAcquiresWriteLockWhenDaemonYielded(t *testing.T) {
-	dataDir, cfg := writeDBConfigForTest(t)
-	t.Setenv(syncWorkerChildEnvVar, "1")
-	_, err := WriteDaemonRuntime(dataDir, "127.0.0.1", 9, "test", false)
+	dataDir, cfg := clitest.WriteDBConfig(t)
+	t.Setenv(daemonctl.SyncWorkerChildEnvVar, "1")
+	_, err := runtimestate.WriteDaemonRuntime(dataDir, "127.0.0.1", 9, "test", false)
 	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dataDir) })
+	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dataDir) })
 
 	// The daemon lives but has yielded: writer closed, write lock free.
 	database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 	require.NoError(t, err,
 		"worker must acquire while a yielded daemon still lives")
-	closeWriteDB(database, lock)
+	daemonctl.CloseWriteDB(database, lock)
 }
 
-// A sync-worker pass tears down through closeWriteDB (see
+// A sync-worker pass tears down through CloseWriteDB (see
 // runSyncWorkerStartup): when the database close fails because a connection
 // never drained, the write-owner flock must be retained — releasing it would
 // let another process acquire writer ownership alongside the surviving
@@ -1235,7 +1218,7 @@ func TestSyncWorkerAcquiresWriteLockWhenDaemonYielded(t *testing.T) {
 func TestSyncWorkerTeardownKeepsWriteOwnerLockWhenCloseFails(t *testing.T) {
 	restore := db.SetCloseDrainTimeoutForTest(100 * time.Millisecond)
 	defer restore()
-	_, cfg := writeDBConfigForTest(t)
+	_, cfg := clitest.WriteDBConfig(t)
 
 	database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 	require.NoError(t, err)
@@ -1244,24 +1227,24 @@ func TestSyncWorkerTeardownKeepsWriteOwnerLockWhenCloseFails(t *testing.T) {
 	require.NoError(t, err, "hold a reader connection so Close cannot drain")
 	defer rows.Close()
 
-	closeWriteDB(database, lock)
-	assertWriteOwnerLockHeld(t, cfg.DataDir,
+	daemonctl.CloseWriteDB(database, lock)
+	runtimetest.AssertWriteOwnerLockHeld(t, cfg.DataDir,
 		"a failed database close must retain the write-owner flock")
 
 	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
-	closeWriteDB(database, lock)
-	requireWriteOwnerLockReleased(t, cfg.DataDir,
+	daemonctl.CloseWriteDB(database, lock)
+	runtimetest.RequireWriteOwnerLockReleased(t, cfg.DataDir,
 		"a successful close after the connection drains releases the flock")
 }
 
 func TestSyncWorkerRefusedWhenDaemonHoldsWriteLock(t *testing.T) {
-	dataDir, cfg := writeDBConfigForTest(t)
-	t.Setenv(syncWorkerChildEnvVar, "1")
-	_, err := WriteDaemonRuntime(dataDir, "127.0.0.1", 9, "test", false)
+	dataDir, cfg := clitest.WriteDBConfig(t)
+	t.Setenv(daemonctl.SyncWorkerChildEnvVar, "1")
+	_, err := runtimestate.WriteDaemonRuntime(dataDir, "127.0.0.1", 9, "test", false)
 	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dataDir) })
-	holdWriteOwnerLockForTest(t, dataDir) // daemon has NOT yielded the flock
+	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dataDir) })
+	runtimetest.HoldWriteOwnerLock(t, dataDir) // daemon has NOT yielded the flock
 
 	_, _, err = openWorkerWriteDB(t.Context(), cfg, nil)
 	require.Error(t, err,
@@ -1310,7 +1293,7 @@ func TestRestoreArchiveAccessStopsOnContextCancel(t *testing.T) {
 // request cancellation but stops at daemon shutdown, so a held-forever lock
 // cannot block exit while the pass holds the engine's exclusive sync lock.
 func TestRunWorkerWritePassShutdownStopsPersistentRecovery(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	defer engine.Close()
@@ -1324,13 +1307,13 @@ func TestRunWorkerWritePassShutdownStopsPersistentRecovery(t *testing.T) {
 
 	daemonCtx, shutdown := context.WithCancel(t.Context())
 	defer shutdown()
-	var contender *writeOwnerLock
+	var contender *runtimestate.WriteOwnerLock
 	restore := stubLaunchSyncWorker(t, func(
 		_ context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine),
 	) (workerResult, error) {
 		// A contender takes the freed lock and never releases it, then the
 		// daemon shuts down while reacquisition is retrying.
-		taken, err := tryAcquireWriteOwnerLock(cfg.DataDir)
+		taken, err := runtimestate.TryAcquireWriteOwnerLock(cfg.DataDir)
 		require.NoError(t, err, "contender takes the freed lock")
 		contender = taken
 		shutdown()
@@ -1368,7 +1351,7 @@ func TestRunWorkerWritePassShutdownStopsPersistentRecovery(t *testing.T) {
 func TestRunWorkerResyncBuildDropsTombstonesWhenSwapFailsBeforeInstall(
 	t *testing.T,
 ) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, _ := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 	defer engine.Close()
@@ -1404,9 +1387,9 @@ func TestRunWorkerResyncBuildDropsTombstonesWhenSwapFailsBeforeInstall(
 }
 
 func TestWorkerResyncNotifiesInstalledRepairAfterCancellation(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, _ := openTestWriteDB(t, cfg)
-	em := &scopedEmitter{scopes: make(chan string, 8)}
+	em := &clitest.ScopedEmitter{Scopes: make(chan string, 8)}
 	engineCfg := workerEngineConfig(cfg)
 	engineCfg.Emitter = em
 	engine := sync.NewEngine(t.Context(), database, engineCfg)
@@ -1422,8 +1405,8 @@ func TestWorkerResyncNotifiesInstalledRepairAfterCancellation(t *testing.T) {
 	before, err := database.GetSession(t.Context(), "session0")
 	require.NoError(t, err)
 	require.Nil(t, before.ParentSessionID)
-	for len(em.scopes) > 0 {
-		<-em.scopes
+	for len(em.Scopes) > 0 {
+		<-em.Scopes
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1451,12 +1434,12 @@ func TestWorkerResyncNotifiesInstalledRepairAfterCancellation(t *testing.T) {
 	after, err := database.GetSession(t.Context(), "session0")
 	require.NoError(t, err)
 	require.Equal(t, new("archived-parent"), after.ParentSessionID)
-	require.Len(t, em.scopes, 1)
-	require.Equal(t, "sync", <-em.scopes)
+	require.Len(t, em.Scopes, 1)
+	require.Equal(t, "sync", <-em.Scopes)
 }
 
 func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	broadcaster := server.NewBroadcaster(0)
 	events, unsubscribe := broadcaster.Subscribe()
@@ -1490,7 +1473,7 @@ func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
 func TestWorkerFileRetryReleasesStartupConsumers(t *testing.T) {
 	for _, queued := range []bool{true, false} {
 		t.Run(fmt.Sprintf("retry queued=%v", queued), func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
 			var admitted bool
 			var retries []sync.WatchBatch
@@ -1524,7 +1507,7 @@ func TestWorkerFileRetryReleasesStartupConsumers(t *testing.T) {
 func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	t.Cleanup(db.SetToolSubstringBatchRowsForTest(4))
 	ctx := t.Context()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	require.NoError(t, seed.UpsertSession(ctx, db.Session{ID: "saved", Project: "sample", Machine: "local", Agent: "claude", MessageCount: 1, UserMessageCount: 2}))
 	require.NoError(t, seed.InsertMessages(ctx, []db.Message{{SessionID: "saved", Role: "assistant", Content: "message", SourceUUID: "message"}}))
@@ -1561,12 +1544,12 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 		return err
 	}))
 	require.NoError(t, seed.Close())
-	promoteScopedUpgradeForTest(t, cfg.DBPath)
-	database, lock, err := openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-		return openDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, nil)
+	clitest.PromoteScopedUpgrade(t, cfg.DBPath)
+	database, lock, err := daemonctl.OpenWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+		return daemonctl.OpenDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, nil)
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { closeWriteDB(database, lock) })
+	t.Cleanup(func() { daemonctl.CloseWriteDB(database, lock) })
 	engine := sync.NewEngine(ctx, database, workerEngineConfig(cfg))
 	defer engine.Close()
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -1687,7 +1670,7 @@ func TestWorkerQueuesFirstSyncIndexes(t *testing.T) {
 	for _, killed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("killed=%t", killed), func(t *testing.T) {
 			ctx := t.Context()
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
 			if !syncTestHasFTS5(t, database) {
 				t.Skip("requires FTS5")

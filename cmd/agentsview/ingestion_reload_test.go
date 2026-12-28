@@ -18,6 +18,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/server"
 
 	"github.com/stretchr/testify/assert"
@@ -283,7 +285,7 @@ func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
 	client, err := apiclient.NewHTTPClient(ts.URL, "", http.DefaultClient)
 	require.NoError(t, err)
 	var later *apiclient.GetAPIV1SearchResp
-	requireReturns(t, "a later reader during the blocked catch-up", func() {
+	clitest.RequireReturns(t, "a later reader during the blocked catch-up", func() {
 		later, err = client.GetAPIV1SearchWithResponse(t.Context(), &apiclient.GetAPIV1SearchRequestOptions{Query: &apiclient.GetAPIV1SearchQuery{Q: "overnight"}})
 	})
 	require.NoError(t, err)
@@ -609,7 +611,7 @@ func TestDaemonSyncChangesOnly(t *testing.T) {
 	t.Cleanup(engine.Close)
 	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, nil, nil)
 	t.Cleanup(ingestion.Stop)
-	tr := transport{URL: serveIngestionArchive(t, cfg, database, engine, ingestion).URL}
+	tr := daemonctl.Transport{URL: serveIngestionArchive(t, cfg, database, engine, ingestion).URL}
 
 	stats, err := runDaemonSync(t.Context(), tr, "", false, true, nil)
 	require.NoError(t, err)
@@ -657,7 +659,7 @@ func TestDaemonSyncChangesOnlyAfterSettingsChange(t *testing.T) {
 		func() (config.Config, error) { return enabled, nil })
 	t.Cleanup(ingestion.Stop)
 	ingestion.OpenWatcherDispatch()
-	tr := transport{URL: serveIngestionArchive(t, startup, database, engine, ingestion).URL}
+	tr := daemonctl.Transport{URL: serveIngestionArchive(t, startup, database, engine, ingestion).URL}
 	_, err := ingestion.ReloadProviders(t.Context())
 	require.NoError(t, err)
 	ingestion.applying.Wait()
@@ -703,7 +705,7 @@ func TestFolderExchangeAfterForegroundSync(t *testing.T) {
 				return artifact.SyncResult{}, nil
 			}
 			ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, d, server.WithArtifactExchangeRunner(exchange))
-			tr := transport{URL: ts.URL}
+			tr := daemonctl.Transport{URL: ts.URL}
 			if tc.remote {
 				failures, err := runDaemonRemoteSync(t.Context(), tr, f.cfg.AuthToken, f.cfg.RemoteHosts, false, true, true, nil)
 				require.NoError(t, err)
@@ -823,6 +825,43 @@ func blockReloadEngine(t *testing.T, engine *agentsync.Engine) (func(), <-chan s
 	}()
 	<-entered
 	return releaseOnce, finished
+}
+
+func TestDaemonWatchBatchSkipsOpenCodeSHMDuringSync(t *testing.T) {
+	t.Parallel()
+	openCode, gemini := t.TempDir(), t.TempDir()
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{
+		parser.AgentOpenCode: {openCode},
+		parser.AgentGemini:   {gemini},
+	}}
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+
+	release, finished := blockReloadEngine(t, engine)
+	shm := filepath.Join(openCode, "opencode.db-shm")
+	result := make(chan error, 1)
+	go func() {
+		result <- ingestion.syncWatchBatch(t.Context(), agentsync.WatchBatch{Paths: []string{shm}})
+	}()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		release()
+		<-result
+		require.FailNow(t, "OpenCode shared memory change waited for the running sync")
+	}
+	release()
+	<-finished
+
+	writeReloadGeminiSession(t, gemini, "new")
+	require.NoError(t, ingestion.syncWatchBatch(t.Context(), agentsync.WatchBatch{
+		Paths: []string{shm, reloadGeminiSessionPath(gemini, "new")},
+	}))
+	assert.True(t, sessionImported(t, database, "gemini:new"))
 }
 
 func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {

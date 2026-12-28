@@ -9,6 +9,8 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -20,7 +22,7 @@ func newDBRepairProjectsCommand() *cobra.Command {
 		Use: "repair-projects", Short: "Preview project corrections from recorded repositories",
 		Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "project"); err != nil {
+			if err := cli.RejectBlankFilters(cmd, "project"); err != nil {
 				return err
 			}
 			cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
@@ -29,15 +31,15 @@ func newDBRepairProjectsCommand() *cobra.Command {
 			}
 			var report db.RepositoryProjectRepair
 			if apply {
-				database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-					applyClassifierConfig(cfg)
+				database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+					cli.ApplyClassifierConfig(cfg)
 					return db.OpenForRepositoryProjectRepair(ctx, cfg.DBPath, cfg.ArchiveContent,
 						repairOpenOptions(cfg)...)
 				})
 				if err != nil {
 					return err
 				}
-				defer closeWriteDB(database, lock)
+				defer daemonctl.CloseWriteDB(database, lock)
 				if err := requireBoundWorktreeMappings(cfg, database); err != nil {
 					return err
 				}
@@ -46,7 +48,7 @@ func newDBRepairProjectsCommand() *cobra.Command {
 					return err
 				}
 			} else {
-				database, err := openReadOnlyDB(cmd.Context(), cfg)
+				database, err := daemonctl.OpenReadOnlyDB(cmd.Context(), cfg)
 				if err != nil {
 					return err
 				}
@@ -62,12 +64,12 @@ func newDBRepairProjectsCommand() *cobra.Command {
 					return err
 				}
 			}
-			return writeRepositoryProjectRepair(cmd.OutOrStdout(), report, outputFormat(cmd) == "json", apply)
+			return writeRepositoryProjectRepair(cmd.OutOrStdout(), report, cli.OutputFormat(cmd) == "json", apply)
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", "Only this exact current project label")
 	cmd.Flags().BoolVar(&apply, "apply", false, "Apply corrections (requires exclusive access to the archive)")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }
 
@@ -117,7 +119,7 @@ func repairOpenOptions(cfg config.Config) []db.OpenOption {
 	if cfg.InstallationID == "" {
 		return options
 	}
-	adopt := adoptLocalInstallation(cfg)
+	adopt := daemonctl.AdoptLocalInstallation(cfg)
 	return append(options, db.WithArchiveOwnership(func(ctx context.Context, database *db.DB) error {
 		if err := requireArchiveOwnedByThisInstallation(ctx, cfg, database); err != nil {
 			return err

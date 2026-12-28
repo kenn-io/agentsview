@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -38,7 +43,7 @@ func TestDaemonPushHeartbeat(t *testing.T) {
 		daemonPushHeartbeatInterval = 5 * time.Millisecond
 		t.Cleanup(func() { daemonPushHeartbeatInterval = orig })
 
-		var out syncBuffer
+		var out clitest.SyncBuffer
 		stop := startDaemonPushHeartbeatTo(&out, "PostgreSQL")
 		var stopOnce stdsync.Once
 		stopHeartbeat := func() { stopOnce.Do(stop) }
@@ -63,7 +68,7 @@ func TestDaemonPushHeartbeat(t *testing.T) {
 // starts reporting real progress, heartbeat lines must not interleave with
 // the in-place progress line.
 func TestDaemonPushProgressSilencesHeartbeat(t *testing.T) {
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		synctest.Test(t, func(t *testing.T) {
 			orig := daemonPushHeartbeatInterval
 			daemonPushHeartbeatInterval = 50 * time.Millisecond
@@ -87,7 +92,7 @@ func TestDaemonPushProgressSilencesHeartbeat(t *testing.T) {
 // A push waiting for another push on the daemon says so once. The heartbeat
 // keeps running, because the wait can be long and sends no progress.
 func TestDaemonPushProgressReportsWaitingForAnotherPush(t *testing.T) {
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		synctest.Test(t, func(t *testing.T) {
 			orig := daemonPushHeartbeatInterval
 			daemonPushHeartbeatInterval = 50 * time.Millisecond
@@ -113,7 +118,7 @@ func TestDaemonPushProgressReportsWaitingForAnotherPush(t *testing.T) {
 // A push that waits on a local sync says so each time the daemon reports the
 // wait, and the report is not push progress.
 func TestDaemonPushProgressReportsWaitingForTheLocalSync(t *testing.T) {
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		onProgress, finish := daemonPushProgress(
 			"PostgreSQL",
 			func(storage.PushProgress) {
@@ -125,25 +130,6 @@ func TestDaemonPushProgressReportsWaitingForTheLocalSync(t *testing.T) {
 	})
 
 	assert.Equal(t, 1, strings.Count(out, "Waiting for a local sync on the daemon to finish"))
-}
-
-// syncBuffer is a mutex-guarded bytes.Buffer: the heartbeat goroutine writes
-// while the test reads.
-type syncBuffer struct {
-	mu  stdsync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
 
 func TestLocalArchiveWriteBackendPGPushStopsAfterCanceledLocalSync(t *testing.T) {
@@ -327,7 +313,7 @@ func TestLocalArchiveWriteBackendPGPushRejectsDeferredProcessing(t *testing.T) {
 	t.Cleanup(func() { coordinateLocalSyncRunner = original })
 
 	var err error
-	captureStdout(t, func() {
+	clitest.CaptureStdout(t, func() {
 		_, err = backend.ReplicaPush(
 			t.Context(), connectedPGReplica{onPush: func() {
 				assert.Fail(t, "a deferred archive must not reach an authoritative push")
@@ -362,7 +348,7 @@ func TestLocalArchiveWriteBackendPGPushRejectsDeferredRebuildWithOfflineAttachme
 	t.Cleanup(func() { coordinateLocalSyncRunner = original })
 
 	var err error
-	captureStdout(t, func() {
+	clitest.CaptureStdout(t, func() {
 		_, err = backend.ReplicaPush(
 			t.Context(), connectedPGReplica{onPush: func() {
 				assert.Fail(t, "a deferred archive must not reach an authoritative push")
@@ -1320,15 +1306,15 @@ func TestPushWatchRelevancePreservesAuthoritativeBatches(t *testing.T) {
 func TestResolveArchiveWriteBackendCopiesNoSyncRuntime(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	host, port := testPingServer(t)
-	_, err := WriteDaemonRuntimeWithAuthAndNoSync(nil,
+	host, port := runtimetest.PingServer(t)
+	_, err := runtimestate.WriteDaemonRuntimeWithAuthAndNoSync(nil,
 		dataDir, host, port, "test", "", false, false, true, nil,
 	)
 	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dataDir) })
+	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dataDir) })
 
 	backend, cleanup, err := resolveArchiveWriteBackend(
-		t.Context(), config.Config{DataDir: dataDir}, transportIntentArchiveWrite)
+		t.Context(), config.Config{DataDir: dataDir}, daemonctl.IntentArchiveWrite)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 
@@ -1355,7 +1341,7 @@ func testLocalArchivePushStopsAfterCanceledSync(
 	backend := testLocalArchiveWriteBackend(t)
 
 	var err error
-	captureStdout(t, func() {
+	clitest.CaptureStdout(t, func() {
 		err = push(backend, canceledContext())
 	})
 
@@ -1525,16 +1511,16 @@ func TestResolveArchiveWriteBackendRequiresDaemon(t *testing.T) {
 			dir := t.TempDir()
 			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RequireDaemon: true}
 			starts := 0
-			stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error) {
+			daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 				starts++
 				return nil, errors.New("unexpected autostart")
 			})
 			switch tt.state {
 			case "read-only":
-				host, port := testPingServer(t)
-				writeDaemonRuntimeForTest(t, dir, host, port, version, true)
+				host, port := runtimetest.PingServer(t)
+				runtimetest.WriteDaemonRuntime(t, dir, host, port, buildinfo.Version, true)
 			}
-			_, cleanup, err := resolveArchiveWriteBackend(t.Context(), cfg, transportIntentLongLived)
+			_, cleanup, err := resolveArchiveWriteBackend(t.Context(), cfg, daemonctl.IntentLongLived)
 			if cleanup != nil {
 				cleanup()
 			}

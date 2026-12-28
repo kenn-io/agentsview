@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1975,6 +1976,87 @@ func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
 				require.NotNil(t, full, "trashed %s must be kept", id)
 				assert.NotNil(t, full.DeletedAt, "%s must stay trashed", id)
 			}
+		})
+	}
+}
+
+func TestSyncCodebuffReportedCountWithoutMessages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root, chatPath := createCodebuffSingleSession(t)
+	require.NoError(t, os.WriteFile(chatPath, []byte("[]"), 0o600))
+	d := dbtest.OpenTestDB(t)
+	e := sync.NewEngine(ctx, d, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(e.Close)
+	const id = "freebuff:project-0:2026-07-15T10-00-00.000Z"
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	messages, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Empty(t, messages)
+	check := func(count int, prompt string) {
+		t.Helper()
+		s, err := d.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		assert.Equal(t, count, s.MessageCount)
+		assert.Equal(t, new(prompt), s.FirstMessage)
+	}
+	check(1, "Single source")
+	meta := filepath.Join(filepath.Dir(chatPath), "chat-meta.json")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":2,"firstPrompt":"Changed"}`), 0o600))
+	e.SyncAll(ctx, nil)
+	check(2, "Changed")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":0,"firstPrompt":"Zero"}`), 0o600))
+	e.SyncAll(ctx, nil)
+	check(0, "Zero")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":3,"firstPrompt":"Rebuilt"}`), 0o600))
+	require.False(t, e.ResyncAll(ctx, nil).Aborted)
+	check(3, "Rebuilt")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"firstPrompt":"Omitted"}`), 0o600))
+	require.False(t, e.ResyncAll(ctx, nil).Aborted)
+	check(0, "Omitted")
+}
+
+func TestSyncCodebuffEmptiedUsageOnly(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentCodebuff, parser.AgentFreebuff} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root, chat := createCodebuffSingleSession(t)
+			dir := filepath.Dir(chat)
+			meta := `{"messageCount":0}`
+			if agent == parser.AgentCodebuff {
+				require.NoError(t, os.Remove(filepath.Join(dir, "run-state.json")))
+				meta = `{}`
+			}
+			d := dbtest.OpenTestDB(t)
+			d.SetArchiveContent(config.ArchiveContentUsage)
+			e := sync.NewEngine(ctx, d, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(e.Close)
+			id := string(agent) + ":project-0:2026-07-15T10-00-00.000Z"
+			require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+			messages, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Empty(t, messages)
+			before, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			require.Equal(t, 1, before.MessageCount)
+
+			require.NoError(t, os.WriteFile(chat, []byte("[]"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "chat-meta.json"), []byte(meta), 0o600))
+			e.SyncAll(ctx, nil)
+			after, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			assert.Equal(t, before.MessageCount, after.MessageCount)
 		})
 	}
 }
