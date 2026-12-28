@@ -613,6 +613,7 @@ describe("saved remote API version", () => {
           onmessage: null,
           postMessage: (value: unknown) => requests.push(value),
           start() {},
+          close() {},
         };
       },
     );
@@ -779,7 +780,7 @@ describe("App session URL date state", () => {
       start: () => void;
     };
     class Worker {
-      port = { onmessage: null, postMessage: vi.fn(), start() {} };
+      port = { onmessage: null, postMessage: vi.fn(), start() {}, close() {} };
       constructor() {
         port = this.port;
       }

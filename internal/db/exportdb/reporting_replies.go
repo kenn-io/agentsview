@@ -77,7 +77,7 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t, json_each(t.repository_touches) touch WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL AND json_extract(touch.value,'$.identity.key') IN (SELECT value FROM json_each(?))`, string(encoded), string(wanted))
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t, json_each(t.repository_touches) touch WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL AND json_extract(touch.value,'$.shell') IS NOT 1 AND json_extract(touch.value,'$.identity.key') IN (SELECT value FROM json_each(?))`, string(encoded), string(wanted))
 		if err != nil {
 			return err
 		}
@@ -175,6 +175,9 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 			}
 			callReadOnly := db.IsReadOnlyRepositoryTouchCall(category, toolName)
 			for _, ref := range references {
+				if ref.Shell {
+					continue
+				}
 				touch.reference = ref
 				touch.readOnly = callReadOnly || ref.ReadOnly
 				replies[i].touches = append(replies[i].touches, touch)

@@ -730,7 +730,7 @@ func (s *Store) getSidebarSessionIndexPage(
 			Total:   total,
 		})
 		if err != nil {
-			return db.SidebarSessionIndex{}, err
+			return listingdb.SidebarSessionIndex{}, err
 		}
 		index.NextCursor = next
 	}

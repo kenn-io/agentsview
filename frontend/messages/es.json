@@ -3443,6 +3443,7 @@
   "meaning_ollama": "Activado · Ollama",
   "meaning_turning_on": "Activando",
   "meaning_turn_on": "Activar",
+  "meaning_turn_off": "Desactivar",
   "meaning_download": "Descarga {size} una vez, compartidos por todas las apps de Kenn",
   "meaning_downloaded": "Ya está en este equipo",
   "meaning_configured": "Usa el servidor configurado",

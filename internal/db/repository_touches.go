@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -300,6 +301,23 @@ func SaveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 // MergeRepositoryTouchEvidence keeps saved checkouts unless fresh evidence
 // identifies the same checkout or a more specific nested checkout.
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
+	// Command-only references come last and must never replace chargeable evidence.
+	saved, savedShell := SplitShellTouches(saved)
+	observed, observedShell := SplitShellTouches(observed)
+	return append(mergeTouchGroup(saved, observed), mergeTouchGroup(savedShell, observedShell)...)
+}
+
+// SplitShellTouches separates references that prove work in a repository from
+// those that only a shell command names. The latter must come last in refs.
+func SplitShellTouches(refs []export.ProjectReference) (charged, shell []export.ProjectReference) {
+	if refs == nil {
+		return nil, nil
+	}
+	i := sort.Search(len(refs), func(i int) bool { return refs[i].Shell })
+	return refs[:i], refs[i:]
+}
+
+func mergeTouchGroup(saved, observed []export.ProjectReference) []export.ProjectReference {
 	matched := make([]int, len(observed))
 	replaced := make([]bool, len(saved))
 	for i, old := range saved {
