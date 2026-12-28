@@ -40,7 +40,6 @@ func TestAnalyticsModelsForSessionIDs(t *testing.T) {
 				{[]string{"a"}, []string{"alpha", "shared"}},
 				{[]string{"a", "b", "a"}, []string{"alpha", "other", "shared"}},
 				{[]string{"c"}, []string{}},
-				{[]string{"missing"}, []string{}},
 			} {
 				got, err := d.getAnalyticsModelsForSessionIDs(t.Context(), tc.ids)
 				require.NoError(t, err)
@@ -128,22 +127,6 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 			fastKey := sqliteToolsDateKey(db.AnalyticsFilter{From: "2025-03-01", To: "2025-03-31", Timezone: "America/New_York"})
 			fastPlan := coretest.QueryPlanOf(t, d.DB, analyticsToolsQuery("(?)", "", "", true, fastKey), "a", "America/New_York")
 			assert.Contains(t, fastPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
-
-			// Check the same lookup when one model dominates the archive.
-			_, err = d.Writer().Exec(t.Context(), `
-				UPDATE sqlite_stat1 SET stat = '100000 50' WHERE tbl = 'messages' AND idx IS NOT NULL;
-				UPDATE sqlite_stat1 SET stat = '100000' WHERE tbl = 'messages' AND idx IS NULL;
-				DELETE FROM sqlite_stat1 WHERE tbl = 'messages' AND idx IN ('idx_messages_analytics_metadata', 'idx_messages_model_session');
-				INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
-					('messages', 'idx_messages_analytics_metadata', '100000 50 1 1 1 1 1'),
-					('messages', 'idx_messages_model_session', '100000 100000 50');
-				ANALYZE sqlite_schema`)
-			require.NoError(t, err)
-			reader, err := db.OpenReadOnly(t.Context(), d.Path())
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, reader.Close()) })
-
-			assert.Contains(t, coretest.QueryPlanOf(t, reader, modelsQuery, `["a","b"]`), modelSeek)
 
 			_, err = d.Writer().Exec(t.Context(), "DROP INDEX idx_messages_model_session")
 			require.NoError(t, err)

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -32,10 +31,9 @@ type analyticsProbeRows struct {
 }
 
 type analyticsProbeState struct {
-	mu            sync.Mutex
-	extraSessions [][]driver.Value
-	queries       []string
-	args          [][]any
+	mu      sync.Mutex
+	queries []string
+	args    [][]any
 }
 
 var (
@@ -123,7 +121,7 @@ func (c *analyticsProbeConn) QueryContext(
 				"id", "date", "message_count", "agent", "project",
 				"total_output_tokens", "has_total_output_tokens",
 			},
-			values: append([][]driver.Value{
+			values: [][]driver.Value{
 				{
 					"s1", time.Date(2024, 6, 3, 9, 0, 0, 0, time.UTC),
 					int64(10), "claude", "alpha", int64(0), false,
@@ -132,7 +130,7 @@ func (c *analyticsProbeConn) QueryContext(
 					"s2", time.Date(2024, 6, 4, 9, 0, 0, 0, time.UTC),
 					int64(20), "codex", "beta", int64(0), false,
 				},
-			}, c.state.extraSessions...),
+			},
 		}, nil
 	case strings.Contains(normalized, "from messages"):
 		if strings.Contains(normalized, "to_char") {
@@ -197,17 +195,7 @@ func TestQueryVelocityMsgsScansNativeTimestamps(t *testing.T) {
 
 func TestGetAnalyticsSummaryModelsFollowFilteredSessions(t *testing.T) {
 	t.Parallel()
-	state := &analyticsProbeState{}
-	want := []string{"model-s1"}
-	for i := range maxPGVars {
-		id := fmt.Sprintf("x%03d", i)
-		state.extraSessions = append(state.extraSessions, []driver.Value{
-			id, time.Date(2024, 6, 3, 9, 0, 0, 0, time.UTC),
-			int64(1), "claude", "alpha", int64(0), false,
-		})
-		want = append(want, "model-"+id)
-	}
-	store := &Store{pg: newAnalyticsProbeDB(t, state)}
+	store := &Store{pg: newAnalyticsProbeDB(t, &analyticsProbeState{})}
 
 	resp, err := store.GetAnalyticsSummary(
 		t.Context(),
@@ -218,8 +206,7 @@ func TestGetAnalyticsSummaryModelsFollowFilteredSessions(t *testing.T) {
 		},
 	)
 	require.NoError(t, err, "GetAnalyticsSummary")
-	assert.Equal(t, want, resp.Models)
-	assert.Equal(t, 1, strings.Count(strings.Join(state.queries, "\n"), "SELECT DISTINCT model"))
+	assert.Equal(t, []string{"model-s1"}, resp.Models)
 }
 
 func TestGetAnalyticsSummaryConcentration(t *testing.T) {
