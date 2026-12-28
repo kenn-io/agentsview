@@ -18,7 +18,7 @@ func (s *SkillInvocations) Encode() string {
 	}
 	// Only strings and integers are encoded. Allow replacement of invalid
 	// UTF-8 in provider text, as for other transcript fields.
-	data, _ := json.Marshal(*s, jsontext.AllowInvalidUTF8(true))
+	data, _ := json.Marshal(*s, jsontext.AllowInvalidUTF8(true)) //nolint:errchkjson // The type holds only strings and integers, and invalid UTF-8 is allowed, so this cannot fail; the linter cannot judge calls with options.
 	return string(data)
 }
 

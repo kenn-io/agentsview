@@ -581,8 +581,11 @@ func (cur SessionCursor) resolvedKeys() []SessionCursorKey {
 }
 
 // EncodeCursor returns a base64-encoded, HMAC-signed cursor string.
-func (db *DB) EncodeCursor(c SessionCursor) string {
-	data, _ := json.Marshal(c)
+func (db *DB) EncodeCursor(c SessionCursor) (string, error) {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", fmt.Errorf("encode session cursor: %w", err)
+	}
 
 	db.CursorMu.RLock()
 	mac := hmac.New(sha256.New, db.CursorSecret)
@@ -592,7 +595,7 @@ func (db *DB) EncodeCursor(c SessionCursor) string {
 	sig := mac.Sum(nil)
 
 	return base64.RawURLEncoding.EncodeToString(data) + "." +
-		base64.RawURLEncoding.EncodeToString(sig)
+		base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 // DecodeCursor parses a base64-encoded cursor string.
@@ -926,7 +929,10 @@ func (db *DB) ListSessions(
 	}
 
 	exclusions.LoadChildren(ctx, db.Reader(), f, dialect, total)
-	page := BuildSessionPage(sessions, total, f, rs, db.EncodeCursor)
+	page, err := BuildSessionPage(sessions, total, f, rs, db.EncodeCursor)
+	if err != nil {
+		return SessionPage{}, err
+	}
 	if err := LoadSessionModels(ctx, db.Reader(), dialect, page.Sessions); err != nil {
 		return SessionPage{}, err
 	}
@@ -1376,9 +1382,13 @@ func (db *DB) getSidebarSessionIndexPage(
 	if len(roots) > f.Limit {
 		selected = roots[:f.Limit]
 		last := selected[f.Limit-1]
-		index.NextCursor = db.EncodeCursor(SessionCursor{
+		next, err := db.EncodeCursor(SessionCursor{
 			EndedAt: last.activity, ID: last.id, Total: total,
 		})
+		if err != nil {
+			return SidebarSessionIndex{}, err
+		}
+		index.NextCursor = next
 	}
 
 	cteParts := make([]string, 0, len(selected))
