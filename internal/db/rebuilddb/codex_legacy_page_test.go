@@ -11,11 +11,6 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-func legacyPageFile(rollout string) *string {
-	p := "/sessions/rollout-2026-09-25T12-00-00-" + coretest.LegacyThread + "_" + rollout + ".jsonl"
-	return &p
-}
-
 func migrateLegacySource(t *testing.T, liveSourceIDs ...string) *Rebuild {
 	t.Helper()
 	dir := t.TempDir()
@@ -24,7 +19,7 @@ func migrateLegacySource(t *testing.T, liveSourceIDs ...string) *Rebuild {
 	for _, rollout := range []string{coretest.LegacyRoll1, coretest.LegacyRoll2} {
 		coretest.InsertSession(t, src, "codex:"+rollout, "project", func(s *db.Session) {
 			s.Agent = "codex"
-			s.FilePath = legacyPageFile(rollout)
+			s.FilePath = coretest.LegacyPageFile(rollout)
 		})
 	}
 	for _, q := range []string{
@@ -82,7 +77,7 @@ func TestLegacyCodexPageMigrationKeepsCurationAndRawArchiveBinding(t *testing.T)
 	for _, id := range []string{"codex:" + coretest.LegacyRoll2, canonical2} {
 		coretest.InsertSession(t, src, id, "project", func(s *db.Session) {
 			s.Agent = "codex"
-			s.FilePath = legacyPageFile(coretest.LegacyRoll2)
+			s.FilePath = coretest.LegacyPageFile(coretest.LegacyRoll2)
 		})
 	}
 	for _, q := range []string{
@@ -130,7 +125,7 @@ func TestLegacyCodexTrashedPageLinksToThreadParsedAfterCopy(t *testing.T) {
 	src := coretest.OpenUnmanaged(t, srcPath, "src")
 	coretest.InsertSession(t, src, "codex:"+coretest.LegacyRoll1, "project", func(s *db.Session) {
 		s.Agent = "codex"
-		s.FilePath = legacyPageFile(coretest.LegacyRoll1)
+		s.FilePath = coretest.LegacyPageFile(coretest.LegacyRoll1)
 	})
 	ctx := t.Context()
 	require.NoError(t, src.SoftDeleteSession(ctx, "codex:"+coretest.LegacyRoll1))
@@ -165,7 +160,7 @@ func TestLegacyCodexTrashedPageDropsStaleSubagentParentKeepsLauncher(t *testing.
 	for _, rollout := range []string{coretest.LegacyRoll1, coretest.LegacyRoll2} {
 		coretest.InsertSession(t, src, "codex:"+rollout, "project", func(s *db.Session) {
 			s.Agent = "codex"
-			s.FilePath = legacyPageFile(rollout)
+			s.FilePath = coretest.LegacyPageFile(rollout)
 		})
 		require.NoError(t, src.SoftDeleteSession(ctx, "codex:"+rollout))
 	}

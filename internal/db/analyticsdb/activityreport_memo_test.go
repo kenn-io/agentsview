@@ -26,7 +26,7 @@ func TestActivityMemoReuseAndReset(t *testing.T) {
 			require.NoError(t, err)
 			coretest.SeedMessage(t, d.DB, "s", 0, "user", "2026-06-16T10:00:00Z", "")
 			coretest.SeedMessage(t, d.DB, "s", 1, "assistant", "2026-06-16T10:02:00Z", "m")
-			q := dayQuery(t, "2026-06-16", "UTC")
+			q := coretest.DayQuery(t, "2026-06-16", "UTC")
 			before := activityRuns(t, d, q, "s")
 			require.Len(t, before, 1)
 			wantMinutes := 2.0
@@ -87,7 +87,7 @@ func TestActivityMemoWindow(t *testing.T) {
 		for ordinal, timestamp := range []string{"2026-06-16T10:00:00Z", "2026-06-16T10:02:00Z", "2026-06-16T10:04:00Z", "2026-06-17T10:00:00Z", "2026-06-17T10:02:00Z"} {
 			coretest.SeedMessage(t, d.DB, "s", ordinal, "assistant", timestamp, "m")
 		}
-		q := dayQuery(t, "2026-06-16", "UTC")
+		q := coretest.DayQuery(t, "2026-06-16", "UTC")
 		q.RangeEnd = q.RangeStart.Add(10*time.Hour + 3*time.Minute)
 		q.EffectiveEnd = q.RangeStart.Add(10*time.Hour + time.Minute)
 		got := activityRuns(t, d, q, "s")
@@ -143,7 +143,7 @@ func TestActivityMemoOverflowSkipsReport(t *testing.T) {
 			coretest.SeedMessage(t, d.DB, id, i, "assistant", time.Date(2026, 6, 16, hour, i, 0, 0, time.UTC).Format(time.RFC3339), "m")
 		}
 	}
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	assert.Len(t, activityRuns(t, d, q, "large", "small"), 2)
 	assert.Zero(t, d.activityMemo.Len())
 	rewriteActivityModels(t, d, "reread", "large", "small")
@@ -200,7 +200,7 @@ func TestActivityMemoProductionWrites(t *testing.T) {
 	coretest.InsertSession(t, d.DB, "s", "p")
 	coretest.SeedMessage(t, d.DB, "s", 0, "assistant", "2026-06-16T10:00:00Z", "m")
 	coretest.SeedMessage(t, d.DB, "s", 1, "assistant", "2026-06-16T10:02:00Z", "m")
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	activityRuns(t, d, q, "s")
 	rewriteActivityModels(t, d, "reread", "s")
 	require.NoError(t, d.RenameSession(t.Context(), "s", coretest.Ptr("renamed")))
@@ -221,7 +221,7 @@ func TestActivityMemoReportReuse(t *testing.T) {
 		coretest.SeedMessage(t, d.DB, id, 0, "user", fmt.Sprintf("2026-06-16T10:%02d:00Z", i*10), "")
 		coretest.SeedMessage(t, d.DB, id, 1, "assistant", fmt.Sprintf("2026-06-16T10:%02d:00Z", i*10+2), "m")
 	}
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC"}
 	cold, err := d.BuildActivityReportArtifacts(t.Context(), f, q, nil)
 	require.NoError(t, err)
@@ -265,7 +265,7 @@ func TestActivityMemoReportKeepsManySessions(t *testing.T) {
 		coretest.SeedMessage(t, d.DB, id, 0, "user", at.Format(time.RFC3339), "")
 		coretest.SeedMessage(t, d.DB, id, 1, "assistant", at.Add(time.Minute).Format(time.RFC3339), "m")
 	}
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC"}
 	cold, err := d.BuildActivityReportArtifacts(t.Context(), f, q, nil)
 	require.NoError(t, err)
@@ -317,7 +317,7 @@ func TestActivityMemoRefreshPreservesTies(t *testing.T) {
 					timingInsertToolResultEvent(t, d, id, 0, 0, "call", "completed", "2026-06-16T10:00:00.0000002Z", 1)
 				}
 			}
-			q := dayQuery(t, "2026-06-16", "UTC")
+			q := coretest.DayQuery(t, "2026-06-16", "UTC")
 			cold := activityRuns(t, d, q, ids...)
 			cachedCounts := []int{2, 1}
 			if terminal {
@@ -352,7 +352,7 @@ func TestActivityMemoPartialInvalidationPreservesSubmicrosecondReport(t *testing
 		}
 		timingInsertToolResultEvent(t, d, id, 2, 0, "call", "completed", terminalTimestamp, 0)
 	}
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	f := db.AnalyticsFilter{Timezone: "UTC"}
 	_, err := d.GetActivityReport(t.Context(), f, q)
 	require.NoError(t, err)
@@ -373,7 +373,7 @@ func TestActivityMemoLRUAndBudget(t *testing.T) {
 	old := activityMemoMaxBytes
 	t.Cleanup(func() { activityMemoMaxBytes = old })
 	d := testDB(t)
-	q := dayQuery(t, "2026-06-16", "UTC")
+	q := coretest.DayQuery(t, "2026-06-16", "UTC")
 	for i, id := range []string{"a", "b", "c", "d", "e", "f"} {
 		coretest.InsertSession(t, d.DB, id, "p")
 		if i < 3 {
