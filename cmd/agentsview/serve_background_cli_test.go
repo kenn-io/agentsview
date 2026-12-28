@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,4 +94,100 @@ func TestServeCommandParsesBackgroundFlag(t *testing.T) {
 	cfg := cli.MustLoadConfig(cmd)
 	assert.Equal(t, 9090, cfg.Port)
 	assert.Equal(t, filepath.Join(dataDir, "sessions.db"), cfg.DBPath)
+}
+
+func TestRunServeBackgroundLaunchErrorIncludesServeHelpHint(t *testing.T) {
+	t.Parallel()
+	dir := runtimetest.RuntimeTestDir(t)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	logPath := filepath.Join(dir, "serve.log")
+
+	cmd := exec.CommandContext(t.Context(),
+		os.Args[0],
+		"-test.run=^TestRunServeBackgroundLaunchErrorHelper$",
+	)
+	cmd.Env = append(
+		os.Environ(),
+		"AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_HELPER=1",
+		"AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_DIR="+dir,
+		"AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_LOG="+logPath,
+	)
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 1, exitErr.ExitCode())
+	assert.Contains(t, string(out), "fatal: serve background: starting server: fork failed\n")
+	assert.Contains(t, string(out), "\nhint: run `agentsview serve --help` for flags and examples\n")
+}
+
+func TestRunServeBackgroundLaunchErrorHelper(t *testing.T) {
+	if os.Getenv("AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_HELPER") != "1" {
+		return
+	}
+	os.Args = append([]string{os.Args[0]}, "serve", "--background")
+	dir := os.Getenv("AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_DIR")
+	logPath := os.Getenv("AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_LOG")
+	require.NotEmpty(t, dir)
+	require.NotEmpty(t, logPath)
+
+	daemonctl.StartServeBackgroundProcessForRun = func(context.Context,
+		config.Config, []string,
+	) (*exec.Cmd, string, error) {
+		return nil, logPath, errors.New("starting server: fork failed")
+	}
+	daemonctl.RunServeBackground(t.Context(),
+		config.Config{DataDir: dir},
+		[]string{"serve", "--background"},
+		daemonctl.ServeReplacementOptions{},
+	)
+}
+
+func TestRunServeBackgroundReadinessErrorIncludesServeHelpHint(t *testing.T) {
+	t.Parallel()
+	dir := runtimetest.RuntimeTestDir(t)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	logPath := filepath.Join(dir, "serve.log")
+
+	cmd := exec.CommandContext(t.Context(),
+		os.Args[0],
+		"-test.run=^TestRunServeBackgroundReadinessErrorHelper$",
+	)
+	cmd.Env = append(
+		os.Environ(),
+		"AGENTSVIEW_BACKGROUND_READINESS_ERROR_HELPER=1",
+		"AGENTSVIEW_BACKGROUND_READINESS_ERROR_DIR="+dir,
+		"AGENTSVIEW_BACKGROUND_READINESS_ERROR_LOG="+logPath,
+	)
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 1, exitErr.ExitCode())
+	assert.Contains(t, string(out), "fatal: serve background: server exited before becoming ready: server process exited\n")
+	assert.Contains(t, string(out), "fatal: serve background: server exited before becoming ready: server process exited\nLogs: "+logPath+"\nhint: run `agentsview serve --help` for flags and examples\n")
+}
+
+func TestRunServeBackgroundReadinessErrorHelper(t *testing.T) {
+	if os.Getenv("AGENTSVIEW_BACKGROUND_READINESS_ERROR_HELPER") != "1" {
+		return
+	}
+	os.Args = append([]string{os.Args[0]}, "serve", "--background")
+	dir := os.Getenv("AGENTSVIEW_BACKGROUND_READINESS_ERROR_DIR")
+	logPath := os.Getenv("AGENTSVIEW_BACKGROUND_READINESS_ERROR_LOG")
+	require.NotEmpty(t, dir)
+	require.NotEmpty(t, logPath)
+
+	daemonctl.StartServeBackgroundProcessForRun = func(context.Context,
+		config.Config, []string,
+	) (*exec.Cmd, string, error) {
+		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+		if err := child.Start(); err != nil {
+			return nil, logPath, err
+		}
+		return child, logPath, nil
+	}
+	daemonctl.RunServeBackground(t.Context(),
+		config.Config{DataDir: dir},
+		[]string{"serve", "--background"},
+		daemonctl.ServeReplacementOptions{},
+	)
 }
