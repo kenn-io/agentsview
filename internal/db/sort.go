@@ -169,8 +169,8 @@ func sentinelGoString(kind ValueKind, desc bool) string {
 }
 
 func tsValue(s *Session, _ SessionFilter) (string, bool) {
-	if s.ActivityAt != "" {
-		return s.ActivityAt, true
+	if s.ListedActivity() != "" {
+		return s.ListedActivity(), true
 	}
 	v := s.CreatedAt
 	if s.StartedAt != nil && *s.StartedAt != "" {

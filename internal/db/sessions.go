@@ -368,9 +368,9 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Session struct {
-	BumpLocalModifiedAt bool   `json:"-"`
-	ActivityAt          string `json:"-"`
-	RecordedProject     bool   `json:"-"`
+	BumpLocalModifiedAt bool `json:"-"`
+	activityAt          string
+	RecordedProject     bool `json:"-"`
 	// WebURL is a client-derived browser link, never persisted.
 	WebURL  string `json:"web_url,omitempty"`
 	ID      string `json:"id"`
@@ -525,6 +525,13 @@ type Session struct {
 	// link unless the run already has one.
 	LaunchedRuns []string `json:"-"`
 }
+
+// SetListedActivity records the time that a session list sorted s by. The field
+// stays private because stored digests cover every exported field of Session.
+func (s *Session) SetListedActivity(at string) { s.activityAt = at }
+
+// ListedActivity returns the time that SetListedActivity recorded, or "".
+func (s Session) ListedActivity() string { return s.activityAt }
 
 // SessionCursor is the opaque pagination token. EndedAt carries the
 // recent-activity value for the default sort (and legacy cursors); Sort/Desc/
