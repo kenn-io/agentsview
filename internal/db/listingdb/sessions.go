@@ -1246,7 +1246,7 @@ func ScanSessionRows(rows *sql.Rows, includeSource, activity bool, scan func(db.
 		if err != nil {
 			return nil, fmt.Errorf("scanning session: %w", err)
 		}
-		s.ActivityAt = recent.Activity.String
+		s.SetListedActivity(recent.Activity.String)
 		sessions = append(sessions, s)
 	}
 	return sessions, rows.Err()
