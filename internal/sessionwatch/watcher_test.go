@@ -767,8 +767,10 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	seed.AddMessage("m1", "ses_watch", start, start, `{"role":"user"}`)
 	seed.AddPart("p1", "m1", "ses_watch", start, start, `{"type":"text","text":"Hello"}`)
 
+	var emitted atomic.Bool
 	archive := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(ctx, archive, sync.EngineConfig{
+		Emitter:   sync.NotifyTeeEmitter{Notify: func() { emitted.Store(true) }},
 		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {filepath.Dir(path)}},
 		Machine:   "local", Ephemeral: true, DisableFilesystemProjectDiscovery: true,
 	})
@@ -795,19 +797,32 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	assert.True(t, info.ModTime().Equal(old), "idle poll rewrote shared memory")
 	require.True(t, pending.IsZero())
 
-	// If the archive watcher misses the reply, polling imports it after the fallback delay.
-	writer, err = sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, writer.Close()) })
-	seed.DB = writer
-	seed.AddMessage("m2", "ses_watch", start+1000, start+1000, `{"role":"assistant"}`)
-	seed.AddPart("p2", "m2", "ses_watch", start+1000, start+1000, `{"type":"text","text":"Reply"}`)
-	require.NoError(t, writer.Close())
-	require.False(t, poll())
-	require.False(t, pending.IsZero())
-	pending = time.Now().Add(-SyncFallbackDelay)
+	reply := func(id string, at int64) {
+		t.Helper()
+		writer, err := sql.Open("sqlite3", path)
+		require.NoError(t, err)
+		defer writer.Close()
+		seed.DB = writer
+		seed.AddMessage(id, "ses_watch", at, at, `{"role":"assistant"}`)
+		seed.AddPart("p"+id, id, "ses_watch", at, at, `{"type":"text","text":"Reply"}`)
+	}
+
+	// If the archive watcher got there first, report its update only once.
+	reply("m2", start+1000)
+	emitted.Store(false)
+	require.NoError(t, engine.SyncSingleSessionContext(ctx, id))
+	require.True(t, emitted.Swap(false))
 	require.True(t, poll())
 	require.Equal(t, 2, count)
-	require.False(t, poll())
+	imported := version
+	assert.False(t, poll())
+	assert.Equal(t, imported, version)
+	assert.False(t, emitted.Load())
 	require.True(t, pending.IsZero())
+
+	// A reply still waiting for the next archive batch appears on the first poll.
+	reply("m3", start+2000)
+	require.True(t, poll())
+	require.Equal(t, 3, count)
+	require.False(t, poll())
 }

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -359,8 +361,7 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		*lastFileMtime = w.engine.SourceMtime(ctx, sessionID)
 		// Source file (re-)resolved — trigger fallback sync
 		// immediately since content likely differs from DB.
-		past := time.Now().Add(-syncFallbackDelay())
-		*fileMtimeChangedAt = past
+		*fileMtimeChangedAt = time.Now().Add(-syncFallbackDelay())
 	}
 
 	mtime := w.engine.SourceMtime(ctx, sessionID)
@@ -377,38 +378,36 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		*sourcePath = w.engine.FindSourceFile(ctx, sessionID)
 		*lastFileMtime = mtime
 		if fileMtimeChangedAt.IsZero() {
-			now := time.Now()
-			*fileMtimeChangedAt = now
+			*fileMtimeChangedAt = time.Now()
 		}
 	}
 
-	// Fallback: if the file changed but the DB hasn't been
-	// updated within SyncFallbackDelay, trigger a direct
-	// sync.
-	if !fileMtimeChangedAt.IsZero() &&
-		time.Since(*fileMtimeChangedAt) >= syncFallbackDelay() {
-		*fileMtimeChangedAt = time.Time{}
-		if err := w.engine.SyncSingleSessionContext(
-			ctx, sessionID,
-		); err != nil {
-			log.Printf("watch sync error: %v", err)
-			return changed
-		}
-		// Re-check the DB after syncing.
-		if tree {
-			after, _ := checkTree()
-			return changed || after
-		}
-		if count, dbVersion, ok := w.db.GetSessionVersion(ctx,
-			sessionID,
-		); ok && (count != *lastCount ||
-			dbVersion != *lastDBVersion) {
-			*lastCount = count
-			*lastDBVersion = dbVersion
-			return true
-		}
+	if fileMtimeChangedAt.IsZero() {
+		return changed
 	}
-
+	refresh := w.engine.SyncSingleSessionContext
+	if agent, ok := parser.AgentByPrefix(sessionID); ok && ingest.IsOpenCodeFormatSQLiteVirtualPath(agent.Type, *sourcePath) {
+		// OpenCode tracks changes per session. Refresh immediately, skipping
+		// replies the archive watcher already imported.
+		refresh = w.engine.RefreshSessionWithSubagentsContext
+	} else if time.Since(*fileMtimeChangedAt) < syncFallbackDelay() {
+		return changed
+	}
+	*fileMtimeChangedAt = time.Time{}
+	if err := refresh(ctx, sessionID); err != nil {
+		log.Printf("watch sync error: %v", err)
+		return changed
+	}
+	// Re-check the DB after syncing.
+	if tree {
+		after, _ := checkTree()
+		return changed || after
+	}
+	if count, dbVersion, ok := w.db.GetSessionVersion(ctx, sessionID); ok && (count != *lastCount || dbVersion != *lastDBVersion) {
+		*lastCount = count
+		*lastDBVersion = dbVersion
+		return true
+	}
 	return changed
 }
 
