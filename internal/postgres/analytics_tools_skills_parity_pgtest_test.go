@@ -131,7 +131,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		}},
 		// The no-time session's call has an empty date. SQLite keeps it
 		// under an upper bound alone and drops it under a lower bound.
-		{"upper-bound-only", 12, func() db.AnalyticsFilter {
+		{"upper-bound-only", 14, func() db.AnalyticsFilter {
 			f := march("America/New_York")
 			f.From = ""
 			return f
@@ -141,7 +141,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 			f.To = ""
 			return f
 		}},
-		{"all-time", 14, func() db.AnalyticsFilter {
+		{"all-time", 16, func() db.AnalyticsFilter {
 			return db.AnalyticsFilter{Timezone: "UTC"}
 		}},
 	}
@@ -327,7 +327,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 
 func seedToolsSkillsParityFixture(t *testing.T, local *db.DB) {
 	t.Helper()
-	type call struct{ tool, category, skill string }
+	type call struct{ tool, category, skill, toolUseID, filePath string }
 	type msg struct {
 		ts, model string
 		calls     []call
@@ -427,6 +427,9 @@ func seedToolsSkillsParityFixture(t *testing.T, local *db.DB) {
 			startedAt: "2024-02-01T12:00:00Z",
 			msgs: []msg{{ts: "2024-02-01T12:01:00Z", model: "model-a", calls: []call{
 				{tool: "Read", category: "Read", skill: "review-code"},
+				{tool: "Réad", category: "Read"},
+				{tool: "apply_patch", category: "Edit", toolUseID: "patch#0", filePath: "a.go"},
+				{tool: "apply_patch", category: "Edit", toolUseID: "patch#1", filePath: "b.go"},
 			}}},
 		},
 	}
@@ -449,6 +452,7 @@ func seedToolsSkillsParityFixture(t *testing.T, local *db.DB) {
 				calls[j] = db.ToolCall{
 					SessionID: s.id, ToolName: c.tool, Category: c.category,
 					SkillName: c.skill, CallIndex: j,
+					ToolUseID: c.toolUseID, FilePath: c.filePath,
 				}
 			}
 			msgs[i] = db.Message{
