@@ -115,7 +115,7 @@ func (db *DB) projectInventoryAggregate(
 ) (map[string]ProjectInventoryAgg, error) {
 	where, args := BuildSessionBaseFilterSQL(filter.SessionFilter(), SQLiteQueryDialect())
 	query := strings.Replace(projectInventoryAggregateQuery(), "WHERE deleted_at IS NULL", "WHERE "+where, 1)
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("aggregating project inventory: %w", err)
 	}
@@ -280,7 +280,7 @@ func (db *DB) projectInventoryCandidateRows(
 	}
 	machineList := SortedKeys(machines)
 	query, args := projectInventoryCandidateQuery(machineList)
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"querying project inventory candidate sessions: %w", err)

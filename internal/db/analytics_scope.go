@@ -139,7 +139,7 @@ func (db *DB) readMessageScope(ctx context.Context, sessionIDs []string, f Analy
 	if err := queryChunked(unique, func(chunk []string) error {
 		reducer := NewScopeReducer(flt, emit)
 		ph, args := InPlaceholders(chunk)
-		rows, err := db.getReader().QueryContext(ctx, analyticsScopeSQL(ph, includeContent, projection),
+		rows, err := db.Reader().QueryContext(ctx, analyticsScopeSQL(ph, includeContent, projection),
 			args...,
 		)
 		if err != nil {
@@ -247,7 +247,7 @@ func (db *DB) analyticsUsageOutput(ctx context.Context, scope MessageScope, f An
 	loc := f.location()
 	if err := queryChunked(SortedKeys(scope), func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
-		rows, err := db.getReader().QueryContext(ctx, `
+		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(NULLIF(u.occurred_at, ''), s.started_at, '')`+UsageOutputSQL(ph), append(args, args...)...)
 		if err != nil {
 			return fmt.Errorf("querying analytics usage output: %w", err)

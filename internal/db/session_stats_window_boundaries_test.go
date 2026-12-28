@@ -72,7 +72,7 @@ func TestLoadSessionsInWindow_InstantBounds(t *testing.T) {
 	require.NoError(t, err)
 
 	rows, err := loadSessionsInWindow(
-		t.Context(), d.getReader(), StatsFilter{}, from, to, false,
+		t.Context(), d.Reader(), StatsFilter{}, from, to, false,
 	)
 	require.NoError(t, err)
 	ids := make([]string, 0, len(rows))
@@ -90,19 +90,19 @@ func TestLoadSessionsInWindow_EmptyStartedAtUsesCreatedAtInstant(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	insertSessionFixture(t, d, sessionFixture{id: "fallback", userMsgs: 3})
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE sessions SET started_at = '', created_at = ? WHERE id = ?`,
 		"2026-04-01T00:00:00.25Z", "fallback")
 	require.NoError(t, err)
 
-	april, err := loadSessionsInWindow(t.Context(), d.getReader(),
+	april, err := loadSessionsInWindow(t.Context(), d.Reader(),
 		StatsFilter{},
 		time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC),
 		false,
 	)
 	require.NoError(t, err)
-	march, err := loadSessionsInWindow(t.Context(), d.getReader(),
+	march, err := loadSessionsInWindow(t.Context(), d.Reader(),
 		StatsFilter{},
 		time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC),

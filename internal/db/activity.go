@@ -85,7 +85,7 @@ func getSessionActivitySQLite(
 ) (*SessionActivityResponse, error) {
 	// Count all messages, including system (for TotalMessages field).
 	var total int
-	err := d.getReader().QueryRowContext(ctx,
+	err := d.Reader().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM messages WHERE session_id = ?`,
 		sessionID,
 	).Scan(&total)
@@ -101,7 +101,7 @@ func getSessionActivitySQLite(
 	// Use julianday() for sub-second precision — strftime('%s') truncates.
 	tsFilter := "m.timestamp IS NOT NULL AND m.timestamp != '' AND julianday(m.timestamp) IS NOT NULL"
 	var minEpoch, maxEpoch sql.NullFloat64
-	err = d.getReader().QueryRowContext(ctx, fmt.Sprintf(`
+	err = d.Reader().QueryRowContext(ctx, fmt.Sprintf(`
 		SELECT
 			MIN((julianday(m.timestamp) - 2440587.5) * 86400.0),
 			MAX((julianday(m.timestamp) - 2440587.5) * 86400.0)
@@ -133,7 +133,7 @@ func getSessionActivitySQLite(
 	// Query: group visible messages into buckets using float epoch
 	// for sub-second precision. The anchor is truncated to whole
 	// seconds so bucket boundaries align cleanly.
-	rows, err := d.getReader().QueryContext(ctx, fmt.Sprintf(`
+	rows, err := d.Reader().QueryContext(ctx, fmt.Sprintf(`
 		SELECT
 			CAST(((julianday(m.timestamp) - 2440587.5) * 86400.0 - ?) / ? AS INTEGER) AS bucket_idx,
 			SUM(CASE WHEN m.role = 'user' AND m.source_subtype <> 'tool_result' THEN 1 ELSE 0 END) AS user_count,

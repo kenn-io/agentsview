@@ -26,7 +26,7 @@ func TestClearHostSourcesPreservesCachedUsage(t *testing.T) {
 		SessionID: "second", Source: "test", Model: "model", InputTokens: 17,
 		OccurredAt: "2026-08-10T10:00:00Z", DedupKey: "event",
 	}}))
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET file_mtime=4102444800000000000 WHERE id='session'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET file_mtime=4102444800000000000 WHERE id='session'`)
 	require.NoError(t, err)
 	filter := UsageFilter{Timezone: "UTC", Breakdowns: true}
 	before, err := d.GetDailyUsage(ctx, filter)

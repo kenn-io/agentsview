@@ -63,10 +63,10 @@ INSERT INTO model_pricing (model_pattern, input_per_mtok, output_per_mtok, cache
 VALUES ('model', 3, 15, 3.75, 0.3, '2026-07-21T12:00:00Z');`)
 	require.NoError(t, err)
 
-	require.NoError(t, migrateMoneyColumnsLocked(t.Context(), d.getWriter()))
+	require.NoError(t, migrateMoneyColumnsLocked(t.Context(), d.Writer()))
 	// Normal startup applies forward column migrations after the legacy money
 	// table rebuild. Account inserts below require that final schema.
-	require.NoError(t, applySchemaColumnMigrations(t.Context(), d.getWriter(), nil))
+	require.NoError(t, applySchemaColumnMigrations(t.Context(), d.Writer(), nil))
 
 	assertSQLiteMoneyColumn(t, d, "usage_events", "cost_microdollars", "INTEGER")
 	assertSQLiteMoneyColumn(t, d, "cursor_usage_events", "charged_microdollars", "INTEGER")
@@ -137,7 +137,7 @@ FROM model_pricing WHERE model_pattern = 'model'`,
 	assert.Equal(t, int64(300_000), read)
 
 	// The migration is one-way and idempotent once the legacy columns are gone.
-	require.NoError(t, migrateMoneyColumnsLocked(t.Context(), d.getWriter()))
+	require.NoError(t, migrateMoneyColumnsLocked(t.Context(), d.Writer()))
 }
 
 func TestOpenLegacyMoneySchemaCreatesUsablePricingBands(t *testing.T) {
@@ -260,7 +260,7 @@ INSERT INTO usage_events (session_id, source, model, cost_usd)
 VALUES ('invalid-money-migration', 'provider', 'model', -0.01)`)
 	require.NoError(t, err)
 
-	err = migrateMoneyColumnsLocked(t.Context(), d.getWriter())
+	err = migrateMoneyColumnsLocked(t.Context(), d.Writer())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "usage_events.cost_usd")
 	assertSQLiteMoneyColumn(t, d, "usage_events", "cost_usd", "REAL")
@@ -281,7 +281,7 @@ INSERT INTO usage_events (
 )`)
 	require.NoError(t, err)
 
-	err = migrateMoneyColumnsLocked(t.Context(), d.getWriter())
+	err = migrateMoneyColumnsLocked(t.Context(), d.Writer())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ambiguous money schema for usage_events")
@@ -314,7 +314,7 @@ func TestMigrateMoneyColumnsRejectsPartialLegacyColumnSets(t *testing.T) {
 			_, err := d.rawWriter().ExecContext(t.Context(), tt.alter)
 			require.NoError(t, err)
 
-			err = migrateMoneyColumnsLocked(t.Context(), d.getWriter())
+			err = migrateMoneyColumnsLocked(t.Context(), d.Writer())
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(),

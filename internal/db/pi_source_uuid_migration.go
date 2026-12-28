@@ -11,7 +11,7 @@ const piSourceUUIDScopeVersion = 238
 // as the parser even for archived sessions whose files have disappeared.
 // A bare parent or evidence endpoint can only be resolved while its message
 // still has the original ID, so update those references first.
-func scopeLegacyPiSourceUUIDsLocked(ctx context.Context, w *writerHandle) error {
+func scopeLegacyPiSourceUUIDsLocked(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning Pi source UUID rewrite: %w", err)

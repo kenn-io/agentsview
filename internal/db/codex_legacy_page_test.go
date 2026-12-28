@@ -35,7 +35,7 @@ func migrateLegacySource(t *testing.T, liveSourceIDs ...string) *DB {
 		`INSERT INTO session_labels(session_id,label) VALUES ('codex:` + legacyRoll1 + `','keep')`,
 		`PRAGMA user_version = 133`,
 	} {
-		_, err := src.getWriter().Exec(t.Context(), q)
+		_, err := src.Writer().Exec(t.Context(), q)
 		require.NoError(t, err)
 	}
 	require.NoError(t, src.Close())
@@ -62,7 +62,7 @@ func TestLegacyCodexPageMigrationSkipsPageParserRejected(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, dup)
 	var n int
-	require.NoError(t, dst.getReader().QueryRow(ctx,
+	require.NoError(t, dst.Reader().QueryRow(ctx,
 		`SELECT count(*) FROM session_labels WHERE session_id = ?`, "codex:"+legacyRoll1).Scan(&n))
 	assert.Equal(t, 1, n, "curation stays on the live ID")
 	other, err := dst.GetSession(ctx, "codex:"+legacyThread+"_"+legacyRoll2)
@@ -96,7 +96,7 @@ func TestLegacyCodexPageMigrationKeepsCurationAndRawArchiveBinding(t *testing.T)
 		`INSERT INTO session_labels(session_id,label) VALUES ('` + canonical2 + `','keep')`,
 		`PRAGMA user_version = 133`,
 	} {
-		_, err := src.getWriter().Exec(t.Context(), q)
+		_, err := src.Writer().Exec(t.Context(), q)
 		require.NoError(t, err)
 	}
 	require.NoError(t, src.Close())
@@ -120,7 +120,7 @@ func TestLegacyCodexPageMigrationKeepsCurationAndRawArchiveBinding(t *testing.T)
 			"codex:" + legacyThread + "_" + legacyRoll1, "dev~codex:" + legacyThread + "_" + legacyRoll1,
 		},
 	} {
-		require.NoError(t, dst.getReader().QueryRow(ctx, query, args...).Scan(&count))
+		require.NoError(t, dst.Reader().QueryRow(ctx, query, args...).Scan(&count))
 		assert.Equal(t, 1, count, query)
 	}
 }
@@ -138,7 +138,7 @@ func TestLegacyCodexTrashedPageLinksToThreadParsedAfterCopy(t *testing.T) {
 	})
 	ctx := t.Context()
 	require.NoError(t, src.SoftDeleteSession(ctx, "codex:"+legacyRoll1))
-	_, err := src.getWriter().Exec(ctx, `PRAGMA user_version = 133`)
+	_, err := src.Writer().Exec(ctx, `PRAGMA user_version = 133`)
 	require.NoError(t, err)
 	require.NoError(t, src.Close())
 
@@ -149,7 +149,7 @@ func TestLegacyCodexTrashedPageLinksToThreadParsedAfterCopy(t *testing.T) {
 	insertSession(t, dst, "codex:"+legacyThread, "project", func(s *Session) { s.Agent = "codex" })
 
 	var parent, relationship string
-	require.NoError(t, dst.getReader().QueryRow(ctx,
+	require.NoError(t, dst.Reader().QueryRow(ctx,
 		`SELECT COALESCE(parent_session_id, ''), relationship_type FROM sessions WHERE id = ?`,
 		"codex:"+legacyThread+"_"+legacyRoll1).Scan(&parent, &relationship))
 	assert.Equal(t, "codex:"+legacyThread, parent)
@@ -180,7 +180,7 @@ func TestLegacyCodexTrashedPageDropsStaleSubagentParentKeepsLauncher(t *testing.
 			`WHERE id = 'codex:` + legacyRoll2 + `'`,
 		`PRAGMA user_version = 133`,
 	} {
-		_, err := src.getWriter().Exec(ctx, q)
+		_, err := src.Writer().Exec(ctx, q)
 		require.NoError(t, err)
 	}
 	require.NoError(t, src.Close())
@@ -191,7 +191,7 @@ func TestLegacyCodexTrashedPageDropsStaleSubagentParentKeepsLauncher(t *testing.
 	require.NoError(t, err)
 
 	read := func(rollout string) (parent, parserParent, relationship string) {
-		require.NoError(t, dst.getReader().QueryRow(ctx,
+		require.NoError(t, dst.Reader().QueryRow(ctx,
 			`SELECT COALESCE(parent_session_id, ''), COALESCE(parser_parent_session_id, ''), relationship_type
 			 FROM sessions WHERE id = ?`, "codex:"+legacyThread+"_"+rollout).Scan(&parent, &parserParent, &relationship))
 		return
@@ -209,7 +209,7 @@ func TestLegacyBareRolloutExclusionWithoutFileNameBlocksPage(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`INSERT INTO excluded_sessions (id, file_path) VALUES (?, NULL)`,
 		"codex:"+legacyRoll1)
 	require.NoError(t, err)

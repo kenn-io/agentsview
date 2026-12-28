@@ -246,7 +246,7 @@ func TestSessionExportWarmCacheParityWithUncached(t *testing.T) {
 	defer func() { _ = roWarm.Close() }()
 
 	// Confirm the usage cache is actually engaged for this read-only handle.
-	tx, err := roWarm.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := roWarm.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err)
 	dbID, err := roWarm.GetDatabaseID(ctx)
 	require.NoError(t, err)
@@ -482,7 +482,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		// Tier 1 with only its lower solo output tokens (40 instead of 140).
 		// Only the revision gate in openSessionExportUsageCache prevents the
 		// pinned export from reading that future cache state.
-		tx, err := ro.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		tx, err := ro.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback() }()
 		var pin int
@@ -528,7 +528,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 
 		// Pin a read snapshot BEFORE mutating s-peer-child so it no longer
 		// shares (cm-cross, cr-cross) and refreshing the local usage cache.
-		tx, err := ro.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		tx, err := ro.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback() }()
 		var pinnedRev int64
@@ -697,7 +697,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		// Subcase B: fail a cache query after openSessionExportUsageCache
 		// succeeded; attachSessionExportUsageWithCache must clear
 		// txCache.usageCache and match the pinned archive transaction.
-		tx, err := roDamagedInstall.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		tx, err := roDamagedInstall.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback() }()
 		pRows, pDigest, err := roDamagedInstall.snapshotPricing(ctx, tx, dbID)
@@ -1209,7 +1209,7 @@ func TestSessionExportWorktreeIndexMatching(t *testing.T) {
 		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
 	}
 
-	idx, err := listSessionExportWorktreeIndex(ctx, d.getReader(), []string{"repo"})
+	idx, err := listSessionExportWorktreeIndex(ctx, d.Reader(), []string{"repo"})
 	require.NoError(t, err)
 	byRoot := idx["repo\x00local"]
 	require.NotEmpty(t, byRoot)
@@ -1232,7 +1232,7 @@ func TestSessionExportWorktreeIndexMatching(t *testing.T) {
 
 	// Windows folds drive-letter and directory case while preserving stored
 	// worktree metadata; POSIX platforms remain case-sensitive.
-	winIdx, err := listSessionExportWorktreeIndexForGOOS(ctx, d.getReader(), []string{"winrepo"}, "windows")
+	winIdx, err := listSessionExportWorktreeIndexForGOOS(ctx, d.Reader(), []string{"winrepo"}, "windows")
 	require.NoError(t, err)
 	winByRoot := winIdx["winrepo\x00winbox"]
 	wt, ok = sessionExportWorktreeForRowForGOOS(
@@ -1244,7 +1244,7 @@ func TestSessionExportWorktreeIndexMatching(t *testing.T) {
 	assert.Equal(t, "Feature-Main", *wt.Name)
 	assert.Equal(t, "C:/Work/Repo/WT/Feature", *wt.RootPath)
 
-	linuxIdx, err := listSessionExportWorktreeIndexForGOOS(ctx, d.getReader(), []string{"winrepo"}, "linux")
+	linuxIdx, err := listSessionExportWorktreeIndexForGOOS(ctx, d.Reader(), []string{"winrepo"}, "linux")
 	require.NoError(t, err)
 	_, ok = sessionExportWorktreeForRowForGOOS(
 		SessionSummaryRow{Cwd: "c:/work/repo/wt/feature/internal/db"}, linuxIdx["winrepo\x00winbox"], "linux",

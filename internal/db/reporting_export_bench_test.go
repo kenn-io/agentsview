@@ -71,7 +71,7 @@ func BenchmarkExportReportingDayLargeArchive(b *testing.B) {
 		FROM sessions s CROSS JOIN n`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(b.Context(), stmt)
+		_, err := d.Writer().Exec(b.Context(), stmt)
 		require.NoError(b, err)
 	}
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)

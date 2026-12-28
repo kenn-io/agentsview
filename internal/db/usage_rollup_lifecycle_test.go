@@ -713,7 +713,7 @@ func TestUsageRollupAgentChangeInvalidatesInstalledRows(t *testing.T) {
 		}
 	}
 	require.Equal(t, "rollup-session", beforeVersion.SessionID)
-	_, err = database.getWriter().Exec(t.Context(), `UPDATE sessions SET agent = 'claude'
+	_, err = database.Writer().Exec(t.Context(), `UPDATE sessions SET agent = 'claude'
 		WHERE id = 'rollup-session'`)
 	require.NoError(t, err)
 	secondSnapshot, secondFills, _ := prepareUsageRollupTest(t, database)
@@ -755,7 +755,7 @@ func TestUsageRollupStartedAtChangeInvalidatesInstalledRows(t *testing.T) {
 		Model:      "model-a",
 		TokenUsage: json.RawMessage(`{"input_tokens":2,"output_tokens":3}`),
 	}}))
-	_, err := database.getWriter().Exec(t.Context(), `UPDATE sessions
+	_, err := database.Writer().Exec(t.Context(), `UPDATE sessions
 		SET file_mtime = '2099-01-01T00:00:00Z' WHERE id = 'rollup-start'`)
 	require.NoError(t, err)
 
@@ -772,7 +772,7 @@ func TestUsageRollupStartedAtChangeInvalidatesInstalledRows(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, beforeDaily.Daily, 1)
 	assert.Equal(t, "2026-08-10", beforeDaily.Daily[0].Date)
-	_, err = database.getWriter().Exec(t.Context(), `UPDATE sessions
+	_, err = database.Writer().Exec(t.Context(), `UPDATE sessions
 		SET started_at = '2026-08-11T08:30:00Z' WHERE id = 'rollup-start'`)
 	require.NoError(t, err)
 	secondSnapshot, secondFills, _ := prepareUsageRollupTest(t, database)
@@ -824,7 +824,7 @@ func TestUsageRollupPricingChangeInvalidatesInstalledRows(t *testing.T) {
 	// A refresh that re-stamps used rows and reprices unused ones changes
 	// no session's cost.
 	setUsageModelPrice(t, database, "unused-model", 9_000_000)
-	_, err := database.getWriter().ExecContext(t.Context(), `UPDATE model_pricing
+	_, err := database.Writer().ExecContext(t.Context(), `UPDATE model_pricing
 		SET updated_at = '2030-01-01T00:00:00.000Z'`)
 	require.NoError(t, err)
 	unchanged, metrics := ensure()
@@ -976,7 +976,7 @@ func TestUsageRollupPublishesOnlyCurrentFactRevisions(t *testing.T) {
 				source.accounts[0].OutputTokens, source.accounts[0].ChargedMicrodollars = 20, 200
 				require.NoError(t, cache.fill.replaceExternalAccounts(t.Context(), 20))
 			} else {
-				tx, err := database.getWriter().BeginTx(t.Context(), nil)
+				tx, err := database.Writer().BeginTx(t.Context(), nil)
 				require.NoError(t, err)
 				_, err = tx.ExecContext(t.Context(), `UPDATE messages SET token_usage = '{"output_tokens":20}'
 			WHERE session_id = 'rollup-race'`)
@@ -1127,7 +1127,7 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 		require.NoError(t, err)
 
 		// The foreground request needs a session rollup, but its account rollup is current.
-		_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET project='project-b' WHERE id='rollup-race'`)
+		_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET project='project-b' WHERE id='rollup-race'`)
 		require.NoError(t, err)
 		snapshot, fills, _ = prepareUsageRollupTest(t, reader.engine)
 		require.True(t, snapshot.exactAccountRevision)

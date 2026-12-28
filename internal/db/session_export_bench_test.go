@@ -150,13 +150,13 @@ func buildSessionExportBenchFixture(b *testing.B, warmCache bool) sessionExportB
 		FROM sessions s`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(ctx, stmt)
+		_, err := d.Writer().Exec(ctx, stmt)
 		require.NoError(b, err)
 	}
 
 	// Verify cross-session Claude snapshot pairs were seeded as intended.
 	var sharedPairs int
-	require.NoError(b, d.getReader().QueryRowContext(ctx, `
+	require.NoError(b, d.Reader().QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM (
 			SELECT claude_message_id, claude_request_id
 			FROM messages
@@ -294,7 +294,7 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 	})
 	b.Run("fields_start_folder", func(b *testing.B) {
 		f := buildSessionExportBenchFixture(b, false)
-		_, err := f.db.getWriter().Exec(b.Context(),
+		_, err := f.db.Writer().Exec(b.Context(),
 			`INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'bench-machine')`)
 		require.NoError(b, err)
 		ro, err := OpenReadOnly(b.Context(), f.path)
@@ -336,17 +336,17 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 func BenchmarkSessionExportFolderFields(b *testing.B) {
 	fixture := buildSessionExportBenchFixture(b, false)
 	ctx := b.Context()
-	_, err := fixture.db.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET git_remote = '', git_remote_name = '', normalized_remote = '', remote_resolution = '', remote_candidate_count = 0`)
+	_, err := fixture.db.Writer().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET git_remote = '', git_remote_name = '', normalized_remote = '', remote_resolution = '', remote_candidate_count = 0`)
 	require.NoError(b, err)
 	for project := range 20 {
 		for worktree := range 3 {
 			root := fmt.Sprintf("/work/proj-%02d/wt-%d", project, worktree)
 			identity := export.BuildProjectIdentity(export.ProjectIdentityInput{RootPath: root})
-			_, err := fixture.db.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET key_source = ?, key = ? WHERE root_path = ?`, identity.KeySource, identity.Key, root)
+			_, err := fixture.db.Writer().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET key_source = ?, key = ? WHERE root_path = ?`, identity.KeySource, identity.Key, root)
 			require.NoError(b, err)
 		}
 	}
-	_, err = fixture.db.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'bench-machine')`)
+	_, err = fixture.db.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'bench-machine')`)
 	require.NoError(b, err)
 	fixture.db.SetReportingMachine("bench-machine")
 
@@ -393,7 +393,7 @@ func BenchmarkSessionExportFolderFields(b *testing.B) {
 		run(tc)
 	}
 	// Compare the same 400 sessions with and without the other projects.
-	_, err = fixture.db.getWriter().ExecContext(ctx, `DELETE FROM sessions WHERE project != 'proj-01'`)
+	_, err = fixture.db.Writer().ExecContext(ctx, `DELETE FROM sessions WHERE project != 'proj-01'`)
 	require.NoError(b, err)
 	for _, tc := range []benchCase{
 		{"filtered_alone_folders", folderFields, "proj-01", 400},

@@ -44,7 +44,7 @@ const devinSourceUUIDScopeVersion = 111
 // PostgreSQL usage path, which is intentionally left out of this
 // migration.
 func scopeLegacyDevinSourceUUIDsLocked(
-	ctx context.Context, w *writerHandle,
+	ctx context.Context, w *WriteHandle,
 ) error {
 	var version int
 	if err := w.QueryRowContext(

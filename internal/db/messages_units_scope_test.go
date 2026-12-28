@@ -203,7 +203,7 @@ func TestScanEmbeddableUnitsSinceOrdering(t *testing.T) {
 func explainQueryPlan(t *testing.T, d *DB, query string, args ...any) []string {
 	t.Helper()
 
-	rows, err := d.getReader().QueryContext(
+	rows, err := d.Reader().QueryContext(
 		t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 	require.NoError(t, err)
 	defer rows.Close()

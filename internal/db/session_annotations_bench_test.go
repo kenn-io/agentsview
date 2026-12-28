@@ -10,7 +10,7 @@ import (
 func BenchmarkSessionAnnotationFilters(b *testing.B) {
 	d := testDB(b)
 	ctx := b.Context()
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
 		WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100000)
 		INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, started_at, ended_at, pr_links)
 		SELECT printf('bench-%06d', n), printf('project-%d', n % 10), 'local', 'claude', 4, 2, '2026-01-01T00:00:00Z', '2026-01-01T00:02:00Z',
@@ -19,11 +19,11 @@ func BenchmarkSessionAnnotationFilters(b *testing.B) {
 				'host', 'github.com', 'repository', 'acme/widgets', 'number', n % 100 + 1)) ELSE '' END
 		FROM seq`)
 	require.NoError(b, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO session_labels (session_id, label)
+	_, err = d.Writer().ExecContext(ctx, `INSERT INTO session_labels (session_id, label)
 		SELECT id, 'nightly' FROM sessions WHERE CAST(substr(id, 7) AS INTEGER) % 1000 = 0`)
 	require.NoError(b, err)
 	where, args := BuildSessionFilterSQL(SessionFilter{Labels: []string{"nightly"}}, SQLiteQueryDialect())
-	rows, err := d.getReader().QueryContext(ctx, "EXPLAIN QUERY PLAN SELECT id FROM sessions WHERE "+where, args...)
+	rows, err := d.Reader().QueryContext(ctx, "EXPLAIN QUERY PLAN SELECT id FROM sessions WHERE "+where, args...)
 	require.NoError(b, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -76,7 +76,7 @@ func BenchmarkSessionUpsertTransaction(b *testing.B) {
 					_, err := d.SetSessionExternalParent(b.Context(), s.ID, "launcher")
 					require.NoError(b, err)
 				}
-				writer, err := d.getWriter().current()
+				writer, err := d.Writer().current()
 				require.NoError(b, err)
 				b.ReportAllocs()
 				b.ResetTimer()
@@ -86,9 +86,9 @@ func BenchmarkSessionUpsertTransaction(b *testing.B) {
 						continue
 					}
 					// Autocommit is a measurement baseline; production keeps row and parent recomputation atomic.
-					d.mu.Lock()
+					d.Mu.Lock()
 					_, err := upsertSessionExec(b.Context(), writer, d.sessionForStorage(s), true)
-					d.mu.Unlock()
+					d.Mu.Unlock()
 					require.NoError(b, err)
 				}
 			})

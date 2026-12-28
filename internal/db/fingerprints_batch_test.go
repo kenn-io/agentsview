@@ -75,7 +75,7 @@ func fingerprintBatchFixture(t *testing.T) (*DB, []string) {
 	insertMessages(t, d, other, userMsg("fp-b", 1, "longer message body"))
 
 	// A NULL timestamp exercises the COALESCE both paths must share.
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		"UPDATE messages SET timestamp = NULL"+
 			" WHERE session_id = 'fp-b' AND ordinal = 1",
 	)
@@ -102,7 +102,7 @@ func fingerprintBatchFixture(t *testing.T) (*DB, []string) {
 	))
 
 	var msgID int64
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT id FROM messages WHERE session_id = 'fp-a' AND ordinal = 1",
 	).Scan(&msgID))
 	pinID, err := d.PinMessage(t.Context(), "fp-a", msgID, Ptr("note"))
@@ -270,7 +270,7 @@ func TestMessageDialogueFingerprints(t *testing.T) {
 	assert.Equal(t, got["classified"], compact.String())
 
 	// SQLite can still have old explicit copies while dedupe is pending.
-	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE messages SET dialogue_text=content, dialogue_is_content=0 WHERE session_id='classified' AND ordinal=3`)
+	_, err = d.Writer().ExecContext(t.Context(), `UPDATE messages SET dialogue_text=content, dialogue_is_content=0 WHERE session_id='classified' AND ordinal=3`)
 	require.NoError(t, err)
 	legacy, err := d.MessageDialogueFingerprints(t.Context(), []string{"classified"})
 	require.NoError(t, err)

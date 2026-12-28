@@ -91,7 +91,7 @@ func TestSessionDeletionJournalIgnoresSoftDeleteAndClearsOnReinsert(t *testing.T
 	// business-level gate in UpsertSession unrelated to the deletion
 	// journal under test here. Clear it directly so the re-insert below
 	// exercises the journal's insert trigger.
-	_, err = database.getWriter().Exec(ctx,
+	_, err = database.Writer().Exec(ctx,
 		"DELETE FROM excluded_sessions WHERE id = ?", "sd-1")
 	require.NoError(t, err)
 	require.NoError(t, database.UpsertSession(ctx, Session{
@@ -120,7 +120,7 @@ func TestClassificationJournalCommitsChangesAndIgnoresNoOps(t *testing.T) {
 			require.NoError(t, d.UpsertSession(ctx, s))
 			before, err := d.SessionDeletionPublicationRevision(ctx)
 			require.NoError(t, err)
-			tx, err := d.getWriter().Begin(ctx)
+			tx, err := d.Writer().Begin(ctx)
 			require.NoError(t, err)
 			_, err = tx.ExecContext(ctx, `UPDATE sessions SET relationship_type = 'subagent', is_automated = 1 WHERE id = 'worker'`)
 			require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestClassificationJournalCommitsChangesAndIgnoresNoOps(t *testing.T) {
 			same, err := d.SessionDeletionPublicationRevision(ctx)
 			require.NoError(t, err)
 			assert.Equal(t, after, same)
-			_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 1 WHERE id = 'worker'`)
+			_, err = d.Writer().Exec(ctx, `UPDATE sessions SET is_automated = 1 WHERE id = 'worker'`)
 			require.NoError(t, err)
 			changed, err := d.SessionDeletionPublicationRevision(ctx)
 			require.NoError(t, err)

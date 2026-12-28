@@ -25,7 +25,7 @@ func TestActivityReportTerminalLookupIndex(t *testing.T) {
 					"call", status, "2026-06-16T00:01:00Z", 0)
 			}
 			if upgrade {
-				_, err := d.getWriter().Exec(t.Context(), "DROP INDEX IF EXISTS idx_tool_result_events_terminal")
+				_, err := d.Writer().Exec(t.Context(), "DROP INDEX IF EXISTS idx_tool_result_events_terminal")
 				require.NoError(t, err)
 				path := d.Path()
 				require.NoError(t, d.Close())
@@ -36,7 +36,7 @@ func TestActivityReportTerminalLookupIndex(t *testing.T) {
 
 			// The report's terminal-event lookup must seek by date as well as
 			// session, without loading unrelated transcript result payloads.
-			rows, err := d.getReader().QueryContext(t.Context(), `EXPLAIN QUERY PLAN
+			rows, err := d.Reader().QueryContext(t.Context(), `EXPLAIN QUERY PLAN
 				SELECT 1 FROM tool_result_events tre
 				WHERE tre.session_id = ? AND tre.source = 'tool_execution'
 					AND tre.status IN ('completed', 'errored')

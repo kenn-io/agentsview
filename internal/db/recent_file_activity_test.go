@@ -45,7 +45,7 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			}
 			err := ResolveActivityPaths(t.Context(), p, dialect, func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
 				check(q, args...)
-				return d.getReader().QueryContext(ctx, q, args...)
+				return d.Reader().QueryContext(ctx, q, args...)
 			}, nil)
 			require.NoError(t, err)
 			b := NewQueryBuilder(dialect, 0)
@@ -69,7 +69,7 @@ func TestRecentFileActivityWithoutMetadataIndex(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	seedEdit(t, d, "proj", "s1", 1, 0, "config.go", "2026-06-24T10:00:00Z")
-	_, err := d.getWriter().Exec(ctx, `DELETE FROM stats WHERE key = 'tool_call_files_v1'; DROP INDEX idx_messages_analytics_metadata`)
+	_, err := d.Writer().Exec(ctx, `DELETE FROM stats WHERE key = 'tool_call_files_v1'; DROP INDEX idx_messages_analytics_metadata`)
 	require.NoError(t, err)
 
 	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
@@ -94,7 +94,7 @@ func TestRecentFileActivityOlderMetadataIndex(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			seedEdit(t, d, "proj", "s1", 1, 0, "config.go", "2026-06-24T10:00:00Z")
-			_, err := d.getWriter().Exec(ctx, `DELETE FROM stats WHERE key = 'tool_call_files_v1'; DROP INDEX idx_messages_analytics_metadata;
+			_, err := d.Writer().Exec(ctx, `DELETE FROM stats WHERE key = 'tool_call_files_v1'; DROP INDEX idx_messages_analytics_metadata;
 				CREATE INDEX idx_messages_analytics_metadata ON messages(`+tc.columns+`)`)
 			require.NoError(t, err)
 
@@ -105,7 +105,7 @@ func TestRecentFileActivityOlderMetadataIndex(t *testing.T) {
 			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
 			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["proj","","config.go","config.go","config.go"]]`))
-			rows, err := queryFileActivity(ctx, d.getReader(), "EXPLAIN QUERY PLAN "+query, b.Args())
+			rows, err := queryFileActivity(ctx, d.Reader(), "EXPLAIN QUERY PLAN "+query, b.Args())
 			require.NoError(t, err)
 			defer rows.Close()
 			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
@@ -128,7 +128,7 @@ func TestRecentFileActivityPathJoinWithStaleStats(t *testing.T) {
 		if useCopy {
 			table, index, stats = "tool_call_files", "idx_tool_call_files_activity", "400000 80000 2 1 1 1 1 1 1"
 		}
-		_, err := d.getWriter().Exec(ctx, `ANALYZE;
+		_, err := d.Writer().Exec(ctx, `ANALYZE;
 		DELETE FROM sqlite_stat1 WHERE idx = ?;
 		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
 			(?, ?, ?),
@@ -151,7 +151,7 @@ func TestRecentFileActivityPathJoinWithStaleStats(t *testing.T) {
 
 func TestRecentFileActivityMessageUpdatePlan(t *testing.T) {
 	t.Parallel()
-	w := testDB(t).getWriter()
+	w := testDB(t).Writer()
 	ctx := t.Context()
 	// Stale statistics can make a session look cheaper than a message.
 	_, err := w.Exec(ctx, `ANALYZE;
@@ -185,7 +185,7 @@ func TestRecentFileActivityCopy(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	w := d.getWriter()
+	w := d.Writer()
 	exec := func(q string) {
 		t.Helper()
 		_, err := w.Exec(ctx, q)
@@ -275,7 +275,7 @@ func seedEditTrashed(
 ) {
 	t.Helper()
 	seedEdit(t, d, project, sessionID, ordinal, callIndex, filePath, ts)
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE sessions SET deleted_at = ? WHERE id = ?`,
 		time.Now().UTC().Format(time.RFC3339), sessionID,
 	)
@@ -326,7 +326,7 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	assert.Equal(t, "r.go", res.Files[0].FilePath)
 
 	// Project filters read the copy when it is ready.
-	_, err = d.getWriter().Exec(ctx, "DELETE FROM tool_call_files")
+	_, err = d.Writer().Exec(ctx, "DELETE FROM tool_call_files")
 	require.NoError(t, err)
 
 	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{})
@@ -338,7 +338,7 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	require.Empty(t, res.Files)
 
 	// Without tool_call_files_v1, project-filtered queries fall back to tool_calls.
-	_, err = d.getWriter().Exec(ctx, "DELETE FROM stats WHERE key = 'tool_call_files_v1'")
+	_, err = d.Writer().Exec(ctx, "DELETE FROM stats WHERE key = 'tool_call_files_v1'")
 	require.NoError(t, err)
 
 	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
@@ -356,7 +356,7 @@ func TestRecentFileActivityProjectFilterWithoutSessionCategoryIndex(t *testing.T
 	seedEdit(t, d, "alpha", "sAlpha", 1, 0, "a.go", "2026-06-24T10:00:00Z")
 	seedEdit(t, d, "beta", "sBeta", 1, 0, "b.go", "2026-06-24T10:00:00Z")
 
-	_, err := d.getWriter().Exec(ctx, "DROP INDEX idx_tool_calls_session_category")
+	_, err := d.Writer().Exec(ctx, "DROP INDEX idx_tool_calls_session_category")
 	require.NoError(t, err)
 
 	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
@@ -373,12 +373,12 @@ func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
 	seedEdit(t, d, "proj", "abs", 1, 0, "/repo/pkg/a.go", "2026-06-24T12:00:00Z")
 	seedEdit(t, d, "proj", "second", 1, 0, "/repo/pkg/b.go", "2026-06-24T11:00:00Z")
 	seedEdit(t, d, "proj", "older", 1, 0, "/repo/pkg/c.go", "2026-06-24T09:00:00Z")
-	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/repo' WHERE id = 'rel'")
+	_, err := d.Writer().Exec(ctx, "UPDATE sessions SET cwd = '/repo' WHERE id = 'rel'")
 	require.NoError(t, err)
 	dialect := SQLiteQueryDialect()
 	dialect.fileActivityCopy = true
 	var got [][2]string
-	require.NoError(t, ResolveActivityPaths(ctx, NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 1}), dialect, d.getReader().QueryContext, func(_, _, recorded, resolved, _ string) error {
+	require.NoError(t, ResolveActivityPaths(ctx, NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 1}), dialect, d.Reader().QueryContext, func(_, _, recorded, resolved, _ string) error {
 		got = append(got, [2]string{recorded, resolved})
 		return nil
 	}))
@@ -399,12 +399,12 @@ func TestRecentFileActivityCopyPagingParity(t *testing.T) {
 	seedEdit(t, d, "proj", "s-rel", 3, 0, "../older-2.go", "2026-06-24T08:00:00Z")
 	seedEdit(t, d, "proj", "s-rel", 4, 0, "../older-3.go", "2026-06-24T07:00:00Z")
 	seedEdit(t, d, "proj", "s-rel", 5, 0, "../null-match.go", "")
-	_, err := d.getWriter().Exec(ctx, `
+	_, err := d.Writer().Exec(ctx, `
 		UPDATE sessions SET cwd = '/proj/sub' WHERE id = 's-rel';
 		UPDATE messages SET timestamp = NULL WHERE session_id = 's-rel' AND ordinal = 5`)
 	require.NoError(t, err)
 	var nullTS sql.NullString
-	require.NoError(t, d.getWriter().QueryRow(ctx, "SELECT timestamp FROM tool_call_files WHERE session_id = 's-rel' AND file_path = '../null-match.go'").Scan(&nullTS))
+	require.NoError(t, d.Writer().QueryRow(ctx, "SELECT timestamp FROM tool_call_files WHERE session_id = 's-rel' AND file_path = '../null-match.go'").Scan(&nullTS))
 	require.False(t, nullTS.Valid)
 	collectPages := func(search string) (pages []RecentFileActivityResult) {
 		t.Helper()
@@ -424,7 +424,7 @@ func TestRecentFileActivityCopyPagingParity(t *testing.T) {
 	require.NotEmpty(t, withCopySearch[0].Files)
 	assert.Equal(t, "/proj/match.go", withCopySearch[0].Files[0].FilePath)
 	assert.Equal(t, 2, withCopySearch[0].Files[0].CallCount)
-	_, err = d.getWriter().Exec(ctx, "DELETE FROM stats WHERE key = 'tool_call_files_v1'")
+	_, err = d.Writer().Exec(ctx, "DELETE FROM stats WHERE key = 'tool_call_files_v1'")
 	require.NoError(t, err)
 	assert.Equal(t, collectPages(""), withCopyAll)
 	assert.Equal(t, collectPages("../"), withCopySearch)
@@ -436,7 +436,7 @@ func TestRecentFileActivityConsistentSnapshotOnConcurrentTrash(t *testing.T) {
 	seedEdit(t, d, "proj", "s1", 1, 0, "file-1.go", "2026-06-24T13:00:00Z")
 	seedEdit(t, d, "proj", "s2", 1, 0, "file-2.go", "2026-06-24T12:00:00Z")
 	res, err := d.recentFileActivity(ctx, RecentFileActivityParams{Limit: 1}, func() {
-		_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET deleted_at = '2026-06-24T14:00:00Z' WHERE id = 's1'")
+		_, err := d.Writer().Exec(ctx, "UPDATE sessions SET deleted_at = '2026-06-24T14:00:00Z' WHERE id = 's1'")
 		require.NoError(t, err)
 	})
 	require.NoError(t, err)

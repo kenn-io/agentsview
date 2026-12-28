@@ -165,7 +165,7 @@ func TestReplaceSessionKeepingTrashedCopyRollsBack(t *testing.T) {
 
 			write := replaceWrite("first", "second")
 			if tt.pinLoss {
-				_, err := d.getWriter().Exec(ctx, `CREATE TRIGGER reject_replacement_copy BEFORE INSERT ON messages
+				_, err := d.Writer().Exec(ctx, `CREATE TRIGGER reject_replacement_copy BEFORE INSERT ON messages
 			WHEN NEW.session_id LIKE 'replace:replaced:%' AND EXISTS(SELECT 1 FROM messages WHERE session_id = 'replace' AND content = 'Changed pinned turn')
 			BEGIN SELECT RAISE(ABORT, 'replacement rejected'); END`)
 				require.NoError(t, err)
@@ -381,7 +381,7 @@ func TestRewindCopyNotifications(t *testing.T) {
 			write.KeepTrashedCopyOnlyOnPinLoss = path != "artifact"
 			switch path {
 			case "stale":
-				_, err = d.getWriter().Exec(ctx, "UPDATE sessions SET data_version = ? WHERE id = ?", CurrentDataVersion()-1, id)
+				_, err = d.Writer().Exec(ctx, "UPDATE sessions SET data_version = ? WHERE id = ?", CurrentDataVersion()-1, id)
 				require.NoError(t, err)
 				write.ReplaceMessages = false
 				write.ReplaceIfStale = true

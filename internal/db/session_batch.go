@@ -293,10 +293,10 @@ func (db *DB) WriteSessionBatchContext(
 		return result, nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return result, fmt.Errorf("beginning batch tx: %w", err)
 	}
@@ -425,10 +425,10 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		return result, nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return result, fmt.Errorf("beginning batch tx: %w", err)
 	}

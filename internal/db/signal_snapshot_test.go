@@ -94,7 +94,7 @@ func TestReplaceSessionSignalsIfInputsMatchRejectsMetadataOnlyRace(t *testing.T)
 			require.NoError(t, err)
 			initialOutcome := sess.Outcome
 
-			_, err = d.getWriter().Exec(t.Context(), "UPDATE sessions SET "+mutation+" WHERE id = ?", "signal-metadata-race")
+			_, err = d.Writer().Exec(t.Context(), "UPDATE sessions SET "+mutation+" WHERE id = ?", "signal-metadata-race")
 			require.NoError(t, err)
 
 			update := SessionSignalUpdate{
@@ -199,7 +199,7 @@ func TestReplaceSessionSignalsIfInputsMatchFrictionInputs(t *testing.T) {
 				FrictionHash(baseline, "friction-v1"),
 			))
 
-			_, err = d.getWriter().Exec(t.Context(), tc.query, id)
+			_, err = d.Writer().Exec(t.Context(), tc.query, id)
 			require.NoError(t, err)
 			computed := []FrictionFinding{{
 				SessionID: id, Kind: "correction", Detector: "correction.coding",

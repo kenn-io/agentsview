@@ -56,7 +56,7 @@ func TestSourceMissingSchemaStartsAndMigratesWithoutDataLoss(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, preserved, "schema migration must preserve archive rows")
 		var baselines int
-		require.NoError(t, migrated.getReader().QueryRow(t.Context(),
+		require.NoError(t, migrated.Reader().QueryRow(t.Context(),
 			"SELECT count(*) FROM local_session_source_baselines WHERE session_id = ?", "preserved",
 		).Scan(&baselines))
 		assert.Zero(t, baselines,
@@ -73,23 +73,23 @@ func assertSourceTombstoneSchema(t *testing.T, d *DB) {
 	t.Helper()
 
 	var freshnessIndex int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness'").Scan(&freshnessIndex))
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness'").Scan(&freshnessIndex))
 	assert.Equal(t, 1, freshnessIndex)
 
 	var causeColumns int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT count(*) FROM pragma_table_info('sessions')
 		WHERE name = 'deletion_cause'`,
 	).Scan(&causeColumns))
 	assert.Equal(t, 1, causeColumns)
 	var sourceMissingColumns int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT count(*) FROM pragma_table_info('sessions')
 		WHERE name = 'source_missing_at'`,
 	).Scan(&sourceMissingColumns))
 	assert.Equal(t, 1, sourceMissingColumns)
 
-	rows, err := d.getReader().Query(t.Context(),
+	rows, err := d.Reader().Query(t.Context(),
 		"SELECT name FROM pragma_index_info('idx_sessions_agent_file_path_active') ORDER BY seqno",
 	)
 	require.NoError(t, err)
@@ -103,7 +103,7 @@ func assertSourceTombstoneSchema(t *testing.T, d *DB) {
 	require.NoError(t, rows.Err())
 	assert.Equal(t, []string{"agent", "file_path", "id"}, columns)
 	var indexSQL string
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT sql FROM sqlite_master
 		WHERE type = 'index' AND name = 'idx_sessions_agent_file_path_active'
 	`).Scan(&indexSQL))
@@ -111,7 +111,7 @@ func assertSourceTombstoneSchema(t *testing.T, d *DB) {
 	assert.Contains(t, normalizedIndexSQL,
 		"where file_path is not null and deleted_at is null")
 	var baselineIndexSQL string
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT sql FROM sqlite_master
 		WHERE type = 'index' AND name = 'idx_local_source_baselines_ownership'
 	`).Scan(&baselineIndexSQL))
@@ -204,7 +204,7 @@ func assertSessionState(
 	t.Helper()
 
 	var deletedAt, cause, sourceMissingAt sql.NullString
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT deleted_at, deletion_cause, source_missing_at "+
 			"FROM sessions WHERE id = ?", id,
 	).Scan(&deletedAt, &cause, &sourceMissingAt))

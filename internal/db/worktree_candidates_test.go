@@ -386,7 +386,7 @@ func seedBulkProjectSessions(t *testing.T, d *DB, n int, projectFormat string) {
 				fmt.Sprintf("bulk-session-%05d", i),
 				fmt.Sprintf(projectFormat, i))
 		}
-		_, err := d.getWriter().Exec(t.Context(), sb.String(), args...)
+		_, err := d.Writer().Exec(t.Context(), sb.String(), args...)
 		require.NoError(t, err, "seed bulk sessions %d-%d", start, end)
 	}
 }
@@ -404,7 +404,7 @@ func seedCandidateSession(
 
 func deleteCandidateSnapshot(t *testing.T, d *DB, id string) {
 	t.Helper()
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`DELETE FROM session_project_identity_snapshots WHERE session_id = ?`, id)
 	require.NoError(t, err)
 }
@@ -414,7 +414,7 @@ func setCandidateSnapshot(
 ) {
 	t.Helper()
 	deleteCandidateSnapshot(t, d, id)
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		INSERT INTO session_project_identity_snapshots (
 			session_id, project, machine, root_path, worktree_root_path, observed_at
 		) VALUES (?, ?, ?, ?, ?, ?)`,

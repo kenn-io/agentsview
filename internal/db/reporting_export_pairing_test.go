@@ -38,7 +38,7 @@ func TestReportingHoursMatchPerHourPairing(t *testing.T) {
 				require.NoError(t, err)
 				end := date.Add(time.Duration(hourCount) * time.Hour)
 				load := func() reportingDaySource {
-					tx, err := d.getReader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+					tx, err := d.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 					require.NoError(t, err)
 					defer func() { _ = tx.Rollback() }()
 					source, err := d.loadReportingExportSource(t.Context(), tx, date, end, variant.schema, nil, nil)

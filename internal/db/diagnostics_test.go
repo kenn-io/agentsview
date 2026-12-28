@@ -40,7 +40,7 @@ func TestDiagnosticAppendAndDaySelection(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"2026-01-01"}, dates)
 	for _, id := range []string{"00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000001"} {
-		_, err := d.getWriter().Exec(t.Context(), `INSERT INTO diagnostic_events(id,source,message,occurred_at,accepted_at) VALUES(?,?,?,?,?)`, id, "worker", "failure", "2026-01-01T00:00:00.000000000Z", "2026-01-02T00:00:00.000000000Z")
+		_, err := d.Writer().Exec(t.Context(), `INSERT INTO diagnostic_events(id,source,message,occurred_at,accepted_at) VALUES(?,?,?,?,?)`, id, "worker", "failure", "2026-01-01T00:00:00.000000000Z", "2026-01-02T00:00:00.000000000Z")
 		require.NoError(t, err)
 	}
 	signals, err = d.DiagnosticSignalsForDate(t.Context(), "2026-01-01", time.UTC)

@@ -35,7 +35,7 @@ func TestOpenLegacyRecallFTS4WithoutReviewConstraint(t *testing.T) {
 			require.NoError(t, err)
 			// Older builds could create FTS4 indexes without a review-state CHECK.
 			// Keep the current entry schema and reproduce their indexes and triggers.
-			_, err = d.getWriter().ExecContext(ctx, `
+			_, err = d.Writer().ExecContext(ctx, `
 				DROP TRIGGER recall_entries_ai;
 				DROP TRIGGER recall_entries_ad;
 				DROP TRIGGER recall_entries_au;
@@ -96,7 +96,7 @@ func TestOpenLegacyRecallFTS4WithoutReviewConstraint(t *testing.T) {
 				}
 				for _, table := range []string{"recall_entries_fts", "recall_evidence_fts"} {
 					var ddl string
-					require.NoError(t, reopened.getReader().QueryRowContext(ctx,
+					require.NoError(t, reopened.Reader().QueryRowContext(ctx,
 						`SELECT sql FROM sqlite_master WHERE name = ?`, table,
 					).Scan(&ddl))
 					assert.Contains(t, strings.ToLower(ddl), wantModule)
@@ -161,13 +161,13 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 			wantRowIDs := make(map[string]int64, 2)
 			for _, id := range []string{"legacy-old", "legacy-new"} {
 				var rowID int64
-				require.NoError(t, d.getReader().QueryRow(t.Context(),
+				require.NoError(t, d.Reader().QueryRow(t.Context(),
 					`SELECT rowid FROM recall_entries WHERE id = ?`, id,
 				).Scan(&rowID))
 				wantRowIDs[id] = rowID
 			}
 
-			conn, err := d.getWriter().Conn(t.Context())
+			conn, err := d.Writer().Conn(t.Context())
 			require.NoError(t, err)
 			_, err = conn.ExecContext(t.Context(), `PRAGMA foreign_keys = OFF`)
 			require.NoError(t, err)
@@ -262,13 +262,13 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 				return nil
 			}))
 			require.NoError(t, conn.Close())
-			d.mu.Lock()
-			err = migrateRecallReviewStateConstraintLocked(ctx, d.getWriter())
-			d.mu.Unlock()
+			d.Mu.Lock()
+			err = migrateRecallReviewStateConstraintLocked(ctx, d.Writer())
+			d.Mu.Unlock()
 			require.ErrorIs(t, ctx.Err(), context.Canceled)
 			require.ErrorIs(t, err, context.Canceled)
 
-			conn, err = d.getWriter().Conn(t.Context())
+			conn, err = d.Writer().Conn(t.Context())
 			require.NoError(t, err)
 			require.NoError(t, conn.Raw(func(raw any) error {
 				raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(nil)
@@ -279,7 +279,7 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 			assert.Equal(t, 1, foreignKeys)
 			require.NoError(t, conn.Close())
 			var legacySQL string
-			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `
+			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `
 		SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'recall_entries'
 	`).Scan(&legacySQL))
 			assert.Contains(t, legacySQL, "CHECK (review_state IN")
@@ -291,7 +291,7 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 
 				for id, wantRowID := range wantRowIDs {
 					var gotRowID int64
-					require.NoError(t, reopened.getReader().QueryRow(t.Context(),
+					require.NoError(t, reopened.Reader().QueryRow(t.Context(),
 						`SELECT rowid FROM recall_entries WHERE id = ?`, id,
 					).Scan(&gotRowID))
 					assert.Equal(t, wantRowID, gotRowID)
@@ -314,7 +314,7 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 
 				for _, table := range []string{"recall_entries_fts", "recall_evidence_fts"} {
 					var ddl string
-					require.NoError(t, reopened.getReader().QueryRow(t.Context(),
+					require.NoError(t, reopened.Reader().QueryRow(t.Context(),
 						`SELECT sql FROM sqlite_master WHERE name = ?`, table,
 					).Scan(&ddl))
 					assert.Contains(t, strings.ToLower(ddl), "using fts5")
@@ -329,14 +329,14 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 				assert.Equal(t, "legacy-new", evidence[0].ID)
 
 				var tableSQL string
-				require.NoError(t, reopened.getReader().QueryRow(t.Context(), `
+				require.NoError(t, reopened.Reader().QueryRow(t.Context(), `
 			SELECT sql FROM sqlite_master
 			WHERE type = 'table' AND name = 'recall_entries'
 		`).Scan(&tableSQL))
 				assert.NotContains(t, tableSQL, "CHECK (review_state IN")
 
 				var broken int
-				require.NoError(t, reopened.getReader().QueryRow(t.Context(),
+				require.NoError(t, reopened.Reader().QueryRow(t.Context(),
 					`SELECT count(*) FROM pragma_foreign_key_check`,
 				).Scan(&broken))
 				assert.Zero(t, broken)

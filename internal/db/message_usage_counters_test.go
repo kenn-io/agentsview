@@ -59,7 +59,7 @@ func TestOpenFillsMessageUsageCountersOnOlderArchive(t *testing.T) {
 	)
 	// Rebuild the shape an older release wrote: no stored counter columns, and
 	// a covering index without them.
-	_, err := d.getWriter().Exec(t.Context(), `DROP INDEX idx_messages_usage_session_covering;
+	_, err := d.Writer().Exec(t.Context(), `DROP INDEX idx_messages_usage_session_covering;
  ALTER TABLE messages DROP COLUMN usage_output_tokens;
  ALTER TABLE messages DROP COLUMN usage_web_search_requests;`)
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	m := asstMsg("s", 0, "reply")
 	m.TokenUsage = jsontext.Value(`{"output_tokens":12,"server_tool_use":{"web_search_requests":2}}`)
 	insertMessages(t, d, m)
-	_, err := d.getWriter().Exec(t.Context(), `DROP INDEX idx_messages_usage_session_covering;
+	_, err := d.Writer().Exec(t.Context(), `DROP INDEX idx_messages_usage_session_covering;
  ALTER TABLE messages DROP COLUMN usage_output_tokens;
  ALTER TABLE messages DROP COLUMN usage_web_search_requests;
  PRAGMA user_version=167;`)
@@ -119,7 +119,7 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	pending, err := usageCounterFillPending(d.getReader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
+	pending, err := usageCounterFillPending(d.Reader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
 	require.NoError(t, err)
 	assert.True(t, pending)
 	var version int
@@ -130,7 +130,7 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, reader.Close())
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
-	pending, err = usageCounterFillPending(d.getReader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
+	pending, err = usageCounterFillPending(d.Reader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
 	require.NoError(t, err)
 	assert.False(t, pending)
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
@@ -148,7 +148,7 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	d := testDBAtPath(t, path, "source")
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	insertSession(t, d, "s", "proj")
-	w := d.getWriter()
+	w := d.Writer()
 	_, err := w.Exec(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<18)
  INSERT INTO messages(id, session_id, ordinal, role, content, token_usage, model, timestamp, claude_message_id, claude_request_id)
  SELECT x, 's', x, 'assistant', '', CASE WHEN x=1 THEN '{"output_tokens":4}' WHEN x=17 THEN '{"output_tokens":10}' ELSE '' END, 'claude-sonnet', '2024-01-01T00:00:00Z', 'message', 'request' FROM n;
@@ -187,7 +187,7 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Contains(t, progress, "Filling message usage counters")
-	pending, err := usageCounterFillPending(d.getReader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
+	pending, err := usageCounterFillPending(d.Reader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
 	require.NoError(t, err)
 	assert.False(t, pending)
 	rows, err := d.Reader().Query(t.Context(), `SELECT usage_output_tokens FROM messages WHERE id IN (1, 17, 18, 19) ORDER BY id`)
@@ -214,7 +214,7 @@ func TestSearchRepairPrecedesUsageCounterFill(t *testing.T) {
 	m.TokenUsage = jsontext.Value(`{"output_tokens":7}`)
 	insertMessages(t, d, m)
 	require.NoError(t, d.DropFTS(t.Context()))
-	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0);
+	_, err := d.Writer().Exec(t.Context(), `INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0);
  CREATE TRIGGER abort_counter_fill BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'fill failed'); END;`)
 	require.NoError(t, err)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
@@ -222,7 +222,7 @@ func TestSearchRepairPrecedesUsageCounterFill(t *testing.T) {
 	err = d.RepairMessageFTS(t.Context())
 	require.ErrorContains(t, err, "filling message usage counters")
 	assert.True(t, d.HasFTS(t.Context()))
-	pending, err := usageCounterFillPending(d.getReader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
+	pending, err := usageCounterFillPending(d.Reader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
 	require.NoError(t, err)
 	assert.True(t, pending)
 }
@@ -239,7 +239,7 @@ func TestUsageCounterFillAfterArchiveSwap(t *testing.T) {
 	m := asstMsg("replacement", 0, "reply")
 	m.TokenUsage = jsontext.Value(`{"output_tokens":7}`)
 	insertMessages(t, next, m)
-	_, err = next.getWriter().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
+	_, err = next.Writer().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 	require.NoError(t, err)
 	require.NoError(t, next.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
 	require.NoError(t, next.Close())
@@ -247,7 +247,7 @@ func TestUsageCounterFillAfterArchiveSwap(t *testing.T) {
 	require.NoError(t, os.Rename(replacement, path))
 	require.NoError(t, d.Reopen())
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
-	remaining, err := usageCounterFillPending(d.getReader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
+	remaining, err := usageCounterFillPending(d.Reader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
 	require.NoError(t, err)
 	assert.False(t, remaining)
 	assert.Equal(t, []storedUsageCounters{{7, 0}}, readStoredUsageCounters(t, d, "replacement"))
@@ -278,7 +278,7 @@ func TestUsageCounterReadsMatchWhilePending(t *testing.T) {
 	insertMessages(t, d, first, second)
 	wantLegacy, err := d.getDailyUsageLegacy(t.Context(), UsageFilter{})
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0, usage_web_search_requests=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
+	_, err = d.Writer().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0, usage_web_search_requests=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 	require.NoError(t, err)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
 	date := time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC)
@@ -316,7 +316,7 @@ func TestUsageCounterFillRejectsFutureVersionCollision(t *testing.T) {
 	d, err := Open(t.Context(), path)
 	require.NoError(t, err)
 	future := CurrentDataVersion() | (1 << 19)
-	_, err = d.getWriter().Exec(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", future))
+	_, err = d.Writer().Exec(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", future))
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	reopened, err := Open(t.Context(), path)
@@ -335,7 +335,7 @@ func TestUsageCounterFillYieldsToUsage(t *testing.T) {
 		m.Model = "claude-sonnet-4-20250514"
 		m.TokenUsage = jsontext.Value(`{"output_tokens":7}`)
 		insertMessages(t, d, m)
-		_, err := d.getWriter().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
+		_, err := d.Writer().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 		require.NoError(t, err)
 		require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
 		started, release := make(chan struct{}, 1), make(chan struct{})
@@ -395,7 +395,7 @@ func TestUsageCounterFillYieldsToDailyUsageAssembly(t *testing.T) {
 	m.Model = "claude-sonnet-4-20250514"
 	m.TokenUsage = jsontext.Value(`{"output_tokens":7}`)
 	insertMessages(t, d, m)
-	_, err := d.getWriter().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
+	_, err := d.Writer().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 	require.NoError(t, err)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
 	started, release := make(chan struct{}), make(chan struct{})

@@ -363,7 +363,7 @@ const scopedUpgradePendingKey = "scoped_upgrade_pending"
 // ScopedUpgradePending reports whether a successful full sync pass still needs
 // to reparse the sources affected by a scoped parser upgrade.
 func (db *DB) ScopedUpgradePending(ctx context.Context) (bool, error) {
-	pending, err := scopedUpgradePending(ctx, db.getReader())
+	pending, err := scopedUpgradePending(ctx, db.Reader())
 	if err != nil {
 		return false, fmt.Errorf("checking pending scoped upgrade: %w", err)
 	}

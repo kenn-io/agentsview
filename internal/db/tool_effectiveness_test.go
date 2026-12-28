@@ -197,7 +197,7 @@ func TestToolObservationsReplacementFingerprintAndOrphanCopy(t *testing.T) {
 	signalsWith := func(observations []ToolObservation) SessionSignalUpdate {
 		return SessionSignalUpdate{ToolObservations: observations, QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion}}
 	}
-	_, err = d.getWriter().Exec(t.Context(), `CREATE TRIGGER reject_unchanged_observations BEFORE UPDATE OF observed_outcome ON tool_calls WHEN NEW.session_id='recovered' BEGIN SELECT RAISE(ABORT, 'unexpected observation write'); END`)
+	_, err = d.Writer().Exec(t.Context(), `CREATE TRIGGER reject_unchanged_observations BEFORE UPDATE OF observed_outcome ON tool_calls WHEN NEW.session_id='recovered' BEGIN SELECT RAISE(ABORT, 'unexpected observation write'); END`)
 	require.NoError(t, err)
 	identical := []ToolObservation{{MessageOrdinal: 5, Outcome: "content", Repeat: "none"}, {MessageOrdinal: 4, Outcome: "empty", Repeat: "identical"}, {MessageOrdinal: 2, Outcome: "empty", Repeat: "none", SequenceEnding: new("recovered")}}
 	// A recompute that leaves every call's facts unchanged must not rewrite tool-call rows.
@@ -209,7 +209,7 @@ func TestToolObservationsReplacementFingerprintAndOrphanCopy(t *testing.T) {
 	unchanged, err := d.ToolCallFingerprint(t.Context(), "recovered")
 	require.NoError(t, err)
 	assert.Equal(t, before, unchanged)
-	_, err = d.getWriter().Exec(t.Context(), "DROP TRIGGER reject_unchanged_observations")
+	_, err = d.Writer().Exec(t.Context(), "DROP TRIGGER reject_unchanged_observations")
 	require.NoError(t, err)
 	require.NoError(t, d.UpdateSessionSignals(t.Context(), "recovered", signalsWith(changed)))
 	messages, err := d.GetAllMessages(t.Context(), "recovered")
@@ -260,7 +260,7 @@ func TestToolObservationsFullReplaceWritesWithCalls(t *testing.T) {
 			update := SessionSignalUpdate{ToolObservations: []ToolObservation{{MessageOrdinal: 3, Outcome: "empty", Repeat: "none", SequenceEnding: new("abandoned")}}}
 			switch route {
 			case "observations-transcripts":
-				_, err := d.getWriter().Exec(t.Context(), "DROP TRIGGER reject_observation_update")
+				_, err := d.Writer().Exec(t.Context(), "DROP TRIGGER reject_observation_update")
 				require.NoError(t, err)
 				require.NoError(t, d.ReplaceSessionContent(t.Context(), "s1", messages, update, nil))
 				d.SetArchiveContent(config.ArchiveContentTranscripts)

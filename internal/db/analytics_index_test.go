@@ -23,7 +23,7 @@ func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
 			"messages_fts_data", "recall_entries_fts_data", "recall_evidence_fts_data",
 		} {
 			func() {
-				rows, err := d.getWriter().Query(t.Context(),
+				rows, err := d.Writer().Query(t.Context(),
 					`EXPLAIN QUERY PLAN DELETE FROM `+table+` WHERE id>=? AND id<=?`, 10, 20)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, rows.Close()) }()
@@ -69,7 +69,7 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 			}
 			if lifecycle == "upgrade" {
 				// Model an archive whose metadata index predates tool evidence ordinals.
-				_, err := d.getWriter().Exec(t.Context(), `
+				_, err := d.Writer().Exec(t.Context(), `
 					DROP INDEX idx_messages_analytics_metadata;
 					CREATE INDEX idx_messages_analytics_metadata ON messages(session_id, id, timestamp, model);
 					ANALYZE;
@@ -94,7 +94,7 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 				"idx_tool_calls_session", "sqlite_autoindex_sessions_1",
 			} {
 				var stat string
-				require.NoError(t, d.getReader().QueryRow(t.Context(),
+				require.NoError(t, d.Reader().QueryRow(t.Context(),
 					`SELECT stat FROM sqlite_stat1 WHERE idx = ?`, index).Scan(&stat))
 				assert.NotEmpty(t, stat)
 			}
@@ -125,7 +125,7 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 			// With skewed statistics (one dominant model) and a large IN-list,
 			// SQLite skip-scans idx_messages_model_session unless the unary '+'
 			// on model keeps that partial index out of the plan.
-			_, err = d.getWriter().Exec(t.Context(), `
+			_, err = d.Writer().Exec(t.Context(), `
 				UPDATE sqlite_stat1 SET stat = '100000 50' WHERE tbl = 'messages' AND idx IS NOT NULL;
 				UPDATE sqlite_stat1 SET stat = '100000' WHERE tbl = 'messages' AND idx IS NULL;
 				DELETE FROM sqlite_stat1 WHERE tbl = 'messages' AND idx IN ('idx_messages_analytics_metadata', 'idx_messages_model_session');

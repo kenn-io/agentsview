@@ -44,12 +44,12 @@ func (p walCheckpointProgress) unmovedPages() int {
 func (db *DB) checkpointWALPassive(
 	ctx context.Context,
 ) (walCheckpointProgress, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
 	var busy int
 	var progress walCheckpointProgress
-	err := db.getWriter().QueryRowContext(
+	err := db.Writer().QueryRowContext(
 		ctx, "PRAGMA wal_checkpoint(PASSIVE)",
 	).Scan(&busy, &progress.logPages, &progress.checkpointedPages)
 	if err != nil {

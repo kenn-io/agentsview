@@ -372,7 +372,7 @@ func TestWriteSessionBatchAtomicWithDropProjectsStoredToolRows(t *testing.T) {
 	assert.Equal(t, originalEventContent, message.ToolCalls[0].ResultEvents[0].Content)
 
 	var storedCall, storedEvent string
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT COALESCE(tc.result_content, ''), ev.content
 		FROM tool_calls tc
 		JOIN tool_result_events ev
@@ -395,10 +395,10 @@ func TestToolResultImagesDedupAndLengths(t *testing.T) {
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{testImageMessage("lengths")}))
 
 	var summaryLength, eventLength int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT result_content_length FROM tool_calls WHERE session_id = ?", "lengths",
 	).Scan(&summaryLength))
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT content_length FROM tool_result_events WHERE session_id = ?", "lengths",
 	).Scan(&eventLength))
 	assert.Positive(t, summaryLength)
@@ -452,7 +452,7 @@ func TestDropImagesPreservesEmptySummaryMeaning(t *testing.T) {
 
 			var summary, event string
 			var summaryLength, eventLength int
-			require.NoError(t, d.getReader().QueryRow(t.Context(), `
+			require.NoError(t, d.Reader().QueryRow(t.Context(), `
 				SELECT COALESCE(tc.result_content, ''), COALESCE(tc.result_content_length, 0),
 				       ev.content, ev.content_length
 				FROM tool_calls tc
@@ -530,7 +530,7 @@ func TestStripToolImagesMixedSummary(t *testing.T) {
 	report, err := d.StripToolImages(t.Context(), StripImagesFilter{})
 	require.NoError(t, err)
 	var after string
-	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT result_content FROM tool_calls WHERE session_id = ?", "mixed").Scan(&after))
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT result_content FROM tool_calls WHERE session_id = ?", "mixed").Scan(&after))
 	assert.NotContains(t, after, "input_image")
 	assert.Equal(t, int64(4), report.Payloads)
 }
@@ -801,7 +801,7 @@ func TestToolResultImagesOffloadPublishesBeforeInsert(t *testing.T) {
 	d.SetAssetsDir(t.TempDir())
 	d.SetToolResultImages(config.ToolResultImagesOffload)
 	insertSession(t, d, "ordered", "project")
-	conn, err := d.getWriter().Conn(t.Context())
+	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(driverConn any) error {
 		return driverConn.(*sqlite3.SQLiteConn).RegisterFunc("asset_published", func(content string) bool {
@@ -811,11 +811,11 @@ func TestToolResultImagesOffloadPublishesBeforeInsert(t *testing.T) {
 		}, false)
 	}))
 	require.NoError(t, conn.Close())
-	_, err = d.getWriter().Exec(t.Context(), `CREATE TEMP TRIGGER require_asset BEFORE INSERT ON tool_result_events WHEN NOT asset_published(NEW.content) BEGIN SELECT RAISE(ABORT, 'asset missing before insert'); END`)
+	_, err = d.Writer().Exec(t.Context(), `CREATE TEMP TRIGGER require_asset BEFORE INSERT ON tool_result_events WHEN NOT asset_published(NEW.content) BEGIN SELECT RAISE(ABORT, 'asset missing before insert'); END`)
 	require.NoError(t, err)
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{testImageMessage("ordered")}))
 	var count int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT COUNT(*) FROM tool_result_events WHERE session_id = 'ordered'").Scan(&count))
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM tool_result_events WHERE session_id = 'ordered'").Scan(&count))
 	assert.Equal(t, 1, count)
 }
 

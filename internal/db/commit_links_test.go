@@ -47,7 +47,7 @@ func TestCommitLinksTranscriptStdoutIgnored(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got.Commits, "git commit stdout must not create commit links")
 	var rowCount int
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM commit_links`).Scan(&rowCount))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM commit_links`).Scan(&rowCount))
 	assert.Zero(t, rowCount)
 }
 
@@ -173,7 +173,7 @@ func TestCommitLinksBackfill(t *testing.T) {
 			{SHA: testFullSHA1, Branch: "main", Subject: "Valid trailer", CommittedAt: tsZero, Sessions: []string{"claude:valid"}},
 		})
 		require.NoError(t, err)
-		_, err = d.getWriter().ExecContext(t.Context(), `
+		_, err = d.Writer().ExecContext(t.Context(), `
 			INSERT INTO commit_links(session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project)
 			VALUES('legacy','abc1234','main','Legacy short','/work',2,0,'c1',?,'project-a');
 			INSERT INTO commit_trailers(session_id,sha,branch,subject,repository,origin,committed_at,project)
@@ -189,14 +189,14 @@ func TestCommitLinksBackfill(t *testing.T) {
 		t.Cleanup(func() { _ = reopened.Close() })
 
 		var legacyCount, badTrailerCount int
-		require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM commit_links`).Scan(&legacyCount))
-		require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM commit_trailers WHERE length(sha) NOT IN (40,64)`).Scan(&badTrailerCount))
+		require.NoError(t, reopened.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM commit_links`).Scan(&legacyCount))
+		require.NoError(t, reopened.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM commit_trailers WHERE length(sha) NOT IN (40,64)`).Scan(&badTrailerCount))
 		assert.Zero(t, legacyCount)
 		assert.Zero(t, badTrailerCount)
 
 		var legacyMod, validMod string
-		require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='legacy'`).Scan(&legacyMod))
-		require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='valid'`).Scan(&validMod))
+		require.NoError(t, reopened.Reader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='legacy'`).Scan(&legacyMod))
+		require.NoError(t, reopened.Reader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='valid'`).Scan(&validMod))
 		assert.NotEqual(t, tsZero, legacyMod, "cleared legacy rows must advance local_modified_at")
 		assert.Equal(t, tsZero, validMod, "unchanged sessions must keep local_modified_at")
 
@@ -206,7 +206,7 @@ func TestCommitLinksBackfill(t *testing.T) {
 		assert.Equal(t, testFullSHA1, validLinks.Commits[0].SHA)
 
 		var version int
-		require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
+		require.NoError(t, reopened.Reader().QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
 		assert.GreaterOrEqual(t, version&0xfffff, 170)
 	})
 
@@ -215,7 +215,7 @@ func TestCommitLinksBackfill(t *testing.T) {
 		d, err := Open(t.Context(), archive)
 		require.NoError(t, err)
 		oldVersion := codexThreadIdentityDataVersion - 1
-		_, err = d.getWriter().ExecContext(t.Context(), `DELETE FROM stats WHERE key=?; PRAGMA user_version=`+strconv.Itoa((1<<20)+oldVersion), commitLinksBackfillKey)
+		_, err = d.Writer().ExecContext(t.Context(), `DELETE FROM stats WHERE key=?; PRAGMA user_version=`+strconv.Itoa((1<<20)+oldVersion), commitLinksBackfillKey)
 		require.NoError(t, err)
 		require.NoError(t, d.Close())
 
@@ -223,7 +223,7 @@ func TestCommitLinksBackfill(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = reopened.Close() })
 		var packed int
-		require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&packed))
+		require.NoError(t, reopened.Reader().QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&packed))
 		assert.Equal(t, oldVersion, packed&0xfffff)
 		assert.Equal(t, 1, packed>>20)
 	})
@@ -238,14 +238,14 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 	})
 	require.NoError(t, err)
 	// Seed a legacy short trailer directly to verify CopyCommitTrailersFrom filters it.
-	_, err = source.getWriter().ExecContext(t.Context(), `INSERT INTO commit_trailers(session_id,sha,branch,subject,repository,origin,committed_at,project) VALUES('claude:s1','abc1234','main','Short','/work/repo','',?,'project-a')`, tsZero)
+	_, err = source.Writer().ExecContext(t.Context(), `INSERT INTO commit_trailers(session_id,sha,branch,subject,repository,origin,committed_at,project) VALUES('claude:s1','abc1234','main','Short','/work/repo','',?,'project-a')`, tsZero)
 	require.NoError(t, err)
 
 	rebuilt := testDB(t)
 	insertSession(t, rebuilt, "s1", "project-a")
 	require.NoError(t, rebuilt.CopyCommitTrailersFrom(t.Context(), source.Path()))
 	var storedSHAs []string
-	rows, err := rebuilt.getReader().QueryContext(t.Context(), `SELECT sha FROM commit_trailers ORDER BY sha`)
+	rows, err := rebuilt.Reader().QueryContext(t.Context(), `SELECT sha FROM commit_trailers ORDER BY sha`)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -387,7 +387,7 @@ func TestTrailerCommitUpsert(t *testing.T) {
 			insertSession(t, d, "editor", "project-a")
 			c := gitlog.TrailerCommit{SHA: strings.Repeat("a", 40), Sessions: []string{"claude:editor"}, CommittedAt: tsZero}
 			for i, repo := range tt.repositories {
-				_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET local_modified_at=? WHERE id='editor'`, tsZero)
+				_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET local_modified_at=? WHERE id='editor'`, tsZero)
 				require.NoError(t, err)
 				c.Branch = tt.branches[i]
 				stored, err := d.StoreTrailerCommitLinks(t.Context(), repo, tt.origins[i], []gitlog.TrailerCommit{c})
@@ -401,7 +401,7 @@ func TestTrailerCommitUpsert(t *testing.T) {
 					assert.Equal(t, tt.wantRepository, links.Commits[0].Repository)
 					assert.Equal(t, tt.wantOrigin, links.Commits[0].Origin)
 					var modified string
-					require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='editor'`).Scan(&modified))
+					require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='editor'`).Scan(&modified))
 					assert.Equal(t, tsZero, modified)
 				} else {
 					assert.Equal(t, 1, stored)

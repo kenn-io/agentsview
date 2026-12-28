@@ -36,7 +36,7 @@ func BenchmarkSearchContentTermsCommonAndListedWord(b *testing.B) {
 		FROM sessions s CROSS JOIN n`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(b.Context(), stmt)
+		_, err := d.Writer().Exec(b.Context(), stmt)
 		require.NoError(b, err)
 	}
 	f := ContentSearchFilter{Pattern: "handler deploy-window", Mode: "terms", Limit: 50}

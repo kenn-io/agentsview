@@ -83,7 +83,7 @@ func TestUsageEventMicrosUpgradeFillsWithoutPublishingUsage(t *testing.T) {
 		"ALTER TABLE usage_events DROP COLUMN occurred_at_us",
 		"CREATE INDEX idx_usage_events_occurred ON usage_events(occurred_at)",
 	} {
-		_, err := d.getWriter().Exec(ctx, statement)
+		_, err := d.Writer().Exec(ctx, statement)
 		require.NoError(t, err, statement)
 	}
 	require.NoError(t, d.Close())
@@ -92,7 +92,7 @@ func TestUsageEventMicrosUpgradeFillsWithoutPublishingUsage(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 
-	rows, err := upgraded.getReader().QueryContext(ctx,
+	rows, err := upgraded.Reader().QueryContext(ctx,
 		"SELECT dedup_key, occurred_at_us FROM usage_events ORDER BY id")
 	require.NoError(t, err)
 	defer rows.Close()
@@ -111,7 +111,7 @@ func TestUsageEventMicrosUpgradeFillsWithoutPublishingUsage(t *testing.T) {
 	}, got)
 
 	var oldIndex bool
-	require.NoError(t, upgraded.getReader().QueryRowContext(ctx, `SELECT EXISTS(
+	require.NoError(t, upgraded.Reader().QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM sqlite_master WHERE name = 'idx_usage_events_occurred')`).Scan(&oldIndex))
 	assert.False(t, oldIndex, "the text index is replaced")
 
@@ -138,7 +138,7 @@ func TestCopyOrphanedUsageEventsDerivesMicros(t *testing.T) {
 		},
 		{Source: "session", Model: "gpt-5.4", InputTokens: 2, DedupKey: "blank"},
 	}))
-	_, err := old.getWriter().Exec(ctx, "UPDATE usage_events SET occurred_at_us = NULL")
+	_, err := old.Writer().Exec(ctx, "UPDATE usage_events SET occurred_at_us = NULL")
 	require.NoError(t, err)
 	require.NoError(t, old.Close())
 
@@ -148,7 +148,7 @@ func TestCopyOrphanedUsageEventsDerivesMicros(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, copied)
 
-	rows, err := fresh.getReader().QueryContext(ctx,
+	rows, err := fresh.Reader().QueryContext(ctx,
 		"SELECT dedup_key, occurred_at_us FROM usage_events WHERE session_id = 'gone'")
 	require.NoError(t, err)
 	defer rows.Close()

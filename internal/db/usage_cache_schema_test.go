@@ -463,7 +463,7 @@ func TestUsageCacheReopenRetiresMismatchedGeneration(t *testing.T) {
 	originalDone := original.fill.done
 
 	const replacementID = "replacement-database-id"
-	_, err = database.getWriter().Exec(t.Context(), `UPDATE archive_metadata SET value = ?
+	_, err = database.Writer().Exec(t.Context(), `UPDATE archive_metadata SET value = ?
 		WHERE key = ?`, replacementID, archiveMetadataDatabaseIDKey)
 	require.NoError(t, err)
 	require.NoError(t, database.Reopen())
@@ -720,7 +720,7 @@ func TestUsageGenerationMigrationBackfillsProof(t *testing.T) {
 	database, err = Open(t.Context(), path)
 	require.NoError(t, err)
 	var generation string
-	require.NoError(t, database.getReader().QueryRowContext(t.Context(), `SELECT usage_generation FROM sessions WHERE id='retained'`).Scan(&generation))
+	require.NoError(t, database.Reader().QueryRowContext(t.Context(), `SELECT usage_generation FROM sessions WHERE id='retained'`).Scan(&generation))
 	assert.NotEmpty(t, generation)
 	require.NoError(t, database.Close())
 }

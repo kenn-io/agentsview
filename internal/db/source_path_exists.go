@@ -28,7 +28,7 @@ const hasActiveSessionSourceBelowQuery = `
 func (db *DB) HasActiveSessionSourceBelow(ctx context.Context, agent, path string) (bool, error) {
 	lower, upper := activeSessionSourceBounds(path)
 	var one int
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		hasActiveSessionSourceBelowQuery, agent, lower, upper,
 	).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {

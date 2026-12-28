@@ -43,7 +43,7 @@ func seedSubstringSearchBenchmark(b *testing.B) *DB {
 		FROM sessions s CROSS JOIN n`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(ctx, stmt)
+		_, err := d.Writer().Exec(ctx, stmt)
 		require.NoError(b, err)
 	}
 	return d
@@ -130,7 +130,7 @@ func seedToolOutputSearchBenchmark(b *testing.B) *DB {
 		FROM messages m WHERE m.role = 'assistant'`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(ctx, stmt)
+		_, err := d.Writer().Exec(ctx, stmt)
 		require.NoError(b, err)
 	}
 	return d
@@ -161,7 +161,7 @@ func BenchmarkSearchContentToolOutputRecentMatches(b *testing.B) {
 
 func BenchmarkSearchContentToolRareText(b *testing.B) {
 	d := seedToolOutputSearchBenchmark(b)
-	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content='unusualraretoken' WHERE id=(SELECT min(id) FROM tool_calls)`)
+	_, err := d.Writer().ExecContext(b.Context(), `UPDATE tool_calls SET result_content='unusualraretoken' WHERE id=(SELECT min(id) FROM tool_calls)`)
 	require.NoError(b, err)
 	f := ContentSearchFilter{Pattern: "unusualraretoken", Limit: 20}
 	b.ReportAllocs()
@@ -174,7 +174,7 @@ func BenchmarkSearchContentToolRareText(b *testing.B) {
 
 func BenchmarkSearchContentSubstringLargeToolOutputs(b *testing.B) {
 	d := seedToolOutputSearchBenchmark(b)
-	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = 'needle ' || hex(zeroblob(65536)) WHERE id IN (SELECT id FROM tool_calls ORDER BY id DESC LIMIT 500)`)
+	_, err := d.Writer().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = 'needle ' || hex(zeroblob(65536)) WHERE id IN (SELECT id FROM tool_calls ORDER BY id DESC LIMIT 500)`)
 	require.NoError(b, err)
 	f := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 20}
 	b.ReportAllocs()
@@ -197,14 +197,14 @@ func BenchmarkSearchContentRegexSharedPrefix(b *testing.B) {
 
 func BenchmarkSearchContentRegexAlternatives(b *testing.B) {
 	d := seedSubstringSearchBenchmark(b)
-	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE messages SET content = 'settings ' || content WHERE ordinal = 9 AND CAST(substr(session_id, 8) AS INTEGER) % 100 = 0`)
+	_, err := d.Writer().ExecContext(b.Context(), `UPDATE messages SET content = 'settings ' || content WHERE ordinal = 9 AND CAST(substr(session_id, 8) AS INTEGER) % 100 = 0`)
 	require.NoError(b, err)
 	benchmarkRegexAlternatives(b, d, "deploy-window", "settings", 20)
 }
 
 func BenchmarkSearchContentRegexToolAlternatives(b *testing.B) {
 	d := seedToolOutputSearchBenchmark(b)
-	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = 'opens ' || result_content WHERE message_id IN (SELECT id FROM messages WHERE ordinal = 9 AND CAST(substr(session_id, 7) AS INTEGER) >= 1975)`)
+	_, err := d.Writer().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = 'opens ' || result_content WHERE message_id IN (SELECT id FROM messages WHERE ordinal = 9 AND CAST(substr(session_id, 7) AS INTEGER) >= 1975)`)
 	require.NoError(b, err)
 	benchmarkRegexAlternatives(b, d, "deploy window", "opens", 25)
 }
@@ -236,7 +236,7 @@ func benchmarkRegexAlternatives(b *testing.B, d *DB, first, second string, match
 
 func BenchmarkSearchContentLiteralToolCandidates(b *testing.B) {
 	d := seedToolOutputSearchBenchmark(b)
-	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content='unusualraretoken' WHERE id=(SELECT min(id) FROM tool_calls)`)
+	_, err := d.Writer().ExecContext(b.Context(), `UPDATE tool_calls SET result_content='unusualraretoken' WHERE id=(SELECT min(id) FROM tool_calls)`)
 	require.NoError(b, err)
 	for _, pattern := range []string{"unusualraretoken", "absentneedle"} {
 		for _, mode := range []string{"literal", "substring"} {
@@ -254,7 +254,7 @@ func BenchmarkSearchContentLiteralToolCandidates(b *testing.B) {
 
 func BenchmarkSearchContentANSIResults(b *testing.B) {
 	d := seedToolOutputSearchBenchmark(b)
-	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = '{"output":"' || replace(hex(zeroblob(10000)), '0', 'a') || '\u001b[31m"}' WHERE id IN (SELECT id FROM tool_calls LIMIT 6000)`)
+	_, err := d.Writer().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = '{"output":"' || replace(hex(zeroblob(10000)), '0', 'a') || '\u001b[31m"}' WHERE id IN (SELECT id FROM tool_calls LIMIT 6000)`)
 	require.NoError(b, err)
 	for _, mode := range []string{"literal", "regex"} {
 		b.Run(mode, func(b *testing.B) {

@@ -1211,7 +1211,7 @@ func TestInsertCursorUsageEventsDedupesAtPostgresTimestampPrecision(t *testing.T
 	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
 
 	var count int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT count(*) FROM cursor_usage_events",
 	).Scan(&count))
 	assert.Equal(t, 1, count,
@@ -2065,7 +2065,7 @@ func querySnapshotRankedRows(
 		usageSnapshotInputFilter(f), bounds)
 	ranked, args := snapshotRankedDailyUsageRowsSQL(
 		rowsSQL, rowsArgs, f, bounds)
-	rows, err := d.getReader().Query(t.Context(), `
+	rows, err := d.Reader().Query(t.Context(), `
 		SELECT session_id, snapshot_attribution_session_id, token_usage
 		FROM (`+ranked+`)
 		ORDER BY session_id`, args...)
@@ -3576,7 +3576,7 @@ func TestUsageSessionFilters(t *testing.T) {
 		s.UserMessageCount = 3
 		s.StartedAt = new("2024-06-15T10:00:00Z")
 	})
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET is_automated = 1 WHERE id = ?",
 		"usage-filter-automated",
 	)
@@ -6135,7 +6135,7 @@ func TestSortedUsageEventFingerprints(t *testing.T) {
 func TestCursorUsageConversationsUsesIndex(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+cursorUsageConversationsQuery, "key", "key:", "key;")
+	rows, err := d.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+cursorUsageConversationsQuery, "key", "key:", "key;")
 	require.NoError(t, err)
 	defer rows.Close()
 	plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")

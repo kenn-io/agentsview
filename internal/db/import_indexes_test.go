@@ -22,7 +22,7 @@ func openDaemonArchive(t *testing.T, path string) *DB {
 
 func archiveSchema(t *testing.T, d *DB) map[string]string {
 	t.Helper()
-	rows, err := d.getReader().Query(t.Context(),
+	rows, err := d.Reader().Query(t.Context(),
 		`SELECT type || ' ' || name, COALESCE(sql, '') FROM sqlite_master`)
 	require.NoError(t, err)
 	defer rows.Close()
@@ -66,7 +66,7 @@ func TestImportIndexesReturnAfterFirstImport(t *testing.T) {
 
 			require.NoError(t, d.SuspendImportIndexes(ctx))
 			seedSearchSession(t, d, "s", "project", [][2]string{{"user", "find the needleword"}})
-			require.False(t, d.hasSubstringIndex(ctx, d.getReader()))
+			require.False(t, d.hasSubstringIndex(ctx, d.Reader()))
 			filter := ContentSearchFilter{Pattern: "eedlewor", Sources: []string{"messages"}, Limit: 10}
 			assert.Len(t, substringHits(t, d, filter), 1, "search scans while the index is missing")
 
@@ -88,7 +88,7 @@ func TestFirstImportKeepsMessageIndexOfExistingArchive(t *testing.T) {
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
 	seedSearchSession(t, d, "s", "project", [][2]string{{"user", "find the needleword"}})
 	require.NoError(t, d.SuspendImportIndexes(t.Context()))
-	assert.True(t, d.hasSubstringIndex(t.Context(), d.getReader()))
+	assert.True(t, d.hasSubstringIndex(t.Context(), d.Reader()))
 	require.NoError(t, d.ResumeImportIndexes(t.Context()))
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
 	requireSubstringIndexMatchesMessages(t, d)
@@ -99,7 +99,7 @@ func TestFirstImportKeepsMessageIndexOfExistingArchive(t *testing.T) {
 func requireSubstringIndexMatchesMessages(t *testing.T, d *DB) {
 	t.Helper()
 	for _, table := range []string{"message_trigram_fts", "thinking_trigram_fts"} {
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			fmt.Sprintf("INSERT INTO %[1]s(%[1]s, rank) VALUES('integrity-check', 1)", table))
 		require.NoError(t, err, table)
 	}
@@ -117,7 +117,7 @@ func TestSubstringIndexBuildSurvivesChangesBetweenBatches(t *testing.T) {
 			require.NoError(t, d.SuspendImportIndexes(ctx))
 			insertSession(t, d, "s", "project")
 			exec := func(d *DB, query string, args ...any) {
-				_, err := d.getWriter().Exec(ctx, query, args...)
+				_, err := d.Writer().Exec(ctx, query, args...)
 				require.NoError(t, err, query)
 			}
 			const insert = `INSERT INTO messages(id, session_id, ordinal, role, content, thinking_text, content_length)
@@ -136,7 +136,7 @@ func TestSubstringIndexBuildSurvivesChangesBetweenBatches(t *testing.T) {
 			}
 			require.NoError(t, d.ResumeImportIndexes(ctx))
 			if reopen {
-				done, err := buildSubstringIndexBatch(ctx, d.getWriter())
+				done, err := buildSubstringIndexBatch(ctx, d.Writer())
 				require.NoError(t, err)
 				require.False(t, done)
 				change(d, 1)
@@ -149,7 +149,7 @@ func TestSubstringIndexBuildSurvivesChangesBetweenBatches(t *testing.T) {
 				if !d.searchIndexRepairPending.Load() {
 					return
 				}
-				assert.False(t, d.hasSubstringIndex(ctx, d.getReader()), "an unfinished index must stay hidden")
+				assert.False(t, d.hasSubstringIndex(ctx, d.Reader()), "an unfinished index must stay hidden")
 				if batches++; batches <= 3 {
 					change(d, batches)
 				}
@@ -173,7 +173,7 @@ func TestOpenRemovesBuildBesideCompleteIndex(t *testing.T) {
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
 	want := archiveSchema(t, d)
 	for _, stmt := range []string{"INSERT INTO stats(key, value) VALUES('" + substringBuildCursorKey + "', 0)", substringBuildSchema} {
-		_, err := d.getWriter().Exec(t.Context(), stmt)
+		_, err := d.Writer().Exec(t.Context(), stmt)
 		require.NoError(t, err)
 	}
 	require.NoError(t, d.Close())

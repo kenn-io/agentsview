@@ -123,8 +123,8 @@ func (db *DB) EnsureExtractGeneration(
 	if err := db.requireWritable(); err != nil {
 		return zero, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -141,7 +141,7 @@ func (db *DB) EnsureExtractGeneration(
 	if gen.ParamsJSON == "" {
 		gen.ParamsJSON = "{}"
 	}
-	_, err := db.getWriter().ExecContext(ctx, `
+	_, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO recall_extract_generations
 			(fingerprint, state, model, segmenter, params_json)
 		VALUES (?, ?, ?, ?, ?)
@@ -164,7 +164,7 @@ func (db *DB) ExtractGenerations(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT fingerprint, state, model, segmenter, params_json,
 		       created_at, updated_at
 		FROM recall_extract_generations
@@ -215,12 +215,12 @@ func (db *DB) ActivateExtractGeneration(
 				"versions: without them stale coverage would count as "+
 				"current", fingerprint)
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning generation activation: %w", err)
 	}
@@ -575,12 +575,12 @@ func (db *DB) RetireExtractGeneration(
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning generation retirement: %w", err)
 	}
@@ -629,7 +629,7 @@ func (db *DB) extractGenerationByFingerprint(
 	ctx context.Context, fingerprint string,
 ) (ExtractGeneration, error) {
 	var gen ExtractGeneration
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT fingerprint, state, model, segmenter, params_json,
 		       created_at, updated_at
 		FROM recall_extract_generations
@@ -692,8 +692,8 @@ func (db *DB) UpsertExtractProgress(
 				"through the row's write time", sessionID,
 		)
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -701,7 +701,7 @@ func (db *DB) UpsertExtractProgress(
 	if unitsTotal == 0 {
 		initialState = ExtractProgressDone
 	}
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return zero, fmt.Errorf(
 			"begin extract progress upsert for session %s: %w",
@@ -811,12 +811,12 @@ func (db *DB) AdvanceExtractCursor(
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	result, err := db.getWriter().ExecContext(ctx, `
+	result, err := db.Writer().ExecContext(ctx, `
 		UPDATE recall_extract_progress
 		SET unit_cursor = ?,
 			state = CASE WHEN ? >= units_total THEN ? ELSE ? END,
@@ -912,12 +912,12 @@ func (db *DB) MarkExtractProgressFailed(
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	result, err := db.getWriter().ExecContext(ctx, `
+	result, err := db.Writer().ExecContext(ctx, `
 		UPDATE recall_extract_progress
 		SET last_error = ?,
 			unit_cursor = CASE WHEN ? THEN 0 ELSE unit_cursor END,
@@ -986,7 +986,7 @@ func (db *DB) ExtractProgress(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT session_id, generation_fingerprint, unit_cursor, units_total,
 		       state, content_digest, last_error, updated_at
 		FROM recall_extract_progress
@@ -1036,7 +1036,7 @@ func (db *DB) ListExtractProgress(
 
 	fingerprint := strings.TrimSpace(q.GenerationFingerprint)
 	if fingerprint == "" {
-		err := db.getReader().QueryRowContext(ctx, `
+		err := db.Reader().QueryRowContext(ctx, `
 			SELECT fingerprint
 			FROM recall_extract_generations
 			ORDER BY CASE state
@@ -1089,7 +1089,7 @@ func (db *DB) ListExtractProgress(
 		LIMIT ?`)
 	args = append(args, limit)
 
-	rows, err := db.getReader().QueryContext(ctx, query.String(), args...)
+	rows, err := db.Reader().QueryContext(ctx, query.String(), args...)
 	if err != nil {
 		return result, fmt.Errorf("listing extract progress: %w", err)
 	}
@@ -1459,7 +1459,7 @@ func (db *DB) ExtractCandidates(
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying extract candidates: %w", err)
 	}
@@ -1491,7 +1491,7 @@ func (db *DB) CountExtractProjectExcludedSessions(
 	eligible, args := extractEligibleSessionPredicate(
 		scanVersions, quietCutoff, db.ExtractCandidateFindingsAllowed(), extractProjectScope{}, "s.project")
 	var count int
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM sessions s WHERE `+eligible+` AND NOT (`+projectSQL+`)`,
 		append(args, projectArgs...)...,
 	).Scan(&count)
@@ -1515,12 +1515,12 @@ func (db *DB) InsertExtractedRecallEntries(
 	if err := db.requireDerivedTextStorage("recall entries"); err != nil {
 		return 0, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin extracted entries insert: %w", err)
 	}
@@ -1603,12 +1603,12 @@ func (db *DB) CommitExtractedUnit(
 			"committing unit for session %s requires the current "+
 				"secret-scan versions", u.SessionID)
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin extracted unit commit: %w", err)
 	}
@@ -1859,12 +1859,12 @@ func (db *DB) ReconcileIneligibleExtractSessions(
 	if err := db.requireWritable(); err != nil {
 		return 0, 0, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("begin extract reconcile: %w", err)
 	}
@@ -1938,12 +1938,12 @@ func (db *DB) DiscardExtractedSessionOutput(
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin extract discard: %w", err)
 	}
@@ -2181,12 +2181,12 @@ func (db *DB) RefreshExtractedSessionCoverage(
 			"refreshing coverage for session %s requires the "+
 				"transcript-read cutoff", u.Session.ID)
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return zero, fmt.Errorf("begin coverage refresh: %w", err)
 	}
@@ -2282,7 +2282,7 @@ func (db *DB) ExtractProgressStats(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT state, COUNT(*),
 			SUM(unit_cursor), SUM(units_total)
 		FROM recall_extract_progress
@@ -2314,7 +2314,7 @@ func (db *DB) ExtractProgressStats(
 	if err := rows.Err(); err != nil {
 		return stats, fmt.Errorf("reading extract progress stats: %w", err)
 	}
-	err = db.getReader().QueryRowContext(ctx,
+	err = db.Reader().QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM recall_entries WHERE source_run_id = ?",
 		fingerprint,
 	).Scan(&stats.Entries)

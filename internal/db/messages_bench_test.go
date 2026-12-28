@@ -40,16 +40,16 @@ func BenchmarkMessageTokenUsageUpdate(b *testing.B) {
 			b.ResetTimer()
 			for range b.N {
 				b.StopTimer()
-				_, err := d.getWriter().Exec(b.Context(), `UPDATE messages
+				_, err := d.Writer().Exec(b.Context(), `UPDATE messages
 SET token_usage = '', output_tokens = 0, has_output_tokens = 0 WHERE session_id = 'bench-usage'`)
 				require.NoError(b, err)
 				var before, after int64
-				require.NoError(b, d.getWriter().QueryRow(b.Context(), "SELECT total_changes()").Scan(&before))
+				require.NoError(b, d.Writer().QueryRow(b.Context(), "SELECT total_changes()").Scan(&before))
 				b.StartTimer()
 				_, err = d.WriteSessionIncremental(b.Context(), "bench-usage", nil, update)
 				b.StopTimer()
 				require.NoError(b, err)
-				require.NoError(b, d.getWriter().QueryRow(b.Context(), "SELECT total_changes()").Scan(&after))
+				require.NoError(b, d.Writer().QueryRow(b.Context(), "SELECT total_changes()").Scan(&after))
 				writes += after - before
 			}
 			b.ReportMetric(float64(writes)/float64(b.N), "rows/op")

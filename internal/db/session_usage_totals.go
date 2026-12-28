@@ -110,10 +110,10 @@ func SessionUsageTotalFingerprint(t *SessionUsageTotal) (string, error) {
 func (db *DB) ReplaceSessionUsageTotal(
 	ctx context.Context, sessionID string, t *SessionUsageTotal,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning session total tx: %w", err)
 	}
@@ -169,7 +169,7 @@ func replaceSessionUsageTotalTx(
 func (db *DB) GetSessionUsageTotal(
 	ctx context.Context, sessionID string,
 ) (*SessionUsageTotal, error) {
-	return sessionUsageTotalWithQuerier(ctx, db.getReader(), sessionID)
+	return sessionUsageTotalWithQuerier(ctx, db.Reader(), sessionID)
 }
 
 func sessionUsageTotalWithQuerier(
@@ -220,7 +220,7 @@ func (db *DB) appendSessionUsageTotalFingerprints(
 	for i, id := range sessionIDs {
 		args[i] = id
 	}
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		`SELECT session_id, `+SessionUsageTotalColumns+` FROM session_usage_totals
 		WHERE session_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+`)`,
 		args...,

@@ -123,7 +123,7 @@ func (db *DB) GetSessionTiming(
 func (db *DB) queryTurnRows(
 	ctx context.Context, sessionID string,
 ) ([]TurnRow, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT
 		  m2.id, m2.ordinal, m2.timestamp, m2.has_tool_use,
 		  CASE
@@ -216,7 +216,7 @@ const (
 func (db *DB) queryCallRows(
 	ctx context.Context, sessionID string,
 ) ([]CallRow, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT
 		  tc.message_id,
 		  tc.call_index,

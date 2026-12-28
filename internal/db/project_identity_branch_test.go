@@ -216,7 +216,7 @@ func TestSessionGitBranchResolutionFromCheckoutIdentity(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "feat/incremental", got.GitBranch)
 		var modAt *string
-		require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT local_modified_at FROM sessions WHERE id = 'inc-1'`).Scan(&modAt))
+		require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT local_modified_at FROM sessions WHERE id = 'inc-1'`).Scan(&modAt))
 		require.NotNil(t, modAt)
 		assert.NotEmpty(t, *modAt)
 	})
@@ -239,16 +239,16 @@ func TestBackfillSessionGitBranchFromSnapshotsOnOpenAndDeferredMaintenance(t *te
 		} {
 			require.NoError(t, d.UpsertSession(ctx, s))
 		}
-		_, err = d.getWriter().ExecContext(ctx, `
+		_, err = d.Writer().ExecContext(ctx, `
 			UPDATE session_project_identity_snapshots SET checkout_state = 'branch', git_branch = 'feat/recovered', remote_resolution = 'resolved' WHERE session_id = 'agy-legacy';
 			UPDATE session_project_identity_snapshots SET checkout_state = 'detached', git_branch = '', remote_resolution = 'resolved' WHERE session_id = 'codex-detached';
 			UPDATE session_project_identity_snapshots SET checkout_state = 'branch', git_branch = 'feat/live', remote_resolution = 'resolved' WHERE session_id = 'vibe-no-meta';
 			UPDATE sessions SET git_branch = '', created_at = '2026-01-01T00:00:00.000Z', local_modified_at = NULL WHERE id IN ('agy-legacy', 'codex-detached', 'vibe-no-meta');
 			DELETE FROM stats WHERE key = ?`, sessionGitBranchBackfillStatsKey)
 		require.NoError(t, err)
-		require.NoError(t, d.getReader().QueryRowContext(ctx,
+		require.NoError(t, d.Reader().QueryRowContext(ctx,
 			`SELECT COALESCE(sync_marker, '') FROM sessions WHERE id = 'agy-legacy'`).Scan(&beforeMarker))
-		require.NoError(t, d.getReader().QueryRowContext(ctx,
+		require.NoError(t, d.Reader().QueryRowContext(ctx,
 			`SELECT COALESCE((SELECT revision FROM usage_session_changes WHERE session_id = 'agy-legacy'), 0)`).Scan(&beforeUsageRev))
 		require.NoError(t, d.Close())
 		return path, beforeMarker, beforeUsageRev
@@ -276,9 +276,9 @@ func TestBackfillSessionGitBranchFromSnapshotsOnOpenAndDeferredMaintenance(t *te
 
 		var syncMarker string
 		var usageRev int64
-		require.NoError(t, d.getReader().QueryRowContext(ctx,
+		require.NoError(t, d.Reader().QueryRowContext(ctx,
 			`SELECT COALESCE(sync_marker, '') FROM sessions WHERE id = 'agy-legacy'`).Scan(&syncMarker))
-		require.NoError(t, d.getReader().QueryRowContext(ctx,
+		require.NoError(t, d.Reader().QueryRowContext(ctx,
 			`SELECT revision FROM usage_session_changes WHERE session_id = 'agy-legacy'`).Scan(&usageRev))
 		assert.Greater(t, syncMarker, beforeMarker)
 		assert.Greater(t, usageRev, beforeUsageRev)
@@ -298,7 +298,7 @@ func TestBackfillSessionGitBranchFromSnapshotsOnOpenAndDeferredMaintenance(t *te
 		agy, err := daemon.GetSession(ctx, "agy-legacy")
 		require.NoError(t, err)
 		assert.Equal(t, "feat/recovered", agy.GitBranch)
-		needed, err := daemon.deferredMaintenanceNeededLocked(ctx, daemon.getWriter())
+		needed, err := daemon.deferredMaintenanceNeededLocked(ctx, daemon.Writer())
 		require.NoError(t, err)
 		assert.False(t, needed)
 	})
@@ -395,8 +395,8 @@ func TestApplyRemoteOriginMetadataPopulatesBlankSessionGitBranch(t *testing.T) {
 
 	var beforeMarker string
 	var beforeUsageRev int64
-	require.NoError(t, collector.getReader().QueryRowContext(ctx, `SELECT COALESCE(sync_marker, '') FROM sessions WHERE id = 'devbox~agy-remote-1'`).Scan(&beforeMarker))
-	require.NoError(t, collector.getReader().QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM usage_session_changes WHERE session_id = 'devbox~agy-remote-1'), 0)`).Scan(&beforeUsageRev))
+	require.NoError(t, collector.Reader().QueryRowContext(ctx, `SELECT COALESCE(sync_marker, '') FROM sessions WHERE id = 'devbox~agy-remote-1'`).Scan(&beforeMarker))
+	require.NoError(t, collector.Reader().QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM usage_session_changes WHERE session_id = 'devbox~agy-remote-1'), 0)`).Scan(&beforeUsageRev))
 
 	applied, err := collector.ApplyRemoteOriginMetadata(ctx, "devbox", RemoteOriginMetadataSnapshot{
 		Available: true, DatabaseID: "remote-db-1", Revision: 7, Full: true,
@@ -416,8 +416,8 @@ func TestApplyRemoteOriginMetadataPopulatesBlankSessionGitBranch(t *testing.T) {
 
 	var afterMarker string
 	var afterUsageRev int64
-	require.NoError(t, collector.getReader().QueryRowContext(ctx, `SELECT COALESCE(sync_marker, '') FROM sessions WHERE id = 'devbox~agy-remote-1'`).Scan(&afterMarker))
-	require.NoError(t, collector.getReader().QueryRowContext(ctx, `SELECT revision FROM usage_session_changes WHERE session_id = 'devbox~agy-remote-1'`).Scan(&afterUsageRev))
+	require.NoError(t, collector.Reader().QueryRowContext(ctx, `SELECT COALESCE(sync_marker, '') FROM sessions WHERE id = 'devbox~agy-remote-1'`).Scan(&afterMarker))
+	require.NoError(t, collector.Reader().QueryRowContext(ctx, `SELECT revision FROM usage_session_changes WHERE session_id = 'devbox~agy-remote-1'`).Scan(&afterUsageRev))
 	assert.Greater(t, afterMarker, beforeMarker)
 	assert.Greater(t, afterUsageRev, beforeUsageRev)
 }

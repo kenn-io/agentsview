@@ -25,7 +25,7 @@ func TestMessageSessionRoleIndexWidensOnPopulatedArchive(t *testing.T) {
 			Content: fmt.Sprintf("msg %d", i), HasToolUse: role == "assistant",
 		})
 	}
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		DROP INDEX idx_messages_session_role;
 		CREATE INDEX idx_messages_session_role ON messages(session_id, role);
 		ANALYZE`)
@@ -43,7 +43,7 @@ func TestMessageSessionRoleIndexWidensOnPopulatedArchive(t *testing.T) {
 	assert.Contains(t, output.String(), "rebuilding stale SQLite index idx_messages_session_role")
 	requireIndexColumns(t, d, "idx_messages_session_role", messageSessionRoleIndexColumns)
 	var stat string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT stat FROM sqlite_stat1 WHERE idx = 'idx_messages_session_role'`).Scan(&stat))
 	assert.NotEmpty(t, stat)
 	assert.Contains(t, queryPlanOf(t, d, autonomyChunkSQL("(?)"), "shape"),

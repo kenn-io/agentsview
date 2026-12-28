@@ -233,10 +233,10 @@ func (db *DB) SettleUsageOnlySignals(ctx context.Context, sessionID string) erro
 		)
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning usage-only signal tx: %w", err)
 	}
@@ -256,10 +256,10 @@ func (db *DB) SettleUsageOnlySignals(ctx context.Context, sessionID string) erro
 func (db *DB) UpdateSessionSignals(ctx context.Context,
 	sessionID string, u SessionSignalUpdate,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
 	}
@@ -465,7 +465,7 @@ func changedToolObservationsTx(tx transactionQueries, sessionID string, wanted m
 func (db *DB) PendingSignalSessions(
 	ctx context.Context, cutoff string,
 ) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT id FROM sessions
 		WHERE signals_pending_since IS NOT NULL
 		  AND signals_pending_since < ?`, cutoff)
@@ -504,7 +504,7 @@ func (db *DB) BackfillSignals(
 	computeFn func(ctx context.Context, sessionID string) error,
 ) error {
 	var done int
-	if err := db.getReader().QueryRowContext(ctx,
+	if err := db.Reader().QueryRowContext(ctx,
 		`SELECT count(*)
 		 FROM stats
 		 WHERE key = ? AND value != 0`,
@@ -533,7 +533,7 @@ func (db *DB) BackfillSignals(
 	// every session. Healing them automatically would mean either
 	// permanent grandfathering state or a full-archive recompute at
 	// upgrade -- both worse than the edge.
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		`SELECT id FROM sessions
 		 WHERE message_count > 0 AND quality_signal_version < ?`,
 		CurrentQualitySignalVersion,
@@ -615,9 +615,9 @@ func (db *DB) BackfillSignals(
 // where every session is rewritten through the inline signal
 // path, so the post-resync BackfillSignals call is a no-op.
 func (db *DB) MarkSignalsBackfillDone(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().Exec(ctx,
 		`INSERT INTO stats (key, value) VALUES (?, 1)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		signalsBackfillMarker,

@@ -130,7 +130,7 @@ func TestRecallCorpusRevisionTracksServedEntryMutations(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "counter-v1:1", revision)
 
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE recall_entries SET updated_at = '2026-01-01T00:00:00Z'
 		WHERE id = 'entry-1'`)
 	require.NoError(t, err)
@@ -139,14 +139,14 @@ func TestRecallCorpusRevisionTracksServedEntryMutations(t *testing.T) {
 	assert.Equal(t, "counter-v1:1", revision,
 		"non-embedded metadata does not require a vector refresh")
 
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE recall_entries SET title = 'Edited' WHERE id = 'entry-1'`)
 	require.NoError(t, err)
 	revision, err = d.RecallCorpusRevision(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "counter-v1:2", revision)
 
-	_, err = d.getWriter().Exec(t.Context(), "DELETE FROM recall_entries WHERE id = 'entry-1'")
+	_, err = d.Writer().Exec(t.Context(), "DELETE FROM recall_entries WHERE id = 'entry-1'")
 	require.NoError(t, err)
 	revision, err = d.RecallCorpusRevision(t.Context())
 	require.NoError(t, err)
@@ -163,10 +163,10 @@ func TestRecallCorpusRevisionIgnoresUnservedEntryMutations(t *testing.T) {
 		Title: "Draft", Body: "Not served", SourceSessionID: "s1",
 	})
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE recall_entries SET title = 'Edited draft' WHERE id = 'staging-entry'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `DELETE FROM recall_entries WHERE id = 'staging-entry'`)
+	_, err = d.Writer().Exec(t.Context(), `DELETE FROM recall_entries WHERE id = 'staging-entry'`)
 	require.NoError(t, err)
 
 	revision, err := d.RecallCorpusRevision(t.Context())
@@ -185,21 +185,21 @@ func TestRecallCorpusRevisionTracksServedStatusBoundary(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE recall_entries SET status = 'accepted' WHERE id = 'promoted-entry'`)
 	require.NoError(t, err)
 	revision, err := d.RecallCorpusRevision(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "counter-v1:1", revision)
 
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE recall_entries SET status = 'archived' WHERE id = 'promoted-entry'`)
 	require.NoError(t, err)
 	revision, err = d.RecallCorpusRevision(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "counter-v1:2", revision)
 
-	_, err = d.getWriter().Exec(t.Context(), `DELETE FROM recall_entries WHERE id = 'promoted-entry'`)
+	_, err = d.Writer().Exec(t.Context(), `DELETE FROM recall_entries WHERE id = 'promoted-entry'`)
 	require.NoError(t, err)
 	revision, err = d.RecallCorpusRevision(t.Context())
 	require.NoError(t, err)
@@ -223,7 +223,7 @@ func TestScanRecallEmbeddingUnitsFindsBackdatedMutationByRevision(t *testing.T) 
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(watermark, "counter-v1:"))
 
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE recall_entries
 		SET title = 'Backdated edit', updated_at = '2000-01-01T00:00:00Z'
 		WHERE id = 'backdated'`)
@@ -251,7 +251,7 @@ func TestRecallEmbeddingIncrementalPlanStaysBoundedAcrossCorpusSizes(t *testing.
 		t.Run(fmt.Sprintf("entries_%d", size), func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "s1", "agentsview")
-			tx, err := d.getWriter().Begin(t.Context())
+			tx, err := d.Writer().Begin(t.Context())
 			require.NoError(t, err)
 			stmt, err := tx.PrepareContext(t.Context(), `
 				INSERT INTO recall_entries
@@ -268,11 +268,11 @@ func TestRecallEmbeddingIncrementalPlanStaysBoundedAcrossCorpusSizes(t *testing.
 			}
 			defer stmt.Close()
 			require.NoError(t, tx.Commit())
-			_, err = d.getWriter().Exec(t.Context(), "ANALYZE recall_embedding_changes")
+			_, err = d.Writer().Exec(t.Context(), "ANALYZE recall_embedding_changes")
 			require.NoError(t, err)
 
 			query, args := recallEmbeddingRevisionScanSQL(int64(size-1), false)
-			rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+			rows, err := d.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 			require.NoError(t, err)
 			var plan strings.Builder
 			for rows.Next() {
@@ -309,7 +309,7 @@ func TestScanRecallEmbeddingUnitsHonorsUpdatedWatermark(t *testing.T) {
 		t.Context(), "", func(EmbeddableUnit) error { return nil },
 	)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE recall_entries
 		SET title = 'changed', updated_at = '2000-01-01T00:00:00Z'
 		WHERE id = 'newer'`)
@@ -350,16 +350,16 @@ func TestScanRecallEmbeddingUnitsFullWatermarkSkipsOlderChangesIncrementally(t *
 		_, err := d.InsertRecallEntry(t.Context(), entry)
 		require.NoError(t, err)
 	}
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		UPDATE recall_entries SET updated_at = CASE id
 			WHEN 'accepted-old' THEN '2026-01-01T00:00:00.000Z'
 			WHEN 'archived-newer' THEN '2026-02-01T00:00:00.000Z'
 			WHEN 'deleted-newest' THEN '2026-03-01T00:00:00.000Z'
 		END`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), "DELETE FROM recall_entries WHERE id = 'deleted-newest'")
+	_, err = d.Writer().Exec(t.Context(), "DELETE FROM recall_entries WHERE id = 'deleted-newest'")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE recall_embedding_deletions
 		SET deleted_at = '2026-03-01T00:00:00.000Z'
 		WHERE entry_id = 'deleted-newest'`)
@@ -403,7 +403,7 @@ func TestScanRecallEmbeddingUnitsEmitsChangedArchivedEntryAsTombstone(t *testing
 		t.Context(), "", func(EmbeddableUnit) error { return nil },
 	)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE recall_entries
 		SET status = 'archived', updated_at = '2000-01-01T00:00:00.000Z'
 		WHERE id = 'archived'`)
@@ -439,7 +439,7 @@ func TestScanRecallEmbeddingUnitsTracksDeleteAndReinsert(t *testing.T) {
 		t.Context(), "", func(EmbeddableUnit) error { return nil },
 	)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		"DELETE FROM recall_entries WHERE id = 'retracted'")
 	require.NoError(t, err)
 

@@ -291,7 +291,7 @@ func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	var version int
-	require.NoError(t, reopened.getWriter().QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
+	require.NoError(t, reopened.Writer().QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
 	assert.Greater(t, version, legacyVersion, "usage key storage changes require a data version bump")
 	assert.False(t, reopened.NeedsResync())
 	assert.Equal(t, version, reopened.GetSessionDataVersion(t.Context(), "complete"))
@@ -318,7 +318,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	var pending int
-	require.NoError(t, reopened.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key = ?", scopedUpgradePendingKey).Scan(&pending))
+	require.NoError(t, reopened.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key = ?", scopedUpgradePendingKey).Scan(&pending))
 	assert.Equal(t, previous, pending)
 }
 
@@ -406,7 +406,7 @@ func TestAdvanceScopedDataVersion(t *testing.T) {
 				})
 				require.NoError(t, d.SetSessionDataVersion(ctx, id, version))
 			}
-			_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at='2000-01-01T00:00:00Z', local_modified_at='2000-01-01T00:00:00Z'`)
+			_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET created_at='2000-01-01T00:00:00Z', local_modified_at='2000-01-01T00:00:00Z'`)
 			require.NoError(t, err)
 			skips := map[string]int64{"legacy": 1, "p?agent=codebuff": 1, "p?agent=freebuff": 1, "p?agent=claude": 1}
 			require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
@@ -439,7 +439,7 @@ func TestAdvanceScopedDataVersion(t *testing.T) {
 				assert.Equal(t, skips, got)
 			} else {
 				var pending int
-				require.NoError(t, d.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key='scoped_upgrade_pending'").Scan(&pending))
+				require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key='scoped_upgrade_pending'").Scan(&pending))
 				assert.Equal(t, 131, pending)
 				assert.Equal(t, map[string]int64{"p?agent=claude": 1}, got)
 				assert.Len(t, failures, 1)

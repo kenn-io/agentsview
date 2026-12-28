@@ -23,7 +23,7 @@ func (db *DB) RecallQueryRevision(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	var revision int64
-	if err := db.getReader().QueryRowContext(ctx, `
+	if err := db.Reader().QueryRowContext(ctx, `
 		SELECT revision FROM recall_query_state WHERE singleton = 1
 	`).Scan(&revision); err != nil {
 		return "", fmt.Errorf("reading recall query revision: %w", err)

@@ -21,7 +21,7 @@ func TestGrokSourceRootRecoversFilesystemRoot(t *testing.T) {
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, recorded))
 	var root, repo string
 	var exact bool
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT root_path, repository_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&root, &repo, &exact))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT root_path, repository_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&root, &repo, &exact))
 	require.Equal(t, "/", root)
 	require.Equal(t, "/", repo)
 	require.True(t, exact)

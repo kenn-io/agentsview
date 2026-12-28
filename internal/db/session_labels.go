@@ -144,9 +144,9 @@ func (db *DB) writeSessionLabels(
 		return SessionLabels{}, err
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return SessionLabels{}, fmt.Errorf("beginning session label write: %w", err)
 	}

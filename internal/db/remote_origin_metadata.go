@@ -83,7 +83,7 @@ func (db *DB) LoadLocalOriginMetadata(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return RemoteOriginMetadataSnapshot{}, fmt.Errorf("beginning origin metadata read: %w", err)
 	}
@@ -377,7 +377,7 @@ func (db *DB) GetRemoteSessionOriginSnapshotProject(
 		return "", false, nil
 	}
 	var project string
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT project
 		FROM session_project_identity_snapshots
 		WHERE session_id = ?

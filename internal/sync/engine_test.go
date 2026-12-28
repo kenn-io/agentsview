@@ -12726,9 +12726,7 @@ func TestProviderStoredFreshnessDecision(t *testing.T) {
 func countSessionFileHashReads(t *testing.T, archive *archivedb.DB) *atomic.Int32 {
 	t.Helper()
 	reads := &atomic.Int32{}
-	reader := archive.Reader().(interface {
-		Conn(context.Context) (*sql.Conn, error)
-	})
+	reader := archive.Reader()
 	conn, err := reader.Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {

@@ -215,7 +215,7 @@ func TestSignalsFrustrationStoredRefresh(t *testing.T) {
 	}
 	_, err := d.analyticsSignals(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER keep_second BEFORE UPDATE ON session_frustration_markers WHEN OLD.session_id = 'second' BEGIN SELECT RAISE(ABORT, 'unchanged session updated'); END`)
+	_, err = d.Writer().ExecContext(ctx, `CREATE TRIGGER keep_second BEFORE UPDATE ON session_frustration_markers WHEN OLD.session_id = 'second' BEGIN SELECT RAISE(ABORT, 'unchanged session updated'); END`)
 	require.NoError(t, err)
 	require.NoError(t, d.Reopen())
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "first", Ordinal: 1, Role: "user", Content: "this is broken"}}))
@@ -224,19 +224,19 @@ func TestSignalsFrustrationStoredRefresh(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, resp.QualityHealth.Totals.FrustrationMarkerCount)
 	var firstCount int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count FROM session_frustration_markers WHERE session_id = 'first'`).Scan(&firstCount))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count FROM session_frustration_markers WHERE session_id = 'first'`).Scan(&firstCount))
 	assert.Equal(t, 2, firstCount)
-	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER keep_second`)
+	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER keep_second`)
 	require.NoError(t, err)
 	// The previous version simulates an older matcher after a version bump.
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE session_frustration_markers SET count = 99, marker_version = ? WHERE session_id = 'second'`, signals.FrustrationMarkerVersion-1)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE session_frustration_markers SET count = 99, marker_version = ? WHERE session_id = 'second'`, signals.FrustrationMarkerVersion-1)
 	require.NoError(t, err)
 	require.NoError(t, d.Reopen())
 	resp, err = d.analyticsSignals(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 3, resp.QualityHealth.Totals.FrustrationMarkerCount)
 	var count, version int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT marker_version, count FROM session_frustration_markers WHERE session_id = 'second'`).Scan(&version, &count))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT marker_version, count FROM session_frustration_markers WHERE session_id = 'second'`).Scan(&version, &count))
 	assert.Equal(t, signals.FrustrationMarkerVersion, version)
 	assert.Equal(t, 1, count)
 }
@@ -252,7 +252,7 @@ func TestSignalsFrustrationStoreRejectsChangedTranscript(t *testing.T) {
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "session", Role: "user", Content: "this is broken"}}))
 	require.NoError(t, d.storeFrustrationMarkers(ctx, d.frustrationMemo.Generation(), []string{"session"}, map[string]int{"session": 0}, rows))
 	var count int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers`).Scan(&count))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers`).Scan(&count))
 	assert.Zero(t, count)
 }
 
@@ -266,7 +266,7 @@ func TestSignalsFrustrationReadOnlyStoredReuseAndLegacyFallback(t *testing.T) {
 				_, err := d.GetAnalyticsSignals(ctx, AnalyticsFilter{})
 				require.NoError(t, err)
 			} else {
-				_, err := d.getWriter().ExecContext(ctx, `DROP TABLE session_frustration_markers`)
+				_, err := d.Writer().ExecContext(ctx, `DROP TABLE session_frustration_markers`)
 				require.NoError(t, err)
 			}
 			ro, err := OpenReadOnly(ctx, d.Path())
@@ -307,7 +307,7 @@ func TestSignalsFrustrationCleanup(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, d.populateFrustrationMarkers(ctx, rows))
 			var count int
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count FROM session_frustration_markers WHERE session_id = 'session'`).Scan(&count))
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count FROM session_frustration_markers WHERE session_id = 'session'`).Scan(&count))
 			require.Equal(t, 1, count)
 			d.SetArchiveContent(config.ArchiveContentUsage)
 			switch action {
@@ -317,7 +317,7 @@ func TestSignalsFrustrationCleanup(t *testing.T) {
 			case "usage signals":
 				require.NoError(t, d.UpdateSessionSignals(ctx, "session", SessionSignalUpdate{}))
 			}
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers WHERE session_id = 'session'`).Scan(&count))
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers WHERE session_id = 'session'`).Scan(&count))
 			assert.Zero(t, count)
 		})
 	}
@@ -333,7 +333,7 @@ func TestSignalsFrustrationUsagePolicyKeepsRetainedPrompts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, resp.QualityHealth.Totals.FrustrationMarkerCount)
 	var count int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers`).Scan(&count))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers`).Scan(&count))
 	assert.Zero(t, count)
 }
 
@@ -342,19 +342,19 @@ func TestSignalsFrustrationFailedStoreRetriesOnEvidence(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	seedFrustrationSession(t, d, "session", "test")
-	_, err := d.getWriter().ExecContext(ctx, `CREATE TRIGGER reject_frustration_store BEFORE INSERT ON session_frustration_markers BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+	_, err := d.Writer().ExecContext(ctx, `CREATE TRIGGER reject_frustration_store BEFORE INSERT ON session_frustration_markers BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
 	require.NoError(t, err)
 	resp, err := d.GetAnalyticsSignals(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, resp.QualityHealth.Totals.FrustrationMarkerCount)
-	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER reject_frustration_store`)
+	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER reject_frustration_store`)
 	require.NoError(t, err)
 	evidence, err := d.GetAnalyticsSignalSessions(ctx, AnalyticsFilter{}, "frustration_marker_count", 10)
 	require.NoError(t, err)
 	require.Len(t, evidence.Sessions, 1)
 	assert.Equal(t, 1, evidence.Sessions[0].SignalTotal)
 	var count int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count FROM session_frustration_markers WHERE session_id = 'session'`).Scan(&count))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count FROM session_frustration_markers WHERE session_id = 'session'`).Scan(&count))
 	assert.Equal(t, 1, count)
 }
 
@@ -373,9 +373,9 @@ func TestSignalsFrustrationCanceledWhileSaving(t *testing.T) {
 				blocked = func() bool { return writer.Stats().WaitCount > waits }
 				release = func() { _ = conn.Close() }
 			} else {
-				d.mu.Lock()
+				d.Mu.Lock()
 				blocked = func() bool { return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock") }
-				release = d.mu.Unlock
+				release = d.Mu.Unlock
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)

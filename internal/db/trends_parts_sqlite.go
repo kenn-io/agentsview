@@ -52,7 +52,7 @@ func sqliteTrendSessionWindow(f AnalyticsFilter) (string, []any) {
 
 func (db *DB) TrendSessionVersions(ctx context.Context, f AnalyticsFilter) (map[string]string, error) {
 	where, args := f.TrendsSessionFilter().buildWhereWithDate("", false, "s.id")
-	return ScanTrendVersions(db.getReader().QueryContext(ctx, `SELECT s.id, s.transcript_revision || '|' || COALESCE(s.trends_generation, '') || '|' || s.created_at || '|' || COALESCE(s.started_at, '') FROM sessions s WHERE `+where, args...))
+	return ScanTrendVersions(db.Reader().QueryContext(ctx, `SELECT s.id, s.transcript_revision || '|' || COALESCE(s.trends_generation, '') || '|' || s.created_at || '|' || COALESCE(s.started_at, '') FROM sessions s WHERE `+where, args...))
 }
 
 func (db *DB) TrendWindowSessions(ctx context.Context, f AnalyticsFilter, ids []string) ([]string, error) {
@@ -65,7 +65,7 @@ func (db *DB) TrendWindowSessions(ctx context.Context, f AnalyticsFilter, ids []
 		query += " AND " + window
 		args = append(args, wargs...)
 	}
-	return ScanTrendIDs(db.getReader().QueryContext(ctx, query, args...))
+	return ScanTrendIDs(db.Reader().QueryContext(ctx, query, args...))
 }
 
 func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
@@ -75,7 +75,7 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 	}
 	type fallback struct{ started, created string }
 	fallbacks := make(map[string]fallback, len(ids))
-	sessions, err := db.getReader().QueryContext(ctx, `SELECT id, COALESCE(started_at, ''), created_at FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, string(encoded))
+	sessions, err := db.Reader().QueryContext(ctx, `SELECT id, COALESCE(started_at, ''), created_at FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 	if err != nil {
 		return err
 	}
-	rows, err := db.getReader().QueryContext(ctx, `SELECT m.session_id, CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, COALESCE(m.timestamp, '') FROM messages m WHERE m.session_id IN (SELECT value FROM json_each(?)) AND m.role IN ('user', 'assistant') AND m.is_system = 0 AND `+SystemPrefixSQL("m.content", "m.role")+` ORDER BY m.session_id, m.ordinal`, string(encoded))
+	rows, err := db.Reader().QueryContext(ctx, `SELECT m.session_id, CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, COALESCE(m.timestamp, '') FROM messages m WHERE m.session_id IN (SELECT value FROM json_each(?)) AND m.role IN ('user', 'assistant') AND m.is_system = 0 AND `+SystemPrefixSQL("m.content", "m.role")+` ORDER BY m.session_id, m.ordinal`, string(encoded))
 	if err != nil {
 		return err
 	}

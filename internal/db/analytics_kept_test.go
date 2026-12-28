@@ -164,7 +164,7 @@ func TestAnalyticsKeptSelectionAndArchiveIdentity(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.EqualValues(t, 5, calls.Load())
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE archive_metadata SET value = 'another-generation' WHERE key = ?`, archiveMetadataDatabaseIDKey)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE archive_metadata SET value = 'another-generation' WHERE key = ?`, archiveMetadataDatabaseIDKey)
 	require.NoError(t, err)
 	_, err = d.GetAnalyticsTools(ctx, filters[0])
 	require.NoError(t, err)
@@ -186,9 +186,9 @@ func TestAnalyticsKeptReadOnlyBypass(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Read", before.ByCategory[0].Category)
 	// Model an older writer that cannot maintain the new triggers.
-	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER trg_tool_calls_analytics_change_update`)
+	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER trg_tool_calls_analytics_change_update`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET tool_name = 'Bash', category = 'Bash' WHERE session_id = 'session'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE tool_calls SET tool_name = 'Bash', category = 'Bash' WHERE session_id = 'session'`)
 	require.NoError(t, err)
 	after, err := ro.GetAnalyticsTools(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestAnalyticsKeptTriggerUpgrade(t *testing.T) {
 	message := asstMsgAt("session", 0, "read", "2024-06-01T09:00:00Z")
 	message.ToolCalls = []ToolCall{{SessionID: "session", ToolName: "Read", Category: "Read"}}
 	insertMessages(t, d, message)
-	_, err := d.getWriter().ExecContext(ctx, `DROP TRIGGER trg_dashboard_tool_calls_update;
+	_, err := d.Writer().ExecContext(ctx, `DROP TRIGGER trg_dashboard_tool_calls_update;
 		DELETE FROM archive_metadata WHERE key = 'dashboard_tools'`)
 	require.NoError(t, err)
 	upgraded, err := OpenIsolated(ctx, d.Path())
@@ -211,7 +211,7 @@ func TestAnalyticsKeptTriggerUpgrade(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 	_, err = upgraded.GetAnalyticsTools(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
-	_, err = upgraded.getWriter().ExecContext(ctx, `UPDATE tool_calls SET tool_name = 'Bash', category = 'Bash' WHERE session_id = 'session'`)
+	_, err = upgraded.Writer().ExecContext(ctx, `UPDATE tool_calls SET tool_name = 'Bash', category = 'Bash' WHERE session_id = 'session'`)
 	require.NoError(t, err)
 	result, err := upgraded.GetAnalyticsTools(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
@@ -347,7 +347,7 @@ func TestAnalyticsKeptSourceEvents(t *testing.T) {
 				before, err := d.GetAnalyticsSignals(ctx, *tc.filter)
 				require.NoError(t, err)
 				require.Equal(t, 1, before.UnscoredSessions)
-				_, err = d.getWriter().ExecContext(ctx, tc.query)
+				_, err = d.Writer().ExecContext(ctx, tc.query)
 				require.NoError(t, err)
 				after, err := d.GetAnalyticsSignals(ctx, *tc.filter)
 				require.NoError(t, err)
@@ -375,7 +375,7 @@ func TestAnalyticsKeptSourceEvents(t *testing.T) {
 			}
 			read()
 			loads = [3]int{}
-			_, err := d.getWriter().ExecContext(ctx, tc.query)
+			_, err := d.Writer().ExecContext(ctx, tc.query)
 			require.NoError(t, err)
 			tools, velocity, signals := read()
 			require.Equal(t, tc.loads, loads)
@@ -424,7 +424,7 @@ func TestAnalyticsKeptRestoreRewrite(t *testing.T) {
 			require.NoError(t, err)
 			d, err = OpenIsolated(ctx, path)
 			require.NoError(t, err)
-			_, err = d.getWriter().ExecContext(ctx, tc.first)
+			_, err = d.Writer().ExecContext(ctx, tc.first)
 			require.NoError(t, err)
 			id, err := d.GetDatabaseID(ctx)
 			require.NoError(t, err)
@@ -452,7 +452,7 @@ func TestAnalyticsKeptRestoreRewrite(t *testing.T) {
 			d, err = OpenIsolated(ctx, path)
 			require.NoError(t, err)
 
-			_, err = d.getWriter().ExecContext(ctx, tc.second)
+			_, err = d.Writer().ExecContext(ctx, tc.second)
 			require.NoError(t, err)
 
 			newID, err := d.GetDatabaseID(ctx)
@@ -529,7 +529,7 @@ func timeOutAnalyticsLoad(t *testing.T, d *DB, panel string, f AnalyticsFilter, 
 	result := make(chan error, 1)
 	go func() {
 		_, err := keptAnalytics(req, d, panel, f, func(ctx context.Context, _ AnalyticsFilter) (VelocityResponse, error) {
-			rows, err := d.getReader().QueryContext(ctx, "SELECT 1")
+			rows, err := d.Reader().QueryContext(ctx, "SELECT 1")
 			if err != nil {
 				return VelocityResponse{}, err
 			}
@@ -576,10 +576,10 @@ func TestAnalyticsKeptHeldLoad(t *testing.T) {
 		d := openedDB(t)
 		var resume func()
 		fill := timeOutAnalyticsLoad(t, d, "velocity", AnalyticsFilter{}, func() {
-			d.mu.Lock()
+			d.Mu.Lock()
 			resume = d.pauseReadsLocked()
 		})
-		defer d.mu.Unlock()
+		defer d.Mu.Unlock()
 		defer resume()
 		require.ErrorIs(t, fill.Err(), context.Canceled)
 	})

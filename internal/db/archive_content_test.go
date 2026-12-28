@@ -53,13 +53,13 @@ func TestUsageOnlyAuditPreservesLegacyHeadlessAutomation(t *testing.T) {
 		t.Run(hash, func(t *testing.T) {
 			database := testDB(t)
 			database.SetArchiveContent(config.ArchiveContentUsage)
-			_, err := database.getWriter().Exec(t.Context(), `INSERT INTO sessions (id, machine, project, agent, session_kind, user_message_count, is_automated) VALUES
+			_, err := database.Writer().Exec(t.Context(), `INSERT INTO sessions (id, machine, project, agent, session_kind, user_message_count, is_automated) VALUES
 				('codex-headless', 'local', 'project', 'codex', 'headless', 2, 1),
 				('codex-interactive', 'local', 'project', 'codex', '', 2, 0)`)
 			require.NoError(t, err)
-			_, err = database.getWriter().Exec(t.Context(), `UPDATE stats SET value = ? WHERE key = ?`, hash, ClassifierHashKey)
+			_, err = database.Writer().Exec(t.Context(), `UPDATE stats SET value = ? WHERE key = ?`, hash, ClassifierHashKey)
 			require.NoError(t, err)
-			require.NoError(t, database.backfillIsAutomatedLocked(t.Context(), database.getWriter()))
+			require.NoError(t, database.backfillIsAutomatedLocked(t.Context(), database.Writer()))
 			for id, want := range map[string]bool{"codex-headless": true, "codex-interactive": false} {
 				stored, err := database.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)
@@ -976,7 +976,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 			}
 			require.NoError(t, source.InsertMessages(t.Context(), legacy.messages))
 		}
-		_, err := source.getWriter().Exec(t.Context(),
+		_, err := source.Writer().Exec(t.Context(),
 			"UPDATE sessions SET data_version = ? WHERE id = 'marked-roo'",
 			toolOutputMarkerDataVersion,
 		)
@@ -1277,7 +1277,7 @@ func TestUsageArchiveClearsTextLeftByAnEarlierPolicy(t *testing.T) {
 		note := "quoted secret"
 		_, err = full.PinMessage(t.Context(), id, rows[0].ID, &note)
 		require.NoError(t, err)
-		_, err = full.getWriter().Exec(t.Context(), `INSERT INTO usage_events(session_id, source, model, input_tokens, output_tokens, occurred_at) VALUES (?, 'session', 'model-a', 10, 2, ?)`, id, startedAt)
+		_, err = full.Writer().Exec(t.Context(), `INSERT INTO usage_events(session_id, source, model, input_tokens, output_tokens, occurred_at) VALUES (?, 'session', 'model-a', 10, 2, ?)`, id, startedAt)
 		require.NoError(t, err)
 	}
 	seed("upsert")
@@ -1377,7 +1377,7 @@ func TestUsageArchiveClearsTextLeftByAnEarlierPolicy(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, hasCheckpoint, id)
 		var stateCount int
-		require.NoError(t, database.getReader().QueryRow(t.Context(),
+		require.NoError(t, database.Reader().QueryRow(t.Context(),
 			`SELECT COUNT(*) FROM session_signal_state WHERE session_id = ?`, id,
 		).Scan(&stateCount))
 		assert.Zero(t, stateCount, id)
@@ -1411,7 +1411,7 @@ func TestUsageOnlyTitleChangesRollBackWhenCleanupFails(t *testing.T) {
 			before, err := database.GetSessionFull(t.Context(), "title-update")
 			require.NoError(t, err)
 			require.NotNil(t, before)
-			_, err = database.getWriter().Exec(t.Context(), `
+			_, err = database.Writer().Exec(t.Context(), `
 				CREATE TRIGGER fail_title_cleanup
 				BEFORE UPDATE OF note ON pinned_messages
 				BEGIN SELECT RAISE(ABORT, 'injected note cleanup failure'); END`)
@@ -1431,7 +1431,7 @@ func TestUsageOnlyTitleChangesRollBackWhenCleanupFails(t *testing.T) {
 			require.Len(t, pins, 1)
 			assert.Equal(t, &note, pins[0].Note)
 
-			_, err = database.getWriter().Exec(t.Context(), "DROP TRIGGER fail_title_cleanup")
+			_, err = database.Writer().Exec(t.Context(), "DROP TRIGGER fail_title_cleanup")
 			require.NoError(t, err)
 			require.NoError(t, update(t.Context(), "title-update", &title))
 			after, err = database.GetSessionFull(t.Context(), "title-update")
@@ -1642,7 +1642,7 @@ func harnessDeliveryMessages(sessionID string) []Message {
 func countPromptRows(t *testing.T, database *DB, sessionID string) int {
 	t.Helper()
 	var n int
-	require.NoError(t, database.getReader().QueryRow(t.Context(),
+	require.NoError(t, database.Reader().QueryRow(t.Context(),
 		`SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'user' AND is_system = 0 AND `+CountsAsPromptSQL("source_subtype"),
 		sessionID).Scan(&n))
 	return n

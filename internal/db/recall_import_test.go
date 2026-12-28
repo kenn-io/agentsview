@@ -256,7 +256,7 @@ func TestImportAcceptedRecallEntriesJSONLPlaceholderSessionStateParity(
 			seed: func(t *testing.T, d *DB) {
 				t.Helper()
 
-				_, err := d.getWriter().Exec(t.Context(),
+				_, err := d.Writer().Exec(t.Context(),
 					"INSERT INTO excluded_sessions (id) VALUES (?)",
 					"s-blocked",
 				)
@@ -270,7 +270,7 @@ func TestImportAcceptedRecallEntriesJSONLPlaceholderSessionStateParity(
 				t.Helper()
 
 				insertSession(t, d, "s-blocked", "agentsview")
-				_, err := d.getWriter().Exec(t.Context(), `
+				_, err := d.Writer().Exec(t.Context(), `
 					UPDATE sessions
 					SET deleted_at = '2026-07-09T00:00:00Z'
 					WHERE id = 's-blocked'`)
@@ -390,7 +390,7 @@ func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsTrashedSe
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	insertMessages(t, d, userMsg("s1", 0, "Evidence remains in the archive."))
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		UPDATE sessions
 		SET deleted_at = '2026-07-09T00:00:00Z'
 		WHERE id = 's1'`)
@@ -660,7 +660,7 @@ func TestImportAcceptedRecallEntriesJSONLDuplicateRemainsIdempotentAfterEvidence
 			beforeDigest := before.Evidence[0].ContentDigest
 			require.NotEmpty(t, beforeDigest)
 
-			_, err = d.getWriter().Exec(t.Context(), `
+			_, err = d.Writer().Exec(t.Context(), `
 				DELETE FROM messages
 				WHERE session_id = 's1' AND ordinal = 4`)
 			require.NoError(t, err)

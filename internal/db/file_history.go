@@ -99,7 +99,7 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 		return result, err
 	}
 	defer release()
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, err
 	}

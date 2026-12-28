@@ -25,7 +25,7 @@ import (
 // VerifyAssets checks content-addressed image references in retained messages and tool results.
 // The caller holds the offline writer lock so the references cannot change.
 func (d *DB) VerifyAssets(ctx context.Context, directory string) error {
-	rows, err := d.getReader().QueryContext(ctx, `
+	rows, err := d.Reader().QueryContext(ctx, `
 		SELECT content, 0 FROM messages WHERE instr(content, 'asset://') > 0
 		UNION ALL
 		SELECT result_content, 1 FROM tool_calls WHERE instr(result_content, 'asset://') > 0
@@ -224,7 +224,7 @@ func projectMarkdownAssetImages(content string, resolve func(string) (string, er
 }
 
 // removeUnreferencedAssets keeps any asset name mentioned in stored content.
-// The caller holds db.mu and the archive write lock.
+// The caller holds db.Mu and the archive write lock.
 func (d *DB) removeUnreferencedAssets(ctx context.Context) error {
 	directory := d.AssetsDir()
 	if directory == "" {
@@ -246,7 +246,7 @@ func (d *DB) removeUnreferencedAssets(ctx context.Context) error {
 	if len(candidates) == 0 {
 		return nil
 	}
-	rows, err := d.getReader().QueryContext(ctx, `
+	rows, err := d.Reader().QueryContext(ctx, `
  SELECT content FROM messages WHERE instr(content, 'asset://') > 0
  UNION ALL SELECT thinking_text FROM messages WHERE instr(thinking_text, 'asset://') > 0
  UNION ALL SELECT dialogue_text FROM messages WHERE instr(dialogue_text, 'asset://') > 0
@@ -290,7 +290,7 @@ func (d *DB) AssetReferenceTimes(ctx context.Context) (map[string]time.Time, err
 		return nil, err
 	}
 	defer release()
-	rows, err := d.getReader().QueryContext(ctx, `
+	rows, err := d.Reader().QueryContext(ctx, `
  SELECT m.content, COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at,''), 0
  FROM messages m JOIN sessions s ON s.id=m.session_id
  WHERE instr(m.content,'asset://')>0

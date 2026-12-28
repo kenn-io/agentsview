@@ -16,7 +16,7 @@ func TestListSessionsSourceComparisonMetadata(t *testing.T) {
 		s.FilePath = new("/archive/session.jsonl")
 		s.FileSize = new(int64(1234))
 	})
-	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2026-09-01T12:00:00Z", "codex:copy")
+	_, err := d.Writer().ExecContext(t.Context(), "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2026-09-01T12:00:00Z", "codex:copy")
 	require.NoError(t, err)
 	for _, source := range []bool{false, true} {
 		page, err := d.ListSessions(t.Context(), SessionFilter{IDs: []string{"codex:copy"}, IncludeSource: source})

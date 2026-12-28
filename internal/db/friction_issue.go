@@ -76,9 +76,9 @@ type FrictionIssueLinkWriter interface {
 // SaveFrictionIssueLink records l, replacing any link for its pattern, and
 // clears the pattern's filing state.
 func (db *DB) SaveFrictionIssueLink(ctx context.Context, l FrictionIssueLink) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("saving friction issue link: %w", err)
 	}
@@ -110,9 +110,9 @@ func (db *DB) SaveFrictionIssueLink(ctx context.Context, l FrictionIssueLink) er
 // SaveFrictionFilingState records st unless the pattern has a link or a
 // person paused it.
 func (db *DB) SaveFrictionFilingState(ctx context.Context, st FrictionFilingState) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().ExecContext(ctx, `
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO friction_filing_state (fingerprint, state, attempts,
 			first_failed_at, next_attempt_at, last_error, updated_at)
 		SELECT ?, ?, ?, ?, ?, ?, ?
@@ -146,9 +146,9 @@ func (db *DB) AddFrictionIssueLinkUnlessPaused(ctx context.Context, l FrictionIs
 }
 
 func (db *DB) addFrictionIssueLink(ctx context.Context, l FrictionIssueLink, respectPause bool) (FrictionIssueLink, bool, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return FrictionIssueLink{}, false, fmt.Errorf("adding friction issue link: %w", err)
 	}
@@ -210,9 +210,9 @@ func timeText(t *time.Time) any {
 // filing for the pattern, which would otherwise link the same issue again.
 // Both happen in one transaction. The Kata issue stays.
 func (db *DB) DeleteFrictionIssueLink(ctx context.Context, fingerprint string) (bool, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("deleting friction issue link: %w", err)
 	}

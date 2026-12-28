@@ -134,7 +134,7 @@ func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", msgs))
 	// Sync pays nothing for the journal until the archive's first export.
 	var journaled int
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM conversation_tool_changes`).Scan(&journaled))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM conversation_tool_changes`).Scan(&journaled))
 	require.Zero(t, journaled)
 	require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", SessionSignalUpdate{ToolObservations: []ToolObservation{
 		{MessageOrdinal: 1, CallIndex: 0, Outcome: "errored", Repeat: "none"},
@@ -280,7 +280,7 @@ func TestConversationExportToolSummaryFollowsToolCallChanges(t *testing.T) {
 				{MessageOrdinal: 1, CallIndex: 1, Outcome: "errored", Repeat: "none"},
 			}}, nil))
 			var revision string
-			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id='chat'`).Scan(&revision))
+			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id='chat'`).Scan(&revision))
 			require.Equal(t, "1", revision, "the rewrite left the transcript revision alone")
 		}, ConversationToolCategory{Category: "Bash", Calls: 2, Observed: 1, Errored: 1}},
 	}
@@ -359,7 +359,7 @@ func TestConversationExportToolSummaryFollowsClassificationDroppedByRewrite(t *t
 
 			test.rewrite(t, d)
 			var revision string
-			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id='chat'`).Scan(&revision))
+			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id='chat'`).Scan(&revision))
 			require.Equal(t, "1", revision, "the rewrite left the transcript revision alone")
 
 			summaries, _, _ = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Checkpoint: checkpoint})
@@ -607,7 +607,7 @@ func TestConversationExportToolSummaryOfRemovedSessions(t *testing.T) {
 	summaries, _, _ = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 	assert.NotContains(t, summaries, "deleted", "a new walk does not list a deleted session's summary")
 	var journaled int
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(),
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM conversation_tool_changes WHERE session_id='deleted'`).Scan(&journaled))
 	assert.Zero(t, journaled, "a deleted session leaves no journal row behind")
 }
@@ -631,7 +631,7 @@ func TestConversationRepositoriesCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"repositories":[]`)
 	save := func() {
-		tx, err := d.getWriter().BeginTx(t.Context(), nil)
+		tx, err := d.Writer().BeginTx(t.Context(), nil)
 		require.NoError(t, err)
 		defer tx.Rollback()
 		require.NoError(t, saveObservedRepositoryTouches(tx, "chat", []Message{{Ordinal: 1, ToolCalls: []ToolCall{{ToolUseID: "call", RepositoryTouches: []export.ProjectReference{second}}}}}))

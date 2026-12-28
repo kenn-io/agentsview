@@ -28,23 +28,23 @@ func TestConversationUsageKeysPrepareOnlyReplacedRange(t *testing.T) {
 			}
 			require.NoError(t, d.InsertMessages(t.Context(), msgs))
 			if legacy {
-				_, err = d.getWriter().Exec(t.Context(), `UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageLegacyKeyExpr("m")+` FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal) WHERE session_id='chat'`)
+				_, err = d.Writer().Exec(t.Context(), `UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageLegacyKeyExpr("m")+` FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal) WHERE session_id='chat'`)
 			} else {
-				_, err = d.getWriter().Exec(t.Context(), `UPDATE conversation_messages SET usage_key=NULL WHERE session_id='chat'`)
+				_, err = d.Writer().Exec(t.Context(), `UPDATE conversation_messages SET usage_key=NULL WHERE session_id='chat'`)
 				require.NoError(t, err)
-				_, err = d.getWriter().Exec(t.Context(), `INSERT INTO archive_metadata(key,value) VALUES (?, '1')`, conversationUsageKeyBackfillPendingKey)
+				_, err = d.Writer().Exec(t.Context(), `INSERT INTO archive_metadata(key,value) VALUES (?, '1')`, conversationUsageKeyBackfillPendingKey)
 			}
 			require.NoError(t, err)
 			key := func(ordinal int) sql.NullString {
 				var value sql.NullString
-				require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT usage_key FROM conversation_messages WHERE session_id='chat' AND ordinal=? AND removed=0`, ordinal).Scan(&value))
+				require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT usage_key FROM conversation_messages WHERE session_id='chat' AND ordinal=? AND removed=0`, ordinal).Scan(&value))
 				return value
 			}
 			first, second := key(0), key(1)
 			_, err = d.WriteSessionIncremental(t.Context(), "chat", msgs[1:], IncrementalSessionUpdate{ReplaceFromOrdinal: new(1), MsgCount: 2, NextOrdinal: 2})
 			require.NoError(t, err)
 			var revision int64
-			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT usage_revision FROM conversation_messages WHERE session_id='chat' AND ordinal=1 AND removed=0`).Scan(&revision))
+			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT usage_revision FROM conversation_messages WHERE session_id='chat' AND ordinal=1 AND removed=0`).Scan(&revision))
 			assert.Zero(t, revision, "unchanged replacement must not publish usage")
 			assert.Equal(t, first, key(0))
 			assert.NotEqual(t, second, key(1))
@@ -53,7 +53,7 @@ func TestConversationUsageKeysPrepareOnlyReplacedRange(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, first, key(0))
 			assert.NotEqual(t, second, key(1))
-			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT usage_revision FROM conversation_messages WHERE session_id='chat' AND ordinal=1 AND removed=0`).Scan(&revision))
+			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT usage_revision FROM conversation_messages WHERE session_id='chat' AND ordinal=1 AND removed=0`).Scan(&revision))
 			assert.Positive(t, revision, "changed usage publishes a revision")
 		})
 	}
@@ -66,7 +66,7 @@ func TestConversationSchemaReadsMessageColumnsOnce(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
-	w := d.getWriter()
+	w := d.Writer()
 	conn, err := w.Conn(ctx)
 	require.NoError(t, err)
 	var probes int
@@ -95,7 +95,7 @@ func removeConversationUsageColumns(t *testing.T, d *DB) {
 		"ALTER TABLE conversation_messages DROP COLUMN usage_key",
 		"ALTER TABLE conversation_messages DROP COLUMN usage_revision",
 	} {
-		_, err := d.getWriter().Exec(t.Context(), statement)
+		_, err := d.Writer().Exec(t.Context(), statement)
 		require.NoError(t, err, statement)
 	}
 }
@@ -111,7 +111,7 @@ func TestConversationUpgradeBackfillsVisibleTextAndUsageTogether(t *testing.T) {
 	_, err = d.EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
 	removeConversationUsageColumns(t, d)
-	_, err = d.getWriter().Exec(ctx, `CREATE TRIGGER check_visible_backfill_order
+	_, err = d.Writer().Exec(ctx, `CREATE TRIGGER check_visible_backfill_order
 BEFORE UPDATE OF visible_digest ON conversation_messages
 WHEN EXISTS (SELECT 1 FROM pragma_table_info('conversation_messages') WHERE name='usage_key')
 BEGIN
@@ -126,7 +126,7 @@ END;`)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 	var size int
 	var hasUsage bool
-	require.NoError(t, upgraded.getReader().QueryRowContext(ctx, `SELECT visible_text_bytes, usage_key IS NOT NULL FROM conversation_messages WHERE session_id='chat'`).Scan(&size, &hasUsage))
+	require.NoError(t, upgraded.Reader().QueryRowContext(ctx, `SELECT visible_text_bytes, usage_key IS NOT NULL FROM conversation_messages WHERE session_id='chat'`).Scan(&size, &hasUsage))
 	assert.Equal(t, len("Done"), size)
 	assert.True(t, hasUsage)
 }
@@ -173,7 +173,7 @@ func TestCopySessionMetadataKeepsConversationUsageRevision(t *testing.T) {
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "old.db")
 	old := testDBAtPath(t, oldPath, "old")
-	_, err := old.getWriter().Exec(t.Context(),
+	_, err := old.Writer().Exec(t.Context(),
 		`INSERT INTO archive_metadata(key,value) VALUES ('conversation_usage_revision','1')
 		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
 	require.NoError(t, err)
@@ -233,7 +233,7 @@ func TestChangeStreamSendsEditedMessageOnceBehindUsageBacklog(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", msgs))
 
 	var editedID string
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(),
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(),
 		`SELECT message_id FROM conversation_messages WHERE session_id='chat' AND ordinal=0 AND removed=0`).Scan(&editedID))
 	sent := map[string]int{}
 	var edited []ChangeStreamMessage
@@ -277,7 +277,7 @@ func TestChangeStreamReplaysSessionsThatPredateUsageJournal(t *testing.T) {
 		want[i] = "empty-" + strconv.Itoa(i)
 		require.NoError(t, d.UpsertSession(t.Context(), Session{ID: want[i], Project: "sample", Machine: "local", Agent: "codex"}))
 	}
-	_, err = d.getWriter().Exec(t.Context(), "DELETE FROM usage_session_changes")
+	_, err = d.Writer().Exec(t.Context(), "DELETE FROM usage_session_changes")
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 

@@ -196,7 +196,7 @@ func TestStoredSourcePathHintsLookupUsesAgentFilePathRangeSeek(t *testing.T) {
 	d := testDB(t)
 	root := t.TempDir()
 	explainSQL, args := storedSourcePathHintQuery("claude", storedSourcePathHintScopes(root))
-	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+explainSQL, args...)
+	rows, err := d.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+explainSQL, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 
@@ -230,7 +230,7 @@ func TestStoredSourcePathHintVirtualMemberLookupUsesBoundedRangeSeek(t *testing.
 	explainSQL, args := storedSourcePathHintQuery("visualstudio-copilot", []StoredSourcePathHintScope{{
 		Path: root, IncludeVirtualMembers: true,
 	}})
-	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+explainSQL, args...)
+	rows, err := d.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+explainSQL, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 
@@ -254,7 +254,7 @@ func TestListSessionSummaryIdentitiesUnderPathUsesFilePathRangeSeek(t *testing.T
 	d := testDB(t)
 	root := filepath.Join(t.TempDir(), "antigravity-acp")
 	lower, upper := sourcePathPrefixBounds(root)
-	rows, err := d.getReader().Query(
+	rows, err := d.Reader().Query(
 		t.Context(),
 		"EXPLAIN QUERY PLAN "+listSessionSummaryIdentitiesUnderPathQuery,
 		lower, upper, "antigravity-cli",
@@ -645,7 +645,7 @@ func TestSourceBaselineTreatsVirtualAndLiteralHashPathsAsExact(t *testing.T) {
 		"virtual": virtual,
 	} {
 		var got string
-		require.NoError(t, d.getReader().QueryRow(t.Context(),
+		require.NoError(t, d.Reader().QueryRow(t.Context(),
 			"SELECT file_path FROM local_session_source_baselines WHERE session_id = ?", id,
 		).Scan(&got))
 		assert.Equal(t, want, got)
@@ -657,7 +657,7 @@ func TestSourceBaselineDoesNotRewriteAlreadyObservedOwnership(t *testing.T) {
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	insertSessionWithSourcePath(t, d, "session", "claude", path)
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		CREATE TABLE source_baseline_update_observer (updates INTEGER NOT NULL);
 		INSERT INTO source_baseline_update_observer VALUES (0);
 		CREATE TRIGGER observe_source_baseline_insert
@@ -680,7 +680,7 @@ func TestSourceBaselineDoesNotRewriteAlreadyObservedOwnership(t *testing.T) {
 	))
 
 	var updates int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT updates FROM source_baseline_update_observer",
 	).Scan(&updates))
 	assert.Equal(t, 1, updates,
@@ -744,7 +744,7 @@ func TestSourceMissingOwnershipDoesNotSatisfyFreshnessLookups(t *testing.T) {
 	userDeletedPath := filepath.Join(t.TempDir(), "user-deleted.jsonl")
 	insertSessionWithSourcePath(t, d, "session", "claude", path)
 	insertSessionWithSourcePath(t, d, "user-deleted", "claude", userDeletedPath)
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE sessions
 		 SET file_size = 4096, file_mtime = 1234,
 		     file_hash = 'unchanged', data_version = ?
@@ -792,7 +792,7 @@ func TestGetSourceRepairStateByAgentPathDoesNotBorrowAnotherAgent(
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "shared.jsonl")
 	insertSessionWithSourcePath(t, d, "codex:shared", "codex", path)
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE sessions
 		 SET project = 'project', file_size = 64,
 		     file_mtime = 128, data_version = ?
@@ -878,7 +878,7 @@ func TestActiveSessionSourceOwnershipPageUsesOrderedCoveringIndex(t *testing.T) 
 	d := testDB(t)
 	root := t.TempDir()
 	likeRoot := sqliteLikeEscape(root)
-	rows, err := d.getReader().Query(t.Context(), `
+	rows, err := d.Reader().Query(t.Context(), `
 		EXPLAIN QUERY PLAN
 		SELECT s.machine, s.agent, s.id, s.file_path
 		FROM local_session_source_baselines AS b
@@ -976,7 +976,7 @@ func TestSourceMissingStateClearsThroughEverySessionUpsert(t *testing.T) {
 			require.True(t, changed)
 
 			var deletedAt, sourceMissingAt *string
-			require.NoError(t, d.getReader().QueryRow(t.Context(),
+			require.NoError(t, d.Reader().QueryRow(t.Context(),
 				"SELECT deleted_at, source_missing_at FROM sessions WHERE id = ?",
 				"session",
 			).Scan(&deletedAt, &sourceMissingAt))
@@ -988,7 +988,7 @@ func TestSourceMissingStateClearsThroughEverySessionUpsert(t *testing.T) {
 				Agent: "claude", FilePath: &path,
 			})
 			require.NoError(t, err)
-			require.NoError(t, d.getReader().QueryRow(t.Context(),
+			require.NoError(t, d.Reader().QueryRow(t.Context(),
 				"SELECT deleted_at, source_missing_at FROM sessions WHERE id = ?",
 				"session",
 			).Scan(&deletedAt, &sourceMissingAt))
@@ -1056,7 +1056,7 @@ func TestUserTrashRemainsRejectedByEverySessionUpsert(t *testing.T) {
 	assert.Equal(t, 1, result.ExcludedSessions)
 
 	var cause *string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT deletion_cause FROM sessions WHERE id = ?", "session",
 	).Scan(&cause))
 	assert.Nil(t, cause, "legacy and user trash keep the established NULL cause")
@@ -1144,7 +1144,7 @@ func totalWriterChanges(t *testing.T, d *DB) int64 {
 	t.Helper()
 	var n int64
 	require.NoError(t,
-		d.getWriter().QueryRow(t.Context(), "SELECT total_changes()").Scan(&n))
+		d.Writer().QueryRow(t.Context(), "SELECT total_changes()").Scan(&n))
 	return n
 }
 
@@ -1187,10 +1187,10 @@ func TestBaselineActiveSessionSourcePathsSeeksAdmittedPaths(t *testing.T) {
 			}
 			insertSessionWithSourcePath(t, d, "target", "claude", "target.jsonl")
 			if stats == "stale" {
-				_, err := d.getWriter().Exec(t.Context(), "ANALYZE sessions")
+				_, err := d.Writer().Exec(t.Context(), "ANALYZE sessions")
 				require.NoError(t, err)
 			}
-			_, err := d.getWriter().Exec(t.Context(), `
+			_, err := d.Writer().Exec(t.Context(), `
 				WITH RECURSIVE n(i) AS (
 					VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 20
 				)
@@ -1201,7 +1201,7 @@ func TestBaselineActiveSessionSourcePathsSeeksAdmittedPaths(t *testing.T) {
 			sources := []SessionSourcePath{{Agent: "claude", FilePath: "target.jsonl"}, {Agent: "codex", FilePath: "absent.jsonl"}}
 			filter, args, ok := buildSourcePairFilter(sources)
 			require.True(t, ok)
-			rows, err := d.getWriter().Query(t.Context(), "EXPLAIN QUERY PLAN "+baselineActiveSessionSourcePathsQuery(filter), append([]any{defaultMachine}, args...)...)
+			rows, err := d.Writer().Query(t.Context(), "EXPLAIN QUERY PLAN "+baselineActiveSessionSourcePathsQuery(filter), append([]any{defaultMachine}, args...)...)
 			require.NoError(t, err)
 			defer rows.Close()
 			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
@@ -1271,7 +1271,7 @@ func TestReplaceActiveSessionSourceBaselinesRollsBackBroadProofWhenExceptionFail
 	path := filepath.Join(t.TempDir(), "mixed.jsonl")
 	insertSessionWithSourcePath(t, d, "allowed", "claude", path)
 	insertSessionWithSourcePath(t, d, "rejected", "claude", path)
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		CREATE TRIGGER fail_rejected_baseline_removal
 		BEFORE DELETE ON local_session_source_baselines
 		WHEN OLD.session_id = 'rejected'

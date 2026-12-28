@@ -427,10 +427,10 @@ func (db *DB) replaceSessionContentStaged(
 	}
 	msgs = PublishUserImages(msgs, assetsDir)
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	conn, err := db.getWriter().Conn(ctx)
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("pinning writer connection: %w", err)
 	}

@@ -34,7 +34,7 @@ func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {
 		`UPDATE tool_calls SET observed_outcome = 'empty' WHERE session_id = 'session'`,
 		`UPDATE sessions SET tool_retry_count = 3 WHERE id = 'session'`,
 	} {
-		_, err = d.getWriter().ExecContext(ctx, query)
+		_, err = d.Writer().ExecContext(ctx, query)
 		require.NoError(t, err)
 		after, err := d.UsageChangeRevision(ctx)
 		require.NoError(t, err)
@@ -53,11 +53,11 @@ func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {
 		analyticsDelta, searchDelta int64
 	}{
 		{func() error {
-			_, err := d.getWriter().ExecContext(ctx, `UPDATE messages SET dialogue_text = 'repaired' WHERE session_id = 'session'`)
+			_, err := d.Writer().ExecContext(ctx, `UPDATE messages SET dialogue_text = 'repaired' WHERE session_id = 'session'`)
 			return err
 		}, 0, 1},
 		{func() error {
-			_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET first_message = 'repaired' WHERE id = 'session'`)
+			_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET first_message = 'repaired' WHERE id = 'session'`)
 			return err
 		}, 1, 1},
 		{func() error {
@@ -126,22 +126,22 @@ func TestUsageChangeJournal(t *testing.T) {
 				}},
 				{"parent link", func(t *testing.T, s Session) {
 					t.Helper()
-					_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET parent_session_id = ? WHERE id = ?", "parent", s.ID)
+					_, err := d.Writer().ExecContext(ctx, "UPDATE sessions SET parent_session_id = ? WHERE id = ?", "parent", s.ID)
 					require.NoError(t, err)
 				}},
 				{"parser parent", func(t *testing.T, s Session) {
 					t.Helper()
-					_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET parser_parent_session_id = ? WHERE id = ?", "parent", s.ID)
+					_, err := d.Writer().ExecContext(ctx, "UPDATE sessions SET parser_parent_session_id = ? WHERE id = ?", "parent", s.ID)
 					require.NoError(t, err)
 				}},
 				{"external parent insert", func(t *testing.T, s Session) {
 					t.Helper()
-					_, err := d.getWriter().ExecContext(ctx, `INSERT INTO session_external_parents(session_id, parent_session_id) VALUES (?, 'parent')`, s.ID)
+					_, err := d.Writer().ExecContext(ctx, `INSERT INTO session_external_parents(session_id, parent_session_id) VALUES (?, 'parent')`, s.ID)
 					require.NoError(t, err)
 				}},
 				{"external parent delete", func(t *testing.T, s Session) {
 					t.Helper()
-					_, err := d.getWriter().ExecContext(ctx, `DELETE FROM session_external_parents WHERE session_id = ?`, s.ID)
+					_, err := d.Writer().ExecContext(ctx, `DELETE FROM session_external_parents WHERE session_id = ?`, s.ID)
 					require.NoError(t, err)
 				}},
 				{"relationship", func(t *testing.T, s Session) {
@@ -151,7 +151,7 @@ func TestUsageChangeJournal(t *testing.T) {
 				}},
 				{"created at", func(t *testing.T, s Session) {
 					t.Helper()
-					_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET created_at = ? WHERE id = ?", "2026-07-01T10:00:00Z", s.ID)
+					_, err := d.Writer().ExecContext(ctx, "UPDATE sessions SET created_at = ? WHERE id = ?", "2026-07-01T10:00:00Z", s.ID)
 					require.NoError(t, err)
 				}},
 				{"start time", func(t *testing.T, s Session) {
@@ -214,7 +214,7 @@ func TestUsageChangeJournal(t *testing.T) {
 				}},
 				{"reinsert", func(t *testing.T, s Session) {
 					t.Helper()
-					_, err := d.getWriter().ExecContext(ctx, "DELETE FROM excluded_sessions WHERE id = ?", s.ID)
+					_, err := d.Writer().ExecContext(ctx, "DELETE FROM excluded_sessions WHERE id = ?", s.ID)
 					require.NoError(t, err)
 					require.NoError(t, d.UpsertSession(ctx, s))
 				}},
@@ -273,7 +273,7 @@ func TestUsageChangeJournal(t *testing.T) {
 					require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: s.ID, Ordinal: 0, Role: "assistant", Content: "Hello", TokenUsage: []byte(`{"output_tokens":1}`)}}))
 					switch tc.name {
 					case "external parent delete":
-						_, err := d.getWriter().ExecContext(ctx, `INSERT INTO session_external_parents(session_id, parent_session_id) VALUES (?, 'parent')`, s.ID)
+						_, err := d.Writer().ExecContext(ctx, `INSERT INTO session_external_parents(session_id, parent_session_id) VALUES (?, 'parent')`, s.ID)
 						require.NoError(t, err)
 
 					case "clear usage events":
@@ -297,7 +297,7 @@ func TestUsageChangeJournal(t *testing.T) {
 						require.NoError(t, d.DeleteSession(ctx, s.ID))
 					}
 					if tc.name == "external parent insert" || tc.name == "external parent delete" {
-						_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET sync_marker = '2000-01-01T00:00:00.000Z' WHERE id = ?`, s.ID)
+						_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET sync_marker = '2000-01-01T00:00:00.000Z' WHERE id = ?`, s.ID)
 						require.NoError(t, err)
 					}
 					before, err = d.UsageChangeRevision(ctx)
@@ -311,7 +311,7 @@ func TestUsageChangeJournal(t *testing.T) {
 					assert.Equal(t, []string{s.ID}, ids)
 					if tc.name == "external parent insert" || tc.name == "external parent delete" {
 						var marker string
-						require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT sync_marker FROM sessions WHERE id = ?`, s.ID).Scan(&marker))
+						require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT sync_marker FROM sessions WHERE id = ?`, s.ID).Scan(&marker))
 						assert.Greater(t, marker, "2000-01-01T00:00:00.000Z")
 					}
 				})
@@ -329,7 +329,7 @@ func TestUsageChangeJournal(t *testing.T) {
 				require.NoError(t, d.UpsertSession(ctx, s))
 				_, err = d.SetSessionLabels(ctx, s.ID, []string{"review"})
 				require.NoError(t, err)
-				_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET local_modified_at = '2100-07-03T10:00:00.000Z', file_mtime = '2100-07-03T10:00:00.000Z', usage_generation = 'generation-only' WHERE id = ?`, s.ID)
+				_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET local_modified_at = '2100-07-03T10:00:00.000Z', file_mtime = '2100-07-03T10:00:00.000Z', usage_generation = 'generation-only' WHERE id = ?`, s.ID)
 				require.NoError(t, err)
 				after, err := d.UsageChangeRevision(ctx)
 				require.NoError(t, err)
@@ -366,14 +366,14 @@ func TestUsageChangeJournalSpawnEdgeUpdates(t *testing.T) {
 	for _, id := range []string{"owner", "child-a", "child-b"} {
 		keptActivitySession(t, d, id, "project-a", "2026-06-14")
 	}
-	result, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls (message_id, session_id, tool_name, category, subagent_session_id)
+	result, err := d.Writer().ExecContext(ctx, `INSERT INTO tool_calls (message_id, session_id, tool_name, category, subagent_session_id)
 		SELECT id, 'owner', 'Task', 'Task', 'child-a' FROM messages WHERE session_id = 'owner' AND ordinal = 0`)
 	require.NoError(t, err)
 	callID, err := result.LastInsertId()
 	require.NoError(t, err)
 	before, err := d.UsageChangeRevision(ctx)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET subagent_session_id = 'child-b' WHERE id = ?`, callID)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE tool_calls SET subagent_session_id = 'child-b' WHERE id = ?`, callID)
 	require.NoError(t, err)
 	after, err := d.UsageChangeRevision(ctx)
 	require.NoError(t, err)
@@ -381,14 +381,14 @@ func TestUsageChangeJournalSpawnEdgeUpdates(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"child-a", "child-b"}, changed)
 	before = after
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET subagent_session_id = 'owner' WHERE id = ?`, callID)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE tool_calls SET subagent_session_id = 'owner' WHERE id = ?`, callID)
 	require.NoError(t, err)
 	after, err = d.UsageChangeRevision(ctx)
 	require.NoError(t, err)
 	changed, err = d.LoadUsageChanges(ctx, before, after)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"child-b"}, changed)
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM tool_calls WHERE id = ?`, callID)
+	_, err = d.Writer().ExecContext(ctx, `DELETE FROM tool_calls WHERE id = ?`, callID)
 	require.NoError(t, err)
 	final, err := d.UsageChangeRevision(ctx)
 	require.NoError(t, err)
@@ -414,7 +414,7 @@ func TestUsageChangeJournalUsageEventUpdates(t *testing.T) {
 			before, err := d.UsageChangeRevision(ctx)
 			require.NoError(t, err)
 
-			result, err := d.getWriter().ExecContext(ctx, tc.mutation)
+			result, err := d.Writer().ExecContext(ctx, tc.mutation)
 			require.NoError(t, err)
 			rows, err := result.RowsAffected()
 			require.NoError(t, err)
@@ -498,7 +498,7 @@ func TestUsageChangeJournalUpgradeJournalsExistingSessions(t *testing.T) {
 		`INSERT INTO usage_events (session_id, source, model, output_tokens) VALUES ('existing', 'session', 'model-x', 7)`,
 		`INSERT INTO model_pricing (model_pattern) VALUES ('model-x')`,
 	} {
-		_, err := upgraded.getWriter().ExecContext(ctx, query)
+		_, err := upgraded.Writer().ExecContext(ctx, query)
 		require.NoError(t, err)
 		after, err := upgraded.UsageChangeRevision(ctx)
 		require.NoError(t, err)
@@ -566,34 +566,34 @@ func TestUsageChangeJournalPricingIgnoresMetadataAndUnchangedRows(t *testing.T) 
 		t.Run(tc.table, func(t *testing.T) {
 			before, err := d.UsageChangeRevision(ctx)
 			require.NoError(t, err)
-			_, err = d.getWriter().ExecContext(ctx, tc.insert)
+			_, err = d.Writer().ExecContext(ctx, tc.insert)
 			require.NoError(t, err)
 			inserted, err := d.UsageChangeRevision(ctx)
 			require.NoError(t, err)
 			assert.Greater(t, inserted, before)
 			var pricingRevision int64
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `
 				SELECT CAST(value AS INTEGER) FROM archive_metadata
 				WHERE key = ?`, archiveMetadataUsagePricingRevisionKey).Scan(&pricingRevision))
 			assert.Equal(t, inserted, pricingRevision)
 			ids, err := d.LoadUsageChanges(ctx, before, inserted)
 			require.NoError(t, err)
 			assert.Empty(t, ids)
-			_, err = d.getWriter().ExecContext(ctx, "UPDATE "+tc.table+" SET "+tc.column+" = "+tc.column)
+			_, err = d.Writer().ExecContext(ctx, "UPDATE "+tc.table+" SET "+tc.column+" = "+tc.column)
 			require.NoError(t, err)
 			unchanged, err := d.UsageChangeRevision(ctx)
 			require.NoError(t, err)
 			assert.Equal(t, inserted, unchanged)
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `
 				SELECT CAST(value AS INTEGER) FROM archive_metadata
 				WHERE key = ?`, archiveMetadataUsagePricingRevisionKey).Scan(&pricingRevision))
 			assert.Equal(t, inserted, pricingRevision)
-			_, err = d.getWriter().ExecContext(ctx, "UPDATE "+tc.table+" SET "+tc.column+" = ?", tc.value)
+			_, err = d.Writer().ExecContext(ctx, "UPDATE "+tc.table+" SET "+tc.column+" = ?", tc.value)
 			require.NoError(t, err)
 			changed, err := d.UsageChangeRevision(ctx)
 			require.NoError(t, err)
 			assert.Greater(t, changed, unchanged)
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `
 				SELECT CAST(value AS INTEGER) FROM archive_metadata
 				WHERE key = ?`, archiveMetadataUsagePricingRevisionKey).Scan(&pricingRevision))
 			assert.Equal(t, changed, pricingRevision)
@@ -605,12 +605,12 @@ func TestUsageChangeJournalPricingIgnoresMetadataAndUnchangedRows(t *testing.T) 
 
 	t.Run("unrelated session write", func(t *testing.T) {
 		var beforePricingRevision int64
-		require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		require.NoError(t, d.Reader().QueryRowContext(ctx, `
 			SELECT CAST(value AS INTEGER) FROM archive_metadata
 			WHERE key = ?`, archiveMetadataUsagePricingRevisionKey).Scan(&beforePricingRevision))
 		insertSession(t, d, "unrelated-session", "project-a")
 		var afterPricingRevision int64
-		require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		require.NoError(t, d.Reader().QueryRowContext(ctx, `
 			SELECT CAST(value AS INTEGER) FROM archive_metadata
 			WHERE key = ?`, archiveMetadataUsagePricingRevisionKey).Scan(&afterPricingRevision))
 		assert.Equal(t, beforePricingRevision, afterPricingRevision)

@@ -79,9 +79,9 @@ func (db *DB) applyArtifactImportedSession(
 	write.artifactImport = true
 	write = db.storageImportedSessionBatchWrite(write)
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return result, fmt.Errorf("beginning artifact imported session: %w", err)
 	}

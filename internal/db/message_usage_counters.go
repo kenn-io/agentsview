@@ -22,7 +22,7 @@ func storedMessageUsageCounters(tokenUsage string) (outputTokens, webSearchReque
 }
 
 // addMessageUsageCounters adds the counters and records the range needing a fill.
-func addMessageUsageCounters(ctx context.Context, w *writerHandle, progress OpenProgressFunc) error {
+func addMessageUsageCounters(ctx context.Context, w *WriteHandle, progress OpenProgressFunc) error {
 	var present bool
 	if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages')
 		WHERE name = 'usage_web_search_requests')`).Scan(&present); err != nil {
@@ -86,7 +86,7 @@ func setUsageCounterFillVersion(ctx context.Context, tx *sql.Tx, on bool) error 
 }
 
 // fillMessageUsageCounterBatch commits its cursor with the corresponding writes.
-func fillMessageUsageCounterBatch(ctx context.Context, w *writerHandle) (bool, error) {
+func fillMessageUsageCounterBatch(ctx context.Context, w *WriteHandle) (bool, error) {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -135,7 +135,7 @@ func fillMessageUsageCounterBatch(ctx context.Context, w *writerHandle) (bool, e
 	return done, nil
 }
 
-func fillMessageUsageCounters(ctx context.Context, w *writerHandle) error {
+func fillMessageUsageCounters(ctx context.Context, w *WriteHandle) error {
 	for {
 		done, err := fillMessageUsageCounterBatch(ctx, w)
 		if err != nil {

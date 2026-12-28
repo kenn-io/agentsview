@@ -203,7 +203,7 @@ func TestSearchContentWordTierOrder(t *testing.T) {
 			requireFTS(t, d)
 			seedWordSearch(t, d, "proj", tc.entries...)
 			if tc.update != "" {
-				_, err := d.getWriter().Exec(t.Context(), tc.update)
+				_, err := d.Writer().Exec(t.Context(), tc.update)
 				require.NoError(t, err)
 			}
 			page, err := d.SearchContent(t.Context(), tc.filter)
@@ -600,7 +600,7 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 		}
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, messages))
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'stream-03'`)
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'stream-03'`)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name         string
@@ -736,7 +736,7 @@ func TestSearchContentWordTierStream(t *testing.T) {
 		})
 		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{{SessionID: id, Role: "assistant", Content: content, IsSystem: i == 4}}))
 	}
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'tier-09'`)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'tier-09'`)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name, pattern, mode string

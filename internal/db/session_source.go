@@ -21,7 +21,7 @@ type SessionSourceStore interface {
 
 func (db *DB) SessionSourceRevision(ctx context.Context, id string) (SessionSourceRevision, bool, error) {
 	var result SessionSourceRevision
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, false, err
 	}

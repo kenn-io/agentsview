@@ -11,7 +11,7 @@ func mappingChangeRow(
 	t *testing.T, db *DB, machine, prefix string,
 ) (revision int64, deleted int, found bool) {
 	t.Helper()
-	err := db.getReader().QueryRowContext(t.Context(),
+	err := db.Reader().QueryRowContext(t.Context(),
 		`SELECT revision, deleted FROM worktree_project_mapping_changes
 		 WHERE machine = ? AND path_prefix = ?`, machine, prefix,
 	).Scan(&revision, &deleted)
@@ -116,7 +116,7 @@ func TestWorktreeMappingChangeJournalSelfCompacts(t *testing.T) {
 		"recreate after delete must leave a current row, not a tombstone")
 
 	var count int
-	require.NoError(t, db.getReader().QueryRowContext(ctx,
+	require.NoError(t, db.Reader().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM worktree_project_mapping_changes
 		 WHERE machine = ? AND path_prefix = ?`,
 		"workstation", "/work/repos/sample").Scan(&count))

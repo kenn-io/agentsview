@@ -38,7 +38,7 @@ func TestContentScopeSessionsUseCoveringRecencyIndex(t *testing.T) {
 		})
 	}
 	t.Run("paged", func(t *testing.T) {
-		sessions, err := newContentSessions(t.Context(), d.getReader(), ContentSearchFilter{})
+		sessions, err := newContentSessions(t.Context(), d.Reader(), ContentSearchFilter{})
 		require.NoError(t, err)
 		for _, undated := range []bool{false, true} {
 			sessions.undated, sessions.first, sessions.lastID, sessions.lastJD = undated, false, "x", 2460000
@@ -65,9 +65,9 @@ func TestContentScopeSessionsUseCoveringRecencyIndex(t *testing.T) {
 // date filters' last-message lookup, may sort their own rows.
 func assertCoveringRecencyPlan(t *testing.T, d *DB, where string, args []any) {
 	t.Helper()
-	query, err := scopeSessionsSQL(t.Context(), d.getReader(), where, "")
+	query, err := scopeSessionsSQL(t.Context(), d.Reader(), where, "")
 	require.NoError(t, err)
-	rows, err := d.getReader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	rows, err := d.Reader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var top []string
@@ -88,7 +88,7 @@ func assertCoveringRecencyPlan(t *testing.T, d *DB, where string, args []any) {
 // scopeSessionsPlan explains the query listScopeSessions runs.
 func scopeSessionsPlan(t *testing.T, d *DB, where, sessionID string, args []any) string {
 	t.Helper()
-	query, err := scopeSessionsSQL(t.Context(), d.getReader(), where, sessionID)
+	query, err := scopeSessionsSQL(t.Context(), d.Reader(), where, sessionID)
 	require.NoError(t, err)
 	return strings.Join(explainQueryPlan(t, d, query, args...), "\n")
 }
@@ -97,7 +97,7 @@ func scopeSessionsPlan(t *testing.T, d *DB, where, sessionID string, args []any)
 // wide one.
 func narrowSearchRecencyIndex(t *testing.T, d *DB) {
 	t.Helper()
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		DROP INDEX idx_sessions_search_recency;
 		CREATE INDEX idx_sessions_search_recency
 		ON sessions(julianday(COALESCE(ended_at, started_at)) DESC, id ASC)`)
@@ -177,7 +177,7 @@ func TestOpenWidensSearchRecencyIndex(t *testing.T) {
 	reopened, err := Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	wide, err := indexHasColumns(ctx, reopened.getReader(), "idx_sessions_search_recency", searchRecencyIndexColumns)
+	wide, err := indexHasColumns(ctx, reopened.Reader(), "idx_sessions_search_recency", searchRecencyIndexColumns)
 	require.NoError(t, err)
 	assert.True(t, wide)
 }

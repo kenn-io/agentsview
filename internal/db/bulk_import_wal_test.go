@@ -77,7 +77,7 @@ func createEmptyArchiveWithPageSize(t *testing.T, path string, pageSize int) {
 func writerPragma(t *testing.T, database *DB, name string) int {
 	t.Helper()
 	var got int
-	require.NoError(t, database.getWriter().QueryRow(t.Context(),
+	require.NoError(t, database.Writer().QueryRow(t.Context(),
 		"PRAGMA "+name).Scan(&got))
 	return got
 }
@@ -86,7 +86,7 @@ func writerPragma(t *testing.T, database *DB, name string) int {
 // frame count left in the WAL, which an automatic checkpoint would reset.
 func fillWAL(t *testing.T, database *DB, pageSize int) int {
 	t.Helper()
-	w := database.getWriter()
+	w := database.Writer()
 	_, err := w.Exec(t.Context(), "CREATE TABLE wal_probe(b BLOB)")
 	require.NoError(t, err)
 	for range 30 {

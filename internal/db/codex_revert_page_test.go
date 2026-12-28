@@ -127,7 +127,7 @@ func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
 			require.NoError(t, src.ReplaceSessionUsageEvents(ctx, thread, []UsageEvent{{
 				SessionID: thread, Source: "codex", Model: "gpt-5", OutputTokens: 30, DedupKey: "saved-usage",
 			}}))
-			_, err := src.getWriter().Exec(ctx, `UPDATE session_project_identity_snapshots SET root_path='/work/saved-project' WHERE session_id=?`, thread)
+			_, err := src.Writer().Exec(ctx, `UPDATE session_project_identity_snapshots SET root_path='/work/saved-project' WHERE session_id=?`, thread)
 			require.NoError(t, err)
 			var oldMessageID string
 			if tc.active {
@@ -136,7 +136,7 @@ func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
 				require.Len(t, changes.Changes, 1)
 				oldMessageID = changes.Changes[0].MessageID
 			}
-			_, err = src.getWriter().Exec(ctx, "PRAGMA user_version = 130")
+			_, err = src.Writer().Exec(ctx, "PRAGMA user_version = 130")
 			require.NoError(t, err)
 			require.NoError(t, src.Close())
 
@@ -242,7 +242,7 @@ func TestCopyOrphanedCodexPageHonorsExclusionsAndUpgradeVersion(t *testing.T) {
 				s.FilePath = new(`C:\sessions\rollout-2026-09-25T12-00-00-11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222.jsonl`)
 			})
 			insertMessages(t, src, Message{SessionID: thread, Role: "assistant", Content: "Archived page"})
-			_, err := src.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", tc.version))
+			_, err := src.Writer().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", tc.version))
 			require.NoError(t, err)
 			if tc.archiveOnly {
 				require.NoError(t, src.EnableArchiveOnly(ctx))
@@ -258,7 +258,7 @@ func TestCopyOrphanedCodexPageHonorsExclusionsAndUpgradeVersion(t *testing.T) {
 				if tc.parserExcluded {
 					excluded = []string{tc.excluded}
 				} else {
-					_, err = dst.getWriter().Exec(ctx, `INSERT INTO excluded_sessions(id) VALUES (?)`, tc.excluded)
+					_, err = dst.Writer().Exec(ctx, `INSERT INTO excluded_sessions(id) VALUES (?)`, tc.excluded)
 					require.NoError(t, err)
 				}
 			}
@@ -306,7 +306,7 @@ func TestCopySessionMetadataFromCodexPageProjectSnapshot(t *testing.T) {
 				SessionID: thread, Project: "sample_feature", Machine: "local", RootPath: cwd,
 				GitBranch: "other", ObservedAt: oldObserved,
 			}))
-			_, err := src.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", tc.version))
+			_, err := src.Writer().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", tc.version))
 			require.NoError(t, err)
 			require.NoError(t, src.Close())
 
@@ -412,7 +412,7 @@ func TestCopyExcludedCodexThreadFromArchiveOnly(t *testing.T) {
 			source := testDB(t)
 			insertSession(t, source, thread, "project")
 			require.NoError(t, source.DeleteSession(ctx, thread))
-			_, err := source.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
+			_, err := source.Writer().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
 			require.NoError(t, err)
 			require.NoError(t, source.EnableArchiveOnly(ctx))
 			path := source.Path()

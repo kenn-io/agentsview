@@ -177,8 +177,8 @@ func (db *DB) InsertRecallEntry(ctx context.Context, m RecallEntry) (string, err
 	if err := normalizeRecallEntryReviewState(&m); err != nil {
 		return "", err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
 	if m.ID == "" {
 		return "", errors.New("recall entry id is required")
@@ -187,7 +187,7 @@ func (db *DB) InsertRecallEntry(ctx context.Context, m RecallEntry) (string, err
 		m.Status = corerecall.StatusAccepted
 	}
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return "", fmt.Errorf("begin recall insert: %w", err)
 	}
@@ -218,12 +218,12 @@ func (db *DB) CopyRecallEntriesFrom(ctx context.Context, sourcePath string) erro
 	if err := db.requireDerivedTextStorage("recall entries"); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
 	// Pin one connection for the ATTACH/INSERT/DETACH sequence; ATTACH is
 	// connection-scoped and the pool may otherwise switch connections.
-	conn, err := db.getWriter().Conn(ctx)
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}
@@ -545,10 +545,10 @@ func (db *DB) SupersedeRecallEntry(
 	replacement.SupersedesEntryID = oldID
 	replacement.SupersededByEntryID = ""
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return "", fmt.Errorf("begin recall supersede: %w", err)
 	}
@@ -694,7 +694,7 @@ func normalizeRecallEntryReviewState(m *RecallEntry) error {
 }
 
 func (db *DB) GetRecallEntry(ctx context.Context, id string) (*RecallEntry, error) {
-	row := db.getReader().QueryRowContext(
+	row := db.Reader().QueryRowContext(
 		ctx,
 		"SELECT "+recallBaseCols+" FROM recall_entries WHERE id = ?",
 		id,
@@ -737,7 +737,7 @@ func (db *DB) listRecallEntries(ctx context.Context, q RecallQuery, includeText 
 		" FROM recall_entries WHERE " + where + order
 	args = append(args, limit)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying entries: %w", err)
 	}
@@ -763,7 +763,7 @@ func (db *DB) listRecallEntries(ctx context.Context, q RecallQuery, includeText 
 // ListServedRecallSourceRuns returns the extraction/import source runs that
 // currently contribute entries to the accepted Recall corpus.
 func (db *DB) ListServedRecallSourceRuns(ctx context.Context) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT DISTINCT source_run_id
 		FROM recall_entries
 		WHERE status = ? AND source_run_id != ''
@@ -824,7 +824,7 @@ func (db *DB) listRecallMetadataCandidates(
 		" ORDER BY " + recallStableSQLTieOrder("") +
 		", updated_at DESC, id ASC"
 	args = append(args, metadataArgs...)
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying recall metadata candidates: %w", err)
 	}
@@ -839,7 +839,7 @@ func (db *DB) listRecallEntriesForTemporalRanking(
 	query := "SELECT " + recallBaseCols +
 		" FROM recall_entries WHERE " + where +
 		" ORDER BY updated_at DESC, id ASC"
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying temporal recall candidates: %w", err)
 	}
@@ -862,7 +862,7 @@ func (db *DB) listRecallFTSCandidates(
 	args = append([]any{recallFTSQuery(terms)}, args...)
 	args = append(args, limit)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying recall fts candidates: %w", err)
 	}
@@ -889,7 +889,7 @@ func (db *DB) listRecallEntryLikeCandidates(
 	args = append(args, textArgs...)
 	args = append(args, limit)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying recall like candidates: %w", err)
 	}
@@ -981,7 +981,7 @@ func (db *DB) listRecallEvidenceFTSCandidates(
 	args = append(args, scoreArgs...)
 	args = append(args, limit)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying recall evidence fts candidates: %w", err)
 	}
@@ -1010,7 +1010,7 @@ func (db *DB) listRecallEvidenceLikeCandidates(
 	args = append(args, scoreArgs...)
 	args = append(args, limit)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying recall evidence candidates: %w", err)
 	}
@@ -1294,7 +1294,7 @@ func (db *DB) listRecallEntriesByIDs(
 		where, filterArgs := buildRecallEntryWhere(q, false)
 		placeholders, idArgs := InPlaceholders(chunk)
 		args := slices.Concat(idArgs, filterArgs)
-		rows, err := db.getReader().QueryContext(ctx,
+		rows, err := db.Reader().QueryContext(ctx,
 			"SELECT "+recallBaseCols+" FROM recall_entries WHERE id IN "+
 				placeholders+" AND "+where,
 			args...,
@@ -1795,7 +1795,7 @@ func (db *DB) listRecallEvidence(
 		for i, id := range chunk {
 			args[i] = id
 		}
-		rows, err := db.getReader().QueryContext(ctx, `
+		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT id, entry_id, session_id, message_start_ordinal,
 				message_end_ordinal, message_start_source_uuid,
 				message_end_source_uuid, content_digest, tool_use_id, snippet

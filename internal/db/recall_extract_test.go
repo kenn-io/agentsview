@@ -517,7 +517,7 @@ func TestUpsertExtractProgressPreservesFailedBackoff(t *testing.T) {
 	// A retry begins by re-upserting the same digest. If that refreshed
 	// updated_at, a retry cancelled before finishing would restart the
 	// whole failure backoff instead of staying due.
-	_, err = d.getWriter().ExecContext(ctx,
+	_, err = d.Writer().ExecContext(ctx,
 		"UPDATE recall_extract_progress SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '-1 second') WHERE session_id = ? AND generation_fingerprint = ?",
 		"sess-1", "fp-a")
 	require.NoError(t, err)
@@ -592,7 +592,7 @@ func TestExtractCandidatesLegacyNullRowsSettleAfterStamp(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, d.AdvanceExtractCursor(ctx, "sess-legacy", "fp-a", "dg", 1))
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET local_modified_at = NULL WHERE id = 'sess-legacy'")
 	require.NoError(t, err)
 
@@ -613,7 +613,7 @@ func TestExtractCandidatesLegacyNullRowsSettleAfterStamp(t *testing.T) {
 
 	// Archives copied from before the stamp column carry an empty stamp:
 	// those must re-open once and settle on their first revisit.
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE recall_extract_progress SET content_stamped_at = '' "+
 			"WHERE session_id = 'sess-legacy'")
 	require.NoError(t, err)
@@ -714,7 +714,7 @@ func TestSessionAnnotationsAdvanceSyncMarkerPreservingExtractedCoverage(t *testi
 	ctx := t.Context()
 	seedCommitUnitSession(t, d, "sess-1")
 	insertSession(t, d, "manager", "proj")
-	_, err := d.getWriter().ExecContext(ctx,
+	_, err := d.Writer().ExecContext(ctx,
 		"UPDATE sessions SET local_modified_at = '2000-01-01T00:00:00.000Z' WHERE id = 'sess-1'")
 	require.NoError(t, err)
 	session, err := d.GetSessionFull(ctx, "sess-1")
@@ -740,7 +740,7 @@ func TestSessionAnnotationsAdvanceSyncMarkerPreservingExtractedCoverage(t *testi
 	for _, annotation := range []string{"label", "parent set", "parent clear"} {
 		t.Run(annotation, func(t *testing.T) {
 			const oldMarker = "2000-01-01T00:00:00.000Z"
-			_, err := d.getWriter().ExecContext(ctx,
+			_, err := d.Writer().ExecContext(ctx,
 				"UPDATE sessions SET sync_marker = ? WHERE id = 'sess-1'", oldMarker)
 			require.NoError(t, err)
 			switch annotation {
@@ -753,7 +753,7 @@ func TestSessionAnnotationsAdvanceSyncMarkerPreservingExtractedCoverage(t *testi
 			}
 			require.NoError(t, err)
 			var modifiedAt string
-			require.NoError(t, d.getReader().QueryRowContext(ctx,
+			require.NoError(t, d.Reader().QueryRowContext(ctx,
 				"SELECT local_modified_at FROM sessions WHERE id = 'sess-1'",
 			).Scan(&modifiedAt))
 			assert.Equal(t, "2000-01-01T00:00:00.000Z", modifiedAt)
@@ -808,7 +808,7 @@ func TestCommitExtractedUnitRefusesDriftAndIneligibility(t *testing.T) {
 
 	d.SetExtractProjectFilter(nil, []string{"excluded"})
 	// Reclassification can change the project without changing the transcript.
-	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET project = 'excluded' WHERE id = 'sess-1'")
+	_, err = d.Writer().ExecContext(ctx, "UPDATE sessions SET project = 'excluded' WHERE id = 'sess-1'")
 	require.NoError(t, err)
 	_, err = d.CommitExtractedUnit(ctx, commit)
 	require.ErrorIs(t, err, ErrExtractSessionDrifted)
@@ -1162,7 +1162,7 @@ func TestDiscardExtractedSessionOutputIsAtomic(t *testing.T) {
 func TestExtractStatsEntryCountPlanIsIndexBounded(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	rows, err := d.getReader().Query(t.Context(),
+	rows, err := d.Reader().Query(t.Context(),
 		"EXPLAIN QUERY PLAN SELECT COUNT(*) FROM recall_entries "+
 			"WHERE source_run_id = 'fp-a'")
 	require.NoError(t, err)
@@ -1281,17 +1281,17 @@ func TestRefreshExtractedSessionCoverageRefusesDrift(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	session := refreshCoverageFixture(t, d)
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE recall_entries SET provenance_ok = 0 WHERE id = 'e-auto'")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE recall_evidence SET content_digest = 'stale' "+
 			"WHERE entry_id = 'e-auto'")
 	require.NoError(t, err)
 	readStamp := func() string {
 		t.Helper()
 		var stamp string
-		require.NoError(t, d.getReader().QueryRow(ctx,
+		require.NoError(t, d.Reader().QueryRow(ctx,
 			"SELECT content_stamped_at FROM recall_extract_progress "+
 				"WHERE session_id = 'sess-1'").Scan(&stamp))
 		return stamp
@@ -1299,7 +1299,7 @@ func TestRefreshExtractedSessionCoverageRefusesDrift(t *testing.T) {
 	before := readStamp()
 
 	// A concurrent write bumps the session after the snapshot was taken.
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET message_count = message_count + 1 "+
 			"WHERE id = 'sess-1'")
 	require.NoError(t, err)
@@ -1347,7 +1347,7 @@ func TestExtractMutationsWaitForDBMutex(t *testing.T) {
 			if errors.Is(err, ErrExtractActivationBlocked) {
 				// The in-tx activation guards refuse (the seeded row
 				// never reaches done); this subtest only measures that
-				// the write waited for db.mu.
+				// the write waited for db.Mu.
 				return nil
 			}
 			return err
@@ -1383,17 +1383,17 @@ func TestExtractMutationsWaitForDBMutex(t *testing.T) {
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
-			d.mu.Lock()
+			d.Mu.Lock()
 			done := make(chan error, 1)
 			go func() { done <- mutate() }()
 			select {
 			case <-done:
-				d.mu.Unlock()
-				require.Fail(t, "mutation completed while db.mu was held; "+
-					"CloseConnections relies on db.mu to quiesce writes")
-			case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held db.mu keeps the mutation waiting
+				d.Mu.Unlock()
+				require.Fail(t, "mutation completed while db.Mu was held; "+
+					"CloseConnections relies on db.Mu to quiesce writes")
+			case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held db.Mu keeps the mutation waiting
 			}
-			d.mu.Unlock()
+			d.Mu.Unlock()
 			require.NoError(t, <-done)
 		})
 	}
@@ -1555,7 +1555,7 @@ func seedExtractCandidate(
 	// Mark the session cleanly scanned under the test rules version;
 	// eligibility requires a current scan, not just a zero leak count.
 	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), id, nil, 0, "rules-v1"))
-	_, err := d.getWriter().ExecContext(t.Context(),
+	_, err := d.Writer().ExecContext(t.Context(),
 		"UPDATE sessions SET local_modified_at = datetime('now', '-1 second') WHERE id = ?", id)
 	require.NoError(t, err)
 }
@@ -1623,7 +1623,7 @@ func TestExtractCandidateRetryArmUsesUpdatedAtIndex(t *testing.T) {
 		ScanVersions:      []string{"rules-v1"},
 	})
 	require.NoError(t, err)
-	rows, err := d.getWriter().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	rows, err := d.Writer().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
 	var plan strings.Builder
@@ -1659,14 +1659,14 @@ func TestExtractCandidatesFiltersIneligibleSessions(t *testing.T) {
 	seedExtractCandidate(t, d, "sess-secret", 2*time.Hour, nil)
 	seedExtractCandidate(t, d, "sess-trashed", 2*time.Hour, nil)
 	seedExtractCandidate(t, d, "sess-stale-scan", 2*time.Hour, nil)
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET secret_leak_count = 2 WHERE id = 'sess-secret'")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET deleted_at = '2026-01-01T00:00:00.000Z' "+
 			"WHERE id = 'sess-trashed'")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET secrets_rules_version = 'rules-v0' "+
 			"WHERE id = 'sess-stale-scan'")
 	require.NoError(t, err)
@@ -1816,11 +1816,11 @@ func TestExtractCandidatesDoneRevisitUsesContentStamp(t *testing.T) {
 	// progress row's updated_at overtakes it, so a gate on updated_at
 	// would hide the change forever.
 	now := time.Now().UTC()
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET local_modified_at = ? WHERE id = 'sess-done'",
 		now.Add(2*time.Second).Format("2006-01-02T15:04:05.000Z"))
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE recall_extract_progress SET updated_at = ? "+
 			"WHERE session_id = 'sess-done'",
 		now.Add(5*time.Second).Format("2006-01-02T15:04:05.000Z"))
@@ -1852,7 +1852,7 @@ func TestUpsertExtractProgressStampsCallerCutoff(t *testing.T) {
 	readStamp := func() string {
 		t.Helper()
 		var stamp string
-		require.NoError(t, d.getReader().QueryRow(ctx,
+		require.NoError(t, d.Reader().QueryRow(ctx,
 			"SELECT content_stamped_at FROM recall_extract_progress "+
 				"WHERE session_id = 'sess-1'").Scan(&stamp))
 		return stamp
@@ -2073,7 +2073,7 @@ func TestExtractCandidatesRespectsProgressState(t *testing.T) {
 	seedExtractCandidate(t, d, "sess-failed-stale", 1*time.Hour, nil)
 	// Done revisits intentionally include writes at the extraction timestamp.
 	// Make this unchanged fixture strictly older with an explicit timestamp.
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET local_modified_at = '2000-01-01T00:00:00.000Z' "+
 			"WHERE id = 'sess-done'")
 	require.NoError(t, err)
@@ -2112,7 +2112,7 @@ func TestExtractCandidatesRespectsProgressState(t *testing.T) {
 			ExpectedDigest: "dg", LastError: "boom",
 		}))
 	}
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE recall_extract_progress SET updated_at = "+
 			"'2000-01-01T00:00:00.000Z' WHERE session_id = 'sess-failed-stale'")
 	require.NoError(t, err)
@@ -2143,7 +2143,7 @@ func TestExtractCandidatesRespectsProgressState(t *testing.T) {
 	assert.NotContains(t, ids, "sess-done",
 		"unchanged done sessions must not be reloaded by full passes")
 
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET local_modified_at = '2999-01-01T00:00:00.000Z' "+
 			"WHERE id = 'sess-done'")
 	require.NoError(t, err)
@@ -2240,7 +2240,7 @@ func TestUpsertExtractProgressDigestChangeScopesDeletion(t *testing.T) {
 		assert.Equal(t, want, got != nil, "entry %s", id)
 	}
 	var evidence int
-	require.NoError(t, d.getWriter().QueryRow(ctx,
+	require.NoError(t, d.Writer().QueryRow(ctx,
 		"SELECT COUNT(*) FROM recall_evidence WHERE entry_id IN "+
 			"('e-del-1','e-del-2')").Scan(&evidence))
 	assert.Zero(t, evidence, "evidence must not outlive deleted entries")
@@ -2285,9 +2285,9 @@ func TestInsertExtractedRecallEntriesIsIdempotent(t *testing.T) {
 	assert.Equal(t, 1, inserted, "replayed entries are skipped, not duplicated")
 
 	var entries, evidence int
-	require.NoError(t, d.getWriter().QueryRow(ctx,
+	require.NoError(t, d.Writer().QueryRow(ctx,
 		"SELECT COUNT(*) FROM recall_entries").Scan(&entries))
-	require.NoError(t, d.getWriter().QueryRow(ctx,
+	require.NoError(t, d.Writer().QueryRow(ctx,
 		"SELECT COUNT(*) FROM recall_evidence WHERE entry_id = 'id-1'",
 	).Scan(&evidence))
 	assert.Equal(t, 3, entries)
@@ -2312,7 +2312,7 @@ func TestInsertExtractedRecallEntriesRollsBackOnInvalidEntry(t *testing.T) {
 	require.Error(t, err)
 
 	var count int
-	require.NoError(t, d.getWriter().QueryRow(ctx,
+	require.NoError(t, d.Writer().QueryRow(ctx,
 		"SELECT COUNT(*) FROM recall_entries").Scan(&count))
 	assert.Zero(t, count, "batch must be atomic")
 }
@@ -2393,7 +2393,7 @@ func TestExtractProgressStatsAggregatesByState(t *testing.T) {
 
 func backdateLocalModified(t *testing.T, d *DB, id string, ago time.Duration) {
 	t.Helper()
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		"UPDATE sessions SET local_modified_at = ? WHERE id = ?",
 		time.Now().Add(-ago).UTC().Format("2006-01-02T15:04:05.000Z"), id)
 	require.NoError(t, err)
@@ -2406,7 +2406,7 @@ func TestExtractCandidatesChangedSinceLimitsDiscovery(t *testing.T) {
 
 	seedExtractCandidate(t, d, "sess-old", 2*time.Hour, nil)
 	seedExtractCandidate(t, d, "sess-fresh", 2*time.Hour, nil)
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'sess-fresh'")
 	require.NoError(t, err)
 	backdateLocalModified(t, d, "sess-old", 3*time.Hour)
@@ -2431,7 +2431,7 @@ func TestExtractCandidatesChangedSinceLimitsDiscovery(t *testing.T) {
 
 	// A session with no recorded local write predates the watermark column:
 	// it must stay discoverable rather than be silently stranded.
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET local_modified_at = NULL WHERE id = 'sess-old'")
 	require.NoError(t, err)
 	ids, err = d.ExtractCandidates(ctx, limited)
@@ -2495,7 +2495,7 @@ func TestExtractCandidatesChangedSinceAvoidsSessionScan(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	rows, err := d.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var details []string
@@ -2604,7 +2604,7 @@ func TestCopyRecallExtractStatePreservesContentStamp(t *testing.T) {
 	// session, so losing it across a resync would reload the whole
 	// archive's transcripts on the next full pass.
 	var copied string
-	require.NoError(t, destDB.getReader().QueryRow(ctx,
+	require.NoError(t, destDB.Reader().QueryRow(ctx,
 		"SELECT content_stamped_at FROM recall_extract_progress "+
 			"WHERE session_id = 's1'").Scan(&copied))
 	assert.Equal(t, "2026-07-01T10:00:00.000Z", copied,
@@ -2629,7 +2629,7 @@ func TestCopyRecallExtractStateToleratesPreStampArchives(t *testing.T) {
 	})
 	require.NoError(t, err)
 	// Simulate an archive written before the stamp column existed.
-	_, err = srcDB.getWriter().Exec(ctx,
+	_, err = srcDB.Writer().Exec(ctx,
 		"ALTER TABLE recall_extract_progress DROP COLUMN content_stamped_at")
 	require.NoError(t, err)
 	require.NoError(t, srcDB.Close())
@@ -2641,7 +2641,7 @@ func TestCopyRecallExtractStateToleratesPreStampArchives(t *testing.T) {
 
 	require.NoError(t, destDB.CopyRecallEntriesFrom(t.Context(), filepath.Join(dir, "old.db")))
 	var state string
-	require.NoError(t, destDB.getReader().QueryRow(ctx,
+	require.NoError(t, destDB.Reader().QueryRow(ctx,
 		"SELECT state FROM recall_extract_progress "+
 			"WHERE session_id = 's1'").Scan(&state))
 	assert.Equal(t, ExtractProgressPending, state,
@@ -2717,7 +2717,7 @@ func TestExtractCandidatesFullScanPlanIsIndexBounded(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+			rows, err := d.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 			require.NoError(t, err)
 			defer rows.Close()
 			var details []string
@@ -2866,7 +2866,7 @@ func TestActivateExtractGenerationIgnoresIneligibleUnfinishedCoverage(
 		ContentDigest: "dg", UnitsTotal: 2, StampedAt: time.Now(),
 	})
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET deleted_at = '2026-01-01T00:00:00.000Z' "+
 			"WHERE id = 'sess-trashed'")
 	require.NoError(t, err)
@@ -2921,11 +2921,11 @@ func TestActivateExtractGenerationResetsTransientlyIneligibleStagedOutput(
 				ContentDigest: "dg", UnitsTotal: 2, StampedAt: time.Now(),
 			})
 			require.NoError(t, err)
-			_, err = d.getWriter().Exec(ctx,
+			_, err = d.Writer().Exec(ctx,
 				"UPDATE recall_extract_progress SET state = 'failed' "+
 					"WHERE session_id = 'sess-flux'")
 			require.NoError(t, err)
-			_, err = d.getWriter().Exec(ctx, mutate)
+			_, err = d.Writer().Exec(ctx, mutate)
 			require.NoError(t, err)
 
 			require.NoError(t, d.ActivateExtractGeneration(
@@ -2984,7 +2984,7 @@ func TestActivateExtractGenerationResetsTransientlyIneligibleUnfinishedCoverage(
 				ContentDigest: "dg", UnitsTotal: 2, StampedAt: time.Now(),
 			})
 			require.NoError(t, err)
-			_, err = d.getWriter().Exec(ctx, mutate)
+			_, err = d.Writer().Exec(ctx, mutate)
 			require.NoError(t, err)
 
 			require.NoError(t, d.ActivateExtractGeneration(
@@ -3075,7 +3075,7 @@ func TestActivateExtractGenerationRefusesDriftedDoneCoverage(t *testing.T) {
 		"a session scanned under a superseded rules version is uncovered")
 
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second') WHERE id = 'sess-1'")
 	require.NoError(t, err)
 	err = d.ActivateExtractGeneration(
@@ -3330,7 +3330,7 @@ func TestCommitExtractedUnitRefusesEndedAtDrift(t *testing.T) {
 
 	// The session was re-dated (a resume that ended again) between the
 	// caller's read and the commit.
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET ended_at = '2099-01-01T00:00:00.000Z' "+
 			"WHERE id = 'sess-1'")
 	require.NoError(t, err)
@@ -3341,7 +3341,7 @@ func TestCommitExtractedUnitRefusesEndedAtDrift(t *testing.T) {
 	assert.Nil(t, entry, "an ended_at drift must roll back its entries")
 
 	// The session was reopened outright (ended_at cleared).
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET ended_at = NULL WHERE id = 'sess-1'")
 	require.NoError(t, err)
 	_, err = d.CommitExtractedUnit(ctx, commit)
@@ -3539,7 +3539,7 @@ func TestUpsertExtractProgressDigestChangeRemovesEntriesAtomically(t *testing.T)
 		machineEntry("e-2", "unreviewed_auto"),
 	})
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `CREATE TRIGGER block_progress_write
+	_, err = d.Writer().Exec(ctx, `CREATE TRIGGER block_progress_write
 		BEFORE UPDATE ON recall_extract_progress
 		BEGIN SELECT RAISE(ABORT, 'progress write blocked'); END`)
 	require.NoError(t, err)
@@ -3548,7 +3548,7 @@ func TestUpsertExtractProgressDigestChangeRemovesEntriesAtomically(t *testing.T)
 		ContentDigest: "dg-3", UnitsTotal: 1, StampedAt: time.Now(),
 	})
 	require.Error(t, err)
-	_, execErr := d.getWriter().Exec(ctx, "DROP TRIGGER block_progress_write")
+	_, execErr := d.Writer().Exec(ctx, "DROP TRIGGER block_progress_write")
 	require.NoError(t, execErr)
 	entry, err = d.GetRecallEntry(ctx, "e-2")
 	require.NoError(t, err)
@@ -3588,10 +3588,10 @@ func TestRefreshExtractedSessionCoverageRestoresProvenance(t *testing.T) {
 
 	// The reconciler revoked provenance after an ignored-row change made
 	// the stored evidence digest stale.
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE recall_entries SET provenance_ok = 0 WHERE id = 'e-1'")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE recall_evidence SET content_digest = 'stale' "+
 			"WHERE entry_id = 'e-1'")
 	require.NoError(t, err)

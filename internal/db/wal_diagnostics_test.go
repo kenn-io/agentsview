@@ -230,7 +230,7 @@ func TestWALStallNotReportedWhenWALStartsOverBetweenChecks(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	w := d.getWriter()
+	w := d.Writer()
 	_, err := w.ExecContext(ctx, `CREATE TABLE wal_probe(id INTEGER PRIMARY KEY, v TEXT);
 		INSERT INTO wal_probe(id, v) VALUES (1, '')`)
 	require.NoError(t, err)
@@ -365,7 +365,7 @@ func TestReaderPoolWaitDelta(t *testing.T) {
 // Named callers make the owner in the warning useful even after Query returns.
 func holdDiagnosticTransaction(t *testing.T, d *DB) *sql.Tx {
 	t.Helper()
-	tx, err := d.getReader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err)
 	var n int
 	require.NoError(t, tx.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sessions").Scan(&n))
@@ -450,7 +450,7 @@ func TestReadDiagnostics(t *testing.T) {
 					require.NoError(t, finish())
 				case "query error":
 					var n int
-					require.Error(t, d.getReader().QueryRowContext(t.Context(), "SELECT missing_column FROM sessions").Scan(&n))
+					require.Error(t, d.Reader().QueryRowContext(t.Context(), "SELECT missing_column FROM sessions").Scan(&n))
 				case "reopen":
 					oldRows := holdDiagnosticRows(t, d)
 					defer oldRows.Close()
@@ -463,7 +463,7 @@ func TestReadDiagnostics(t *testing.T) {
 					require.NoError(t, newRows.Err())
 					return
 				case "exec":
-					conn, err := d.getReader().Conn(t.Context())
+					conn, err := d.Reader().Conn(t.Context())
 					require.NoError(t, err)
 					defer conn.Close()
 					entered, release := make(chan struct{}), make(chan struct{})

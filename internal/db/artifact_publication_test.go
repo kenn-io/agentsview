@@ -420,7 +420,7 @@ func TestArtifactExportQueueRejectionColumnMigration(t *testing.T) {
 	migrated, err := Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
-	rows, err := migrated.getReader().Query(t.Context(),
+	rows, err := migrated.Reader().Query(t.Context(),
 		`SELECT name FROM pragma_table_info('artifact_export_queue')
 		 WHERE name IN ('rejected_generation', 'last_error', 'rejected_at')
 		 ORDER BY name`,
@@ -1042,7 +1042,7 @@ func TestArtifactPublicationStaleClaimRollsBackEntireBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, claimed, 2)
 
-	_, err = database.getWriter().Exec(ctx,
+	_, err = database.Writer().Exec(ctx,
 		`UPDATE sessions SET display_name = 'newer' WHERE id = 'bravo'`,
 	)
 	require.NoError(t, err)
@@ -1088,7 +1088,7 @@ func TestArtifactCheckpointHeadStaleClaimRollsBackHead(t *testing.T) {
 	claimed, err := database.PendingArtifactExports(ctx, 1)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
-	_, err = database.getWriter().Exec(ctx,
+	_, err = database.Writer().Exec(ctx,
 		`UPDATE sessions SET display_name = 'newer' WHERE id = 'racing'`,
 	)
 	require.NoError(t, err)
@@ -1234,7 +1234,7 @@ func TestArtifactPublicationAcknowledgementCannotConsumeNewerMutation(t *testing
 
 	// Both writes can share the same SQLite millisecond. Generation, not wall
 	// time, is the compare-and-ack token.
-	_, err = database.getWriter().Exec(ctx,
+	_, err = database.Writer().Exec(ctx,
 		`UPDATE sessions SET display_name = 'newer' WHERE id = 'racing'`,
 	)
 	require.NoError(t, err)
@@ -1275,14 +1275,14 @@ func TestArtifactPublicationQueueGenerationSurvivesAcknowledgementABA(t *testing
 	require.NoError(t, err)
 	assert.Empty(t, pending)
 
-	_, err = database.getWriter().Exec(ctx,
+	_, err = database.Writer().Exec(ctx,
 		`UPDATE sessions SET display_name = 'new mutation' WHERE id = 'aba'`,
 	)
 	require.NoError(t, err)
 	newClaim, err := database.PendingArtifactExports(ctx, 1)
 	require.NoError(t, err)
 	require.Len(t, newClaim, 1)
-	_, err = database.getWriter().Exec(ctx,
+	_, err = database.Writer().Exec(ctx,
 		`UPDATE artifact_export_queue SET enqueued_at = ? WHERE session_id = 'aba'`,
 		oldClaim[0].EnqueuedAt,
 	)
@@ -1465,7 +1465,7 @@ func TestOpenBackfillsCheckpointFloorFromLegacyHeadWhenStoreIsEmpty(t *testing.T
 			SessionMapSHA256: "map", CheckpointSHA256: "checkpoint",
 		}, nil,
 	))
-	_, err = database.getWriter().Exec(t.Context(), `
+	_, err = database.Writer().Exec(t.Context(), `
 		DELETE FROM artifact_checkpoint_floors
 		WHERE origin = 'desktop-a1b2c3'`)
 	require.NoError(t, err)
@@ -1702,7 +1702,7 @@ func TestCopySyncStateMergesQueueRowsAsPending(t *testing.T) {
 		ID: "overlap", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	for i := range 3 {
-		_, err = source.getWriter().Exec(ctx,
+		_, err = source.Writer().Exec(ctx,
 			`UPDATE sessions SET display_name = ? WHERE id = 'overlap'`, "v"+strconv.Itoa(i))
 		require.NoError(t, err)
 	}
@@ -1787,7 +1787,7 @@ func TestArtifactPublicationExportCardinalityIsQueueBounded(t *testing.T) {
 			database := testDB(t)
 			seedArtifactOrigin(t, database)
 			for i := range unrelated {
-				_, err := database.getWriter().Exec(t.Context(),
+				_, err := database.Writer().Exec(t.Context(),
 					`INSERT INTO sessions (id, project, machine, agent)
 					 VALUES (?, 'project', 'peer-a1b2c3', 'claude')`,
 					"peer-"+strconv.Itoa(i),
@@ -1821,14 +1821,14 @@ func TestArtifactPublicationQueueTracksOnlyLocallyOwnedContent(t *testing.T) {
 	}))
 	assert.Empty(t, artifactExportQueueIDs(t, database), "foreign inserts stay out of the local publication queue")
 
-	_, err := database.getWriter().Exec(t.Context(),
+	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET display_name = 'renamed' WHERE id = 'local-session'`,
 	)
 	require.NoError(t, err)
 	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database))
 	clearArtifactExportQueue(t, database)
 
-	_, err = database.getWriter().Exec(t.Context(),
+	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET machine = 'peer-a1b2c3' WHERE id = 'local-session'`,
 	)
 	require.NoError(t, err)
@@ -1836,7 +1836,7 @@ func TestArtifactPublicationQueueTracksOnlyLocallyOwnedContent(t *testing.T) {
 		"local-to-foreign transition must publish removal")
 	clearArtifactExportQueue(t, database)
 
-	_, err = database.getWriter().Exec(t.Context(),
+	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET machine = 'local' WHERE id = 'peer-session'`,
 	)
 	require.NoError(t, err)
@@ -1844,7 +1844,7 @@ func TestArtifactPublicationQueueTracksOnlyLocallyOwnedContent(t *testing.T) {
 		"foreign-to-local transition must publish content")
 	clearArtifactExportQueue(t, database)
 
-	_, err = database.getWriter().Exec(t.Context(),
+	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET display_name = 'peer rename' WHERE id = 'local-session'`,
 	)
 	require.NoError(t, err)
@@ -1859,13 +1859,13 @@ func TestArtifactPublicationQueueKeepsFirstDirtyTimeForFIFO(t *testing.T) {
 		ID: "dirty", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	const firstDirty = "2026-01-02T03:04:05.000Z"
-	_, err := database.getWriter().Exec(t.Context(),
+	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE artifact_export_queue SET enqueued_at = ? WHERE session_id = 'dirty'`,
 		firstDirty,
 	)
 	require.NoError(t, err)
 
-	_, err = database.getWriter().Exec(t.Context(),
+	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET display_name = 'changed again' WHERE id = 'dirty'`,
 	)
 	require.NoError(t, err)
@@ -1886,7 +1886,7 @@ func TestArtifactPublicationQueueRefreshesDirtyTimeOnlyAfterAcknowledgement(t *t
 		ID: "dirty", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	const oldDirty = "2020-01-02T03:04:05.000Z"
-	_, err := database.getWriter().Exec(t.Context(),
+	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE artifact_export_queue SET enqueued_at = ? WHERE session_id = 'dirty'`,
 		oldDirty,
 	)
@@ -1895,7 +1895,7 @@ func TestArtifactPublicationQueueRefreshesDirtyTimeOnlyAfterAcknowledgement(t *t
 	require.NoError(t, err)
 	require.NoError(t, database.AcknowledgeArtifactExports(t.Context(), claim))
 
-	_, err = database.getWriter().Exec(t.Context(),
+	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET display_name = 'first clean mutation' WHERE id = 'dirty'`,
 	)
 	require.NoError(t, err)
@@ -1906,7 +1906,7 @@ func TestArtifactPublicationQueueRefreshesDirtyTimeOnlyAfterAcknowledgement(t *t
 		"clean-to-pending transition receives a fresh FIFO position")
 	firstDirty := pending[0].EnqueuedAt
 
-	_, err = database.getWriter().Exec(t.Context(),
+	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET display_name = 'second pending mutation' WHERE id = 'dirty'`,
 	)
 	require.NoError(t, err)
@@ -1955,7 +1955,7 @@ func TestArtifactPublicationQueueTracksMessagesUsageAndCascadeDeletion(t *testin
 		"usage replacement enqueues once independently of event rows")
 	clearArtifactExportQueue(t, database)
 
-	_, err = database.getWriter().Exec(t.Context(), `DELETE FROM sessions WHERE id = 'local-session'`)
+	_, err = database.Writer().Exec(t.Context(), `DELETE FROM sessions WHERE id = 'local-session'`)
 	require.NoError(t, err)
 	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database),
 		"the owner signal must survive child-row cascade ordering")
@@ -2021,7 +2021,7 @@ func TestArtifactPublicationQueueTracksMetadataOnlyStandaloneReplacements(t *tes
 			clearArtifactExportQueue(t, database)
 
 			var generationBefore int64
-			require.NoError(t, database.getReader().QueryRow(t.Context(), `
+			require.NoError(t, database.Reader().QueryRow(t.Context(), `
 				SELECT generation FROM artifact_export_queue WHERE session_id = 'session'`,
 			).Scan(&generationBefore))
 
@@ -2055,7 +2055,7 @@ func TestArtifactPublicationQueueIgnoresSessionBookkeepingUpdates(t *testing.T) 
 		ID: "session", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	clearArtifactExportQueue(t, database)
-	_, err := database.getWriter().Exec(t.Context(), `
+	_, err := database.Writer().Exec(t.Context(), `
 		UPDATE sessions SET
 			file_path = '/tmp/local', file_size = 42, file_mtime = 43,
 			next_ordinal = 9, last_entry_uuid = 'uuid', file_inode = 44,
@@ -2081,7 +2081,7 @@ func TestArtifactPublicationQueueEnqueuesSessionKindOnlyUpdate(t *testing.T) {
 	}))
 	clearArtifactExportQueue(t, database)
 
-	_, err := database.getWriter().Exec(t.Context(),
+	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET session_kind = 'bg' WHERE id = 'session'`)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"session"}, artifactExportQueueIDs(t, database),
@@ -2100,13 +2100,13 @@ func TestArtifactExportQueueStaysEmptyWithoutOrigin(t *testing.T) {
 	}))
 	assertArtifactExportQueueEmpty(t, database, "insert")
 
-	_, err := database.getWriter().Exec(t.Context(),
+	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET display_name = 'changed' WHERE id = 'no-origin'`,
 	)
 	require.NoError(t, err)
 	assertArtifactExportQueueEmpty(t, database, "update")
 
-	_, err = database.getWriter().Exec(t.Context(), `DELETE FROM sessions WHERE id = 'no-origin'`)
+	_, err = database.Writer().Exec(t.Context(), `DELETE FROM sessions WHERE id = 'no-origin'`)
 	require.NoError(t, err)
 	assertArtifactExportQueueEmpty(t, database, "delete")
 }
@@ -2200,7 +2200,7 @@ func TestArtifactSessionTriggersSurviveLegacySchemaMigration(t *testing.T) {
 	assert.Contains(t, artifactExportQueueIDs(t, database), "legacy-fresh",
 		"insert trigger must fire cleanly on the migrated schema")
 
-	_, err = database.getWriter().Exec(t.Context(),
+	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET display_name = 'renamed' WHERE id = 'legacy-session'`,
 	)
 	require.NoError(t, err,
@@ -2212,7 +2212,7 @@ func TestArtifactSessionTriggersSurviveLegacySchemaMigration(t *testing.T) {
 func assertArtifactExportQueueEmpty(t *testing.T, database *DB, op string) {
 	t.Helper()
 	var count int
-	require.NoError(t, database.getReader().QueryRow(t.Context(),
+	require.NoError(t, database.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM artifact_export_queue`,
 	).Scan(&count))
 	assert.Zero(t, count,
@@ -2222,7 +2222,7 @@ func assertArtifactExportQueueEmpty(t *testing.T, database *DB, op string) {
 func artifactExportQueueIDs(t *testing.T, database *DB) []string {
 	t.Helper()
 
-	rows, err := database.getReader().Query(t.Context(),
+	rows, err := database.Reader().Query(t.Context(),
 		`SELECT session_id FROM artifact_export_queue
 		 WHERE pending = 1 ORDER BY session_id`,
 	)
@@ -2240,7 +2240,7 @@ func artifactExportQueueIDs(t *testing.T, database *DB) []string {
 
 func clearArtifactExportQueue(t *testing.T, database *DB) {
 	t.Helper()
-	_, err := database.getWriter().Exec(t.Context(), `UPDATE artifact_export_queue SET pending = 0`)
+	_, err := database.Writer().Exec(t.Context(), `UPDATE artifact_export_queue SET pending = 0`)
 	require.NoError(t, err)
 }
 

@@ -25,7 +25,7 @@ func TestImageTextSearchPaginationByRelevance(t *testing.T) {
 	}
 	insertSession(t, d, "name", "demo")
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "name", Ordinal: 1, Role: "assistant", Content: "answer"}}))
-	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET display_name='needle' WHERE id IN ('name','image-b')`)
+	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET display_name='needle' WHERE id IN ('name','image-b')`)
 	require.NoError(t, err)
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)

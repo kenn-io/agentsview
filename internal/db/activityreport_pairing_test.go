@@ -73,7 +73,7 @@ func legacyActivityReportCandidates(
 	require.NoError(t, err)
 	lowerTime := q.RangeStart.Add(-time.Duration(q.GapCapSeconds) * time.Second).UTC()
 	upperTime := q.EffectiveEnd.UTC()
-	rows, err := d.getReader().QueryContext(t.Context(), legacyActivityReportCandidatesSQL,
+	rows, err := d.Reader().QueryContext(t.Context(), legacyActivityReportCandidatesSQL,
 		string(encoded),
 		PaddedUTCBound(lowerTime.Format(time.RFC3339), -14),
 		PaddedUTCBound(upperTime.Format(time.RFC3339), 14),
@@ -219,7 +219,7 @@ func TestSQLiteActivityReportMemoCountsMatchSQLCounts(t *testing.T) {
 	assert.Equal(t, read, counts(t, true))
 
 	// Rows rewritten without a new session version prove the memo serves counts.
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE messages SET is_system = 1`)
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE messages SET is_system = 1`)
 	require.NoError(t, err)
 	clearKeptActivity(d)
 	artifacts, err := d.BuildActivityReportArtifacts(t.Context(), AnalyticsFilter{Timezone: "UTC"}, q, nil)

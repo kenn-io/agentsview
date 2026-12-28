@@ -60,12 +60,12 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 		insertMessages(t, d, userMsg(id, 2, "handler"))
 	}
 
-	walk, _, err := walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"handler"`}, "handler", 2, math.MinInt64)
+	walk, _, err := walkSearchRanks(ctx, d.Reader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"handler"`}, "handler", 2, math.MinInt64)
 	require.NoError(t, err)
 	require.NotNil(t, walk, "the walk must serve a page with distinct ranks")
 	assert.False(t, walk.complete)
 
-	walk, _, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, "deploy", 1, math.MinInt64)
+	walk, _, err = walkSearchRanks(ctx, d.Reader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, "deploy", 1, math.MinInt64)
 	require.NoError(t, err)
 	require.NotNil(t, walk, "the walk must finish the tie group for one session")
 	assert.True(t, walk.complete)
@@ -106,7 +106,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 
 	d := testDB(t)
 	ctx := t.Context()
-	tx, err := d.getWriter().BeginTx(ctx, nil)
+	tx, err := d.Writer().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx, fmt.Sprintf(`
@@ -208,11 +208,11 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		}
 	})
 	t.Run("boundary", func(t *testing.T) {
-		_, err := d.getWriter().ExecContext(ctx, `CREATE VIRTUAL TABLE test_fts USING fts5(content, rendered); INSERT INTO test_fts(rowid, content, rendered) SELECT id, content, content FROM messages`)
+		_, err := d.Writer().ExecContext(ctx, `CREATE VIRTUAL TABLE test_fts USING fts5(content, rendered); INSERT INTO test_fts(rowid, content, rendered) SELECT id, content, content FROM messages`)
 		require.NoError(t, err)
 		check := func(table, match string, expectedQueries int, expectedFloor int64) {
 			t.Helper()
-			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
+			q := &tierQueryCounter{messageRowsQuerier: d.Reader()}
 			floor, err := searchTierFloor(ctx, q, table, match, `"boundaryword"`, match, []any{`"boundaryword"`}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, expectedFloor, floor)
@@ -223,16 +223,16 @@ func TestSearchRankWalkTiers(t *testing.T) {
 				check(table, match, 1, math.MinInt64)
 			}
 		}
-		_, err = d.getWriter().ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content) VALUES ('boundary',65536,'user','boundaryword')`)
+		_, err = d.Writer().ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content) VALUES ('boundary',65536,'user','boundaryword')`)
 		require.NoError(t, err)
 		t.Cleanup(func() {
-			_, err := d.getWriter().ExecContext(ctx, `DELETE FROM messages WHERE session_id='boundary'; DROP TABLE test_fts`)
+			_, err := d.Writer().ExecContext(ctx, `DELETE FROM messages WHERE session_id='boundary'; DROP TABLE test_fts`)
 			assert.NoError(t, err)
 		})
-		_, err = d.getWriter().ExecContext(ctx, `INSERT INTO test_fts(rowid, content, rendered) SELECT id, content, content FROM messages WHERE session_id='boundary'`)
+		_, err = d.Writer().ExecContext(ctx, `INSERT INTO test_fts(rowid, content, rendered) SELECT id, content, content FROM messages WHERE session_id='boundary'`)
 		require.NoError(t, err)
 		var oldest int64
-		require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT min(id) FROM messages WHERE content LIKE '%boundaryword%'`).Scan(&oldest))
+		require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT min(id) FROM messages WHERE content LIKE '%boundaryword%'`).Scan(&oldest))
 		for _, table := range []string{"messages_fts", "test_fts"} {
 			for _, match := range []string{"messages_fts.rendered MATCH ?", "messages_fts MATCH ?"} {
 				check(table, match, 2, oldest+1)
@@ -250,7 +250,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		} {
 			args := append([]any{`"eligibleword"`}, tc.filterArgs...)
 			where := tc.match + ` AND s2.deleted_at IS NULL AND m2.is_system = 0` + tc.filter
-			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
+			q := &tierQueryCounter{messageRowsQuerier: d.Reader()}
 			floor, err := searchTierFloor(ctx, q, "messages_fts", tc.match, `"eligibleword"`, where, args, nil)
 			require.NoError(t, err)
 			assert.Equal(t, 2, q.queries)
@@ -258,7 +258,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 				assert.Equal(t, int64(math.MinInt64), floor)
 			} else {
 				var cutoff int64
-				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT m.id FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.content LIKE '%eligibleword%' AND s.deleted_at IS NULL AND m.is_system=0 ORDER BY m.id DESC LIMIT 1 OFFSET ?`, searchTierMatches).Scan(&cutoff))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT m.id FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.content LIKE '%eligibleword%' AND s.deleted_at IS NULL AND m.is_system=0 ORDER BY m.id DESC LIMIT 1 OFFSET ?`, searchTierMatches).Scan(&cutoff))
 				assert.Equal(t, cutoff+1, floor)
 			}
 		}
@@ -270,7 +270,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		assert.Equal(t, "eligible-edge", page.Results[0].SessionID)
 	})
 	t.Run("small posting list excludes hidden and deleted matches", func(t *testing.T) {
-		q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
+		q := &tierQueryCounter{messageRowsQuerier: d.Reader()}
 		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"smallword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`, []any{`"smallword"`}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(math.MinInt64), floor)
@@ -281,7 +281,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		assert.Equal(t, "eligible-edge", page.Results[0].SessionID)
 	})
 	t.Run("small posting list filtered pages", func(t *testing.T) {
-		_, err := d.getWriter().ExecContext(ctx, `
+		_, err := d.Writer().ExecContext(ctx, `
 			INSERT INTO sessions(id, project, started_at, ended_at, deleted_at) VALUES
 			('page-a', 'pages', '2026-06-01T00:00:00Z', '2026-06-03T00:00:00Z', NULL),
 			('page-b', 'pages', '2026-06-01T00:00:00Z', '2026-06-02T00:00:00Z', NULL),
@@ -300,7 +300,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 			('page-hidden', 0, 'user', 'pageword hidde', 1),
 			('page-a', 1, 'user', 'pageword pageword pageword', 1)`)
 		require.NoError(t, err)
-		q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
+		q := &tierQueryCounter{messageRowsQuerier: d.Reader()}
 		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"pageword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.project = ? AND s2.started_at >= ?`, []any{`"pageword"`, "pages", "2026-06-01"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(math.MinInt64), floor)

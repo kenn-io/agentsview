@@ -59,9 +59,9 @@ func (db *DB) ReviewRecallEntry(
 		ctx = context.Background()
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return RecallEntry{}, fmt.Errorf("begin recall review: %w", err)
 	}

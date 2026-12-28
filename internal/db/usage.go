@@ -1825,7 +1825,7 @@ SELECT
 	COALESCE(session_name, '')
 FROM sessions
 WHERE id IN (` + strings.Join(placeholders, ",") + `)`
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying top session metadata: %w", err)
 	}
@@ -2178,7 +2178,7 @@ func SanitizeDailyUsageProjectLabelsWithCatalog(
 func (db *DB) loadPricingMap(
 	ctx context.Context,
 ) ([]export.EffectivePricingRow, error) {
-	return db.loadPricingMapFrom(ctx, db.getReader())
+	return db.loadPricingMapFrom(ctx, db.Reader())
 }
 
 func (db *DB) loadPricingMapFrom(
@@ -2418,7 +2418,7 @@ func (db *DB) getDailyUsageLegacy(
 	query += ` ORDER BY u.ts ASC, u.session_id ASC,
 		COALESCE(u.message_ordinal, -1) ASC`
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return DailyUsageResult{},
 			fmt.Errorf("querying daily usage: %w", err)
@@ -3170,7 +3170,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 	query += ` ORDER BY u.ts ASC, u.session_id ASC,
 		COALESCE(u.message_ordinal, -1) ASC`
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil,
 			fmt.Errorf("querying top sessions: %w", err)
@@ -3557,7 +3557,7 @@ func (db *DB) getSessionUsageLegacy(
 		COALESCE(u.message_ordinal, -1) ASC,
 		u.usage_source ASC,
 		u.usage_dedup_key ASC`
-	rows, err := db.getReader().QueryContext(ctx, query, sessionID)
+	rows, err := db.Reader().QueryContext(ctx, query, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("querying session usage: %w", err)
 	}
@@ -3737,11 +3737,11 @@ func (db *DB) getSessionUsageLegacy(
 		out.AICredits = AICreditsFromCost(sess.Agent, out.Cost)
 	}
 	out.CostUSD = CostUSDFromCost(out.HasCost, out.Cost)
-	out.PlanUsage, err = sessionPlanUsageWithQuerier(ctx, db.getReader(), sess.ID)
+	out.PlanUsage, err = sessionPlanUsageWithQuerier(ctx, db.Reader(), sess.ID)
 	if err != nil {
 		return nil, err
 	}
-	out.SessionTotal, err = sessionUsageTotalWithQuerier(ctx, db.getReader(), sess.ID)
+	out.SessionTotal, err = sessionUsageTotalWithQuerier(ctx, db.Reader(), sess.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -3820,7 +3820,7 @@ func (db *DB) getUsageSessionCountsLegacy(
 	query += ` ORDER BY u.ts ASC, u.session_id ASC,
 		COALESCE(u.message_ordinal, -1) ASC`
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return UsageSessionCounts{},
 			fmt.Errorf("querying session counts: %w", err)
@@ -3910,7 +3910,7 @@ func (db *DB) getUsageMatchingSessionCountLegacy(
 		where, args = f.appendUsageMatchingActivityClauses(where, args)
 
 		var count int
-		err := db.getReader().QueryRowContext(ctx, `
+		err := db.Reader().QueryRowContext(ctx, `
 			SELECT COUNT(*)
 			FROM sessions s WHERE `+where, args...).Scan(&count)
 		if err != nil {
@@ -3920,7 +3920,7 @@ func (db *DB) getUsageMatchingSessionCountLegacy(
 	}
 
 	rowsSQL, args := usageMatchingSessionRowsSQLForBounds(f, bounds)
-	rows, err := db.getReader().QueryContext(
+	rows, err := db.Reader().QueryContext(
 		ctx, dailyUsageRowSelectFromRows(rowsSQL), args...)
 	if err != nil {
 		return 0, fmt.Errorf("querying matching usage sessions: %w", err)

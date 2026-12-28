@@ -28,7 +28,7 @@ func (db *DB) EnableArchiveOnly(ctx context.Context) error {
 
 func (db *DB) IsArchiveOnly(ctx context.Context) (bool, error) {
 	var enabled bool
-	err := db.getReader().QueryRow(ctx, `SELECT EXISTS (
+	err := db.Reader().QueryRow(ctx, `SELECT EXISTS (
  SELECT 1 FROM archive_metadata WHERE key = 'archive_only' AND value = '1')`).Scan(&enabled)
 	return enabled, err
 }
@@ -36,7 +36,7 @@ func (db *DB) IsArchiveOnly(ctx context.Context) (bool, error) {
 // HostPathsDetached reports whether the archive was copied without host sources.
 func (db *DB) HostPathsDetached(ctx context.Context) (bool, error) {
 	var detached bool
-	err := db.getReader().QueryRow(ctx, `SELECT EXISTS (
+	err := db.Reader().QueryRow(ctx, `SELECT EXISTS (
  SELECT 1 FROM archive_metadata WHERE key = 'host_paths_detached' AND value = '1')`).Scan(&detached)
 	return detached, err
 }

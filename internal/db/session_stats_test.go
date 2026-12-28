@@ -82,7 +82,7 @@ func Test_loadSessionsInWindow_isAutomated(t *testing.T) {
 	ctx := t.Context()
 	from := time.Now().Add(-24 * time.Hour)
 	to := time.Now().Add(1 * time.Hour)
-	rows, err := loadSessionsInWindow(ctx, d.getReader(), StatsFilter{}, from, to, false)
+	rows, err := loadSessionsInWindow(ctx, d.Reader(), StatsFilter{}, from, to, false)
 	require.NoError(t, err, "loadSessionsInWindow")
 	byID := map[string]bool{}
 	for _, r := range rows {
@@ -101,7 +101,7 @@ func Test_loadSessionsInWindow_DateIndexWindow(t *testing.T) {
 	// Observe date evaluations on the actual loader query. An indexed empty
 	// window skips the old row; a scan evaluates its date predicate.
 	d.rawReader().SetMaxOpenConns(1)
-	conn, err := d.getReader().Conn(t.Context())
+	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	var evaluations int
 	require.NoError(t, conn.Raw(func(driverConn any) error {
@@ -128,7 +128,7 @@ func Test_loadSessionsInWindow_DateIndexWindow(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			evaluations = 0
-			rows, err := loadSessionsInWindow(t.Context(), d.getReader(), StatsFilter{}, from, from.AddDate(0, 0, tc.days), false)
+			rows, err := loadSessionsInWindow(t.Context(), d.Reader(), StatsFilter{}, from, from.AddDate(0, 0, tc.days), false)
 			require.NoError(t, err)
 			assert.Empty(t, rows)
 			if tc.indexed {
@@ -207,7 +207,7 @@ func insertSessionFixture(t *testing.T, d *DB, f sessionFixture) {
 	if f.isAutomated {
 		want = 1
 	}
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		"UPDATE sessions SET is_automated = ? WHERE id = ?",
 		want, f.id,
 	)
@@ -246,7 +246,7 @@ func seedAssistantActivity(
 	// INSERT ... SELECT ordinal to find the message_id.
 	for i := range toolCalls {
 		ord := (i % n) + 1
-		_, err := d.getWriter().Exec(t.Context(), `
+		_, err := d.Writer().Exec(t.Context(), `
 			INSERT INTO tool_calls
 				(message_id, session_id, tool_name, category)
 			SELECT id, session_id, 'Read', 'file'
@@ -278,7 +278,7 @@ func seedToolCallsByCategory(
 		"seedToolCallsByCategory %s: InsertMessages", sessionID)
 	for i, cat := range categories {
 		ord := i + 1
-		_, err := d.getWriter().Exec(t.Context(), `
+		_, err := d.Writer().Exec(t.Context(), `
 			INSERT INTO tool_calls
 				(message_id, session_id, tool_name, category)
 			SELECT id, session_id, ?, ?
@@ -1815,7 +1815,7 @@ func TestGetSessionStats_CacheEconomicsUsesHistoricalRates(t *testing.T) {
 				cacheCreation: 50_000, cacheRead: 50_000,
 			},
 		)
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			`UPDATE messages SET timestamp = ? WHERE session_id = ?`,
 			fixture.timestamp, fixture.id,
 		)
@@ -2789,7 +2789,7 @@ func seedToolCallsByName(
 		if c.skillName != "" {
 			skill = c.skillName
 		}
-		_, err := d.getWriter().Exec(t.Context(), `
+		_, err := d.Writer().Exec(t.Context(), `
 			INSERT INTO tool_calls
 				(message_id, session_id, tool_name, category, skill_name)
 			SELECT id, session_id, ?, ?, ?

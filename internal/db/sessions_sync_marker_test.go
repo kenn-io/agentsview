@@ -27,7 +27,7 @@ type usageVersion struct {
 func readUsageVersion(t *testing.T, database *DB, id string) usageVersion {
 	t.Helper()
 	var got usageVersion
-	require.NoError(t, database.getReader().QueryRow(t.Context(),
+	require.NoError(t, database.Reader().QueryRow(t.Context(),
 		`SELECT transcript_revision, sync_marker FROM sessions WHERE id = ?`, id,
 	).Scan(&got.revision, &got.marker))
 	return got
@@ -35,7 +35,7 @@ func readUsageVersion(t *testing.T, database *DB, id string) usageVersion {
 
 func freezeUsageVersionSignals(t *testing.T, database *DB, id string) usageVersion {
 	t.Helper()
-	_, err := database.getWriter().Exec(t.Context(),
+	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE sessions
 		 SET created_at = '2026-07-01T10:00:00.000Z',
 		     local_modified_at = '2026-07-01T10:00:00.000Z',
@@ -206,28 +206,28 @@ func TestSyncMarkerMaintainedByTriggers(t *testing.T) {
 	// DEFAULT for new rows), so backdate it directly the way
 	// TestListSessionsModifiedBetween does, which also exercises the
 	// AFTER UPDATE OF created_at trigger.
-	_, err := database.getWriter().ExecContext(ctx,
+	_, err := database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET created_at = ? WHERE id = ?`, sess.CreatedAt, "sm-1")
 	require.NoError(t, err)
 
 	var marker string
-	require.NoError(t, database.getReader().QueryRowContext(ctx,
+	require.NoError(t, database.Reader().QueryRowContext(ctx,
 		`SELECT sync_marker FROM sessions WHERE id = ?`, "sm-1").Scan(&marker))
 	assert.Equal(t, "2026-07-01T10:00:00.000Z", marker)
 
 	// Bumping a later signal advances the marker.
-	_, err = database.getWriter().ExecContext(ctx,
+	_, err = database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET ended_at = '2026-07-02T09:30:00.000Z' WHERE id = ?`, "sm-1")
 	require.NoError(t, err)
-	require.NoError(t, database.getReader().QueryRowContext(ctx,
+	require.NoError(t, database.Reader().QueryRowContext(ctx,
 		`SELECT sync_marker FROM sessions WHERE id = ?`, "sm-1").Scan(&marker))
 	assert.Equal(t, "2026-07-02T09:30:00.000Z", marker)
 
 	// file_mtime (ns) participates and wins when newest.
-	_, err = database.getWriter().ExecContext(ctx,
+	_, err = database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET file_mtime = 1783069200500000000 WHERE id = ?`, "sm-1")
 	require.NoError(t, err)
-	require.NoError(t, database.getReader().QueryRowContext(ctx,
+	require.NoError(t, database.Reader().QueryRowContext(ctx,
 		`SELECT sync_marker FROM sessions WHERE id = ?`, "sm-1").Scan(&marker))
 	assert.Equal(t, "2026-07-03T09:00:00.500Z", marker)
 }
@@ -244,7 +244,7 @@ func TestReplaceSessionUsageEventsAdvancesSyncMarker(t *testing.T) {
 
 	backdate := func(id string) {
 		t.Helper()
-		_, err := database.getWriter().ExecContext(ctx,
+		_, err := database.Writer().ExecContext(ctx,
 			`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
 				local_modified_at = '2026-07-01T10:00:00.000Z'
 			 WHERE id = ?`, id)
@@ -253,7 +253,7 @@ func TestReplaceSessionUsageEventsAdvancesSyncMarker(t *testing.T) {
 	readMarker := func(id string) string {
 		t.Helper()
 		var marker string
-		require.NoError(t, database.getReader().QueryRowContext(ctx,
+		require.NoError(t, database.Reader().QueryRowContext(ctx,
 			`SELECT sync_marker FROM sessions WHERE id = ?`, id).Scan(&marker))
 		return marker
 	}
@@ -289,7 +289,7 @@ func TestLinkSubagentSessionsAdvancesSyncMarker(t *testing.T) {
 
 	backdate := func(id string) {
 		t.Helper()
-		_, err := database.getWriter().ExecContext(ctx,
+		_, err := database.Writer().ExecContext(ctx,
 			`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
 				local_modified_at = '2026-07-01T10:00:00.000Z'
 			 WHERE id = ?`, id)
@@ -298,7 +298,7 @@ func TestLinkSubagentSessionsAdvancesSyncMarker(t *testing.T) {
 	readMarker := func(id string) string {
 		t.Helper()
 		var marker string
-		require.NoError(t, database.getReader().QueryRowContext(ctx,
+		require.NoError(t, database.Reader().QueryRowContext(ctx,
 			`SELECT sync_marker FROM sessions WHERE id = ?`, id).Scan(&marker))
 		return marker
 	}
@@ -330,7 +330,7 @@ func TestLinkSubagentSessionsAdvancesSyncMarker(t *testing.T) {
 	require.NoError(t, database.LinkSubagentSessions())
 
 	var parentID, relationship string
-	require.NoError(t, database.getReader().QueryRowContext(ctx,
+	require.NoError(t, database.Reader().QueryRowContext(ctx,
 		`SELECT parent_session_id, relationship_type
 		 FROM sessions WHERE id = ?`, "sm-child").
 		Scan(&parentID, &relationship))
@@ -352,7 +352,7 @@ func TestSetToolCallSubagentSessionAdvancesSyncMarker(t *testing.T) {
 
 	backdate := func(id string) {
 		t.Helper()
-		_, err := database.getWriter().ExecContext(ctx,
+		_, err := database.Writer().ExecContext(ctx,
 			`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
 				local_modified_at = '2026-07-01T10:00:00.000Z'
 			 WHERE id = ?`, id)
@@ -361,7 +361,7 @@ func TestSetToolCallSubagentSessionAdvancesSyncMarker(t *testing.T) {
 	readMarker := func(id string) string {
 		t.Helper()
 		var marker string
-		require.NoError(t, database.getReader().QueryRowContext(ctx,
+		require.NoError(t, database.Reader().QueryRowContext(ctx,
 			`SELECT sync_marker FROM sessions WHERE id = ?`, id).Scan(&marker))
 		return marker
 	}
@@ -417,7 +417,7 @@ func TestListSessionsForMirrorWindowInclusiveLowerBoundUnboundedAbove(t *testing
 	// so backdate it directly (same pattern as TestListSessionsModifiedBetween)
 	// to get deterministic sync_marker values via the AFTER UPDATE OF trigger.
 	for _, s := range sessions {
-		_, err := database.getWriter().ExecContext(ctx,
+		_, err := database.Writer().ExecContext(ctx,
 			`UPDATE sessions SET created_at = ? WHERE id = ?`, s.CreatedAt, s.ID)
 		require.NoError(t, err)
 	}
@@ -456,7 +456,7 @@ func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 	readMarker := func(id string) string {
 		t.Helper()
 		var marker string
-		require.NoError(t, database.getReader().QueryRowContext(ctx,
+		require.NoError(t, database.Reader().QueryRowContext(ctx,
 			`SELECT sync_marker FROM sessions WHERE id = ?`, id).Scan(&marker))
 		return marker
 	}
@@ -466,7 +466,7 @@ func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 	// still covers it), matching the PG push's window semantics.
 	require.NoError(t, database.UpsertSession(ctx,
 		Session{ID: "sm-malformed", Project: "p", Machine: "m", Agent: "claude-code"}))
-	_, err := database.getWriter().ExecContext(ctx,
+	_, err := database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET created_at = ? WHERE id = ?`, "garbage", "sm-malformed")
 	require.NoError(t, err)
 	assert.Empty(t, readMarker("sm-malformed"),
@@ -476,17 +476,17 @@ func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 	// normalized ended_at instead of the lexically larger raw string.
 	require.NoError(t, database.UpsertSession(ctx,
 		Session{ID: "sm-mixed", Project: "p", Machine: "m", Agent: "claude-code"}))
-	_, err = database.getWriter().ExecContext(ctx,
+	_, err = database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET created_at = 'garbage',
 			ended_at = '2026-07-02T09:30:00.000Z' WHERE id = ?`, "sm-mixed")
 	require.NoError(t, err)
 	assert.Equal(t, "2026-07-02T09:30:00.000Z", readMarker("sm-mixed"))
 
 	// The backfill twin applies the same rule.
-	_, err = database.getWriter().ExecContext(ctx,
+	_, err = database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET sync_marker = NULL WHERE id IN ('sm-malformed', 'sm-mixed')`)
 	require.NoError(t, err)
-	_, err = database.getWriter().ExecContext(ctx, backfillSyncMarkerSQL)
+	_, err = database.Writer().ExecContext(ctx, backfillSyncMarkerSQL)
 	require.NoError(t, err)
 	assert.Empty(t, readMarker("sm-malformed"))
 	assert.Equal(t, "2026-07-02T09:30:00.000Z", readMarker("sm-mixed"))
@@ -499,7 +499,7 @@ func TestMirrorPushCutoffCoversOpenWriteTransaction(t *testing.T) {
 	database := testDB(t)
 	ctx := t.Context()
 	insertSession(t, database, "written", "proj")
-	_, err := database.getWriter().ExecContext(ctx,
+	_, err := database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
 			local_modified_at = '2026-07-01T10:00:00.000Z' WHERE id = 'written'`)
 	require.NoError(t, err)
@@ -573,7 +573,7 @@ func TestMirrorPushCutoffWaitsForWorkerHandoff(t *testing.T) {
 		database := testDB(t)
 		ctx := t.Context()
 		insertSession(t, database, "child-written", "proj")
-		_, err := database.getWriter().ExecContext(ctx,
+		_, err := database.Writer().ExecContext(ctx,
 			`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
 				local_modified_at = '2026-07-01T10:00:00.000Z' WHERE id = 'child-written'`)
 		require.NoError(t, err)
@@ -716,7 +716,7 @@ func TestRetryAcrossHandoffWaitsForRepeatedHandoffs(t *testing.T) {
 				}
 				if cancelWrite {
 					var labels int
-					require.NoError(t, database.getReader().QueryRow(t.Context(),
+					require.NoError(t, database.Reader().QueryRow(t.Context(),
 						`SELECT COUNT(*) FROM session_labels WHERE session_id = 'worker'`,
 					).Scan(&labels))
 					assert.Zero(t, labels, "canceled edits must stay unwritten after reopen")

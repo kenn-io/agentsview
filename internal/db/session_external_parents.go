@@ -44,7 +44,7 @@ func (db *DB) GetSessionExternalParent(
 	ctx context.Context, sessionID string,
 ) (SessionExternalParent, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	return loadSessionExternalParent(ctx, db.getReader(), sessionID)
+	return loadSessionExternalParent(ctx, db.Reader(), sessionID)
 }
 
 // ScopedSessionExternalParent pairs a session's stored external parent with
@@ -67,7 +67,7 @@ func (db *DB) ListScopedSessionExternalParents(
 	if where != "" {
 		query += " WHERE " + where
 	}
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing scoped external parents: %w", err)
 	}
@@ -88,7 +88,7 @@ func (db *DB) SessionExternalParentsBySession(ctx context.Context, sessionIDs []
 	out := make(map[string]string)
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, parent_session_id FROM session_external_parents WHERE session_id IN (`+ph+`)`, args...)
+		rows, err := db.Reader().QueryContext(ctx, `SELECT session_id, parent_session_id FROM session_external_parents WHERE session_id IN (`+ph+`)`, args...)
 		if err != nil {
 			return err
 		}
@@ -114,7 +114,7 @@ func (db *DB) WithSessionParentWriter(ctx context.Context, fn func(*SessionParen
 	if err := db.lockWriterCtx(ctx); err != nil {
 		return err
 	}
-	defer db.mu.Unlock()
+	defer db.Mu.Unlock()
 	return fn(&SessionParentWriter{db: db})
 }
 
@@ -160,7 +160,7 @@ func (db *DB) setSessionExternalParentLocked(ctx context.Context, sessionID, par
 			"%w: a session cannot be its own parent", ErrSessionExternalParentInvalid)
 	}
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return SessionExternalParent{}, fmt.Errorf("beginning session parent write: %w", err)
 	}
@@ -212,7 +212,7 @@ func (db *DB) ClearSessionExternalParent(
 
 func (db *DB) clearSessionExternalParentLocked(ctx context.Context, sessionID string) (SessionExternalParent, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return SessionExternalParent{}, fmt.Errorf("beginning session parent clear: %w", err)
 	}
@@ -634,7 +634,7 @@ func saveLaunchedRuns(
 func (db *DB) SaveLaunchedRuns(ctx context.Context, parentID string, runs []string, skip func(id string) bool) (bool, error) {
 	var moved int
 	err := db.WithSessionParentWriter(ctx, func(*SessionParentWriter) error {
-		tx, err := db.getWriter().BeginTx(ctx, nil)
+		tx, err := db.Writer().BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("beginning launched run links: %w", err)
 		}

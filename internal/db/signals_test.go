@@ -123,7 +123,7 @@ func TestUpdateSessionSignalsBumpsLocalModifiedAt(t *testing.T) {
 
 	insertSession(t, d, "lm-1", "proj")
 
-	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2000-01-01T00:00:00.000Z", "lm-1")
+	_, err := d.Writer().Exec(ctx, "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2000-01-01T00:00:00.000Z", "lm-1")
 	require.NoError(t, err)
 
 	// Snapshot local_modified_at after the initial upsert.

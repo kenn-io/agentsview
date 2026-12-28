@@ -44,7 +44,7 @@ func BenchmarkSQLiteActivityReportRefresh(b *testing.B) {
 		FROM messages WHERE ordinal % 12 = 5`, nil},
 		{`ANALYZE`, nil},
 	} {
-		_, err := d.getWriter().Exec(b.Context(), stmt.sql, stmt.args...)
+		_, err := d.Writer().Exec(b.Context(), stmt.sql, stmt.args...)
 		require.NoError(b, err)
 	}
 	ids := make([]string, sessions)

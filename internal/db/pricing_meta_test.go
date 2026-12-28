@@ -27,7 +27,7 @@ func TestOpenMovesPricingMetaOutOfModelPricing(t *testing.T) {
 		 VALUES ('_openrouter_models', '["or/model-a"]'),
 		        ('_fallback_version', 'seed-7')`,
 	} {
-		_, err := d.getWriter().Exec(ctx, statement)
+		_, err := d.Writer().Exec(ctx, statement)
 		require.NoError(t, err, statement)
 	}
 	require.NoError(t, d.Close())

@@ -60,7 +60,7 @@ func TestFrictionSessionColumnsMigrateOnOldArchive(t *testing.T) {
 	assert.Contains(t, plan, "SEARCH sessions")
 	for _, table := range []string{"friction_findings"} {
 		var present bool
-		require.NoError(t, d.getReader().QueryRow(t.Context(),
+		require.NoError(t, d.Reader().QueryRow(t.Context(),
 			`SELECT EXISTS(SELECT 1 FROM sqlite_master
 			 WHERE type = 'table' AND name = ?)`, table,
 		).Scan(&present))
@@ -76,7 +76,7 @@ func TestReplaceSessionMessagesRevokesFrictionVersion(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
 		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "first"},
 	}))
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`UPDATE sessions SET friction_rules_version = 'friction-v1',
 		 friction_hash = 'h' WHERE id = 's1'`)
 	require.NoError(t, err)
@@ -86,7 +86,7 @@ func TestReplaceSessionMessagesRevokesFrictionVersion(t *testing.T) {
 	}))
 
 	var version string
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		"SELECT friction_rules_version FROM sessions WHERE id = 's1'",
 	).Scan(&version))
 	assert.Empty(t, version, "a transcript change must force a friction recompute")
@@ -172,10 +172,10 @@ func TestReplaceSessionFrictionAtRevisionUnchangedPreservesModification(t *testi
 	require.NoError(t, err)
 	require.NotNil(t, expected)
 	const before = "2020-01-01T00:00:00.000Z"
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`UPDATE sessions SET local_modified_at = ? WHERE id = 's1'`, before)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`UPDATE friction_findings SET created_at = ? WHERE session_id = 's1'`, before)
 	require.NoError(t, err)
 
@@ -183,10 +183,10 @@ func TestReplaceSessionFrictionAtRevisionUnchangedPreservesModification(t *testi
 	require.NoError(t, err)
 	require.True(t, applied)
 	var modifiedAt, createdAt string
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		`SELECT local_modified_at FROM sessions WHERE id = 's1'`).Scan(&modifiedAt))
 	assert.Equal(t, before, modifiedAt, "unchanged friction must not queue another mirror push")
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		`SELECT created_at FROM friction_findings WHERE session_id = 's1' AND seq = 0`).Scan(&createdAt))
 	assert.Equal(t, before, createdAt, "unchanged findings must keep their stored rows")
 
@@ -195,7 +195,7 @@ func TestReplaceSessionFrictionAtRevisionUnchangedPreservesModification(t *testi
 	applied, err = d.ReplaceSessionFrictionAtRevision(ctx, *expected, u)
 	require.NoError(t, err)
 	require.True(t, applied)
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		`SELECT local_modified_at FROM sessions WHERE id = 's1'`).Scan(&modifiedAt))
 	assert.Greater(t, modifiedAt, before, "changed friction must be selected for a mirror push")
 	stored, err := d.SessionFrictionFindings(ctx, "s1")
@@ -356,7 +356,7 @@ func TestReplaceSessionFrictionAtRevision(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got)
 
-	_, err = d.getWriter().ExecContext(ctx, `
+	_, err = d.Writer().ExecContext(ctx, `
 		UPDATE sessions
 		SET parent_session_id = 'parent', relationship_type = 'subagent'
 		WHERE id = 's1'`)
@@ -408,7 +408,7 @@ func TestReplaceSessionFrictionAtRevisionRejectsDerivedInputChanges(t *testing.T
 			require.NoError(t, d.replaceSessionFriction(ctx, id, baseline,
 				"friction-v1", FrictionHash(baseline, "friction-v1"),
 			))
-			_, err = d.getWriter().ExecContext(ctx, tc.query, id)
+			_, err = d.Writer().ExecContext(ctx, tc.query, id)
 			require.NoError(t, err)
 
 			stale := []FrictionFinding{{
@@ -519,7 +519,7 @@ func TestStaleFrictionSessions(t *testing.T) {
 	for _, id := range []string{"a", "b", "c", "c-skipped", "empty"} {
 		insertSession(t, d, id, "proj")
 	}
-	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 0 WHERE id = 'empty'`)
+	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET message_count = 0 WHERE id = 'empty'`)
 	require.NoError(t, err)
 	require.NoError(t, d.replaceSessionFriction(ctx, "b", nil,
 		friction.RulesVersion, FrictionHash(nil, friction.RulesVersion)))
@@ -568,7 +568,7 @@ func TestFrictionBackfillStateRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "completed", state)
 	var total, done int
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		`SELECT total_items, completed_items FROM background_migrations WHERE name = ?`,
 		FrictionBackfillName).Scan(&total, &done))
 	assert.Equal(t, 10, total)
@@ -580,13 +580,13 @@ func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			_, err := d.getWriter().Exec(ctx, `
+			_, err := d.Writer().Exec(ctx, `
 				WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < ?)
 				INSERT INTO sessions(id, project, friction_rules_version)
 				SELECT printf('session-%06d', x), 'project-a', ? FROM n`, size, friction.RulesVersion)
 			require.NoError(t, err)
 			if size > 1 {
-				_, err = d.getWriter().Exec(ctx, "ANALYZE")
+				_, err = d.Writer().Exec(ctx, "ANALYZE")
 				require.NoError(t, err)
 			}
 			count, err := d.CountStaleFrictionSessions(ctx)
@@ -600,7 +600,7 @@ func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
 			assert.Contains(t, plan, "idx_sessions_friction_rules_version",
 				"backfill pages seek the version index rather than walking ids")
 
-			_, err = d.getWriter().Exec(ctx, `INSERT INTO sessions(id, project, friction_rules_version)
+			_, err = d.Writer().Exec(ctx, `INSERT INTO sessions(id, project, friction_rules_version)
 				VALUES ('empty-version', 'project-a', ''), ('old-version', 'project-a', 'friction-v0')`)
 			require.NoError(t, err)
 			count, err = d.CountStaleFrictionSessions(ctx)
@@ -623,7 +623,7 @@ func TestOrphanCopyPreservesFriction(t *testing.T) {
 	hash := FrictionHash(findings, friction.RulesVersion)
 	require.NoError(t, src.replaceSessionFriction(ctx, "s1", findings,
 		friction.RulesVersion, hash))
-	_, err = src.getWriter().Exec(ctx,
+	_, err = src.Writer().Exec(ctx,
 		"UPDATE friction_findings SET created_at = '2020-01-01T00:00:00.000Z'")
 	require.NoError(t, err)
 	require.NoError(t, src.Close())
@@ -644,7 +644,7 @@ func TestOrphanCopyPreservesFriction(t *testing.T) {
 	assert.Equal(t, friction.RulesVersion, s.FrictionRulesVersion)
 	assert.Equal(t, hash, s.FrictionHash)
 	var createdAt string
-	require.NoError(t, dst.getReader().QueryRow(ctx,
+	require.NoError(t, dst.Reader().QueryRow(ctx,
 		"SELECT created_at FROM friction_findings LIMIT 1").Scan(&createdAt))
 	assert.Equal(t, "2020-01-01T00:00:00.000Z", createdAt)
 }
@@ -665,7 +665,7 @@ func TestOrphanCopyOfRemappedCodexPageLeavesFrictionStale(t *testing.T) {
 	findings := frictionFixture(thread)
 	require.NoError(t, src.replaceSessionFriction(ctx, thread, findings,
 		friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
-	_, err := src.getWriter().Exec(ctx, "PRAGMA user_version=130")
+	_, err := src.Writer().Exec(ctx, "PRAGMA user_version=130")
 	require.NoError(t, err)
 
 	dst := testDB(t)
@@ -802,7 +802,7 @@ func TestOrphanCopyOfRetiredCodexSourceLeavesFrictionStale(t *testing.T) {
 	findings := frictionFixture(sourceID)
 	require.NoError(t, src.replaceSessionFriction(ctx, sourceID, findings,
 		friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
-	_, err := src.getWriter().Exec(ctx, `PRAGMA user_version = 133`)
+	_, err := src.Writer().Exec(ctx, `PRAGMA user_version = 133`)
 	require.NoError(t, err)
 	require.NoError(t, src.Close())
 

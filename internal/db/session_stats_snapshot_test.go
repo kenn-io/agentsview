@@ -23,7 +23,7 @@ func TestSessionStatsFactsDeletionKeepsCountSnapshot(t *testing.T) {
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(resume) }) }
 	defer release()
-	conn, err := d.getReader().Conn(t.Context())
+	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	loads := 0
 	require.NoError(t, conn.Raw(func(raw any) error {

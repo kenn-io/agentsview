@@ -23,7 +23,7 @@ func (db *DB) dailyUsageVersion(ctx context.Context) string {
 	}
 	var id, usage, project string
 	var cursor int64
-	err := db.getReader().QueryRowContext(ctx, `SELECT
+	err := db.Reader().QueryRowContext(ctx, `SELECT
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), ''),
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), '0'),
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), '0'),

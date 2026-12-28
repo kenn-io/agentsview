@@ -48,18 +48,18 @@ func TestRecallQueryRevisionTracksEntryAndEvidenceMutations(t *testing.T) {
 		`UPDATE recall_evidence SET snippet = 'Changed evidence.'
 			WHERE entry_id = 'query-revision-entry'`,
 	} {
-		_, err = d.getWriter().Exec(ctx, update)
+		_, err = d.Writer().Exec(ctx, update)
 		require.NoError(t, err)
 		revision = requireRecallQueryRevisionChanged(t, d, revision)
 	}
 
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`DELETE FROM recall_evidence WHERE entry_id = 'query-revision-entry'`,
 	)
 	require.NoError(t, err)
 	revision = requireRecallQueryRevisionChanged(t, d, revision)
 
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`DELETE FROM recall_entries WHERE id = 'query-revision-entry'`,
 	)
 	require.NoError(t, err)

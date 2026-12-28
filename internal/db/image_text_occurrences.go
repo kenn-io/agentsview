@@ -9,9 +9,9 @@ import (
 const imageTextBackfillKey = "image_text_occurrences_backfill_v2"
 
 func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

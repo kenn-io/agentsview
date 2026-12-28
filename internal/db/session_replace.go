@@ -28,9 +28,9 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	write = db.storageSessionBatchWrite(sanitized)
 	id := write.Session.ID
 
-	// Writers hold db.mu, so the row read here matches the messages the transaction reads.
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	// Writers hold db.Mu, so the row read here matches the messages the transaction reads.
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	src, err := db.GetArtifactExportSession(ctx, id)
 	if err != nil {
 		return "", err
@@ -41,7 +41,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if src.DeletedAt != nil {
 		return "", ErrSessionTrashed
 	}
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return "", fmt.Errorf("beginning session replace: %w", err)
 	}
@@ -282,7 +282,7 @@ func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, source *DB, id
 	if src == nil {
 		return "", fmt.Errorf("missing pinned session %s", id)
 	}
-	old, err := source.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	old, err := source.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return "", err
 	}

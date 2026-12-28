@@ -574,12 +574,12 @@ func TestGetTrendsTermsSQLiteSessionWindowMatchesMessageDates(t *testing.T) {
 	d := testDB(t)
 	cases := testutil.TrendsSessionWindowCases()
 	for _, tc := range cases {
-		_, err := d.getWriter().ExecContext(ctx, `INSERT INTO sessions
+		_, err := d.Writer().ExecContext(ctx, `INSERT INTO sessions
 			(id, project, machine, agent, started_at, created_at, message_count) VALUES (?, ?, 'local', 'claude', NULLIF(?, ''), ?, 1)`,
 			tc.Project, tc.Project, tc.Started, tc.Created)
 		require.NoError(t, err)
 		for ordinal, m := range tc.Messages() {
-			_, err = d.getWriter().ExecContext(ctx, `INSERT INTO messages
+			_, err = d.Writer().ExecContext(ctx, `INSERT INTO messages
 				(session_id, ordinal, role, content, timestamp, model) VALUES (?, ?, ?, ?, NULLIF(?, ''), ?)`, tc.Project, ordinal, m.Role, m.Content, m.Timestamp, m.Model)
 			require.NoError(t, err)
 		}

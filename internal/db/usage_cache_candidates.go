@@ -193,7 +193,7 @@ func (db *DB) captureUsageSnapshot(ctx context.Context, filter UsageFilter, capt
 		return usageQuerySnapshot{}, err
 	}
 	defer release()
-	conn, err := db.getReader().Conn(ctx)
+	conn, err := db.Reader().Conn(ctx)
 	if err != nil {
 		return usageQuerySnapshot{}, fmt.Errorf("pinning usage archive connection: %w", err)
 	}

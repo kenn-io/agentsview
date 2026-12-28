@@ -98,7 +98,7 @@ func TestReportingJointProjectIdentityFollowsReadSnapshot(t *testing.T) {
 	assert.Equal(t, "example.com/team/api", identity.Identity.NormalizedRemote)
 
 	opts.afterSnapshot = func() {
-		_, err := d.getWriter().Exec(t.Context(), `DELETE FROM session_project_identity_snapshots WHERE session_id = 'session-b'`)
+		_, err := d.Writer().Exec(t.Context(), `DELETE FROM session_project_identity_snapshots WHERE session_id = 'session-b'`)
 		require.NoError(t, err)
 	}
 	during, err := d.ExportReportingDay(t.Context(), opts)

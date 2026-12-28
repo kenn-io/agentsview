@@ -58,10 +58,10 @@ func TestSourceFreshnessSnapshotMatchesLiveQueries(t *testing.T) {
 		`UPDATE sessions SET source_missing_at='2026-01-01T00:00:00Z' WHERE id='m'`,
 		`UPDATE sessions SET data_version=1 WHERE id='st'`,
 	} {
-		_, err := d.getWriter().Exec(ctx, q)
+		_, err := d.Writer().Exec(ctx, q)
 		require.NoError(t, err, q)
 	}
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`INSERT INTO provider_freshness (agent, file_path, stat_hash, updated_at)
 		 VALUES ('claude', ?, 42, '2026-01-01T00:00:00Z')`, paths["active"])
 	require.NoError(t, err)
@@ -86,7 +86,7 @@ func TestSourceFreshnessSnapshotMatchesLiveQueries(t *testing.T) {
 	}
 	// Ties can choose different projects under SQLite's query plans. The caller
 	// must query live instead of imposing a new tie order.
-	_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET file_mtime=100 WHERE id IN ('t1','t2')`)
+	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET file_mtime=100 WHERE id IN ('t1','t2')`)
 	require.NoError(t, err)
 	snapTie, err := d.LoadSourceFreshnessSnapshot(ctx, []parser.AgentType{parser.AgentClaude}, lookupPaths)
 	require.NoError(t, err)
@@ -126,7 +126,7 @@ func seedSourceFreshnessUnrelatedRows(tb testing.TB, unrelatedCount int) (*DB, s
 	require.NoError(tb, d.UpsertProviderStatHash(ctx, parser.AgentClaude, path, 42))
 	// Retain both local and remote rows for the same provider. Neither set's
 	// paths can match the one discovered source.
-	_, err := d.getWriter().Exec(ctx, `
+	_, err := d.Writer().Exec(ctx, `
 		WITH RECURSIVE retained(n) AS (
 			VALUES(1) UNION ALL SELECT n+1 FROM retained WHERE n < ?
 		)
@@ -134,7 +134,7 @@ func seedSourceFreshnessUnrelatedRows(tb testing.TB, unrelatedCount int) (*DB, s
 		SELECT 'retained-' || n, 'p', CASE WHEN n % 2 = 0 THEN 'local' ELSE 'remote' END,
 		       'claude', '/retained/' || n || '.jsonl' FROM retained`, unrelatedCount)
 	require.NoError(tb, err)
-	_, err = d.getWriter().Exec(ctx, `
+	_, err = d.Writer().Exec(ctx, `
 		INSERT INTO provider_freshness (agent, file_path, stat_hash)
 		SELECT agent, file_path, 99 FROM sessions WHERE id LIKE 'retained-%'`)
 	require.NoError(tb, err)

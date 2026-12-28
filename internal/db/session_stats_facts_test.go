@@ -63,11 +63,11 @@ func TestSessionStatsFactsChanges(t *testing.T) {
 			seedStatsFacts(t, d)
 			f := factsFilter
 			if change == "relationship" {
-				_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET agent='claude', relationship_type='subagent' WHERE id='codex'")
+				_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET agent='claude', relationship_type='subagent' WHERE id='codex'")
 				require.NoError(t, err)
 			}
 			if change == "legacy replace" {
-				_, err := d.getWriter().Exec(t.Context(), "DELETE FROM usage_session_changes")
+				_, err := d.Writer().Exec(t.Context(), "DELETE FROM usage_session_changes")
 				require.NoError(t, err)
 			}
 			if change == "committed usage" {
@@ -82,7 +82,7 @@ func TestSessionStatsFactsChanges(t *testing.T) {
 				require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, messages))
 			}
 			if change == "share" {
-				_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET agent='claude' WHERE id='codex'")
+				_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET agent='claude' WHERE id='codex'")
 				require.NoError(t, err)
 				setResponse("session")
 			}
@@ -115,7 +115,7 @@ func TestSessionStatsFactsChanges(t *testing.T) {
 				require.NoError(t, d.InsertMessages(t.Context(), statsFactMessages("new", 50)))
 			case "agent", "relationship":
 				query := map[string]string{"agent": "UPDATE sessions SET agent='claude' WHERE id='codex'", "relationship": "UPDATE sessions SET relationship_type='' WHERE id='codex'"}[change]
-				_, err = d.getWriter().Exec(t.Context(), query)
+				_, err = d.Writer().Exec(t.Context(), query)
 				require.NoError(t, err)
 			case "pricing":
 				require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "test-model", InputPerMTok: money.MustParseDollars("2"), OutputPerMTok: money.MustParseDollars("4"), CacheReadPerMTok: money.MustParseDollars(".2"), CacheCreationPerMTok: money.MustParseDollars("2.5")}}))
@@ -142,7 +142,7 @@ func TestSessionStatsFactsLimitsAndOwnership(t *testing.T) {
 			case "byte cap":
 				d.sessionStatsFacts.rows.MaxBytes = 1
 			case "no identity":
-				_, err := d.getWriter().Exec(t.Context(), "DELETE FROM archive_metadata WHERE key='database_id'")
+				_, err := d.Writer().Exec(t.Context(), "DELETE FROM archive_metadata WHERE key='database_id'")
 				require.NoError(t, err)
 			}
 			got, err := d.GetSessionStats(t.Context(), f)
@@ -177,7 +177,7 @@ func TestSessionStatsFactsSnapshotAndReaderSwap(t *testing.T) {
 			var once, resumeOnce sync.Once
 			release := func() { resumeOnce.Do(func() { close(resume) }) }
 			defer release()
-			conn, err := d.getReader().Conn(t.Context())
+			conn, err := d.Reader().Conn(t.Context())
 			require.NoError(t, err)
 			require.NoError(t, conn.Raw(func(raw any) error {
 				raw.(interface {
@@ -248,7 +248,7 @@ func TestSessionStatsFactsPricingChanges(t *testing.T) {
 			d := testDB(t)
 			insertSessionFixture(t, d, sessionFixture{id: "session", agent: "claude", startedAt: "2026-06-16T10:00:00Z", userMsgs: 2})
 			require.NoError(t, d.InsertMessages(t.Context(), statsFactMessages("session", 30)))
-			_, err := d.getWriter().Exec(t.Context(), "DELETE FROM model_pricing")
+			_, err := d.Writer().Exec(t.Context(), "DELETE FROM model_pricing")
 			require.NoError(t, err)
 			setPricing := func(input, output int64) {
 				rates := map[string]export.ModelRates{"test-model": {InputPerMTok: money.Money{Microdollars: input}, OutputPerMTok: money.Money{Microdollars: output}}}
@@ -287,12 +287,12 @@ func TestSessionStatsFactsWarmSkipsTranscriptReads(t *testing.T) {
 		t.Run(filter, func(t *testing.T) {
 			d := testDB(t)
 			seedStatsFacts(t, d)
-			_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET started_at='2026-06-20T10:00:00Z' WHERE id='codex'")
+			_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET started_at='2026-06-20T10:00:00Z' WHERE id='codex'")
 			require.NoError(t, err)
 			want, err := d.GetSessionStats(t.Context(), factsFilter)
 			require.NoError(t, err)
 			d.rawReader().SetMaxOpenConns(1)
-			conn, err := d.getReader().Conn(t.Context())
+			conn, err := d.Reader().Conn(t.Context())
 			require.NoError(t, err)
 			require.NoError(t, conn.Raw(func(raw any) error {
 				raw.(interface {
@@ -331,7 +331,7 @@ func TestSessionStatsFactsWriteReadsOnlyChangedSession(t *testing.T) {
 	require.NoError(t, err)
 	d.rawReader().SetMaxOpenConns(1)
 	reads := map[string]int{}
-	conn, err := d.getReader().Conn(t.Context())
+	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		return raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("coalesce", func(values ...any) any {

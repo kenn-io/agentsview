@@ -116,10 +116,10 @@ func TestInsights_GetNonexistent(t *testing.T) {
 func insertInsightFixtures(t *testing.T, d *DB, entries []Insight) []int64 {
 	t.Helper()
 
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
 
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err, "begin insights seed tx")
 	defer func() { _ = tx.Rollback() }()
 

@@ -126,7 +126,7 @@ func TestWriteSessionBatchKeepsRowsBeforeFirstChange(t *testing.T) {
 
 			for _, key := range []string{"u1", "a1", "a9", "u2", "h1", "a2", "rest"} {
 				count := func(d *DB) (n int) {
-					require.NoError(t, d.getReader().QueryRow(ctx, `SELECT count(*) FROM messages_fts f
+					require.NoError(t, d.Reader().QueryRow(ctx, `SELECT count(*) FROM messages_fts f
 						JOIN messages m ON m.id = f.rowid WHERE messages_fts MATCH ? AND m.session_id = ?`,
 						key, rewriteTestID).Scan(&n))
 					return n
@@ -238,7 +238,7 @@ func BenchmarkRereadSessionBatch(b *testing.B) {
 					}
 					keys = slices.Insert(keys, at, fmt.Sprintf("u-new%d", i))
 					msgs = rewriteTestTranscript(keys...)
-					_, err := d.getWriter().Exec(b.Context(), "PRAGMA wal_checkpoint(TRUNCATE)")
+					_, err := d.Writer().Exec(b.Context(), "PRAGMA wal_checkpoint(TRUNCATE)")
 					require.NoError(b, err)
 					b.StartTimer()
 					writeRewriteTestTranscript(b, d, msgs)

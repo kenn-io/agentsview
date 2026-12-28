@@ -169,7 +169,7 @@ func TestReportingDigestPreservesTerminalEventEligibility(t *testing.T) {
 		"2026-07-28T10:00:00Z", 0,
 	)
 
-	tx, err := d.getReader().BeginTx(t.Context(), nil)
+	tx, err := d.Reader().BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	source, err := d.loadReportingExportSource(

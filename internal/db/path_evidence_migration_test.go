@@ -15,14 +15,14 @@ func TestPathExactRepublishesConversation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
-	_, err := d.getWriter().ExecContext(ctx, `DROP TRIGGER conversation_project_update; CREATE TRIGGER conversation_project_update AFTER UPDATE ON session_project_identity_snapshots BEGIN SELECT 1; END`)
+	_, err := d.Writer().ExecContext(ctx, `DROP TRIGGER conversation_project_update; CREATE TRIGGER conversation_project_update AFTER UPDATE ON session_project_identity_snapshots BEGIN SELECT 1; END`)
 	require.NoError(t, err)
-	require.NoError(t, ensureConversationSchemaLocked(ctx, d.getWriter()))
+	require.NoError(t, ensureConversationSchemaLocked(ctx, d.Writer()))
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
 	before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1 WHERE session_id = 'chat'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1 WHERE session_id = 'chat'`)
 	require.NoError(t, err)
 	after, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: before.Checkpoint})
 	require.NoError(t, err)
@@ -43,7 +43,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				require.NoError(t, d.UpsertSession(ctx, Session{ID: "no-project", Machine: "local", Agent: "codex"}))
 				touch := export.ProjectReference{DisplayLabel: "local", Identity: &export.ProjectIdentity{Kind: export.ProjectKindMachineRoot, Key: "local", RootKey: "private-root"}}
 				require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "no-project", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{touch}}}}}))
-				_, err := d.getWriter().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'no-project'`)
+				_, err := d.Writer().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'no-project'`)
 				require.NoError(t, err)
 				before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 				require.NoError(t, err)
@@ -60,7 +60,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			var exact bool
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = 'chat'`).Scan(&exact))
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = 'chat'`).Scan(&exact))
 			require.False(t, exact)
 			if active {
 				after, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: checkpoint})
@@ -71,7 +71,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				require.Contains(t, summaries, "no-project")
 			} else {
 				var count int
-				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM conversation_session_changes`).Scan(&count))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM conversation_session_changes`).Scan(&count))
 				require.Zero(t, count)
 			}
 		})
@@ -85,10 +85,10 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
 			_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 			require.NoError(t, err)
-			_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET project = 'renamed' WHERE id = 'chat'`)
+			_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET project = 'renamed' WHERE id = 'chat'`)
 			require.NoError(t, err)
 			var before int
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT revision FROM conversation_session_changes WHERE session_id = 'chat'`).Scan(&before))
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT revision FROM conversation_session_changes WHERE session_id = 'chat'`).Scan(&before))
 			require.NoError(t, d.Close())
 			conn, err := sql.Open("sqlite3", path)
 			require.NoError(t, err)

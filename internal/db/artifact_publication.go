@@ -85,7 +85,7 @@ type ArtifactCheckpointHead struct {
 // the snapshot is left for a later convergence round.
 func (db *DB) CountPendingArtifactExports(ctx context.Context) (int, error) {
 	var count int
-	if err := db.getReader().QueryRowContext(ctx, `
+	if err := db.Reader().QueryRowContext(ctx, `
 		SELECT count(*) FROM artifact_export_queue
 		WHERE pending = 1`).Scan(&count); err != nil {
 		return 0, fmt.Errorf("counting artifact export queue: %w", err)
@@ -101,7 +101,7 @@ func (db *DB) PendingArtifactExports(
 	if err := validateArtifactQueueLimit(limit); err != nil {
 		return nil, err
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT session_id, enqueued_at, generation
 		FROM artifact_export_queue
 		WHERE pending = 1
@@ -155,7 +155,7 @@ func (db *DB) ArtifactExportClaims(
 	for i, id := range unique {
 		args[i] = id
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT session_id, enqueued_at, generation
 		FROM artifact_export_queue
 		WHERE pending = 1 AND session_id IN (`+placeholders+`)
@@ -193,9 +193,9 @@ func (db *DB) ApplyArtifactPublicationChanges(
 			"artifact publication batch exceeds %d rows", maxArtifactQueuePageSize,
 		)
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, false, fmt.Errorf("beginning artifact publication changes: %w", err)
 	}
@@ -330,9 +330,9 @@ func (db *DB) FinalizeArtifactExports(
 	if len(outcomes) > maxArtifactQueuePageSize {
 		return fmt.Errorf("artifact export finalization exceeds %d rows", maxArtifactQueuePageSize)
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact export finalization: %w", err)
 	}
@@ -372,9 +372,9 @@ func (db *DB) RecordArtifactCheckpointHeadOutcomes(
 	if len(outcomes) > maxArtifactQueuePageSize {
 		return fmt.Errorf("artifact checkpoint finalization exceeds %d rows", maxArtifactQueuePageSize)
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact checkpoint head: %w", err)
 	}
@@ -552,7 +552,7 @@ func (db *DB) GetArtifactExportRejection(
 	ctx context.Context, sessionID string,
 ) (ArtifactExportRejection, bool, error) {
 	var rejection ArtifactExportRejection
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT session_id, rejected_generation, last_error, rejected_at
 		FROM artifact_export_queue
 		WHERE session_id = ?
@@ -586,7 +586,7 @@ func (db *DB) GetArtifactCheckpointHead(
 	ctx context.Context, origin string,
 ) (ArtifactCheckpointHead, bool, error) {
 	var head ArtifactCheckpointHead
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT origin, sequence, publication_revision, session_map_sha256,
 		       checkpoint_sha256, checkpoint_size
 		FROM artifact_checkpoint_heads WHERE origin = ?`, origin).Scan(
@@ -756,9 +756,9 @@ func (db *DB) ReserveArtifactCheckpointSequence(
 	if observedFloor < 0 {
 		return 0, errors.New("artifact checkpoint observed floor must not be negative")
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	conn, err := db.getWriter().Conn(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("acquiring artifact checkpoint connection: %w", err)
 	}
@@ -802,7 +802,7 @@ func (db *DB) GetArtifactCheckpointFloor(
 		return 0, false, errors.New("artifact checkpoint origin is required")
 	}
 	var sequence int
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT sequence FROM artifact_checkpoint_floors WHERE origin = ?`, origin,
 	).Scan(&sequence)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -858,7 +858,7 @@ func enqueueArtifactExportTx(tx transactionQueries, sessionID string) error {
 // previously recorded export authority, including the original "local" key.
 // Display labels and source locations do not establish publication ownership.
 func (db *DB) ArtifactLocalMachines(ctx context.Context) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT 'local' UNION
 		SELECT value FROM pg_sync_state
 		WHERE key IN ('artifact_local_machine_name', 'artifact_local_installation_id')
@@ -962,7 +962,7 @@ func enqueueArtifactExportIfGenerationUnchangedTx(
 
 // StreamArtifactExportRejections reports sessions still omitted after a sync.
 func (db *DB) StreamArtifactExportRejections(ctx context.Context, visit func(id, reason string)) error {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT session_id, last_error FROM artifact_export_queue
 		WHERE `+artifactExportRejectedSQL+`
 		ORDER BY session_id`)

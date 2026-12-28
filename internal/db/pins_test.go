@@ -130,7 +130,7 @@ func TestListPinnedMessages_ProjectFilterExcludesTrashed(t *testing.T) {
 	pinFirstMessage(t, d, "trashed")
 
 	// Soft-delete the trashed session.
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET deleted_at = ? WHERE id = ?",
 		tsZeroS1, "trashed",
 	)

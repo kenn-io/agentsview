@@ -210,7 +210,7 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 					d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 					require.NoError(t, err)
 					assert.False(t, d.NeedsResync())
-					version, archiveOnly, err := readUserVersion(ctx, d.getReader())
+					version, archiveOnly, err := readUserVersion(ctx, d.Reader())
 					require.NoError(t, err)
 					assert.Equal(t, dataVersion, version)
 					assert.Equal(t, tc.archiveOnly, archiveOnly)
@@ -218,7 +218,7 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 				cursor := func() string {
 					t.Helper()
 					var value string
-					require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&value))
+					require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&value))
 					return value
 				}
 				reopen()
@@ -325,7 +325,7 @@ func TestPromptPRLinksMetadataUpsertPreservesLinks(t *testing.T) {
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(t.Context(), s, obs, ""))
 	var modified string
 	var marker sql.NullString
-	require.NoError(t, d.getWriter().QueryRowContext(t.Context(), `SELECT local_modified_at, sync_marker FROM sessions WHERE id=?`, s.ID).Scan(&modified, &marker))
+	require.NoError(t, d.Writer().QueryRowContext(t.Context(), `SELECT local_modified_at, sync_marker FROM sessions WHERE id=?`, s.ID).Scan(&modified, &marker))
 	for _, upsert := range []func() error{
 		func() error { return d.UpsertSession(t.Context(), s) },
 		func() error { return d.UpsertSessionWithProjectIdentity(t.Context(), s, obs, "") },
@@ -336,7 +336,7 @@ func TestPromptPRLinksMetadataUpsertPreservesLinks(t *testing.T) {
 		assert.Equal(t, []PRLink{link, {URL: "https://github.com/o/r/pull/1", Host: "github.com", Repository: "o/r", Number: 1}}, got.PRLinks)
 		var afterModified string
 		var afterMarker sql.NullString
-		require.NoError(t, d.getWriter().QueryRowContext(t.Context(), `SELECT local_modified_at, sync_marker FROM sessions WHERE id=?`, s.ID).Scan(&afterModified, &afterMarker))
+		require.NoError(t, d.Writer().QueryRowContext(t.Context(), `SELECT local_modified_at, sync_marker FROM sessions WHERE id=?`, s.ID).Scan(&afterModified, &afterMarker))
 		assert.Equal(t, modified, afterModified)
 		assert.Equal(t, marker, afterMarker)
 	}
@@ -668,11 +668,11 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 			assert.Empty(t, gotPlain.PRLinks)
 
 			var plainModified string
-			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id=?`, plainSession.ID).Scan(&plainModified))
+			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id=?`, plainSession.ID).Scan(&plainModified))
 			assert.Equal(t, sentinelModified, plainModified, "unchanged session must not be rewritten")
 
 			var markerCount int
-			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&markerCount))
+			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&markerCount))
 			assert.Zero(t, markerCount)
 		})
 	}
@@ -743,7 +743,7 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 	assert.Empty(t, gotLast.PRLinks, "second batch should not have run yet")
 
 	var cursor string
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&cursor))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&cursor))
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_pr_backfill BEFORE UPDATE OF pr_links ON sessions BEGIN SELECT RAISE(ABORT, 'pr backfill failed'); END`)
 		return err
@@ -751,7 +751,7 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 	require.Error(t, d.BackfillPRLinks(t.Context()))
 	assert.True(t, d.prLinksBackfillPending.Load())
 	var failedCursor string
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&failedCursor))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&failedCursor))
 	assert.Equal(t, cursor, failedCursor)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `DROP TRIGGER fail_pr_backfill`)

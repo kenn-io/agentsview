@@ -77,17 +77,17 @@ func TestUpdateCwdByAgentPathDoesNotTouchUnchangedRows(t *testing.T) {
 		ID: "cursor:steady", Agent: "cursor", FilePath: &path, Cwd: "/work/a",
 	}))
 
-	_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2000-01-01T00:00:00.000Z", "cursor:steady")
+	_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2000-01-01T00:00:00.000Z", "cursor:steady")
 	require.NoError(t, err)
 	var before sql.NullString
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT local_modified_at FROM sessions WHERE id = ?",
 		"cursor:steady",
 	).Scan(&before))
 	require.NoError(t, d.UpdateCwdByAgentPath(t.Context(), path, "cursor", "/work/a"))
 
 	var after sql.NullString
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT local_modified_at FROM sessions WHERE id = ?",
 		"cursor:steady",
 	).Scan(&after))

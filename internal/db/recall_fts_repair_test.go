@@ -52,7 +52,7 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Project: "p", Machine: "m", Agent: "claude"}))
 	insertRecallSearchEntry(t, d, "saved", true, false)
 	dropRecallFTS(t, d, "entries")
-	conn, err := d.getWriter().Conn(ctx)
+	conn, err := d.Writer().Conn(ctx)
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(func(op int, table, column, _ string) int {
@@ -64,9 +64,9 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 		return nil
 	}))
 	require.NoError(t, conn.Close())
-	_, err = ensureRecallFTSLocked(ctx, d.getWriter(), false)
+	_, err = ensureRecallFTSLocked(ctx, d.Writer(), false)
 	require.ErrorContains(t, err, "backfilling recall entries FTS")
-	conn, err = d.getWriter().Conn(ctx)
+	conn, err = d.Writer().Conn(ctx)
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(nil)
@@ -74,7 +74,7 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 	}))
 	require.NoError(t, conn.Close())
 	var index, triggers int
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT count(*) FILTER (WHERE type='table' AND name='recall_entries_fts'),
 		 count(*) FILTER (WHERE type='trigger' AND name IN ('recall_entries_ai', 'recall_entries_ad', 'recall_entries_au')) FROM sqlite_master`,
 	).Scan(&index, &triggers))
@@ -101,7 +101,7 @@ func TestRecallFallbackExcludesLookalikesFromBoundedCandidates(t *testing.T) {
 					}
 					_, err := d.InsertRecallEntry(t.Context(), entry)
 					require.NoError(t, err)
-					_, err = d.getWriter().ExecContext(t.Context(),
+					_, err = d.Writer().ExecContext(t.Context(),
 						"UPDATE recall_entries SET updated_at = ? WHERE id = ?",
 						item.updatedAt, item.id)
 					require.NoError(t, err)
@@ -167,10 +167,10 @@ func dropRecallFTS(t *testing.T, d *DB, index string) {
 		triggerPrefix = "recall_evidence"
 	}
 	for _, suffix := range []string{"ai", "ad", "au"} {
-		_, err := d.getWriter().ExecContext(t.Context(), "DROP TRIGGER IF EXISTS "+triggerPrefix+"_"+suffix)
+		_, err := d.Writer().ExecContext(t.Context(), "DROP TRIGGER IF EXISTS "+triggerPrefix+"_"+suffix)
 		require.NoError(t, err)
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), "DROP TABLE IF EXISTS "+table)
+	_, err := d.Writer().ExecContext(t.Context(), "DROP TABLE IF EXISTS "+table)
 	require.NoError(t, err)
 }
 
@@ -181,6 +181,6 @@ func leaveRecallFTSUnfilled(t *testing.T, d *DB, index string) {
 	if index == "evidence" {
 		ddl = recallEvidenceFTS
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), ddl)
+	_, err := d.Writer().ExecContext(t.Context(), ddl)
 	require.NoError(t, err)
 }

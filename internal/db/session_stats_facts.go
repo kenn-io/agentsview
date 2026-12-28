@@ -131,7 +131,7 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 	if memo != nil {
 		generation = memo.Generation()
 	}
-	conn, err := db.getReader().Conn(ctx)
+	conn, err := db.Reader().Conn(ctx)
 	if err != nil {
 		return nil, nil, nil, err
 	}

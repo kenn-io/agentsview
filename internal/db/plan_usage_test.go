@@ -89,7 +89,7 @@ func TestPlanUsageBumpsLocalModified(t *testing.T) {
 	insertSession(t, d, "codex-cloud:thread-a", "proj")
 	const old = "2000-01-01T00:00:00.000Z"
 	setOld := func() {
-		_, err := d.getWriter().Exec(ctx,
+		_, err := d.Writer().Exec(ctx,
 			"UPDATE sessions SET local_modified_at = ? WHERE id = ?", old, "codex-cloud:thread-a")
 		require.NoError(t, err)
 	}
@@ -162,10 +162,10 @@ func TestPlanUsageWrittenByBatchAndRemovedWithSession(t *testing.T) {
 	assert.Nil(t, got, "a full write without plan usage clears the old row")
 
 	require.NoError(t, d.ReplaceSessionPlanUsage(ctx, session.ID, rootPlanUsage()))
-	_, err = d.getWriter().Exec(ctx, "DELETE FROM sessions WHERE id = ?", session.ID)
+	_, err = d.Writer().Exec(ctx, "DELETE FROM sessions WHERE id = ?", session.ID)
 	require.NoError(t, err)
 	var rows int
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		"SELECT count(*) FROM session_plan_usage").Scan(&rows))
 	assert.Zero(t, rows, "deleting the session deletes its row")
 }

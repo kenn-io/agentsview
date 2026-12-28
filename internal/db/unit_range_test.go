@@ -35,7 +35,7 @@ func asSystem(m Message) Message {
 func messageIsSidechain(t *testing.T, d *DB, sessionID string, ordinal int) bool {
 	t.Helper()
 	var sidechain bool
-	err := d.getReader().QueryRowContext(t.Context(),
+	err := d.Reader().QueryRowContext(t.Context(),
 		"SELECT is_sidechain FROM messages WHERE session_id = ? AND ordinal = ?",
 		sessionID, ordinal).Scan(&sidechain)
 	require.NoError(t, err)

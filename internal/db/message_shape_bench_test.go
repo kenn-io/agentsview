@@ -42,7 +42,7 @@ func seedMessageShapeBenchmark(b *testing.B) *DB {
 		FROM sessions s CROSS JOIN n`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(ctx, stmt)
+		_, err := d.Writer().Exec(ctx, stmt)
 		require.NoError(b, err)
 	}
 	return d

@@ -47,7 +47,7 @@ func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
 	var start, cwd string
-	require.NoError(t, migrated.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id = 'existing'`).Scan(&start, &cwd))
+	require.NoError(t, migrated.Reader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id = 'existing'`).Scan(&start, &cwd))
 	assert.Empty(t, start)
 	assert.Equal(t, "/work/later", cwd)
 }
@@ -775,7 +775,7 @@ func TestOpenDataVersionBump_PreservesData(t *testing.T) {
 	// user_version must stay stale — it is only bumped
 	// after a successful ResyncAll, not at Open() time.
 	var ver int
-	err = d2.getReader().QueryRow(t.Context(),
+	err = d2.Reader().QueryRow(t.Context(),
 		"PRAGMA user_version",
 	).Scan(&ver)
 	requireNoError(t, err, "read version")
@@ -860,7 +860,7 @@ func TestMigration_ResultContentColumn(t *testing.T) {
 	defer d2.Close()
 
 	// Verify column exists.
-	err = d2.getReader().QueryRow(t.Context(),
+	err = d2.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM pragma_table_info('tool_calls')`+
 			` WHERE name = 'result_content'`,
 	).Scan(&count)
@@ -1041,7 +1041,7 @@ func TestMigration_ToolResultEventsTable(t *testing.T) {
 	require.True(t, d2.NeedsResync(),
 		"expected NeedsResync()=true after data version bump")
 
-	err = d2.getReader().QueryRow(t.Context(),
+	err = d2.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM sqlite_master
 		 WHERE type = 'table' AND name = 'tool_result_events'`,
 	).Scan(&count)
@@ -1154,7 +1154,7 @@ func TestOpenRejectsNewerDataVersion(t *testing.T) {
 	// Simulate a newer build by setting user_version higher
 	// than our dataVersion.
 	futureVersion := dataVersion + 10
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		fmt.Sprintf("PRAGMA user_version = %d", futureVersion),
 	)
 	requireNoError(t, err, "set future version")
@@ -1422,7 +1422,7 @@ func TestUpsertSessionRefreshesParserParentSessionID(t *testing.T) {
 	assertParserParent := func(want string) {
 		t.Helper()
 		var got sql.NullString
-		err := d.getReader().QueryRow(t.Context(),
+		err := d.Reader().QueryRow(t.Context(),
 			`SELECT parser_parent_session_id FROM sessions WHERE id = ?`,
 			"kid",
 		).Scan(&got)
@@ -3714,7 +3714,7 @@ func TestMigrationRace(t *testing.T) {
 	requireNoError(t, err, "re-open")
 	defer dbCheck.Close()
 
-	_, err = dbCheck.getWriter().Exec(t.Context(),
+	_, err = dbCheck.Writer().Exec(t.Context(),
 		"SELECT parent_session_id FROM sessions LIMIT 1",
 	)
 	assert.NoError(t, err, "parent_session_id column missing")
@@ -4962,7 +4962,7 @@ func TestBackfillToolCallAgentStateTracksFirstAndLatest(t *testing.T) {
 		}},
 	})
 
-	tx, err := d.getWriter().BeginTx(t.Context(), nil)
+	tx, err := d.Writer().BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	for i, content := range []string{"old", "mid", "new"} {
@@ -4993,9 +4993,9 @@ func TestBackfillToolCallAgentStateTracksFirstAndLatest(t *testing.T) {
 		  AND agent_id = 'agent-a'`,
 		"s1", 0, 0,
 	).Scan(&first, &latest))
-	_, err = d.getWriter().Exec(t.Context(), "UPDATE tool_call_occurrence_agent_state SET latest_evidence_event_index=-1 WHERE session_id='s1'")
+	_, err = d.Writer().Exec(t.Context(), "UPDATE tool_call_occurrence_agent_state SET latest_evidence_event_index=-1 WHERE session_id='s1'")
 	require.NoError(t, err)
-	tx, err = d.getWriter().Begin(t.Context())
+	tx, err = d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, ensureToolCallAgentStateTx(t.Context(), tx, "s1", ToolCallPosition{}))
 	require.NoError(t, tx.Commit())
@@ -5102,7 +5102,7 @@ func TestFTSBackfill(t *testing.T) {
 	d1, err := Open(t.Context(), path)
 	requireNoError(t, err, "Open 1")
 	// Use writer directly to ensure it happens
-	w := d1.getWriter()
+	w := d1.Writer()
 	_, err = w.Exec(t.Context(), "DROP TABLE IF EXISTS messages_fts")
 	require.NoError(t, err, "dropping fts")
 	// Also drop triggers, otherwise inserts will fail
@@ -5139,7 +5139,7 @@ func TestCheckFTSModuleLoadsDoesNotReadContent(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
-	w := d.getWriter()
+	w := d.Writer()
 	// Make any content scan fail, while leaving the FTS index available.
 	_, err := w.Exec(t.Context(), `DROP VIEW message_search_content;
 		CREATE VIEW message_search_content AS SELECT * FROM missing_content`)
@@ -5193,7 +5193,7 @@ func TestOpenConfiguresWALJournalSizeLimit(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
 	var got int64
-	err = d.getWriter().QueryRow(t.Context(), "PRAGMA journal_size_limit").Scan(&got)
+	err = d.Writer().QueryRow(t.Context(), "PRAGMA journal_size_limit").Scan(&got)
 	requireNoError(t, err, "PRAGMA journal_size_limit")
 	assert.Equal(t, int64(walJournalSizeLimitBytes), got)
 }
@@ -5205,7 +5205,7 @@ func TestCanceledWriterShrinksReusedWAL(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
-	w := d.getWriter()
+	w := d.Writer()
 	_, err = w.Exec(t.Context(), "PRAGMA wal_autocheckpoint=0")
 	require.NoError(t, err)
 	_, err = w.Exec(t.Context(), "CREATE TABLE wal_size_test (data BLOB)")
@@ -5229,7 +5229,7 @@ func TestCanceledWriterShrinksReusedWAL(t *testing.T) {
 func cancelWriterTransaction(t *testing.T, d *DB) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	tx, err := d.getWriter().BeginTx(ctx, nil)
+	tx, err := d.Writer().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	_, err = tx.ExecContext(ctx, "CREATE TEMP TABLE canceled_write_test (value INTEGER)")
 	require.NoError(t, err)
@@ -5244,7 +5244,7 @@ func TestCheckpointWALTruncate(t *testing.T) {
 	requireNoError(t, err, "Open")
 	defer d.Close()
 
-	_, err = d.getWriter().Exec(t.Context(), `PRAGMA wal_autocheckpoint=0`)
+	_, err = d.Writer().Exec(t.Context(), `PRAGMA wal_autocheckpoint=0`)
 	requireNoError(t, err, "disable wal autocheckpoint")
 
 	for i := range 100 {
@@ -5540,9 +5540,9 @@ func TestRepeatedReopenBoundsRetiredPools(t *testing.T) {
 
 	// After 20 reopens the retired slice should hold at most
 	// the last pair (2 entries), not 40.
-	d.mu.Lock()
+	d.Mu.Lock()
 	n := len(d.retired)
-	d.mu.Unlock()
+	d.Mu.Unlock()
 	assert.LessOrEqual(t, n, 2,
 		"retired pool count = %d, want <= 2", n)
 
@@ -5565,7 +5565,7 @@ func TestCloseConnectionsBlocksConcurrentReopen(t *testing.T) {
 	go func() { closeDone <- d.CloseConnections(t.Context()) }()
 
 	// Once new reads fail fast the pools are closed, so
-	// CloseConnections holds db.mu and is draining the open rows.
+	// CloseConnections holds db.Mu and is draining the open rows.
 	require.Eventually(t, func() bool {
 		probe, err := d.Reader().Query(t.Context(), "SELECT 1")
 		if err != nil {
@@ -5718,9 +5718,9 @@ func TestWithArchiveSwapDoesNotDeadlockPreviewOrWriteLockedReaders(t *testing.T)
 		previewDone <- previewResult{preview: p, err: err}
 	}()
 
-	// InsertMissingModelPricing acquires db.mu and reads via db.getReader();
-	// because WithArchiveSwap holds db.mu for the entire paused window, it
-	// blocks on db.mu rather than entering paused reads while holding db.mu.
+	// InsertMissingModelPricing acquires db.Mu and reads via db.Reader();
+	// because WithArchiveSwap holds db.Mu for the entire paused window, it
+	// blocks on db.Mu rather than entering paused reads while holding db.Mu.
 	pricingDone := make(chan error, 1)
 	go func() {
 		pricingDone <- d.InsertMissingModelPricing(ctx, []ModelPricing{{
@@ -5732,7 +5732,7 @@ func TestWithArchiveSwapDoesNotDeadlockPreviewOrWriteLockedReaders(t *testing.T)
 	case res := <-previewDone:
 		require.Failf(t, "preview returned while swap paused reads", "preview=%+v err=%v", res.preview, res.err)
 	case err := <-pricingDone:
-		require.Failf(t, "write-locked reader returned while swap held db.mu", "err=%v", err)
+		require.Failf(t, "write-locked reader returned while swap held db.Mu", "err=%v", err)
 	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; concurrent preview and write-locked reader must wait without returning early or deadlocking
 	}
 
@@ -5767,7 +5767,7 @@ func TestCloseWriterWaitsForInFlightWriterQuery(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
-	rows, err := d.getWriter().Query(t.Context(), "SELECT id FROM sessions")
+	rows, err := d.Writer().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
 	defer rows.Close()
 
@@ -5808,7 +5808,7 @@ func TestCloseWriterDrainTimeoutIsAnError(t *testing.T) {
 	closeDrainTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { closeDrainTimeout = prev })
 
-	rows, err := d.getWriter().Query(t.Context(), "SELECT id FROM sessions")
+	rows, err := d.Writer().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
 	defer rows.Close()
 
@@ -5848,7 +5848,7 @@ func TestReopenWriterAfterFailedCloseRestoresWrites(t *testing.T) {
 	closeDrainTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { closeDrainTimeout = prev })
 
-	rows, err := d.getWriter().Query(t.Context(), "SELECT id FROM sessions")
+	rows, err := d.Writer().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
 	defer rows.Close()
 
@@ -5918,7 +5918,7 @@ func TestCloseDrainsUndrainedPoolsBeforeSuccess(t *testing.T) {
 	closeDrainTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { closeDrainTimeout = prev })
 
-	rows, err := d.getWriter().Query(t.Context(), "SELECT id FROM sessions")
+	rows, err := d.Writer().Query(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err, "Query")
 	defer rows.Close()
 
@@ -6053,7 +6053,7 @@ func TestInsertSessionIfAbsentRejectsTrashedSession(t *testing.T) {
 
 	// The session stays trashed; the placeholder did not resurrect it.
 	var deletedAt sql.NullString
-	require.NoError(t, d.getWriter().QueryRowContext(
+	require.NoError(t, d.Writer().QueryRowContext(
 		ctx, "SELECT deleted_at FROM sessions WHERE id = ?", "s1",
 	).Scan(&deletedAt))
 	assert.True(t, deletedAt.Valid, "session remains soft-deleted")
@@ -6288,13 +6288,13 @@ func TestCopyOrphanedDataFrom(t *testing.T) {
 		asstMsg("s1", 1, "reply from s1"),
 		userMsg("s2", 0, "hello from s2"),
 	)
-	_, err := srcDB.getWriter().Exec(t.Context(),
+	_, err := srcDB.Writer().Exec(t.Context(),
 		`UPDATE sessions SET transcript_revision = '7' WHERE id = 's2'`,
 	)
 	requireNoError(t, err, "set orphan transcript revision")
 	// Insert tool_calls for s1 via raw SQL since
 	// insertToolCallsTx is unexported.
-	_, err = srcDB.getWriter().Exec(t.Context(), `
+	_, err = srcDB.Writer().Exec(t.Context(), `
 		INSERT INTO tool_calls
 			(message_id, session_id, tool_name, category)
 		SELECT id, session_id, 'Read', 'file'
@@ -6348,7 +6348,7 @@ func TestCopyOrphanedDataFrom(t *testing.T) {
 	// dst, so it's not orphaned). Only verify s2's tool_calls
 	// aren't present (s2 had no tool_calls on ordinal 0).
 	var tcCount int
-	err = dstDB.getReader().QueryRow(ctx,
+	err = dstDB.Reader().QueryRow(ctx,
 		"SELECT count(*) FROM tool_calls "+
 			"WHERE session_id = 's2'",
 	).Scan(&tcCount)
@@ -6378,7 +6378,7 @@ func TestCopyOrphanedDataFrom_DuplicateSourceUUIDKeepsOnePin(t *testing.T) {
 		},
 	)
 	var pinnedMessageID int64
-	require.NoError(t, srcDB.getReader().QueryRow(ctx, `
+	require.NoError(t, srcDB.Reader().QueryRow(ctx, `
 		SELECT id FROM messages
 		WHERE session_id = 'orphan' AND ordinal = 0`,
 	).Scan(&pinnedMessageID), "resolve pinned source message")
@@ -6513,11 +6513,11 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 		asstMsg("claude-identity-changed", 0, "same response"),
 		asstMsg("source-identity-changed", 0, "same response"),
 	)
-	_, err := srcDB.getWriter().Exec(t.Context(), `
+	_, err := srcDB.Writer().Exec(t.Context(), `
 		UPDATE messages SET is_system = 1
 		WHERE session_id = 'subtype-changed'`)
 	requireNoError(t, err, "mark source system message")
-	_, err = srcDB.getWriter().Exec(t.Context(), `
+	_, err = srcDB.Writer().Exec(t.Context(), `
 		UPDATE messages SET token_usage = '{"input_tokens":10}'
 		WHERE session_id = 'usage-changed';
 		UPDATE messages
@@ -6526,13 +6526,13 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 		UPDATE messages SET source_uuid = 'source-old'
 		WHERE session_id = 'source-identity-changed'`)
 	requireNoError(t, err, "seed source usage identities")
-	_, err = srcDB.getWriter().Exec(t.Context(), `
+	_, err = srcDB.Writer().Exec(t.Context(), `
 		INSERT INTO tool_calls
 			(message_id, session_id, tool_name, category, input_json, call_index)
 		SELECT id, session_id, 'Read', 'file', '{"path":"old"}', 0
 		FROM messages WHERE session_id = 'tool-changed'`)
 	requireNoError(t, err, "insert source tool call")
-	_, err = srcDB.getWriter().Exec(t.Context(),
+	_, err = srcDB.Writer().Exec(t.Context(),
 		`UPDATE sessions SET transcript_revision = '7'`,
 	)
 	requireNoError(t, err, "set source transcript revisions")
@@ -6554,7 +6554,7 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 		asstMsg("claude-identity-changed", 0, "same response"),
 		asstMsg("source-identity-changed", 0, "same response"),
 	)
-	_, err = dstDB.getWriter().Exec(t.Context(), `
+	_, err = dstDB.Writer().Exec(t.Context(), `
 		UPDATE messages
 		SET is_compact_boundary = 1
 		WHERE session_id = 'compact-changed';
@@ -6569,7 +6569,7 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 		UPDATE messages SET source_uuid = 'source-new'
 		WHERE session_id = 'source-identity-changed'`)
 	requireNoError(t, err, "change destination display fields")
-	_, err = dstDB.getWriter().Exec(t.Context(), `
+	_, err = dstDB.Writer().Exec(t.Context(), `
 		INSERT INTO tool_calls
 			(message_id, session_id, tool_name, category, input_json, call_index)
 		SELECT id, session_id, 'Read', 'file', '{"path":"new"}', 0
@@ -6623,7 +6623,7 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		userMsg("tool-call", 0, "hello"),
 		asstMsg("tool-call", 1, "used a tool"),
 	)
-	_, err := srcDB.getWriter().Exec(t.Context(), `
+	_, err := srcDB.Writer().Exec(t.Context(), `
 		INSERT INTO tool_calls
 			(message_id, session_id, tool_name, category,
 			 tool_use_id)
@@ -6639,7 +6639,7 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		userMsg("tool-result", 0, "hello"),
 		asstMsg("tool-result", 1, "waited on child"),
 	)
-	_, err = srcDB.getWriter().Exec(t.Context(), `
+	_, err = srcDB.Writer().Exec(t.Context(), `
 		INSERT INTO tool_calls
 			(message_id, session_id, tool_name, category,
 			 tool_use_id, result_content_length, result_content)
@@ -6649,7 +6649,7 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		WHERE session_id = 'tool-result' AND ordinal = 1`,
 	)
 	requireNoError(t, err, "insert tool_call")
-	_, err = srcDB.getWriter().Exec(t.Context(), `
+	_, err = srcDB.Writer().Exec(t.Context(), `
 		INSERT INTO tool_result_events
 			(session_id, tool_call_message_ordinal, call_index,
 			 tool_use_id, agent_id, subagent_session_id,
@@ -6694,7 +6694,7 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		userMsg("file-call", 0, "hello"),
 		asstMsg("file-call", 1, "used a tool"),
 	)
-	_, err = srcDB.getWriter().Exec(t.Context(), `
+	_, err = srcDB.Writer().Exec(t.Context(), `
 		INSERT INTO tool_calls
 			(message_id, session_id, tool_name, category,
 			 tool_use_id, input_json, file_path, call_index)
@@ -6723,7 +6723,7 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 	t.Run("tool call message mapping", func(t *testing.T) {
 		var toolName, toolUseID string
 		var msgID int
-		err := dstDB.getReader().QueryRow(ctx, `
+		err := dstDB.Reader().QueryRow(ctx, `
 			SELECT tc.message_id, tc.tool_name, tc.tool_use_id
 			FROM tool_calls tc
 			WHERE tc.session_id = 'tool-call'`,
@@ -6733,7 +6733,7 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		assert.Equal(t, "tu_123", toolUseID, "tool_use_id")
 
 		var ordinal int
-		err = dstDB.getReader().QueryRow(ctx,
+		err = dstDB.Reader().QueryRow(ctx,
 			"SELECT ordinal FROM messages WHERE id = ?", msgID,
 		).Scan(&ordinal)
 		requireNoError(t, err, "verify FK")
@@ -6805,7 +6805,7 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 	t.Run("tool call file path and call index", func(t *testing.T) {
 		var fp sql.NullString
 		var ci int
-		require.NoError(t, dstDB.getReader().QueryRow(ctx, `
+		require.NoError(t, dstDB.Reader().QueryRow(ctx, `
 			SELECT file_path, call_index FROM tool_calls
 			WHERE session_id = 'file-call' AND tool_use_id = 'tu_fp1'`,
 		).Scan(&fp, &ci))
@@ -6813,7 +6813,7 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		assert.Equal(t, "/repo/main.go", fp.String, "file_path value")
 		assert.Equal(t, 0, ci, "call_index value")
 
-		require.NoError(t, dstDB.getReader().QueryRow(ctx, `
+		require.NoError(t, dstDB.Reader().QueryRow(ctx, `
 			SELECT file_path, call_index FROM tool_calls
 			WHERE session_id = 'file-call' AND tool_use_id = 'tu_fp2'`,
 		).Scan(&fp, &ci))
@@ -6859,7 +6859,7 @@ func TestCopyTrashedDataFromPreservesPins(t *testing.T) {
 	require.Equal(t, note, *pins[0].Note, "pin note")
 
 	var messageContent string
-	requireNoError(t, dstDB.getReader().QueryRow(ctx,
+	requireNoError(t, dstDB.Reader().QueryRow(ctx,
 		"SELECT content FROM messages WHERE id = ?",
 		pins[0].MessageID,
 	).Scan(&messageContent), "query pinned message")
@@ -7596,7 +7596,7 @@ func TestCopySessionMetadataFrom(t *testing.T) {
 	require.NoError(t, err, "PinMessage in src: id=%d", pinID)
 	require.NotZero(t, pinID, "PinMessage in src returned id=0")
 	// Star the session.
-	_, err = srcDB.getWriter().Exec(ctx,
+	_, err = srcDB.Writer().Exec(ctx,
 		"INSERT INTO starred_sessions (session_id) VALUES (?)", "s1",
 	)
 	require.NoError(t, err, "star session in src")
@@ -7621,7 +7621,7 @@ func TestCopySessionMetadataFrom(t *testing.T) {
 	requireNoError(t, err, "ListPins before")
 	assert.Empty(t, pins, "pins before")
 	var starCount int
-	requireNoError(t, dstDB.getReader().QueryRow(ctx,
+	requireNoError(t, dstDB.Reader().QueryRow(ctx,
 		"SELECT count(*) FROM starred_sessions WHERE session_id = ?", "s1",
 	).Scan(&starCount), "count stars before")
 	assert.Equal(t, 0, starCount, "stars before")
@@ -7643,7 +7643,7 @@ func TestCopySessionMetadataFrom(t *testing.T) {
 	requireNoError(t, err, "ListPins after")
 	require.Len(t, pins, 1, "pins after =")
 	assert.Equal(t, 1, pins[0].Ordinal, "pin ordinal")
-	requireNoError(t, dstDB.getReader().QueryRow(ctx,
+	requireNoError(t, dstDB.Reader().QueryRow(ctx,
 		"SELECT count(*) FROM starred_sessions WHERE session_id = ?", "s1",
 	).Scan(&starCount), "count stars after")
 	assert.Equal(t, 1, starCount, "stars after")
@@ -7692,7 +7692,7 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 			pinID, err := src.PinMessage(ctx, thread, oldMessages[1].ID, &note)
 			require.NoError(t, err)
 			require.NotZero(t, pinID)
-			_, err = src.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", tt.version))
+			_, err = src.Writer().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", tt.version))
 			require.NoError(t, err)
 			require.NoError(t, src.Close())
 
@@ -7828,7 +7828,7 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 		"dup-keep", "dup-changed", "dup-shifted",
 	} {
 		var msgID int64
-		require.NoError(t, srcDB.getReader().QueryRow(ctx,
+		require.NoError(t, srcDB.Reader().QueryRow(ctx,
 			"SELECT id FROM messages WHERE session_id = ? AND ordinal = 1",
 			sessionID,
 		).Scan(&msgID), "resolve %s ordinal 1", sessionID)
@@ -7908,7 +7908,7 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 		},
 	)
 	var msgID int64
-	require.NoError(t, srcDB.getReader().QueryRow(ctx,
+	require.NoError(t, srcDB.Reader().QueryRow(ctx,
 		"SELECT id FROM messages WHERE session_id = 's1' AND ordinal = 2",
 	).Scan(&msgID), "resolve pinned reply")
 	pinID, err := srcDB.PinMessage(ctx, "s1", msgID, nil)
@@ -7989,7 +7989,7 @@ func checkLostPinInTrash(t *testing.T, agent string, version int, replacement st
 	note := "Check this explanation"
 	_, err = src.PinMessage(ctx, id, msgs[2].ID, &note)
 	require.NoError(t, err)
-	_, err = src.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
+	_, err = src.Writer().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
 	require.NoError(t, err)
 	err = src.SetSessionDataVersion(ctx, id, version)
 	require.NoError(t, err)
@@ -7997,7 +7997,7 @@ func checkLostPinInTrash(t *testing.T, agent string, version int, replacement st
 	require.NoError(t, dst.CopySessionMetadataFrom(ctx, src.Path()))
 
 	var content, savedNote string
-	require.NoError(t, dst.getReader().QueryRow(ctx, `
+	require.NoError(t, dst.Reader().QueryRow(ctx, `
 		SELECT m.content, p.note FROM sessions s
 		JOIN pinned_messages p ON p.session_id = s.id
 		JOIN messages m ON m.id = p.message_id AND m.session_id = s.id
@@ -8029,7 +8029,7 @@ func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
 	)
 	for _, ordinal := range []int{1, 2} {
 		var msgID int64
-		require.NoError(t, srcDB.getReader().QueryRow(ctx,
+		require.NoError(t, srcDB.Reader().QueryRow(ctx,
 			"SELECT id FROM messages WHERE session_id = 's1' AND ordinal = ?",
 			ordinal,
 		).Scan(&msgID), "resolve s1 message id")
@@ -8047,7 +8047,7 @@ func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
 	pinByOrdinal := func(d *DB, sessionID string, ordinal int) {
 		t.Helper()
 		var msgID int64
-		require.NoError(t, d.getReader().QueryRow(ctx,
+		require.NoError(t, d.Reader().QueryRow(ctx,
 			"SELECT id FROM messages WHERE session_id = ? AND ordinal = ?",
 			sessionID, ordinal,
 		).Scan(&msgID), "resolve %s ordinal %d", sessionID, ordinal)
@@ -8703,7 +8703,7 @@ CREATE TABLE IF NOT EXISTS insights (
 	defer d.Close()
 
 	var coordinate int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT latest_evidence_event_index FROM tool_call_occurrence_agent_state WHERE session_id='keep-me'").Scan(&coordinate))
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT latest_evidence_event_index FROM tool_call_occurrence_agent_state WHERE session_id='keep-me'").Scan(&coordinate))
 	assert.Equal(t, -1, coordinate)
 	// Session data must survive.
 	ctx := t.Context()
@@ -8714,11 +8714,11 @@ CREATE TABLE IF NOT EXISTS insights (
 	assert.Equal(t, 3, s.MessageCount, "message_count")
 
 	// New columns must exist and be usable.
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET display_name = 'test' WHERE id = 'keep-me'",
 	)
 	requireNoError(t, err, "writing display_name")
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET deleted_at = '2024-01-01' WHERE id = 'keep-me'",
 	)
 	requireNoError(t, err, "writing deleted_at")
@@ -8865,7 +8865,7 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 
 	d, err := Open(t.Context(), path)
 	requireNoError(t, err, "Open initial")
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO sessions (
 			id, project, machine, agent, message_count,
 			total_output_tokens, peak_context_tokens,
@@ -8875,7 +8875,7 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 		0, 0, false, false,
 	)
 	requireNoError(t, err, "insert session")
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO messages (
 			session_id, ordinal, role, content, timestamp,
 			token_usage, context_tokens, output_tokens,
@@ -8891,13 +8891,13 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 	// mirrored by the push targets but are not sync_marker signals, so the
 	// repair must bump local_modified_at for the repaired rows to re-enter
 	// the incremental push window.
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
 			local_modified_at = '2026-07-01T10:00:00.000Z'
 		 WHERE id = 'current'`,
 	)
 	requireNoError(t, err, "backdate session")
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`DELETE FROM stats WHERE key = ?`,
 		tokenCoverageRepairStatsKey,
 	)
@@ -8925,12 +8925,12 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 	assert.True(t, msgs[0].HasOutputTokens,
 		"HasOutputTokens = false, want true")
 	var marker string
-	requireNoError(t, d.getReader().QueryRowContext(ctx,
+	requireNoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT sync_marker FROM sessions WHERE id = 'current'`).Scan(&marker),
 		"read sync_marker after repair")
 	assert.Greater(t, marker, "2026-07-01T10:00:00.000Z",
 		"the coverage repair must advance sync_marker so push targets re-select the row")
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`UPDATE sessions
 		 SET has_total_output_tokens = 0,
 		     has_peak_context_tokens = 0
@@ -8938,7 +8938,7 @@ func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
 		"current",
 	)
 	requireNoError(t, err, "reset session flags")
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`UPDATE messages
 		 SET has_context_tokens = 0,
 		     has_output_tokens = 0
@@ -8975,14 +8975,14 @@ func TestBackfillMessageTokenCoverageSkipsRowsWithoutTokenSignals(
 ) {
 	d := testDB(t)
 
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`INSERT INTO sessions (
 			id, project, machine, agent, message_count
 		) VALUES (?, ?, ?, ?, ?)`,
 		"no-signal", "proj", "local", "claude", 1,
 	)
 	requireNoError(t, err, "insert session")
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO messages (
 			session_id, ordinal, role, content, timestamp,
 			token_usage, context_tokens, output_tokens,
@@ -8994,7 +8994,7 @@ func TestBackfillMessageTokenCoverageSkipsRowsWithoutTokenSignals(
 	requireNoError(t, err, "insert message")
 
 	candidates, err := d.messageTokenCoverageBackfillCandidatesLocked(t.Context(),
-		d.getWriter(),
+		d.Writer(),
 	)
 	requireNoError(t, err, "messageTokenCoverageBackfillCandidatesLocked")
 	require.Empty(t, candidates, "candidate count =")
@@ -9010,7 +9010,7 @@ func TestOpenBackfillSessionTokenCoverageSkipsMessageScanWithoutCandidates(
 	requireNoError(t, err, "Open")
 	defer d.Close()
 
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO sessions (
 			id, project, machine, agent, message_count,
 			has_total_output_tokens, has_peak_context_tokens
@@ -9019,7 +9019,7 @@ func TestOpenBackfillSessionTokenCoverageSkipsMessageScanWithoutCandidates(
 	)
 	requireNoError(t, err, "insert session")
 
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO messages (
 			session_id, ordinal, role, content,
 			has_context_tokens, has_output_tokens
@@ -9029,7 +9029,7 @@ func TestOpenBackfillSessionTokenCoverageSkipsMessageScanWithoutCandidates(
 	requireNoError(t, err, "insert message")
 
 	updates, err := d.backfillSessionTokenCoverageLocked(t.Context(),
-		d.getWriter(),
+		d.Writer(),
 	)
 	requireNoError(t, err, "backfillSessionTokenCoverageLocked")
 	require.Equal(t, 0, updates, "updates")
@@ -9115,7 +9115,7 @@ func TestGetSessionForIncremental(t *testing.T) {
 
 	t.Run("legacy_false_flags_repaired", func(t *testing.T) {
 		path := "/tmp/sessions/legacy-flags.jsonl"
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			`INSERT INTO sessions (
 				id, project, machine, agent,
 				message_count, user_message_count,
@@ -9519,7 +9519,7 @@ func TestIncrementalWriteAtomicityRollsBackMessages(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "atomic-target", "proj")
 
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		CREATE TRIGGER sessions_incremental_atomicity_abort
 		BEFORE UPDATE ON sessions
 		WHEN NEW.id = 'atomic-target'
@@ -9586,7 +9586,7 @@ func TestListSessionsModifiedBetween(t *testing.T) {
 
 	// Backdate created_at for deterministic test results.
 	for _, s := range sessions {
-		_, err := d.getWriter().Exec(ctx,
+		_, err := d.Writer().Exec(ctx,
 			"UPDATE sessions SET created_at = ? WHERE id = ?",
 			s.CreatedAt, s.ID,
 		)
@@ -9904,7 +9904,7 @@ func TestListSessionsModifiedBetween_ProjectFilter(t *testing.T) {
 			"upsert %s", s.ID)
 	}
 	for _, s := range sessions {
-		_, err := d.getWriter().Exec(ctx,
+		_, err := d.Writer().Exec(ctx,
 			"UPDATE sessions SET created_at = ? WHERE id = ?",
 			s.CreatedAt, s.ID,
 		)
@@ -10026,14 +10026,14 @@ func TestMigration_TerminationStatusColumn(t *testing.T) {
 	defer d2.Close()
 
 	// Column and index restored, row preserved.
-	err = d2.getReader().QueryRow(t.Context(),
+	err = d2.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM pragma_table_info('sessions')
 		 WHERE name = 'termination_status'`,
 	).Scan(&count)
 	requireNoError(t, err, "verify column added")
 	require.Equal(t, 1, count,
 		"expected termination_status column after migration")
-	err = d2.getReader().QueryRow(t.Context(),
+	err = d2.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM sqlite_master
 		 WHERE type='index' AND name='idx_sessions_termination_status'`,
 	).Scan(&count)
@@ -10540,7 +10540,7 @@ func seedSessionWithMessage(t *testing.T, d *DB, sessionID string) {
 // inserts after Open.
 func clearToolCallFieldBackfillSentinel(t *testing.T, d *DB) {
 	t.Helper()
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`DELETE FROM stats WHERE key = ?`, toolCallFieldBackfillStatsKey)
 	require.NoError(t, err, "clear tool_call backfill sentinel")
 }
@@ -10554,7 +10554,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	seedSessionWithMessage(t, d, "unchanged")
 	seedSessionWithMessage(t, d, "literal")
 	const literal = `{"Path":"\"a.go\""}`
-	_, updateErr := d.getWriter().Exec(ctx, "UPDATE sessions SET agent='antigravity' WHERE id='archive'")
+	_, updateErr := d.Writer().Exec(ctx, "UPDATE sessions SET agent='antigravity' WHERE id='archive'")
 	require.NoError(t, updateErr)
 	cases := []struct {
 		category             string
@@ -10580,7 +10580,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 		{"Read", `{}`, "", ""},
 		{"Read", nil, nil, nil},
 	}
-	w := d.getWriter()
+	w := d.Writer()
 	for i, tc := range cases {
 		session := "archive"
 		if tc.input == literal {
@@ -10605,7 +10605,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	checkMarker := func(d *DB, key string) {
 		t.Helper()
 		var value int
-		require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, key).Scan(&value))
+		require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, key).Scan(&value))
 		require.Equal(t, 1, value)
 	}
 	checkMarker(d, toolCallFieldBackfillStatsKey)
@@ -10622,7 +10622,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	checkMarker(d, toolCallReadFilePathBackfillStatsKey)
 	for _, id := range []string{"archive", "literal", "unchanged"} {
 		var local, marker string
-		require.NoError(t, d.getReader().QueryRowContext(ctx,
+		require.NoError(t, d.Reader().QueryRowContext(ctx,
 			`SELECT local_modified_at, sync_marker FROM sessions WHERE id = ?`, id).Scan(&local, &marker))
 		if id != "unchanged" {
 			assert.Greater(t, local, modified)
@@ -10638,16 +10638,16 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	assert.ElementsMatch(t, []string{"archive", "literal"}, []string{selected[0].ID, selected[1].ID})
 	for i, tc := range cases {
 		var got any
-		require.NoError(t, d.getReader().QueryRowContext(ctx,
+		require.NoError(t, d.Reader().QueryRowContext(ctx,
 			`SELECT file_path FROM tool_calls WHERE call_index = ?`, i).Scan(&got))
 		assert.Equal(t, tc.want, got, "case %d", i)
 	}
 	// A newly missing path would be repaired if the next Open reran the scan.
-	_, err = d.getWriter().Exec(ctx, `UPDATE tool_calls SET file_path = NULL WHERE call_index = 0`)
+	_, err = d.Writer().Exec(ctx, `UPDATE tool_calls SET file_path = NULL WHERE call_index = 0`)
 	require.NoError(t, err)
 	d = reopen(d)
 	var missing bool
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT file_path IS NULL FROM tool_calls WHERE call_index = 0`).Scan(&missing))
 	assert.True(t, missing)
 }
@@ -10659,11 +10659,11 @@ func TestBackfillToolCallFields(t *testing.T) {
 	seedSessionWithMessage(t, d, "sess-bf") // message id = 1
 
 	var msgID int64
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT id FROM messages WHERE session_id = 'sess-bf' AND ordinal = 0`,
 	).Scan(&msgID))
 
-	w := d.getWriter()
+	w := d.Writer()
 	_, err := w.Exec(ctx, `INSERT INTO tool_calls
 		(message_id, session_id, tool_name, category, tool_use_id, input_json,
 		 file_path, call_index)
@@ -10715,11 +10715,11 @@ func TestBackfillToolCallFieldsRunsOnce(t *testing.T) {
 	seedSessionWithMessage(t, d, "sess-once")
 
 	var msgID int64
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT id FROM messages WHERE session_id = 'sess-once' AND ordinal = 0`,
 	).Scan(&msgID))
 
-	w := d.getWriter()
+	w := d.Writer()
 	insertNullEdit := func(toolUseID, inputJSON string) {
 		t.Helper()
 		_, err := w.Exec(ctx, `INSERT INTO tool_calls
@@ -10818,7 +10818,7 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 			path := "/tmp/usage-target.jsonl"
 			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "target", Agent: "codex", FilePath: &path}))
 			for i, row := range tc.rows {
-				_, err := d.getWriter().Exec(t.Context(), `INSERT INTO messages (session_id, ordinal, role, content, content_length, has_thinking, token_usage, source_subtype) VALUES (?, ?, ?, '', 0, ?, ?, ?)`, "target", i, row.role, row.thinking, row.usage, row.subtype)
+				_, err := d.Writer().Exec(t.Context(), `INSERT INTO messages (session_id, ordinal, role, content, content_length, has_thinking, token_usage, source_subtype) VALUES (?, ?, ?, '', 0, ?, ?, ?)`, "target", i, row.role, row.thinking, row.usage, row.subtype)
 				require.NoError(t, err)
 			}
 			info, ok := d.GetSessionForIncremental(t.Context(), path, "codex")
@@ -10968,7 +10968,7 @@ func TestTrashSubagentTree(t *testing.T) {
 			s.RelationshipType = edge.relation
 		})
 	}
-	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = 'prior'")
+	_, err := d.Writer().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = 'prior'")
 	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
 	for _, id := range []string{"root", "child", "leaf"} {
@@ -11000,7 +11000,7 @@ func TestTrashSubagentTree(t *testing.T) {
 func TestTrashListsAllSessionsWithParentBeforeSubagents(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 510)
+	_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 510)
 		INSERT INTO sessions (id, project, machine, agent, message_count, parent_session_id, relationship_type)
 		SELECT 'a-' || i, 'proj', 'local', 'claude', 1, 'root', 'subagent' FROM n`)
 	require.NoError(t, err)

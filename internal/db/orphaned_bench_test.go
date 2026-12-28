@@ -14,11 +14,11 @@ func BenchmarkCopySparseOrphan(b *testing.B) {
 		b.Run(strconv.Itoa(sessions), func(b *testing.B) {
 			ctx := b.Context()
 			source := testDB(b)
-			_, err := source.getWriter().Exec(ctx, `
+			_, err := source.Writer().Exec(ctx, `
 				WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x+1 < ?)
 				INSERT INTO sessions(id, project, agent) SELECT 'session-'||x, 'sample', 'claude' FROM n`, sessions)
 			require.NoError(b, err)
-			_, err = source.getWriter().Exec(ctx, `
+			_, err = source.Writer().Exec(ctx, `
 				WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<99)
 				INSERT INTO messages(session_id, ordinal, role, content)
 				SELECT s.id, n.x, 'assistant', 'Saved reply' FROM sessions s CROSS JOIN n`)
@@ -30,7 +30,7 @@ func BenchmarkCopySparseOrphan(b *testing.B) {
 			b.StopTimer()
 			for range b.N {
 				destination := testDB(b)
-				_, err := destination.getWriter().Exec(ctx, `
+				_, err := destination.Writer().Exec(ctx, `
 					WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x+1 < ?)
 					INSERT INTO sessions(id, project, agent) SELECT 'session-'||x, 'sample', 'claude' FROM n`, sessions)
 				require.NoError(b, err)
@@ -57,7 +57,7 @@ func BenchmarkCopyMixedLegacyPageOrphans(b *testing.B) {
 		b.Run(strconv.Itoa(sessionsPerAgent), func(b *testing.B) {
 			ctx := b.Context()
 			source := testDB(b)
-			_, err := source.getWriter().Exec(ctx, `
+			_, err := source.Writer().Exec(ctx, `
 				WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x+1 < ?)
 				INSERT INTO sessions(id, project, agent, file_path)
 				SELECT 'claude:'||x, 'sample', 'claude', NULL FROM n
@@ -108,18 +108,18 @@ func BenchmarkCopySessionMetadataPins(b *testing.B) {
 			b.Run(strconv.Itoa(messages)+"/pins-"+strconv.Itoa(pinCount), func(b *testing.B) {
 				ctx := b.Context()
 				source := testDB(b)
-				_, err := source.getWriter().Exec(ctx, seed, messages)
+				_, err := source.Writer().Exec(ctx, seed, messages)
 				require.NoError(b, err)
 				if pinCount != 0 {
 					var messageID int64
-					require.NoError(b, source.getWriter().QueryRow(ctx,
+					require.NoError(b, source.Writer().QueryRow(ctx,
 						`SELECT id FROM messages WHERE session_id='chat' AND ordinal=7`).Scan(&messageID))
 					id, err := source.PinMessage(ctx, "chat", messageID, new("Keep this reply"))
 					require.NoError(b, err)
 					require.Positive(b, id)
 				}
 				// Writable opens maintain planner statistics for populated archives.
-				_, err = source.getWriter().Exec(ctx, "ANALYZE")
+				_, err = source.Writer().Exec(ctx, "ANALYZE")
 				require.NoError(b, err)
 				path := source.Path()
 				require.NoError(b, source.Close())
@@ -128,7 +128,7 @@ func BenchmarkCopySessionMetadataPins(b *testing.B) {
 				b.StopTimer()
 				for range b.N {
 					destination := testDB(b)
-					_, err := destination.getWriter().Exec(ctx, seed, messages)
+					_, err := destination.Writer().Exec(ctx, seed, messages)
 					require.NoError(b, err)
 					b.StartTimer()
 					err = destination.CopySessionMetadataFrom(b.Context(), path)

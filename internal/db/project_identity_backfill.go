@@ -112,9 +112,9 @@ func (db *DB) EnsureProjectIdentityBackfillQueued(ctx context.Context) error {
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning project identity backfill queue: %w", err)
 	}
@@ -147,7 +147,7 @@ func (db *DB) projectIdentityBackfillStatus(ctx context.Context, countPending bo
 		ctx = context.Background()
 	}
 	status := BackgroundMigrationStatus{Name: ProjectIdentityBackfillName}
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT name, state, total_items, completed_items, last_error,
 			started_at, updated_at, completed_at
 		FROM background_migrations WHERE name = ?`,
@@ -160,7 +160,7 @@ func (db *DB) projectIdentityBackfillStatus(ctx context.Context, countPending bo
 	if err == nil {
 		if status.State == "completed" {
 			var verified string
-			verifyErr := db.getReader().QueryRowContext(ctx,
+			verifyErr := db.Reader().QueryRowContext(ctx,
 				`SELECT value FROM stats WHERE key = ?`,
 				projectIdentityBackfillVerifiedKey,
 			).Scan(&verified)
@@ -209,7 +209,7 @@ func (db *DB) projectIdentityBackfillStatus(ctx context.Context, countPending bo
 
 func (db *DB) countMissingProjectIdentitySnapshots(ctx context.Context) (int, error) {
 	var missing int
-	if err := db.getReader().QueryRowContext(ctx, `
+	if err := db.Reader().QueryRowContext(ctx, `
 		SELECT count(*) FROM sessions s
 		WHERE NOT EXISTS (
 			SELECT 1 FROM session_project_identity_snapshots p
@@ -234,7 +234,7 @@ func (db *DB) ProjectIdentityBackfillCandidates(
 func (db *DB) ProjectIdentityBackfillCandidatesAfter(
 	ctx context.Context, afterID string,
 ) ([]Session, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT s.id, s.project, s.machine, s.agent, s.cwd, s.git_branch,
 			s.started_at
 		FROM sessions s
@@ -280,9 +280,9 @@ func (db *DB) ApplyProjectIdentityBackfillBatch(
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning project identity backfill batch: %w", err)
 	}
@@ -350,9 +350,9 @@ func (db *DB) StartProjectIdentityBackfill(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	result, err := db.getWriter().ExecContext(ctx, `
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	result, err := db.Writer().ExecContext(ctx, `
 		UPDATE background_migrations SET
 			state = 'running', last_error = '',
 			total_items = completed_items + ?,
@@ -396,9 +396,9 @@ func (db *DB) FailProjectIdentityBackfill(ctx context.Context, cause error) erro
 	if cause != nil {
 		message = cause.Error()
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err = db.getWriter().ExecContext(ctx, `
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err = db.Writer().ExecContext(ctx, `
 		INSERT INTO background_migrations (name, state, last_error)
 		VALUES (?, 'failed', ?)
 		ON CONFLICT(name) DO UPDATE SET
@@ -414,9 +414,9 @@ func (db *DB) CompleteProjectIdentityBackfill(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning project identity backfill completion: %w", err)
 	}
@@ -457,9 +457,9 @@ func (db *DB) updateProjectIdentityBackfill(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	result, err := db.getWriter().ExecContext(
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	result, err := db.Writer().ExecContext(
 		ctx, query, ProjectIdentityBackfillName,
 	)
 	if err != nil {

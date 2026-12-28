@@ -38,7 +38,7 @@ func (db *DB) RecallCorpusRevision(ctx context.Context) (string, error) {
 	}
 	if hasState {
 		var revision int64
-		if err := db.getReader().QueryRowContext(ctx, `
+		if err := db.Reader().QueryRowContext(ctx, `
 			SELECT revision FROM recall_corpus_state WHERE singleton = 1
 		`).Scan(&revision); err != nil {
 			return "", fmt.Errorf("reading recall corpus revision: %w", err)
@@ -47,7 +47,7 @@ func (db *DB) RecallCorpusRevision(ctx context.Context) (string, error) {
 	}
 
 	var maxUpdated string
-	if err := db.getReader().QueryRowContext(ctx, `
+	if err := db.Reader().QueryRowContext(ctx, `
 		SELECT COALESCE((
 			SELECT updated_at
 			FROM recall_entries INDEXED BY idx_recall_entries_updated
@@ -63,7 +63,7 @@ func (db *DB) RecallCorpusRevision(ctx context.Context) (string, error) {
 	}
 	if hasDeletions {
 		var maxDeleted string
-		if err := db.getReader().QueryRowContext(ctx, `
+		if err := db.Reader().QueryRowContext(ctx, `
 			SELECT COALESCE((
 				SELECT deleted_at
 				FROM recall_embedding_deletions
@@ -83,7 +83,7 @@ func (db *DB) RecallCorpusRevision(ctx context.Context) (string, error) {
 
 func (db *DB) recallTableExists(ctx context.Context, name string) (bool, error) {
 	var exists bool
-	if err := db.getReader().QueryRowContext(ctx, `
+	if err := db.Reader().QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?
 		)`, name).Scan(&exists); err != nil {
@@ -136,7 +136,7 @@ func (db *DB) ScanRecallEmbeddingUnits(
 	}
 	query, args := recallEmbeddingScanSQL(since, includeDeletions)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return "", fmt.Errorf("scanning recall embedding units: %w", err)
 	}
@@ -189,7 +189,7 @@ func (db *DB) scanRecallEmbeddingRevision(
 	fn func(EmbeddableUnit) error,
 ) (string, error) {
 	query, args := recallEmbeddingRevisionScanSQL(since, full)
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return "", fmt.Errorf("scanning recall embedding revisions: %w", err)
 	}
@@ -285,7 +285,7 @@ func (db *DB) scanRecallEmbeddingCompatibility(
 		SELECT '', '', '', '', '` + recallEmbeddingWatermarkStatus + `', revision
 		FROM current_revision
 		ORDER BY id ASC`
-	rows, err := db.getReader().QueryContext(ctx, query)
+	rows, err := db.Reader().QueryContext(ctx, query)
 	if err != nil {
 		return "", fmt.Errorf("scanning recall embedding compatibility delta: %w", err)
 	}

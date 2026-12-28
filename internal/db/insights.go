@@ -103,10 +103,10 @@ func (db *DB) InsertInsight(ctx context.Context, s Insight) (int64, error) {
 	if err := db.requireDerivedTextStorage("insights"); err != nil {
 		return 0, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	res, err := db.getWriter().Exec(ctx, `
+	res, err := db.Writer().Exec(ctx, `
 		INSERT INTO insights (
 			type, date_from, date_to, project,
 			agent, model, prompt, content,
@@ -134,7 +134,7 @@ func (db *DB) GetCachedInsight(
 	if strings.TrimSpace(cacheKey) == "" {
 		return nil, nil
 	}
-	row := db.getReader().QueryRowContext(
+	row := db.Reader().QueryRowContext(
 		ctx,
 		"SELECT "+insightBaseCols+
 			" FROM insights WHERE cache_key = ?"+
@@ -166,7 +166,7 @@ func (db *DB) ListInsights(
 		" ORDER BY created_at DESC, id DESC" +
 		" LIMIT " + strconv.Itoa(maxInsights)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying insights: %w", err)
 	}
@@ -188,7 +188,7 @@ func (db *DB) ListInsights(
 func (db *DB) GetInsight(
 	ctx context.Context, id int64,
 ) (*Insight, error) {
-	row := db.getReader().QueryRowContext(
+	row := db.Reader().QueryRowContext(
 		ctx,
 		"SELECT "+insightBaseCols+
 			" FROM insights WHERE id = ?",
@@ -212,14 +212,14 @@ func (db *DB) CopyInsightsFrom(ctx context.Context, sourcePath string) error {
 	if err := db.requireDerivedTextStorage("insights"); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
 	// Pin a single connection for the ATTACH/INSERT/DETACH
 	// sequence. database/sql's pool doesn't guarantee the
 	// same underlying connection across separate Exec calls,
 	// and ATTACH is connection-scoped.
-	conn, err := db.getWriter().Conn(ctx)
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}
@@ -282,9 +282,9 @@ func (db *DB) CopyInsightsFrom(ctx context.Context, sourcePath string) error {
 
 // DeleteInsight removes an insight by ID.
 func (db *DB) DeleteInsight(ctx context.Context, id int64) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().Exec(ctx,
 		"DELETE FROM insights WHERE id = ?", id,
 	)
 	return err

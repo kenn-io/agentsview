@@ -43,7 +43,7 @@ func TestSearchContentWalksSessionBatchesInOrder(t *testing.T) {
 			msgs[i].Ordinal = i
 		}
 		require.NoError(t, d.ReplaceSessionMessages(ctx, id, msgs))
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 20000 WHERE id = ?`, id)
+		_, err := d.Writer().Exec(ctx, `UPDATE sessions SET message_count = 20000 WHERE id = ?`, id)
 		require.NoError(t, err)
 	}
 	seed("a", "2026-05-20T10:00:00Z", []Message{
@@ -314,7 +314,7 @@ func TestContentSessionsStopsEarly(t *testing.T) {
 		seedSearchSession(t, d, fmt.Sprintf("s%02d", i), "p", [][2]string{{"user", "needle first"}, {"user", "needle second"}})
 	}
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count = 2`)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET message_count = 2`)
 	require.NoError(t, err)
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
@@ -390,14 +390,14 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{msg}))
 	}
 	// Put the unrelated event at a different call index from the result under test.
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,call_index,tool_use_id,source,status,content,content_length,event_index)
+	_, err := d.Writer().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,call_index,tool_use_id,source,status,content,content_length,event_index)
 		SELECT id,0,1,id || '-other','tool','completed','ordinary',8,0 FROM sessions`)
 	require.NoError(t, err)
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
 	require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(images)[0].SHA256, identity, "needle image", false))
-	_, err = d.getWriter().ExecContext(ctx, `
+	_, err = d.Writer().ExecContext(ctx, `
 		INSERT INTO image_text_cache(image_hash,processor,provider,model,revision,text,succeeded)
 		VALUES ('unrelated','processor','provider','model','revision','ordinary image',1);
 		INSERT INTO image_text_occurrences(session_id,image_index,image_hash)
@@ -500,7 +500,7 @@ func TestRegexSearchCapsNarrowingLiterals(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(images)[0].SHA256, identity, body.String(), false))
 	var schemaCount int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&schemaCount))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&schemaCount))
 	forceReaderLimit(t, d, sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 200)
 	page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: pattern.String(), Mode: "regex", Limit: 10, Sources: []string{"tool_result"}, IncludeOneShot: true, IncludeAutomated: true})
 	require.NoError(t, err)

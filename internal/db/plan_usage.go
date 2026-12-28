@@ -177,10 +177,10 @@ func ScanSessionPlanUsage(scan func(dest ...any) error) (*SessionPlanUsage, erro
 func (db *DB) ReplaceSessionPlanUsage(
 	ctx context.Context, sessionID string, p *SessionPlanUsage,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning plan usage tx: %w", err)
 	}
@@ -261,7 +261,7 @@ func bumpLocalModifiedTx(tx transactionQueries, sessionID, after string) error {
 func (db *DB) GetSessionPlanUsage(
 	ctx context.Context, sessionID string,
 ) (*SessionPlanUsage, error) {
-	return sessionPlanUsageWithQuerier(ctx, db.getReader(), sessionID)
+	return sessionPlanUsageWithQuerier(ctx, db.Reader(), sessionID)
 }
 
 func sessionPlanUsageWithQuerier(
@@ -298,7 +298,7 @@ func (db *DB) PlanUsageFingerprints(
 	const batchSize = 900
 	for start := 0; start < len(sessionIDs); start += batchSize {
 		batch := sessionIDs[start:min(start+batchSize, len(sessionIDs))]
-		if err := appendPlanUsageFingerprints(ctx, db.getReader(), out, batch); err != nil {
+		if err := appendPlanUsageFingerprints(ctx, db.Reader(), out, batch); err != nil {
 			return nil, err
 		}
 	}

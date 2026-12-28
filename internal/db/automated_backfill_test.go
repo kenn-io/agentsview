@@ -38,17 +38,17 @@ func TestHeadlessClassificationRepairOnOpen(t *testing.T) {
 			s.UserMessageCount = 1
 		})
 	}
-	_, err := d.getWriter().Exec(t.Context(), `DROP TRIGGER trg_sessions_classification_journal_update`)
+	_, err := d.Writer().Exec(t.Context(), `DROP TRIGGER trg_sessions_classification_journal_update`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET relationship_type = '' WHERE id = 'plain'`)
+	_, err = d.Writer().Exec(t.Context(), `UPDATE sessions SET relationship_type = '' WHERE id = 'plain'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET relationship_type = 'subagent', parser_relationship_type = 'subagent' WHERE id IN ('script', 'claude-panel')`)
+	_, err = d.Writer().Exec(t.Context(), `UPDATE sessions SET relationship_type = 'subagent', parser_relationship_type = 'subagent' WHERE id IN ('script', 'claude-panel')`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET is_automated = 1, local_modified_at = '2000-01-01T00:00:00.000Z'`)
+	_, err = d.Writer().Exec(t.Context(), `UPDATE sessions SET is_automated = 1, local_modified_at = '2000-01-01T00:00:00.000Z'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET is_automated = 0 WHERE id = 'claude-roborev'`)
+	_, err = d.Writer().Exec(t.Context(), `UPDATE sessions SET is_automated = 0 WHERE id = 'claude-roborev'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err = d.Writer().Exec(t.Context(), `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
 	path := d.Path()
 	require.NoError(t, d.Close())
@@ -87,7 +87,7 @@ func TestHeadlessClassificationRepairOnOpen(t *testing.T) {
 	assert.Contains(t, changes, "script")
 	assert.Contains(t, changes, "claude-panel")
 	assert.Contains(t, changes, "claude-roborev")
-	_, err = reopened.getWriter().Exec(t.Context(), `UPDATE sessions SET relationship_type = '' WHERE id = 'plain'`)
+	_, err = reopened.Writer().Exec(t.Context(), `UPDATE sessions SET relationship_type = '' WHERE id = 'plain'`)
 	require.NoError(t, err)
 	require.NoError(t, reopened.Close())
 	reopened, err = Open(t.Context(), path)
@@ -150,7 +150,7 @@ func TestBackfillReconcilesClaudePanelBidirectionally(t *testing.T) {
 	assert.Equal(t, "subagent", ux.RelationshipType)
 
 	// Real subagent keeps subagent status even if its parent is later cleared.
-	_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET parent_session_id = NULL WHERE id = 'agent-task'`)
+	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET parent_session_id = NULL WHERE id = 'agent-task'`)
 	require.NoError(t, err)
 
 	// Externally linked automated worker stays subagent while linked, then
@@ -227,15 +227,15 @@ func TestBackfillReconcilesUsageOnlyParentlessWorkers(t *testing.T) {
 		s.SessionKind = parser.SessionKindMuseBackground
 		s.UserMessageCount = 2
 	})
-	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET relationship_type = 'subagent', parser_relationship_type = 'subagent', is_automated = 1 WHERE id = 'legacy-panel'`)
+	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET relationship_type = 'subagent', parser_relationship_type = 'subagent', is_automated = 1 WHERE id = 'legacy-panel'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 0, local_modified_at = '2000-01-01T00:00:00Z' WHERE id = 'legacy-roborev'`)
+	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET is_automated = 0, local_modified_at = '2000-01-01T00:00:00Z' WHERE id = 'legacy-roborev'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 1 WHERE id = 'prompt-automated'`)
+	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET is_automated = 1 WHERE id = 'prompt-automated'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 0 WHERE id = 'legacy-muse'`)
+	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET is_automated = 0 WHERE id = 'legacy-muse'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
 	path := d.Path()
 	require.NoError(t, d.Close())
@@ -280,14 +280,14 @@ func TestLegacyRelationshipInferredProtectsImportedClaudeSubagent(t *testing.T) 
 		{"raw-row-child", "agent-sub2"},
 		{"agent-local1", "agent-local1"},
 	} {
-		_, err := d.getWriter().Exec(ctx, `INSERT INTO sessions
+		_, err := d.Writer().Exec(ctx, `INSERT INTO sessions
 			(id, machine, project, agent, entrypoint, source_session_id, relationship_type, is_automated, user_message_count, relationship_inferred)
 			VALUES (?, 'local', 'project-a', 'claude', 'sdk-cli', ?, 'subagent', 1, 1, 0)`, tc.id, tc.sourceID)
 		require.NoError(t, err)
 	}
-	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET relationship_inferred = 1 WHERE `+legacyRelationshipInferredSQL)
+	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET relationship_inferred = 1 WHERE `+legacyRelationshipInferredSQL)
 	require.NoError(t, err)
-	require.NoError(t, reconcileParentlessWorkers(ctx, d.getWriter(), false))
+	require.NoError(t, reconcileParentlessWorkers(ctx, d.Writer(), false))
 
 	for id, wantRel := range map[string]string{
 		"origin~agent-sub1":  "subagent",
@@ -427,7 +427,7 @@ func seedMatchingHashAutomationAuditDB(tb testing.TB, largeConclusiveBytes, unre
 		s.UserMessageCount = 2
 	})
 
-	_, err := d.getWriter().Exec(tb.Context(), `
+	_, err := d.Writer().Exec(tb.Context(), `
 		UPDATE sessions
 		SET is_automated = CASE id
 			WHEN 'prefix-first-message' THEN 0
@@ -441,7 +441,7 @@ func seedMatchingHashAutomationAuditDB(tb testing.TB, largeConclusiveBytes, unre
 			'late-substring', 'stale-multi-turn'
 		)`)
 	require.NoError(tb, err, "seed stale automation flags")
-	_, err = d.getWriter().Exec(tb.Context(),
+	_, err = d.Writer().Exec(tb.Context(),
 		`INSERT INTO stats (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		ClassifierHashKey, ClassifierHash(),
@@ -453,11 +453,11 @@ func seedMatchingHashAutomationAuditDB(tb testing.TB, largeConclusiveBytes, unre
 func TestBackfillIsAutomatedMatchingHashAudit(t *testing.T) {
 	t.Parallel()
 	d := seedMatchingHashAutomationAuditDB(t, 4<<10, 4<<10)
-	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET automation_audit = 1`)
+	_, err := d.Writer().Exec(t.Context(), `UPDATE sessions SET automation_audit = 1`)
 	require.NoError(t, err)
-	d.mu.Lock()
-	err = d.backfillIsAutomatedLocked(t.Context(), d.getWriter())
-	d.mu.Unlock()
+	d.Mu.Lock()
+	err = d.backfillIsAutomatedLocked(t.Context(), d.Writer())
+	d.Mu.Unlock()
 	require.NoError(t, err)
 
 	for id, want := range map[string]bool{
@@ -480,12 +480,12 @@ func BenchmarkBackfillIsAutomatedMatchingHash(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		b.StopTimer()
-		_, err := d.getWriter().Exec(b.Context(), `UPDATE sessions SET automation_audit = 1`)
+		_, err := d.Writer().Exec(b.Context(), `UPDATE sessions SET automation_audit = 1`)
 		require.NoError(b, err)
 		b.StartTimer()
-		d.mu.Lock()
-		err = d.backfillIsAutomatedLocked(b.Context(), d.getWriter())
-		d.mu.Unlock()
+		d.Mu.Lock()
+		err = d.backfillIsAutomatedLocked(b.Context(), d.Writer())
+		d.Mu.Unlock()
 		require.NoError(b, err)
 	}
 }
@@ -494,12 +494,12 @@ func TestBackfillIsAutomatedFreshArchiveQueryPlans(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	seedAutomationAuditRows(t, d, 2000, 64)
-	require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.getWriter()))
+	require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.Writer()))
 	var stale int
-	require.NoError(t, d.getWriter().QueryRow(t.Context(),
+	require.NoError(t, d.Writer().QueryRow(t.Context(),
 		`SELECT count(*) FROM sessions WHERE automation_audit = 1`).Scan(&stale))
 	require.Zero(t, stale)
-	_, err := d.getWriter().Exec(t.Context(), `ANALYZE`)
+	_, err := d.Writer().Exec(t.Context(), `ANALYZE`)
 	require.NoError(t, err)
 
 	plan := queryPlanOf(t, d, auditAutomatedMatchingHashSQL,
@@ -521,13 +521,13 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 	}{
 		{"first message", func(t *testing.T, d *DB) {
 			t.Helper()
-			_, err := d.getWriter().Exec(t.Context(),
+			_, err := d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET first_message = ? WHERE id = 'changed'`, reviewPrompt)
 			require.NoError(t, err)
 		}},
 		{"import", func(t *testing.T, d *DB) {
 			t.Helper()
-			_, err := d.getWriter().Exec(t.Context(), `
+			_, err := d.Writer().Exec(t.Context(), `
 				INSERT INTO sessions(id, project, agent, first_message, user_message_count, is_automated)
 				VALUES ('imported', 'project-a', 'claude', ?, 1, 0)`, reviewPrompt)
 			require.NoError(t, err)
@@ -537,21 +537,21 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "changed",
 				[]Message{userMsg("changed", 0, "Explain another function.")}))
 			var state int
-			require.NoError(t, d.getWriter().QueryRow(t.Context(),
+			require.NoError(t, d.Writer().QueryRow(t.Context(),
 				`SELECT automation_audit FROM sessions WHERE id = 'changed'`).Scan(&state))
 			assert.Equal(t, 1, state, "transcript replacement invalidates the audit")
 		}},
 		{"automation flag corruption", func(t *testing.T, d *DB) {
 			t.Helper()
-			_, err := d.getWriter().Exec(t.Context(),
+			_, err := d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET first_message = ? WHERE id = 'changed'`, reviewPrompt)
 			require.NoError(t, err)
-			require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.getWriter()))
+			require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.Writer()))
 			session, err := d.GetSession(t.Context(), "changed")
 			require.NoError(t, err)
 			require.NotNil(t, session)
 			require.True(t, session.IsAutomated)
-			_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET is_automated = 0 WHERE id = 'changed'`)
+			_, err = d.Writer().Exec(t.Context(), `UPDATE sessions SET is_automated = 0 WHERE id = 'changed'`)
 			require.NoError(t, err)
 		}},
 	} {
@@ -564,9 +564,9 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 			if tc.name == "transcript replacement" {
 				insertMessages(t, d, userMsg("changed", 0, "Explain this function."))
 			}
-			require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.getWriter()))
+			require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.Writer()))
 			tc.change(t, d)
-			require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.getWriter()))
+			require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.Writer()))
 			id := "changed"
 			if tc.name == "import" {
 				id = "imported"
@@ -578,7 +578,7 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 				assert.True(t, session.IsAutomated)
 			}
 			var state int
-			require.NoError(t, d.getWriter().QueryRow(t.Context(),
+			require.NoError(t, d.Writer().QueryRow(t.Context(),
 				`SELECT automation_audit FROM sessions WHERE id = ?`, id).Scan(&state))
 			assert.Equal(t, 0, state)
 		})
@@ -613,13 +613,13 @@ func TestMigration_AutomationAudit(t *testing.T) {
 	require.NotNil(t, session)
 	assert.True(t, session.IsAutomated, "upgrade audits existing rows despite the matching hash")
 	var objects int
-	require.NoError(t, d.getWriter().QueryRow(t.Context(), `
+	require.NoError(t, d.Writer().QueryRow(t.Context(), `
 		SELECT count(*) FROM sqlite_master
 		WHERE (type = 'index' AND name = 'idx_sessions_automation_audit')
 		   OR (type = 'trigger' AND name = 'trg_sessions_automation_audit')`).Scan(&objects))
 	assert.Equal(t, 2, objects)
 	var state int
-	require.NoError(t, d.getWriter().QueryRow(t.Context(),
+	require.NoError(t, d.Writer().QueryRow(t.Context(),
 		`SELECT automation_audit FROM sessions WHERE id = 'legacy'`).Scan(&state))
 	assert.Equal(t, 0, state, "the upgrade audit leaves corrected rows fresh")
 }
@@ -637,7 +637,7 @@ func TestBackfillIsAutomatedBidirectional(t *testing.T) {
 		s.UserMessageCount = 1
 	})
 	// Force is_automated to 0 to simulate pre-migration state.
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'missed'",
 	)
 	require.NoError(t, err, "force missed to 0")
@@ -650,22 +650,22 @@ func TestBackfillIsAutomatedBidirectional(t *testing.T) {
 		s.MessageCount = 10
 		s.UserMessageCount = 5
 	})
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		"UPDATE sessions SET is_automated = 1 WHERE id = 'stale'",
 	)
 	require.NoError(t, err, "force stale to 1")
 
 	// Clear the marker so the backfill will run.
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		"DELETE FROM stats WHERE key = ?",
 		ClassifierHashKey,
 	)
 	require.NoError(t, err, "clear marker")
 
 	// Run backfill.
-	d.mu.Lock()
-	err = d.backfillIsAutomatedLocked(t.Context(), d.getWriter())
-	d.mu.Unlock()
+	d.Mu.Lock()
+	err = d.backfillIsAutomatedLocked(t.Context(), d.Writer())
+	d.Mu.Unlock()
 	require.NoError(t, err, "first backfill run")
 
 	ctx := t.Context()
@@ -694,30 +694,30 @@ func TestBackfillIsAutomatedMarkerDoesNotHideCorruption(t *testing.T) {
 	})
 
 	// Clear the marker and run backfill.
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		"DELETE FROM stats WHERE key = ?",
 		ClassifierHashKey,
 	)
 	require.NoError(t, err, "clear marker")
 
-	d.mu.Lock()
-	err = d.backfillIsAutomatedLocked(t.Context(), d.getWriter())
-	d.mu.Unlock()
+	d.Mu.Lock()
+	err = d.backfillIsAutomatedLocked(t.Context(), d.Writer())
+	d.Mu.Unlock()
 	require.NoError(t, err, "first run")
 
 	// Manually corrupt the session. Matching classifier hashes
 	// cannot be trusted as a complete integrity marker because
 	// other DB write paths can import or preserve stale flags.
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'review'",
 	)
 	require.NoError(t, err, "corrupt")
 
 	// Second run should repair the inconsistent row even though
 	// the current hash is already stored.
-	d.mu.Lock()
-	err = d.backfillIsAutomatedLocked(t.Context(), d.getWriter())
-	d.mu.Unlock()
+	d.Mu.Lock()
+	err = d.backfillIsAutomatedLocked(t.Context(), d.Writer())
+	d.Mu.Unlock()
 	require.NoError(t, err, "second run")
 
 	ctx := t.Context()
@@ -739,20 +739,20 @@ func TestBackfillIsAutomatedRepairsFalseNegativeWithMatchingHash(t *testing.T) {
 		s.UserMessageCount = 1
 	})
 
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'stale-hash'",
 	)
 	require.NoError(t, err, "force stale is_automated=0")
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`INSERT INTO stats (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		ClassifierHashKey, ClassifierHash(),
 	)
 	require.NoError(t, err, "stamp current classifier hash")
 
-	d.mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.getWriter())
-	d.mu.Unlock()
+	d.Mu.Lock()
+	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	d.Mu.Unlock()
 	require.NoError(t, err, "backfill")
 
 	got, err := d.GetSession(ctx, "stale-hash")
@@ -778,14 +778,14 @@ func TestBackfillIsAutomatedUsesFirstUserMessageWhenFirstMessageIsTitle(
 			"You are a code reviewer. Review the code changes shown below."),
 		asstMsg("title-review", 1, "Review complete."),
 	}), "ReplaceSessionMessages")
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'title-review'",
 	)
 	require.NoError(t, err, "force stale is_automated=0")
 
-	d.mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.getWriter())
-	d.mu.Unlock()
+	d.Mu.Lock()
+	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	d.Mu.Unlock()
 	require.NoError(t, err, "backfill")
 
 	got, err := d.GetSession(ctx, "title-review")
@@ -807,11 +807,11 @@ func TestOpenRepairsAutomatedFalseNegativeWithMatchingHash(t *testing.T) {
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'reload-stale'",
 	)
 	require.NoError(t, err, "force stale is_automated=0")
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO stats (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		ClassifierHashKey, ClassifierHash(),
@@ -848,7 +848,7 @@ func TestIncrementalUpdateReclassifiesOnPatternChange(t *testing.T) {
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'changelog-inc'",
 	)
 	require.NoError(t, err, "force stale is_automated=0")
@@ -976,7 +976,7 @@ func TestBackfillIsAutomatedBumpsLocalModifiedAt(t *testing.T) {
 		s.UserMessageCount = 1
 	})
 	// Force is_automated = 0 so the backfill has work to do.
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET is_automated = 0, local_modified_at = '2000-01-01T00:00:00.000Z' WHERE id = 'to-flip'",
 	)
 	require.NoError(t, err, "force to-flip to 0")
@@ -990,15 +990,15 @@ func TestBackfillIsAutomatedBumpsLocalModifiedAt(t *testing.T) {
 	}
 
 	// Clear the marker so the backfill runs.
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"DELETE FROM stats WHERE key = ?",
 		ClassifierHashKey,
 	)
 	require.NoError(t, err, "clear marker")
 
-	d.mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.getWriter())
-	d.mu.Unlock()
+	d.Mu.Lock()
+	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	d.Mu.Unlock()
 	require.NoError(t, err, "backfill run")
 
 	after, err := d.GetSessionFull(ctx, "to-flip")
@@ -1043,9 +1043,9 @@ func TestBackfillIsAutomatedRerunsOnHashChange(t *testing.T) {
 	// should not equal the stored hash, so the backfill
 	// runs and flips is_automated to 1.
 	SetUserAutomationPrefixes([]string{"You are analyzing an essay"})
-	d.mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.getWriter())
-	d.mu.Unlock()
+	d.Mu.Lock()
+	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	d.Mu.Unlock()
 	require.NoError(t, err, "backfill after prefix add")
 
 	got, err := d.GetSession(ctx, "essay")
@@ -1056,13 +1056,13 @@ func TestBackfillIsAutomatedRerunsOnHashChange(t *testing.T) {
 	// A second backfill (no further classifier change) still
 	// repairs inconsistent rows; the stored hash is not a
 	// substitute for row integrity.
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'essay'",
 	)
 	require.NoError(t, err, "force back to 0")
-	d.mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.getWriter())
-	d.mu.Unlock()
+	d.Mu.Lock()
+	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	d.Mu.Unlock()
 	require.NoError(t, err, "second backfill")
 	got, err = d.GetSession(ctx, "essay")
 	require.NoError(t, err, "get essay second")
@@ -1101,7 +1101,7 @@ func TestBackfillFixesOrphanCopyClassificationGap(t *testing.T) {
 		s.MessageCount = 3
 		s.UserMessageCount = 1
 	})
-	_, err = srcDB.getWriter().Exec(t.Context(),
+	_, err = srcDB.Writer().Exec(t.Context(),
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'stale-orphan'",
 	)
 	require.NoError(t, err, "force orphan to is_automated=0")
@@ -1127,9 +1127,9 @@ func TestBackfillFixesOrphanCopyClassificationGap(t *testing.T) {
 
 	// 4. A regular backfill must still repair the row even
 	// though the stored classifier hash already matches.
-	dstDB.mu.Lock()
-	err = dstDB.backfillIsAutomatedLocked(ctx, dstDB.getWriter())
-	dstDB.mu.Unlock()
+	dstDB.Mu.Lock()
+	err = dstDB.backfillIsAutomatedLocked(ctx, dstDB.Writer())
+	dstDB.Mu.Unlock()
 	require.NoError(t, err, "backfill")
 	got, err = dstDB.GetSession(ctx, "stale-orphan")
 	require.NoError(t, err, "get orphan after backfill")
@@ -1160,7 +1160,7 @@ func TestForceBackfillIsAutomatedRunsDespiteMatchingHash(t *testing.T) {
 	// Force is_automated = 0 to simulate a row imported via
 	// CopyOrphanedDataFrom from a DB whose classifier set was
 	// stale at the time the flag was computed.
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'stuck'",
 	)
 	require.NoError(t, err, "force stuck to 0")
@@ -1168,7 +1168,7 @@ func TestForceBackfillIsAutomatedRunsDespiteMatchingHash(t *testing.T) {
 	// Stamp the current hash so a *plain* backfill would
 	// short-circuit (mirrors ResyncAll's temp DB state after
 	// at-Open backfill ran on an empty table).
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`INSERT INTO stats (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		ClassifierHashKey, ClassifierHash(),
@@ -1187,7 +1187,7 @@ func TestForceBackfillIsAutomatedRunsDespiteMatchingHash(t *testing.T) {
 	// And the hash must be re-stamped after the force run so
 	// subsequent Opens don't re-do the work.
 	var stored string
-	err = d.getWriter().QueryRow(ctx,
+	err = d.Writer().QueryRow(ctx,
 		`SELECT value FROM stats WHERE key = ?`,
 		ClassifierHashKey,
 	).Scan(&stored)
@@ -1269,7 +1269,7 @@ func TestSpawnedHeadlessWorkerStaysSubagentAfterParentDeletion(t *testing.T) {
 
 			require.NoError(t, d.DeleteSession(ctx, "parent"))
 			if link == "spawn edge" {
-				_, err = d.getWriter().Exec(ctx, clearDanglingSubagentParentQuery("(?)"), "worker")
+				_, err = d.Writer().Exec(ctx, clearDanglingSubagentParentQuery("(?)"), "worker")
 				require.NoError(t, err)
 			}
 			// A later sync rewrites the worker from its source, which has no parent.
@@ -1279,7 +1279,7 @@ func TestSpawnedHeadlessWorkerStaysSubagentAfterParentDeletion(t *testing.T) {
 			assert.Nil(t, stored.ParentSessionID)
 			assert.Equal(t, "subagent", stored.RelationshipType, "rewrite after parent deletion")
 
-			_, err = d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+			_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 			require.NoError(t, err)
 			path := d.Path()
 			require.NoError(t, d.Close())
@@ -1313,7 +1313,7 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 		{SessionID: "review-to-auto", Ordinal: 0, Role: "user", Content: reviewPrompt},
 		{SessionID: "review-to-auto", Ordinal: 1, Role: "assistant", Content: "Looks good."},
 	}))
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`UPDATE sessions
 		 SET is_automated = 0,
 		     outcome = 'completed',
@@ -1339,7 +1339,7 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 		{SessionID: "auto-to-human", Ordinal: 0, Role: "user", Content: "Explain this function."},
 		{SessionID: "auto-to-human", Ordinal: 1, Role: "assistant", Content: "It adds two numbers."},
 	}))
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`UPDATE sessions
 		 SET is_automated = 1,
 		     outcome = 'unknown',
@@ -1361,7 +1361,7 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`UPDATE sessions
 		 SET is_automated = 0,
 		     outcome = '',
@@ -1387,12 +1387,12 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 		{SessionID: "error", Ordinal: 1, Role: "assistant", Content: "API error: rate limited"},
 		{SessionID: "error", Ordinal: 2, Role: "user", Content: "/exit", SourceSubtype: parser.SourceSubtypeLocalCommand},
 	}))
-	_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 1, outcome = 'unknown', ended_with_role = 'assistant', quality_signal_version = ? WHERE id = 'error'`, CurrentQualitySignalVersion)
+	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET is_automated = 1, outcome = 'unknown', ended_with_role = 'assistant', quality_signal_version = ? WHERE id = 'error'`, CurrentQualitySignalVersion)
 	require.NoError(t, err)
 
-	_, err = d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
-	require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.getWriter()))
+	require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.Writer()))
 
 	review, err := d.GetSessionFull(ctx, "review-to-auto")
 	require.NoError(t, err)
@@ -1443,7 +1443,7 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 		{SessionID: "review-retry", Ordinal: 0, Role: "user", Content: reviewPrompt},
 		{SessionID: "review-retry", Ordinal: 1, Role: "assistant", Content: "Looks good."},
 	}))
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`UPDATE sessions
 		 SET is_automated = 0,
 		     outcome = 'completed',
@@ -1456,12 +1456,12 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 		CurrentQualitySignalVersion,
 	)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
 
 	// Fail the signal refresh UPDATE once to simulate an interrupted startup
 	// between flag write and signal refresh.
-	_, err = d.getWriter().Exec(ctx, `CREATE TRIGGER fail_signal_refresh
+	_, err = d.Writer().Exec(ctx, `CREATE TRIGGER fail_signal_refresh
 		BEFORE UPDATE OF outcome ON sessions
 		WHEN NEW.id = 'review-retry' AND NEW.outcome = 'unknown'
 		BEGIN
@@ -1469,7 +1469,7 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 		END`)
 	require.NoError(t, err)
 
-	err = d.backfillIsAutomatedLocked(ctx, d.getWriter())
+	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
 	require.Error(t, err)
 
 	// Both is_automated and signals must have rolled back together.
@@ -1478,10 +1478,10 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 	assert.False(t, mid.IsAutomated)
 	assert.Equal(t, "completed", mid.Outcome)
 
-	_, err = d.getWriter().Exec(ctx, `DROP TRIGGER fail_signal_refresh`)
+	_, err = d.Writer().Exec(ctx, `DROP TRIGGER fail_signal_refresh`)
 	require.NoError(t, err)
 
-	require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.getWriter()))
+	require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.Writer()))
 	after, err := d.GetSessionFull(ctx, "review-retry")
 	require.NoError(t, err)
 	assert.True(t, after.IsAutomated)
@@ -1519,14 +1519,14 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	}
 	setStale := func() {
 		t.Helper()
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 1, automation_audit = 1`)
+		_, err := d.Writer().Exec(ctx, `UPDATE sessions SET is_automated = 1, automation_audit = 1`)
 		require.NoError(t, err)
 	}
 	backfill := func() {
 		t.Helper()
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.getWriter()))
+		d.Mu.Lock()
+		defer d.Mu.Unlock()
+		require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.Writer()))
 	}
 	assertAudit := func(step string) {
 		t.Helper()
@@ -1539,7 +1539,7 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	assertAudit("matching-hash audit")
 
 	setStale()
-	_, err := d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err := d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
 	backfill()
 	assertAudit("full audit")

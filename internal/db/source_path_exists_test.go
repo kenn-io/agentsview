@@ -71,7 +71,7 @@ func TestHasActiveSessionSourceBelow(t *testing.T) {
 	} {
 		t.Run(tc.name+" query shape", func(t *testing.T) {
 			lower, upper := activeSessionSourceBounds(tc.path)
-			rows, err := database.getReader().Query(t.Context(),
+			rows, err := database.Reader().Query(t.Context(),
 				hasActiveSessionSourceBelowQuery,
 				"codex", lower, upper,
 			)
@@ -87,7 +87,7 @@ func TestHasActiveSessionSourceBelow(t *testing.T) {
 			assert.Equal(t, tc.wantRows, gotRows,
 				"the prefix probe must return at most its one sentinel row")
 
-			planRows, err := database.getReader().Query(t.Context(),
+			planRows, err := database.Reader().Query(t.Context(),
 				"EXPLAIN QUERY PLAN "+hasActiveSessionSourceBelowQuery,
 				"codex", lower, upper,
 			)

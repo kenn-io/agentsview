@@ -195,7 +195,7 @@ func (db *DB) sessionOutcomeStats(ctx context.Context, f StatsFilter, tz *time.L
 	cwds, err := func() ([]string, error) {
 		defer release()
 		where, args := sessionsInWindowWhere(f, from, to, false)
-		rows, err := db.getReader().QueryContext(ctx, `SELECT s.cwd FROM sessions s WHERE `+where, args...)
+		rows, err := db.Reader().QueryContext(ctx, `SELECT s.cwd FROM sessions s WHERE `+where, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -1254,7 +1254,7 @@ func (db *DB) accumulateHourlyUTC(
 			AND m.timestamp IS NOT NULL
 			AND m.timestamp != ''
 			AND ` + window
-	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	rows, err := db.Reader().QueryContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("querying temporal hourly_utc: %w", err)
 	}

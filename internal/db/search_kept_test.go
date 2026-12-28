@@ -31,7 +31,7 @@ func TestSearchKeptSelections(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, page, repeat)
 	require.EqualValues(t, 1, loads.Load())
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO usage_events(session_id,source,model,output_tokens) VALUES('session','session','model-x',7)`)
+	_, err = d.Writer().ExecContext(ctx, `INSERT INTO usage_events(session_id,source,model,output_tokens) VALUES('session','session','model-x',7)`)
 	require.NoError(t, err)
 	repeat, err = d.Search(ctx, f)
 	require.NoError(t, err)
@@ -74,14 +74,14 @@ func TestSearchKeptCJKAvailability(t *testing.T) {
 	original := simpleFTSRuntimeConfig.fingerprint
 	t.Cleanup(func() { simpleFTSRuntimeConfig.fingerprint = original })
 	simpleFTSRuntimeConfig.fingerprint = original + "-changed"
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE stats SET value = ? WHERE key = ?`, simpleFTSRuntimeConfig.fingerprint, cjkFTSFingerprintStatsKey)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE stats SET value = ? WHERE key = ?`, simpleFTSRuntimeConfig.fingerprint, cjkFTSFingerprintStatsKey)
 	require.NoError(t, err)
 	require.True(t, d.HasCJKFTS(ctx))
 	page, err = d.Search(ctx, filter)
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	require.EqualValues(t, 2, loads.Load())
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE stats SET value = 'stale' WHERE key = ?`, cjkFTSFingerprintStatsKey)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE stats SET value = 'stale' WHERE key = ?`, cjkFTSFingerprintStatsKey)
 	require.NoError(t, err)
 	require.False(t, d.HasCJKFTS(ctx))
 	_, err = d.Search(ctx, filter)
@@ -99,7 +99,7 @@ func TestCJKRepairPublishesSearchTokenWithIndex(t *testing.T) {
 	for _, id := range []string{"first", "second"} {
 		seedSearchSession(t, d, id, "project", [][2]string{{"user", "法国的首都是巴黎。"}})
 	}
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
+	_, err := d.Writer().ExecContext(ctx, `INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
  SELECT 'delete', id, content, COALESCE(dialogue_text, content) FROM messages WHERE session_id='second'`)
 	require.NoError(t, err)
 	filter := SearchFilter{Query: "巴黎"}
@@ -107,26 +107,26 @@ func TestCJKRepairPublishesSearchTokenWithIndex(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	var token string
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&token))
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, cjkFTSFingerprintStatsKey)
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&token))
+	_, err = d.Writer().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, cjkFTSFingerprintStatsKey)
 	require.NoError(t, err)
 	d.searchIndexRepairPending.Store(true)
-	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_search_token BEFORE INSERT ON archive_metadata WHEN NEW.key='search_history_token' BEGIN SELECT RAISE(ABORT, 'token failure'); END`)
+	_, err = d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_search_token BEFORE INSERT ON archive_metadata WHEN NEW.key='search_history_token' BEGIN SELECT RAISE(ABORT, 'token failure'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, d.RepairMessageFTS(ctx), "token failure")
 	require.False(t, d.HasCJKFTS(ctx), "a failed token update must roll back the rebuilt index")
 	var fingerprint, after string
-	require.ErrorIs(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key=?`, cjkFTSFingerprintStatsKey).Scan(&fingerprint), sql.ErrNoRows)
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&after))
+	require.ErrorIs(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key=?`, cjkFTSFingerprintStatsKey).Scan(&fingerprint), sql.ErrNoRows)
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&after))
 	require.Equal(t, token, after)
-	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER fail_search_token`)
+	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER fail_search_token`)
 	require.NoError(t, err)
 	require.NoError(t, d.RepairMessageFTS(ctx))
 	require.True(t, d.HasCJKFTS(ctx))
 	page, err = d.Search(ctx, filter)
 	require.NoError(t, err)
 	require.Len(t, page.Results, 2)
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&after))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&after))
 	require.NotEqual(t, token, after)
 }
 
@@ -232,7 +232,7 @@ func TestSearchKeptDiskPages(t *testing.T) {
 	require.Equal(t, page, repeat)
 	require.Zero(t, loads)
 	var id, token string
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT
 		(SELECT value FROM archive_metadata WHERE key = ?),
 		(SELECT value FROM archive_metadata WHERE key = 'search_history_token')`, archiveMetadataDatabaseIDKey).Scan(&id, &token))
 	oldPage, err := json.Marshal(SearchPage{Results: []SearchResult{{SessionID: "old"}}})
@@ -265,7 +265,7 @@ func TestSearchKeptDiskPages(t *testing.T) {
 	version := d.searchVersion(ctx, false)
 	var hookErr error
 	d.afterSearchRead = func() {
-		_, hookErr = d.getWriter().ExecContext(ctx, `UPDATE sessions SET first_message = 'target' WHERE id = 'session'`)
+		_, hookErr = d.Writer().ExecContext(ctx, `UPDATE sessions SET first_message = 'target' WHERE id = 'session'`)
 	}
 	filter = SearchFilter{Query: "target"}
 	page, err = d.Search(ctx, filter)
@@ -334,18 +334,18 @@ func TestSearchKeptHistoryToken(t *testing.T) {
 				end := strings.Index(creates[start:], "END;\n")
 				require.GreaterOrEqual(t, end, 0)
 				older := strings.ReplaceAll(creates[start:start+end+len("END;\n")], searchTokenSQL, "")
-				_, err := d.getWriter().ExecContext(ctx, "DROP TRIGGER IF EXISTS "+name+";\n"+older)
+				_, err := d.Writer().ExecContext(ctx, "DROP TRIGGER IF EXISTS "+name+";\n"+older)
 				require.NoError(t, err)
 			}
 			if tc.setup != "" {
-				_, err := d.getWriter().ExecContext(ctx, tc.setup)
+				_, err := d.Writer().ExecContext(ctx, tc.setup)
 				require.NoError(t, err)
 			}
 			var before, after string
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&before))
-			_, err := d.getWriter().ExecContext(ctx, tc.query)
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&before))
+			_, err := d.Writer().ExecContext(ctx, tc.query)
 			require.NoError(t, err)
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&after))
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&after))
 			if tc.wantChange {
 				require.NotEqual(t, before, after)
 			} else {

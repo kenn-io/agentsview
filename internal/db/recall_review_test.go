@@ -95,7 +95,7 @@ func TestReviewRecallEntryTransitions(t *testing.T) {
 				}},
 			})
 			require.NoError(t, err)
-			_, err = d.getWriter().Exec(t.Context(), `
+			_, err = d.Writer().Exec(t.Context(), `
 				UPDATE recall_entries
 				SET created_at = '2026-01-02T03:04:05.000Z',
 					updated_at = '2026-01-02T03:04:05.000Z'

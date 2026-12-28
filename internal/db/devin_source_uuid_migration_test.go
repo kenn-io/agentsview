@@ -51,14 +51,14 @@ func TestOpenScopesLegacyDevinSourceUUIDs(t *testing.T) {
 			for _, id := range []string{
 				"devin:sess-a", "host~devin:sess-b", "host~other:sess-c",
 			} {
-				_, err = d.getWriter().Exec(t.Context(), `
+				_, err = d.Writer().Exec(t.Context(), `
 			INSERT INTO recall_entries (
 				id, type, scope, title, body, source_session_id
 			) VALUES (?, 'fact', 'project', 't', 'b', ?)`,
 					"entry-"+id, id,
 				)
 				require.NoError(t, err, "insert recall entry")
-				_, err = d.getWriter().Exec(t.Context(), `
+				_, err = d.Writer().Exec(t.Context(), `
 			INSERT INTO recall_evidence (
 				entry_id, session_id, message_start_ordinal,
 				message_end_ordinal, message_start_source_uuid,
@@ -140,7 +140,7 @@ func TestOpenScopesLegacyDevinSourceUUIDs(t *testing.T) {
 					assert.Equal(t, tt.wantUUIDs, got)
 					assert.Equal(t, tt.wantParent, msgs[1].SourceParentUUID)
 					var startUUID, endUUID string
-					require.NoError(t, d.getReader().QueryRow(t.Context(),
+					require.NoError(t, d.Reader().QueryRow(t.Context(),
 						`SELECT message_start_source_uuid,
 					message_end_source_uuid
 				 FROM recall_evidence WHERE entry_id = ?`,

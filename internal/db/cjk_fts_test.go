@@ -110,20 +110,20 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 	})
 
 	var pending int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT count(*) FROM messages_cjk_fts_pending_sessions",
 	).Scan(&pending))
 	assert.Zero(t, pending)
 
 	var pinyinMatch string
 	simpleFTSJiebaMu.Lock()
-	err = d.getReader().QueryRow(t.Context(),
+	err = d.Reader().QueryRow(t.Context(),
 		"SELECT jieba_query(?, 0)", "zhong",
 	).Scan(&pinyinMatch)
 	simpleFTSJiebaMu.Unlock()
 	require.NoError(t, err)
 	var pinyinHits int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM messages_cjk_fts
 		 WHERE messages_cjk_fts MATCH ?`, pinyinMatch,
 	).Scan(&pinyinHits))
@@ -219,7 +219,7 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 	assert.Equal(t, "english", english.Matches[0].SessionID)
 
 	var storedFingerprint string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT CAST(value AS TEXT) FROM stats WHERE key = ?",
 		cjkFTSFingerprintStatsKey,
 	).Scan(&storedFingerprint))
@@ -241,7 +241,7 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 
 	// Simulate a pre-fix partial build: the table exists without the atomic
 	// completion fingerprint. Reopen must replace and backfill it.
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		DROP TRIGGER IF EXISTS messages_cjk_ai;
 		DROP TRIGGER IF EXISTS messages_cjk_ad;
 		DROP TRIGGER IF EXISTS messages_cjk_au;
@@ -266,7 +266,7 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 	require.NotEmpty(t, repaired.Matches)
 	assert.Equal(t, "chinese", repaired.Matches[0].SessionID)
 
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		"UPDATE stats SET value = 'stale' WHERE key = ?",
 		cjkFTSFingerprintStatsKey,
 	)
@@ -418,7 +418,7 @@ func TestCJKFTSRebuildsAfterLegacyWriter(t *testing.T) {
 	require.NotEmpty(t, page.Matches)
 	assert.Equal(t, "legacy", page.Matches[0].SessionID)
 
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT count(*) FROM messages_cjk_fts_pending_sessions",
 	).Scan(&pending))
 	assert.Zero(t, pending)
@@ -437,7 +437,7 @@ func TestCJKFTSForeignFingerprintDefersMaintenance(t *testing.T) {
 		{"user", "原始中文内容。"},
 	})
 
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		"UPDATE stats SET value = 'foreign-runtime' WHERE key = ?",
 		cjkFTSFingerprintStatsKey,
 	)
@@ -463,21 +463,21 @@ func TestCJKFTSForeignFingerprintDefersMaintenance(t *testing.T) {
 	}))
 
 	var pending int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT count(*) FROM messages_cjk_fts_pending_sessions",
 	).Scan(&pending))
 	assert.Equal(t, 1, pending)
 
 	var match string
 	simpleFTSJiebaMu.Lock()
-	err = d.getReader().QueryRow(t.Context(),
+	err = d.Reader().QueryRow(t.Context(),
 		"SELECT jieba_query(?, 0)", "跨版本写入",
 	).Scan(&match)
 	simpleFTSJiebaMu.Unlock()
 	require.NoError(t, err)
 
 	var staleMatches int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM messages_cjk_fts
 		 WHERE messages_cjk_fts MATCH ?`, match,
 	).Scan(&staleMatches))
@@ -494,7 +494,7 @@ func TestCJKFTSForeignFingerprintDefersMaintenance(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, page.Matches)
 	assert.Equal(t, "foreign-runtime", page.Matches[0].SessionID)
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT count(*) FROM messages_cjk_fts_pending_sessions",
 	).Scan(&pending))
 	assert.Zero(t, pending)
@@ -578,7 +578,7 @@ func TestCJKFTSSurvivesSessionResyncUpsert(t *testing.T) {
 	}))
 
 	var pending int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT count(*) FROM messages_cjk_fts_pending_sessions",
 	).Scan(&pending))
 	assert.Zero(t, pending, "resync upsert must not strand a pending row")
@@ -648,9 +648,9 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, want.Matches)
 			if state == "fingerprint" {
-				_, err = d.getWriter().Exec(t.Context(), "UPDATE stats SET value = 'foreign' WHERE key = ?", cjkFTSFingerprintStatsKey)
+				_, err = d.Writer().Exec(t.Context(), "UPDATE stats SET value = 'foreign' WHERE key = ?", cjkFTSFingerprintStatsKey)
 			} else {
-				_, err = d.getWriter().Exec(t.Context(), "INSERT INTO messages_cjk_fts_pending_sessions(session_id, generation) VALUES ('chinese', 1)")
+				_, err = d.Writer().Exec(t.Context(), "INSERT INTO messages_cjk_fts_pending_sessions(session_id, generation) VALUES ('chinese', 1)")
 			}
 			require.NoError(t, err)
 			require.NoError(t, d.Close())
@@ -659,7 +659,7 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			assert.False(t, d.HasCJKFTS(t.Context()))
 			var stored string
-			err = d.getReader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey).Scan(&stored)
+			err = d.Reader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey).Scan(&stored)
 			require.ErrorIs(t, err, sql.ErrNoRows)
 			if state == "fingerprint" {
 				identity, err := ocr.NewIdentity("test", "model", "revision")
@@ -685,14 +685,14 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 			assert.False(t, d.HasCJKFTS(t.Context()))
 			require.NoError(t, d.RepairMessageFTS(t.Context()))
 			assert.True(t, d.HasCJKFTS(t.Context()))
-			require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey).Scan(&stored))
+			require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey).Scan(&stored))
 			assert.Equal(t, simpleFTSRuntimeConfig.fingerprint, stored)
 			got, err := d.SearchContent(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, want.Matches, got.Matches)
 			if state == "fingerprint" {
 				var matches int
-				require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM messages_cjk_fts WHERE messages_cjk_fts MATCH ?", "独特文本").Scan(&matches))
+				require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM messages_cjk_fts WHERE messages_cjk_fts MATCH ?", "独特文本").Scan(&matches))
 				require.Equal(t, 1, matches)
 			}
 		})
@@ -716,8 +716,8 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 		require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(content)[0].SHA256, identity, "中文搜索", false))
 		require.NoError(t, d.ReplaceSessionMessages(ctx, "image", nil))
 		var messages, cachedText int
-		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM messages").Scan(&messages))
-		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM image_text_cache WHERE text = ?", "中文搜索").Scan(&cachedText))
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM messages").Scan(&messages))
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM image_text_cache WHERE text = ?", "中文搜索").Scan(&cachedText))
 		require.Zero(t, messages)
 		require.Equal(t, 1, cachedText)
 		require.NoError(t, d.DropFTS(ctx))
@@ -729,7 +729,7 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 		require.NoError(t, d.RepairMessageFTS(ctx))
 		require.True(t, d.HasCJKFTS(ctx))
 		var matches int
-		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM messages_cjk_fts WHERE messages_cjk_fts MATCH ?", "中文搜索").Scan(&matches))
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM messages_cjk_fts WHERE messages_cjk_fts MATCH ?", "中文搜索").Scan(&matches))
 		require.Equal(t, 1, matches)
 	})
 }

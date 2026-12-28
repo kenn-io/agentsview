@@ -620,7 +620,7 @@ func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
 func (db *DB) searchContentSubstring(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
-	f, q, words := routeContentWords(f, true, messageFTSFold(ctx, db.getReader().QueryRowContext))
+	f, q, words := routeContentWords(f, true, messageFTSFold(ctx, db.Reader().QueryRowContext))
 	if f.SessionID == "" {
 		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
@@ -813,7 +813,7 @@ func (db *DB) scanContentMatches(
 	ctx context.Context, query string, args []any, limit, cursor int,
 	makeSnippet func(body, termHits string) string,
 ) (ContentSearchPage, error) {
-	out, err := scanContentRows(ctx, db.getReader(), query, args, makeSnippet)
+	out, err := scanContentRows(ctx, db.Reader(), query, args, makeSnippet)
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
@@ -1882,7 +1882,7 @@ func (q messageFTSQuery) contentSQL(ctx context.Context, db *DB) (from, predicat
 	if len(q.literals) != 0 {
 		words := "SELECT rowid FROM " + q.table + " WHERE " + q.table + ".content MATCH ?"
 		predicate, args = q.where("COALESCE(m.dialogue_text, m.content)", "m.id", words)
-		if match := q.trigramQuery(); match != "" && db.hasSubstringIndex(ctx, db.getReader()) {
+		if match := q.trigramQuery(); match != "" && db.hasSubstringIndex(ctx, db.Reader()) {
 			predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ? UNION ALL " + words + ")"
 			args = append(args, match, q.match)
 		}
@@ -1914,7 +1914,7 @@ func (db *DB) searchContentFTS(
 		}
 		defer release()
 	}
-	if _, q, words := routeContentWords(f, false, messageFTSFold(ctx, db.getReader().QueryRowContext)); words {
+	if _, q, words := routeContentWords(f, false, messageFTSFold(ctx, db.Reader().QueryRowContext)); words {
 		return db.searchContentWords(ctx, f, q, false)
 	}
 	ftsQuery, err := db.prepareMessageFTSQuery(ctx, f.Pattern)
@@ -1934,7 +1934,7 @@ func (db *DB) searchContentFTS(
 	termHits, args := "''", []any{}
 	expr, _ := ParseFTSExpression(f.Pattern)
 	if expr != nil && expr.hasOrNot() && expr.sqliteProbeable() {
-		termHits, args = sqliteFTSTermHitsSQL(expr, messageFTSFold(ctx, db.getReader().QueryRowContext))
+		termHits, args = sqliteFTSTermHitsSQL(expr, messageFTSFold(ctx, db.Reader().QueryRowContext))
 	} else {
 		expr = nil
 	}
@@ -1954,7 +1954,7 @@ func (db *DB) searchContentFTS(
 	args = append(args, matchArgs...)
 	args = append(args, scopeArgs...)
 	args = append(args, f.Limit+1, f.Cursor)
-	span := messageFTSSpan(messageFTSFold(ctx, db.getReader().QueryRowContext))
+	span := messageFTSSpan(messageFTSFold(ctx, db.Reader().QueryRowContext))
 	page, err := db.scanContentMatches(ctx, query, args, f.Limit, f.Cursor, f.ftsPreview(span, expr, ftsQuery.snippetTerm))
 	if err != nil {
 		return ContentSearchPage{}, classifyFTSError(err)
@@ -2704,7 +2704,7 @@ func (db *DB) hybridFTSLeg(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay, k)}
-	q, words := contentWordsQuery(f.Pattern, messageFTSFold(ctx, db.getReader().QueryRowContext))
+	q, words := contentWordsQuery(f.Pattern, messageFTSFold(ctx, db.Reader().QueryRowContext))
 	words = words && !explicitFTSExpression(f.Pattern)
 	var ranked []hybridDisplay
 	if words {
@@ -2796,7 +2796,7 @@ func (db *DB) fetchHybridFTSBatch(
 		from, predicate, DialoguePredicate("m")+" AND "+SystemPrefixSQL("m.content", "m.role"), scope, order)
 	args = append(args, scopeArgs...)
 
-	rows, err := db.getReader().QueryContext(ctx, query, append(args, k, offset)...)
+	rows, err := db.Reader().QueryContext(ctx, query, append(args, k, offset)...)
 	if err != nil {
 		return nil, classifyFTSError(fmt.Errorf("hybrid search fts leg: %w", err))
 	}
@@ -2913,8 +2913,8 @@ func (db *DB) enrichHybridMatches(
 		return nil, err
 	}
 
-	q, _ := contentWordsQuery(f.Pattern, messageFTSFold(ctx, db.getReader().QueryRowContext))
-	targets := messageFTSTargets(messageFTSFold(ctx, db.getReader().QueryRowContext), q.forms)
+	q, _ := contentWordsQuery(f.Pattern, messageFTSFold(ctx, db.Reader().QueryRowContext))
+	targets := messageFTSTargets(messageFTSFold(ctx, db.Reader().QueryRowContext), q.forms)
 	previewFilter := f
 	previewFilter.RevealSecrets = true
 	out := make([]ContentMatch, 0, len(merged))
@@ -2986,7 +2986,7 @@ func stemSpan(ctx context.Context, tx *sql.Tx, body, pattern, query string) (int
 
 // hybridStemSpan is stemSpan in a read transaction of its own.
 func (db *DB) hybridStemSpan(ctx context.Context, body, pattern, query string) (int, bool, error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, false, fmt.Errorf("starting snippet read: %w", err)
 	}
@@ -3044,7 +3044,7 @@ func (db *DB) semanticAllowedSessionIDs(
 		args = append(args, filterArgs...)
 		args = append(args, chunkArgs...)
 
-		rows, err := db.getReader().QueryContext(ctx, query+placeholders, args...)
+		rows, err := db.Reader().QueryContext(ctx, query+placeholders, args...)
 		if err != nil {
 			return fmt.Errorf("semantic search session scope: %w", err)
 		}
@@ -3133,7 +3133,7 @@ func (db *DB) enrichSemanticHits(
 				"JOIN messages m ON m.session_id = h.session_id AND m.ordinal = h.ordinal " +
 				"JOIN sessions s ON s.id = m.session_id WHERE " + NotWithdrawnSQL("m")
 
-			rows, err := db.getReader().QueryContext(ctx, query, args...)
+			rows, err := db.Reader().QueryContext(ctx, query, args...)
 			if err != nil {
 				return fmt.Errorf("semantic search enrich: %w", err)
 			}

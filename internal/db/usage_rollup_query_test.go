@@ -499,7 +499,7 @@ func TestUsageRollupSeededRandomParitySweep(t *testing.T) {
 		require.NoError(t, database.InsertMessages(t.Context(), []Message{message}))
 	}
 	// Keep automation deterministic regardless of transcript classifier rules.
-	_, err := database.getWriter().Exec(t.Context(), `
+	_, err := database.Writer().Exec(t.Context(), `
 		UPDATE sessions SET is_automated = CASE id
 			WHEN 'claude-b' THEN 1 WHEN 'codex-b' THEN 1 ELSE 0 END`)
 	require.NoError(t, err)

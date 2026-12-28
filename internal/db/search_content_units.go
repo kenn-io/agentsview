@@ -165,7 +165,7 @@ func (db *DB) lookupAnchorMetaChunk(
 		"JOIN sessions s ON s.id = r.session_id " +
 		"LEFT JOIN messages m ON m.session_id = r.session_id AND m.ordinal = r.ordinal"
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("looking up match anchors: %w", err)
 	}

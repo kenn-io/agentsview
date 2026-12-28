@@ -197,7 +197,7 @@ func (db *DB) HasMissingToolResultMetadata(
 ) (bool, error) {
 	for _, position := range positions {
 		var missing bool
-		if err := db.getReader().QueryRowContext(ctx, toolResultMetadataMissingSQL,
+		if err := db.Reader().QueryRowContext(ctx, toolResultMetadataMissingSQL,
 			sessionID, position.MessageOrdinal, position.CallIndex,
 		).Scan(&missing); err != nil {
 			return false, fmt.Errorf("checking tool result metadata for %s/%s: %w",
@@ -601,7 +601,7 @@ func (db *DB) GetMessages(
 	ctx context.Context,
 	sessionID string, from, limit int, asc bool,
 ) ([]Message, error) {
-	return getMessagesWith(ctx, db.getReader(), sessionID, from, limit, asc)
+	return getMessagesWith(ctx, db.Reader(), sessionID, from, limit, asc)
 }
 
 // MessageSnapshot reads messages from one read-only transaction, so every
@@ -615,7 +615,7 @@ type MessageSnapshot struct {
 
 // BeginMessageSnapshot starts a MessageSnapshot. Close it when done.
 func (db *DB) BeginMessageSnapshot(ctx context.Context) (*MessageSnapshot, error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("beginning message snapshot: %w", err)
 	}
@@ -771,7 +771,7 @@ func (db *DB) getMessagesLinear(
 	args := append([]any{sessionID, sessionID, from}, roleArgs...)
 	args = append(args, limit)
 	msgs, err := QueryMessagesWithRevision(
-		ctx, db.getReader().QueryContext, scanMessages, w.ObservedRevision, query, args...,
+		ctx, db.Reader().QueryContext, scanMessages, w.ObservedRevision, query, args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying messages: %w", err)
@@ -826,7 +826,7 @@ func (db *DB) getMessagesAroundAnchor(
 	args = append(args, roleArgs...)
 	args = append(args, max(w.After, 0))
 	msgs, err := QueryMessagesWithRevision(
-		ctx, db.getReader().QueryContext, scanMessages, w.ObservedRevision, query, args...,
+		ctx, db.Reader().QueryContext, scanMessages, w.ObservedRevision, query, args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying around-window messages: %w", err)
@@ -857,7 +857,7 @@ func (db *DB) GetAllMessages(
 	ctx context.Context, sessionID string,
 ) ([]Message, error) {
 	db.messagesLoadCount.Add(1)
-	return allMessagesWithQuerier(ctx, db.getReader(), sessionID, selectMessageCols)
+	return allMessagesWithQuerier(ctx, db.Reader(), sessionID, selectMessageCols)
 }
 
 func allMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID, columns string) ([]Message, error) {
@@ -887,7 +887,7 @@ func allMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID
 func (db *DB) ListMessageSourceUUIDs(
 	ctx context.Context, sessionID string,
 ) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT source_uuid
 		FROM messages
 		WHERE session_id = ? AND source_uuid != ''
@@ -910,7 +910,7 @@ func (db *DB) ListMessageSourceUUIDs(
 func (db *DB) GetResumeModelCounts(
 	ctx context.Context, sessionID string,
 ) ([]ModelCount, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT model, COUNT(*)
 		FROM messages
 		WHERE session_id = ?
@@ -1038,7 +1038,7 @@ func (db *DB) scanEmbeddableUnits(
 		args = append(args, since)
 	}
 
-	rows, err := db.getReader().QueryContext(
+	rows, err := db.Reader().QueryContext(
 		ctx, embeddableUnitsQuery(since, sessionID, includeAutomated, agents), args...)
 	if err != nil {
 		return "", fmt.Errorf("scanning embeddable units: %w", err)
@@ -1359,7 +1359,7 @@ func parseEndedAt(s string) (time.Time, error) {
 
 // insertMessagesTx batch-inserts messages within an existing
 // transaction. Returns a slice of message IDs parallel to the
-// input msgs slice. The caller must hold db.mu.
+// input msgs slice. The caller must hold db.Mu.
 func insertMessagesTx(
 	tx transactionQueries, msgs []Message,
 ) ([]int64, error) {
@@ -1668,11 +1668,11 @@ func (db *DB) insertMessages(ctx context.Context,
 		}
 	}()
 
-	db.mu.Lock()
+	db.Mu.Lock()
 	lockWait = time.Since(t)
-	defer db.mu.Unlock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
 	}
@@ -1949,11 +1949,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}()
 
-	db.mu.Lock()
+	db.Mu.Lock()
 	lockWait = time.Since(t)
-	defer db.mu.Unlock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning incremental write tx: %w", err)
 	}
@@ -2133,7 +2133,7 @@ func messageSessionIDs(msgs []Message) []string {
 // or -1 if the session has no messages.
 func (db *DB) MaxOrdinal(ctx context.Context, sessionID string) int {
 	var n sql.NullInt64
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		"SELECT MAX(ordinal) FROM messages"+
 			" WHERE session_id = ?",
 		sessionID,
@@ -2152,7 +2152,7 @@ func (db *DB) MaxOrdinal(ctx context.Context, sessionID string) int {
 // shares the message.id of the previously-stored last assistant).
 func (db *DB) LastClaudeMessageID(ctx context.Context, sessionID string) string {
 	var s sql.NullString
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		`SELECT claude_message_id FROM messages
 		 WHERE session_id = ?
 		   AND role = 'assistant'
@@ -2175,7 +2175,7 @@ func (db *DB) LastClaudeAssistantOrdinal(
 	ctx context.Context, sessionID string,
 ) (int, bool) {
 	var ordinal sql.NullInt64
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		`SELECT ordinal FROM messages
 		 WHERE session_id = ?
 		   AND role = 'assistant'
@@ -2260,10 +2260,10 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		}
 	}()
 
-	db.mu.Lock()
+	db.Mu.Lock()
 	lockWait = time.Since(t)
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
 	}
@@ -2676,8 +2676,8 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		signals.ToolObservations = []ToolObservation{}
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
 	// Apply tool observations before planning so rebuilt or newly inserted
 	// tool rows carry their classifications in one pass while retained rows
@@ -2692,7 +2692,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	transcriptChanged := !storedLoaded ||
 		!transcriptMessagesEqual(stored, msgs)
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
 	}
@@ -3438,7 +3438,7 @@ func hasPromptImages(content string) bool {
 func (db *DB) attachToolCalls(
 	ctx context.Context, msgs []Message,
 ) error {
-	return attachToolCallsWithQuerier(ctx, db.getReader(), msgs)
+	return attachToolCallsWithQuerier(ctx, db.Reader(), msgs)
 }
 
 type messageRowsQuerier interface {
@@ -3756,7 +3756,7 @@ func QueryMessagesWithRevision(
 // MessageCount returns the number of messages for a session.
 func (db *DB) MessageCount(ctx context.Context, sessionID string) (int, error) {
 	var count int
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		"SELECT COUNT(*) FROM messages WHERE session_id = ?",
 		sessionID,
 	).Scan(&count)
@@ -3767,7 +3767,7 @@ func (db *DB) MessageCount(ctx context.Context, sessionID string) (int, error) {
 // messages for a session, computed as the sum, max, and min of
 // content_length values.
 func (db *DB) MessageContentFingerprint(ctx context.Context, sessionID string) (sum, maximum, minimum int64, err error) {
-	err = db.getReader().QueryRow(ctx,
+	err = db.Reader().QueryRow(ctx,
 		"SELECT COALESCE(SUM(content_length), 0), COALESCE(MAX(content_length), 0), COALESCE(MIN(content_length), 0) FROM messages WHERE session_id = ?",
 		sessionID,
 	).Scan(&sum, &maximum, &minimum)
@@ -3792,7 +3792,7 @@ func SanitizeUTF8(s string) string {
 // unchanged sessions. Includes the source-tracking columns so
 // metadata-only changes invalidate the fast path.
 func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
@@ -3832,7 +3832,7 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 // (sum/max/min of content_length), which cannot see equal-length body
 // rewrites or per-message length changes whose aggregates collide.
 func (db *DB) MessageContentHashFingerprint(ctx context.Context, sessionID string) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT ordinal, content, content_length
 		 FROM messages
 		 WHERE session_id = ?
@@ -3885,7 +3885,7 @@ func (db *DB) MessageRoleTimeFingerprintWithTimestampNormalizer(ctx context.Cont
 	sessionID string,
 	normalizeTimestamp func(string) string,
 ) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT ordinal, role, COALESCE(timestamp, '')
 		 FROM messages
 		 WHERE session_id = ?
@@ -3920,7 +3920,7 @@ func (db *DB) MessageRoleTimeFingerprintWithTimestampNormalizer(ctx context.Cont
 // PG push uses it with a PostgreSQL-side twin to avoid skipping
 // metadata-only rewrites.
 func (db *DB) MessageFlagsFingerprint(ctx context.Context, sessionID string) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT ordinal, is_system, has_thinking, has_tool_use,
 			thinking_text
 		 FROM messages
@@ -3965,7 +3965,7 @@ func (db *DB) MessageFlagsFingerprint(ctx context.Context, sessionID string) (st
 // message fingerprints still triggers the tier-2 comparison. Not used by
 // the PG push fast-path.
 func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT m.ordinal, tc.tool_name, tc.category, tc.tool_use_id,
 			tc.input_json, tc.skill_name, tc.subagent_session_id,
 			tc.result_content_length, COALESCE(tc.file_path, '')
@@ -4019,7 +4019,7 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 // ToolCallCount returns the number of tool_calls rows for a session.
 func (db *DB) ToolCallCount(ctx context.Context, sessionID string) (int, error) {
 	var n int
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		"SELECT COUNT(*) FROM tool_calls WHERE session_id = ?",
 		sessionID,
 	).Scan(&n)
@@ -4029,10 +4029,10 @@ func (db *DB) ToolCallCount(ctx context.Context, sessionID string) (int, error) 
 func (db *DB) SetToolCallSubagentSession(ctx context.Context,
 	sessionID, toolUseID, subagentSessionID string,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning subagent linkage tx: %w", err)
 	}
@@ -4434,7 +4434,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 // remain equal — produces a different string. Used by the PG push fast-path.
 func (db *DB) SystemMessageFingerprint(ctx context.Context, sessionID string) (string, error) {
 	var v sql.NullString
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		`SELECT GROUP_CONCAT(ordinal, ',')
 		 FROM (
 		   SELECT ordinal FROM messages
@@ -4454,7 +4454,7 @@ func (db *DB) SystemMessageFingerprint(ctx context.Context, sessionID string) (s
 // change detector.
 func (db *DB) ToolCallContentFingerprint(ctx context.Context, sessionID string) (int64, error) {
 	var sum int64
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		"SELECT COALESCE(SUM(result_content_length), 0) FROM tool_calls WHERE session_id = ?",
 		sessionID,
 	).Scan(&sum)
@@ -4466,7 +4466,7 @@ func (db *DB) ToolCallContentFingerprint(ctx context.Context, sessionID string) 
 // tool-call count. Used by PG push fast-paths to avoid skipping parser
 // changes that only affect tool metadata or inputs.
 func (db *DB) ToolCallFingerprint(ctx context.Context, sessionID string) (string, error) {
-	return toolCallFingerprintWithQuerier(ctx, db.getReader(), sessionID)
+	return toolCallFingerprintWithQuerier(ctx, db.Reader(), sessionID)
 }
 
 func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID string) (string, error) {
@@ -4521,7 +4521,7 @@ func (db *DB) ToolResultEventFingerprintWithTimestampNormalizer(ctx context.Cont
 	sessionID string,
 	normalizeTimestamp func(string) string,
 ) (string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT tool_call_message_ordinal, call_index, event_index,
 			COALESCE(tool_use_id, ''), COALESCE(agent_id, ''),
 			COALESCE(subagent_session_id, ''), source, status,
@@ -4556,7 +4556,7 @@ func (db *DB) ToolResultEventFingerprintWithTimestampNormalizer(ctx context.Cont
 func (db *DB) GetMessageByOrdinal(ctx context.Context,
 	sessionID string, ordinal int,
 ) (*Message, error) {
-	row := db.getReader().QueryRow(ctx, fmt.Sprintf(`
+	row := db.Reader().QueryRow(ctx, fmt.Sprintf(`
 		SELECT %s
 		FROM messages
 		WHERE session_id = ? AND ordinal = ?`, selectMessageCols),

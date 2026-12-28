@@ -553,7 +553,7 @@ func TestProjectObservationMigrationStripsStoredGitRemoteCredentials(t *testing.
 	assert.Equal(t, "https://example.com/acme/app.git", got[0].GitRemote)
 	assert.Equal(t, "example.com/acme/app", got[0].NormalizedRemote)
 	var scrubbed string
-	require.NoError(t, reopened.getReader().QueryRowContext(
+	require.NoError(t, reopened.Reader().QueryRowContext(
 		t.Context(), `SELECT value FROM stats WHERE key = ?`,
 		projectIdentityRemoteScrubCompletedKey,
 	).Scan(&scrubbed))
@@ -628,7 +628,7 @@ func TestListProjectIdentityObservationsChunksLargeLabelLists(t *testing.T) {
 		sb.WriteString("(?, 'host.example', '/srv/app', '2025-06-02T10:00:00Z')")
 		args = append(args, label)
 	}
-	_, err := d.getWriter().Exec(ctx, sb.String(), args...)
+	_, err := d.Writer().Exec(ctx, sb.String(), args...)
 	require.NoError(t, err, "seed chunked observations")
 	// Force a limit between one chunk (maxSQLVars) and the label count, so an
 	// unchunked lookup fails whatever SQLite's compiled-in default is.
@@ -1164,7 +1164,7 @@ func TestResyncKeepsMappedProjectForTrashedSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), restored)
 	var project string
-	require.NoError(t, destination.getReader().QueryRowContext(ctx,
+	require.NoError(t, destination.Reader().QueryRowContext(ctx,
 		`SELECT project FROM sessions WHERE id = ?`, "trashed-mapped",
 	).Scan(&project))
 	assert.Equal(t, "mapped_project", project)
@@ -1401,7 +1401,7 @@ func TestProjectObservationScrubDowngradesUnusableRemoteToFallback(t *testing.T)
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "repo")
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
 		INSERT INTO project_identity_observations (
 			project, machine, root_path, git_remote, git_remote_name,
 			worktree_name, worktree_root_path, observed_at,
@@ -1412,7 +1412,7 @@ func TestProjectObservationScrubDowngradesUnusableRemoteToFallback(t *testing.T)
 	)
 	require.NoError(t, err)
 
-	tx, err := d.getWriter().BeginTx(ctx, nil)
+	tx, err := d.Writer().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	require.NoError(t, scrubProjectIdentityGitRemoteCredentialsTx(ctx, tx))
 	require.NoError(t, tx.Commit())
@@ -1757,7 +1757,7 @@ func TestProjectIdentityMapLegacyFallbackClosesRowsBeforeMappingLookup(t *testin
 func projectObservationRowCount(t *testing.T, d *DB) int {
 	t.Helper()
 	var n int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT COUNT(*) FROM project_identity_observations`,
 	).Scan(&n))
 	return n
@@ -1937,7 +1937,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 	newLiveObs.ObservedAt = now.Add(time.Hour)
 	seedTouchSession(t, fresh, "s-live", "claude", "repo", "/workspace/repo", newLiveObs, [][]export.ProjectReference{nil})
 	// Give s-live a tool_call matching old.db's tool_use_id without touches so rebuild recovers old touches.
-	_, err = fresh.getWriter().ExecContext(ctx,
+	_, err = fresh.Writer().ExecContext(ctx,
 		`INSERT INTO tool_calls (message_id, session_id, tool_name, category, tool_use_id, input_json)
 		 SELECT id, session_id, 'Read', 'Read', 't0', '{}' FROM messages WHERE session_id = 's-live' AND ordinal = 1`,
 	)
@@ -1963,7 +1963,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 	assert.Equal(t, "example.com/org/new-name", obs[0].NormalizedRemote)
 	for _, id := range []string{"s-live", "s-pruned"} {
 		var raw string
-		require.NoError(t, fresh.getReader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id = ?`, id).Scan(&raw))
+		require.NoError(t, fresh.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id = ?`, id).Scan(&raw))
 		refs, err := decodeRepositoryTouches(raw)
 		require.NoError(t, err)
 		require.Len(t, refs, 1)
@@ -2041,7 +2041,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	require.NoError(t, err)
 
 	var raw string
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT repository_touches FROM tool_calls WHERE session_id = 'batch-1'`,
 	).Scan(&raw))
 	stored, err := decodeRepositoryTouches(raw)
@@ -2076,7 +2076,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		IdentitySnapshotProject: &otherProj,
 	}})
 	require.NoError(t, err)
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT repository_touches FROM tool_calls WHERE session_id = 'batch-fresh-touch'`,
 	).Scan(&raw))
 	stored, err = decodeRepositoryTouches(raw)

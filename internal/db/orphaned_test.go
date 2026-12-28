@@ -20,19 +20,19 @@ func TestCopyReparsedFrustrationCounts(t *testing.T) {
 	for _, id := range []string{"unchanged", "changed", "stale", "orphan", "sanitized", "trashed-clean"} {
 		seedFrustrationSession(t, source, id, "project")
 	}
-	_, err := source.getWriter().ExecContext(ctx, `UPDATE messages SET content = ? WHERE session_id = 'sanitized'`, "this is brok\xffen")
+	_, err := source.Writer().ExecContext(ctx, `UPDATE messages SET content = ? WHERE session_id = 'sanitized'`, "this is brok\xffen")
 	require.NoError(t, err)
-	_, err = source.getWriter().ExecContext(ctx, `UPDATE sessions SET transcript_revision = '7', created_at = '2020-01-01T00:00:00Z'`)
+	_, err = source.Writer().ExecContext(ctx, `UPDATE sessions SET transcript_revision = '7', created_at = '2020-01-01T00:00:00Z'`)
 	require.NoError(t, err)
-	_, err = source.getWriter().ExecContext(ctx, `UPDATE sessions SET agent = 'codex', data_version = 0 WHERE id = 'orphan'`)
+	_, err = source.Writer().ExecContext(ctx, `UPDATE sessions SET agent = 'codex', data_version = 0 WHERE id = 'orphan'`)
 	require.NoError(t, err)
 	rows, err := source.signalRows(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
 	require.NoError(t, source.populateFrustrationMarkers(ctx, rows))
 	require.NoError(t, source.SoftDeleteSession(ctx, "trashed-clean"))
-	_, err = source.getWriter().ExecContext(ctx, `UPDATE session_frustration_markers SET transcript_key = 'stale' WHERE session_id = 'stale'`)
+	_, err = source.Writer().ExecContext(ctx, `UPDATE session_frustration_markers SET transcript_key = 'stale' WHERE session_id = 'stale'`)
 	require.NoError(t, err)
-	_, err = source.getWriter().ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, sanitizedSourceDataVersion-1))
+	_, err = source.Writer().ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, sanitizedSourceDataVersion-1))
 	require.NoError(t, err)
 
 	destination := testDB(t)
@@ -45,13 +45,13 @@ func TestCopyReparsedFrustrationCounts(t *testing.T) {
 		require.NoError(t, destination.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: content}}))
 		require.NoError(t, destination.UpdateSessionSignals(ctx, id, SessionSignalUpdate{QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion}}))
 	}
-	_, err = destination.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2030-01-01T00:00:00Z'`)
+	_, err = destination.Writer().ExecContext(ctx, `UPDATE sessions SET created_at = '2030-01-01T00:00:00Z'`)
 	require.NoError(t, err)
 	_, err = destination.CopyTrashedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
 	_, err = destination.CopyOrphanedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
-	saved, err := destination.getReader().QueryContext(ctx, `SELECT session_id, transcript_key, count FROM session_frustration_markers`)
+	saved, err := destination.Reader().QueryContext(ctx, `SELECT session_id, transcript_key, count FROM session_frustration_markers`)
 	require.NoError(t, err)
 	defer saved.Close()
 	got := make(map[string]string)
@@ -69,16 +69,16 @@ func TestCopyReparsedFrustrationCounts(t *testing.T) {
 	_, err = compacted.CopyOrphanedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
 	var compactedCount int
-	require.NoError(t, compacted.getReader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers WHERE session_id = 'orphan'`).Scan(&compactedCount))
+	require.NoError(t, compacted.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers WHERE session_id = 'orphan'`).Scan(&compactedCount))
 	assert.Zero(t, compactedCount)
-	_, err = source.getWriter().ExecContext(ctx, `DROP TABLE session_frustration_markers`)
+	_, err = source.Writer().ExecContext(ctx, `DROP TABLE session_frustration_markers`)
 	require.NoError(t, err)
 	legacy := testDB(t)
 	insertSession(t, legacy, "unchanged", "project")
 	_, err = legacy.CopyOrphanedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
 	var count int
-	require.NoError(t, legacy.getReader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers`).Scan(&count))
+	require.NoError(t, legacy.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers`).Scan(&count))
 	assert.Zero(t, count)
 }
 
@@ -462,7 +462,7 @@ func TestCopySyncStateMergesCompatibleCheckpointStagePrefix(t *testing.T) {
 	assert.Equal(t, 2, progress.DecodedCount)
 	assert.Equal(t, int64(20), progress.DecodeOffset)
 	var stagedCount int
-	require.NoError(t, destination.getReader().QueryRowContext(ctx, `
+	require.NoError(t, destination.Reader().QueryRowContext(ctx, `
 		SELECT count(*)
 		FROM artifact_checkpoint_stage_sessions
 		WHERE origin = ? AND sequence = ?`,
@@ -629,7 +629,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 	insertSession(t, srcDB, "poison-orphan", "proj")
 	insertMessages(t, srcDB, userMsg("poison-orphan", 0, "clean"))
 	var messageID int64
-	require.NoError(t, srcDB.getWriter().QueryRowContext(ctx,
+	require.NoError(t, srcDB.Writer().QueryRowContext(ctx,
 		`SELECT id FROM messages WHERE session_id = ? AND ordinal = 0`,
 		"poison-orphan",
 	).Scan(&messageID), "query source message id")
@@ -646,14 +646,14 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 		eventLengthExcess   = 5
 		emptyResultLength   = 7
 	)
-	_, err := srcDB.getWriter().ExecContext(ctx,
+	_, err := srcDB.Writer().ExecContext(ctx,
 		`UPDATE messages
 		 SET content = ?, content_length = ?
 		 WHERE id = ?`,
 		messageContent, len(messageContent)+messageLengthExcess, messageID,
 	)
 	require.NoError(t, err, "plant poisoned message")
-	_, err = srcDB.getWriter().ExecContext(ctx,
+	_, err = srcDB.Writer().ExecContext(ctx,
 		`INSERT INTO tool_calls (
 			message_id, session_id, tool_name, category,
 			tool_use_id, input_json, result_content_length,
@@ -663,7 +663,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 		toolInput, len(toolResult)+toolLengthExcess, toolResult, 0,
 	)
 	require.NoError(t, err, "plant poisoned tool call")
-	_, err = srcDB.getWriter().ExecContext(ctx,
+	_, err = srcDB.Writer().ExecContext(ctx,
 		`INSERT INTO tool_calls (
 			message_id, session_id, tool_name, category,
 			tool_use_id, input_json, call_index
@@ -672,7 +672,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 		emptyToolInput, 1,
 	)
 	require.NoError(t, err, "plant empty-sanitized tool input")
-	_, err = srcDB.getWriter().ExecContext(ctx,
+	_, err = srcDB.Writer().ExecContext(ctx,
 		`INSERT INTO tool_calls (
 			message_id, session_id, tool_name, category,
 			tool_use_id, result_content_length, result_content,
@@ -682,7 +682,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 		emptyResultLength, emptyToolResult, 2,
 	)
 	require.NoError(t, err, "plant empty-sanitized tool result")
-	_, err = srcDB.getWriter().ExecContext(ctx,
+	_, err = srcDB.Writer().ExecContext(ctx,
 		`INSERT INTO tool_result_events (
 			session_id, tool_call_message_ordinal, call_index,
 			tool_use_id, source, status, content, content_length,
@@ -695,7 +695,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 	// Dirty content only exists in archives written before
 	// sanitizedSourceDataVersion; sources at or above it skip the
 	// sanitize pass entirely.
-	_, err = srcDB.getWriter().ExecContext(ctx, fmt.Sprintf(
+	_, err = srcDB.Writer().ExecContext(ctx, fmt.Sprintf(
 		"PRAGMA user_version = %d", sanitizedSourceDataVersion-1,
 	))
 	require.NoError(t, err, "downgrade source data version")
@@ -712,7 +712,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 
 	var gotMessage string
 	var gotMessageLength int
-	require.NoError(t, dstDB.getReader().QueryRowContext(ctx,
+	require.NoError(t, dstDB.Reader().QueryRowContext(ctx,
 		`SELECT content, content_length
 		 FROM messages
 		 WHERE session_id = ? AND ordinal = 0`,
@@ -723,7 +723,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 	assert.Equal(t, len(wantMessage)+messageLengthExcess, gotMessageLength)
 
 	var gotToolInput string
-	require.NoError(t, dstDB.getReader().QueryRowContext(ctx,
+	require.NoError(t, dstDB.Reader().QueryRowContext(ctx,
 		`SELECT input_json
 		 FROM tool_calls
 		 WHERE session_id = ? AND call_index = 0`,
@@ -732,7 +732,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 	assert.Equal(t, SanitizeUTF8(toolInput), gotToolInput)
 
 	var gotEmptyToolInput sql.NullString
-	require.NoError(t, dstDB.getReader().QueryRowContext(ctx,
+	require.NoError(t, dstDB.Reader().QueryRowContext(ctx,
 		`SELECT input_json
 		 FROM tool_calls
 		 WHERE session_id = ? AND call_index = 1`,
@@ -742,7 +742,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 
 	var gotToolResult string
 	var gotToolResultLength int
-	require.NoError(t, dstDB.getReader().QueryRowContext(ctx,
+	require.NoError(t, dstDB.Reader().QueryRowContext(ctx,
 		`SELECT result_content, result_content_length
 		 FROM tool_calls
 		 WHERE session_id = ? AND call_index = 0`,
@@ -754,7 +754,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 
 	var gotEmptyToolResult sql.NullString
 	var gotEmptyToolResultLength sql.NullInt64
-	require.NoError(t, dstDB.getReader().QueryRowContext(ctx,
+	require.NoError(t, dstDB.Reader().QueryRowContext(ctx,
 		`SELECT result_content, result_content_length
 		 FROM tool_calls
 		 WHERE session_id = ? AND call_index = 2`,
@@ -771,7 +771,7 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 
 	var gotEventContent string
 	var gotEventLength int
-	require.NoError(t, dstDB.getReader().QueryRowContext(ctx,
+	require.NoError(t, dstDB.Reader().QueryRowContext(ctx,
 		`SELECT content, content_length
 		 FROM tool_result_events
 		 WHERE session_id = ? AND event_index = 0`,
@@ -841,16 +841,16 @@ func TestCopySkipsSanitizeForSanitizedSource(t *testing.T) {
 				srcDB := testDBAtPath(t, srcPath, "src")
 				insertSession(t, srcDB, "sess", "proj")
 				insertMessages(t, srcDB, userMsg("sess", 0, "clean"))
-				_, err := srcDB.getWriter().ExecContext(ctx,
+				_, err := srcDB.Writer().ExecContext(ctx,
 					`UPDATE messages SET content = ? WHERE session_id = ?`,
 					rawContent, "sess",
 				)
 				require.NoError(t, err, "plant raw content")
 				var messageID int64
-				require.NoError(t, srcDB.getWriter().QueryRowContext(ctx,
+				require.NoError(t, srcDB.Writer().QueryRowContext(ctx,
 					`SELECT id FROM messages WHERE session_id = ?`, "sess",
 				).Scan(&messageID), "read message id")
-				_, err = srcDB.getWriter().ExecContext(ctx,
+				_, err = srcDB.Writer().ExecContext(ctx,
 					`INSERT INTO tool_calls (
 						message_id, session_id, tool_name, category,
 						tool_use_id, input_json, result_content_length,
@@ -860,7 +860,7 @@ func TestCopySkipsSanitizeForSanitizedSource(t *testing.T) {
 					rawToolInput, len(rawToolResult), rawToolResult, 0,
 				)
 				require.NoError(t, err, "plant raw tool call")
-				_, err = srcDB.getWriter().ExecContext(ctx, fmt.Sprintf(
+				_, err = srcDB.Writer().ExecContext(ctx, fmt.Sprintf(
 					"PRAGMA user_version = %d", ver.sourceVersion,
 				))
 				require.NoError(t, err, "set source data version")
@@ -877,7 +877,7 @@ func TestCopySkipsSanitizeForSanitizedSource(t *testing.T) {
 				require.Equal(t, 1, count, "copied sessions")
 
 				var got string
-				require.NoError(t, dstDB.getReader().QueryRowContext(ctx,
+				require.NoError(t, dstDB.Reader().QueryRowContext(ctx,
 					`SELECT content FROM messages WHERE session_id = ?`,
 					"sess",
 				).Scan(&got), "query copied message")
@@ -885,7 +885,7 @@ func TestCopySkipsSanitizeForSanitizedSource(t *testing.T) {
 					"content-sanitized source must copy content verbatim")
 
 				var gotInput, gotResult string
-				require.NoError(t, dstDB.getReader().QueryRowContext(ctx,
+				require.NoError(t, dstDB.Reader().QueryRowContext(ctx,
 					`SELECT input_json, result_content
 					 FROM tool_calls WHERE session_id = ?`,
 					"sess",
@@ -910,7 +910,7 @@ func TestCopySessionMetadataAfterReparseKeepsOneRewindCopy(t *testing.T) {
 	require.NoError(t, err)
 
 	path := filepath.Join(t.TempDir(), "clone.db")
-	_, err = source.getWriter().ExecContext(ctx, "VACUUM INTO ?", path)
+	_, err = source.Writer().ExecContext(ctx, "VACUUM INTO ?", path)
 	require.NoError(t, err)
 	clone, err := Open(ctx, path)
 	require.NoError(t, err)
@@ -930,7 +930,7 @@ func TestCopySessionMetadataDoesNotCarryRevisionCounters(t *testing.T) {
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	source := testDBAtPath(t, sourcePath, "source")
-	_, err := source.getWriter().ExecContext(t.Context(), `
+	_, err := source.Writer().ExecContext(t.Context(), `
 		INSERT INTO archive_metadata (key, value) VALUES ('usage_pricing_revision', '42'), ('analytics_change_revision', '42')`)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
@@ -940,10 +940,10 @@ func TestCopySessionMetadataDoesNotCarryRevisionCounters(t *testing.T) {
 	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
 	var revision string
-	err = destination.getReader().QueryRowContext(t.Context(), `
+	err = destination.Reader().QueryRowContext(t.Context(), `
 		SELECT value FROM archive_metadata WHERE key = 'usage_pricing_revision'`).Scan(&revision)
 	require.ErrorIs(t, err, sql.ErrNoRows)
-	err = destination.getReader().QueryRowContext(t.Context(), `
+	err = destination.Reader().QueryRowContext(t.Context(), `
 		SELECT value FROM archive_metadata WHERE key = 'analytics_change_revision'`).Scan(&revision)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }
@@ -987,6 +987,6 @@ func TestCopyOrphanedDataKeepsStartCwd(t *testing.T) {
 	_, err := destination.CopyOrphanedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
 	var folder string
-	require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd FROM sessions WHERE id = 'orphan-start'`).Scan(&folder))
+	require.NoError(t, destination.Reader().QueryRowContext(ctx, `SELECT start_cwd FROM sessions WHERE id = 'orphan-start'`).Scan(&folder))
 	assert.Equal(t, "/work/start", folder)
 }

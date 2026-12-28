@@ -216,7 +216,7 @@ func (db *DB) validateRecallImportDryRun(
 	opts RecallImportOptions,
 	projection *recallImportDryRunProjection,
 ) (bool, error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return false, fmt.Errorf("begin recall import dry-run: %w", err)
 	}
@@ -385,9 +385,9 @@ func (db *DB) importAcceptedRecallEntry(
 		recall.Status = corerecall.StatusAccepted
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin recall import: %w", err)
 	}

@@ -22,7 +22,7 @@ func TestArchiveReaderReusesSessionSQL(t *testing.T) {
 		require.NoError(t, d.UpsertSession(t.Context(), session))
 	}
 	var preparations atomic.Int64
-	conn, err := d.getReader().Conn(t.Context())
+	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		// SQLite calls the authorizer during SQL compilation.
@@ -96,7 +96,7 @@ func TestArchiveReaderFirstStepAllowsReopen(t *testing.T) {
 		release()
 		workers.Wait()
 	})
-	conn, err := d.getReader().Conn(t.Context())
+	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		return raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("pause_first_step", func() int {

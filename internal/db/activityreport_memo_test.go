@@ -20,7 +20,7 @@ func TestActivityMemoReuseAndReset(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "s", "p")
-			_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET created_at = '2026-06-01T00:00:00Z' WHERE id = 's'`)
+			_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET created_at = '2026-06-01T00:00:00Z' WHERE id = 's'`)
 			require.NoError(t, err)
 			seedMessage(t, d, "s", 0, "user", "2026-06-16T10:00:00Z", "")
 			seedMessage(t, d, "s", 1, "assistant", "2026-06-16T10:02:00Z", "m")
@@ -57,10 +57,10 @@ func TestActivityMemoReuseAndReset(t *testing.T) {
 				insertSession(t, replacement, "s", "p")
 				seedMessage(t, replacement, "s", 0, "user", "2026-06-16T10:00:00Z", "")
 				seedMessage(t, replacement, "s", 1, "assistant", "2026-06-16T10:04:00Z", "m")
-				_, err := replacement.getWriter().ExecContext(t.Context(), `UPDATE sessions SET created_at = '2026-06-01T00:00:00Z' WHERE id = 's'`)
+				_, err := replacement.Writer().ExecContext(t.Context(), `UPDATE sessions SET created_at = '2026-06-01T00:00:00Z' WHERE id = 's'`)
 				require.NoError(t, err)
 				var version string
-				require.NoError(t, replacement.getReader().QueryRowContext(t.Context(), `SELECT transcript_revision || '|' || created_at FROM sessions WHERE id = 's'`).Scan(&version))
+				require.NoError(t, replacement.Reader().QueryRowContext(t.Context(), `SELECT transcript_revision || '|' || created_at FROM sessions WHERE id = 's'`).Scan(&version))
 				require.Equal(t, entry.version, version)
 				require.NoError(t, replacement.Close())
 				require.NoError(t, d.CloseConnections(t.Context()))
@@ -176,7 +176,7 @@ func rewriteActivityModels(tb testing.TB, d *DB, model string, ids ...string) {
 	tb.Helper()
 	encoded, err := json.Marshal(ids)
 	require.NoError(tb, err)
-	_, err = d.getWriter().ExecContext(tb.Context(),
+	_, err = d.Writer().ExecContext(tb.Context(),
 		`UPDATE messages SET model = ? WHERE session_id IN (SELECT value FROM json_each(?))`,
 		model, string(encoded))
 	require.NoError(tb, err)

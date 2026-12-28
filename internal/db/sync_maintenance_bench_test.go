@@ -27,7 +27,7 @@ func BenchmarkDeleteSkippedFileAndPrefix(b *testing.B) {
 // deferred signals.
 func BenchmarkPendingSignalSessions(b *testing.B) {
 	d := testDB(b)
-	_, err := d.getWriter().Exec(b.Context(), `
+	_, err := d.Writer().Exec(b.Context(), `
 		WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 49999)
 		INSERT INTO sessions(id, project, machine, agent, first_message, file_path, signals_pending_since)
 		SELECT printf('session-%06d', i), printf('project-%03d', i % 200), 'local', 'claude',

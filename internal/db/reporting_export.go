@@ -89,7 +89,7 @@ func (db *DB) loadReportingExportSnapshot(
 	afterSnapshot func(),
 	afterSourceLoad func(reportingSourceLoadStats),
 ) (reportingExportSource, error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return reportingExportSource{}, fmt.Errorf("begin reporting snapshot: %w", err)
 	}

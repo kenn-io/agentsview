@@ -178,7 +178,7 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 				d = reader
 			}
 			d.rawReader().SetMaxOpenConns(1)
-			conn, err := d.getReader().Conn(t.Context())
+			conn, err := d.Reader().Conn(t.Context())
 			require.NoError(t, err)
 			// Both serving and cold read-only queries must return errors
 			// from evaluating their first row.
@@ -2883,7 +2883,7 @@ func TestGetAnalyticsSkills(t *testing.T) {
 		s.Agent = "codex"
 		s.Machine = "mac"
 	})
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`UPDATE sessions SET is_automated = 1 WHERE id = 'sk3'`,
 	)
 	require.NoError(t, err, "mark sk3 automated")
@@ -3842,7 +3842,7 @@ func TestGetAnalyticsTopSessions(t *testing.T) {
 		// eligibility guard is reached. Pin it into the filter window so
 		// this row genuinely exercises the empty-timestamp NULLIF guard
 		// rather than being excluded by the date range.
-		_, err := d.getWriter().Exec(ctx,
+		_, err := d.Writer().Exec(ctx,
 			"UPDATE sessions SET created_at = ? WHERE id = ?",
 			"2026-03-12T00:00:00Z", "elig-fb-empty",
 		)
@@ -5457,7 +5457,7 @@ func TestSQLiteToolsDateKeyMatchesResolver(t *testing.T) {
 	} {
 		key := sqliteToolsDateKey(f)
 		require.NotEmpty(t, key)
-		rows, err := d.getReader().QueryContext(t.Context(), `SELECT COALESCE(m.timestamp, ''), COALESCE(NULLIF(s.started_at, ''), s.created_at), `+key+`
+		rows, err := d.Reader().QueryContext(t.Context(), `SELECT COALESCE(m.timestamp, ''), COALESCE(NULLIF(s.started_at, ''), s.created_at), `+key+`
 			FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id = 'keys'`, f.Timezone)
 		require.NoError(t, err)
 		defer rows.Close()
@@ -5593,7 +5593,7 @@ func TestGetAnalyticsToolsChunksSessionsAtMaxSQLVars(t *testing.T) {
 	from, to := f.messageWindowBoundsUTC()
 	pred, windowArgs := analyticsMessageWindowPred("m.timestamp", from, to)
 	args = append(append(args, modelArgs...), windowArgs...)
-	rows, err := d.getReader().QueryContext(t.Context(), analyticsToolsQuery(ph, modelPred, pred, true, sqliteAnalyticsMinuteKey()), args...)
+	rows, err := d.Reader().QueryContext(t.Context(), analyticsToolsQuery(ph, modelPred, pred, true, sqliteAnalyticsMinuteKey()), args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var all []ToolAnalyticsRow
@@ -5669,7 +5669,7 @@ func TestGetAnalyticsTopSessionsEmptyDateWindowWork(t *testing.T) {
 	for _, history := range []int{200} {
 		t.Run(fmt.Sprintf("history_%d", history), func(t *testing.T) {
 			d := testDB(t)
-			_, err := d.getWriter().ExecContext(t.Context(), `
+			_, err := d.Writer().ExecContext(t.Context(), `
 				WITH RECURSIVE seq(n) AS (
 					SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ? - 1
 				)
@@ -5683,7 +5683,7 @@ func TestGetAnalyticsTopSessionsEmptyDateWindowWork(t *testing.T) {
 			// values; an archive-wide ranking walk evaluates each old row.
 			// Register only on the reader, leaving the stored index intact.
 			d.rawReader().SetMaxOpenConns(1)
-			conn, err := d.getReader().Conn(t.Context())
+			conn, err := d.Reader().Conn(t.Context())
 			require.NoError(t, err)
 			var evaluations int
 			require.NoError(t, conn.Raw(func(driverConn any) error {
@@ -5725,7 +5725,7 @@ func TestAnalyticsDateWindowCreatedAtFallback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "fallback", "project-a", func(s *Session) { s.StartedAt = tc.startedAt })
-			_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET created_at = '2024-06-02T12:00:00Z' WHERE id = 'fallback'")
+			_, err := d.Writer().ExecContext(t.Context(), "UPDATE sessions SET created_at = '2024-06-02T12:00:00Z' WHERE id = 'fallback'")
 			require.NoError(t, err)
 			summary, err := d.GetAnalyticsSummary(t.Context(), baseFilter())
 			require.NoError(t, err)
@@ -5741,14 +5741,14 @@ func TestAnalyticsDateWindowCreatedAtFallback(t *testing.T) {
 func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<24)
+	_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<24)
 		INSERT INTO sessions(id, project, agent, message_count, started_at) SELECT printf('s%04d', i), CASE WHEN i <= 3 THEN 'rare' ELSE 'common' END, 'claude', 2, '2024-06-01T09:00:00Z' FROM n`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<1) INSERT INTO messages(id, session_id, ordinal, role, content) SELECT CAST(substr(s.id, 2) AS INTEGER)*2+n.i, s.id, n.i, 'assistant', '' FROM sessions s CROSS JOIN n`)
+	_, err = d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<1) INSERT INTO messages(id, session_id, ordinal, role, content) SELECT CAST(substr(s.id, 2) AS INTEGER)*2+n.i, s.id, n.i, 'assistant', '' FROM sessions s CROSS JOIN n`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, skill_name) SELECT id, session_id, 'Tool', 'Tool', CASE WHEN CAST(substr(session_id, 2) AS INTEGER) % 3 = 0 THEN 'review' ELSE NULL END FROM messages WHERE ordinal = 0`)
+	_, err = d.Writer().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, skill_name) SELECT id, session_id, 'Tool', 'Tool', CASE WHEN CAST(substr(session_id, 2) AS INTEGER) % 3 = 0 THEN 'review' ELSE NULL END FROM messages WHERE ordinal = 0`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `ANALYZE`)
+	_, err = d.Writer().ExecContext(ctx, `ANALYZE`)
 	require.NoError(t, err)
 	var query, direct string
 	previousObserver := analyticsQueryObserver

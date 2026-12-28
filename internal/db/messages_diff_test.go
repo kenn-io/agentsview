@@ -47,7 +47,7 @@ func messageIDsByOrdinal(
 ) map[int]int64 {
 	t.Helper()
 
-	rows, err := d.getReader().Query(t.Context(),
+	rows, err := d.Reader().Query(t.Context(),
 		"SELECT ordinal, id FROM messages WHERE session_id = ?",
 		sessionID,
 	)
@@ -124,7 +124,7 @@ func TestReplaceSessionMessagesUpdatesChangedRowsInPlace(t *testing.T) {
 
 	if d.HasFTS(t.Context()) {
 		var n int
-		require.NoError(t, d.getReader().QueryRow(t.Context(),
+		require.NoError(t, d.Reader().QueryRow(t.Context(),
 			`SELECT count(*) FROM messages_fts
 			 WHERE messages_fts MATCH 'zqmergetoken'`,
 		).Scan(&n))
@@ -279,7 +279,7 @@ func TestReplaceSessionMessagesKeepsPinOnMergedRow(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "pin-s", v2))
 
 	var n int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM pinned_messages
 		 WHERE session_id = 'pin-s' AND ordinal = 1 AND note = ?`,
 		note,
@@ -614,7 +614,7 @@ func TestWriteSessionBatchStaleDataVersionUpdatesInPlaceWithoutToolRewrite(t *te
 	require.NoError(t, err)
 
 	readToolIDs := func() map[string]int64 {
-		rows, qerr := d.getReader().Query(ctx,
+		rows, qerr := d.Reader().Query(ctx,
 			"SELECT tool_use_id, id FROM tool_calls WHERE session_id = ?", sessionID)
 		require.NoError(t, qerr)
 		defer rows.Close()
@@ -641,7 +641,7 @@ func TestWriteSessionBatchStaleDataVersionUpdatesInPlaceWithoutToolRewrite(t *te
 		return terr
 	}))
 	t.Cleanup(func() {
-		_, _ = d.getWriter().Exec(context.WithoutCancel(ctx), "DROP TRIGGER IF EXISTS temp.reject_wide_message_update")
+		_, _ = d.Writer().Exec(context.WithoutCancel(ctx), "DROP TRIGGER IF EXISTS temp.reject_wide_message_update")
 	})
 	schemaBefore := readSchemaVersion(t, d)
 
@@ -705,13 +705,13 @@ func TestWriteSessionBatchStaleDataVersionUpdatesInPlaceWithoutToolRewrite(t *te
 	assert.Equal(t, msgIDsBefore[1], pins[0].MessageID)
 
 	var storedOutputTokens int
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		"SELECT usage_output_tokens FROM messages WHERE id = ?", msgIDsBefore[1],
 	).Scan(&storedOutputTokens))
 	assert.Equal(t, 15, storedOutputTokens, "usage_output_tokens should update with token_usage")
 
 	var ftsHits int
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		"SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'uniqueupgradeword'",
 	).Scan(&ftsHits))
 	assert.Equal(t, 1, ftsHits, "FTS index should reflect updated dialogue_text")
@@ -753,7 +753,7 @@ func TestWriteSessionBatchInPlaceDiffWritesRepositoryTouches(t *testing.T) {
 	require.Equal(t, 1, res.WrittenSessions)
 
 	var storedTouches string
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		"SELECT COALESCE(repository_touches, '') FROM tool_calls WHERE session_id = ?", sessionID,
 	).Scan(&storedTouches))
 	assert.NotEmpty(t, storedTouches, "in-place diff must persist newly observed repository_touches")
@@ -857,7 +857,7 @@ func seedToolSignalSession(t *testing.T, d *DB, id string) SessionBatchWrite {
 	}
 	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{w})
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`UPDATE tool_calls SET observed_outcome='content', observed_repeat='none', sequence_ending='x' WHERE session_id=?`,
 		id,
 	)
@@ -920,7 +920,7 @@ func TestIdenticalRewriteWithoutObservationsPreservesToolSignals(t *testing.T) {
 			_ = seedToolSignalSession(t, d, "s2")
 
 			var toolIDBefore int64
-			require.NoError(t, d.getReader().QueryRow(ctx,
+			require.NoError(t, d.Reader().QueryRow(ctx,
 				`SELECT id FROM tool_calls WHERE session_id = ?`, "s1",
 			).Scan(&toolIDBefore))
 
@@ -928,7 +928,7 @@ func TestIdenticalRewriteWithoutObservationsPreservesToolSignals(t *testing.T) {
 
 			var toolIDAfter int64
 			var outcome, repeat, seqEnd sql.NullString
-			require.NoError(t, d.getReader().QueryRow(ctx,
+			require.NoError(t, d.Reader().QueryRow(ctx,
 				`SELECT id, observed_outcome, observed_repeat, sequence_ending FROM tool_calls WHERE session_id = ?`,
 				"s1",
 			).Scan(&toolIDAfter, &outcome, &repeat, &seqEnd))
@@ -949,7 +949,7 @@ func TestInPlaceDiffUpdatesToolObservationsWithoutToolRewrite(t *testing.T) {
 	_ = seedToolSignalSession(t, d, "s2")
 
 	var toolIDBefore int64
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		`SELECT id FROM tool_calls WHERE session_id = ?`, "s1",
 	).Scan(&toolIDBefore))
 
@@ -966,7 +966,7 @@ func TestInPlaceDiffUpdatesToolObservationsWithoutToolRewrite(t *testing.T) {
 
 	var toolIDAfter int64
 	var outcome, repeat, seqEnd sql.NullString
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		`SELECT id, observed_outcome, observed_repeat, sequence_ending FROM tool_calls WHERE session_id = ?`,
 		"s1",
 	).Scan(&toolIDAfter, &outcome, &repeat, &seqEnd))
@@ -982,7 +982,7 @@ func TestInPlaceDiffUpdatesToolObservationsWithoutToolRewrite(t *testing.T) {
 		SessionSignalUpdate{ToolObservations: []ToolObservation{}},
 		nil,
 	))
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		`SELECT id, observed_outcome, observed_repeat, sequence_ending FROM tool_calls WHERE session_id = ?`,
 		"s1",
 	).Scan(&toolIDAfter, &outcome, &repeat, &seqEnd))
@@ -1002,14 +1002,14 @@ func TestStaleWriteWithRepositoryTouchesSkipsToolCallRewrite(t *testing.T) {
 
 	rawTouches, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: testTouch("app")})
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`UPDATE tool_calls SET repository_touches = ? WHERE session_id = ?`,
 		rawTouches, "s1",
 	)
 	require.NoError(t, err)
 
 	var toolIDBefore int64
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		`SELECT id FROM tool_calls WHERE session_id = ?`, "s1",
 	).Scan(&toolIDBefore))
 
@@ -1026,7 +1026,7 @@ func TestStaleWriteWithRepositoryTouchesSkipsToolCallRewrite(t *testing.T) {
 
 	var toolIDAfter int64
 	var storedTouches string
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		`SELECT id, COALESCE(repository_touches, '') FROM tool_calls WHERE session_id = ?`,
 		"s1",
 	).Scan(&toolIDAfter, &storedTouches))

@@ -244,9 +244,9 @@ func (db *DB) ReplaceSessionFrictionAtRevision(
 	ctx context.Context, expected Session,
 	u SessionFrictionUpdate,
 ) (bool, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning friction tx: %w", err)
 	}
@@ -313,7 +313,7 @@ func (db *DB) SessionFrictionFindings(
 	ctx context.Context, sessionID string,
 ) ([]FrictionFinding, error) {
 	out := make([]FrictionFinding, 0)
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT session_id, kind, detector, message_ordinal, call_index,
 		       tool_name, label, text, evidence, title, fingerprint,
 		       occurred_at, seq, rules_version, error_group_key
@@ -351,7 +351,7 @@ func (db *DB) SessionFrictionFindings(
 // counts as current, so an older build never overwrites a newer one's
 // findings.
 func (db *DB) StaleFrictionSessions(ctx context.Context, limit int) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, staleFrictionSessionsSQL,
+	rows, err := db.Reader().QueryContext(ctx, staleFrictionSessionsSQL,
 		friction.RulesVersion, friction.SkippedRulesVersion, limit)
 	if err != nil {
 		return nil, fmt.Errorf("querying stale friction sessions: %w", err)
@@ -378,7 +378,7 @@ const countStaleFrictionSessionsSQL = `SELECT COUNT(*) FROM sessions
 // CountStaleFrictionSessions counts sessions that need the current rules.
 func (db *DB) CountStaleFrictionSessions(ctx context.Context) (int, error) {
 	var count int
-	if err := db.getReader().QueryRow(ctx, countStaleFrictionSessionsSQL,
+	if err := db.Reader().QueryRow(ctx, countStaleFrictionSessionsSQL,
 		friction.RulesVersion, friction.SkippedRulesVersion,
 	).Scan(&count); err != nil {
 		return 0, fmt.Errorf("counting stale friction sessions: %w", err)
@@ -393,10 +393,10 @@ const FrictionBackfillName = "friction_backfill_v1"
 func (db *DB) MarkFrictionBackfill(
 	ctx context.Context, state string, total, completed int, lastErr string,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	lastErr = textcut.PrefixBytes(lastErr, 1024)
-	_, err := db.getWriter().Exec(ctx, `
+	_, err := db.Writer().Exec(ctx, `
 		INSERT INTO background_migrations (
 			name, state, total_items, completed_items, last_error,
 			started_at, completed_at
@@ -425,7 +425,7 @@ func (db *DB) MarkFrictionBackfill(
 // FrictionBackfillState returns the recorded state, or empty when none exists.
 func (db *DB) FrictionBackfillState(ctx context.Context) (string, error) {
 	var state string
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		`SELECT state FROM background_migrations WHERE name = ?`,
 		FrictionBackfillName,
 	).Scan(&state)

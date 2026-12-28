@@ -33,7 +33,7 @@ func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
 		{"continuation", "project-a", "machine-a", "2026-01-05T00:00:00Z", "continuation", new("human"), 2, 2, false, nil},
 		{"deleted", "excluded", "excluded", "2025-01-01T00:00:00Z", "", nil, 100, 50, false, new("2026-02-01T00:00:00Z")},
 	} {
-		_, err := d.getWriter().ExecContext(ctx, `INSERT INTO sessions
+		_, err := d.Writer().ExecContext(ctx, `INSERT INTO sessions
 			(id, project, machine, agent, started_at, relationship_type,
 			 message_count, user_message_count, is_automated, deleted_at, parent_session_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, row.id, row.project, row.machine, "claude",

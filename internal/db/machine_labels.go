@@ -27,7 +27,7 @@ func (db *DB) GetMachineAliases(ctx context.Context) (map[string]string, error) 
 }
 
 func (db *DB) getMachineMetadata(ctx context.Context, prefix string) (map[string]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT key, value FROM pg_sync_state
 		WHERE key LIKE ? ESCAPE '\'`, strings.ReplaceAll(prefix, "_", "\\_")+"%")
 	if err != nil {
@@ -74,7 +74,7 @@ type localIdentityReader interface {
 // local sessions, or "" when none is recorded.
 func (db *DB) RecordedInstallationIdentity(ctx context.Context) (string, error) {
 	var identity string
-	err := db.getReader().QueryRowContext(ctx, `SELECT COALESCE(
+	err := db.Reader().QueryRowContext(ctx, `SELECT COALESCE(
 			(SELECT value FROM pg_sync_state WHERE key = ?), '')`, artifactLocalInstallationStateKey).Scan(&identity)
 	return identity, err
 }

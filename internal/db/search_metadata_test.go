@@ -13,7 +13,7 @@ func TestSearchContentSessionMetadata(t *testing.T) {
 	for _, id := range []string{"custom", "provider", "unnamed"} {
 		seedSearchSession(t, d, id, "app", [][2]string{{"user", "find fleetneedle"}, {"assistant", "fleetneedle answer"}})
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET machine = 'node-a', display_name = CASE WHEN id = 'custom' THEN 'Custom title' END, session_name = CASE WHEN id IN ('custom','provider') THEN 'Provider title' END`)
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET machine = 'node-a', display_name = CASE WHEN id = 'custom' THEN 'Custom title' END, session_name = CASE WHEN id IN ('custom','provider') THEN 'Provider title' END`)
 	require.NoError(t, err)
 	d.SetVectorSearcher(&fakeVectorSearcher{hits: []VectorHit{
 		{SessionID: "custom", Ordinal: 0, OrdinalStart: 0, OrdinalEnd: 0, Score: 0.9},
@@ -53,7 +53,7 @@ func TestSearchSessionMachineMetadata(t *testing.T) {
 	d := testDB(t)
 	seedSearchSession(t, d, "message", "app", [][2]string{{"user", "fleetneedle text"}})
 	seedSearchSession(t, d, "title", "app", [][2]string{{"user", "unmatched content"}})
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET machine='node-a', display_name=CASE WHEN id='title' THEN 'fleetneedle title' END`)
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET machine='node-a', display_name=CASE WHEN id='title' THEN 'fleetneedle title' END`)
 	require.NoError(t, err)
 	page, err := d.Search(t.Context(), SearchFilter{Query: "fleetneedle", Limit: 10})
 	require.NoError(t, err)

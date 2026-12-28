@@ -443,7 +443,7 @@ func (db *DB) queryAnalyticsModels(
 	args []any,
 ) ([]string, error) {
 	observeAnalyticsQuery(query)
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		`+query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying analytics models: %w", err)
@@ -527,7 +527,7 @@ func (db *DB) getAnalyticsModelsForSessionIDsFiltered(
 	models := make([]string, 0)
 	if err := queryChunked(unique, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
-		rows, err := db.getReader().QueryContext(ctx, `
+		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT model, COALESCE(timestamp, '')
 			FROM messages
 			WHERE session_id IN `+ph+`
@@ -739,7 +739,7 @@ func (db *DB) filteredSessionIDs(
 		JOIN messages m ON m.session_id = s.id
 		WHERE ` + where + ` AND m.timestamp != ''`
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"querying filtered session IDs: %w", err,
@@ -929,7 +929,7 @@ func (db *DB) getAnalyticsSummaryGo(
 		FROM sessions WHERE ` + where +
 		` ORDER BY message_count ASC`
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return AnalyticsSummary{},
 			fmt.Errorf("querying analytics summary: %w", err)
@@ -1141,7 +1141,7 @@ func (db *DB) getModelScopedToolCallCounts(
 	loc := f.location()
 	if err := queryChunked(sessionIDs, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
-		rows, err := db.getReader().QueryContext(ctx, `
+		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT tc.session_id, m.model, COALESCE(m.timestamp, ''), `+sqliteToolCallCount+`
 			FROM tool_calls tc
 			JOIN messages m
@@ -1194,7 +1194,7 @@ func (db *DB) getAnalyticsActivityFilteredByModelTime(
 		}
 	}
 
-	rows, err := db.getReader().QueryContext(ctx, `SELECT id, `+dateCol+`, agent
+	rows, err := db.Reader().QueryContext(ctx, `SELECT id, `+dateCol+`, agent
 		FROM sessions
 		WHERE `+where, args...)
 	if err != nil {
@@ -1340,7 +1340,7 @@ func (db *DB) GetAnalyticsActivity(
 		WHERE ` + where + `
 		GROUP BY s.id, m.role, m.has_thinking, m.is_system, m.source_subtype`
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return ActivityResponse{},
 			fmt.Errorf("querying analytics activity: %w", err)
@@ -1440,7 +1440,7 @@ const (
 
 // Read-only archives and bulk imports can lack the metadata index.
 func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*sql.Rows, error) {
-	return queryAnalyticsTools(ctx, db.getReader(), q, args)
+	return queryAnalyticsTools(ctx, db.Reader(), q, args)
 }
 
 func queryAnalyticsTools(ctx context.Context, querier sessionExportQuerier, q string, args []any) (*sql.Rows, error) {
@@ -1485,7 +1485,7 @@ func (db *DB) mergeActivityToolCalls(
 	}
 	q += `
 		GROUP BY tc.session_id`
-	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	rows, err := db.Reader().QueryContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf(
 			"querying activity tool_calls: %w", err,
@@ -1566,7 +1566,7 @@ func (db *DB) GetAnalyticsHeatmap(
 		has_total_output_tokens
 		FROM sessions WHERE ` + where
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return HeatmapResponse{},
 			fmt.Errorf("querying analytics heatmap: %w", err)
@@ -1815,7 +1815,7 @@ func (db *DB) GetAnalyticsProjects(
 		FROM sessions WHERE ` + where +
 		` ORDER BY project, ` + dateCol
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return ProjectsAnalyticsResponse{},
 			fmt.Errorf("querying analytics projects: %w", err)
@@ -2000,7 +2000,7 @@ func (db *DB) GetAnalyticsHourOfWeek(
 		JOIN messages m ON m.session_id = s.id
 		WHERE ` + where + ` AND m.timestamp != ''`
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return HourOfWeekResponse{},
 			fmt.Errorf("querying hour-of-week: %w", err)
@@ -2054,7 +2054,7 @@ func (db *DB) analyticsModelCandidateSessionIDs(
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhereWithDate(dateCol, true, "sessions.id")
 
-	rows, err := db.getReader().QueryContext(ctx, `SELECT id, `+dateCol+`
+	rows, err := db.Reader().QueryContext(ctx, `SELECT id, `+dateCol+`
 		FROM sessions
 		WHERE `+where, args...)
 	if err != nil {
@@ -2283,7 +2283,7 @@ func (db *DB) GetAnalyticsSessionShape(
 	query := `SELECT ` + dateCol + `, started_at, ended_at,
 		message_count, id FROM sessions WHERE ` + where
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return SessionShapeResponse{},
 			fmt.Errorf("querying session shape: %w", err)
@@ -2400,7 +2400,7 @@ func (db *DB) queryAutonomyChunk(
 	counts map[string]int,
 ) error {
 	ph, args := InPlaceholders(chunk)
-	rows, err := db.getReader().QueryContext(ctx, autonomyChunkSQL(ph), args...)
+	rows, err := db.Reader().QueryContext(ctx, autonomyChunkSQL(ph), args...)
 	if err != nil {
 		return fmt.Errorf("querying autonomy: %w", err)
 	}
@@ -3048,7 +3048,7 @@ func (db *DB) toolSessions(ctx context.Context, f AnalyticsFilter, withFingerpri
 	}
 	sessQ := `SELECT id, ` + dateCol + `, agent, project, ` + fingerprint + `, ` + generation + ` FROM sessions WHERE ` + where
 
-	sessRows, err := db.getReader().QueryContext(ctx, sessQ, args...)
+	sessRows, err := db.Reader().QueryContext(ctx, sessQ, args...)
 	if err != nil {
 		return nil,
 			fmt.Errorf("querying tool sessions: %w", err)
@@ -3081,7 +3081,7 @@ func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map
 
 	// On large archives SQLite can choose rowid lookups that read message bodies.
 	// Older read-only archives and daemons awaiting maintenance may lack the index.
-	useMetadataIndex, err := indexHasColumns(ctx, db.getReader(), "idx_messages_analytics_metadata", analyticsMetadataIndexColumns)
+	useMetadataIndex, err := indexHasColumns(ctx, db.Reader(), "idx_messages_analytics_metadata", analyticsMetadataIndexColumns)
 	if err != nil {
 		return nil, err
 	}
@@ -3208,7 +3208,7 @@ func (db *DB) GetAnalyticsSkills(
 
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhereWithoutDate()
-	skillRows, err := DirectSkillAnalytics(ctx, db.getReader(), f, "SELECT id, "+dateCol+" AS ts, agent, project FROM sessions WHERE "+where, args)
+	skillRows, err := DirectSkillAnalytics(ctx, db.Reader(), f, "SELECT id, "+dateCol+" AS ts, agent, project FROM sessions WHERE "+where, args)
 	if err != nil {
 		return SkillsAnalyticsResponse{}, err
 	}
@@ -3222,7 +3222,7 @@ func (db *DB) GetAnalyticsSkills(
 		// Limit the probe so broad filters don't need to count the entire archive.
 		const narrowSessionLimit = 1000
 		var count int
-		err := db.getReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM sessions WHERE `+where+` LIMIT ?)`, append(args, narrowSessionLimit+1)...).Scan(&count)
+		err := db.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM sessions WHERE `+where+` LIMIT ?)`, append(args, narrowSessionLimit+1)...).Scan(&count)
 		if err != nil {
 			return SkillsAnalyticsResponse{}, fmt.Errorf("counting skill sessions: %w", err)
 		}
@@ -3233,7 +3233,7 @@ func (db *DB) GetAnalyticsSkills(
 	if narrow {
 		from = sessions + ` CROSS JOIN tool_calls tc ON tc.session_id = s.id`
 	} else {
-		db.readAheadRows(ctx, db.getReader(), analyticsSkillReadAheadSQL, analyticsSkillRowIDsSQL)
+		db.readAheadRows(ctx, db.Reader(), analyticsSkillReadAheadSQL, analyticsSkillRowIDsSQL)
 	}
 	q := `SELECT tc.session_id, TRIM(tc.skill_name), COUNT(*), COALESCE(m.timestamp, ''), s.ts, s.agent, s.project
 		FROM ` + from + analyticsToolMessageJoin + `
@@ -3252,7 +3252,7 @@ func (db *DB) GetAnalyticsSkills(
 	q += ` GROUP BY tc.session_id, TRIM(tc.skill_name), COALESCE(m.timestamp, '')
 		ORDER BY tc.session_id, TRIM(tc.skill_name), COALESCE(m.timestamp, '')`
 	observeAnalyticsQuery(q)
-	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	rows, err := db.Reader().QueryContext(ctx, q, args...)
 	if err != nil {
 		return SkillsAnalyticsResponse{}, fmt.Errorf("querying skill tool_calls: %w", err)
 	}
@@ -3358,7 +3358,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 	loc := f.location()
 	if strings.TrimSpace(f.Model) == "" {
 		err := queryChunked(sessionIDs, func(chunk []string) error {
-			return db.queryVelocityMsgs(ctx, db.getReader(), chunk, loc, sessionMsgs)
+			return db.queryVelocityMsgs(ctx, db.Reader(), chunk, loc, sessionMsgs)
 		})
 		return sessionMsgs, err
 	}
@@ -3625,7 +3625,7 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 	sessQuery := `SELECT id, ` + dateCol + `, agent,
 		message_count FROM sessions WHERE ` + where
 
-	sessRows, err := db.getReader().QueryContext(
+	sessRows, err := db.Reader().QueryContext(
 		ctx, sessQuery, args...,
 	)
 	if err != nil {
@@ -3702,7 +3702,7 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 			func(chunk []string) error {
 				ph, chunkArgs := InPlaceholders(chunk)
 				q := analyticsToolCountsSQL(ph)
-				rows, qErr := db.getReader().QueryContext(
+				rows, qErr := db.Reader().QueryContext(
 					ctx, q, chunkArgs...,
 				)
 				if qErr != nil {
@@ -4064,7 +4064,7 @@ func (db *DB) analyticsSignals(ctx context.Context, f AnalyticsFilter) (SignalsA
 		transcript_revision || '|' || created_at
 		FROM sessions WHERE ` + where
 
-	rows, err := db.getReader().QueryContext(
+	rows, err := db.Reader().QueryContext(
 		ctx, query, args...,
 	)
 	if err != nil {
@@ -4208,7 +4208,7 @@ func (db *DB) signalRows(
 		transcript_revision || '|' || created_at
 		FROM sessions WHERE ` + where
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"querying analytics signal rows: %w", err,
@@ -4260,7 +4260,7 @@ func (db *DB) populateFrustrationMarkers(
 	// Read-only archives may predate this table. Remove this fallback if
 	// read-only open starts requiring the table.
 	if db.readOnly {
-		if err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(
+		if err := db.Reader().QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_frustration_markers'
 		)`).Scan(&hasMarkers); err != nil {
 			return fmt.Errorf("checking frustration markers table: %w", err)
@@ -4270,7 +4270,7 @@ func (db *DB) populateFrustrationMarkers(
 		err := queryChunked(ids, func(chunk []string) error {
 			ph, args := InPlaceholders(chunk)
 			args = append([]any{signals.FrustrationMarkerVersion}, args...)
-			stored, err := db.getReader().QueryContext(ctx, `SELECT session_id, transcript_key, count
+			stored, err := db.Reader().QueryContext(ctx, `SELECT session_id, transcript_key, count
 				FROM session_frustration_markers WHERE marker_version = ? AND session_id IN `+ph, args...)
 			if err != nil {
 				return err
@@ -4307,7 +4307,7 @@ func (db *DB) populateFrustrationMarkers(
 			FROM messages
 			WHERE role = 'user' AND source_subtype <> 'tool_result'
 				AND is_system = 0 AND session_id IN ` + ph
-		msgRows, err := db.getReader().QueryContext(ctx, q, args...)
+		msgRows, err := db.Reader().QueryContext(ctx, q, args...)
 		if err != nil {
 			return fmt.Errorf(
 				"querying frustration markers: %w", err,
@@ -4498,7 +4498,7 @@ func (db *DB) signalMessages(
 		}
 		q += `
 				ORDER BY session_id, ordinal`
-		msgRows, err := db.getReader().QueryContext(ctx, q, args...)
+		msgRows, err := db.Reader().QueryContext(ctx, q, args...)
 		if err != nil {
 			return fmt.Errorf(
 				"querying signal messages: %w", err,
@@ -5517,7 +5517,7 @@ func (db *DB) GetAnalyticsTopSessions(
 		FROM sessions WHERE ` + where +
 		` ORDER BY ` + orderExpr + ` LIMIT 10`
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return TopSessionsResponse{},
 			fmt.Errorf("querying top sessions: %w", err)
@@ -5609,7 +5609,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 		FROM sessions WHERE ` + where +
 		` ORDER BY ` + orderExpr + limitClause
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return TopSessionsResponse{},
 			fmt.Errorf("querying top sessions: %w", err)

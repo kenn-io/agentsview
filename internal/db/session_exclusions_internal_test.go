@@ -29,7 +29,7 @@ func TestSessionExclusionCountsSelectiveProject(t *testing.T) {
 			f := tc.filter
 			f.Project, f.ExcludeOneShot, f.ExcludeAutomated = "selected", true, true
 			query, args := BuildSessionExclusionCountsSQL(f, SQLiteQueryDialect())
-			rows, err := d.getReader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+			rows, err := d.Reader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 			require.NoError(t, err)
 			defer rows.Close()
 			var plan []string

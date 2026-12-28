@@ -95,7 +95,7 @@ func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, err
 }
 
 func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, error) {
-	return loadExportArchiveScope(ctx, db.getReader())
+	return loadExportArchiveScope(ctx, db.Reader())
 }
 
 // LoadCodexForkRepositoryTouches restores evidence only for retained fork history.
@@ -117,7 +117,7 @@ func (db *DB) LoadCodexForkRepositoryTouches(ctx context.Context, sessionID stri
 	if err != nil {
 		return err
 	}
-	rows, err := db.getReader().QueryContext(ctx, `SELECT message_id,COALESCE(call_index,0),COALESCE(tool_use_id,''),repository_touches FROM tool_calls WHERE message_id IN (SELECT value FROM json_each(?)) AND session_id=? AND repository_touches IS NOT NULL`, string(encoded), sessionID)
+	rows, err := db.Reader().QueryContext(ctx, `SELECT message_id,COALESCE(call_index,0),COALESCE(tool_use_id,''),repository_touches FROM tool_calls WHERE message_id IN (SELECT value FROM json_each(?)) AND session_id=? AND repository_touches IS NOT NULL`, string(encoded), sessionID)
 	if err != nil {
 		return err
 	}

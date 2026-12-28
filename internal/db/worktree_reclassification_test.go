@@ -295,7 +295,7 @@ func TestWorktreeReclassificationApplyRollsBackEveryWriteStage(t *testing.T) {
 			}
 			preview, err := d.PreviewWorktreeReclassification(ctx, draft)
 			require.NoError(t, err)
-			_, err = d.getWriter().ExecContext(ctx, tt.triggerSQL)
+			_, err = d.Writer().ExecContext(ctx, tt.triggerSQL)
 			require.NoError(t, err)
 
 			_, _, err = d.ApplyWorktreeReclassification(
@@ -325,7 +325,7 @@ func TestProjectIdentityReclassificationReconcilesAggregatesAndPreservesSnapshot
 	seedIdentityReclassificationSession(t, d, "gone", "old_gone", "/worktrees/service/gone")
 	seedIdentityReclassificationSession(t, d, "move", "old_keep", "/worktrees/service/move")
 	seedIdentityReclassificationSession(t, d, "stay", "old_keep", "/other/service/stay")
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
 		UPDATE sessions SET local_modified_at = '2000-01-01T00:00:00Z'
 		WHERE id IN ('gone', 'move')`)
 	require.NoError(t, err)
@@ -371,7 +371,7 @@ func TestProjectIdentityReclassificationReconcilesAggregatesAndPreservesSnapshot
 		require.NoError(t, getErr)
 		assert.Equal(t, "new_service", session.Project)
 		var localModifiedAt string
-		require.NoError(t, d.getReader().QueryRowContext(ctx,
+		require.NoError(t, d.Reader().QueryRowContext(ctx,
 			`SELECT COALESCE(local_modified_at, '') FROM sessions WHERE id = ?`,
 			id).Scan(&localModifiedAt))
 		assert.NotEqual(t, "2000-01-01T00:00:00Z", localModifiedAt)
@@ -404,11 +404,11 @@ func TestProjectIdentityReclassificationPreservesSourceMissingEvidence(
 		},
 	))
 	require.NoError(t, d.SetSessionDataVersion(ctx, "legacy-missing", 75))
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
 		DELETE FROM session_project_identity_snapshots
 		WHERE session_id = 'legacy-missing'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `
+	_, err = d.Writer().ExecContext(ctx, `
 		UPDATE sessions
 		SET source_missing_at = '2026-07-30T12:00:00Z'
 		WHERE id = 'legacy-missing'`)
@@ -455,7 +455,7 @@ func TestWorktreeReclassificationSucceedsAcrossProjectsAboveVariableLimit(
 	preview, err := d.PreviewWorktreeReclassification(ctx, draft)
 	require.NoError(t, err)
 	require.Equal(t, sessionCount, preview.DistinctProjects)
-	conn, err := d.getWriter().Conn(ctx)
+	conn, err := d.Writer().Conn(ctx)
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(driverConn any) error {
 		sqliteConn, ok := driverConn.(*sqlite3.SQLiteConn)
@@ -473,7 +473,7 @@ func TestWorktreeReclassificationSucceedsAcrossProjectsAboveVariableLimit(
 	assert.Equal(t, sessionCount, applied.UpdatedSessions)
 
 	var moved int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM sessions WHERE project = 'combined_project'`,
 	).Scan(&moved))
 	assert.Equal(t, sessionCount, moved)

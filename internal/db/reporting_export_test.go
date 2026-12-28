@@ -1096,7 +1096,7 @@ func TestReportingExportIsIndependentOfArchiveLayout(t *testing.T) {
 		ids[i] = fmt.Sprintf("session-%03d", maxSQLVars-i)
 	}
 	events, err := first.activityReportActivityFrom(
-		t.Context(), first.getReader(), ids,
+		t.Context(), first.Reader(), ids,
 	)
 	require.NoError(t, err)
 	require.Len(t, events, 2*(maxSQLVars+1))

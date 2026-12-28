@@ -15,9 +15,9 @@ import (
 // errors if the session is concurrently deleted.  Returns false
 // if the session does not exist (idempotent for already-starred).
 func (db *DB) StarSession(ctx context.Context, sessionID string) (bool, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	w := db.getWriter()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	w := db.Writer()
 	res, err := w.Exec(ctx, `
 		INSERT OR IGNORE INTO starred_sessions (session_id)
 		SELECT ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?)`,
@@ -45,9 +45,9 @@ func (db *DB) StarSession(ctx context.Context, sessionID string) (bool, error) {
 
 // UnstarSession removes a session's star.
 func (db *DB) UnstarSession(ctx context.Context, sessionID string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().Exec(ctx,
 		"DELETE FROM starred_sessions WHERE session_id = ?",
 		sessionID,
 	)
@@ -61,7 +61,7 @@ func (db *DB) UnstarSession(ctx context.Context, sessionID string) error {
 func (db *DB) ListStarredSessionIDs(
 	ctx context.Context,
 ) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		// EXISTS keeps the few stars driving the lookup. Without row statistics,
 		// SQLite can plan a join as a scan of every session.
 		`SELECT ss.session_id FROM starred_sessions ss
@@ -109,7 +109,7 @@ func (db *DB) StarTimesForScope(
 	ctx context.Context, projects, excludeProjects []string,
 ) (map[string]string, error) {
 	where, args := curationScopeWhere("s", projects, excludeProjects)
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		`SELECT ss.session_id, ss.created_at FROM starred_sessions ss
 		 JOIN sessions s ON s.id = ss.session_id`+where,
 		args...,
@@ -176,10 +176,10 @@ func (db *DB) BulkStarSessions(ctx context.Context, sessionIDs []string) error {
 		return nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning transaction: %w", err)
 	}

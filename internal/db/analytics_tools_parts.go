@@ -23,7 +23,7 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 	// These tokens cover session selection and Tools inputs during the fill.
 	readTokens := func() ([3]string, error) {
 		var tokens [3]string
-		err := db.getReader().QueryRowContext(ctx, `SELECT
+		err := db.Reader().QueryRowContext(ctx, `SELECT
  COALESCE((SELECT value FROM archive_metadata WHERE key='dashboard_common'), ''),
  COALESCE((SELECT value FROM archive_metadata WHERE key='dashboard_tools'), ''),
  COALESCE((SELECT value FROM archive_metadata WHERE key='dashboard_scope'), '')`).Scan(&tokens[0], &tokens[1], &tokens[2])

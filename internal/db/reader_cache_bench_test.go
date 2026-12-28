@@ -11,14 +11,14 @@ import (
 
 func BenchmarkArchiveSessionReads(b *testing.B) {
 	d := testDB(b)
-	_, err := d.getWriter().ExecContext(b.Context(), `
+	_, err := d.Writer().ExecContext(b.Context(), `
 		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
 		INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, started_at, ended_at)
 		SELECT printf('reader-%06d', i), 'project-' || (i % 100), 'local', 'codex', 20, 10,
 			'2026-01-01T00:00:00Z', '2026-01-01T00:05:00Z' FROM n`)
 	require.NoError(b, err)
 	content := strings.Repeat("Synthetic archived message. ", 40)
-	_, err = d.getWriter().ExecContext(b.Context(), `
+	_, err = d.Writer().ExecContext(b.Context(), `
 		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
 		INSERT INTO messages (session_id, ordinal, role, content, content_length, timestamp)
 		SELECT printf('reader-%06d', (i - 1) / 20 + 1), (i - 1) % 20,

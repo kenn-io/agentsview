@@ -17,8 +17,8 @@ import (
 func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	d.mu.Lock()
-	t.Cleanup(d.mu.Unlock)
+	d.Mu.Lock()
+	t.Cleanup(d.Mu.Unlock)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
@@ -114,9 +114,9 @@ func TestSessionPRLinksFilterPreservesNumberTypes(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "text-number", "proj")
 	insertSession(t, d, "real-number", "proj")
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":"12"}]' WHERE id = 'text-number'`)
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":"12"}]' WHERE id = 'text-number'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":12.0}]' WHERE id = 'real-number'`)
+	_, err = d.Writer().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":12.0}]' WHERE id = 'real-number'`)
 	require.NoError(t, err)
 	pr, err := ParsePRFilter("owner/repo#12")
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestSessionLabelsLifecycle(t *testing.T) {
 
 	// Parser writes never touch labels.
 	insertSession(t, d, "worker", "proj")
-	stored, err := querySessionLabels(ctx, d.getReader(), "worker")
+	stored, err := querySessionLabels(ctx, d.Reader(), "worker")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"nightly", "ticket=example"}, stored)
 
@@ -226,7 +226,7 @@ func TestMalformedStoredPRLinksPreserveSessionReads(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "worker", "proj")
-	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET pr_links = '{' WHERE id = 'worker'")
+	_, err := d.Writer().ExecContext(t.Context(), "UPDATE sessions SET pr_links = '{' WHERE id = 'worker'")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"worker"}, listSortedIDs(t, d, SessionFilter{}))
 	worker, err := d.GetSession(t.Context(), "worker")
@@ -240,7 +240,7 @@ func TestMalformedStoredPRLinksPreserveSessionReads(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
 	for _, raw := range []string{`{"repository":"owner/repo","number":12}`, `["plain text"]`, `null`} {
-		_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET pr_links = ? WHERE id = 'worker'", raw)
+		_, err := d.Writer().ExecContext(t.Context(), "UPDATE sessions SET pr_links = ? WHERE id = 'worker'", raw)
 		require.NoError(t, err)
 		assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
 	}
@@ -254,7 +254,7 @@ func TestSessionPRLinksUpgrade(t *testing.T) {
 		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
 	})
 	insertSession(t, d, "malformed", "proj")
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '["plain text"]' WHERE id = 'malformed'`)
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '["plain text"]' WHERE id = 'malformed'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	execRawSQLite(t, path, `DROP TRIGGER session_pr_links_insert; DROP TRIGGER session_pr_links_update; DROP TRIGGER session_pr_links_delete; DROP TABLE session_pr_links; DELETE FROM stats WHERE key = 'session_pr_links_index_ready'; PRAGMA user_version = 210`)
@@ -336,7 +336,7 @@ func TestFreshIsolatedSessionPRLinks(t *testing.T) {
 	})
 	require.NoError(t, d.DeleteSession(t.Context(), "worker"))
 	var count int
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'`).Scan(&count))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'`).Scan(&count))
 	assert.Zero(t, count)
 }
 
@@ -365,7 +365,7 @@ func TestSessionPRLinksRepairMissingTriggers(t *testing.T) {
 				reopened, err := Open(t.Context(), path)
 				require.NoError(t, err)
 				var writes int
-				require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
+				require.NoError(t, reopened.Reader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
 				assert.Zero(t, writes, "a ready index needs no backfill on reopen")
 				require.NoError(t, reopened.Close())
 				execRawSQLite(t, path, `DROP TRIGGER session_pr_links_`+tc.name+`; `+tc.change)
@@ -393,7 +393,7 @@ func TestSessionPRLinksRepairMissingTriggers(t *testing.T) {
 				require.NoError(t, err)
 				assert.ElementsMatch(t, tc.want12, listSortedIDs(t, repaired, SessionFilter{PR: pr12}))
 				assert.ElementsMatch(t, tc.want13, listSortedIDs(t, repaired, SessionFilter{PR: pr13}))
-				require.NoError(t, repaired.getReader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
+				require.NoError(t, repaired.Reader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
 				assert.Positive(t, writes, "repair rebuilds the index")
 			})
 		}
@@ -442,11 +442,11 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 			}
 			for _, table := range []string{"session_labels", "session_external_parents"} {
 				var ids string
-				require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT group_concat(session_id) FROM "+table).Scan(&ids))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, "SELECT group_concat(session_id) FROM "+table).Scan(&ids))
 				assert.Equal(t, "pending", ids)
 			}
 			var remaining int
-			require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'").Scan(&remaining))
+			require.NoError(t, d.Reader().QueryRowContext(ctx, "SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'").Scan(&remaining))
 			assert.Zero(t, remaining)
 		})
 	}
@@ -473,11 +473,11 @@ func TestRemovedLauncherRestoresParserRelationship(t *testing.T) {
 				link, err := d.SetSessionExternalParent(ctx, "worker", "manager")
 				require.NoError(t, err)
 				assert.Equal(t, action == "delete launcher" || action == "clear vanished parent", link.Applied)
-				_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET sync_marker='2000-01-01T00:00:00.000Z' WHERE id='worker'")
+				_, err = d.Writer().ExecContext(ctx, "UPDATE sessions SET sync_marker='2000-01-01T00:00:00.000Z' WHERE id='worker'")
 				require.NoError(t, err)
 				switch action {
 				case "clear vanished parent":
-					_, err = d.getWriter().ExecContext(ctx, "DELETE FROM sessions WHERE id='manager'")
+					_, err = d.Writer().ExecContext(ctx, "DELETE FROM sessions WHERE id='manager'")
 					require.NoError(t, err)
 					link, err = d.ClearSessionExternalParent(ctx, "worker")
 					require.NoError(t, err)
@@ -497,7 +497,7 @@ func TestRemovedLauncherRestoresParserRelationship(t *testing.T) {
 				assert.Nil(t, worker.ParentSessionID)
 				assert.Equal(t, relationship, worker.RelationshipType)
 				var marker string
-				require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT sync_marker FROM sessions WHERE id='worker'").Scan(&marker))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, "SELECT sync_marker FROM sessions WHERE id='worker'").Scan(&marker))
 				assert.Greater(t, marker, "2000-01-01T00:00:00.000Z")
 				if action != "clear vanished parent" {
 					link, err = d.GetSessionExternalParent(ctx, "worker")
@@ -609,7 +609,7 @@ func TestSessionExternalParentSkipsLinkThatClosesCycle(t *testing.T) {
 		ID: "b", Project: "proj", Machine: defaultMachine, Agent: defaultAgent,
 		MessageCount: 1, ParentSessionID: new("a"), RelationshipType: "continuation",
 	}
-	_, err = d.getWriter().ExecContext(ctx, upsertSessionBaseSQL, upsertSessionArgs(b)...)
+	_, err = d.Writer().ExecContext(ctx, upsertSessionBaseSQL, upsertSessionArgs(b)...)
 	require.NoError(t, err)
 
 	assertParents := func(t *testing.T) {
@@ -706,7 +706,7 @@ func TestCopySessionMetadataFromPreservesLabelsAndExternalParents(t *testing.T) 
 	assert.Equal(t, []string{"role=reviewer"}, worker.Labels)
 	require.NotNil(t, worker.ParentSessionID)
 	assert.Equal(t, "manager", *worker.ParentSessionID)
-	pending, err := querySessionLabels(ctx, destination.getReader(), "not-synced-yet")
+	pending, err := querySessionLabels(ctx, destination.Reader(), "not-synced-yet")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"queued"}, pending)
 }
@@ -736,7 +736,7 @@ func TestRebuildLauncherRelationshipProvenance(t *testing.T) {
 			_, err = source.SetSessionExternalParent(ctx, "absent", "manager")
 			require.NoError(t, err)
 			if tc.trashed {
-				_, err = source.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2026-10-01T00:00:00Z' WHERE id = 'worker'")
+				_, err = source.Writer().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2026-10-01T00:00:00Z' WHERE id = 'worker'")
 				require.NoError(t, err)
 			}
 			destination := testDB(t)
@@ -770,7 +770,7 @@ func TestRebuildLauncherRelationshipProvenance(t *testing.T) {
 				want = tc.saved
 			}
 			var parserRelationship string
-			require.NoError(t, destination.getReader().QueryRowContext(ctx, "SELECT parser_relationship_type FROM sessions WHERE id = 'worker'").Scan(&parserRelationship))
+			require.NoError(t, destination.Reader().QueryRowContext(ctx, "SELECT parser_relationship_type FROM sessions WHERE id = 'worker'").Scan(&parserRelationship))
 			assert.Equal(t, want, parserRelationship)
 			if !tc.trashed {
 				exported, err := destination.GetArtifactExportSession(ctx, "worker")
@@ -782,7 +782,7 @@ func TestRebuildLauncherRelationshipProvenance(t *testing.T) {
 			require.NoError(t, err)
 			var relationship string
 			var parent *string
-			require.NoError(t, destination.getReader().QueryRowContext(ctx, "SELECT relationship_type, parent_session_id FROM sessions WHERE id = 'worker'").Scan(&relationship, &parent))
+			require.NoError(t, destination.Reader().QueryRowContext(ctx, "SELECT relationship_type, parent_session_id FROM sessions WHERE id = 'worker'").Scan(&relationship, &parent))
 			assert.Nil(t, parent)
 			assert.Equal(t, want, relationship)
 		})
@@ -834,7 +834,7 @@ func TestAnnotationFiltersFindLaunchedWorkers(t *testing.T) {
 			// The flat list selects the matching worker itself.
 			assert.Equal(t, []string{"worker"},
 				listSortedIDs(t, d, tt.filter(defaults)))
-			_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET is_automated = 0 WHERE id = 'worker'")
+			_, err := d.Writer().ExecContext(ctx, "UPDATE sessions SET is_automated = 0 WHERE id = 'worker'")
 			require.NoError(t, err)
 			explicit := tt.filter(defaults)
 			explicit.OneShotFilterSet = true
@@ -845,7 +845,7 @@ func TestAnnotationFiltersFindLaunchedWorkers(t *testing.T) {
 			explicit.IDs = []string{"worker"}
 			assert.Empty(t, listSortedIDs(t, d, explicit))
 
-			_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET is_automated = 1, user_message_count = 3 WHERE id = 'worker'")
+			_, err = d.Writer().ExecContext(ctx, "UPDATE sessions SET is_automated = 1, user_message_count = 3 WHERE id = 'worker'")
 			require.NoError(t, err)
 			automated := tt.filter(defaults)
 			automated.AutomatedFilterSet = true
@@ -856,7 +856,7 @@ func TestAnnotationFiltersFindLaunchedWorkers(t *testing.T) {
 			automated.IDs = []string{"worker"}
 			assert.Empty(t, listSortedIDs(t, d, automated))
 
-			_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET user_message_count = 1 WHERE id = 'worker'")
+			_, err = d.Writer().ExecContext(ctx, "UPDATE sessions SET user_message_count = 1 WHERE id = 'worker'")
 			require.NoError(t, err)
 
 			// The sidebar keeps the launcher's tree and drops unrelated roots.
@@ -942,7 +942,7 @@ func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
 	write.Messages[0].HasToolUse = false
 	write.Messages[0].ToolCalls = nil
 	write.Session.Project = "replacement"
-	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_parent_recompute
+	_, err = d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_parent_recompute
 		BEFORE UPDATE OF parent_session_id ON sessions
 		WHEN NEW.id = 'child' AND NEW.parent_session_id = 'manager'
 		BEGIN SELECT RAISE(ABORT, 'parent recompute failed'); END`)
@@ -956,9 +956,9 @@ func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "proj", spawner.Project, "failed recomputation must roll back the session upsert")
 	var edges int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM tool_calls WHERE session_id = 'spawner'").Scan(&edges))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, "SELECT count(*) FROM tool_calls WHERE session_id = 'spawner'").Scan(&edges))
 	assert.Equal(t, 1, edges, "failed recomputation must roll back the uploaded transcript")
-	_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER fail_parent_recompute")
+	_, err = d.Writer().ExecContext(ctx, "DROP TRIGGER fail_parent_recompute")
 	require.NoError(t, err)
 	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
 	require.NoError(t, err)
@@ -1030,7 +1030,7 @@ func TestSessionExternalParentIgnoresPassiveSessionPushReferences(t *testing.T) 
 	children, err := d.SubagentChildSessionIDs(ctx, []string{pushedID})
 	require.NoError(t, err)
 	assert.Empty(t, children)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'absent', relationship_type = 'subagent' WHERE id = ?`, workerID)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'absent', relationship_type = 'subagent' WHERE id = ?`, workerID)
 	require.NoError(t, err)
 	require.NoError(t, d.QueueSubagentParentCleanupRepairs(ctx, []string{workerID}))
 	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil)
@@ -1154,7 +1154,7 @@ func TestSessionExternalParentWaitsForParentArrival(t *testing.T) {
 			assert.False(t, link.Applied)
 
 			if !beforeWorker {
-				_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_pending_parent
+				_, err = d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_pending_parent
 				BEFORE UPDATE OF parent_session_id ON sessions
 				WHEN NEW.id = 'worker' AND NEW.parent_session_id = 'manager'
 				BEGIN SELECT RAISE(ABORT, 'pending parent recompute failed'); END`)
@@ -1167,7 +1167,7 @@ func TestSessionExternalParentWaitsForParentArrival(t *testing.T) {
 				worker, err = d.GetSession(ctx, "worker")
 				require.NoError(t, err)
 				assert.Nil(t, worker.ParentSessionID)
-				_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER fail_pending_parent")
+				_, err = d.Writer().ExecContext(ctx, "DROP TRIGGER fail_pending_parent")
 				require.NoError(t, err)
 			}
 
@@ -1233,7 +1233,7 @@ func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 					require.NoError(t, err)
 				}
 				if classification.legacy {
-					_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET parser_relationship_type=NULL WHERE id='worker'")
+					_, err := d.Writer().ExecContext(ctx, "UPDATE sessions SET parser_relationship_type=NULL WHERE id='worker'")
 					require.NoError(t, err)
 				}
 				parent := "manager"

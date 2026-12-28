@@ -41,7 +41,7 @@ func (db *DB) ExportReportingRange(ctx context.Context, now time.Time) (Reportin
 		return ReportingRange{}, err
 	}
 	defer release()
-	reader := db.getReader()
+	reader := db.Reader()
 	var hasCursorUsage, hasHourIndexes bool
 	err = reader.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cursor_usage_events'

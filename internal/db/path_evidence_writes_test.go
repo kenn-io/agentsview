@@ -61,7 +61,7 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, exact))
 		var root, remote string
 		var got bool
-		require.NoError(t, d.getReader().QueryRow(ctx, `SELECT root_path, git_remote, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&root, &remote, &got))
+		require.NoError(t, d.Reader().QueryRow(ctx, `SELECT root_path, git_remote, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&root, &remote, &got))
 		require.Equal(t, tc.want, got, tc.id)
 		wantRoot := tc.stored
 		if tc.renamed || tc.changed {
@@ -152,7 +152,7 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, incoming))
 			var repo, worktree, relationship string
 			var exact bool
-			require.NoError(t, d.getReader().QueryRow(ctx, `SELECT repository_path, worktree_root_path, worktree_relationship, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&repo, &worktree, &relationship, &exact))
+			require.NoError(t, d.Reader().QueryRow(ctx, `SELECT repository_path, worktree_root_path, worktree_relationship, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&repo, &worktree, &relationship, &exact))
 			if tc.linked {
 				require.Equal(t, !tc.nonExact, exact)
 				require.Equal(t, "/main", repo)
@@ -198,7 +198,7 @@ func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
 	require.Equal(t, 1, applied)
 	var root string
 	var exact bool
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&root, &exact))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&root, &exact))
 	require.Equal(t, "/new", root)
 	require.False(t, exact)
 }
@@ -225,16 +225,16 @@ func TestRecordedCwdDoesNotVerifyCheckoutPaths(t *testing.T) {
 			fresh := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
 			var exact bool
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
 			require.Equal(t, tc.want, exact)
 			if tc.name == "both" {
 				var remote, repo, worktree string
-				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repo, &worktree))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repo, &worktree))
 				assert.Equal(t, old.GitRemote, remote)
 				assert.Equal(t, s.Cwd, repo)
 				assert.Equal(t, s.Cwd, worktree)
 				var count int
-				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = ? AND git_remote = ?`, s.Project, old.GitRemote).Scan(&count))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = ? AND git_remote = ?`, s.Project, old.GitRemote).Scan(&count))
 				assert.Equal(t, 1, count)
 			}
 		})
@@ -282,7 +282,7 @@ func TestSourceRecordedRemotePreservesCheckoutEvidence(t *testing.T) {
 			}
 			var recorded, remote, repo string
 			var exact bool
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT recorded_git_remote, git_remote, repository_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&recorded, &remote, &repo, &exact))
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT recorded_git_remote, git_remote, repository_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&recorded, &remote, &repo, &exact))
 			wantRemote, wantRecorded := oldURL, recordedURL
 			if !tc.verified {
 				wantRemote = recordedURL
@@ -296,13 +296,13 @@ func TestSourceRecordedRemotePreservesCheckoutEvidence(t *testing.T) {
 			require.True(t, exact)
 			if !tc.verified {
 				var count int
-				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
 				require.Equal(t, 1, count)
-				_, err := d.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET recorded_git_remote = ? WHERE session_id = 'other'`, recordedURL)
+				_, err := d.Writer().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET recorded_git_remote = ? WHERE session_id = 'other'`, recordedURL)
 				require.NoError(t, err)
 				fresh.SessionID = "other"
 				require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
-				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
 				require.Zero(t, count)
 			}
 		})

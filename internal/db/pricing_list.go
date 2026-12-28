@@ -26,7 +26,7 @@ func (db *DB) ListModelPricing(
 func (db *DB) ListModelPricingWithOpenRouter(
 	ctx context.Context,
 ) ([]ModelPricing, string, error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, "", fmt.Errorf("starting pricing read: %w", err)
 	}
@@ -49,7 +49,7 @@ func (db *DB) ListModelPricingWithOpenRouter(
 func (db *DB) listModelPricing(
 	ctx context.Context,
 ) ([]ModelPricing, error) {
-	return listModelPricingFrom(ctx, db.getReader())
+	return listModelPricingFrom(ctx, db.Reader())
 }
 
 func listModelPricingFrom(

@@ -521,7 +521,7 @@ func searchRecencyCandidates(
 
 func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	var id, token string
-	err := db.getReader().QueryRowContext(ctx, `SELECT
+	err := db.Reader().QueryRowContext(ctx, `SELECT
 		(SELECT value FROM archive_metadata WHERE key = ?),
 		(SELECT value FROM archive_metadata WHERE key = 'search_history_token')`,
 		archiveMetadataDatabaseIDKey,
@@ -777,7 +777,7 @@ func (db *DB) searchAttempt(
 	// inside the query.
 	// The walk and the page query share one snapshot: a sync that edits a
 	// walked message between them would leave its snippet NULL.
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return SearchPage{}, false, false, fmt.Errorf("starting search read: %w", err)
 	}
@@ -1201,7 +1201,7 @@ func (db *DB) SearchSession(
 	// alongside it because a summary its single event repeats is not stored
 	// on the call, and the frontend renders the event content either way.
 	like := "%" + escapeLike(query) + "%"
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		`SELECT DISTINCT m.ordinal
 		 FROM messages m
 		 LEFT JOIN tool_calls tc ON tc.message_id = m.id

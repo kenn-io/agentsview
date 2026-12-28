@@ -54,7 +54,7 @@ ON cursor_usage_events(agent, account_user_id, occurred_at, account_polled_at)`
 const cursorCacheSourceIndexSQL = `CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_cache_source
 ON cursor_usage_events(COALESCE(cache_source_id, id))`
 
-func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writerHandle, deferIndexes bool) error {
+func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *WriteHandle, deferIndexes bool) error {
 	if _, err := w.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS cursor_usage_events (
 			id INTEGER PRIMARY KEY,
@@ -103,7 +103,7 @@ UNION ALL SELECT conversation_id FROM cursor_usage_events WHERE dedup_key != '' 
 
 // CursorUsageConversations returns the stored conversations for a fingerprint.
 func (db *DB) CursorUsageConversations(ctx context.Context, key string) ([]string, error) {
-	rows, err := db.getReader().Query(ctx, cursorUsageConversationsQuery, key, key+":", key+";")
+	rows, err := db.Reader().Query(ctx, cursorUsageConversationsQuery, key, key+":", key+";")
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ const cursorAccountHoursQuery = `SELECT account_user_id, hour_start FROM cursor_
 
 // CursorAccountHours returns account-hours with a recorded poll within a range.
 func (db *DB) CursorAccountHours(ctx context.Context, start, end time.Time) ([]CursorAccountHour, error) {
-	rows, err := db.getReader().Query(ctx, cursorAccountHoursQuery, start.Unix(), end.Unix()+1)
+	rows, err := db.Reader().Query(ctx, cursorAccountHoursQuery, start.Unix(), end.Unix()+1)
 	if err != nil {
 		return nil, err
 	}
@@ -211,10 +211,10 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 		return nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning cursor usage tx: %w", err)
 	}
@@ -379,7 +379,7 @@ func (db *DB) MaxCursorUsageEventID(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	var id int64
-	if err := db.getReader().QueryRow(ctx,
+	if err := db.Reader().QueryRow(ctx,
 		`SELECT COALESCE(MAX(id), 0) FROM cursor_usage_events`).Scan(&id); err != nil {
 		return 0, fmt.Errorf("querying max cursor usage event id: %w", err)
 	}
@@ -396,7 +396,7 @@ func (db *DB) GetCursorUsageEvents(
 	if !db.hasCursorUsageTable(ctx) {
 		return nil, nil
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT id, agent, occurred_at, model, kind,
 			input_tokens, output_tokens,
 			cache_write_tokens, cache_read_tokens,
@@ -436,7 +436,7 @@ func (db *DB) CursorUsageEventFingerprint(ctx context.Context) (string, error) {
 	if !db.hasCursorUsageTable(ctx) {
 		return "", nil
 	}
-	rows, err := db.getReader().Query(ctx, `
+	rows, err := db.Reader().Query(ctx, `
 		SELECT agent, occurred_at, model, kind,
 			input_tokens, output_tokens,
 			cache_write_tokens, cache_read_tokens,

@@ -27,7 +27,7 @@ func TestDeleteSession_LargeSessionFTSDelete(t *testing.T) {
 		"deleting a session should not run DDL or bump schema_version")
 
 	var neighborPins int
-	err := d.getReader().QueryRow(t.Context(),
+	err := d.Reader().QueryRow(t.Context(),
 		"SELECT count(*) FROM pinned_messages WHERE session_id LIKE ?",
 		largeSessionNeighborPrefix+"-%",
 	).Scan(&neighborPins)
@@ -133,7 +133,7 @@ func TestSessionIDTail(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, SessionIDTail(tc.id), "Go tail of %q", tc.id)
 		var got string
-		require.NoError(t, d.getReader().QueryRow(t.Context(),
+		require.NoError(t, d.Reader().QueryRow(t.Context(),
 			`SELECT `+sqliteSessionIDTailExpr+` FROM (SELECT ? AS id)`, tc.id,
 		).Scan(&got))
 		assert.Equal(t, tc.want, got, "SQLite tail of %q", tc.id)
@@ -143,7 +143,7 @@ func TestSessionIDTail(t *testing.T) {
 func TestFindSessionIDsByRawSuffixSeeksTailIndex(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	rows, err := d.getReader().QueryContext(t.Context(),
+	rows, err := d.Reader().QueryContext(t.Context(),
 		`EXPLAIN QUERY PLAN `+rawSuffixLookupSQL, "uuid", 5, "uuid")
 	require.NoError(t, err)
 	defer rows.Close()
@@ -586,7 +586,7 @@ func getSessionRow(t *testing.T, d *DB, id string) Session {
 	t.Helper()
 	var s Session
 	s.ID = id
-	requireNoError(t, d.getWriter().QueryRow(t.Context(),
+	requireNoError(t, d.Writer().QueryRow(t.Context(),
 		"SELECT display_name, session_name FROM sessions WHERE id = ?", id).
 		Scan(&s.DisplayName, &s.SessionName), "get session row")
 	return s
@@ -903,7 +903,7 @@ func TestRecentSessionSourcesFiltersToLiveLocalAgentSources(t *testing.T) {
 	add("codex:deleted", "codex", "local", "2026-07-29T15:00:00Z", "/s/deleted.jsonl")
 	add("codex:missing", "codex", "local", "2026-07-29T15:00:00Z", "/s/missing.jsonl")
 	require.NoError(t, d.SoftDeleteSession(ctx, "codex:deleted"))
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`UPDATE sessions SET source_missing_at = ? WHERE id = ?`,
 		"2026-07-29T15:10:00Z", "codex:missing",
 	)
@@ -954,7 +954,7 @@ func TestRecentSessionSourcesUsesBoundedRangeAfterReopen(t *testing.T) {
 			ctx := t.Context()
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
 			database := testDBAtPath(t, archivePath, "recent sources")
-			_, err := database.getWriter().Exec(ctx, `
+			_, err := database.Writer().Exec(ctx, `
 				WITH RECURSIVE numbers(value) AS (
 					SELECT 1 UNION ALL SELECT value + 1 FROM numbers WHERE value < ?
 				)
@@ -978,13 +978,13 @@ func TestRecentSessionSourcesUsesBoundedRangeAfterReopen(t *testing.T) {
 				session.EndedAt = Ptr("2026-07-29T15:20:00.500Z")
 				session.FilePath = Ptr("/sessions/recent.jsonl")
 			})
-			_, err = database.getWriter().Exec(ctx, "DROP INDEX idx_sessions_recent_source_activity")
+			_, err = database.Writer().Exec(ctx, "DROP INDEX idx_sessions_recent_source_activity")
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 			database, err = Open(ctx, archivePath)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			_, err = database.getWriter().Exec(ctx, "ANALYZE")
+			_, err = database.Writer().Exec(ctx, "ANALYZE")
 			require.NoError(t, err)
 			sources, err := database.RecentSessionSources(ctx, "codex", []string{"local"},
 				time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), 1)

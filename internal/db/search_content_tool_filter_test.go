@@ -22,7 +22,7 @@ func TestSearchContentToolFilterImageText(t *testing.T) {
 			},
 		}},
 	})
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		INSERT INTO image_text_cache(image_hash,processor,provider,model,revision,text,succeeded)
 		VALUES ('hash','processor','provider','model','revision','TS2322 in a screenshot',1);
 		INSERT INTO image_text_occurrences(session_id,call_id,image_index,image_hash)

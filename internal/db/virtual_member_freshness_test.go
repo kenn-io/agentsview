@@ -44,7 +44,7 @@ func TestListVirtualContainerMemberFreshnessPagePagesCompleteFolds(
 	seedVirtualMemberRow(t, d, "b", container+"#b", 150, 5, "")
 	seedVirtualMemberRow(t, d, "c", container+"#c", 300, 5, "")
 	seedVirtualMemberRow(t, d, "outside", "/data/other.db#x", 400, 5, "")
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE sessions SET
 			source_missing_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		 WHERE id = 'b'`,
@@ -109,7 +109,7 @@ func TestVirtualContainerMemberFreshnessPagingUsesIndexSeek(t *testing.T) {
 	d := testDB(t)
 	const container = "/data/opencode.db"
 	const members = 65
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		WITH RECURSIVE members(n) AS (
 			SELECT 1 UNION ALL SELECT n + 1 FROM members WHERE n < ?
 		)
@@ -117,7 +117,7 @@ func TestVirtualContainerMemberFreshnessPagingUsesIndexSeek(t *testing.T) {
 		SELECT printf('member-%05d', n), 'proj', 'opencode',
 			? || printf('#%05d', n), 100, 5, 'hash' FROM members`, members, container)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), "ANALYZE")
+	_, err = d.Writer().Exec(t.Context(), "ANALYZE")
 	require.NoError(t, err)
 
 	for _, op := range []string{">=", ">"} {
@@ -150,7 +150,7 @@ func BenchmarkVirtualContainerMemberFreshnessPaging(b *testing.B) {
 	d := testDB(b)
 	const container = "/data/opencode.db"
 	const members = 50000
-	_, err := d.getWriter().Exec(b.Context(), `
+	_, err := d.Writer().Exec(b.Context(), `
 		WITH RECURSIVE members(n) AS (
 			SELECT 1 UNION ALL SELECT n + 1 FROM members WHERE n < ?
 		)

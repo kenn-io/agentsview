@@ -96,7 +96,7 @@ func (db *DB) ListSecretFindings(
 		LIMIT ? OFFSET ?`
 	args = append(args, f.Limit+1, f.Cursor)
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return SecretFindingPage{}, fmt.Errorf("listing findings: %w", err)
 	}

@@ -20,7 +20,7 @@ func TestToolSessionWindowMatchesMessageTimestamps(t *testing.T) {
 		{"message-unreadable", "2024-05-01T09:00:00Z"},
 		{"message-out", "2024-05-01T09:00:00Z"},
 	} {
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			`INSERT INTO sessions(id, project, started_at, message_count) VALUES (?, 'p', ?, 2)`,
 			s.id, s.startedAt)
 		require.NoError(t, err)
@@ -38,7 +38,7 @@ func TestToolSessionWindowMatchesMessageTimestamps(t *testing.T) {
 		{"message-out", "2024-05-01T09:00:00Z"},
 		{"message-out", "2024-07-15T09:00:00Z"},
 	} {
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			`INSERT INTO messages(session_id, ordinal, role, content, timestamp)
 			 VALUES (?, (SELECT COUNT(*) FROM messages WHERE session_id = ?), 'assistant', 'x', ?)`,
 			m.sessionID, m.sessionID, m.timestamp)
@@ -48,7 +48,7 @@ func TestToolSessionWindowMatchesMessageTimestamps(t *testing.T) {
 	f := AnalyticsFilter{From: "2024-06-01", To: "2024-06-30", Timezone: "UTC"}
 	pred, args := f.toolSessionWindowSQL("COALESCE(NULLIF(started_at, ''), created_at)", "sessions.id")
 	query := `SELECT id FROM sessions WHERE ` + pred + ` ORDER BY id`
-	rows, err := d.getReader().QueryContext(t.Context(), query, args...)
+	rows, err := d.Reader().QueryContext(t.Context(), query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var got []string

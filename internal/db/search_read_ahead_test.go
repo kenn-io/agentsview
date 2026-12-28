@@ -84,7 +84,7 @@ func TestReadAheadLaneAndPause(t *testing.T) {
 	insertMessages(t, d, msgs...)
 	const ids = "SELECT id FROM messages"
 	t.Run("lane and pause", func(t *testing.T) {
-		tx, err := d.getReader().BeginTx(t.Context(), nil)
+		tx, err := d.Reader().BeginTx(t.Context(), nil)
 		require.NoError(t, err)
 		defer tx.Rollback()
 		var releases []func()
@@ -170,7 +170,7 @@ func TestReadAheadContentPages(t *testing.T) {
 		}
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, msgs))
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET message_count = 5, user_message_count = 5`)
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET message_count = 5, user_message_count = 5`)
 	require.NoError(t, err)
 	for _, mode := range []string{"substring", "regex"} {
 		for _, filtered := range []bool{false, true} {

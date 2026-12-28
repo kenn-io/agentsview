@@ -48,7 +48,7 @@ func keptAnalyticsWithIdentity[T analyticsReport](ctx context.Context, db *DB, p
 	var version, savedVersion string
 	if SavedPanel(panel) {
 		var common, panelToken, scope string
-		err := db.getReader().QueryRowContext(ctx, `SELECT
+		err := db.Reader().QueryRowContext(ctx, `SELECT
  COALESCE((SELECT value FROM archive_metadata WHERE key='dashboard_common'), ''),
  COALESCE((SELECT value FROM archive_metadata WHERE key=?), ''),
  COALESCE((SELECT value FROM archive_metadata WHERE key='dashboard_scope'), '')`, "dashboard_"+panel).Scan(&common, &panelToken, &scope)

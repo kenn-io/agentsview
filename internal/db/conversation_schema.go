@@ -86,11 +86,11 @@ BEGIN
  ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted;
 END;`
 
-func ensureConversationSchemaLocked(ctx context.Context, w *writerHandle) error {
+func ensureConversationSchemaLocked(ctx context.Context, w *WriteHandle) error {
 	return ensureConversationSchemaOptionsLocked(ctx, w, false, false)
 }
 
-func ensureConversationSchemaOptionsLocked(ctx context.Context, w *writerHandle, deferBackfills, usageOnly bool) error {
+func ensureConversationSchemaOptionsLocked(ctx context.Context, w *WriteHandle, deferBackfills, usageOnly bool) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -134,7 +134,7 @@ func ensureConversationSchemaOptionsLocked(ctx context.Context, w *writerHandle,
 	return tx.Commit()
 }
 
-func runDeferredConversationBackfillsLocked(ctx context.Context, w *writerHandle, usageOnly bool) error {
+func runDeferredConversationBackfillsLocked(ctx context.Context, w *WriteHandle, usageOnly bool) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -178,7 +178,7 @@ func conversationExportActiveTx(tx transactionQueries) (bool, error) {
 // conversation index, without taking the writer.
 func (db *DB) ConversationExportActive(ctx context.Context) (bool, error) {
 	var active bool
-	err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationExportInitializedKey).Scan(&active)
+	err := db.Reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationExportInitializedKey).Scan(&active)
 	return active, err
 }
 
@@ -198,21 +198,21 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 		if err != nil || !active {
 			return false, err
 		}
-		pending, err := conversationVisiblePending(ctx, db.getReader())
+		pending, err := conversationVisiblePending(ctx, db.Reader())
 		return !pending, err
 	}
 	if ok, err := ready(); err != nil || ok {
 		return false, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if db.writerClosed.Load() {
 		if ok, err := ready(); err != nil || ok {
 			return false, err
 		}
 		return false, ErrWriterClosed
 	}
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}

@@ -197,7 +197,7 @@ func TestWriteSessionIncrementalPersistsCheckpointInSameTx(t *testing.T) {
 func TestParserCheckpointRollsBackWithTransaction(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, d.upsertParserCheckpointTx(t.Context(), tx, ParserCheckpoint{
 		SessionID:        "s-rollback",

@@ -22,7 +22,7 @@ func upgradedCodexTrash(t *testing.T) *DB {
 	source := testDB(t)
 	insertSession(t, source, legacyTrashThread, "sample", func(s *Session) { s.Agent = "codex" })
 	require.NoError(t, source.SoftDeleteSession(ctx, legacyTrashThread))
-	_, err := source.getWriter().Exec(ctx, "PRAGMA user_version = 130")
+	_, err := source.Writer().Exec(ctx, "PRAGMA user_version = 130")
 	require.NoError(t, err)
 	path := source.Path()
 	require.NoError(t, source.Close())
@@ -43,7 +43,7 @@ func TestFindPruneCandidatesLegacyCodexTrash(t *testing.T) {
 	t.Parallel()
 	d := upgradedCodexTrash(t)
 	ctx := t.Context()
-	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET ended_at =
+	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET ended_at =
 		CASE WHEN id = ? THEN '2025-02-01' ELSE '2024-01-01' END`, legacyTrashPage)
 	require.NoError(t, err)
 
@@ -61,7 +61,7 @@ func TestLegacyCodexTrashBlocksAbsentPageWrites(t *testing.T) {
 	assert.True(t, d.IsSessionTrashed(ctx, page.ID))
 	require.ErrorIs(t, d.UpsertSession(ctx, page), ErrSessionTrashed)
 	require.ErrorIs(t, d.insertSessionIfAbsent(ctx, page), ErrSessionTrashed)
-	conn, err := d.getWriter().Conn(ctx)
+	conn, err := d.Writer().Conn(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	require.ErrorIs(t, validateRecallImportPlaceholderSessionStateWithQueryer(ctx, conn, page.ID), ErrSessionTrashed)
@@ -128,7 +128,7 @@ func TestPurgeLegacyCodexTrashRetainsThreadExclusion(t *testing.T) {
 				require.NotNil(t, worker.ParentSessionID)
 				require.Equal(t, legacyTrashPage, *worker.ParentSessionID)
 				require.Equal(t, "subagent", worker.RelationshipType)
-				_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET sync_marker='2000-01-01T00:00:00.000Z' WHERE id=?", id)
+				_, err = d.Writer().ExecContext(ctx, "UPDATE sessions SET sync_marker='2000-01-01T00:00:00.000Z' WHERE id=?", id)
 				require.NoError(t, err)
 			}
 			switch method {
@@ -159,7 +159,7 @@ func TestPurgeLegacyCodexTrashRetainsThreadExclusion(t *testing.T) {
 				assert.Nil(t, session.ParentSessionID)
 				assert.Empty(t, session.RelationshipType)
 				var marker string
-				require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT sync_marker FROM sessions WHERE id=?", id).Scan(&marker))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, "SELECT sync_marker FROM sessions WHERE id=?", id).Scan(&marker))
 				assert.Greater(t, marker, "2000-01-01T00:00:00.000Z")
 				link, err := d.GetSessionExternalParent(ctx, id)
 				require.NoError(t, err)

@@ -160,7 +160,7 @@ func TestUsageJournaledFreshness(t *testing.T) {
 			if name == "price with filter" {
 				filter.Agent = "codex"
 				seedJournaledUsage(t, database, "excluded")
-				_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET agent='claude' WHERE id='excluded'`)
+				_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET agent='claude' WHERE id='excluded'`)
 				require.NoError(t, err)
 			}
 			require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 1_000_000}}}))
@@ -207,12 +207,12 @@ func TestUsageJournaledFreshness(t *testing.T) {
 				_, err := database.RestoreSession(t.Context(), "session")
 				require.NoError(t, err)
 			case "start date":
-				_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at='2026-08-11T01:00:00Z' WHERE id='session'`)
+				_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET started_at='2026-08-11T01:00:00Z' WHERE id='session'`)
 				require.NoError(t, err)
 			case "message date":
 				require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Ordinal: 0, Role: "assistant", Timestamp: "2026-08-11T01:00:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":100,"output_tokens":20}`)}}))
 			case "agent":
-				_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET agent='claude' WHERE id='session'`)
+				_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET agent='claude' WHERE id='session'`)
 				require.NoError(t, err)
 			case "project", "machine", "branch", "automation", "user messages":
 				column, value := map[string]string{"project": "project", "machine": "machine", "branch": "git_branch", "automation": "is_automated", "user messages": "user_message_count"}[name], any("changed")
@@ -222,7 +222,7 @@ func TestUsageJournaledFreshness(t *testing.T) {
 				if name == "user messages" {
 					value = 3
 				}
-				_, err := database.getWriter().ExecContext(t.Context(), "UPDATE sessions SET "+column+"=? WHERE id='session'", value)
+				_, err := database.Writer().ExecContext(t.Context(), "UPDATE sessions SET "+column+"=? WHERE id='session'", value)
 				require.NoError(t, err)
 			case "price with filter":
 				require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 2_000_000}}}))
@@ -250,7 +250,7 @@ func TestUsageJournaledConfiguredAliasChanges(t *testing.T) {
 	database := testDB(t)
 	seedJournaledUsage(t, database, "mapped")
 	seedJournaledUsage(t, database, "unrelated")
-	_, err := database.getWriter().ExecContext(t.Context(), `UPDATE messages SET model='deployment' WHERE session_id='mapped'`)
+	_, err := database.Writer().ExecContext(t.Context(), `UPDATE messages SET model='deployment' WHERE session_id='mapped'`)
 	require.NoError(t, err)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{
 		{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 1_000_000}},
@@ -319,7 +319,7 @@ func TestUsageJournaledTrustBoundaries(t *testing.T) {
 				database.usageCache = newUsageCacheManager(database.Path())
 				database.usageCache.attachArchive(database)
 				// A different archive identity selects an empty cache generation.
-				_, err := database.getWriter().ExecContext(t.Context(), `UPDATE archive_metadata SET value='new-generation' WHERE key='database_id'`)
+				_, err := database.Writer().ExecContext(t.Context(), `UPDATE archive_metadata SET value='new-generation' WHERE key='database_id'`)
 				require.NoError(t, err)
 			case "revision above archive":
 				_, err := cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_revision=9223372036854775807`)
@@ -455,7 +455,7 @@ func TestUsageJournaledStaleDeletionAfterPeerRestore(t *testing.T) {
 			seedJournaledUsage(t, database, "session")
 			// A source timestamp ahead of the clock keeps the fingerprint
 			// unchanged through trash and restore.
-			_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET file_mtime=? WHERE id='session'`, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
+			_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET file_mtime=? WHERE id='session'`, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
 			require.NoError(t, err)
 			filter := UsageFilter{Timezone: "UTC"}
 			cache := warmJournaledUsage(t, database, filter)
@@ -701,9 +701,9 @@ func TestUsageJournaledClaimFailureWhileCacheWriterBusy(t *testing.T) {
 	require.NoError(t, err)
 	// Rename and restore the project so the journal advances while the fields
 	// baked into daily totals still match. Only the coverage claim needs a write.
-	_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET project = 'renamed' WHERE id = 'session'`)
+	_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET project = 'renamed' WHERE id = 'session'`)
 	require.NoError(t, err)
-	_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET project = 'project' WHERE id = 'session'`)
+	_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET project = 'project' WHERE id = 'session'`)
 	require.NoError(t, err)
 	holdUsageCacheWriter(t, cache)
 	got, err := database.GetDailyUsage(t.Context(), filter)
@@ -744,7 +744,7 @@ func TestUsageJournaledPartialRefresh(t *testing.T) {
 	}
 	filter := UsageFilter{Timezone: "UTC"}
 	cache := warmJournaledUsage(t, database, filter)
-	_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET local_modified_at=?`, time.Now().UTC().Format(time.RFC3339Nano))
+	_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET local_modified_at=?`, time.Now().UTC().Format(time.RFC3339Nano))
 	require.NoError(t, err)
 	var extracted atomic.Int64
 	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
@@ -778,7 +778,7 @@ func TestUsageJournaledForeignInstall(t *testing.T) {
 				_, err = cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id='session'`)
 				require.NoError(t, err)
 			} else {
-				_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET project='moved' WHERE id='session'`)
+				_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET project='moved' WHERE id='session'`)
 				require.NoError(t, err)
 				require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", replacementUsageMessages900Tokens()))
 				snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
@@ -922,7 +922,7 @@ func TestUsageJournaledPassUsesCapturedPrices(t *testing.T) {
 			seedJournaledUsage(t, database, "session")
 			require.NoError(t, database.UpsertModelPricing([]ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 1_000_000}}}))
 			// The captured catalog predates both updates, including a rate revert.
-			_, err := database.getWriter().ExecContext(t.Context(), `UPDATE model_pricing SET updated_at='2026-08-01T00:00:00Z' WHERE model_pattern='journal-model'`)
+			_, err := database.Writer().ExecContext(t.Context(), `UPDATE model_pricing SET updated_at='2026-08-01T00:00:00Z' WHERE model_pattern='journal-model'`)
 			require.NoError(t, err)
 			filter := UsageFilter{Timezone: "UTC"}
 			cache := warmJournaledUsage(t, database, filter)
@@ -1110,7 +1110,7 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 				<-held
 				resume = func() { unblock(); require.NoError(t, <-done) }
 			}
-			_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at='2026-08-11T09:00:00Z' WHERE id='original'`)
+			_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET started_at='2026-08-11T09:00:00Z' WHERE id='original'`)
 			require.NoError(t, err)
 			first, err := database.GetDailyUsage(t.Context(), filter)
 			require.NoError(t, err)

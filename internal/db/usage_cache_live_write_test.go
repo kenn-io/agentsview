@@ -247,7 +247,7 @@ func TestUsageCoverageLeaseOutlivesDetachedWork(t *testing.T) {
 			seedLiveWriteSession(t, database, "session", "project", "2026-08-10T09:00:00Z", 0, 10)
 			cache := warmJournaledUsage(t, database, UsageFilter{Timezone: "UTC"})
 			if kind == "fill" {
-				_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET transcript_revision = 'changed' WHERE id = 'session'`)
+				_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET transcript_revision = 'changed' WHERE id = 'session'`)
 				require.NoError(t, err)
 			} else {
 				_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'session'`)
@@ -401,7 +401,7 @@ func TestUsageCoverageSkipsStalePricingSessionDiscovery(t *testing.T) {
 	finishActive := func() { closeActive.Do(func() { close(active) }) }
 	t.Cleanup(finishActive)
 	database.rawReader().SetMaxOpenConns(1)
-	conn, err := database.getReader().Conn(t.Context())
+	conn, err := database.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	var sessionReads atomic.Int32
 	require.NoError(t, conn.Raw(func(raw any) error {
@@ -825,7 +825,7 @@ func TestBulkImportRestoresUsageGenerationInvalidation(t *testing.T) {
 	// none until the rebuild assigns one. Check before any later insert, whose
 	// restored trigger would assign one itself.
 	var missing int
-	require.NoError(t, database.getReader().QueryRow(t.Context(),
+	require.NoError(t, database.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM sessions WHERE usage_generation IS NULL`,
 	).Scan(&missing))
 	assert.Zero(t, missing)
@@ -1100,7 +1100,7 @@ func TestUsageRollupForwardInstallSafety(t *testing.T) {
 		require.NoError(t, err)
 
 		// Move "moving" out of project "keep" and rebuild its rollup at a newer revision.
-		_, err = database.getWriter().ExecContext(ctx, `UPDATE sessions SET project = 'other' WHERE id = 'moving'`)
+		_, err = database.Writer().ExecContext(ctx, `UPDATE sessions SET project = 'other' WHERE id = 'moving'`)
 		require.NoError(t, err)
 		database.usageBackfillMu.Lock()
 		database.usageBackfillEnabled = true

@@ -23,7 +23,7 @@ func TestMessageVelocityIndexWidensOnPopulatedArchive(t *testing.T) {
 		Message{SessionID: "pairs", Ordinal: 4, Role: "assistant", Content: "e", Timestamp: "2026-06-16T10:04:00Z", Model: "model-b"},
 		Message{SessionID: "pairs", Ordinal: 5, Role: "user", Content: "f", Timestamp: "2026-06-16T10:05:00Z"},
 	)
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		DROP INDEX idx_messages_velocity;
 		CREATE INDEX idx_messages_velocity
 			ON messages(session_id, ordinal, role, timestamp, content_length, model, is_system, source_subtype);

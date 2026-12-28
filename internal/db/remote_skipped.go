@@ -13,7 +13,7 @@ import (
 func (db *DB) LoadRemoteSkippedFiles(ctx context.Context,
 	host string,
 ) (map[string]int64, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		"SELECT path, file_mtime FROM remote_skipped_files"+
 			" WHERE host = ?",
 		host,
@@ -78,7 +78,7 @@ func (db *DB) LoadRemoteSkippedFilesForScopes(
 	result := make(map[string]int64)
 	for _, prefix := range prefixes {
 		if err := func() error {
-			rows, err := db.getReader().QueryContext(
+			rows, err := db.Reader().QueryContext(
 				ctx,
 				`SELECT path, file_mtime FROM remote_skipped_files
 			 WHERE host = ? AND path >= ? AND path < ?`,
@@ -148,10 +148,10 @@ func (db *DB) ClearRemoteSkippedFiles(ctx context.Context, host string) error {
 		return err
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	if _, err := db.getWriter().Exec(ctx,
+	if _, err := db.Writer().Exec(ctx,
 		"DELETE FROM remote_skipped_files WHERE host = ?",
 		host,
 	); err != nil {
@@ -169,10 +169,10 @@ func (db *DB) ClearRemoteSkippedFiles(ctx context.Context, host string) error {
 func (db *DB) ReplaceRemoteSkippedFiles(ctx context.Context,
 	host string, entries map[string]int64,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
@@ -223,9 +223,9 @@ func (db *DB) ApplyRemoteSkippedFileChanges(ctx context.Context,
 		return nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin remote skip cache update: %w", err)
 	}

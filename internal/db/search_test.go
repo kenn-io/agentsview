@@ -87,7 +87,7 @@ func TestSystemPrefixSQL(t *testing.T) {
 	assert.NotContains(t, postgresSQL, "instr(")
 
 	d := testDB(t)
-	rows, err := d.getReader().QueryContext(t.Context(), `
+	rows, err := d.Reader().QueryContext(t.Context(), `
 		WITH candidates(label, role, content) AS (
 			VALUES
 				('normal', 'user', 'regular message'),
@@ -213,7 +213,7 @@ func TestSearchRenderedTranscript(t *testing.T) {
 			}
 		})
 	}
-	_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET display_name = 'alpha beta' WHERE id = 'classified'")
+	_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET display_name = 'alpha beta' WHERE id = 'classified'")
 	require.NoError(t, err)
 	page, err := d.Search(t.Context(), SearchFilter{Query: `"alpha beta"`, Project: "proj"})
 	require.NoError(t, err)
@@ -587,7 +587,7 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 				insertMessages(t, d, userMsg(id, 0, index.content))
 			}
 			d.rawReader().SetMaxOpenConns(1)
-			conn, err := d.getReader().Conn(t.Context())
+			conn, err := d.Reader().Conn(t.Context())
 			require.NoError(t, err)
 			// Snippets load user message bodies directly from messages after pagination.
 			// Wrap dialogue_text in a view so this checks which rows snippets read.
@@ -610,7 +610,7 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 			}))
 			require.NoError(t, conn.Close())
 			cols := func() []string {
-				colRows, err := d.getWriter().QueryContext(t.Context(), `PRAGMA table_info(messages)`)
+				colRows, err := d.Writer().QueryContext(t.Context(), `PRAGMA table_info(messages)`)
 				require.NoError(t, err)
 				defer colRows.Close()
 				var cols []string
@@ -628,7 +628,7 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 				require.NoError(t, colRows.Err())
 				return cols
 			}()
-			_, err = d.getWriter().Exec(t.Context(),
+			_, err = d.Writer().Exec(t.Context(),
 				`ALTER TABLE messages RENAME TO messages_raw; CREATE VIEW messages AS SELECT `+strings.Join(cols, ", ")+` FROM messages_raw`)
 			require.NoError(t, err)
 			for _, sort := range []string{"relevance", "recency"} {
@@ -692,7 +692,7 @@ func TestSearchReadOnlyUnfoldedSnippet(t *testing.T) {
 	requireFTS(t, d)
 	insertSession(t, d, "legacy", "project")
 	insertMessages(t, d, userMsg("legacy", 0, "strasse "+strings.Repeat("padding ", 100)+"Straße"))
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
 		UPDATE stats SET value = 0 WHERE key = ?`, searchCorpusVersionStatsKey)
 	require.NoError(t, err)
@@ -780,7 +780,7 @@ func TestSearchRecencyFastPathPreservesAllResultKinds(t *testing.T) {
 		insertMessages(t, d, userMsg(fixture.id, 0, fixture.content))
 	}
 	require.NoError(t, d.RenameSession(t.Context(), "name-only", new("alpha session")))
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		INSERT INTO tool_calls(message_id,session_id,tool_name,category)
 		SELECT id,'image-only','tool','other' FROM messages WHERE session_id='image-only';
 		INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded)
@@ -835,7 +835,7 @@ func recencyWalkFixture(t *testing.T) *DB {
 	insertNameBoundSession(t, d, "title", 15, true)
 	insertNameBoundImage(t, d, "image", 16)
 	// new1 holds only a system message and new2 only a hook message.
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		UPDATE messages SET is_system = session_id = 'new1',
 			content = CASE session_id
 				WHEN 'new1' THEN 'alpha injected'
@@ -957,7 +957,7 @@ func TestSearchRecencyOverBudgetShortlistSkipsWalk(t *testing.T) {
 		insertNameBoundSession(t, d, id, 20-i, false)
 		insertMessages(t, d, userMsg(id, 1, "unrelated"))
 	}
-	_, err := d.getWriter().ExecContext(t.Context(),
+	_, err := d.Writer().ExecContext(t.Context(),
 		`UPDATE sessions SET message_count = 2`)
 	require.NoError(t, err)
 	// The budget would cut the 3-session shortlist after its newest session.
@@ -1009,7 +1009,7 @@ func TestSearchRecencyWalkSkipsOversizedNewestSession(t *testing.T) {
 	shrinkRecencyWalk(t)
 	d := recencyWalkFixture(t)
 	recencyWalkMaxMessages = 2
-	_, err := d.getWriter().ExecContext(t.Context(),
+	_, err := d.Writer().ExecContext(t.Context(),
 		`UPDATE sessions SET message_count = 3 WHERE id = 'new1'`)
 	require.NoError(t, err)
 	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
@@ -1057,7 +1057,7 @@ func TestSearchRecencyWalkFilteredPagesMatchArchive(t *testing.T) {
 	d := recencyWalkFixture(t)
 	recencySearchSessionLimit = 20
 	// These timestamps straddle UTC dates despite their local dates.
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET
+	_, err := d.Writer().ExecContext(t.Context(), `UPDATE sessions SET
 		started_at = '2026-06-15T23:30:00-02:00', ended_at = '2026-06-15T23:30:00-02:00'
 		WHERE id = 'image'`)
 	require.NoError(t, err)
@@ -1119,7 +1119,7 @@ func TestSearchRecencyWalkFilteredSnapshot(t *testing.T) {
 	recorder := &readinessConnector{dsn: makeDSN(d.Path(), true), match: func(q string, _ []driver.NamedValue) bool {
 		if strings.Contains(q, "page AS MATERIALIZED") && writes == 0 {
 			writes++
-			_, writeErr = d.getWriter().ExecContext(t.Context(), `UPDATE messages SET content = 'changed' WHERE session_id = 'tie-a'`)
+			_, writeErr = d.Writer().ExecContext(t.Context(), `UPDATE messages SET content = 'changed' WHERE session_id = 'tie-a'`)
 		}
 		return false
 	}}
@@ -1199,7 +1199,7 @@ func insertNameBoundImage(t *testing.T, d *DB, id string, day int) {
 		`INSERT INTO image_text_occurrences(session_id,call_id,image_index,image_hash)
 		SELECT ?1,id,0,?1 FROM tool_calls WHERE session_id=?1`,
 	} {
-		_, err := d.getWriter().ExecContext(t.Context(), stmt, id, day)
+		_, err := d.Writer().ExecContext(t.Context(), stmt, id, day)
 		require.NoError(t, err)
 	}
 }
@@ -1240,7 +1240,7 @@ func TestSearchRecencyNameBoundResults(t *testing.T) {
 func recordOpeningReads(t *testing.T, d *DB) map[string]bool {
 	t.Helper()
 	d.rawReader().SetMaxOpenConns(1)
-	conn, err := d.getReader().Conn(t.Context())
+	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	read := map[string]bool{}
 	require.NoError(t, conn.Raw(func(driverConn any) error {
@@ -1355,7 +1355,7 @@ func newestSessionsWithoutMatch(t *testing.T) *DB {
 	for i := range recencySearchSessionLimit {
 		insertNameBoundSession(t, d, fmt.Sprintf("filler%03d", i), 0, false)
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		UPDATE sessions SET ended_at = '2026-07-01T00:00:00Z';
 		UPDATE messages SET content = 'unrelated';
 		-- Leave the title index unbuilt so names come from a scan of sessions.
@@ -1451,7 +1451,7 @@ func TestSearchRecencyIndexUpgrade(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "search.db")
 	d := testDBAtPath(t, path, "search archive")
-	_, err := d.getWriter().ExecContext(t.Context(), "DROP INDEX idx_sessions_search_recency")
+	_, err := d.Writer().ExecContext(t.Context(), "DROP INDEX idx_sessions_search_recency")
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
@@ -1459,7 +1459,7 @@ func TestSearchRecencyIndexUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	var exists int
-	require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `
+	require.NoError(t, reopened.Reader().QueryRowContext(t.Context(), `
 		SELECT EXISTS(
 			SELECT 1 FROM sqlite_master
 			WHERE type='index' AND name='idx_sessions_search_recency'
@@ -1694,7 +1694,7 @@ func TestSearchDeduplicationManyMessages(t *testing.T) {
 	// insert additional matching messages in a separate batch. This creates a
 	// second segment, reproducing the multi-segment state that caused the outer
 	// JOIN to return duplicate rows before the MATCH clause was added.
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		"INSERT INTO messages_fts(messages_fts) VALUES('optimize')",
 	)
 	require.NoError(t, err, "fts optimize")

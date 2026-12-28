@@ -32,14 +32,14 @@ func TestReplaceSessionSecretFindingsAtRevisionSkipsChangedTranscript(t *testing
 	require.NoError(t, err)
 	assert.Len(t, findings, 1, "newer findings stay")
 	var version string
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		"SELECT secrets_rules_version FROM sessions WHERE id = 's'").Scan(&version))
 	assert.NotEqual(t, "v1", version, "the stale scan does not mark the session scanned")
 
 	saved, err = d.ReplaceSessionSecretFindingsAtRevision(ctx, "s", nil, 0, "v1", after.TranscriptRevision)
 	require.NoError(t, err)
 	assert.True(t, saved)
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		"SELECT secrets_rules_version FROM sessions WHERE id = 's'").Scan(&version))
 	assert.Equal(t, "v1", version)
 }

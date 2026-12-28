@@ -71,7 +71,7 @@ func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 		"tu_1", "Bash", "Bash", "")
 	timingInsertMessage(t, d, "solo", 2, "user",
 		"PreToolUse hook output", "2026-04-26T10:00:02Z", false)
-	_, err := d.getWriter().ExecContext(ctx,
+	_, err := d.Writer().ExecContext(ctx,
 		`UPDATE messages SET is_system = 1, source_type = 'attachment', source_subtype = 'hook_success' WHERE session_id = 'solo' AND ordinal = 2`)
 	require.NoError(t, err)
 	timingInsertMessage(t, d, "solo", 3, "user",
@@ -430,7 +430,7 @@ func timingInsertSession(t *testing.T, d *DB, id, started, ended string) {
 	if ended != "" {
 		endedAt = ended
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		INSERT INTO sessions
 			(id, project, machine, agent, message_count,
 			 started_at, ended_at)
@@ -449,7 +449,7 @@ func timingInsertMessage(
 	if hasToolUse {
 		flag = 1
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		INSERT INTO messages
 			(session_id, ordinal, role, content, timestamp,
 			 has_tool_use, content_length)
@@ -463,7 +463,7 @@ func timingMsgID(
 ) int64 {
 	t.Helper()
 	var id int64
-	err := d.getReader().QueryRowContext(t.Context(),
+	err := d.Reader().QueryRowContext(t.Context(),
 		`SELECT id FROM messages
 		 WHERE session_id = ? AND ordinal = ?`,
 		sessionID, ordinal,
@@ -482,7 +482,7 @@ func timingInsertToolCall(
 	if subagentSessionID != "" {
 		sub = subagentSessionID
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		INSERT INTO tool_calls
 			(session_id, message_id, tool_use_id, tool_name,
 			 category, input_json, subagent_session_id, call_index)
@@ -496,7 +496,7 @@ func timingInsertToolResultEvent(
 	toolUseID, status, timestamp string, eventIndex int,
 ) {
 	t.Helper()
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		INSERT INTO tool_result_events
 			(session_id, tool_call_message_ordinal, call_index,
 			 tool_use_id, source, status, content, timestamp, event_index)

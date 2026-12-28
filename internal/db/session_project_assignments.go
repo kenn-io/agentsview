@@ -52,9 +52,9 @@ func (db *DB) AssignSessionProject(
 		ctx = context.Background()
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return SessionProjectAssignment{}, fmt.Errorf(
 			"beginning session project assignment: %w", err,
@@ -152,9 +152,9 @@ func (db *DB) ClearSessionProjectAssignment(
 		ctx = context.Background()
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return ClearedSessionProjectAssignment{}, fmt.Errorf(
 			"beginning session project assignment clear: %w", err,
@@ -326,9 +326,9 @@ func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string) err
 
 // RestoreSubagentProjects includes subagents first discovered during a rebuild.
 func (db *DB) RestoreSubagentProjects(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

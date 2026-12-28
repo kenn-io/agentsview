@@ -24,7 +24,7 @@ type MachineIdentityCandidate struct {
 // ListMachineIdentityCandidates includes orphaned and trashed sessions and
 // machines retained only in rules, so ownership can be selected before startup.
 func (db *DB) ListMachineIdentityCandidates(ctx context.Context) ([]MachineIdentityCandidate, error) {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT machines.machine,
+	rows, err := db.Reader().QueryContext(ctx, `SELECT machines.machine,
 		(SELECT count(*) FROM sessions WHERE machine = machines.machine),
 		(SELECT count(*) FROM worktree_project_mappings WHERE machine = machines.machine)
 		FROM (`+archiveMachineKeysSQL+`) machines ORDER BY machines.machine`)

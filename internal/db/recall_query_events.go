@@ -83,9 +83,9 @@ func (db *DB) RecordRecallQueryEvent(
 		event.QueryID = id
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return "", fmt.Errorf("beginning recall query event: %w", err)
 	}
@@ -173,7 +173,7 @@ func (db *DB) GetRecallQueryEvent(
 		ctx = context.Background()
 	}
 	var event RecallQueryEvent
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT id, query_text, surface, filters_json, trusted_only,
 		       score_policy_version, result_count, packed_count,
 		       top_score, miss_reason, created_at
@@ -199,7 +199,7 @@ func (db *DB) GetRecallQueryEvent(
 		}
 		return nil, fmt.Errorf("getting recall query event %s: %w", queryID, err)
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT query_id, rank, entry_id, score, packed
 		FROM recall_query_exposures
 		WHERE query_id = ?

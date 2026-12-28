@@ -322,7 +322,7 @@ func parentOfSession(t *testing.T, d *DB, id string) string {
 // as ingest wrote it, matching the linker, which never touches it.
 func forceSelfParent(t *testing.T, d *DB, id string) {
 	t.Helper()
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		UPDATE sessions
 		SET parent_session_id = id, relationship_type = 'subagent',
 		    local_modified_at = '2026-01-01T00:00:00.000Z'
@@ -336,7 +336,7 @@ func forceSelfParent(t *testing.T, d *DB, id string) {
 func forceBackfilledSelfParent(t *testing.T, d *DB, id string) {
 	t.Helper()
 	forceSelfParent(t, d, id)
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		UPDATE sessions SET parser_parent_session_id = id WHERE id = ?`, id)
 	require.NoError(t, err, "forceBackfilledSelfParent %s", id)
 }
@@ -535,7 +535,7 @@ func TestLinkSubagentSessionsRollsBackLegacyRepairOnFailure(t *testing.T) {
 	insertSession(t, d, "parent", "project")
 	insertSession(t, d, "child", "project")
 	insertMessages(t, d, spawnEdgeTo("parent", "child", "spawn"))
-	_, err := d.getWriter().Exec(t.Context(), `CREATE TRIGGER fail_main_link
+	_, err := d.Writer().Exec(t.Context(), `CREATE TRIGGER fail_main_link
 		BEFORE UPDATE OF parent_session_id ON sessions WHEN NEW.id = 'child'
 		BEGIN SELECT RAISE(FAIL, 'injected main link failure'); END`)
 	require.NoError(t, err)
@@ -549,7 +549,7 @@ func TestLinkSubagentSessionsRollsBackLegacyRepairOnFailure(t *testing.T) {
 	assert.Equal(t, new("legacy"), legacy.ParentSessionID,
 		"a failed linking pass must not commit an unreported legacy repair")
 
-	_, err = d.getWriter().Exec(t.Context(), "DROP TRIGGER fail_main_link")
+	_, err = d.Writer().Exec(t.Context(), "DROP TRIGGER fail_main_link")
 	require.NoError(t, err)
 	updated, err = d.LinkSubagentSessionsContext(t.Context())
 	require.NoError(t, err)
@@ -868,7 +868,7 @@ func TestLinkSubagentSessionsSubMillisecondTieKeepsEstablishedParent(
 	// Guard: both values must truncate to the same millisecond, or this
 	// test would pass without exercising the tie at all.
 	var normCopy, normReal string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?),
 			strftime('%Y-%m-%dT%H:%M:%fZ', ?)`,
 		copyStart, realStart,
@@ -1134,7 +1134,7 @@ func TestParentRepairCountsExcludeRolledBackChunks(t *testing.T) {
 				}
 				return d.LinkSubagentSessionsForSessions(t.Context(), ids)
 			}
-			_, err := d.getWriter().Exec(t.Context(), `CREATE TRIGGER fail_last_parent
+			_, err := d.Writer().Exec(t.Context(), `CREATE TRIGGER fail_last_parent
 				BEFORE UPDATE OF parent_session_id ON sessions WHEN NEW.id = 'z-child'
 				BEGIN SELECT RAISE(FAIL, 'injected last-chunk failure'); END`)
 			require.NoError(t, err)
@@ -1145,7 +1145,7 @@ func TestParentRepairCountsExcludeRolledBackChunks(t *testing.T) {
 			assert.Equal(t, "wrong-parent", parentOfSession(t, d, "a-child"),
 				"a later failure must roll back earlier chunks, preserving their repair count for retry")
 
-			_, err = d.getWriter().Exec(t.Context(), "DROP TRIGGER fail_last_parent")
+			_, err = d.Writer().Exec(t.Context(), "DROP TRIGGER fail_last_parent")
 			require.NoError(t, err)
 			count, err = repair()
 			require.NoError(t, err)
@@ -1259,7 +1259,7 @@ func TestLinkSubagentSessionsForSessionsKeepsParentWhenSpawnerRemains(
 
 	// Remove only the edge (a rewrite dropping the Task call); the
 	// spawner session itself remains.
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`DELETE FROM messages WHERE session_id = 'spawner'`,
 	)
 	require.NoError(t, err, "delete spawner messages")
@@ -1436,7 +1436,7 @@ func queryPlanOf(t *testing.T, d *DB, sql string, args ...any) string {
 
 func queryPlanDetails(t *testing.T, d *DB, topLevelOnly bool, sql string, args ...any) string {
 	t.Helper()
-	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+sql, args...)
+	rows, err := d.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+sql, args...)
 	requireNoError(t, err, "EXPLAIN QUERY PLAN")
 	defer rows.Close()
 
@@ -1507,14 +1507,14 @@ func TestBatchedQueuedRepairKeepsFinalPageUntilExternalParentsApply(t *testing.T
 	d := testDB(t)
 	insertSession(t, d, "parent", "project")
 	insertSession(t, d, "worker", "project")
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO session_external_parents(session_id, parent_session_id) VALUES ('worker', 'parent')`)
+	_, err := d.Writer().ExecContext(ctx, `INSERT INTO session_external_parents(session_id, parent_session_id) VALUES ('worker', 'parent')`)
 	require.NoError(t, err)
 	ids := make([]string, 251)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("missing-%03d", i)
 	}
 	require.NoError(t, d.QueueSubagentParentRepairs(ctx, ids))
-	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_external_parent BEFORE UPDATE OF parent_session_id ON sessions WHEN NEW.id = 'worker' BEGIN SELECT RAISE(FAIL, 'injected external-parent failure'); END`)
+	_, err = d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_external_parent BEFORE UPDATE OF parent_session_id ON sessions WHEN NEW.id = 'worker' BEGIN SELECT RAISE(FAIL, 'injected external-parent failure'); END`)
 	require.NoError(t, err)
 	yields := 0
 	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil, func() error { yields++; return nil })
@@ -1523,7 +1523,7 @@ func TestBatchedQueuedRepairKeepsFinalPageUntilExternalParentsApply(t *testing.T
 	var pending int
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM subagent_parent_repair_queue").Scan(&pending))
 	require.Equal(t, 1, pending)
-	_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER fail_external_parent")
+	_, err = d.Writer().ExecContext(ctx, "DROP TRIGGER fail_external_parent")
 	require.NoError(t, err)
 	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil, func() error { return nil })
 	require.NoError(t, err)

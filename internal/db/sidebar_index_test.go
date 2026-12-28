@@ -137,7 +137,7 @@ func TestSidebarParentAutomationIndexUpgrade(t *testing.T) {
 			})
 		}
 	}
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		DROP INDEX idx_sessions_parent;
 		CREATE INDEX idx_sessions_parent ON sessions(parent_session_id)
 		WHERE parent_session_id IS NOT NULL;
@@ -153,7 +153,7 @@ func TestSidebarParentAutomationIndexUpgrade(t *testing.T) {
 	assert.Contains(t, output.String(), sidebarParentIndexRebuildLog)
 
 	var stat string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT stat FROM sqlite_stat1 WHERE idx = 'idx_sessions_parent'`).Scan(&stat))
 	assert.NotEmpty(t, stat)
 
@@ -175,7 +175,7 @@ func TestSidebarParentIndexOnFreshArchiveIsQuiet(t *testing.T) {
 func TestSidebarMessageCountIndexUpgrade(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "root", "project")
-	_, err := d.getWriter().Exec(t.Context(), `DROP INDEX idx_sessions_message_count;
+	_, err := d.Writer().Exec(t.Context(), `DROP INDEX idx_sessions_message_count;
 		CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
 	require.NoError(t, err)
 	path := d.Path()
@@ -195,7 +195,7 @@ func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
 			s.UserMessageCount = 2
 		})
 	}
-	_, err := d.getWriter().Exec(t.Context(), `ANALYZE`)
+	_, err := d.Writer().Exec(t.Context(), `ANALYZE`)
 	require.NoError(t, err)
 	for _, tt := range []struct {
 		name   string
@@ -274,12 +274,12 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 		predicates := buildSidebarPredicates(filter)
 		var total int
 		countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere
-		require.NoError(t, d.getReader().QueryRowContext(t.Context(), countQuery, predicates.rootArgs...).Scan(&total))
+		require.NoError(t, d.Reader().QueryRowContext(t.Context(), countQuery, predicates.rootArgs...).Scan(&total))
 		for limit := 1; limit <= 3; limit++ {
 			filter.Limit = limit
 			query, args := sidebarRootPageQuery(filter, SessionCursor{}, predicates)
 			want := func() []sidebarRootRow {
-				rows, err := d.getReader().QueryContext(t.Context(), query, args...)
+				rows, err := d.Reader().QueryContext(t.Context(), query, args...)
 				require.NoError(t, err)
 				defer rows.Close()
 				roots := []sidebarRootRow{}
@@ -314,7 +314,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 				require.NoError(t, err)
 				query, args := sidebarRootPageQuery(filter, cur, predicates)
 				want := func() []sidebarRootRow {
-					rows, err := d.getReader().QueryContext(t.Context(), query, args...)
+					rows, err := d.Reader().QueryContext(t.Context(), query, args...)
 					require.NoError(t, err)
 					defer rows.Close()
 					var roots []sidebarRootRow
@@ -362,14 +362,14 @@ func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 20)
 		INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, started_at)
 		SELECT printf('session-%04d', n), 'project', 'local', 'claude', 4, 2, '2026-01-01T00:00:00Z' FROM seq`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(t.Context(), `ANALYZE`)
+	_, err = d.Writer().ExecContext(t.Context(), `ANALYZE`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(t.Context(), `
+	_, err = d.Writer().ExecContext(t.Context(), `
 		UPDATE sessions SET parent_session_id = 'session-0001', relationship_type = 'subagent'
 		WHERE id = 'session-0002'`)
 	require.NoError(t, err)
@@ -461,7 +461,7 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 		{5, []string{"new", "tie-b", "tie-a", "old"}, true},
 	} {
 		func() {
-			rows, err := d.getReader().QueryContext(t.Context(), sidebarRecentRootsQuery(f, predicates, tt.window), predicates.rootArgs...)
+			rows, err := d.Reader().QueryContext(t.Context(), sidebarRecentRootsQuery(f, predicates, tt.window), predicates.rootArgs...)
 			require.NoError(t, err)
 			defer rows.Close()
 			var ids []string
@@ -483,7 +483,7 @@ func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
 	for i := range 4 {
 		insertSession(t, d, fmt.Sprintf("session-%03d", i), fmt.Sprintf("project-%d", i%4))
 	}
-	_, err := d.getWriter().Exec(t.Context(), `ANALYZE`)
+	_, err := d.Writer().Exec(t.Context(), `ANALYZE`)
 	require.NoError(t, err)
 	for _, oneShot := range []bool{false, true} {
 		for _, automated := range []bool{false, true} {

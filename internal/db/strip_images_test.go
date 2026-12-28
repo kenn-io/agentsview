@@ -30,7 +30,7 @@ func TestStripToolImagesScope(t *testing.T) {
 	insertSession(t, d, "source-missing", "alpha", func(s *Session) {
 		s.FilePath = &sourcePath
 	})
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		"UPDATE sessions SET source_missing_at = ? WHERE id = ?",
 		sourceMissingAt, "source-missing",
 	)
@@ -108,7 +108,7 @@ func TestStripToolImagesBeforeUsesSessionTimestampFallbacks(t *testing.T) {
 			s.EndedAt = new(tt.ended)
 			s.StartedAt = new(tt.started)
 		})
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			"UPDATE sessions SET created_at = ? WHERE id = ?",
 			tt.created, tt.id,
 		)
@@ -165,7 +165,7 @@ func TestStripToolImagesUpdatesDeduplicatedCallLength(t *testing.T) {
 
 	var storedCall string
 	var beforeLength int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT COALESCE(result_content, ''), result_content_length
 		FROM tool_calls WHERE session_id = ?`, "deduped").Scan(
 		&storedCall, &beforeLength,
@@ -178,7 +178,7 @@ func TestStripToolImagesUpdatesDeduplicatedCallLength(t *testing.T) {
 
 	var callContent, eventContent string
 	var callLength, eventLength int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT COALESCE(tc.result_content, ''), tc.result_content_length,
 		       ev.content, ev.content_length
 		FROM tool_calls tc
@@ -205,7 +205,7 @@ func TestStripToolImagesPublication(t *testing.T) {
 	assert.Equal(t, int64(1), preview.Payloads)
 
 	var before string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT transcript_revision FROM sessions WHERE id = ?", "publish",
 	).Scan(&before))
 	report, err := d.StripToolImages(t.Context(), StripImagesFilter{})
@@ -216,7 +216,7 @@ func TestStripToolImagesPublication(t *testing.T) {
 	assert.Equal(t, preview.DecodedBytes, report.DecodedBytes)
 
 	var after string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT transcript_revision FROM sessions WHERE id = ?", "publish",
 	).Scan(&after))
 	assert.NotEqual(t, before, after)
@@ -225,7 +225,7 @@ func TestStripToolImagesPublication(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, report.Changed)
 	var repeat string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT transcript_revision FROM sessions WHERE id = ?", "publish",
 	).Scan(&repeat))
 	assert.Equal(t, after, repeat)
@@ -237,7 +237,7 @@ func TestStripToolImagesProjectsOrphanedStoredEvents(t *testing.T) {
 	seedArtifactOrigin(t, d)
 	insertSession(t, d, "event-only", "project")
 	content := `[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"text","text":"after"}]`
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		INSERT INTO tool_result_events
 			(session_id, tool_call_message_ordinal, call_index,
 			 tool_use_id, agent_id, subagent_session_id,
@@ -249,7 +249,7 @@ func TestStripToolImagesProjectsOrphanedStoredEvents(t *testing.T) {
 	)
 	require.NoError(t, err)
 	clearArtifactExportQueue(t, d)
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		UPDATE sessions SET
 			last_write_incremental = 1,
 			is_automated = 1,
@@ -259,7 +259,7 @@ func TestStripToolImagesProjectsOrphanedStoredEvents(t *testing.T) {
 		WHERE id = ?`, "event-only")
 	require.NoError(t, err)
 	var beforeRevision string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT transcript_revision FROM sessions WHERE id = ?", "event-only",
 	).Scan(&beforeRevision))
 
@@ -282,7 +282,7 @@ func TestStripToolImagesProjectsOrphanedStoredEvents(t *testing.T) {
 
 	var stored, source, status, toolUseID, agentID, childID, timestamp string
 	var contentLength, eventIndex int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT content, content_length, tool_use_id, agent_id,
 		       subagent_session_id, source, status, timestamp, event_index
 		FROM tool_result_events
@@ -306,7 +306,7 @@ func TestStripToolImagesProjectsOrphanedStoredEvents(t *testing.T) {
 		afterRevision                                                      string
 		lastWriteIncremental, isAutomated, qualityVersion, secretLeakCount int
 	)
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT transcript_revision, last_write_incremental,
 		       is_automated, quality_signal_version, secret_leak_count
 		FROM sessions WHERE id = ?`, "event-only").Scan(
@@ -319,7 +319,7 @@ func TestStripToolImagesProjectsOrphanedStoredEvents(t *testing.T) {
 	assert.Zero(t, qualityVersion)
 	assert.Zero(t, secretLeakCount)
 	var pending int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT pending FROM artifact_export_queue WHERE session_id = ?", "event-only",
 	).Scan(&pending))
 	assert.Equal(t, 1, pending)
@@ -356,18 +356,18 @@ func TestStripToolImagesRollsBackWhenEventUpdateFails(t *testing.T) {
 		}},
 	}, report)
 	var committedContent string
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT content FROM tool_result_events WHERE session_id = 'committed'`,
 	).Scan(&committedContent))
 	assert.Contains(t, committedContent, "agentsview_image")
 	assert.NotContains(t, committedContent, "input_image")
 
 	var storedCall, storedEvent string
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT result_content
 		FROM tool_calls
 		WHERE session_id = ?`, "rollback").Scan(&storedCall))
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT content
 		FROM tool_result_events
 		WHERE session_id = ?`, "rollback").Scan(&storedEvent))
@@ -438,10 +438,10 @@ func TestStripToolImagesRescansStoredEventCoordinates(t *testing.T) {
 			message.ToolCalls[0].ResultEvents[0].Content = content
 			insertMessages(t, d, message)
 			// Copied archives keep stored event IDs, including rows with no call.
-			_, err := d.getWriter().Exec(t.Context(), "UPDATE tool_result_events SET event_index = 4 WHERE session_id = ?", "coordinates")
+			_, err := d.Writer().Exec(t.Context(), "UPDATE tool_result_events SET event_index = 4 WHERE session_id = ?", "coordinates")
 			require.NoError(t, err)
 			if orphan {
-				_, err = d.getWriter().Exec(t.Context(), "DELETE FROM tool_calls WHERE session_id = ?", "coordinates")
+				_, err = d.Writer().Exec(t.Context(), "DELETE FROM tool_calls WHERE session_id = ?", "coordinates")
 				require.NoError(t, err)
 			}
 			report, err := d.StripToolImages(t.Context(), StripImagesFilter{})
@@ -455,7 +455,7 @@ func TestStripToolImagesRescansStoredEventCoordinates(t *testing.T) {
 			assert.Equal(t, 4, *finding.EventIndex)
 			assert.Equal(t, "tool_result_event", finding.LocationKind)
 			var stored string
-			require.NoError(t, d.getReader().QueryRow(t.Context(),
+			require.NoError(t, d.Reader().QueryRow(t.Context(),
 				"SELECT content FROM tool_result_events WHERE session_id = ? AND event_index = ?",
 				finding.SessionID, *finding.EventIndex).Scan(&stored))
 			assert.Equal(t, key, stored[finding.MatchStart:finding.MatchEnd])
@@ -517,14 +517,14 @@ func TestStripPublicationSequence(t *testing.T) {
 	seedArtifactOrigin(t, d)
 	insertSession(t, d, "pub-unchanged", "project")
 	insertMessages(t, d, testImageMessage("pub-unchanged"))
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, ensureToolCallAgentStateTx(t.Context(), tx, "pub-unchanged", ToolCallPosition{}))
 	require.NoError(t, tx.Commit())
 	clearArtifactExportQueue(t, d)
 
 	var before string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT transcript_revision FROM sessions WHERE id = ?", "pub-unchanged",
 	).Scan(&before))
 
@@ -534,7 +534,7 @@ func TestStripPublicationSequence(t *testing.T) {
 	assert.Equal(t, int64(1), report.Payloads)
 
 	var after string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT transcript_revision FROM sessions WHERE id = ?", "pub-unchanged",
 	).Scan(&after))
 	assert.NotEqual(t, before, after)
@@ -542,14 +542,14 @@ func TestStripPublicationSequence(t *testing.T) {
 	// testImageMessage seeds the mixed-array format: text+image+text.
 	const wantStripped = `[{"type":"text","text":"before"},{"byte_size":3,"media_type":"image/png","sha256":"","text":"[Image: image/png, 3 bytes]","type":"agentsview_image","version":1},{"type":"text","text":"after"}]`
 	var eventContent string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT content FROM tool_result_events WHERE session_id = ?", "pub-unchanged",
 	).Scan(&eventContent))
 	assert.Equal(t, wantStripped, eventContent, "post-strip content preserves text around the placeholder")
 	var stateRows int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM tool_call_occurrence_agent_state WHERE session_id='pub-unchanged'").Scan(&stateRows))
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM tool_call_occurrence_agent_state WHERE session_id='pub-unchanged'").Scan(&stateRows))
 	assert.Zero(t, stateRows)
-	tx, err = d.getWriter().Begin(t.Context())
+	tx, err = d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, ensureToolCallAgentStateTx(t.Context(), tx, "pub-unchanged", ToolCallPosition{}))
 	require.NoError(t, tx.Commit())
@@ -560,7 +560,7 @@ func TestStripPublicationSequence(t *testing.T) {
 	assert.Zero(t, report2.Changed)
 
 	var after2 string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT transcript_revision FROM sessions WHERE id = ?", "pub-unchanged",
 	).Scan(&after2))
 	assert.Equal(t, after, after2)
@@ -666,9 +666,9 @@ func TestStripPromptDialogueImages(t *testing.T) {
 	_, err := d.StripToolImages(t.Context(), StripImagesFilter{})
 	require.NoError(t, err)
 	var got *string
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT dialogue_text FROM messages WHERE session_id = ? AND ordinal = 0`, "dialogue").Scan(&got))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT dialogue_text FROM messages WHERE session_id = ? AND ordinal = 0`, "dialogue").Scan(&got))
 	require.NotNil(t, got)
 	assert.Equal(t, "[image unavailable]\n\ndialogue", *got)
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT dialogue_text FROM messages WHERE session_id = ? AND ordinal = 0`, "null-dialogue").Scan(&got))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT dialogue_text FROM messages WHERE session_id = ? AND ordinal = 0`, "null-dialogue").Scan(&got))
 	assert.Nil(t, got)
 }

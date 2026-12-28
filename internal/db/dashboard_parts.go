@@ -135,7 +135,7 @@ func (db *DB) dashboardSessions(ctx context.Context, f AnalyticsFilter) ([]dashb
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(s.started_at, ''), s.created_at)"
 	where, args := f.buildWhereWithDate(dateCol, true, "s.id")
-	rows, err := db.getReader().QueryContext(ctx, `SELECT s.id, `+dateCol+`, s.agent, s.message_count, s.transcript_revision || '|' || COALESCE(s.trends_generation, '') || '|' || s.message_count FROM sessions s WHERE `+where+` ORDER BY s.id`, args...)
+	rows, err := db.Reader().QueryContext(ctx, `SELECT s.id, `+dateCol+`, s.agent, s.message_count, s.transcript_revision || '|' || COALESCE(s.trends_generation, '') || '|' || s.message_count FROM sessions s WHERE `+where+` ORDER BY s.id`, args...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -260,7 +260,7 @@ func (db *DB) fillDashboardParts(ctx context.Context, f AnalyticsFilter, ids []s
 }
 
 func (db *DB) fillDashboardMessageParts(ctx context.Context, f AnalyticsFilter, ph string, args []any, parts map[string]kept.Part[dashboardPart]) error {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, role, has_thinking, is_system, COALESCE(source_subtype,''), COALESCE(timestamp,''), `+VelocityCharsSQL+` FROM messages INDEXED BY idx_messages_velocity WHERE session_id IN `+ph+` ORDER BY session_id, ordinal`, args...)
+	rows, err := db.Reader().QueryContext(ctx, `SELECT session_id, role, has_thinking, is_system, COALESCE(source_subtype,''), COALESCE(timestamp,''), `+VelocityCharsSQL+` FROM messages INDEXED BY idx_messages_velocity WHERE session_id IN `+ph+` ORDER BY session_id, ordinal`, args...)
 	if err != nil {
 		return err
 	}
@@ -312,7 +312,7 @@ func (db *DB) fillDashboardMessageParts(ctx context.Context, f AnalyticsFilter, 
 }
 
 func (db *DB) fillDashboardToolParts(ctx context.Context, ph string, args []any, parts map[string]kept.Part[dashboardPart]) error {
-	rows, err := db.getReader().QueryContext(ctx, analyticsToolCountsSQL(ph), args...)
+	rows, err := db.Reader().QueryContext(ctx, analyticsToolCountsSQL(ph), args...)
 	if err != nil {
 		return err
 	}

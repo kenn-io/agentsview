@@ -43,7 +43,7 @@ func TestSessionPushRejectsArchiveOnly(t *testing.T) {
 func TestSessionPushRejectsArchiveAwaitingRebuild(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	_, err := d.getWriter().ExecContext(t.Context(), "PRAGMA user_version = 175")
+	_, err := d.Writer().ExecContext(t.Context(), "PRAGMA user_version = 175")
 	require.NoError(t, err)
 	receipt, write := sessionPushFixture("snapshot")
 	_, err = d.ApplySessionPush(t.Context(), receipt, write)
@@ -51,7 +51,7 @@ func TestSessionPushRejectsArchiveAwaitingRebuild(t *testing.T) {
 	stored, err := d.GetSession(t.Context(), "snapshot")
 	require.NoError(t, err)
 	assert.Nil(t, stored)
-	_, err = d.getWriter().ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", SessionPushDataVersion))
+	_, err = d.Writer().ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", SessionPushDataVersion))
 	require.NoError(t, err)
 	created, err := d.ApplySessionPush(t.Context(), receipt, write)
 	require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestSessionPushTranscriptsArchiveInvalidatesDiscardedToolSignals(t *testing
 func requireSessionPushReceipt(t *testing.T, d *DB, id string) {
 	t.Helper()
 	var origin, hash string
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(),
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(),
 		`SELECT source_origin, payload_hash FROM session_push_receipts WHERE session_id = ?`, id,
 	).Scan(&origin, &hash))
 	assert.Equal(t, "push-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", origin)
@@ -196,7 +196,7 @@ func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
 			}
 			switch kind {
 			case "machine-adopted":
-				_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET machine='different-owner' WHERE id=?`, id)
+				_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET machine='different-owner' WHERE id=?`, id)
 				require.NoError(t, err)
 			case "hash":
 				receipt.PayloadHash = strings.Repeat("b", 64)
@@ -232,7 +232,7 @@ func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
 			}
 			if kind == "inherited-trash" || kind == "excluded" {
 				var receipts int
-				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM session_push_receipts WHERE session_id=?`, id).Scan(&receipts))
+				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_push_receipts WHERE session_id=?`, id).Scan(&receipts))
 				assert.Zero(t, receipts)
 			}
 		})
@@ -254,17 +254,17 @@ func TestSessionPushWriteFailuresRollBack(t *testing.T) {
 			}
 			require.NoError(t, d.SetSyncState(t.Context(), "artifact_origin_id", "receiver-origin"))
 			require.NoError(t, d.SetSyncState(t.Context(), "artifact_local_machine_name", "local"))
-			_, err := d.getWriter().ExecContext(t.Context(), `CREATE TRIGGER fail_pushed_write BEFORE INSERT ON `+tc.table+` BEGIN SELECT RAISE(ABORT, '`+tc.message+`'); END`)
+			_, err := d.Writer().ExecContext(t.Context(), `CREATE TRIGGER fail_pushed_write BEFORE INSERT ON `+tc.table+` BEGIN SELECT RAISE(ABORT, '`+tc.message+`'); END`)
 			require.NoError(t, err)
 			created, err := d.ApplySessionPush(t.Context(), receipt, write)
 			require.ErrorContains(t, err, tc.message)
 			assert.False(t, created)
 			for _, table := range []string{"sessions", "messages", "usage_events", "session_external_parents", "session_push_receipts", "artifact_export_queue"} {
 				var count int
-				require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM `+table).Scan(&count))
+				require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM `+table).Scan(&count))
 				assert.Zero(t, count, table)
 			}
-			_, err = d.getWriter().ExecContext(t.Context(), "DROP TRIGGER fail_pushed_write")
+			_, err = d.Writer().ExecContext(t.Context(), "DROP TRIGGER fail_pushed_write")
 			require.NoError(t, err)
 			created, err = d.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)

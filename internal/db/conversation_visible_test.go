@@ -378,12 +378,12 @@ func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
 				require.NoError(t, dd.RunDeferredMaintenance(ctx))
 			}
 			if mode != "startup" {
-				pending, err := conversationVisiblePending(ctx, dd.getReader())
+				pending, err := conversationVisiblePending(ctx, dd.Reader())
 				require.NoError(t, err)
 				assert.False(t, pending)
 			}
 			var users int
-			require.NoError(t, dd.getReader().QueryRowContext(ctx, `SELECT count(*) FROM conversation_messages WHERE role='user' AND removed=0`).Scan(&users))
+			require.NoError(t, dd.Reader().QueryRowContext(ctx, `SELECT count(*) FROM conversation_messages WHERE role='user' AND removed=0`).Scan(&users))
 			require.Zero(t, users)
 		})
 	}

@@ -44,7 +44,7 @@ func BenchmarkSQLiteActivityReportBusyWeekFirstOpen(b *testing.B) {
 		FROM sessions s CROSS JOIN n`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(b.Context(), stmt)
+		_, err := d.Writer().Exec(b.Context(), stmt)
 		require.NoError(b, err)
 	}
 	q, err := activity.ResolveQuery(activity.QueryInput{

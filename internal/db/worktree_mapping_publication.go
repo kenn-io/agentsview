@@ -22,7 +22,7 @@ func (db *DB) WorktreeMappingPublicationRevision(
 		ctx = context.Background()
 	}
 	var raw string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
 		archiveMetadataWorktreeMappingRevisionKey,
 	).Scan(&raw)
@@ -74,7 +74,7 @@ func (db *DB) LoadWorktreeMappingPublicationDelta(
 		return WorktreeMappingPublicationDelta{}, nil
 	}
 
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT m.id, m.machine, m.path_prefix, m.layout, m.project, m.pattern,
 		       m.original_project, m.enabled, m.created_at, m.updated_at
 		FROM worktree_project_mapping_changes c
@@ -92,7 +92,7 @@ func (db *DB) LoadWorktreeMappingPublicationDelta(
 		return WorktreeMappingPublicationDelta{}, err
 	}
 
-	deleteRows, err := db.getReader().QueryContext(ctx, `
+	deleteRows, err := db.Reader().QueryContext(ctx, `
 		SELECT machine, path_prefix
 		FROM worktree_project_mapping_changes
 		WHERE deleted = 1 AND revision > ? AND revision <= ?
@@ -130,7 +130,7 @@ func (db *DB) ListAllWorktreeProjectMappings(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		ORDER BY machine, path_prefix`)

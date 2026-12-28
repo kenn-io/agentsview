@@ -315,7 +315,7 @@ func (db *DB) PreviewRepositoryProjects(ctx context.Context, project string) (Re
 		return RepositoryProjectRepair{}, err
 	}
 	defer release()
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return RepositoryProjectRepair{}, err
 	}
@@ -329,9 +329,9 @@ func (db *DB) RepairRepositoryProjects(ctx context.Context, project string) (Rep
 	if err := db.requireWritable(); err != nil {
 		return RepositoryProjectRepair{}, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return RepositoryProjectRepair{}, err
 	}

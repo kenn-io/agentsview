@@ -181,7 +181,7 @@ func TestWriteSessionBatchMessageCountDecisionIsSerialized(t *testing.T) {
 func TestWriteSessionBatchInsertSkipsRedundantModifiedTouch(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		CREATE TABLE modified_touch_log(session_id TEXT);
 		CREATE TRIGGER trg_modified_touch_log
 		AFTER UPDATE OF local_modified_at ON sessions
@@ -191,13 +191,13 @@ func TestWriteSessionBatchInsertSkipsRedundantModifiedTouch(t *testing.T) {
 	require.NoError(t, err, "install touch-counting trigger")
 	touches := func() int {
 		var count int
-		require.NoError(t, d.getReader().QueryRow(t.Context(),
+		require.NoError(t, d.Reader().QueryRow(t.Context(),
 			`SELECT count(*) FROM modified_touch_log`,
 		).Scan(&count), "count local_modified_at touches")
 		return count
 	}
 	resetTouches := func() {
-		_, err := d.getWriter().Exec(t.Context(), `DELETE FROM modified_touch_log`)
+		_, err := d.Writer().Exec(t.Context(), `DELETE FROM modified_touch_log`)
 		require.NoError(t, err, "reset touch log")
 	}
 
@@ -220,7 +220,7 @@ func TestWriteSessionBatchInsertSkipsRedundantModifiedTouch(t *testing.T) {
 		"revision bump must touch local_modified_at only for replacements")
 
 	var modifiedAt sql.NullString
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT local_modified_at FROM sessions WHERE id = 'session'`,
 	).Scan(&modifiedAt), "read local_modified_at")
 	require.True(t, modifiedAt.Valid && modifiedAt.String != "",
@@ -923,7 +923,7 @@ func TestCompleteMainMessageTokens(t *testing.T) {
 			assert.Equal(t, tc.output, got.OutputTokens)
 			assert.JSONEq(t, string(final.TokenUsage), string(got.TokenUsage))
 			var billed int
-			require.NoError(t, d.getReader().QueryRow(t.Context(),
+			require.NoError(t, d.Reader().QueryRow(t.Context(),
 				"SELECT usage_output_tokens FROM messages WHERE session_id = ?", session.ID).Scan(&billed))
 			assert.Equal(t, tc.output, billed)
 		})

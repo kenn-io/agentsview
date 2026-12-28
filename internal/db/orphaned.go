@@ -162,10 +162,10 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 	sourcePath string,
 	extraExcludedIDs []string,
 ) ([]string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
 
-	conn, err := d.getWriter().Conn(ctx)
+	conn, err := d.Writer().Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"acquiring connection: %w", err,
@@ -438,10 +438,10 @@ func copyResyncFrustrationMarkers(ctx context.Context, tx *sql.Tx, usageOnly boo
 // and reject source-file writes that would otherwise overwrite
 // the user's trash. It returns the copied session IDs.
 func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
 
-	conn, err := d.getWriter().Conn(ctx)
+	conn, err := d.Writer().Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"acquiring connection: %w", err,
@@ -611,10 +611,10 @@ func copiedSessionIDs(ctx context.Context, queryer interface {
 // its own sync times.
 // Immutable session push receipts survive independently of retained sessions.
 func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
 
-	conn, err := d.getWriter().Conn(ctx)
+	conn, err := d.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}
@@ -1261,9 +1261,9 @@ func (d *DB) CopyCommitTrailersFrom(ctx context.Context, sourcePath string) erro
 	if d.ArchiveContent().UsageOnly() {
 		return nil
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	conn, err := d.getWriter().Conn(ctx)
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	conn, err := d.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}
@@ -1318,10 +1318,10 @@ func (d *DB) CopyExcludedSessionsFrom(
 	ctx context.Context,
 	sourcePath string,
 ) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
 
-	conn, err := d.getWriter().Conn(ctx)
+	conn, err := d.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}
@@ -1458,10 +1458,10 @@ func (d *DB) CopySessionMetadataFrom(
 	ctx context.Context,
 	sourcePath string,
 ) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
 
-	conn, err := d.getWriter().Conn(ctx)
+	conn, err := d.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}

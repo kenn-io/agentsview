@@ -50,10 +50,10 @@ func (db *DB) replaceSessionSecretFindings(ctx context.Context,
 	sessionID string, findings []SecretFinding, leakCount int, rulesVersion string,
 	revision *string, guarded bool,
 ) (bool, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning tx: %w", err)
 	}
@@ -218,7 +218,7 @@ func resultEventContent(events []ToolResultEvent, idx *int) (string, bool) {
 func (db *DB) SessionSecretFindings(
 	ctx context.Context, sessionID string,
 ) ([]SecretFinding, error) {
-	return sessionSecretFindingsWithQuerier(ctx, db.getReader(), sessionID)
+	return sessionSecretFindingsWithQuerier(ctx, db.Reader(), sessionID)
 }
 
 func sessionSecretFindingsWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID string) ([]SecretFinding, error) {

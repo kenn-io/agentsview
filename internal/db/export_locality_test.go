@@ -89,12 +89,12 @@ func TestLocalityRecordedDevices(t *testing.T) {
 			d.SetReportingMachine(host)
 			insertExportSession(t, d, Session{ID: "imported", Machine: device, Agent: "claude"})
 			if source == "archive" {
-				_, err := d.getWriter().ExecContext(ctx, `INSERT INTO archive_source_bindings VALUES('archive',?,'root','source','manifest')`, device)
+				_, err := d.Writer().ExecContext(ctx, `INSERT INTO archive_source_bindings VALUES('archive',?,'root','source','manifest')`, device)
 				require.NoError(t, err)
-				_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_session_provenance VALUES('imported','archive',?,'root','source','manifest','native')`, device)
+				_, err = d.Writer().ExecContext(ctx, `INSERT INTO archive_session_provenance VALUES('imported','archive',?,'root','source','manifest','native')`, device)
 				require.NoError(t, err)
 			} else {
-				_, err := d.getWriter().ExecContext(ctx, `INSERT INTO raw_archive_roots VALUES('root',?,?,'claude','/root','configured')`, device, device)
+				_, err := d.Writer().ExecContext(ctx, `INSERT INTO raw_archive_roots VALUES('root',?,?,'claude','/root','configured')`, device, device)
 				require.NoError(t, err)
 			}
 			page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Locality: true})
@@ -145,7 +145,7 @@ func TestLocalityMissingSourceTables(t *testing.T) {
 			insertExportSession(t, d, Session{ID: "imported", Machine: device, Agent: "claude"})
 			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "imported", Role: "user", Content: "hello", SourceUUID: "message"}}))
 			for _, table := range tc.tables {
-				_, err := d.getWriter().ExecContext(ctx, "DROP TABLE "+table)
+				_, err := d.Writer().ExecContext(ctx, "DROP TABLE "+table)
 				require.NoError(t, err)
 			}
 			reader, err := OpenReadOnly(ctx, d.Path())

@@ -71,8 +71,8 @@ func (db *DB) StripToolImages(
 	if err != nil {
 		return report, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	return report, db.removeUnreferencedAssets(ctx)
 }
 
@@ -112,10 +112,10 @@ func soleProjectedToolResultContent(contents []string) (string, bool) {
 func (db *DB) rewriteStoredToolResultRows(
 	ctx context.Context, sessionID string, project storedToolResultProjection, stripPrompts bool,
 ) (bool, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("beginning tool result strip: %w", err)
 	}
@@ -474,7 +474,7 @@ func (db *DB) stripImageSessions(
 		FROM sessions s
 		WHERE ` + where + `
 		ORDER BY s.project, s.id`
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("finding image cleanup sessions: %w", err)
 	}
@@ -494,7 +494,7 @@ func (db *DB) toolImageStats(
 	ctx context.Context, sessionID string, count func(string) ToolImageStats, prompts bool,
 ) (ToolImageStats, error) {
 	var stats ToolImageStats
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT COALESCE(result_content, '')
 		FROM tool_calls
 		WHERE session_id = ?
@@ -520,7 +520,7 @@ func (db *DB) toolImageStats(
 		return ToolImageStats{}, fmt.Errorf("iterating tool result bytes: %w", err)
 	}
 	if prompts {
-		rows, err := db.getReader().QueryContext(ctx, `SELECT content, dialogue_text FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
+		rows, err := db.Reader().QueryContext(ctx, `SELECT content, dialogue_text FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
 		if err != nil {
 			return ToolImageStats{}, err
 		}

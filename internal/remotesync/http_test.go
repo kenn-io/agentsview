@@ -1664,9 +1664,7 @@ func TestHTTPAntigravityAppliedStatesCoverMultipleRoots(t *testing.T) {
 	remote.writeSession(t, "unrelated.jsonl", time.Now(), "unrelated provider")
 	var titleReads, archiveTitleReads atomic.Int64
 	ctx := parser.WithSharedContainerScanObserver(t.Context(), func() { titleReads.Add(1) })
-	reader := database.Reader().(interface {
-		Conn(context.Context) (*sql.Conn, error)
-	})
+	reader := database.Reader()
 	var conns []*sql.Conn
 	// Cover every archive reader so the import cannot bypass the query spy.
 	for range 4 {

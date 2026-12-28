@@ -31,7 +31,7 @@ func (db *DB) prepareMessageFTSQuery(
 func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk bool) (messageFTSQuery, error) {
 	trimmed := strings.TrimSpace(raw)
 	typed := PrepareFTSQuery(trimmed)
-	prepared := messageFTSFold(ctx, db.getReader().QueryRowContext)(typed)
+	prepared := messageFTSFold(ctx, db.Reader().QueryRowContext)(typed)
 	// plain and literals are matched against stored text, so they stay as typed.
 	query := messageFTSQuery{
 		table: "messages_fts",
@@ -71,7 +71,7 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 		return query, nil
 	}
 
-	conn, err := db.getReader().Conn(ctx)
+	conn, err := db.Reader().Conn(ctx)
 	if err != nil {
 		return messageFTSQuery{}, fmt.Errorf(
 			"acquiring CJK FTS query connection: %w", err,

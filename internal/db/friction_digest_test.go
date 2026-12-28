@@ -27,7 +27,7 @@ func TestFrictionPendingDatesSeeksActivityWindow(t *testing.T) {
 			seedFrictionSession(t, d, "recent", "2026-09-15T12:00:00Z", "", nil)
 			if history > 1 {
 				// Reopen an archive created before the activity index existed.
-				_, err := d.getWriter().ExecContext(t.Context(), "DROP INDEX idx_sessions_friction_activity")
+				_, err := d.Writer().ExecContext(t.Context(), "DROP INDEX idx_sessions_friction_activity")
 				require.NoError(t, err)
 				path := d.Path()
 				require.NoError(t, d.Close())
@@ -38,7 +38,7 @@ func TestFrictionPendingDatesSeeksActivityWindow(t *testing.T) {
 			dates, err := d.FrictionPendingDates(t.Context(), "2026-09-15", "2026-09-15", time.UTC)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"2026-09-15"}, dates)
-			rows, err := d.getReader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+frictionPendingDatesSQL,
+			rows, err := d.Reader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+frictionPendingDatesSQL,
 				friction.SkippedRulesVersion, "2026-09-14T00:00:00Z", "2026-09-17T00:00:00Z")
 			require.NoError(t, err)
 			defer rows.Close()
@@ -432,7 +432,7 @@ func readFrictionPattern(t *testing.T, d *DB, fp string) frictionPatternRow {
 	t.Helper()
 	var r frictionPatternRow
 	var ord *int64
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `
 		SELECT first_seen_date, last_seen_date, occurrence_count, session_count,
 		       last_subject_id, last_ordinal
 		FROM friction_patterns WHERE fingerprint = ?`, fp,
@@ -451,7 +451,7 @@ func frictionPatternCount(t *testing.T, d *DB, fp string) int {
 func countRows(t *testing.T, d *DB, table string) int {
 	t.Helper()
 	var n int
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&n))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&n))
 	return n
 }
 
@@ -504,7 +504,7 @@ func TestCopyFrictionStateFromOldArchive(t *testing.T) {
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old.db")
 	src := testDBAtPath(t, srcPath, "old")
-	_, err := src.getWriter().Exec(t.Context(), `
+	_, err := src.Writer().Exec(t.Context(), `
 		DROP TABLE friction_digests;
 		DROP TABLE friction_digest_sessions;
 		DROP TABLE friction_patterns;`)
@@ -633,7 +633,7 @@ func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
 			}
 			seedFrictionSession(t, d, "late", "2026-09-15T12:00:00Z", "", nil)
 			seedFrictionSession(t, d, "member", "2026-09-21T12:00:00Z", "", nil)
-			_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO friction_digest_sessions(subject_id, subject_kind, date)
+			_, err := d.Writer().ExecContext(t.Context(), `INSERT INTO friction_digest_sessions(subject_id, subject_kind, date)
     VALUES ('member', 'session', '2026-09-15')`)
 			require.NoError(t, err)
 			for _, rebuild := range []bool{false, true} {
@@ -644,7 +644,7 @@ func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
 					want = append(want, "member")
 				}
 				assert.ElementsMatch(t, want, subjectIDs(subjects))
-				rows, err := d.getReader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+frictionSubjectsSQL,
+				rows, err := d.Reader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+frictionSubjectsSQL,
 					"2026-09-14T00:00:00Z", "2026-09-17T00:00:00Z", boolInt(rebuild), "2026-09-15")
 				require.NoError(t, err)
 				defer rows.Close()

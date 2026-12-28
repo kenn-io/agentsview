@@ -74,7 +74,7 @@ type activityReportBackend struct {
 
 func (b activityReportBackend) ActivityReportEvidence(ctx context.Context, q activity.Query) ([]activity.SessionMeta, error) {
 	start, end := activityReportRangeBoundsUTC(q)
-	sessions, _, err := b.activityReportSessionsFromWhere(ctx, b.getReader(), AnalyticsFilter{Timezone: b.filter.Timezone, IncludeSubagents: true, IncludeForks: true}, start, end, true)
+	sessions, _, err := b.activityReportSessionsFromWhere(ctx, b.Reader(), AnalyticsFilter{Timezone: b.filter.Timezone, IncludeSubagents: true, IncludeForks: true}, start, end, true)
 	if err == nil && b.read != nil && !q.Partial {
 		for _, session := range sessions {
 			*b.read = append(*b.read, session.SessionID)
@@ -91,7 +91,7 @@ func (b activityReportBackend) ActivityReportLaunchers(ctx context.Context, sess
 			return nil, err
 		}
 		queryArgs := append(slices.Clone(args), string(encoded))
-		rows, err := b.getReader().QueryContext(ctx, `SELECT s.id, COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), ''), s.deleted_at IS NOT NULL, s.is_automated, s.relationship_type = 'subagent', `+activityLaunchedSQL()+`, CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END, CASE WHEN s.deleted_at IS NULL AND (`+where+`) THEN 1 ELSE 0 END FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?))`, queryArgs...)
+		rows, err := b.Reader().QueryContext(ctx, `SELECT s.id, COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), ''), s.deleted_at IS NOT NULL, s.is_automated, s.relationship_type = 'subagent', `+activityLaunchedSQL()+`, CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END, CASE WHEN s.deleted_at IS NULL AND (`+where+`) THEN 1 ELSE 0 END FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?))`, queryArgs...)
 		if err != nil {
 			return nil, err
 		}
@@ -375,7 +375,7 @@ func (db *DB) GetSessionUsageRows(
 		}
 		ph, args := InPlaceholders(chunk)
 		query := usageRowSelect() + ` AND u.session_id IN ` + ph
-		rows, queryErr := db.getReader().QueryContext(ctx, query, args...)
+		rows, queryErr := db.Reader().QueryContext(ctx, query, args...)
 		if queryErr != nil {
 			return fmt.Errorf("querying session usage rows: %w", queryErr)
 		}
@@ -606,7 +606,7 @@ func (db *DB) activityReportSessions(
 	ctx context.Context, f AnalyticsFilter, rangeStartUTC, rangeEndUTC string,
 ) ([]activity.SessionMeta, []string, error) {
 	return db.activityReportSessionsFrom(
-		ctx, db.getReader(), f, rangeStartUTC, rangeEndUTC,
+		ctx, db.Reader(), f, rangeStartUTC, rangeEndUTC,
 	)
 }
 
@@ -1016,7 +1016,7 @@ func (db *DB) readActivityCandidates(
 func (db *DB) readActivityTerminalCandidates(
 	ctx context.Context, encodedIDs string, lower, upper int64,
 ) ([]activity.IntervalCandidate, error) {
-	rows, err := db.getReader().QueryContext(ctx, activityReportTerminalCandidatesSQL, encodedIDs, lower, upper)
+	rows, err := db.Reader().QueryContext(ctx, activityReportTerminalCandidatesSQL, encodedIDs, lower, upper)
 	if err != nil {
 		return nil, fmt.Errorf("querying activity report terminal candidates: %w", err)
 	}
@@ -1060,7 +1060,7 @@ func (db *DB) readActivityMessagePairs(
 	lower, upper := lowerTime.UnixMicro(), upperTime.UnixMicro()
 	paddedLower := PaddedUTCBound(lowerTime.Format(time.RFC3339), -14)
 	paddedUpper := PaddedUTCBound(upperTime.Format(time.RFC3339), 14)
-	rows, err := db.getReader().QueryContext(ctx, activityReportMessagesSQL, encodedIDs)
+	rows, err := db.Reader().QueryContext(ctx, activityReportMessagesSQL, encodedIDs)
 	if err != nil {
 		return nil, fmt.Errorf("querying activity report messages: %w", err)
 	}
@@ -1126,7 +1126,7 @@ func (db *DB) activityReportUsage(
 	collectRead bool,
 ) ([]activity.UsageRow, *export.PricingBlock, []string, error) {
 	return db.activityReportUsageFrom(
-		ctx, db.getReader(), ids, lowerBound, upperBound, q, collectRead,
+		ctx, db.Reader(), ids, lowerBound, upperBound, q, collectRead,
 	)
 }
 

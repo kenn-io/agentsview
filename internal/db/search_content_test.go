@@ -347,7 +347,7 @@ func TestSearchContentEmptyToolUseIDNotSuppressed(t *testing.T) {
 		"UPDATE tool_calls SET tool_use_id = '' WHERE session_id = 'empti'",
 		"UPDATE tool_result_events SET tool_use_id = '' WHERE session_id = 'empti'",
 	} {
-		_, err := d.getWriter().Exec(t.Context(), sql)
+		_, err := d.Writer().Exec(t.Context(), sql)
 		require.NoError(t, err, "force empty tool_use_id")
 	}
 	for _, mode := range []string{"substring", "regex"} {
@@ -384,7 +384,7 @@ func TestSearchContentMissingCallIndexes(t *testing.T) {
 		},
 	}}))
 	// Simulate an older message awaiting the call index backfill.
-	_, err := d.getWriter().Exec(t.Context(), "UPDATE tool_calls SET call_index = NULL WHERE session_id = 'legacy'")
+	_, err := d.Writer().Exec(t.Context(), "UPDATE tool_calls SET call_index = NULL WHERE session_id = 'legacy'")
 	require.NoError(t, err)
 
 	for _, tc := range []struct{ pattern, tool string }{
@@ -1050,7 +1050,7 @@ func TestSearchContentFTSUnavailable(t *testing.T) {
 	// Drop the FTS table so HasFTS reports unavailable; the FTS search must
 	// then fail with an internal (non-input) error rather than being
 	// misclassified as an invalid user query (HTTP 400).
-	_, err := d.getWriter().Exec(t.Context(), "DROP TABLE IF EXISTS messages_fts")
+	_, err := d.Writer().Exec(t.Context(), "DROP TABLE IF EXISTS messages_fts")
 	require.NoError(t, err, "drop messages_fts")
 	_, err = d.SearchContent(t.Context(), ContentSearchFilter{
 		Pattern: "x", Mode: "fts",
@@ -1578,7 +1578,7 @@ func TestSearchContentToolResultEventsDerived(t *testing.T) {
 		s.ParentSessionID = Ptr("boss")
 		s.RelationshipType = "subagent"
 	})
-	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO tool_result_events
+	_, err := d.Writer().Exec(t.Context(), `INSERT INTO tool_result_events
 		(session_id, tool_call_message_ordinal, tool_use_id, source, status,
 		 content, content_length, timestamp, event_index)
 		VALUES ('evorph', 7, 'tux', 'stdout', 'success',
@@ -1758,7 +1758,7 @@ func TestContentScanDeadlineReleasesActiveReader(t *testing.T) {
 	releaseScan := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(releaseScan) })
 	defer unblock()
-	conn, err := d.getReader().Conn(t.Context())
+	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		return raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("julianday", func(string) float64 {
@@ -1881,19 +1881,19 @@ func TestSubstringContainsPredicateSQLite(t *testing.T) {
 	positive := substringContainsPredicate(b, "input", "CAFÉ")
 	negative := substringContainsPredicate(b, "result", "CAFÉ")
 	var found, absent bool
-	err := d.getReader().QueryRowContext(t.Context(), "SELECT "+positive+", NOT "+negative+" FROM (SELECT NULL AS input, NULL AS result)", b.Args()...).Scan(&found, &absent)
+	err := d.Reader().QueryRowContext(t.Context(), "SELECT "+positive+", NOT "+negative+" FROM (SELECT NULL AS input, NULL AS result)", b.Args()...).Scan(&found, &absent)
 	require.NoError(t, err)
 	assert.False(t, found)
 	assert.True(t, absent)
 
 	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
 	predicate := substringContainsPredicate(b, "body", "数据istanbul")
-	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	err = d.Reader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
 	require.NoError(t, err)
 	assert.False(t, found)
 	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
 	predicate = termsContainsPredicate(b, "body", "数据istanbul")
-	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	err = d.Reader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
 	require.NoError(t, err)
 	assert.True(t, found)
 }

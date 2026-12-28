@@ -15,7 +15,7 @@ func TestTrigramPackerExactnessAgainstFTS5(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
-	w := d.getWriter()
+	w := d.Writer()
 
 	for _, stmt := range []string{
 		`CREATE VIRTUAL TABLE test_raw_tri USING fts5(content, content='', contentless_delete=1, tokenize='trigram', detail='none')`,
@@ -149,14 +149,14 @@ func TestToolSubstringBuildLargePackedSearchAndConfigReset(t *testing.T) {
 	repetitiveLog := strings.Repeat("INFO handler=sync status=ok bytes=1024\n", 1000) + "unique-log-needle\n"
 
 	// Insert enough filler rows so the index is selective (<= 1/4 rows match).
-	_, err := d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4),(5))
+	_, err := d.Writer().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4),(5))
 		INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json, result_content)
 		SELECT m.id, m.session_id, 'Bash', 'Bash',
 			CASE WHEN i=1 THEN ? WHEN i=2 THEN '' ELSE 'other-input' END,
 			CASE WHEN i=1 THEN ? WHEN i=2 THEN 'xy' ELSE '' END
 		FROM messages m, n WHERE m.session_id='s1'`, repetitiveLog, repetitiveLog)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4),(5))
+	_, err = d.Writer().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4),(5))
 		INSERT INTO tool_result_events(session_id, tool_call_message_ordinal, tool_use_id, source, status, content, content_length, event_index)
 		SELECT 's1', 0, '', 'stdout', 'success',
 			CASE WHEN i=1 THEN ? WHEN i=2 THEN ? ELSE 'other-event' END,
@@ -166,15 +166,15 @@ func TestToolSubstringBuildLargePackedSearchAndConfigReset(t *testing.T) {
 
 	require.NoError(t, d.DropFTS(ctx))
 	require.NoError(t, d.RebuildFTS(ctx))
-	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+	require.True(t, hasToolSubstringIndex(ctx, d.Reader()))
 
 	// Verify FTS5 config was restored to defaults on all three tables.
 	for _, f := range toolSubstringFields {
 		var hashSize, automerge int
-		require.NoError(t, d.getReader().QueryRow(ctx,
+		require.NoError(t, d.Reader().QueryRow(ctx,
 			fmt.Sprintf("SELECT CAST(v AS INTEGER) FROM %s_config WHERE k='hashsize'", f.index),
 		).Scan(&hashSize), f.index)
-		require.NoError(t, d.getReader().QueryRow(ctx,
+		require.NoError(t, d.Reader().QueryRow(ctx,
 			fmt.Sprintf("SELECT CAST(v AS INTEGER) FROM %s_config WHERE k='automerge'", f.index),
 		).Scan(&automerge), f.index)
 		assert.Equal(t, toolSubstringDefaultHashSize, hashSize, f.index)
@@ -203,21 +203,21 @@ func TestToolSubstringBuildLargePackedSearchAndConfigReset(t *testing.T) {
 	}
 
 	// Verify live triggers cleanly update/delete packed rows and handle <3 <-> >=3 transitions.
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_result_events SET content='replaced-event-needle' WHERE session_id='s1' AND event_index=1`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE tool_result_events SET content='replaced-event-needle' WHERE session_id='s1' AND event_index=1`)
 	require.NoError(t, err)
 	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "unique-diverse-needle", Sources: []string{"tool_result"}, Limit: 10}))
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "replaced-event-needle", Sources: []string{"tool_result"}, Limit: 10}), 1)
 
 	// Transition an initially short (<3 char) row to >=3 chars and back to <3 chars.
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET result_content='grown-result-needle' WHERE session_id='s1' AND result_content='xy'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE tool_calls SET result_content='grown-result-needle' WHERE session_id='s1' AND result_content='xy'`)
 	require.NoError(t, err)
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "grown-result-needle", Sources: []string{"tool_result"}, Limit: 10}), 1)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET result_content='z' WHERE session_id='s1' AND result_content='grown-result-needle'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE tool_calls SET result_content='z' WHERE session_id='s1' AND result_content='grown-result-needle'`)
 	require.NoError(t, err)
 	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "grown-result-needle", Sources: []string{"tool_result"}, Limit: 10}))
 
 	for _, f := range toolSubstringFields {
-		_, err := d.getWriter().ExecContext(ctx, fmt.Sprintf("INSERT INTO %[1]s(%[1]s) VALUES('integrity-check')", f.index))
+		_, err := d.Writer().ExecContext(ctx, fmt.Sprintf("INSERT INTO %[1]s(%[1]s) VALUES('integrity-check')", f.index))
 		require.NoError(t, err, f.index)
 	}
 }

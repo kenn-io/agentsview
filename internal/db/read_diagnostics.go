@@ -59,7 +59,7 @@ func (r *readRegistry) logOpenReads() {
 		for frame, more := frames.Next(); ; frame, more = frames.Next() {
 			if !strings.HasSuffix(frame.File, "/read_diagnostics.go") &&
 				!strings.HasPrefix(frame.Function, "database/sql.") &&
-				!strings.Contains(frame.Function, ".(*readerHandle).") {
+				!strings.Contains(frame.Function, ".(*ReadHandle).") {
 				owner = fmt.Sprintf("%s (%s:%d)", frame.Function, frame.File, frame.Line)
 				break
 			}

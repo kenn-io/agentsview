@@ -241,7 +241,7 @@ func (db *DB) GetSessionPRLinkURLs(
 	ctx context.Context, sessionID string,
 ) (map[string]struct{}, error) {
 	var text string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		"SELECT structured_pr_links FROM sessions WHERE id = ?", sessionID,
 	).Scan(&text)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -403,7 +403,7 @@ func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id
 // GetSessionStructuredPRLinks returns parser-recorded links without prompt links.
 func (db *DB) GetSessionStructuredPRLinks(ctx context.Context, id string) ([]PRLink, error) {
 	var encoded string
-	if err := db.getReader().QueryRowContext(ctx, `SELECT structured_pr_links FROM sessions WHERE id=?`, id).Scan(&encoded); err != nil {
+	if err := db.Reader().QueryRowContext(ctx, `SELECT structured_pr_links FROM sessions WHERE id=?`, id).Scan(&encoded); err != nil {
 		return nil, err
 	}
 	return DecodePRLinks(encoded), nil
@@ -601,7 +601,7 @@ func pushLinkBackfillSessionIDsTx(ctx context.Context, tx *sql.Tx) ([]string, er
 func (db *DB) preparePRLinksBackfill(ctx context.Context, progress OpenProgressFunc, deferBackfill bool) error {
 	pending := false
 	var raw string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT CAST(value AS TEXT) FROM stats WHERE key = ?`,
 		prLinksBackfillStateKey,
 	).Scan(&raw)
@@ -616,7 +616,7 @@ func (db *DB) preparePRLinksBackfill(ctx context.Context, progress OpenProgressF
 	}
 	if !pending {
 		var pushPending bool
-		if err := db.getReader().QueryRowContext(ctx,
+		if err := db.Reader().QueryRowContext(ctx,
 			`SELECT EXISTS(SELECT 1 FROM stats WHERE key = ?)`,
 			prLinksPushBackfillCursorKey,
 		).Scan(&pushPending); err != nil {
@@ -652,11 +652,11 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 		if err := db.lockWriterCtx(ctx); err != nil {
 			return false, err
 		}
-		defer db.mu.Unlock()
+		defer db.Mu.Unlock()
 		if db.writerClosed.Load() {
 			return false, ErrWriterClosed
 		}
-		tx, err := db.getWriter().BeginTx(ctx, nil)
+		tx, err := db.Writer().BeginTx(ctx, nil)
 		if err != nil {
 			return false, err
 		}

@@ -96,7 +96,7 @@ func recordArchiveSessionProvenanceTx(ctx context.Context, tx *sql.Tx, write Ses
 // Publication repeats this check inside its write transaction.
 // A nil provenance denotes ordinary ingestion, which cannot update attached rows.
 func (d *DB) CheckArchiveSessionProvenance(ctx context.Context, session Session, provenance *ArchiveSessionProvenance) error {
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ func (d *DB) CheckArchiveSessionProvenance(ctx context.Context, session Session,
 }
 
 func (d *DB) ArchiveSourceSessionIDs(ctx context.Context, source ArchiveSourceIdentity) ([]string, error) {
-	rows, err := d.getReader().Query(ctx, `SELECT p.session_id FROM archive_session_provenance p
+	rows, err := d.Reader().Query(ctx, `SELECT p.session_id FROM archive_session_provenance p
  JOIN sessions s ON s.id=p.session_id WHERE p.archive_id=? AND p.device_id=? AND p.root_id=? AND p.source_key=? AND s.deleted_at IS NULL`,
 		source.ArchiveID, source.DeviceID, source.RootID, source.SourceKey)
 	if err != nil {
@@ -126,7 +126,7 @@ func (d *DB) ArchiveSourceSessionIDs(ctx context.Context, source ArchiveSourceId
 // CheckExistingArchiveProvenance compares the original database during a rebuild;
 // the replacement database validates the selected snapshot membership separately.
 func (d *DB) CheckExistingArchiveProvenance(ctx context.Context, sessionID string, provenance ArchiveSessionProvenance) error {
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}

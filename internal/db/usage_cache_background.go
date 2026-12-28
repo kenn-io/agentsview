@@ -149,7 +149,7 @@ func (db *DB) restartUsageCacheBackfillIfEnabled() error {
 
 // UsagePricingDigest identifies the stored pricing catalog, so callers can tell whether a refresh committed any write.
 func (db *DB) UsagePricingDigest(ctx context.Context) (string, error) {
-	rows, err := db.loadPricingMapFrom(ctx, db.getReader())
+	rows, err := db.loadPricingMapFrom(ctx, db.Reader())
 	if err != nil {
 		return "", err
 	}
@@ -543,7 +543,7 @@ func (db *DB) usageBackfillActivity(ctx context.Context) (map[string]string, err
 		return nil, err
 	}
 	defer release()
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT session_id, MAX(activity_at) FROM (
 			SELECT m.session_id, m.timestamp AS activity_at
 			FROM messages m INDEXED BY idx_messages_usage_timestamp

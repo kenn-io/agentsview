@@ -12,11 +12,11 @@ import (
 // recall_entries and upgrades legacy Recall search indexes to FTS5.
 // Review-state policy belongs to the shared Go write boundary;
 // keeping it in the table would require a table migration for every new state.
-// The caller must hold db.mu and invoke this before schema initialization so
+// The caller must hold db.Mu and invoke this before schema initialization so
 // schema.sql can recreate the dropped indexes and triggers canonically.
 func migrateRecallReviewStateConstraintLocked(
 	ctx context.Context,
-	w *writerHandle,
+	w *WriteHandle,
 ) (retErr error) {
 	var tableSQL string
 	err := w.QueryRowContext(ctx, `

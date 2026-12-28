@@ -634,12 +634,12 @@ func TestAllSessionExportIdentityUsesRowSnapshot(t *testing.T) {
 			EndedAt: Ptr("2026-05-01T10:00:00Z"),
 		})
 	}
-	_, err := d.getWriter().Exec(ctx, `UPDATE sessions
+	_, err := d.Writer().Exec(ctx, `UPDATE sessions
 		SET transcript_revision = '7', local_modified_at = '2026-05-01T10:01:00Z'`)
 	require.NoError(t, err)
 	pages, err := d.exportAllSessionSummaries(ctx, SessionExportOptions{Limit: 1}, func(page int, _ *sql.Tx) error {
 		if page == 1 {
-			if _, err := d.getWriter().Exec(ctx, `UPDATE sessions
+			if _, err := d.Writer().Exec(ctx, `UPDATE sessions
 				SET transcript_revision = '8', local_modified_at = '2026-05-01T10:02:00Z'`); err != nil {
 				return err
 			}
@@ -761,7 +761,7 @@ func TestAllSessionExportMaterializesActivitySort(t *testing.T) {
 	}
 	require.NoError(t, d.SoftDeleteSession(ctx, "trashed"), "soft-delete trashed session")
 	require.NoError(t, d.DeleteSession(ctx, "tombstoned"), "tombstone session")
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`UPDATE sessions SET source_missing_at = ? WHERE id = ?`,
 		"2026-05-01T19:00:00Z", "source-missing",
 	)
@@ -1509,7 +1509,7 @@ func TestSessionExportCursorPrefixUsesSameSnapshotAsPageQuery(t *testing.T) {
 	where, args := buildSessionExportFilterForAlias(
 		SessionFilter{Project: "snapshot"}, "",
 	)
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err, "begin read snapshot")
 	defer func() { require.NoError(t, tx.Rollback(), "rollback read snapshot") }()
 
@@ -1545,7 +1545,7 @@ func TestSessionExportCursorPrefixUsesSameSnapshotAsPageQuery(t *testing.T) {
 	})
 
 	liveCount, _, err := d.sessionExportPrefixFingerprint(
-		ctx, d.getReader(), where, args, watermarkSort, last.lastActivitySort, last.ID)
+		ctx, d.Reader(), where, args, watermarkSort, last.lastActivitySort, last.ID)
 	require.NoError(t, err, "live prefix after mutation")
 	assert.Equal(t, 3, liveCount,
 		"live reads now include the row that moved before the emitted cursor")
@@ -1573,7 +1573,7 @@ func TestSessionExportUsageUsesPageReadSnapshot(t *testing.T) {
 		HasOutputTokens:  true,
 	})
 
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err, "begin page snapshot")
 	defer func() { require.NoError(t, tx.Rollback(), "rollback page snapshot") }()
 	var messageCount int
@@ -1582,7 +1582,7 @@ func TestSessionExportUsageUsesPageReadSnapshot(t *testing.T) {
 		"usage-snapshot").Scan(&messageCount), "establish page snapshot")
 	require.Equal(t, 1, messageCount)
 
-	_, err = d.getWriter().ExecContext(ctx, `
+	_, err = d.Writer().ExecContext(ctx, `
 		UPDATE messages
 		SET token_usage = '{"input_tokens":900,"output_tokens":90}'
 		WHERE session_id = ?`, "usage-snapshot")
@@ -1756,7 +1756,7 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 		message("empty-request", "message-001", ""),
 	)
 
-	capture := &sessionExportQueryCapture{inner: d.getReader()}
+	capture := &sessionExportQueryCapture{inner: d.Reader()}
 	peers, err := sessionExportClaudeSnapshotPeers(
 		ctx, capture, pageRows, []string{"page-owned"},
 	)
@@ -1772,7 +1772,7 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 		assert.Contains(t, captured.query,
 			"(m.claude_message_id, m.claude_request_id) IN (VALUES")
 
-		planRows, planErr := d.getReader().QueryContext(
+		planRows, planErr := d.Reader().QueryContext(
 			ctx, "EXPLAIN QUERY PLAN "+captured.query, captured.args...,
 		)
 		require.NoError(t, planErr)
@@ -1785,7 +1785,7 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 			`SEARCH m USING (COVERING )?INDEX idx_messages_claude_snapshot \(claude_message_id=\? AND claude_request_id=\?\)`, plan,
 			"probe %d must use both Claude snapshot identity columns", i)
 	}
-	hydratePlanRows, hydratePlanErr := d.getReader().QueryContext(
+	hydratePlanRows, hydratePlanErr := d.Reader().QueryContext(
 		ctx, "EXPLAIN QUERY PLAN "+capture.queries[3].query, capture.queries[3].args...,
 	)
 	require.NoError(t, hydratePlanErr)
@@ -1969,7 +1969,7 @@ func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
 		insertExportSession(t, d, Session{ID: id, Project: "alpha", MessageCount: 4, UserMessageCount: 2})
 	}
 	insertExportSession(t, d, Session{ID: "z-running", Project: "alpha", MessageCount: 1, UserMessageCount: 1})
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = CASE WHEN id = 'z-running' THEN '2020-01-02T00:00:00.000Z' ELSE '2020-01-01T00:00:00.000Z' END`)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET created_at = CASE WHEN id = 'z-running' THEN '2020-01-02T00:00:00.000Z' ELSE '2020-01-01T00:00:00.000Z' END`)
 	require.NoError(t, err)
 	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1, Filter: SessionFilter{ExcludeOneShot: true}}
 	result, err := d.ExportSessionSummaries(ctx, opts)
@@ -1998,7 +1998,7 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 	for i := range sessions {
 		insertExportSession(t, d, Session{ID: fmt.Sprintf("session-%04d", i), Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z")})
 	}
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'`)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'`)
 	require.NoError(t, err)
 	insertMessages(t, d, Message{
 		SessionID: "session-0010", Ordinal: 0, Role: "assistant",
@@ -2133,7 +2133,7 @@ func TestSessionExportCursorResetsWhenUnemittedRowMovesAboveWatermark(t *testing
 	require.Equal(t, []string{"page-a"}, sessionExportRowIDs(first.Rows))
 	require.NotEmpty(t, first.NextCursor)
 
-	_, err = d.getWriter().ExecContext(ctx,
+	_, err = d.Writer().ExecContext(ctx,
 		`UPDATE sessions SET ended_at = ? WHERE id = ?`,
 		"2026-05-01T11:00:00Z", "page-c",
 	)
@@ -2656,7 +2656,7 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 
 	runPage := func(cursor string) (SessionExportResult, []string) {
 		var observed []string
-		tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback() }()
 		res, err := d.exportSessionSummariesTx(ctx, tx, SessionExportOptions{
@@ -2703,7 +2703,7 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 	wantSnapHash := sha256.New()
 	wantPrefHash := sha256.New()
 	wantSnapCount, wantPrefCount := 0, 0
-	rawRows, err := d.getReader().QueryContext(ctx, `
+	rawRows, err := d.Reader().QueryContext(ctx, `
 		SELECT id, ended_at, julianday(ended_at) AS sort_val
 		FROM sessions
 		WHERE project = 'alpha' AND deleted_at IS NULL AND julianday(ended_at) <= ?
@@ -2751,7 +2751,7 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 	assert.Equal(t, 2, countFingerprintQueries(q2Legacy), "prefix-only cursor runs 1 prefix verify + 1 snapshot build")
 
 	// Mutating a prefix row still triggers cursor_reset on page 2.
-	_, err = d.getWriter().ExecContext(ctx,
+	_, err = d.Writer().ExecContext(ctx,
 		`UPDATE sessions SET ended_at = '2026-05-01T09:30:00Z' WHERE id = 's-02'`)
 	require.NoError(t, err)
 	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{
@@ -2767,7 +2767,7 @@ func TestSessionExportStartFolders(t *testing.T) {
 	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	_, err := d.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
 	for _, s := range []Session{
 		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/old", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
@@ -2930,7 +2930,7 @@ func TestSessionExportRejectsInvalidUTF8StartFolder(t *testing.T) {
 func TestSessionExportProjectRoot(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	_, err := d.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
 	d.SetReportingMachine("this-machine")
 	cases := []struct {

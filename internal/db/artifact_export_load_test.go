@@ -216,7 +216,7 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 		refs = append(refs, testTouch("other")...)
 		encoded, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: refs})
 		require.NoError(t, err)
-		_, err = database.getWriter().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=? WHERE session_id='session'`, encoded)
+		_, err = database.Writer().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=? WHERE session_id='session'`, encoded)
 		require.NoError(t, err)
 		limits := smallArtifactExportLoadLimits()
 		limits.MessageBytes = 512
@@ -412,7 +412,7 @@ func TestLoadArtifactExportDataDoesNotHydrateMismatchedNestedRows(t *testing.T) 
 	message, err := database.GetMessageByOrdinal(t.Context(), "session", 0)
 	require.NoError(t, err)
 	require.NotNil(t, message)
-	_, err = database.getWriter().Exec(t.Context(), `
+	_, err = database.Writer().Exec(t.Context(), `
 		INSERT INTO tool_calls(
 			message_id, session_id, tool_name, category, input_json, call_index
 		) VALUES (?, 'foreign', 'Read', 'file', ?, 0)`,

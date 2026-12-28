@@ -100,7 +100,7 @@ func TestRecallQueryEventDuplicateExposureRankRollsBackAtomically(t *testing.T) 
 	require.NoError(t, getErr)
 	assert.Nil(t, got)
 	var exposureCount int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT COUNT(*) FROM recall_query_exposures
 		WHERE query_id = ?`,
 		"query-duplicate-rank",
@@ -195,7 +195,7 @@ func TestRecallQueryEventLateDuplicateRankRollsBackAtomically(t *testing.T) {
 	require.NoError(t, getErr)
 	assert.Nil(t, got)
 	var exposureCount int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT COUNT(*) FROM recall_query_exposures
 		WHERE query_id = ?`,
 		"query-late-duplicate-rank",
@@ -229,7 +229,7 @@ func TestRecallQueryEventSurvivesRecallAndSessionDeletion(t *testing.T) {
 		}},
 	})
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `DELETE FROM sessions WHERE id = 's1'`)
+	_, err = d.Writer().Exec(t.Context(), `DELETE FROM sessions WHERE id = 's1'`)
 	require.NoError(t, err)
 
 	got, err := d.GetRecallQueryEvent(t.Context(), "query-durable")

@@ -172,7 +172,7 @@ func BenchmarkToolCallResultStateFixedAgent(b *testing.B) {
 				positions = append(positions, ToolCallPosition{MessageOrdinal: 1})
 			}
 			require.NoError(b, d.InsertMessages(b.Context(), messages))
-			tx, err := d.getWriter().Begin(b.Context())
+			tx, err := d.Writer().Begin(b.Context())
 			require.NoError(b, err)
 			for _, position := range positions {
 				require.NoError(b, ensureToolCallAgentStateTx(b.Context(), tx, "sole", position))
@@ -181,7 +181,7 @@ func BenchmarkToolCallResultStateFixedAgent(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				tx, err := d.getWriter().Begin(b.Context())
+				tx, err := d.Writer().Begin(b.Context())
 				require.NoError(b, err)
 				facts, err := (signalTxQuery{tx: tx, sessionID: "sole"}).ToolCallsByPosition(b.Context(), positions)
 				require.NoError(b, err)
@@ -215,7 +215,7 @@ func BenchmarkToolCallResultStateFixedAgent(b *testing.B) {
 						PrepareToolResultEvent(&events[i])
 					}
 					require.NoError(b, d.InsertMessages(b.Context(), []Message{{SessionID: "state", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "wait_agent", ResultEvents: events}}}}))
-					tx, err := d.getWriter().Begin(b.Context())
+					tx, err := d.Writer().Begin(b.Context())
 					require.NoError(b, err)
 					require.NoError(b, ensureToolCallAgentStateTx(b.Context(), tx, "state", ToolCallPosition{}))
 					require.NoError(b, tx.Commit())
@@ -226,7 +226,7 @@ func BenchmarkToolCallResultStateFixedAgent(b *testing.B) {
 					b.ReportAllocs()
 					b.ResetTimer()
 					for b.Loop() {
-						tx, err := d.getWriter().Begin(b.Context())
+						tx, err := d.Writer().Begin(b.Context())
 						require.NoError(b, err)
 						changed, _, err := applyToolCallResultUpdateTx(b.Context(), tx, "state", ToolCallResultUpdate{ToolUseID: "call", Events: []ToolResultEvent{{AgentID: "agent-a", Content: content}}}, nil, "", "")
 						require.NoError(b, err)

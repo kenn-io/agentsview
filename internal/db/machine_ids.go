@@ -35,5 +35,5 @@ func MatchingMachineIDs(ctx context.Context, reader messageRowsQuerier, dialect 
 
 // GetMatchingMachineIDs includes matching identities from trashed and orphaned sessions.
 func (db *DB) GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error) {
-	return MatchingMachineIDs(ctx, db.getReader(), SQLiteQueryDialect(), candidates)
+	return MatchingMachineIDs(ctx, db.Reader(), SQLiteQueryDialect(), candidates)
 }

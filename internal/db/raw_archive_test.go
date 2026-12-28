@@ -113,7 +113,7 @@ func TestRawArchiveMigrationAndLegacyCopy(t *testing.T) {
 	legacy := testDB(t)
 	// Simulate an archive written before these additive tables existed.
 	for _, table := range []string{"raw_archive_sessions", "raw_archive_devices", "raw_archive_sources", "raw_archive_files", "raw_archive_roots"} {
-		_, err := legacy.getWriter().ExecContext(ctx, "DROP TABLE "+table)
+		_, err := legacy.Writer().ExecContext(ctx, "DROP TABLE "+table)
 		require.NoError(t, err)
 	}
 	target := testDB(t)

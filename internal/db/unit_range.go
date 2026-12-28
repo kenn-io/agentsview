@@ -557,7 +557,7 @@ func (db *DB) scanUserBoundaryOrdinals(
 		WHERE %s`,
 		strings.Join(values, ", "), embeddableUserSQL("m"))
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("querying nearest user boundaries: %w", err)
 	}
@@ -657,7 +657,7 @@ func (db *DB) lookupRunExtentChunk(
 	query := "WITH probes(idx, session_id, o, lo, hi, sc) AS (VALUES " +
 		strings.Join(values, ", ") + ")" + runExtentSelectSQL()
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("querying run extents: %w", err)
 	}

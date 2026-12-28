@@ -182,10 +182,10 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 			d, err := Open(t.Context(), path)
 			require.NoError(t, err)
 			var freshnessIndex int
-			require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness'").Scan(&freshnessIndex))
+			require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness'").Scan(&freshnessIndex))
 			assert.Equal(t, 1, freshnessIndex)
 			assert.True(t, d.NeedsResync())
-			version, only, err := readUserVersion(t.Context(), d.getReader())
+			version, only, err := readUserVersion(t.Context(), d.Reader())
 			require.NoError(t, err)
 			_, archiveOnly := DecodeUserVersion(tc.userVersion)
 			assert.Equal(t, tc.wantVersion, version, "repair preserves source-version provenance")
@@ -206,7 +206,7 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 
 			if tc.wantInsightDate != "" {
 				var dateFrom, dateTo string
-				err = d.getReader().QueryRow(t.Context(), `
+				err = d.Reader().QueryRow(t.Context(), `
 					SELECT date_from, date_to FROM insights WHERE id = 1
 				`).Scan(&dateFrom, &dateTo)
 				require.NoError(t, err)
@@ -292,7 +292,7 @@ func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
 	defer d.Close()
 
 	var got sql.NullString
-	err = d.getReader().QueryRow(t.Context(), `
+	err = d.Reader().QueryRow(t.Context(), `
 		SELECT parser_parent_session_id FROM sessions WHERE id = 'kid'
 	`).Scan(&got)
 	require.NoError(t, err, "query migrated parser parent")
@@ -349,7 +349,7 @@ func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) 
 	defer d.Close()
 
 	var got sql.NullString
-	err = d.getReader().QueryRow(t.Context(), `
+	err = d.Reader().QueryRow(t.Context(), `
 		SELECT parser_parent_session_id FROM sessions WHERE id = 'kid'
 	`).Scan(&got)
 	require.NoError(t, err, "query retried parser parent")
@@ -382,7 +382,7 @@ func TestLegacySchemaAddsArtifactImportAuthorityNonDestructively(t *testing.T) {
 		"artifact_peer_checkpoint_heads",
 	} {
 		var count int
-		err := database.getReader().QueryRow(t.Context(), `
+		err := database.Reader().QueryRow(t.Context(), `
 			SELECT count(*) FROM sqlite_master
 			WHERE type = 'table' AND name = ?
 		`, table).Scan(&count)
@@ -396,7 +396,7 @@ func requireIndexColumns(
 ) {
 	t.Helper()
 
-	rows, err := d.getReader().Query(t.Context(), `
+	rows, err := d.Reader().Query(t.Context(), `
 		SELECT name FROM pragma_index_info(?) WHERE name IS NOT NULL ORDER BY seqno
 	`, index)
 	require.NoError(t, err)
@@ -422,7 +422,7 @@ func requireLegacyRepairIndexes(t *testing.T, d *DB) {
 		"idx_insights_lookup",
 	} {
 		var count int
-		err := d.getReader().QueryRow(t.Context(), `
+		err := d.Reader().QueryRow(t.Context(), `
 			SELECT count(*) FROM sqlite_master
 			WHERE type = 'index' AND name = ?
 		`, name).Scan(&count)

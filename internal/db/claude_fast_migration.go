@@ -10,7 +10,7 @@ import (
 const claudeFastStatsKey = "claude_fast_pricing_v1"
 
 // Source files may have expired, so recover speed directly from archived usage.
-func restoreClaudeFastPricingLocked(ctx context.Context, w *writerHandle) error {
+func restoreClaudeFastPricingLocked(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.Begin(ctx)
 	if err != nil {
 		return err

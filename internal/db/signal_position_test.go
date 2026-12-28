@@ -33,7 +33,7 @@ func TestToolCallsByPositionResultEvidence(t *testing.T) {
 		positions[i] = ToolCallPosition{MessageOrdinal: i}
 		insertMessages(t, d, Message{SessionID: "s1", Ordinal: i, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", Category: "Read", ResultContent: fixture.summary, ResultContentLength: fixture.length, ResultEvents: fixture.events}}})
 	}
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
 	facts, err := (signalTxQuery{tx: tx, sessionID: "s1"}).ToolCallsByPosition(t.Context(), positions)
@@ -56,14 +56,14 @@ func TestToolCallsByPositionWithinSQLiteVariableLimit(t *testing.T) {
 		positions[i] = ToolCallPosition{CallIndex: i}
 	}
 	insertMessages(t, d, Message{SessionID: "s1", Ordinal: 0, Role: "assistant", ToolCalls: calls})
-	conn, err := d.getWriter().Conn(t.Context())
+	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).SetLimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
 		return nil
 	}))
 	require.NoError(t, conn.Close())
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
 	q := signalTxQuery{tx: tx, sessionID: "s1"}
@@ -93,7 +93,7 @@ func TestToolCallsByPositionKeepsExactOccurrences(t *testing.T) {
 			})
 		}
 	}
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
 	q := signalTxQuery{tx: tx, sessionID: "s1"}
@@ -126,7 +126,7 @@ func TestWaitOutcomeStatus(t *testing.T) {
 		assert.Equal(t, &events[0], OutcomeToolResultEvent(events))
 		insertMessages(t, d, Message{SessionID: "s1", Ordinal: i, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "wait", ResultEvents: events}}})
 	}
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
 	q := signalTxQuery{tx: tx, sessionID: "s1"}
@@ -151,7 +151,7 @@ func TestWaitOutcomeRecovery(t *testing.T) {
 	}
 	assert.Equal(t, &events[1], OutcomeToolResultEvent(events))
 	insertMessages(t, d, Message{SessionID: "s1", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "wait", ResultEvents: events}}})
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
 	q := signalTxQuery{tx: tx, sessionID: "s1"}

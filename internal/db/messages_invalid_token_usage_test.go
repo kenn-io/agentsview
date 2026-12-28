@@ -14,7 +14,7 @@ import (
 // database can genuinely hold; the read path is what has to cope with it.
 func corruptTokenUsage(t *testing.T, d *DB, sessionID string, ordinal int, raw string) {
 	t.Helper()
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE messages SET token_usage = ? WHERE session_id = ? AND ordinal = ?`,
 		raw, sessionID, ordinal,
 	)

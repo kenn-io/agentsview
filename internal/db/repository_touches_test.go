@@ -64,7 +64,7 @@ func TestMergeRepositoryTouchEvidencePreservesFreshOrderAndAmbiguity(t *testing.
 // keyed by message ordinal.
 func savedTouchLabels(t *testing.T, d *DB, sessionID string) map[int]string {
 	t.Helper()
-	rows, err := d.getReader().QueryContext(t.Context(), `SELECT m.ordinal,COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,''),t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id=? AND t.repository_touches IS NOT NULL`, sessionID)
+	rows, err := d.Reader().QueryContext(t.Context(), `SELECT m.ordinal,COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,''),t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id=? AND t.repository_touches IS NOT NULL`, sessionID)
 	require.NoError(t, err)
 	defer rows.Close()
 	labels := map[int]string{}

@@ -128,7 +128,7 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 	if err := db.prepareConversationExport(ctx, mode); err != nil {
 		return err
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}

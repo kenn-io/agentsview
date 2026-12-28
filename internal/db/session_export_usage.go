@@ -106,12 +106,12 @@ func (db *DB) beginSessionExportSnapshot(
 		// A missing id fails the export inside the archive transaction; here
 		// it only means there is no cache to pin.
 		if id, err := sessionExportMetadataValue(
-			ctx, db.getReader(), archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id",
+			ctx, db.Reader(), archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id",
 		); err == nil {
 			pin = db.pinSessionExportUsageCache(ctx, id)
 		}
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		pin.close()
 		return nil, nil, err

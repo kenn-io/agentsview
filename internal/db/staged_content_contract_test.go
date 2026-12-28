@@ -14,7 +14,7 @@ func TestStagedPublishWithinSQLiteVariableLimit(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
-	conn, err := d.getWriter().Conn(t.Context())
+	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).SetLimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
@@ -110,7 +110,7 @@ func TestDetachStagedConnAfterCancellationKeepsWriter(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	scratch := newScratchStagedResults(t)
-	conn, err := d.getWriter().Conn(t.Context())
+	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	defer conn.Close()
 	_, err = conn.ExecContext(t.Context(), `

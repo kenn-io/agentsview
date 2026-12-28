@@ -67,9 +67,9 @@ func (db *DB) EnqueueArtifactImport(
 		return err
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact import enqueue: %w", err)
 	}
@@ -161,7 +161,7 @@ func (db *DB) PendingArtifactImports(
 	if err := validateArtifactQueueLimit(limit); err != nil {
 		return nil, err
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT
 			origin, kind, name, sha256, size,
 			attempt_generation, quarantine_pending, enqueued_at
@@ -201,9 +201,9 @@ func (db *DB) MarkArtifactImportQuarantinePending(
 	if err := validateArtifactImportWork(work, true); err != nil {
 		return false, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	result, err := db.getWriter().ExecContext(ctx, `
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	result, err := db.Writer().ExecContext(ctx, `
 		UPDATE artifact_import_queue
 		SET quarantine_pending = 1
 		WHERE origin = ? AND kind = ? AND name = ?
@@ -227,9 +227,9 @@ func (db *DB) MarkArtifactImportQuarantinePending(
 func (db *DB) ReserveArtifactImportAttemptGeneration(
 	ctx context.Context,
 ) (int64, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("beginning artifact import generation: %w", err)
 	}
@@ -263,7 +263,7 @@ func (db *DB) MarkArtifactImportAttempted(
 	if attemptGeneration <= work.AttemptGeneration {
 		return false, errors.New("artifact import attempt generation must advance")
 	}
-	result, err := db.getWriter().ExecContext(ctx, `
+	result, err := db.Writer().ExecContext(ctx, `
 		UPDATE artifact_import_queue
 		SET attempt_generation = ?
 		WHERE origin = ? AND kind = ? AND name = ?
@@ -290,7 +290,7 @@ func (db *DB) AcknowledgeArtifactImport(
 	if err := validateArtifactImportWork(work, true); err != nil {
 		return false, err
 	}
-	result, err := db.getWriter().ExecContext(ctx, `
+	result, err := db.Writer().ExecContext(ctx, `
 		DELETE FROM artifact_import_queue
 		WHERE origin = ? AND kind = ? AND name = ?
 		  AND sha256 = ? AND size = ?
@@ -323,9 +323,9 @@ func (db *DB) AcknowledgeArtifactImportAndDiscardStage(
 	if err != nil {
 		return false, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf(
 			"beginning artifact import quarantine cleanup: %w", err,
@@ -424,7 +424,7 @@ func (db *DB) ArtifactImportQueueStats(
 ) (int, string, error) {
 	var count int
 	var oldest sql.NullString
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT count(*), min(enqueued_at) FROM artifact_import_queue`,
 	).Scan(&count, &oldest)
 	if err != nil {
@@ -441,9 +441,9 @@ func (db *DB) RecordArtifactPeerCheckpointHead(
 	if err := validateArtifactPeerCheckpointHead(head); err != nil {
 		return false, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("beginning artifact peer head update: %w", err)
 	}
@@ -512,7 +512,7 @@ func (db *DB) GetArtifactPeerCheckpointHead(
 			errors.New("artifact peer origin is required")
 	}
 	var head ArtifactPeerCheckpointHead
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT origin, sequence, checkpoint_sha256, checkpoint_size
 		FROM artifact_peer_checkpoint_heads WHERE origin = ?`, origin,
 	).Scan(
@@ -547,7 +547,7 @@ func (db *DB) GetArtifactCheckpointLandingIdentity(
 			errors.New("artifact checkpoint landing origin is required")
 	}
 	var landing ArtifactCheckpointLanding
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT origin, sequence, checkpoint_sha256, checkpoint_size
 		FROM artifact_checkpoint_landings WHERE origin = ?`, origin,
 	).Scan(
@@ -573,7 +573,7 @@ func (db *DB) getArtifactCheckpointLanding(
 		return ArtifactCheckpointLanding{}, nil, false,
 			errors.New("artifact checkpoint landing origin is required")
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ArtifactCheckpointLanding{}, nil, false,
 			fmt.Errorf("beginning artifact checkpoint landing read: %w", err)
@@ -674,7 +674,7 @@ func (db *DB) ArtifactImportedManifestHashes(
 			for _, gid := range chunk {
 				args = append(args, gid)
 			}
-			rows, err := db.getReader().QueryContext(ctx, `
+			rows, err := db.Reader().QueryContext(ctx, `
 			SELECT gid, manifest_hash
 			FROM artifact_imported_sessions
 			WHERE origin = ? AND gid IN (`+placeholders+`)`, args...)
@@ -721,9 +721,9 @@ func (db *DB) RecordArtifactImportedSession(
 	if err := validateArtifactImportedSession(imported); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact imported-session provenance: %w", err)
 	}

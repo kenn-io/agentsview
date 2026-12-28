@@ -20,7 +20,7 @@ func insertTitledSession(t *testing.T, d *DB, id, project, display, name, openin
 		}
 		s.FirstMessage = Ptr(opening)
 	})
-	_, err := d.getWriter().ExecContext(t.Context(),
+	_, err := d.Writer().ExecContext(t.Context(),
 		"UPDATE sessions SET display_name=NULLIF(?, ''), session_name=NULLIF(?, '') WHERE id=?", display, name, id)
 	require.NoError(t, err)
 	insertMessages(t, d, asstMsg(id, 0, "unrelated"))
@@ -75,12 +75,12 @@ func titleIndexPages(t *testing.T, d *DB) []SearchPage {
 func scanTitlePages(t *testing.T, d *DB) []SearchPage {
 	t.Helper()
 	setState := func(value string) {
-		_, err := d.getWriter().ExecContext(t.Context(),
+		_, err := d.Writer().ExecContext(t.Context(),
 			"UPDATE stats SET value=? WHERE key=?", value, sessionNameIndexStateKey)
 		require.NoError(t, err)
 	}
 	var state string
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT CAST(value AS TEXT) FROM stats WHERE key=?", sessionNameIndexStateKey).Scan(&state))
 	setState(sessionNameIndexVersion + ":0")
 	defer setState(state)
@@ -91,7 +91,7 @@ func TestSearchSessionNameIndexReadsOnlyListedOpenings(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	titleIndexFixture(t, d)
-	require.True(t, hasSessionNameIndex(t.Context(), d.getReader()))
+	require.True(t, hasSessionNameIndex(t.Context(), d.Reader()))
 	read := recordOpeningReads(t, d)
 	for _, sort := range []string{"relevance", "recency"} {
 		for _, project := range []string{"", "project-a"} {
@@ -111,7 +111,7 @@ func TestSearchSessionNameIndexMatchesScan(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	titleIndexFixture(t, d)
-	require.True(t, hasSessionNameIndex(t.Context(), d.getReader()))
+	require.True(t, hasSessionNameIndex(t.Context(), d.Reader()))
 	assert.Equal(t, scanTitlePages(t, d), titleIndexPages(t, d))
 }
 
@@ -145,7 +145,7 @@ func TestSearchSessionNameIndexTracksWrites(t *testing.T) {
 	}
 	exec := func(query string, args ...any) {
 		t.Helper()
-		_, err := d.getWriter().ExecContext(ctx, query, args...)
+		_, err := d.Writer().ExecContext(ctx, query, args...)
 		require.NoError(t, err)
 	}
 	insertTitledSession(t, d, "new", "project-a", "", "zebrafish", "hello", 1)
@@ -160,13 +160,13 @@ func TestSearchSessionNameIndexTracksWrites(t *testing.T) {
 	assert.Equal(t, []string{"new"}, ids("axolotl"))
 	// Search hides a deleted session by itself, so ask the index for its rowid.
 	var rowid int64
-	require.NoError(t, d.getReader().QueryRow(ctx,
+	require.NoError(t, d.Reader().QueryRow(ctx,
 		"SELECT rowid FROM sessions WHERE id='new'").Scan(&rowid))
 	listed := func() (n int) {
 		t.Helper()
 		match, ok := substringIndexQuery("zebrafish")
 		require.True(t, ok)
-		require.NoError(t, d.getReader().QueryRow(ctx,
+		require.NoError(t, d.Reader().QueryRow(ctx,
 			"SELECT count(*) FROM session_name_trigram_fts WHERE session_name_trigram_fts MATCH ? AND rowid=?",
 			match, rowid).Scan(&n))
 		return n
@@ -194,11 +194,11 @@ func TestSearchSessionNameIndexBuildsInBackground(t *testing.T) {
 				"DROP TABLE session_name_trigram_fts",
 				"DELETE FROM stats WHERE key='session_name_index_ready'",
 			} {
-				_, err := d.getWriter().ExecContext(ctx, stmt)
+				_, err := d.Writer().ExecContext(ctx, stmt)
 				require.NoError(t, err)
 			}
 			if tc.toolState != "" {
-				_, err := d.getWriter().ExecContext(ctx,
+				_, err := d.Writer().ExecContext(ctx,
 					"UPDATE stats SET value=? WHERE key=?", tc.toolState, toolSubstringStateKey)
 				require.NoError(t, err)
 			}
@@ -211,16 +211,16 @@ func TestSearchSessionNameIndexBuildsInBackground(t *testing.T) {
 			require.True(t, d.SearchRepairPending())
 			assert.Equal(t, want, titleIndexPages(t, d))
 
-			done, err := buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
+			done, err := buildToolSubstringBatch(ctx, d.Writer(), newToolSubstringBuilder())
 			require.NoError(t, err)
 			require.False(t, done)
-			assert.False(t, hasSessionNameIndex(ctx, d.getReader()))
+			assert.False(t, hasSessionNameIndex(ctx, d.Reader()))
 			insertTitledSession(t, d, "midbuild", "project-a", "", "midbuild session", "hello", 3)
 			want = titleIndexPages(t, d)
 
 			require.NoError(t, d.RepairMessageFTS(ctx))
 			assert.False(t, d.SearchRepairPending())
-			require.True(t, hasSessionNameIndex(ctx, d.getReader()))
+			require.True(t, hasSessionNameIndex(ctx, d.Reader()))
 			assert.Equal(t, want, titleIndexPages(t, d))
 		})
 	}

@@ -201,7 +201,7 @@ func seedCrossSessionFKGrowth(tb testing.TB, d *DB, sessionID string, neighbors,
 func assertNoFTSLeak(tb testing.TB, d *DB, token string) {
 	tb.Helper()
 	var leaked int
-	err := d.getReader().QueryRow(tb.Context(),
+	err := d.Reader().QueryRow(tb.Context(),
 		`SELECT count(*) FROM messages_fts
 		 WHERE messages_fts MATCH ?`,
 		token,
@@ -229,7 +229,7 @@ func readSchemaVersion(tb testing.TB, d *DB) int {
 	tb.Helper()
 	var version int
 	require.NoError(tb,
-		d.getReader().QueryRow(tb.Context(), "PRAGMA schema_version").Scan(&version),
+		d.Reader().QueryRow(tb.Context(), "PRAGMA schema_version").Scan(&version),
 		"read schema_version",
 	)
 	return version
@@ -239,7 +239,7 @@ func requireMessagesDeleteTriggerPoisoned(t *testing.T, d *DB) {
 	t.Helper()
 
 	var triggerSQL string
-	err := d.getReader().QueryRow(t.Context(),
+	err := d.Reader().QueryRow(t.Context(),
 		`SELECT sql FROM sqlite_master
 		 WHERE type = 'trigger' AND name = 'messages_ad'`,
 	).Scan(&triggerSQL)
@@ -514,7 +514,7 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	defer d2.Close()
 
 	// Verify column exists.
-	err = d2.getReader().QueryRow(t.Context(),
+	err = d2.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM pragma_table_info('messages')`+
 			` WHERE name = 'thinking_text'`,
 	).Scan(&count)
@@ -634,7 +634,7 @@ func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
 		"replacing messages should not run DDL or bump schema_version")
 
 	var neighborToolCalls int
-	err = d.getReader().QueryRow(t.Context(),
+	err = d.Reader().QueryRow(t.Context(),
 		"SELECT count(*) FROM tool_calls WHERE session_id LIKE ?",
 		largeSessionNeighborPrefix+"-%",
 	).Scan(&neighborToolCalls)
@@ -743,7 +743,7 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 	require.Len(t, before, 1)
 	insertSession(t, d, "interleaved-session", "proj")
 	insertMessages(t, d, Message{SessionID: "interleaved-session", Role: "user", Content: "another question"})
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		`UPDATE sessions SET transcript_revision = '7' WHERE id = ?`,
 		sessionID,
 	)
@@ -843,7 +843,7 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 				ContentLength: len("same answer"),
 			}
 			insertMessages(t, d, original)
-			_, err := d.getWriter().Exec(t.Context(),
+			_, err := d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET transcript_revision = '7' WHERE id = ?`,
 				messageSessionID,
 			)
@@ -877,7 +877,7 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 
 			emptySessionID := "empty-replacement-" + tc.name
 			insertSession(t, d, emptySessionID, "proj")
-			_, err = d.getWriter().Exec(t.Context(),
+			_, err = d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET transcript_revision = '3' WHERE id = ?`,
 				emptySessionID,
 			)
@@ -965,11 +965,11 @@ func TestToolCallFilePathCallIndexRoundTrip(t *testing.T) {
 
 	// Fetch the message id assigned by the DB.
 	var msgID int64
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT id FROM messages WHERE session_id = 'sess-1' AND ordinal = 0`,
 	).Scan(&msgID))
 
-	tx, err := d.getWriter().Begin(ctx)
+	tx, err := d.Writer().Begin(ctx)
 	require.NoError(t, err, "begin tx")
 	err = insertToolCallsChunkTx(tx, []ToolCall{
 		{
@@ -990,7 +990,7 @@ func TestToolCallFilePathCallIndexRoundTrip(t *testing.T) {
 
 	var fp string
 	var ci int
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT file_path, call_index FROM tool_calls
 		 WHERE tool_use_id = 'tu2'`).Scan(&fp, &ci))
 	assert.Equal(t, "/c/d.go", fp)
@@ -1042,7 +1042,7 @@ func TestSkippedToolCallIndexesPreserveResultEventsAndObservations(t *testing.T)
 	// Insert unowned gap rows (call_index 0 and 2 on ordinal 0) to verify
 	// attachToolResultEventsBatch matches by stored (ordinal, call_index)
 	// rather than list position.
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
 		INSERT INTO tool_result_events
 			(session_id, tool_call_message_ordinal, call_index, source, status, content, content_length, event_index)
 		VALUES
@@ -1128,10 +1128,10 @@ func TestSkippedToolCallIndexesPreserveResultEventsAndObservations(t *testing.T)
 	insertSession(t, d, "legacy-zero", "proj")
 	insertMessages(t, d, Message{SessionID: "legacy-zero", Ordinal: 0, Role: "assistant", Content: "work"})
 	var legacyMsgID int64
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT id FROM messages WHERE session_id = 'legacy-zero' AND ordinal = 0`,
 	).Scan(&legacyMsgID))
-	_, err = d.getWriter().ExecContext(ctx, `
+	_, err = d.Writer().ExecContext(ctx, `
 		INSERT INTO tool_calls (message_id, session_id, tool_name, category, tool_use_id, call_index)
 		VALUES (?, 'legacy-zero', 'Read', 'Read', 'a', 0),
 		       (?, 'legacy-zero', 'Edit', 'Edit', 'b', 0)`, legacyMsgID, legacyMsgID)

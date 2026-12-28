@@ -56,7 +56,7 @@ func TestDashboardPartsMatchScans(t *testing.T) {
 	result.SourceSubtype = "tool_result"
 	nullTime := asstMsgAt("b", 2, "undated", "2024-06-02T02:00:00Z")
 	insertMessages(t, d, a, b, hook, result, nullTime)
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE messages SET timestamp=NULL WHERE session_id='b' AND ordinal=2`)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE messages SET timestamp=NULL WHERE session_id='b' AND ordinal=2`)
 	require.NoError(t, err)
 	f := AnalyticsFilter{Timezone: "UTC"}
 	check := func(filter AnalyticsFilter) {
@@ -88,16 +88,16 @@ func TestDashboardPartsMatchScans(t *testing.T) {
 	check(f)
 	check(AnalyticsFilter{Timezone: "UTC", Agent: "codex"})
 	insertMessages(t, d, asstMsgAt("a", 2, "later", "2024-06-01T09:02:00Z"))
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=3 WHERE id='a'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET message_count=3 WHERE id='a'`)
 	require.NoError(t, err)
 	check(f)
 	b.ToolCalls = append(b.ToolCalls, ToolCall{SessionID: "a", ToolName: "Write", Category: "Write"})
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{a, b}))
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=2 WHERE id='a'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET message_count=2 WHERE id='a'`)
 	require.NoError(t, err)
 	check(f)
 	require.NoError(t, d.DeleteSession(ctx, "a"))
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM excluded_sessions WHERE id = 'a'`)
+	_, err = d.Writer().ExecContext(ctx, `DELETE FROM excluded_sessions WHERE id = 'a'`)
 	require.NoError(t, err)
 	insertSession(t, d, "a", "other", func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z") })
 	insertMessages(t, d, userMsgAt("a", 0, "new", "2024-06-01T10:00:00Z"))
@@ -151,7 +151,7 @@ func TestDashboardPartsReuseAcrossAgentAndDateFilters(t *testing.T) {
 	assert.Equal(t, [][]string{{"s0", "s1", "s2", "s3", "s4", "s5"}}, reads)
 	// A filter with no saved file must not reuse the retained part of a changed session.
 	insertMessages(t, d, asstMsgAt("s0", 1, "later", "2024-06-01T09:01:00Z"))
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=2 WHERE id='s0'`)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET message_count=2 WHERE id='s0'`)
 	require.NoError(t, err)
 	_, parts, handled, err := d.dashboardParts(ctx, AnalyticsFilter{Timezone: "UTC", Project: "project"})
 	require.NoError(t, err)
@@ -653,7 +653,7 @@ func TestDashboardPartsWorksWhenWriterClosed(t *testing.T) {
 	assistant := asstMsgAt("s", 1, "answer", "2024-06-01T09:01:00Z")
 	assistant.ToolCalls = []ToolCall{{SessionID: "s", ToolName: "Read", Category: "Read"}}
 	insertMessages(t, d, userMsgAt("s", 0, "hello", "2024-06-01T09:00:00Z"), assistant)
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET tools_generation = NULL WHERE id = 's'`)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET tools_generation = NULL WHERE id = 's'`)
 	require.NoError(t, err)
 	f := AnalyticsFilter{Timezone: "UTC"}
 
@@ -706,7 +706,7 @@ func TestDashboardPartsDoNotWaitOnWriterLock(t *testing.T) {
 	velocity, err := d.analyticsVelocity(ctx, f)
 	require.NoError(t, err)
 	d.readOnly = false
-	d.mu.Lock()
+	d.Mu.Lock()
 	done := make(chan struct{}, 3)
 	go func() {
 		defer func() { done <- struct{}{} }()
@@ -732,14 +732,14 @@ func TestDashboardPartsDoNotWaitOnWriterLock(t *testing.T) {
 		select {
 		case <-done:
 		case <-guard.C:
-			d.mu.Unlock()
+			d.Mu.Unlock()
 			for range 3 - i {
 				<-done
 			}
 			require.FailNow(t, "dashboard reads waited on the writer lock")
 		}
 	}
-	d.mu.Unlock()
+	d.Mu.Unlock()
 	for range bulkReadSlots {
 		release, err := d.acquireBulkRead(ctx)
 		require.NoError(t, err)
@@ -767,7 +767,7 @@ func TestDashboardPartsDirtySessionReuseAndInvalidation(t *testing.T) {
 	_, err = d.GetAnalyticsActivity(ctx, f, "day")
 	require.NoError(t, err)
 	assert.Equal(t, [][]string{{"s"}}, reads)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET content_length=200 WHERE session_id='s' AND ordinal=1`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE messages SET content_length=200 WHERE session_id='s' AND ordinal=1`)
 	require.NoError(t, err)
 	got, err := d.analyticsVelocity(ctx, f)
 	require.NoError(t, err)
@@ -776,7 +776,7 @@ func TestDashboardPartsDirtySessionReuseAndInvalidation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 	d.readOnly = false
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET has_thinking=1 WHERE session_id='s' AND ordinal=1`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE messages SET has_thinking=1 WHERE session_id='s' AND ordinal=1`)
 	require.NoError(t, err)
 	activity, err := d.GetAnalyticsActivity(ctx, f, "day")
 	require.NoError(t, err)
@@ -806,7 +806,7 @@ func TestDashboardPartsDirtyFillChangesAfterWrite(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := d.GetAnalyticsVelocity(ctx, f); done <- err }()
 	<-entered
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE messages SET content_length=200 WHERE session_id='s' AND ordinal=1`)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE messages SET content_length=200 WHERE session_id='s' AND ordinal=1`)
 	if err != nil {
 		close(unblock)
 		<-done
@@ -898,7 +898,7 @@ func TestDashboardPartsFreshArchiveTracksWrites(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, handled)
 	assert.Equal(t, 2, parts["s"].Value.Messages)
-	_, err = d.getWriter().ExecContext(t.Context(), `INSERT INTO tool_calls(message_id, session_id, tool_name, category) SELECT id, session_id, 'Read', 'Read' FROM messages WHERE session_id='s' AND ordinal=1`)
+	_, err = d.Writer().ExecContext(t.Context(), `INSERT INTO tool_calls(message_id, session_id, tool_name, category) SELECT id, session_id, 'Read', 'Read' FROM messages WHERE session_id='s' AND ordinal=1`)
 	require.NoError(t, err)
 	_, parts, handled, err = d.dashboardParts(t.Context(), f)
 	require.NoError(t, err)

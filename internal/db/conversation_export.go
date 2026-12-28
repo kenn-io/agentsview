@@ -187,7 +187,7 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	if err := db.prepareConversationExport(ctx, mode); err != nil {
 		return result, err
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, err
 	}
@@ -340,7 +340,7 @@ func (db *DB) prepareConversationExport(ctx context.Context, mode string) error 
 		if mode != "visible" {
 			return nil
 		}
-		pending, err := conversationVisiblePending(ctx, db.getReader())
+		pending, err := conversationVisiblePending(ctx, db.Reader())
 		if err == nil && pending {
 			err = ErrConversationInitializationRequired
 		}
@@ -425,7 +425,7 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 			return result, err
 		}
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, err
 	}

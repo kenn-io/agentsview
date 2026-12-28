@@ -149,7 +149,7 @@ func (db *DB) archiveWorktreeCandidateSessions(
 	filter ProjectDateFilter,
 ) ([]archiveCandidateSessionRef, error) {
 	where, args := BuildSessionBaseFilterSQL(filter.SessionFilter(), SQLiteQueryDialect())
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT id, project
 		FROM sessions
 		WHERE `+where+`
@@ -336,7 +336,7 @@ func (db *DB) loadWorktreeCandidateSessions(
 		filter.IDs = chunk
 		filter.IDsExact = true
 		where, args := BuildSessionBaseFilterSQL(filter, SQLiteQueryDialect())
-		rows, err := db.getReader().QueryContext(ctx, `
+		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT s.id, s.project, s.machine, s.cwd,
 				COALESCE(snap.session_id, ''), COALESCE(snap.project, ''),
 				COALESCE(snap.machine, ''), COALESCE(snap.root_path, ''),

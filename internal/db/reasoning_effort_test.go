@@ -67,7 +67,7 @@ func TestReasoningEffortMigrationDefaultsLegacyRows(t *testing.T) {
 	require.NoError(t, err)
 
 	var columnCount int
-	require.NoError(t, migrated.getReader().QueryRow(t.Context(),
+	require.NoError(t, migrated.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM pragma_table_info('messages')
 		 WHERE name = 'reasoning_effort'`,
 	).Scan(&columnCount))
@@ -100,7 +100,7 @@ func TestReasoningEffortChangesMessageFingerprint(t *testing.T) {
 
 	before, err := d.MessageTokenFingerprint(t.Context(), "fingerprint-session")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), "UPDATE messages SET reasoning_effort = ? WHERE session_id = ?", "medium", "fingerprint-session")
+	_, err = d.Writer().Exec(t.Context(), "UPDATE messages SET reasoning_effort = ? WHERE session_id = ?", "medium", "fingerprint-session")
 	require.NoError(t, err)
 	after, err := d.MessageTokenFingerprint(t.Context(), "fingerprint-session")
 	require.NoError(t, err)

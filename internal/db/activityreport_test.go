@@ -129,7 +129,7 @@ func TestGetActivityReportAutomatedSubagentPrecedence(t *testing.T) {
 		seedMessage(t, d, tc.id, 0, "assistant", "2026-06-14T10:00:00Z", "")
 	}
 	require.NoError(t, d.DeleteSession(t.Context(), "deleted-root"))
-	_, err := d.getWriter().Exec(t.Context(), clearDanglingSubagentParentQuery("(?)"), "dangling-task")
+	_, err := d.Writer().Exec(t.Context(), clearDanglingSubagentParentQuery("(?)"), "dangling-task")
 	require.NoError(t, err)
 	dangling, err := d.GetSession(t.Context(), "dangling-task")
 	require.NoError(t, err)
@@ -330,7 +330,7 @@ func TestSQLiteActivityReportTerminalQuerySeeksSessionsWithStaleStats(t *testing
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().Exec(ctx, `ANALYZE;
+	_, err := d.Writer().Exec(ctx, `ANALYZE;
 		DELETE FROM sqlite_stat1 WHERE idx IN ('idx_tool_result_events_terminal', 'idx_tool_result_events_session');
 		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
 			('tool_result_events', 'idx_tool_result_events_terminal', '2 1 1'),
@@ -382,7 +382,7 @@ func TestSQLiteActivityReportCandidateSourceDoesNotRequireGlobalTimestampIndex(
 	t *testing.T,
 ) {
 	d := testDB(t)
-	_, err := d.getWriter().Exec(t.Context(), `DROP INDEX IF EXISTS idx_messages_activity_timestamp`)
+	_, err := d.Writer().Exec(t.Context(), `DROP INDEX IF EXISTS idx_messages_activity_timestamp`)
 	require.NoError(t, err)
 	insertSession(t, d, "legacy-index", "p", func(s *Session) {
 		s.StartedAt = Ptr("2026-06-16T10:00:00Z")
@@ -487,7 +487,7 @@ func seedSQLiteActivityReportCandidateBenchmark(b *testing.B) (*DB, []string, ac
 	b.Helper()
 	d := testDB(b)
 	const sessionCount = 1_000
-	_, err := d.getWriter().Exec(b.Context(), `
+	_, err := d.Writer().Exec(b.Context(), `
 		WITH RECURSIVE n(i) AS (
 			VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?
 		)
@@ -496,7 +496,7 @@ func seedSQLiteActivityReportCandidateBenchmark(b *testing.B) (*DB, []string, ac
 			'2026-07-01T10:00:00Z', '2026-07-01T11:40:00Z', 101
 		FROM n`, sessionCount)
 	require.NoError(b, err)
-	_, err = d.getWriter().Exec(b.Context(), `
+	_, err = d.Writer().Exec(b.Context(), `
 		WITH RECURSIVE n(i) AS (
 			VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < 100
 		)
@@ -523,7 +523,7 @@ func seedSQLiteActivityReportCandidateBenchmark(b *testing.B) (*DB, []string, ac
 func BenchmarkSQLiteActivityReportCandidateSourceLongSession(b *testing.B) {
 	d := testDB(b)
 	const messageCount = 100_001
-	_, err := d.getWriter().Exec(b.Context(), `
+	_, err := d.Writer().Exec(b.Context(), `
 		INSERT INTO sessions(
 			id, project, started_at, ended_at, message_count
 		) VALUES (
@@ -531,7 +531,7 @@ func BenchmarkSQLiteActivityReportCandidateSourceLongSession(b *testing.B) {
 			'2026-07-02T03:46:40Z', ?
 		)`, messageCount)
 	require.NoError(b, err)
-	_, err = d.getWriter().Exec(b.Context(), `
+	_, err = d.Writer().Exec(b.Context(), `
 		WITH RECURSIVE n(i) AS (
 			VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < ?
 		)
@@ -586,7 +586,7 @@ func BenchmarkSQLiteActivityReportCandidateSourceLongSession(b *testing.B) {
 func BenchmarkSQLiteActivityReportCandidateSourceModelless(b *testing.B) {
 	d := testDB(b)
 	const messageCount = 2_000
-	_, err := d.getWriter().Exec(b.Context(), `
+	_, err := d.Writer().Exec(b.Context(), `
 		INSERT INTO sessions(
 			id, project, started_at, ended_at, message_count
 		) VALUES (
@@ -594,7 +594,7 @@ func BenchmarkSQLiteActivityReportCandidateSourceModelless(b *testing.B) {
 			'2026-07-01T00:33:19Z', ?
 		)`, messageCount)
 	require.NoError(b, err)
-	_, err = d.getWriter().Exec(b.Context(), `
+	_, err = d.Writer().Exec(b.Context(), `
 		WITH RECURSIVE n(i) AS (
 			VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < ?
 		)
@@ -609,7 +609,7 @@ func BenchmarkSQLiteActivityReportCandidateSourceModelless(b *testing.B) {
 			''
 		FROM n`, messageCount-1)
 	require.NoError(b, err)
-	_, err = d.getWriter().Exec(b.Context(), `ANALYZE`)
+	_, err = d.Writer().Exec(b.Context(), `ANALYZE`)
 	require.NoError(b, err)
 	q, err := activity.ResolveQuery(activity.QueryInput{
 		Preset: "month", Date: "2026-07-01", Timezone: "UTC",
@@ -660,7 +660,7 @@ func seedSQLiteActivityReportBenchmark(
 
 	d := testDB(b)
 	const sessionCount = 100_000
-	_, err := d.getWriter().Exec(b.Context(), `
+	_, err := d.Writer().Exec(b.Context(), `
 		WITH RECURSIVE n(i) AS (
 			VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?
 		)
@@ -669,7 +669,7 @@ func seedSQLiteActivityReportBenchmark(
 			'2026-07-01T10:00:00Z', '2026-07-28T10:02:00Z', 2
 		FROM n`, sessionCount)
 	require.NoError(b, err)
-	_, err = d.getWriter().Exec(b.Context(), `
+	_, err = d.Writer().Exec(b.Context(), `
 		WITH RECURSIVE n(i) AS (
 			VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?
 		)
@@ -910,7 +910,7 @@ func TestLoadActivityReportUsageCandidatesBoundsFilteredWorkingSet(t *testing.T)
 		})
 	}
 
-	capture := &sessionExportQueryCapture{inner: d.getReader()}
+	capture := &sessionExportQueryCapture{inner: d.Reader()}
 	candidates, _, _, err := d.loadActivityReportUsageCandidatesFrom(
 		ctx, capture, []string{"candidate"},
 		"2026-06-15T10:00:00Z", "2026-06-17T10:00:00Z", false)
@@ -926,7 +926,7 @@ func TestLoadActivityReportUsageCandidatesBoundsFilteredWorkingSet(t *testing.T)
 	// before filtering made a day report scale with the entire archive.
 	var details []string
 	for _, captured := range capture.queries {
-		rows, err := d.getReader().QueryContext(
+		rows, err := d.Reader().QueryContext(
 			ctx, "EXPLAIN QUERY PLAN "+captured.query, captured.args...,
 		)
 		require.NoError(t, err)
@@ -1805,7 +1805,7 @@ func TestGetActivityReport_AutomationFilterAndSessionSplit(t *testing.T) {
 // forceReaderVarLimit pins the reader pool to a single connection and lowers
 // its SQLITE_LIMIT_VARIABLE_NUMBER to mimic older SQLite builds, whose limit is
 // the documented 999 rather than the modern default (32766). Every read through
-// d.getReader() then reuses this one constrained connection, so a query that
+// d.Reader() then reuses this one constrained connection, so a query that
 // binds too many variables fails exactly as it would on those builds.
 func forceReaderVarLimit(t *testing.T, d *DB, limit int) {
 	t.Helper()
@@ -1813,7 +1813,7 @@ func forceReaderVarLimit(t *testing.T, d *DB, limit int) {
 }
 
 // forceReaderLimit pins the reader pool to a single connection and lowers one
-// of its sqlite3_limit categories, so every read through d.getReader() runs
+// of its sqlite3_limit categories, so every read through d.Reader() runs
 // under that limit.
 func forceReaderLimit(t *testing.T, d *DB, category, limit int) {
 	t.Helper()
@@ -1851,7 +1851,7 @@ func TestGetActivityReport_ManySessionsWithinSQLiteVarLimit(t *testing.T) {
 	// failed to constrain it cannot mask the regression checked below.
 	overLimitPh, overLimitArgs := InPlaceholders(make([]string, 1001))
 	var probe int
-	probeErr := d.getReader().QueryRowContext(
+	probeErr := d.Reader().QueryRowContext(
 		ctx, "SELECT 1 WHERE '' IN "+overLimitPh, overLimitArgs...).Scan(&probe)
 	require.Error(t, probeErr, "reader variable limit was not constrained")
 

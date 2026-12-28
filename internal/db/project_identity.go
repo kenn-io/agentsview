@@ -31,7 +31,7 @@ func (db *DB) ProjectIdentityPublicationRevision(ctx context.Context) (int64, er
 		ctx = context.Background()
 	}
 	var raw string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
 		archiveMetadataProjectIdentityRevisionKey,
 	).Scan(&raw)
@@ -102,7 +102,7 @@ func (db *DB) LoadProjectIdentityPublicationDelta(
 		"c", "c.project", afterRevision, throughRevision,
 		projects, excludeProjects,
 	)
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT o.source_archive_id, o.source_archive_salt,
 			o.project, o.machine, o.root_path, o.git_remote, o.git_remote_name,
 			o.repository_path, o.worktree_name, o.worktree_root_path,
@@ -148,7 +148,7 @@ func (db *DB) LoadProjectIdentityPublicationDelta(
 		return delta, fmt.Errorf("closing changed project identity observations: %w", err)
 	}
 
-	rows, err = db.getReader().QueryContext(ctx, `
+	rows, err = db.Reader().QueryContext(ctx, `
 		SELECT c.project, c.machine, c.root_path, c.git_remote
 		FROM project_identity_observation_changes c
 		`+where+` AND c.deleted = 1
@@ -179,7 +179,7 @@ func (db *DB) LoadProjectIdentityPublicationDelta(
 		"c", "owner.project", afterRevision, throughRevision,
 		projects, excludeProjects,
 	)
-	rows, err = db.getReader().QueryContext(ctx, `
+	rows, err = db.Reader().QueryContext(ctx, `
 		SELECT s.session_id, s.project, s.machine, s.root_path, s.git_remote,
 			s.git_remote_name, s.repository_path, s.worktree_name,
 			s.worktree_root_path, s.worktree_relationship, s.checkout_state,
@@ -232,7 +232,7 @@ func (db *DB) LoadProjectIdentityPublicationDelta(
 		"c", "c.project", afterRevision, throughRevision,
 		nil, nil,
 	)
-	rows, err = db.getReader().QueryContext(ctx, `
+	rows, err = db.Reader().QueryContext(ctx, `
 		SELECT c.session_id, c.project
 		FROM session_project_identity_snapshot_changes c
 		`+tombstoneWhere+` AND c.deleted = 1
@@ -308,10 +308,10 @@ func validateArchiveSalt(salt string) (string, error) {
 // resync database before any session is parsed. The database ID is deliberately
 // not copied because it identifies the new physical generation.
 func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	conn, err := db.getWriter().Conn(ctx)
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring archive identity connection: %w", err)
 	}
@@ -438,7 +438,7 @@ func (db *DB) GetDatabaseID(ctx context.Context) (string, error) {
 }
 
 func (db *DB) databaseIDAndUsagePricingRevision(ctx context.Context) (string, int64, error) {
-	return databaseIDAndUsagePricingRevisionFrom(ctx, db.getReader())
+	return databaseIDAndUsagePricingRevisionFrom(ctx, db.Reader())
 }
 
 func databaseIDAndUsagePricingRevisionFrom(ctx context.Context, conn interface {
@@ -477,10 +477,10 @@ func (db *DB) GetOrCreateDatabaseID(ctx context.Context) (string, error) {
 		return "", ErrDatabaseIDMissing
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	err = db.getWriter().QueryRowContext(ctx,
+	err = db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
 		archiveMetadataDatabaseIDKey,
 	).Scan(&id)
@@ -494,7 +494,7 @@ func (db *DB) GetOrCreateDatabaseID(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := db.getWriter().ExecContext(ctx, `
+	if _, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET
@@ -506,7 +506,7 @@ func (db *DB) GetOrCreateDatabaseID(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("creating database id: %w", err)
 	}
 	var persisted string
-	if err := db.getWriter().QueryRowContext(ctx,
+	if err := db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
 		archiveMetadataDatabaseIDKey,
 	).Scan(&persisted); err != nil {
@@ -520,7 +520,7 @@ func (db *DB) GetArchiveID(ctx context.Context) (string, error) {
 		ctx = context.Background()
 	}
 	var id string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
 		archiveMetadataArchiveIDKey,
 	).Scan(&id)
@@ -552,10 +552,10 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 		return "", ErrArchiveIDMissing
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	err = db.getWriter().QueryRowContext(ctx,
+	err = db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
 		archiveMetadataArchiveIDKey,
 	).Scan(&id)
@@ -569,7 +569,7 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := db.getWriter().ExecContext(ctx, `
+	if _, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET
@@ -581,7 +581,7 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("creating archive id: %w", err)
 	}
 	var persisted string
-	if err := db.getWriter().QueryRowContext(ctx,
+	if err := db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
 		archiveMetadataArchiveIDKey,
 	).Scan(&persisted); err != nil {
@@ -595,7 +595,7 @@ func (db *DB) GetArchiveSalt(ctx context.Context) (string, error) {
 		ctx = context.Background()
 	}
 	var salt string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
 		archiveMetadataArchiveSaltKey,
 	).Scan(&salt)
@@ -623,9 +623,9 @@ func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
 		return "", ErrArchiveSaltMissing
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	err = db.getWriter().QueryRowContext(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	err = db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
 		archiveMetadataArchiveSaltKey,
 	).Scan(&salt)
@@ -640,7 +640,7 @@ func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("generating archive salt: %w", err)
 	}
 	salt = hex.EncodeToString(random)
-	if _, err := db.getWriter().ExecContext(ctx, `
+	if _, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET
@@ -666,9 +666,9 @@ func (db *DB) SetDatabaseIDForTest(ctx context.Context, id string) error {
 		return errors.New("database id is required")
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().ExecContext(ctx, `
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET
@@ -694,12 +694,12 @@ func (db *DB) SetArchiveIdentityForTest(ctx context.Context, id, salt string) er
 	if id == "" || salt == "" {
 		return errors.New("archive id and salt are required")
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	for key, value := range map[string]string{
 		archiveMetadataArchiveIDKey: id, archiveMetadataArchiveSaltKey: salt,
 	} {
-		if _, err := db.getWriter().ExecContext(ctx, `
+		if _, err := db.Writer().ExecContext(ctx, `
 			INSERT INTO archive_metadata (key, value)
 			VALUES (?, ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value,
@@ -769,9 +769,9 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProject(
 		return false, err
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("beginning project identity observation upsert: %w", err)
 	}
@@ -846,9 +846,9 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 		)
 	}
 	obs = normalized
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return sessionUpsertResult{},
 			fmt.Errorf("beginning session identity upsert: %w", err)
@@ -1112,9 +1112,9 @@ func (db *DB) RestoreSessionProjectsFromIdentitySnapshots(
 		ctx = context.Background()
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf(
 			"beginning session project identity restore: %w", err,
@@ -2021,7 +2021,7 @@ func (db *DB) ListProjectIdentityObservations(
 	ctx context.Context,
 	labels []string,
 ) ([]export.ProjectIdentityObservation, error) {
-	return db.listProjectIdentityObservationsFrom(ctx, db.getReader(), labels)
+	return db.listProjectIdentityObservationsFrom(ctx, db.Reader(), labels)
 }
 
 func (db *DB) listProjectIdentityObservationsFrom(
@@ -2131,7 +2131,7 @@ func (db *DB) listSessionProjectIdentitySnapshots(
 	sessionIDs []string,
 ) (map[string]export.ProjectIdentityObservation, error) {
 	return db.listSessionProjectIdentitySnapshotsFrom(
-		ctx, db.getReader(), sessionIDs)
+		ctx, db.Reader(), sessionIDs)
 }
 
 // ListSessionProjectIdentitySnapshotsByID returns the durable source identity
@@ -2349,7 +2349,7 @@ func (db *DB) listSessionProjectIdentitySnapshotsFrom(
 func (db *DB) ListSessionProjectIdentitySnapshots(
 	ctx context.Context,
 ) ([]export.ProjectIdentityObservation, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT session_id, project, machine, root_path, git_remote,
 			git_remote_name, repository_path, worktree_name,
 			worktree_root_path, worktree_relationship, checkout_state,
@@ -2432,7 +2432,7 @@ func (db *DB) ListPublishableSessionProjectIdentitySnapshots(
 		appendSet("owner.project", excludeProjects, true)
 		appendSet("snap.session_id", ids, false)
 
-		rows, err := db.getReader().QueryContext(ctx, `
+		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT snap.session_id, snap.project, snap.machine, snap.root_path,
 				snap.git_remote, snap.git_remote_name, snap.repository_path,
 				snap.worktree_name, snap.worktree_root_path,

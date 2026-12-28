@@ -295,9 +295,9 @@ func newEvalTrajectorySession(
 func (db *DB) ingestEvalTrajectoryChunks(
 	ctx context.Context, session Session, entries []RecallEntry,
 ) (int, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin eval trajectory ingest: %w", err)
 	}

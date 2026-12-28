@@ -172,7 +172,7 @@ func TestGetProjectInventoryIgnoresEmptyTimestampStrings(t *testing.T) {
 	// Legacy rows can hold '' instead of NULL in the TEXT timestamp
 	// columns; an empty string sorts before every real timestamp and would
 	// corrupt MIN(started_at) without the NULLIF guard.
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`UPDATE sessions SET started_at = '', ended_at = '' WHERE id = 'legacy-2'`)
 	require.NoError(t, err)
 
@@ -322,7 +322,7 @@ func TestGetProjectInventoryManyDistinctProjects(t *testing.T) {
 func TestProjectInventorySingleAggregationPass(t *testing.T) {
 	t.Run("aggregation query is a single sessions scan", func(t *testing.T) {
 		d := testDB(t)
-		rows, err := d.getReader().Query(t.Context(),
+		rows, err := d.Reader().Query(t.Context(),
 			"EXPLAIN QUERY PLAN "+projectInventoryAggregateQuery(),
 		)
 		require.NoError(t, err)
@@ -343,7 +343,7 @@ func TestProjectInventorySingleAggregationPass(t *testing.T) {
 	t.Run("candidate query uses the sessions machine index", func(t *testing.T) {
 		d := testDB(t)
 		query, args := projectInventoryCandidateQuery([]string{"ws"})
-		rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+		rows, err := d.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 		require.NoError(t, err)
 		defer rows.Close()
 

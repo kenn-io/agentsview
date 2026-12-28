@@ -46,9 +46,9 @@ func (db *DB) ApplySessionPush(
 		return false, err
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("beginning session push: %w", err)
 	}
@@ -166,7 +166,7 @@ func (db *DB) SessionPushReservations(ctx context.Context, ids []string) (map[st
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id FROM session_push_receipts WHERE session_id IN (SELECT value FROM json_each(?))`, string(encoded))
+	rows, err := db.Reader().QueryContext(ctx, `SELECT session_id FROM session_push_receipts WHERE session_id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return nil, err
 	}

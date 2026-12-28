@@ -19,7 +19,7 @@ func TestUsageTopSessionsConcurrentRefreshLoadsOnlyReturnedMetadata(t *testing.T
 	for i := range 11 {
 		id := fmt.Sprintf("session-%02d", i)
 		seedJournaledUsage(t, database, id)
-		_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET display_name=? WHERE id=?`, fmt.Sprintf("Session %02d", i), id)
+		_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET display_name=? WHERE id=?`, fmt.Sprintf("Session %02d", i), id)
 		require.NoError(t, err)
 	}
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", TopSessionsSort: "tokens"}
@@ -61,7 +61,7 @@ func TestUsageTopSessionsLoadsOnlyReturnedMetadata(t *testing.T) {
 		if i >= 126 {
 			groupKey = "daily:job"
 		}
-		_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET display_name=?, session_name=?, group_key=? WHERE id=?`, fmt.Sprintf("Owner %03d", i), fmt.Sprintf("Report %03d · run", i), groupKey, id)
+		_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET display_name=?, session_name=?, group_key=? WHERE id=?`, fmt.Sprintf("Owner %03d", i), fmt.Sprintf("Report %03d · run", i), groupKey, id)
 		require.NoError(t, err)
 		cost := money.Money{Microdollars: int64(i+1) * 1000}
 		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{{Source: "shutdown", Model: "journal-model", InputTokens: 10, Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: "2026-08-10T23:30:00Z", DedupKey: id}}))
@@ -115,7 +115,7 @@ func TestUsageTopSessionsLoadsOnlyReturnedMetadata(t *testing.T) {
 func observeUsageTopSessionsMetadata(t *testing.T, database *DB, prefix string, pure bool, loaded *[]string) {
 	t.Helper()
 	database.rawReader().SetMaxOpenConns(1)
-	conn, err := database.getReader().Conn(t.Context())
+	conn, err := database.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(driverConn any) error {
 		return driverConn.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("nullif", func(value, other any) any {
@@ -136,11 +136,11 @@ func CheckUsageTopSessionsMatchLegacy(t *testing.T, database *DB) {
 	t.Helper()
 	// Owners share units with ordinary runs. Labels come from the latest named
 	// member, including members below the SQL cut before the owner joins.
-	_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET group_key='cron:'||agent, session_name='Daily report · run' WHERE id LIKE 'journal-%' AND id NOT IN ('journal-00000','journal-00020')`)
+	_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET group_key='cron:'||agent, session_name='Daily report · run' WHERE id LIKE 'journal-%' AND id NOT IN ('journal-00000','journal-00020')`)
 	require.NoError(t, err)
-	_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET group_key='owner', machine='machine-0', agent='claude', session_name='Owner report · run' WHERE id IN ('duplicate-a','journal-00000','journal-00020')`)
+	_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET group_key='owner', machine='machine-0', agent='claude', session_name='Owner report · run' WHERE id IN ('duplicate-a','journal-00000','journal-00020')`)
 	require.NoError(t, err)
-	_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET group_key='reported', agent='copilot', machine='machine-0' WHERE id IN ('reported','journal-00004')`)
+	_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET group_key='reported', agent='copilot', machine='machine-0' WHERE id IN ('reported','journal-00004')`)
 	require.NoError(t, err)
 	for _, timezone := range []string{"UTC", "America/New_York"} {
 		filter := UsageFilter{From: "2026-08-03", To: "2026-08-10", Timezone: timezone}
@@ -203,7 +203,7 @@ func CheckUsageTopSessionsMatchLegacy(t *testing.T, database *DB) {
 func CheckUsageTopSessionsBoundedGroupMembers(t *testing.T, database *DB, filter UsageFilter, sessions int) {
 	t.Helper()
 	database.StopUsageCacheBackfill()
-	_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET project='project-0', machine='machine-0', group_key='daily:job', started_at='invalid', session_name=''`)
+	_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET project='project-0', machine='machine-0', group_key='daily:job', started_at='invalid', session_name=''`)
 	require.NoError(t, err)
 	for _, row := range []struct{ id, started, name string }{
 		{"journal-00001", "2026-08-08T13:00:00.000000009+01:00", "Earlier report · run"},
@@ -211,10 +211,10 @@ func CheckUsageTopSessionsBoundedGroupMembers(t *testing.T, database *DB, filter
 		{"journal-00003", "2026-08-08T08:00:00.000000010-04:00", "Latest report · run"},
 		{"journal-00010", "2026-08-09T12:00:00Z", "daily · run"},
 	} {
-		_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at=?, session_name=? WHERE id=?`, row.started, row.name, row.id)
+		_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET started_at=?, session_name=? WHERE id=?`, row.started, row.name, row.id)
 		require.NoError(t, err)
 	}
-	_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET agent='claude' WHERE id='journal-00010'`)
+	_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET agent='claude' WHERE id='journal-00010'`)
 	require.NoError(t, err)
 	seedJournaledUsage(t, database, "individual")
 	filter.TopSessionsByGroup = true
@@ -246,7 +246,7 @@ func CheckUsageTopSessionsBoundedGroupMembers(t *testing.T, database *DB, filter
 	assert.Empty(t, got[1].SessionID)
 
 	// A name-only edit must select the next currently named member.
-	_, err = database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET session_name='daily · run' WHERE id='journal-00003'`)
+	_, err = database.Writer().ExecContext(t.Context(), `UPDATE sessions SET session_name='daily · run' WHERE id='journal-00003'`)
 	require.NoError(t, err)
 	got, err = database.GetTopSessionsByCost(t.Context(), filter, 1)
 	require.NoError(t, err)
@@ -278,7 +278,7 @@ func TestUsageTopSessionsOwnerCrossesCut(t *testing.T) {
 	for _, id := range []string{"owner", "ordinary"} {
 		seedJournaledUsage(t, database, id)
 	}
-	_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET agent='claude' WHERE id='owner'`)
+	_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET agent='claude' WHERE id='owner'`)
 	require.NoError(t, err)
 	insertSession(t, database, "duplicate", "project", func(s *Session) { s.Agent = "claude"; s.StartedAt = new("2026-08-10T23:32:00Z") })
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{
@@ -347,7 +347,7 @@ func TestUsageTopSessionsGroupRenameAfterWarmup(t *testing.T) {
 		t.Run(strconv.FormatBool(authoritative), func(t *testing.T) {
 			database := testDB(t)
 			seedJournaledUsage(t, database, "grouped")
-			_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET group_key='daily:job', session_name='Original report · run' WHERE id='grouped'`)
+			_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET group_key='daily:job', session_name='Original report · run' WHERE id='grouped'`)
 			require.NoError(t, err)
 			if authoritative {
 				cost := money.Money{Microdollars: 1000}
@@ -386,7 +386,7 @@ func TestUsageTopSessionsGroupRenameAfterWarmup(t *testing.T) {
 				"OLD.session_name IS NOT NEW.session_name OR ", "",
 			).Replace(creates[:start] + creates[end:])
 			require.NotContains(t, older, "session_name")
-			_, err = database.getWriter().ExecContext(t.Context(), drops+older)
+			_, err = database.Writer().ExecContext(t.Context(), drops+older)
 			require.NoError(t, err)
 			renamed := "Older writer report · run"
 			require.NoError(t, database.RefreshSessionName(t.Context(), "grouped", &renamed))
@@ -408,7 +408,7 @@ func TestUsageTopSessionsGroupAgentMatchesAcrossReaders(t *testing.T) {
 		})
 		usage := fmt.Sprintf(`{"input_tokens":%d}`, 100+i)
 		require.NoError(t, database.InsertMessages(t.Context(), []Message{{SessionID: id, Ordinal: 0, Role: "assistant", Timestamp: "2026-08-10T23:30:00Z", Model: "journal-model", TokenUsage: []byte(usage)}}))
-		_, err := database.getWriter().ExecContext(t.Context(), `UPDATE sessions SET group_key='daily:job' WHERE id=?`, id)
+		_, err := database.Writer().ExecContext(t.Context(), `UPDATE sessions SET group_key='daily:job' WHERE id=?`, id)
 		require.NoError(t, err)
 	}
 	warm := UsageFilter{Timezone: "UTC", TopSessionsByGroup: true}

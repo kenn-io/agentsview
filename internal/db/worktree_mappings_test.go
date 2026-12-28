@@ -23,7 +23,7 @@ func TestWorktreeMappingSessionScopeQueryIgnoresStats(t *testing.T) {
 				s.FilePath = new("shared.jsonl")
 			})
 			if stats == "stale" {
-				_, err := d.getWriter().Exec(ctx, `ANALYZE sessions`)
+				_, err := d.Writer().Exec(ctx, `ANALYZE sessions`)
 				require.NoError(t, err)
 			}
 			for _, session := range []struct{ id, path string }{
@@ -34,7 +34,7 @@ func TestWorktreeMappingSessionScopeQueryIgnoresStats(t *testing.T) {
 					s.FilePath = new(session.path)
 				})
 			}
-			_, err := d.getWriter().Exec(ctx, `
+			_, err := d.Writer().Exec(ctx, `
 				WITH RECURSIVE n(i) AS (
 					VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 10
 				)
@@ -43,20 +43,20 @@ func TestWorktreeMappingSessionScopeQueryIgnoresStats(t *testing.T) {
 				FROM n`, defaultMachine)
 			require.NoError(t, err)
 			if stats == "missing" {
-				_, err := d.getWriter().Exec(ctx, `DELETE FROM sqlite_stat1; ANALYZE sqlite_schema`)
+				_, err := d.Writer().Exec(ctx, `DELETE FROM sqlite_stat1; ANALYZE sqlite_schema`)
 				require.NoError(t, err)
 			}
 
 			query := worktreeMappingSessionScopeQuery
 			args := []any{"target", defaultMachine, "target", defaultMachine}
-			rows, err := d.getWriter().Query(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+			rows, err := d.Writer().Query(ctx, "EXPLAIN QUERY PLAN "+query, args...)
 			require.NoError(t, err)
 			defer rows.Close()
 			details := strings.Join(explainQueryPlanDetails(t, rows), "\n")
 			assert.NotContains(t, details, "SCAN sessions")
 			assert.NotContains(t, details, "idx_sessions_machine")
 
-			rows, err = d.getWriter().Query(ctx, query, args...)
+			rows, err = d.Writer().Query(ctx, query, args...)
 			require.NoError(t, err)
 			defer rows.Close()
 			var ids []string
@@ -170,7 +170,7 @@ func TestWorktreeProjectMappingMachinesIncludeSessionsAndMappings(t *testing.T) 
 		ID: "deleted-session", Machine: "deleted.example", Agent: "claude",
 		Project: "service",
 	}), "insert deleted remote session")
-	_, err := d.getWriter().ExecContext(ctx,
+	_, err := d.Writer().ExecContext(ctx,
 		`UPDATE sessions SET deleted_at = ? WHERE id = ?`,
 		"2026-07-16T00:00:00Z", "deleted-session")
 	require.NoError(t, err, "mark remote session deleted")
@@ -1174,7 +1174,7 @@ func TestApplyWorktreeProjectMappingToSessionReconcilesOnlyMovedIdentityKey(
 			findIdentityObservation(t, observations, "target_project").GitBranch)
 
 		var sourceSnapshots int
-		require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		require.NoError(t, d.Reader().QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM session_project_identity_snapshots
 			WHERE project = ? AND session_id IN (?, ?)`,
 			"source_project", "retained", "moved",
@@ -1375,7 +1375,7 @@ func TestWorktreeProjectMappingsFinalMetadataCopyRefreshesStalePrecopy(
 	require.NoError(t, err, "UpdateWorktreeProjectMapping src")
 	require.NoError(t, srcDB.CloseConnections(ctx), "CloseConnections src")
 
-	_, err = dstDB.getWriter().ExecContext(ctx, `
+	_, err = dstDB.Writer().ExecContext(ctx, `
 		UPDATE worktree_project_mappings
 		SET updated_at = '9999-12-31T23:59:59.999Z'
 		WHERE machine = ? AND path_prefix = ?`,

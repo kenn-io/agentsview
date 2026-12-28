@@ -39,7 +39,7 @@ func (db *DB) FrictionErrorGroups(ctx context.Context, sessionID string, limit i
 		return nil, err
 	}
 	defer release()
-	reader := db.getReader()
+	reader := db.Reader()
 	var hasKey bool
 	if err = reader.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM pragma_table_info('friction_findings') WHERE name = 'error_group_key'

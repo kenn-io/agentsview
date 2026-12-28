@@ -36,7 +36,7 @@ func keptActivitySessionWithClaudePair(
 ) {
 	t.Helper()
 	keptActivitySession(t, d, id, project, date)
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		UPDATE messages SET claude_message_id = ?, claude_request_id = ?
 		WHERE session_id = ? AND ordinal = 1`, messageID, requestID, id)
 	require.NoError(t, err)
@@ -71,18 +71,18 @@ func TestActivityKeptSpawnEdgeChangesLauncher(t *testing.T) {
 	f := AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
 	assert.Equal(t, 1, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
 	keptActivityBuild(t, d, f, q, false)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET sync_marker = '2020-01-01T00:00:00.000Z' WHERE id = 'child'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET sync_marker = '2020-01-01T00:00:00.000Z' WHERE id = 'child'`)
 	require.NoError(t, err)
-	result, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls (message_id, session_id, tool_name, category, subagent_session_id)
+	result, err := d.Writer().ExecContext(ctx, `INSERT INTO tool_calls (message_id, session_id, tool_name, category, subagent_session_id)
 		SELECT id, 'parent', 'Task', 'Task', 'child' FROM messages WHERE session_id = 'parent' AND ordinal = 0`)
 	require.NoError(t, err)
 	callID, err := result.LastInsertId()
 	require.NoError(t, err)
 	var marker string
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT sync_marker FROM sessions WHERE id = 'child'`).Scan(&marker))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT sync_marker FROM sessions WHERE id = 'child'`).Scan(&marker))
 	assert.Greater(t, marker, "2020-01-01T00:00:00.000Z")
 	assert.Zero(t, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM tool_calls WHERE id = ?`, callID)
+	_, err = d.Writer().ExecContext(ctx, `DELETE FROM tool_calls WHERE id = ?`, callID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
 }
@@ -97,7 +97,7 @@ func TestActivityKeptHiddenRunEligibility(t *testing.T) {
 	revision, err := d.UsageChangeRevision(ctx)
 	require.NoError(t, err)
 	keptActivitySession(t, d, "hidden", "project-b", "2026-06-14")
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET relationship_type='subagent' WHERE id='hidden'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET relationship_type='subagent' WHERE id='hidden'`)
 	require.NoError(t, err)
 	valid, err := d.keptActivityChangesValid(ctx, revision, []string{"visible"}, []string{"visible"}, f, q)
 	require.NoError(t, err)
@@ -114,13 +114,13 @@ func TestActivityKeptHiddenRunEligibility(t *testing.T) {
 	q.Partial = false
 	assert.Equal(t, 1, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
 	keptActivityBuild(t, d, f, q, false)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET parser_parent_session_id='visible' WHERE id='hidden'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET parser_parent_session_id='visible' WHERE id='hidden'`)
 	require.NoError(t, err)
 	changed := keptActivityBuild(t, d, f, q, true)
 	assert.Zero(t, changed.Report.InteractivePeak.Agents)
 	clearKeptActivity(d)
 	assert.Equal(t, changed, keptActivityBuild(t, d, f, q, true))
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET parser_parent_session_id=NULL WHERE id='hidden'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET parser_parent_session_id=NULL WHERE id='hidden'`)
 	require.NoError(t, err)
 	assert.Equal(t, 1, keptActivityBuild(t, d, f, q, true).Report.InteractivePeak.Agents)
 	keptActivityBuild(t, d, f, q, false)
@@ -580,7 +580,7 @@ func TestActivityReportKeptReadOnlyAndSwappedArchives(t *testing.T) {
 
 	next := testDBAtPath(t, filepath.Join(t.TempDir(), "next.db"), "next")
 	keptActivitySession(t, next, "replacement", "project-a", "2026-06-14")
-	_, err = next.getWriter().ExecContext(t.Context(), `
+	_, err = next.Writer().ExecContext(t.Context(), `
 		UPDATE archive_metadata SET value = ? WHERE key = ?`,
 		databaseID, archiveMetadataDatabaseIDKey)
 	require.NoError(t, err)

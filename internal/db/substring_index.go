@@ -192,7 +192,7 @@ func hasBuiltIndex(ctx context.Context, q recallQueryRower, stateKey, ready stri
 }
 
 // prepareToolSubstringIndex creates missing tables and resumes incomplete builds.
-func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, error) {
+func prepareToolSubstringIndex(ctx context.Context, w *WriteHandle) (bool, error) {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -341,7 +341,7 @@ func (b *toolSubstringBuilder) packRows(rows []toolSubstringRow) []string {
 // discoverToolSubstringBuilder runs discovery for a repair that has no builder,
 // because a queued repair can follow a discovery that failed before it created
 // the index. It sets the builder only when discovery succeeds with work pending.
-func discoverToolSubstringBuilder(ctx context.Context, w *writerHandle, builder **toolSubstringBuilder) error {
+func discoverToolSubstringBuilder(ctx context.Context, w *WriteHandle, builder **toolSubstringBuilder) error {
 	if *builder != nil {
 		return nil
 	}
@@ -353,7 +353,7 @@ func discoverToolSubstringBuilder(ctx context.Context, w *writerHandle, builder 
 }
 
 // repairToolSubstringBatch builds one batch, reusing an earlier discovery.
-func repairToolSubstringBatch(ctx context.Context, w *writerHandle, builder **toolSubstringBuilder) (bool, error) {
+func repairToolSubstringBatch(ctx context.Context, w *WriteHandle, builder **toolSubstringBuilder) (bool, error) {
 	if err := discoverToolSubstringBuilder(ctx, w, builder); err != nil || *builder == nil {
 		return err == nil, err
 	}
@@ -369,7 +369,7 @@ type toolSubstringCursor struct {
 // The session title index builds first, one batch per call.
 // The builder carries packing scratch space and FTS5 config state across the
 // batches of one build.
-func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *toolSubstringBuilder) (bool, error) {
+func buildToolSubstringBatch(ctx context.Context, w *WriteHandle, builder *toolSubstringBuilder) (bool, error) {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -621,7 +621,7 @@ func setToolSubstringFTSConfigTx(ctx context.Context, tx *sql.Tx, index string, 
 // lacks it, after column migrations have added thinking_text. The build reads
 // every message body, so a large archive waits for it on the first writable
 // open after an upgrade. Builds without FTS5 keep scanning bodies.
-func ensureSubstringIndex(ctx context.Context, w *writerHandle, progress OpenProgressFunc, deferBuild bool) (bool, error) {
+func ensureSubstringIndex(ctx context.Context, w *WriteHandle, progress OpenProgressFunc, deferBuild bool) (bool, error) {
 	var available, exists, unfinished bool
 	if err := w.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name = 'fts5'),
@@ -657,7 +657,7 @@ func ensureSubstringIndex(ctx context.Context, w *writerHandle, progress OpenPro
 
 // rebuildSubstringIndex replaces the index, its triggers, and its contents in
 // one transaction, so readers see either no index or a complete one.
-func rebuildSubstringIndex(ctx context.Context, w *writerHandle) error {
+func rebuildSubstringIndex(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -680,7 +680,7 @@ func rebuildSubstringIndex(ctx context.Context, w *writerHandle) error {
 // temporary names, and gives it its real name once no message is left. Each
 // batch is one short transaction, so other writes wait for a batch and not for
 // the whole build. A stopped build continues after the last batch.
-func buildSubstringIndexBatch(ctx context.Context, w *writerHandle) (done bool, err error) {
+func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, err error) {
 	if missing, err := ensureSubstringIndex(ctx, w, nil, true); err != nil || !missing {
 		return err == nil, err
 	}
@@ -1288,7 +1288,7 @@ func (db *DB) termsIndexQueries(ctx context.Context, q recallQueryRower, f Conte
 
 // ToolIndexReady reports whether the tool text index is built and readable.
 func (db *DB) ToolIndexReady(ctx context.Context) bool {
-	return hasToolSubstringIndex(ctx, db.getReader())
+	return hasToolSubstringIndex(ctx, db.Reader())
 }
 
 // importWriterCacheKiB and importWALAutocheckpointPages apply to the writer
@@ -1309,9 +1309,9 @@ const (
 // text meanwhile. Call ResumeImportIndexes after the import. A killed import
 // needs no cleanup: the next daemon start finds the indexes missing.
 func (db *DB) SuspendImportIndexes(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	w := db.getWriter()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	w := db.Writer()
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1352,9 +1352,9 @@ func (db *DB) ResumeImportIndexes(ctx context.Context) error {
 	db.searchIndexRepairPending.Store(true)
 	db.signalSearchRepair()
 	err := func() error {
-		db.mu.Lock()
-		defer db.mu.Unlock()
-		return setImportWriterLimits(ctx, db.getWriter(), -sqliteCacheSizeKiB, defaultWALAutocheckpoint)
+		db.Mu.Lock()
+		defer db.Mu.Unlock()
+		return setImportWriterLimits(ctx, db.Writer(), -sqliteCacheSizeKiB, defaultWALAutocheckpoint)
 	}()
 	if errors.Is(err, ErrWriterClosed) {
 		err = nil // A reopened writer has the usual limits.
@@ -1362,7 +1362,7 @@ func (db *DB) ResumeImportIndexes(ctx context.Context) error {
 	return errors.Join(err, db.QueueToolIndexRepair(ctx))
 }
 
-func setImportWriterLimits(ctx context.Context, w *writerHandle, cacheKiB, checkpointPages int) error {
+func setImportWriterLimits(ctx context.Context, w *WriteHandle, cacheKiB, checkpointPages int) error {
 	for _, pragma := range []string{
 		fmt.Sprintf("PRAGMA cache_size = %d", -cacheKiB),
 		fmt.Sprintf("PRAGMA wal_autocheckpoint = %d", checkpointPages),

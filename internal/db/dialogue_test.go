@@ -21,7 +21,7 @@ func TestDialogueFTSUpgradePreservesMessages(t *testing.T) {
 	d := testDBAtPath(t, path, "source")
 	insertSession(t, d, "legacy", "project", func(s *Session) { s.Agent = "pi"; s.UserMessageCount = 2 })
 	require.NoError(t, d.DropFTS(t.Context()))
-	_, err := d.getWriter().Exec(t.Context(), fmt.Sprintf(`DROP VIEW message_search_content;
+	_, err := d.Writer().Exec(t.Context(), fmt.Sprintf(`DROP VIEW message_search_content;
  DROP TRIGGER IF EXISTS trg_messages_search_dialogue;
  ALTER TABLE messages DROP COLUMN dialogue_text;
  WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < %d)
@@ -35,7 +35,7 @@ func TestDialogueFTSUpgradePreservesMessages(t *testing.T) {
  PRAGMA user_version=%d; UPDATE sessions SET data_version=%d;`, total, needle, needle, CurrentDataVersion()-1, CurrentDataVersion()-1))
 	require.NoError(t, err)
 	var beforeID int64
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT id FROM messages WHERE session_id = 'legacy' AND ordinal = ?", needle).Scan(&beforeID))
 	require.NoError(t, d.Close())
 
@@ -91,18 +91,18 @@ END`,
 			d := testDB(t)
 			seedSearchSession(t, d, "version", "proj", nil)
 			insertMessages(t, d, Message{SessionID: "version", Role: "user", Content: "needle"})
-			_, err := d.getWriter().Exec(t.Context(), "UPDATE stats SET value = ? WHERE key = ?", tc.marker, searchCorpusVersionStatsKey)
+			_, err := d.Writer().Exec(t.Context(), "UPDATE stats SET value = ? WHERE key = ?", tc.marker, searchCorpusVersionStatsKey)
 			require.NoError(t, err)
 			if tc.trigger != "" {
-				_, err := d.getWriter().Exec(t.Context(), "DROP TRIGGER messages_au;"+tc.trigger)
+				_, err := d.Writer().Exec(t.Context(), "DROP TRIGGER messages_au;"+tc.trigger)
 				require.NoError(t, err)
 			}
-			needsRepair, err := refreshDialogueFTS(t.Context(), d.getWriter())
+			needsRepair, err := refreshDialogueFTS(t.Context(), d.Writer())
 			require.NoError(t, err)
 			assert.Equal(t, tc.rebuild, needsRepair)
 			if tc.trigger != "" {
 				var triggerAfter string
-				require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT sql FROM sqlite_master WHERE name = 'messages_au'").Scan(&triggerAfter))
+				require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT sql FROM sqlite_master WHERE name = 'messages_au'").Scan(&triggerAfter))
 				if tc.marker == searchCorpusVersion {
 					assert.Contains(t, triggerAfter, "WHEN", "upgrade the current corpus's trigger")
 				} else {
@@ -111,7 +111,7 @@ END`,
 			}
 			if !tc.rebuild {
 				var marker string
-				require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", searchCorpusVersionStatsKey).Scan(&marker))
+				require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", searchCorpusVersionStatsKey).Scan(&marker))
 				assert.Equal(t, tc.marker, marker)
 			}
 		})
@@ -124,42 +124,42 @@ func TestDialogueFTSRefreshImageText(t *testing.T) {
 	seedSearchSession(t, d, "version", "proj", nil)
 	insertMessages(t, d, Message{SessionID: "version", Role: "user", Content: "existingneedle"})
 	var err error
-	_, err = d.getWriter().Exec(t.Context(), `DROP TRIGGER image_text_ai; DROP TRIGGER image_text_ad; DROP TRIGGER image_text_au;
+	_, err = d.Writer().Exec(t.Context(), `DROP TRIGGER image_text_ai; DROP TRIGGER image_text_ad; DROP TRIGGER image_text_au;
  DROP VIEW message_search_content;
  CREATE VIEW message_search_content AS SELECT id, session_id, content AS rendered, COALESCE(dialogue_text, content) AS content FROM messages;`)
 	require.NoError(t, err)
-	needsRepair, err := refreshDialogueFTS(t.Context(), d.getWriter())
+	needsRepair, err := refreshDialogueFTS(t.Context(), d.Writer())
 	require.NoError(t, err)
 	require.False(t, needsRepair)
-	_, err = d.getWriter().Exec(t.Context(), `INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text) VALUES(-1,'hash','processor','provider','model','revision','oldneedle')`)
+	_, err = d.Writer().Exec(t.Context(), `INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text) VALUES(-1,'hash','processor','provider','model','revision','oldneedle')`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `UPDATE image_text_cache SET text='newneedle' WHERE id=-1`)
+	_, err = d.Writer().Exec(t.Context(), `UPDATE image_text_cache SET text='newneedle' WHERE id=-1`)
 	require.NoError(t, err)
 	for _, item := range []struct {
 		term  string
 		count int
 	}{{"oldneedle", 0}, {"newneedle", 1}, {"existingneedle", 1}} {
 		var count int
-		require.NoError(t, d.getReader().QueryRow(t.Context(), `SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?`, item.term).Scan(&count))
+		require.NoError(t, d.Reader().QueryRow(t.Context(), `SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?`, item.term).Scan(&count))
 		require.Equal(t, item.count, count, item.term)
 	}
-	_, err = d.getWriter().Exec(t.Context(), `INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1)`)
+	_, err = d.Writer().Exec(t.Context(), `INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1)`)
 	require.NoError(t, err)
 }
 
 func TestDropFTSInterruptedKeepsIndexConsistent(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	_, err := d.getWriter().Exec(t.Context(), `CREATE TRIGGER stats_fail BEFORE DELETE ON stats
+	_, err := d.Writer().Exec(t.Context(), `CREATE TRIGGER stats_fail BEFORE DELETE ON stats
  BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
 	require.NoError(t, err)
 	require.Error(t, d.DropFTS(t.Context()))
 
 	var objects, marker int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('messages_fts', 'messages_ai', 'messages_ad', 'messages_au')`,
 	).Scan(&objects))
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		"SELECT COUNT(*) FROM stats WHERE key = ?", searchCorpusVersionStatsKey,
 	).Scan(&marker))
 	assert.Equal(t, 4, objects)
@@ -242,7 +242,7 @@ func TestDialogueFTSTriggerSync(t *testing.T) {
 					messages[1].HasOutputTokens = true
 					require.NoError(t, d.ReplaceSessionMessages(t.Context(), "search", messages))
 					before := totalWriterChanges(t, d)
-					_, err := d.getWriter().Exec(t.Context(), `UPDATE messages
+					_, err := d.Writer().Exec(t.Context(), `UPDATE messages
 SET content = content, dialogue_text = dialogue_text, output_tokens = output_tokens
 WHERE session_id = 'search' AND ordinal = 1`)
 					require.NoError(t, err)
@@ -259,10 +259,10 @@ WHERE session_id = 'search' AND ordinal = 1`)
 				case "delete":
 					require.NoError(t, d.ReplaceSessionMessages(t.Context(), "search", nil))
 				}
-				_, err := d.getWriter().Exec(t.Context(), "INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1)")
+				_, err := d.Writer().Exec(t.Context(), "INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1)")
 				require.NoError(t, err, phase)
 				if tc.name == "cjk" {
-					_, err := d.getWriter().Exec(t.Context(), "INSERT INTO messages_cjk_fts(messages_cjk_fts, rank) VALUES('integrity-check', 1)")
+					_, err := d.Writer().Exec(t.Context(), "INSERT INTO messages_cjk_fts(messages_cjk_fts, rank) VALUES('integrity-check', 1)")
 					require.NoError(t, err, phase)
 				}
 				for _, term := range terms {
@@ -296,7 +296,7 @@ func TestProjectionOnlyReparsePreservesTranscriptFreshness(t *testing.T) {
 	insertSession(t, d, "projection", "project")
 	messages := []Message{{SessionID: "projection", Role: "assistant", Content: "Answer [Thinking] reasoning"}}
 	insertMessages(t, d, messages...)
-	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET
+	_, err := d.Writer().Exec(t.Context(), `UPDATE sessions SET
 		secrets_rules_version = 'secrets-current', friction_rules_version = 'friction-current',
 		local_modified_at = '2026-05-01T10:00:00Z' WHERE id = 'projection'`)
 	require.NoError(t, err)
@@ -317,7 +317,7 @@ func TestProjectionOnlyReparsePreservesTranscriptFreshness(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, before.TranscriptRevision, after.TranscriptRevision)
 		var secretVersion, frictionVersion, modified string
-		require.NoError(t, d.getReader().QueryRow(t.Context(), `SELECT secrets_rules_version,
+		require.NoError(t, d.Reader().QueryRow(t.Context(), `SELECT secrets_rules_version,
 			friction_rules_version, local_modified_at FROM sessions WHERE id = 'projection'`).Scan(&secretVersion, &frictionVersion, &modified))
 		assert.Equal(t, "secrets-current", secretVersion)
 		assert.Equal(t, "friction-current", frictionVersion)
@@ -336,7 +336,7 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 				require.NoError(t, d.DropFTS(t.Context()))
 			}
 			if state == "stale" {
-				_, err := d.getWriter().Exec(t.Context(), `DROP TRIGGER messages_ai; DROP TRIGGER messages_ad; DROP TRIGGER messages_au; DROP TABLE messages_fts;
+				_, err := d.Writer().Exec(t.Context(), `DROP TRIGGER messages_ai; DROP TRIGGER messages_ad; DROP TRIGGER messages_au; DROP TABLE messages_fts;
  CREATE VIRTUAL TABLE messages_fts USING fts5(content, content='messages', content_rowid='id');
  UPDATE stats SET value='0' WHERE key='message_search_corpus_version'`)
 				require.NoError(t, err)
@@ -357,9 +357,9 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 				assert.Equal(t, "session", page.Matches[0].SessionID)
 			}
 			var tokenBefore, tokenAfter string
-			require.NoError(t, d.getReader().QueryRow(t.Context(), `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&tokenBefore))
+			require.NoError(t, d.Reader().QueryRow(t.Context(), `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&tokenBefore))
 			require.NoError(t, d.RepairMessageFTS(t.Context()))
-			require.NoError(t, d.getReader().QueryRow(t.Context(), `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&tokenAfter))
+			require.NoError(t, d.Reader().QueryRow(t.Context(), `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&tokenAfter))
 			if state == "current" {
 				assert.Equal(t, tokenBefore, tokenAfter)
 			}
@@ -383,9 +383,9 @@ func TestRepairMessageFTSInvalidatesSavedSearchPage(t *testing.T) {
 		page, err := d.Search(t.Context(), SearchFilter{Query: "needle"})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
-		require.NoError(t, prepareMessageFTSRepair(t.Context(), d.getWriter()))
+		require.NoError(t, prepareMessageFTSRepair(t.Context(), d.Writer()))
 		d.messageFTSRepairPending.Store(true)
-		_, err = d.getWriter().Exec(t.Context(), `UPDATE messages SET content='other' WHERE session_id='session'`)
+		_, err = d.Writer().Exec(t.Context(), `UPDATE messages SET content='other' WHERE session_id='session'`)
 		require.NoError(t, err)
 		require.NoError(t, d.RepairMessageFTS(t.Context()))
 		page, err = d.Search(t.Context(), SearchFilter{Query: "needle"})
@@ -398,14 +398,14 @@ func TestRepairMessageFTSInvalidatesSavedSearchPage(t *testing.T) {
 		seedSearchSession(t, d, "second", "project", nil)
 		insertMessages(t, d, Message{SessionID: "first", Role: "user", Content: "needle"})
 		insertMessages(t, d, Message{SessionID: "second", Role: "user", Content: "needle"})
-		_, err := d.getWriter().Exec(t.Context(), `INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
+		_, err := d.Writer().Exec(t.Context(), `INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
  SELECT 'delete', id, content, COALESCE(dialogue_text, content) FROM messages WHERE session_id='second'`)
 		require.NoError(t, err)
 		filter := SearchFilter{Query: "needle"}
 		page, err := d.Search(t.Context(), filter)
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
-		require.NoError(t, prepareMessageFTSRepair(t.Context(), d.getWriter()))
+		require.NoError(t, prepareMessageFTSRepair(t.Context(), d.Writer()))
 		d.messageFTSRepairPending.Store(true)
 		require.NoError(t, d.CloseWriter())
 		worker, err := Open(t.Context(), d.Path())
@@ -448,7 +448,7 @@ func TestPromptImageFTSUpgrade(t *testing.T) {
 	insertSession(t, d, "legacy", "project")
 	content := "![image](asset://uniqueimagehash.png)\n\ntypedpromptword"
 	insertMessages(t, d, Message{SessionID: "legacy", Role: "user", Content: content, DialogueText: new("typedpromptword")})
-	_, err := d.getWriter().Exec(t.Context(), `DROP TRIGGER messages_ai; DROP TRIGGER messages_ad; DROP TRIGGER messages_au;
+	_, err := d.Writer().Exec(t.Context(), `DROP TRIGGER messages_ai; DROP TRIGGER messages_ad; DROP TRIGGER messages_au;
  DROP VIEW message_search_content;
  CREATE VIEW message_search_content AS SELECT id, session_id, content AS rendered, COALESCE(dialogue_text, content) AS content FROM messages
  UNION ALL SELECT id, NULL, text, '' FROM image_text_cache;
@@ -462,7 +462,7 @@ func TestPromptImageFTSUpgrade(t *testing.T) {
 	page, err := d.Search(t.Context(), SearchFilter{Query: "uniqueimagehash"})
 	require.NoError(t, err)
 	assert.Empty(t, page.Results)
-	_, err = d.getWriter().Exec(t.Context(), `UPDATE messages SET content = content || ' changed' WHERE session_id='legacy';
+	_, err = d.Writer().Exec(t.Context(), `UPDATE messages SET content = content || ' changed' WHERE session_id='legacy';
  INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1)`)
 	require.NoError(t, err)
 	page, err = d.Search(t.Context(), SearchFilter{Query: "typedpromptword"})
@@ -481,16 +481,16 @@ func TestDialogueDedupePreservesOlderFTSTrigger(t *testing.T) {
  INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
  INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, new.content, COALESCE(new.dialogue_text, new.content));
  END`
-	_, err := d.getWriter().Exec(t.Context(), `DROP TRIGGER messages_au; DROP VIEW message_search_content;
+	_, err := d.Writer().Exec(t.Context(), `DROP TRIGGER messages_au; DROP VIEW message_search_content;
  CREATE VIEW message_search_content AS SELECT id, session_id, content AS rendered, COALESCE(dialogue_text, content) AS content FROM messages
  UNION ALL SELECT id, NULL, text, '' FROM image_text_cache;
  INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
  INSERT INTO stats(key, value) VALUES('dialogue_dedupe_cursor', 0);`+oldTrigger)
 	require.NoError(t, err)
-	done, err := dedupeDialogueBatchLocked(t.Context(), d.getWriter())
+	done, err := dedupeDialogueBatchLocked(t.Context(), d.Writer())
 	require.NoError(t, err)
 	require.True(t, done)
-	_, err = d.getWriter().Exec(t.Context(), `UPDATE messages SET content = 'updated prompt' WHERE session_id='legacy';
+	_, err = d.Writer().Exec(t.Context(), `UPDATE messages SET content = 'updated prompt' WHERE session_id='legacy';
  INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1);`)
 	require.NoError(t, err)
 }

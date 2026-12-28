@@ -92,7 +92,7 @@ func BenchmarkSignalsFrustration(b *testing.B) {
 func seedTrendsSessions(b *testing.B, d *DB, prefix string, n int, baseDay string, spanDays int, body string) {
 	b.Helper()
 	ctx := b.Context()
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
 		WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ? - 1)
 		INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, started_at, ended_at)
 		SELECT printf('%s-%06d', ?, n), 'bench', 'local', 'claude', 10, 5,
@@ -100,7 +100,7 @@ func seedTrendsSessions(b *testing.B, d *DB, prefix string, n int, baseDay strin
 			strftime('%Y-%m-%dT12:10:00Z', ?, printf('-%d days', n % ?))
 		FROM seq`, n, prefix, baseDay, spanDays, baseDay, spanDays)
 	require.NoError(b, err)
-	_, err = d.getWriter().ExecContext(ctx, `
+	_, err = d.Writer().ExecContext(ctx, `
 		WITH RECURSIVE o(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM o WHERE k < 9)
 		INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length)
 		SELECT s.id, o.k, CASE WHEN o.k % 2 = 0 THEN 'user' ELSE 'assistant' END, ?,
@@ -125,11 +125,11 @@ func BenchmarkGetTrendsTermsOutOfRangeHistory(b *testing.B) {
 						case "sessions", "untimestamped":
 							seedTrendsSessions(b, d, "old", old, "2026-09-15", 700, body)
 							if axis == "untimestamped" {
-								_, err := d.getWriter().ExecContext(ctx, "UPDATE messages SET timestamp = NULL WHERE session_id LIKE 'old-%'")
+								_, err := d.Writer().ExecContext(ctx, "UPDATE messages SET timestamp = NULL WHERE session_id LIKE 'old-%'")
 								require.NoError(b, err)
 							}
 						case "resumed":
-							_, err := d.getWriter().ExecContext(ctx, `
+							_, err := d.Writer().ExecContext(ctx, `
 								WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ? - 1)
 								INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length)
 								SELECT 'recent-000000', n + 10, CASE WHEN n % 2 = 0 THEN 'user' ELSE 'assistant' END,
@@ -137,7 +137,7 @@ func BenchmarkGetTrendsTermsOutOfRangeHistory(b *testing.B) {
 							require.NoError(b, err)
 						}
 					}
-					_, err := d.getWriter().ExecContext(ctx, "UPDATE messages SET model = 'gpt-4o' WHERE role = 'assistant'")
+					_, err := d.Writer().ExecContext(ctx, "UPDATE messages SET model = 'gpt-4o' WHERE role = 'assistant'")
 					require.NoError(b, err)
 					terms, err := ParseTrendTerms([]string{"load bearing | load-bearing", "seam", "blast radius"})
 					require.NoError(b, err)
@@ -196,7 +196,7 @@ func BenchmarkAnalyticsDateWindow(b *testing.B) {
 // Out-of-order syncs can place recent and old sessions on the same table pages.
 func shuffleAnalyticsSessions(b *testing.B, d *DB) {
 	b.Helper()
-	_, err := d.getWriter().ExecContext(b.Context(), `
+	_, err := d.Writer().ExecContext(b.Context(), `
 		WITH shuffled AS MATERIALIZED (
 			SELECT rowid AS old, -row_number() OVER (ORDER BY random()) AS shuffled FROM sessions
 		)
@@ -237,7 +237,7 @@ func seedToolHistoryBenchmark(b *testing.B) *DB {
 		FROM messages m WHERE m.has_tool_use = 1`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(b.Context(), stmt)
+		_, err := d.Writer().Exec(b.Context(), stmt)
 		require.NoError(b, err)
 	}
 	return d

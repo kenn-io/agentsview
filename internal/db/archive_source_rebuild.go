@@ -9,9 +9,9 @@ import (
 // CopyAttachedArchiveStateFrom supplies identity and completion state before
 // replacement sessions are parsed and reserves ownership until rows are restored.
 func (d *DB) CopyAttachedArchiveStateFrom(ctx context.Context, source string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	conn, err := d.getWriter().Conn(ctx)
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	conn, err := d.Writer().Conn(ctx)
 	if err != nil {
 		return err
 	}
@@ -87,7 +87,7 @@ func copyAttachedArchiveStateTx(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (d *DB) AttachedArchiveIDPrefixes(ctx context.Context) ([]string, error) {
-	rows, err := d.getReader().QueryContext(ctx, `SELECT device_id FROM archive_source_bindings GROUP BY device_id ORDER BY device_id`)
+	rows, err := d.Reader().QueryContext(ctx, `SELECT device_id FROM archive_source_bindings GROUP BY device_id ORDER BY device_id`)
 	if err != nil {
 		return nil, err
 	}

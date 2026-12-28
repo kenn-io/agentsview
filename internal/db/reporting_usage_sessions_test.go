@@ -32,7 +32,7 @@ func TestReportingUsageSessionsFromMatchesUsageTimestamps(t *testing.T) {
 		{"event-no-model", inRange},
 	}
 	for _, s := range sessions {
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			`INSERT INTO sessions(id, project, started_at, message_count) VALUES (?, 'p', ?, 1)`,
 			s.id, s.startedAt)
 		require.NoError(t, err)
@@ -52,7 +52,7 @@ func TestReportingUsageSessionsFromMatchesUsageTimestamps(t *testing.T) {
 		{"msg-no-usage", inRange, "model-a", ""},
 		{"msg-deleted", inRange, "model-a", usage},
 	} {
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			`INSERT INTO messages(session_id, ordinal, role, content, timestamp, model, token_usage)
 			 VALUES (?, 0, 'assistant', 'x', ?, ?, ?)`,
 			m.sessionID, m.timestamp, m.model, m.usage)
@@ -68,17 +68,17 @@ func TestReportingUsageSessionsFromMatchesUsageTimestamps(t *testing.T) {
 		{"event-empty", "", "model-a"},
 		{"event-no-model", inRange, ""},
 	} {
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			`INSERT INTO usage_events(session_id, source, model, occurred_at, input_tokens)
 			 VALUES (?, 'test', ?, ?, 1)`,
 			e.sessionID, e.model, e.occurredAt)
 		require.NoError(t, err)
 	}
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE sessions SET deleted_at = ? WHERE id = 'msg-deleted'`, inRange)
 	require.NoError(t, err)
 
-	tx, err := d.getReader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	metas, ids, err := d.reportingUsageSessionsFrom(
@@ -105,7 +105,7 @@ func TestFreshArchiveSupportsBoundedUsageReads(t *testing.T) {
 		OccurredAt: "2026-06-10T12:00:00Z",
 	}}))
 
-	tx, err := d.getReader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err)
 	_, ids, err := d.reportingUsageSessionsFrom(
 		t.Context(), tx, "2026-06-10T00:00:00Z", "2026-06-10T23:59:59Z")

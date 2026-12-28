@@ -39,7 +39,7 @@ func TestStagedSessionHasStoredMessagesTx(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
-	tx, err := d.getWriter().BeginTx(t.Context(), nil)
+	tx, err := d.Writer().BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	has, err := stagedSessionHasStoredMessagesTx(t.Context(), tx, "s1")
 	require.NoError(t, err)
@@ -50,7 +50,7 @@ func TestStagedSessionHasStoredMessagesTx(t *testing.T) {
 		SessionID: "s1", Ordinal: 0, Role: "user", Content: "hi",
 	})
 
-	tx, err = d.getWriter().BeginTx(t.Context(), nil)
+	tx, err = d.Writer().BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	has, err = stagedSessionHasStoredMessagesTx(t.Context(), tx, "s1")
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestStagedSessionContentDigestIncludesReasoningEffort(t *testing.T) {
 		Model: "model", ReasoningEffort: "high",
 	})
 
-	tx, err := d.getWriter().BeginTx(t.Context(), nil)
+	tx, err := d.Writer().BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
 
@@ -235,7 +235,7 @@ func TestReplaceSessionContentStagedAttachLifecycle(t *testing.T) {
 
 	// The writer connection must be clean after each publish: a leftover
 	// codex_staging attachment is what made the second publish fail.
-	rows, err := database.getWriter().Query(t.Context(), "PRAGMA database_list")
+	rows, err := database.Writer().Query(t.Context(), "PRAGMA database_list")
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
@@ -359,7 +359,7 @@ func TestReplaceSessionContentStagedIdenticalPublishRefreshesDerivedState(
 	firstRevision := *first.TranscriptRevision
 
 	var firstMessageID, firstCallID, firstEventID int64
-	require.NoError(t, database.getReader().QueryRow(t.Context(), `
+	require.NoError(t, database.Reader().QueryRow(t.Context(), `
 		SELECT m.id, tc.id, tre.id
 		FROM messages m
 		JOIN tool_calls tc ON tc.message_id = m.id
@@ -372,14 +372,14 @@ func TestReplaceSessionContentStagedIdenticalPublishRefreshesDerivedState(
 
 	// Simulate metadata-only drift and stale post-processing while preserving
 	// the normalized transcript and its revision.
-	_, err = database.getWriter().Exec(t.Context(), `
+	_, err = database.Writer().Exec(t.Context(), `
 		UPDATE sessions
 		SET outcome = 'stale', quality_signal_version = 0,
 		    secrets_rules_version = 'stale-rules',
 		    last_write_incremental = 1, is_automated = 0
 		WHERE id = ?`, sessionID)
 	require.NoError(t, err)
-	_, err = database.getWriter().Exec(t.Context(), `
+	_, err = database.Writer().Exec(t.Context(), `
 		INSERT INTO secret_findings (
 			session_id, rule_name, confidence, location_kind,
 			message_ordinal, match_start, match_end, match_index,
@@ -406,7 +406,7 @@ func TestReplaceSessionContentStagedIdenticalPublishRefreshesDerivedState(
 		"unchanged staged publish must clear the incremental marker")
 
 	var messageID, callID, eventID int64
-	require.NoError(t, database.getReader().QueryRow(t.Context(), `
+	require.NoError(t, database.Reader().QueryRow(t.Context(), `
 		SELECT m.id, tc.id, tre.id
 		FROM messages m
 		JOIN tool_calls tc ON tc.message_id = m.id
@@ -421,7 +421,7 @@ func TestReplaceSessionContentStagedIdenticalPublishRefreshesDerivedState(
 	require.Equal(t, firstEventID, eventID)
 
 	var findingName, findingRules string
-	require.NoError(t, database.getReader().QueryRow(t.Context(), `
+	require.NoError(t, database.Reader().QueryRow(t.Context(), `
 		SELECT rule_name, rules_version FROM secret_findings
 		WHERE session_id = ?`, sessionID,
 	).Scan(&findingName, &findingRules))
@@ -550,7 +550,7 @@ func TestReplaceSessionContentStagedRollbackDetaches(t *testing.T) {
 	require.Error(t, err)
 
 	// The aborted publish must have detached the staging schema.
-	rows, err := database.getWriter().Query(t.Context(), "PRAGMA database_list")
+	rows, err := database.Writer().Query(t.Context(), "PRAGMA database_list")
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {

@@ -157,7 +157,7 @@ func (db *DB) deleteChurnedConversationBatch(ctx context.Context, generation str
 }
 
 func (db *DB) readConversationChurnState(ctx context.Context) (state conversationChurnScan, generation string, head int64, err error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return
 	}
@@ -196,7 +196,7 @@ func (db *DB) scanConversationChurnPage(ctx context.Context, after, head int64) 
 		return nil, 0, err
 	}
 	defer release()
-	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, removed, revision FROM conversation_messages
+	rows, err := db.Reader().QueryContext(ctx, `SELECT session_id, removed, revision FROM conversation_messages
 	 WHERE revision > ? AND revision <= ? ORDER BY revision LIMIT ?`, after, head, conversationChurnPage)
 	if err != nil {
 		return nil, 0, err
@@ -232,7 +232,7 @@ func (db *DB) conversationChurnEligible(ctx context.Context, session string, hea
 	}
 	defer release()
 	var live, removed int64
-	err = db.getReader().QueryRowContext(ctx, `SELECT COALESCE(SUM(removed = 0), 0),
+	err = db.Reader().QueryRowContext(ctx, `SELECT COALESCE(SUM(removed = 0), 0),
 	 COALESCE(SUM(removed = 1 AND source_id = '' AND revision <= ?), 0)
 	 FROM conversation_messages WHERE session_id = ?`, head, session).Scan(&live, &removed)
 	if err != nil {

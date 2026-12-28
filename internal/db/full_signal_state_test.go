@@ -35,7 +35,7 @@ func TestFullContentCommitsSignalStateOnce(t *testing.T) {
 				}
 			}
 			commits := 0
-			conn, err := d.getWriter().Conn(t.Context())
+			conn, err := d.Writer().Conn(t.Context())
 			require.NoError(t, err)
 			require.NoError(t, conn.Raw(func(raw any) error {
 				raw.(*sqlite3.SQLiteConn).RegisterCommitHook(func() int { commits++; return 0 })
@@ -43,7 +43,7 @@ func TestFullContentCommitsSignalStateOnce(t *testing.T) {
 			}))
 			require.NoError(t, conn.Close())
 			t.Cleanup(func() {
-				conn, err := d.getWriter().Conn(context.WithoutCancel(t.Context()))
+				conn, err := d.Writer().Conn(context.WithoutCancel(t.Context()))
 				require.NoError(t, err)
 				require.NoError(t, conn.Raw(func(raw any) error { raw.(*sqlite3.SQLiteConn).RegisterCommitHook(nil); return nil }))
 				require.NoError(t, conn.Close())
@@ -63,7 +63,7 @@ func TestFullContentCommitsSignalStateOnce(t *testing.T) {
 				assert.Equal(t, []byte(content+"-state"), state.State)
 			}
 			// A failed seed must roll back the content too.
-			_, err = d.getWriter().Exec(t.Context(), `CREATE TRIGGER reject_signal_seed BEFORE INSERT ON session_signal_state BEGIN SELECT RAISE(ABORT, 'reject seed'); END`)
+			_, err = d.Writer().Exec(t.Context(), `CREATE TRIGGER reject_signal_seed BEFORE INSERT ON session_signal_state BEGIN SELECT RAISE(ABORT, 'reject seed'); END`)
 			require.NoError(t, err)
 			msgs[0].Content = "must roll back"
 			if mode == "bulk" {

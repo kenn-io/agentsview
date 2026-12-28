@@ -212,7 +212,7 @@ func (db *DB) usageMessagesForStorage(ctx context.Context, messages []Message) [
 		return messages
 	}
 	var agent string
-	err := db.getReader().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, messages[0].SessionID).Scan(&agent)
+	err := db.Reader().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, messages[0].SessionID).Scan(&agent)
 	// Preserve attribution if the session cannot yet be read; the write still
 	// validates its context and session in its own transaction.
 	return usageOnlyMessages(messages, agent, err != nil)

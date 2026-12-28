@@ -583,7 +583,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	return refreshSessionBranchPushesTx(tx, sessionID, calls)
 }
 
-func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) error {
+func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -780,7 +780,7 @@ func retainTrailerProjectsTx(ctx context.Context, tx *sql.Tx, ids []string) erro
 }
 
 func (d *DB) TrailerRepositories(ctx context.Context) ([]TrailerRepository, error) {
-	rows, err := d.getReader().QueryContext(ctx, `SELECT DISTINCT machine,cwd FROM sessions WHERE cwd<>''`)
+	rows, err := d.Reader().QueryContext(ctx, `SELECT DISTINCT machine,cwd FROM sessions WHERE cwd<>''`)
 	if err != nil {
 		return nil, err
 	}
@@ -858,7 +858,7 @@ func sessionTrailerIdentities(id string) []string {
 }
 
 func (d *DB) SessionCommitLinks(ctx context.Context, id string) (*SessionCommitList, error) {
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -887,7 +887,7 @@ func (d *DB) CommitSessionLinks(ctx context.Context, shas []string, origin strin
 	if err != nil {
 		return nil, err
 	}
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -974,7 +974,7 @@ func (d *DB) SessionCommitLinkRows(ctx context.Context, id string) ([]CommitLink
 
 // SessionCommitLinkRowsBySession reads mirror links in one archive snapshot.
 func (d *DB) SessionCommitLinkRowsBySession(ctx context.Context, ids []string) (map[string][]CommitLinkRow, error) {
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -1011,7 +1011,7 @@ func (d *DB) SessionCommitLinkRowsBySession(ctx context.Context, ids []string) (
 func (d *DB) ListScopedCommitLinkRows(
 	ctx context.Context, projects, excludeProjects []string,
 ) (map[string][]CommitLinkRow, error) {
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -1038,7 +1038,7 @@ func (d *DB) ListScopedCommitLinkRows(
 
 // RetainedCommitLinkRows returns links whose sessions were permanently deleted.
 func (d *DB) RetainedCommitLinkRows(ctx context.Context) ([]CommitLinkRow, error) {
-	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}

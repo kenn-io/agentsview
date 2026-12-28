@@ -188,7 +188,7 @@ func checkArchiveSourceBindingTx(ctx context.Context, tx *sql.Tx, p ArchiveSourc
 
 func (d *DB) ArchiveAttachmentStatus(ctx context.Context, key ArchiveAttachmentKey) (ArchiveAttachmentStatus, error) {
 	var result ArchiveAttachmentStatus
-	err := d.getReader().QueryRowContext(ctx, `SELECT archive_id,target,pending_count FROM archive_attachments
+	err := d.Reader().QueryRowContext(ctx, `SELECT archive_id,target,pending_count FROM archive_attachments
 		WHERE repository_id=? AND snapshot_id=?`, key.RepositoryID, key.SnapshotID).
 		Scan(&result.ArchiveID, &result.Target, &result.Pending)
 	return result, err
@@ -198,7 +198,7 @@ func (d *DB) PendingArchiveSources(ctx context.Context, key ArchiveAttachmentKey
 	if limit <= 0 || limit > 10000 {
 		return nil, errors.New("invalid pending archive source page size")
 	}
-	rows, err := d.getReader().QueryContext(ctx, `SELECT s.archive_id,s.device_id,s.root_id,s.source_key,b.manifest_id,s.target,s.last_error
+	rows, err := d.Reader().QueryContext(ctx, `SELECT s.archive_id,s.device_id,s.root_id,s.source_key,b.manifest_id,s.target,s.last_error
 		FROM archive_attachment_sources s JOIN archive_source_bindings b USING(archive_id,device_id,root_id,source_key)
 		WHERE s.repository_id=? AND s.snapshot_id=? AND s.completed_target!=s.target AND (s.root_id,s.source_key)>(?,?) ORDER BY s.root_id,s.source_key LIMIT ?`,
 		key.RepositoryID, key.SnapshotID, after.RootID, after.SourceKey, limit)
@@ -229,7 +229,7 @@ func archiveMembershipArgs(p ArchiveSourceProvenance) []any {
 // A rebuild can finish a source after the drainer selected its pending page.
 func (d *DB) ArchiveSourcePending(ctx context.Context, p ArchiveSourceProvenance, target string) (bool, error) {
 	var wanted, completed string
-	err := d.getReader().QueryRowContext(ctx, `SELECT target,completed_target FROM archive_attachment_sources WHERE `+archiveMembershipWhere,
+	err := d.Reader().QueryRowContext(ctx, `SELECT target,completed_target FROM archive_attachment_sources WHERE `+archiveMembershipWhere,
 		archiveMembershipArgs(p)...).Scan(&wanted, &completed)
 	if err != nil {
 		return false, err
@@ -248,7 +248,7 @@ func (d *DB) CompleteArchiveSource(ctx context.Context, p ArchiveSourceProvenanc
 // parsed. Restoring a member replaces the marker during that parse.
 func (d *DB) ArchiveSourceCompletion(ctx context.Context, p ArchiveSourceProvenance) (string, error) {
 	var completed string
-	err := d.getReader().QueryRowContext(ctx, `SELECT completed_target FROM archive_attachment_sources WHERE `+archiveMembershipWhere,
+	err := d.Reader().QueryRowContext(ctx, `SELECT completed_target FROM archive_attachment_sources WHERE `+archiveMembershipWhere,
 		archiveMembershipArgs(p)...).Scan(&completed)
 	return completed, err
 }
@@ -331,7 +331,7 @@ func (d *DB) RecordArchiveSourceError(ctx context.Context, p ArchiveSourceProven
 // session. No memberships means the session was not imported from an
 // attachment.
 func (d *DB) ArchiveSessionOwners(ctx context.Context, sessionID string) ([]ArchiveSessionProvenance, error) {
-	rows, err := d.getReader().QueryContext(ctx, `SELECT p.archive_id,p.device_id,p.root_id,p.source_key,p.manifest_id,p.native_session_id,
+	rows, err := d.Reader().QueryContext(ctx, `SELECT p.archive_id,p.device_id,p.root_id,p.source_key,p.manifest_id,p.native_session_id,
 		a.repository_id,a.snapshot_id FROM archive_session_provenance p
 		LEFT JOIN archive_attachment_sources a ON a.archive_id=p.archive_id AND a.device_id=p.device_id AND a.root_id=p.root_id AND a.source_key=p.source_key
 		WHERE p.session_id=? ORDER BY a.repository_id,a.snapshot_id`, sessionID)

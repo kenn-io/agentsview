@@ -11,7 +11,7 @@ func (db *DB) ActivityReportSourceProbe(
 	ctx context.Context,
 ) (activity.SourceProbe, error) {
 	var probe activity.SourceProbe
-	err := db.getReader().QueryRowContext(ctx, `SELECT
+	err := db.Reader().QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM sessions),
 		COALESCE((SELECT MAX(local_modified_at) FROM sessions), ''),
 		COALESCE((SELECT MAX(data_version) FROM sessions), 0),

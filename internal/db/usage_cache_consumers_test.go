@@ -99,7 +99,7 @@ func TestUsageCacheReaderChangesSourceGeneration(t *testing.T) {
 	got, err := reader.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
-	_, err = database.getWriter().Exec(t.Context(), `UPDATE messages SET token_usage='{"output_tokens":20}' WHERE session_id='rollup-race'`)
+	_, err = database.Writer().Exec(t.Context(), `UPDATE messages SET token_usage='{"output_tokens":20}' WHERE session_id='rollup-race'`)
 	require.NoError(t, err)
 	source.output = 20
 	source.databaseID = id + "|timeline-b"
@@ -320,7 +320,7 @@ func TestUsageWindowMemoPreparesOncePerPredicate(t *testing.T) {
 	t.Parallel()
 	database := openDailyUsageFixtureDB(t)
 	seedLiveWriteSession(t, database, "reported", "project", "2024-06-10T09:00:00Z", 0, 10)
-	_, err := database.getWriter().Exec(t.Context(), `UPDATE sessions SET user_message_count = 55296 WHERE id = 'reported'`)
+	_, err := database.Writer().Exec(t.Context(), `UPDATE sessions SET user_message_count = 55296 WHERE id = 'reported'`)
 	require.NoError(t, err)
 	var prepares atomic.Int32
 	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })

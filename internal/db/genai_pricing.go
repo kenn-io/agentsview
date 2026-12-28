@@ -155,7 +155,7 @@ func genAIPricingRow(
 func (db *DB) GetGenAIPricing(
 	ctx context.Context,
 ) (*GenAIPricingDocument, error) {
-	return getGenAIPricingFrom(ctx, db.getReader())
+	return getGenAIPricingFrom(ctx, db.Reader())
 }
 
 func getGenAIPricingFrom(
@@ -237,8 +237,8 @@ func (db *DB) writeGenAIPricing(
 	if err := db.lockWriterCtx(ctx); err != nil {
 		return err
 	}
-	defer db.mu.Unlock()
-	_, err := db.getWriter().ExecContext(ctx, `
+	defer db.Mu.Unlock()
+	_, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO genai_pricing
 			(singleton, version, source_ref, source, data_json, updated_at)
 		VALUES (1, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))

@@ -540,7 +540,7 @@ func (q signalTxQuery) MessageTokenUsageUpdated(ordinal int) bool {
 // persisted state token before folding a delta.
 func (db *DB) TranscriptRevision(ctx context.Context, sessionID string) (string, error) {
 	var rev string
-	if err := db.getReader().QueryRow(ctx,
+	if err := db.Reader().QueryRow(ctx,
 		`SELECT transcript_revision FROM sessions WHERE id = ?`,
 		sessionID,
 	).Scan(&rev); err != nil {
@@ -558,7 +558,7 @@ func (db *DB) TranscriptRevision(ctx context.Context, sessionID string) (string,
 // bumps the transcript revision, so only the pre-write value is meaningful.
 func (db *DB) SessionSecretsRulesVersion(ctx context.Context, sessionID string) (string, error) {
 	var ver string
-	if err := db.getReader().QueryRow(ctx,
+	if err := db.Reader().QueryRow(ctx,
 		`SELECT secrets_rules_version FROM sessions WHERE id = ?`,
 		sessionID,
 	).Scan(&ver); err != nil {
@@ -575,7 +575,7 @@ func (db *DB) GetSessionSignalState(ctx context.Context,
 	sessionID string,
 ) (SessionSignalState, bool, error) {
 	var st SessionSignalState
-	err := db.getReader().QueryRow(ctx, `
+	err := db.Reader().QueryRow(ctx, `
 		SELECT state, transcript_revision, signal_version
 		FROM session_signal_state WHERE session_id = ?`,
 		sessionID,
@@ -596,9 +596,9 @@ func (db *DB) GetSessionSignalState(ctx context.Context,
 // state row. Full recompute paths call it after their signal columns
 // commit so later incremental deltas can fold.
 func (db *DB) UpsertSessionSignalState(ctx context.Context, st SessionSignalState) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning signal state tx: %w", err)
 	}
@@ -621,9 +621,9 @@ func (db *DB) ReplaceSessionSignalsIfInputsMatch(ctx context.Context,
 	update SessionSignalUpdate,
 	state SessionSignalState,
 ) (bool, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning conditional signal recompute tx: %w", err)
 	}

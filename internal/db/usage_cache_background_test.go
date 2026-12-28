@@ -98,7 +98,7 @@ func TestUsageCacheBackfillPicksUpSourceChangedDuringPass(t *testing.T) {
 		if mutations.Add(1) != 1 {
 			return
 		}
-		_, updateErr := database.getWriter().Exec(t.Context(), `
+		_, updateErr := database.Writer().Exec(t.Context(), `
 			UPDATE messages SET token_usage = '{"input_tokens":9}'
 			WHERE session_id = 'moving-backfill';
 			UPDATE sessions SET transcript_revision = 'later'
@@ -155,12 +155,12 @@ func TestUsageCacheBackfillPublishesStableCoverageWhileNewestSessionChanges(
 	cache.rollup.observer.beforeEnsure = func() {
 		mutation := mutations.Add(1)
 		usage := fmt.Sprintf(`{"input_tokens":%d}`, 1+mutation)
-		_, updateErr := database.getWriter().Exec(t.Context(),
+		_, updateErr := database.Writer().Exec(t.Context(),
 			`UPDATE messages SET token_usage = ? WHERE session_id = ?`,
 			usage, newestID,
 		)
 		if updateErr == nil {
-			_, updateErr = database.getWriter().Exec(t.Context(),
+			_, updateErr = database.Writer().Exec(t.Context(),
 				`UPDATE sessions SET transcript_revision = ? WHERE id = ?`,
 				fmt.Sprintf("moving-%d", mutation), newestID,
 			)
@@ -396,7 +396,7 @@ func TestUsageMatchingCountDiscoversWritesAfterCompletedBackfill(t *testing.T) {
 	database := testDB(t)
 	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
-	_, err := database.getWriter().Exec(t.Context(), `
+	_, err := database.Writer().Exec(t.Context(), `
 		INSERT INTO sessions(id, project, machine, agent, started_at)
 		VALUES ('external-activity', 'project', 'machine', 'claude',
 		        '2026-08-12T10:00:00Z');

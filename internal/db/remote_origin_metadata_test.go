@@ -284,7 +284,7 @@ func TestApplyRemoteOriginMetadataRespectsOverridesUpdatesSyncMarkerAndMatchesAi
 	}, "aider-dir"))
 
 	var beforeMarker string
-	require.NoError(t, collector.getReader().QueryRowContext(ctx,
+	require.NoError(t, collector.Reader().QueryRowContext(ctx,
 		`SELECT sync_marker FROM sessions WHERE id = 'devbox~s1'`,
 	).Scan(&beforeMarker))
 
@@ -354,7 +354,7 @@ func TestApplyRemoteOriginMetadataRespectsOverridesUpdatesSyncMarkerAndMatchesAi
 	require.NoError(t, err)
 	assert.Equal(t, "main-repo", s1.Project)
 	var afterMarker string
-	require.NoError(t, collector.getReader().QueryRowContext(ctx,
+	require.NoError(t, collector.Reader().QueryRowContext(ctx,
 		`SELECT sync_marker FROM sessions WHERE id = 'devbox~s1'`,
 	).Scan(&afterMarker))
 	assert.NotEqual(t, beforeMarker, afterMarker)

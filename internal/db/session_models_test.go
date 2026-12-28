@@ -39,7 +39,7 @@ func TestSessionModelFilterUsageEventsAndChildren(t *testing.T) {
 		withModel("child-other", "other"),
 		withModel("usage-only", "listing-model"),
 	)
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`INSERT INTO usage_events(session_id, source, model, input_tokens)
 		 VALUES ('usage-only', 'session', 'actual-model', 5)`)
 	require.NoError(t, err)
@@ -94,7 +94,7 @@ func TestSessionModelsRequireEvidenceOfUse(t *testing.T) {
 	counted.TokenUsage = []byte(`{"input_tokens":1}`)
 	counted.Model = "user-counted"
 	insertMessages(t, d, reply, prev, prompt, syn, unk, named, counted)
-	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO usage_events(session_id,source,model,input_tokens,cost_microdollars)
+	_, err := d.Writer().Exec(t.Context(), `INSERT INTO usage_events(session_id,source,model,input_tokens,cost_microdollars)
 		VALUES ('cloud','session','`+usagefacts.UnknownModel+`',1,500000),
 			('cloud','session','unknown',1,500000),
 			('cloud','session','real-cloud',1,500000)`)
@@ -142,11 +142,11 @@ func TestSessionModelFilterSeeksDeferredModelIndex(t *testing.T) {
 		insertMessages(t, d, m)
 	}
 	require.NoError(t, d.RunDeferredMaintenance(t.Context()))
-	_, err := d.getWriter().Exec(t.Context(), "ANALYZE")
+	_, err := d.Writer().Exec(t.Context(), "ANALYZE")
 	require.NoError(t, err)
 
 	where, args := buildSessionFilter(SessionFilter{Model: "rare"})
-	rows, err := d.getWriter().Query(t.Context(),
+	rows, err := d.Writer().Query(t.Context(),
 		"EXPLAIN QUERY PLAN SELECT s.id FROM sessions s WHERE "+where, args...)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, rows.Close()) }()

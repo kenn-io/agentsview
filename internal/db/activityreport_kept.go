@@ -144,7 +144,7 @@ func (db *DB) keptActivityChangesValid(ctx context.Context, oldRevision int64, r
 		}
 		args = append(args, string(changedJSON))
 		var eligible bool
-		err = db.getReader().QueryRowContext(ctx, `SELECT EXISTS (
+		err = db.Reader().QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM sessions s
 			WHERE (`+where+`)
 				AND s.id IN (SELECT value FROM json_each(?)))`, args...).Scan(&eligible)
@@ -160,7 +160,7 @@ func (db *DB) keptActivityChangesValid(ctx context.Context, oldRevision int64, r
 			return false, err
 		}
 		var peerMatches bool
-		err = db.getReader().QueryRowContext(ctx, `SELECT EXISTS (
+		err = db.Reader().QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1
 			FROM json_each(?) changed
 			JOIN messages m ON m.session_id = changed.value

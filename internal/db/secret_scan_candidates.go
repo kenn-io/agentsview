@@ -102,7 +102,7 @@ func (db *DB) SecretScanCandidates(
 		limit = " LIMIT ?"
 		args = append(args, f.Limit)
 	}
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		"SELECT id FROM sessions WHERE "+strings.Join(preds, " AND ")+order+limit,
 		args...)
 	if err != nil {

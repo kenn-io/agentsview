@@ -100,7 +100,7 @@ func (db *DB) PreviewWorktreeReclassification(
 		ctx = context.Background()
 	}
 
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return WorktreeReclassificationPreview{}, fmt.Errorf(
 			"beginning worktree reclassification preview: %w", err,
@@ -137,9 +137,9 @@ func (db *DB) ApplyWorktreeReclassification(
 		ctx = context.Background()
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, fmt.Errorf(
 			"beginning worktree reclassification apply: %w", err,

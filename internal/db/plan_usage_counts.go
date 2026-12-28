@@ -239,7 +239,7 @@ func (db *DB) GetPlanUsageSessionCounts(
 		return PlanUsageSessionCounts{}, err
 	}
 	defer release()
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return PlanUsageSessionCounts{}, fmt.Errorf("querying plan usage session counts: %w", err)
 	}

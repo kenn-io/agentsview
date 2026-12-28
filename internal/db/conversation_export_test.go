@@ -389,9 +389,9 @@ func TestConversationExportUpgradeWithdrawsRewoundMessages(t *testing.T) {
 			before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 			require.NoError(t, err)
 			// Older versions marked the message and left its export row live.
-			_, err = d.getWriter().Exec(ctx, `UPDATE messages SET is_system=1,source_subtype='withdrawn' WHERE ordinal=1`)
+			_, err = d.Writer().Exec(ctx, `UPDATE messages SET is_system=1,source_subtype='withdrawn' WHERE ordinal=1`)
 			require.NoError(t, err)
-			_, err = d.getWriter().Exec(ctx, `DELETE FROM archive_metadata WHERE key='conversation_withdrawn_repaired'`)
+			_, err = d.Writer().Exec(ctx, `DELETE FROM archive_metadata WHERE key='conversation_withdrawn_repaired'`)
 			require.NoError(t, err)
 			require.NoError(t, d.Close())
 
@@ -556,9 +556,9 @@ func TestConversationExportCopyRefreshesSanitizedMessages(t *testing.T) {
 			require.Len(t, initial.Changes, 1)
 			// A pre-sanitization archive can contain bytes that its copied
 			// projection must no longer describe after resync cleans them.
-			_, err = source.getWriter().Exec(t.Context(), `UPDATE messages SET content=?`, "After\x00cleanup")
+			_, err = source.Writer().Exec(t.Context(), `UPDATE messages SET content=?`, "After\x00cleanup")
 			require.NoError(t, err)
-			_, err = source.getWriter().Exec(t.Context(), fmt.Sprintf("PRAGMA user_version=%d", sanitizedSourceDataVersion-1))
+			_, err = source.Writer().Exec(t.Context(), fmt.Sprintf("PRAGMA user_version=%d", sanitizedSourceDataVersion-1))
 			require.NoError(t, err)
 			if trashed {
 				require.NoError(t, source.SoftDeleteSession(t.Context(), "chat"))
@@ -1315,12 +1315,12 @@ func TestEnsureConversationExportInitializedWithClosedWriter(t *testing.T) {
 				require.NoError(t, err)
 			}
 			if tc.pending {
-				_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
+				_, err := d.Writer().ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
 				require.NoError(t, err)
 			}
 			if tc.lockWriter {
-				d.mu.Lock()
-				defer d.mu.Unlock()
+				d.Mu.Lock()
+				defer d.Mu.Unlock()
 				_, err := d.EnsureConversationExportInitialized(t.Context())
 				require.NoError(t, err)
 				return

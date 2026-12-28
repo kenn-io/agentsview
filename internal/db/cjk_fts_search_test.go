@@ -139,7 +139,7 @@ func TestCJKSearchImage(t *testing.T) {
 		t.Skip("requires default tokenizer")
 	}
 	seedSearchSession(t, d, "image", "proj", [][2]string{{"assistant", "screenshot"}})
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
  INSERT INTO image_text_cache(image_hash,processor,provider,model,revision,text,succeeded)
  VALUES ('img','processor','provider','model','revision','修复登录页面',1);
  INSERT INTO image_text_occurrences(session_id,message_id,image_index,image_hash)
@@ -161,7 +161,7 @@ func TestCJKLiteralPunctuation(t *testing.T) {
 	page, err := d.Search(ctx, SearchFilter{Query: "C++ 登录"})
 	require.NoError(t, err)
 	assert.Empty(t, page.Results)
-	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET display_name='修复 登录-页面' WHERE id='other'")
+	_, err = d.Writer().ExecContext(ctx, "UPDATE sessions SET display_name='修复 登录-页面' WHERE id='other'")
 	require.NoError(t, err)
 	page, err = d.Search(ctx, SearchFilter{Query: "登录-页面"})
 	require.NoError(t, err)
@@ -342,7 +342,7 @@ func TestSearchContentCJKStopsAfterPage(t *testing.T) {
 	for _, id := range []string{"a", "b"} {
 		seedSearchSession(t, d, id, "proj", [][2]string{{"user", "修复登录页面"}})
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET ended_at = '2026-01-01' WHERE project = 'proj'")
+	_, err := d.Writer().ExecContext(t.Context(), "UPDATE sessions SET ended_at = '2026-01-01' WHERE project = 'proj'")
 	require.NoError(t, err)
 	snapshot, err := d.BeginMessageSnapshot(t.Context())
 	require.NoError(t, err)

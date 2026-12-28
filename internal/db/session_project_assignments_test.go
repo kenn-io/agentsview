@@ -225,12 +225,12 @@ func TestCodexPageUpgradePreservesProjectAssignment(t *testing.T) {
 			require.NoError(t, err)
 			const created = "2026-09-25T12:00:00.000Z"
 			const updated = "2026-09-26T12:00:00.000Z"
-			_, err = source.getWriter().Exec(ctx, `UPDATE session_project_assignments SET created_at=?, updated_at=? WHERE session_id=?`, created, updated, thread)
+			_, err = source.Writer().Exec(ctx, `UPDATE session_project_assignments SET created_at=?, updated_at=? WHERE session_id=?`, created, updated, thread)
 			require.NoError(t, err)
 			if tc.trashed {
 				require.NoError(t, source.SoftDeleteSession(ctx, thread))
 			}
-			_, err = source.getWriter().Exec(ctx, "PRAGMA user_version=126")
+			_, err = source.Writer().Exec(ctx, "PRAGMA user_version=126")
 			require.NoError(t, err)
 			require.NoError(t, source.Close())
 
@@ -257,7 +257,7 @@ func TestCodexPageUpgradePreservesProjectAssignment(t *testing.T) {
 				assignedID = thread
 			}
 			var assignment SessionProjectAssignment
-			require.NoError(t, destination.getReader().QueryRowContext(ctx, `
+			require.NoError(t, destination.Reader().QueryRowContext(ctx, `
 				SELECT session_id, project, original_project, created_at, updated_at
 				FROM session_project_assignments WHERE session_id=?`, assignedID).Scan(
 				&assignment.SessionID, &assignment.Project, &assignment.OriginalProject,
@@ -444,7 +444,7 @@ func TestInheritedProjectReachesMirrors(t *testing.T) {
 	ctx := t.Context()
 	insertSession(t, d, "root", "shop")
 	seedSubagentSession(t, d, "child", "root", "billing", nil)
-	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET created_at = '2024-01-01T00:00:00.000Z', local_modified_at = NULL")
+	_, err := d.Writer().ExecContext(ctx, "UPDATE sessions SET created_at = '2024-01-01T00:00:00.000Z', local_modified_at = NULL")
 	require.NoError(t, err)
 	changed := func(since string) []string {
 		t.Helper()
@@ -466,7 +466,7 @@ func TestInheritedProjectReachesMirrors(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, snapshot.Session.ProjectAssigned)
 
-	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET local_modified_at = NULL")
+	_, err = d.Writer().ExecContext(ctx, "UPDATE sessions SET local_modified_at = NULL")
 	require.NoError(t, err)
 	require.NoError(t, d.RestoreSubagentProjects(ctx))
 	assert.Empty(t, changed(pushed), "an unchanged assignment must not be pushed again")
@@ -519,7 +519,7 @@ func TestSubagentSharedProjectEvidence(t *testing.T) {
 			GitRemote: "https://example.com/shop.git", ObservedAt: time.Now().UTC(),
 		}))
 	}
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
 		CREATE TABLE rebuilds(project TEXT);
 		CREATE TRIGGER count_rebuilds AFTER INSERT ON project_identity_observations
 		WHEN NEW.root_path = '/work/shop' BEGIN INSERT INTO rebuilds VALUES (NEW.project); END;`)
@@ -527,7 +527,7 @@ func TestSubagentSharedProjectEvidence(t *testing.T) {
 	_, err = d.AssignSessionProject(ctx, "root", "billing")
 	require.NoError(t, err)
 	var count int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT COUNT(*) FROM rebuilds WHERE project = 'billing'").Scan(&count))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM rebuilds WHERE project = 'billing'").Scan(&count))
 	assert.Equal(t, 1, count)
 }
 
@@ -555,7 +555,7 @@ func TestSubagentProjectEvidenceAfterSync(t *testing.T) {
 	require.NoError(t, err)
 
 	var shop, billing int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `
 		SELECT COUNT(*) FILTER (WHERE project = 'shop'), COUNT(*) FILTER (WHERE project = 'billing')
 		FROM project_identity_observations WHERE root_path IN ('/work/shop', '/work/late')`).Scan(&shop, &billing))
 	assert.Zero(t, shop)
@@ -593,7 +593,7 @@ func TestInheritedProjectArchiveExcludesOlderWriters(t *testing.T) {
 	seedSubagentSession(t, d, "child", "root", "shop", nil)
 	_, err := d.AssignSessionProject(ctx, "root", "billing")
 	require.NoError(t, err)
-	version, _, err := readUserVersion(ctx, d.getReader())
+	version, _, err := readUserVersion(ctx, d.Reader())
 	require.NoError(t, err)
 	assert.Greater(t, version, 249, "version 249 writers leave stale follower marks on independent moves")
 }
@@ -642,7 +642,7 @@ func TestNewSubagentFolderEvidence(t *testing.T) {
 	_, err = d.ClearSessionProjectAssignment(ctx, "root")
 	require.NoError(t, err)
 	var count int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM project_identity_observations
 		WHERE project = 'billing' AND root_path = '/work/shop/api'`).Scan(&count))
 	assert.Zero(t, count)

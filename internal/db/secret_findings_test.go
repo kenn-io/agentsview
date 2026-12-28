@@ -75,7 +75,7 @@ func TestReplaceSessionMessagesResetsSecretState(t *testing.T) {
 	assert.Empty(t, got, "stale findings survived message replace")
 	var leak int
 	var ver string
-	err = d.getReader().QueryRow(ctx,
+	err = d.Reader().QueryRow(ctx,
 		"SELECT secret_leak_count, secrets_rules_version FROM sessions WHERE id = 's1'",
 	).Scan(&leak, &ver)
 	require.NoError(t, err, "read scan state")
@@ -110,7 +110,7 @@ func TestReplaceSessionMessagesPreservesSecretStateWhenTranscriptIsUnchanged(
 	assert.Equal(t, "test-rule", got[0].RuleName)
 	var leak int
 	var version string
-	err = d.getReader().QueryRow(ctx, `
+	err = d.Reader().QueryRow(ctx, `
 		SELECT secret_leak_count, secrets_rules_version
 		FROM sessions WHERE id = 's1'`,
 	).Scan(&leak, &version)
@@ -148,7 +148,7 @@ func TestOrphanCopyPreservesSecretFindings(t *testing.T) {
 	require.NoError(t, err, "ReplaceSessionSecretFindings src")
 	// Stamp a distinctive past created_at so the copy can be shown to preserve
 	// it rather than regenerating from the destination default.
-	_, err = srcDB.getWriter().Exec(ctx,
+	_, err = srcDB.Writer().Exec(ctx,
 		"UPDATE secret_findings SET created_at = ? WHERE session_id = 's1'",
 		"2020-01-01T00:00:00.000Z")
 	require.NoError(t, err, "stamp created_at")
@@ -177,7 +177,7 @@ func TestOrphanCopyPreservesSecretFindings(t *testing.T) {
 	assert.Equal(t, "AKIA…MPLE", f.RedactedMatch, "RedactedMatch")
 
 	var createdAt string
-	require.NoError(t, dstDB.getReader().QueryRow(ctx,
+	require.NoError(t, dstDB.Reader().QueryRow(ctx,
 		"SELECT created_at FROM secret_findings WHERE session_id = 's1'",
 	).Scan(&createdAt), "query copied created_at")
 	assert.Equal(t, "2020-01-01T00:00:00.000Z", createdAt, "preserved created_at")
@@ -279,7 +279,7 @@ func TestListSecretFindingsDateFilter(t *testing.T) {
 		s.StartedAt = Ptr("")
 	})
 	// Pin the empty session's created_at so the assertions are deterministic.
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		"UPDATE sessions SET created_at = ? WHERE id = 'empty'",
 		"2026-05-10T00:00:00Z")
 	require.NoError(t, err, "stamp created_at")
@@ -330,7 +330,7 @@ func TestUpdateSessionSignalsPreservesSecretColumns(t *testing.T) {
 	require.NoError(t, err, "SessionSecretFindings")
 	assert.Len(t, findings, 1, "findings preserved")
 	var rv string
-	err = d.getReader().QueryRow(ctx,
+	err = d.Reader().QueryRow(ctx,
 		"SELECT secrets_rules_version FROM sessions WHERE id = 's1'",
 	).Scan(&rv)
 	require.NoError(t, err, "query secrets_rules_version")
@@ -425,9 +425,9 @@ func TestSecretScanCandidatesIndexedNewestFirst(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	// A database created before this index must gain it on the next writable open.
-	_, err := d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_secret_scan_version`)
+	_, err := d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_secret_scan_version`)
 	require.NoError(t, err)
-	require.NoError(t, applySchemaColumnMigrations(ctx, d.getWriter(), nil))
+	require.NoError(t, applySchemaColumnMigrations(ctx, d.Writer(), nil))
 	for _, item := range []struct{ id, ended, version string }{
 		{"old", "2020-01-01T00:00:00Z", ""},
 		{"new", "2022-01-01T00:00:00Z", "old"},
@@ -445,7 +445,7 @@ func TestSecretScanCandidatesIndexedNewestFirst(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"new", "old"}, got)
 
-	rows, err := d.getReader().QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT id FROM sessions
+	rows, err := d.Reader().QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT id FROM sessions
 		WHERE message_count > 0 AND deleted_at IS NULL AND secrets_rules_version != ?
 		AND COALESCE(secrets_rules_version, '') IN ('', ?) AND strftime('%Y-%m-%dT%H:%M:%fZ', ended_at) <= ?
 		AND is_automated = 0 ORDER BY ended_at DESC, id DESC LIMIT ?`, "current", "old", "2024-01-01T00:00:00.000Z", 2)

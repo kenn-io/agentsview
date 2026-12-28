@@ -139,7 +139,7 @@ func (db *DB) ListWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
 ) ([]WorktreeProjectMapping, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE machine = ?
@@ -180,10 +180,10 @@ func (db *DB) CreateWorktreeProjectMapping(
 		enabled = 1
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	res, err := db.getWriter().ExecContext(ctx, `
+	res, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO worktree_project_mappings
 			(machine, path_prefix, layout, project, pattern, original_project, enabled)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -221,10 +221,10 @@ func (db *DB) UpdateWorktreeProjectMapping(
 		enabled = 1
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	res, err := db.getWriter().ExecContext(ctx, `
+	res, err := db.Writer().ExecContext(ctx, `
 		UPDATE worktree_project_mappings
 		SET path_prefix = ?,
 			layout = ?,
@@ -264,10 +264,10 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	machine string,
 	id int64,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	res, err := db.getWriter().ExecContext(ctx,
+	res, err := db.Writer().ExecContext(ctx,
 		`DELETE FROM worktree_project_mappings WHERE id = ? AND machine = ?`,
 		id,
 		strings.TrimSpace(machine),
@@ -287,7 +287,7 @@ func (db *DB) getWorktreeProjectMappingLocked(
 	machine string,
 	id int64,
 ) (WorktreeProjectMapping, error) {
-	row := db.getWriter().QueryRowContext(ctx, `
+	row := db.Writer().QueryRowContext(ctx, `
 		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE id = ? AND machine = ?`,
@@ -306,7 +306,7 @@ func (db *DB) GetWorktreeProjectMapping(
 	ctx context.Context,
 	id int64,
 ) (WorktreeProjectMapping, error) {
-	row := db.getReader().QueryRowContext(ctx, `
+	row := db.Reader().QueryRowContext(ctx, `
 		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE id = ?`, id)
@@ -318,7 +318,7 @@ func (db *DB) GetWorktreeProjectMapping(
 func (db *DB) ListWorktreeProjectMappingMachines(
 	ctx context.Context,
 ) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT machine FROM sessions WHERE deleted_at IS NULL AND machine != ''
 		UNION
 		SELECT machine FROM worktree_project_mappings WHERE machine != ''
@@ -353,7 +353,7 @@ func (db *DB) ListWorktreeProjectMappingMachines(
 func (db *DB) ListActiveWorktreeProjectMappingMachines(
 	ctx context.Context,
 ) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT DISTINCT machine
 		FROM worktree_project_mappings
 		WHERE enabled = 1 AND machine != ''
@@ -411,10 +411,10 @@ func (db *DB) ListActiveWorktreeProjectMappings(
 // destination rows. UNIQUE(machine, path_prefix) conflicts preserve the
 // destination mapping while filling its set-once original project context.
 func (db *DB) CopyWorktreeProjectMappingsFrom(ctx context.Context, sourcePath string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	conn, err := db.getWriter().Conn(ctx)
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}
@@ -530,7 +530,7 @@ func (db *DB) activeWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
 ) ([]WorktreeProjectMapping, error) {
-	return db.loadActiveWorktreeMappings(ctx, db.getReader(), strings.TrimSpace(machine))
+	return db.loadActiveWorktreeMappings(ctx, db.Reader(), strings.TrimSpace(machine))
 }
 
 func resolveWorktreeProjectFromMapping(
@@ -804,10 +804,10 @@ func (db *DB) applyWorktreeProjectMappings(
 ) (ApplyWorktreeProjectMappingsResult, error) {
 	machine = strings.TrimSpace(machine)
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return ApplyWorktreeProjectMappingsResult{}, fmt.Errorf(
 			"beginning worktree mapping apply: %w", err,
@@ -898,10 +898,10 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 		return false, nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf(
 			"beginning worktree mapping session apply: %w", err,
@@ -981,10 +981,10 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 		return ApplyWorktreeProjectMappingsResult{}, nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return ApplyWorktreeProjectMappingsResult{}, fmt.Errorf(
 			"beginning worktree mapping path apply: %w", err,

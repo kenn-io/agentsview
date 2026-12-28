@@ -146,7 +146,7 @@ func (db *DB) trendsTerms(ctx context.Context, f AnalyticsFilter, terms []TrendT
 			AND ` + SystemPrefixSQL("m.content", "m.role") + `
 		ORDER BY m.session_id, m.ordinal`
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return TrendsTermsResponse{}, fmt.Errorf("querying trends terms: %w", err)
 	}

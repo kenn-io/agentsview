@@ -286,7 +286,7 @@ func TestCompactBarsWritesDuringBuildAndRestoresThem(t *testing.T) {
 			_, err := tx.ExecContext(ctx, `CREATE TABLE compact_barrier_probe (x INTEGER)`)
 			return err
 		})
-		// A raw writer path that never takes db.mu must hit the same barrier.
+		// A raw writer path that never takes db.Mu must hit the same barrier.
 		rawErr = database.UpsertProviderStatHash(ctx, parser.AgentCodex, "probe.jsonl", 1)
 	}
 	defer func() { compactTestHookDuringBuild = nil }()
@@ -298,7 +298,7 @@ func TestCompactBarsWritesDuringBuildAndRestoresThem(t *testing.T) {
 	require.ErrorIs(t, duringErr, ErrWriterClosed,
 		"a write during the staged build must fail fast, not park or succeed")
 	require.ErrorIs(t, rawErr, ErrWriterClosed,
-		"raw writer paths without db.mu must honor the compact barrier")
+		"raw writer paths without db.Mu must honor the compact barrier")
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `CREATE TABLE compact_barrier_probe (x INTEGER)`)
 		return err
@@ -426,7 +426,7 @@ func TestCompactRollbackHoldsReadsUntilOriginalReopens(t *testing.T) {
 	compactTestHookAfterInstall = func() {
 		// An open read transaction keeps a reader connection leased, so the
 		// rollback's close blocks in its drain until it is released.
-		held, err := database.getReader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+		held, err := database.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			readDone <- readResult{err: fmt.Errorf("hold reader connection: %w", err)}
 			return
@@ -541,7 +541,7 @@ func TestCompactPreservesRecallFTSSearchable(t *testing.T) {
 		})
 		require.NoError(t, err, "insert recall")
 	}
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`DELETE FROM recall_entries WHERE id IN ('m1', 'm2')`,
 	)
 	require.NoError(t, err, "delete earlier entries")
@@ -975,7 +975,7 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	verification, err := database.captureVerification(t.Context())
 	require.NoError(t, err)
 	candidate := filepath.Join(dir, compactCandidateName)
-	_, err = database.getWriter().Exec(t.Context(), `VACUUM INTO ?`, candidate)
+	_, err = database.Writer().Exec(t.Context(), `VACUUM INTO ?`, candidate)
 	require.NoError(t, err)
 	candidateHash, candidateSize, err := sha256File(candidate)
 	require.NoError(t, err)

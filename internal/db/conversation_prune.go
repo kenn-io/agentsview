@@ -173,7 +173,7 @@ func (db *DB) scanConversationTombstones(ctx context.Context, through int64, gen
 		return 0, 0, "", err
 	}
 	defer release()
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, 0, "", err
 	}

@@ -14,7 +14,7 @@ import (
 func TestUsageIndexesConcurrentRepair(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
-	_, err := database.getWriter().Exec(t.Context(), `
+	_, err := database.Writer().Exec(t.Context(), `
 		DROP INDEX idx_messages_usage_session_covering;
 		CREATE INDEX idx_messages_usage_session_covering
 		ON messages(session_id, ordinal, timestamp, model)
@@ -27,7 +27,7 @@ func TestUsageIndexesConcurrentRepair(t *testing.T) {
 	for range 2 {
 		wait.Go(func() {
 			<-start
-			errors <- ensureUsageIndexesLocked(t.Context(), database.getWriter())
+			errors <- ensureUsageIndexesLocked(t.Context(), database.Writer())
 		})
 	}
 	close(start)
@@ -36,7 +36,7 @@ func TestUsageIndexesConcurrentRepair(t *testing.T) {
 	for err := range errors {
 		require.NoError(t, err)
 	}
-	rows, err := database.getReader().Query(t.Context(),
+	rows, err := database.Reader().Query(t.Context(),
 		`SELECT name FROM pragma_index_info('idx_messages_usage_session_covering')
 		 ORDER BY seqno`)
 	require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestUsageIndexesMigration(t *testing.T) {
 	requireIndexPresence(t, path, "idx_messages_usage_session_covering", 1)
 	requireIndexPresence(t, path, "idx_messages_usage_timestamp", 1)
 
-	rows, err := d.getReader().Query(t.Context(),
+	rows, err := d.Reader().Query(t.Context(),
 		`SELECT name FROM pragma_index_info('idx_messages_usage_session_covering')
 		 ORDER BY seqno`,
 	)
@@ -143,7 +143,7 @@ func TestDropAndRebuildBulkImportIndexes(t *testing.T) {
 	}
 	countIndex := func(name string) int {
 		var got int
-		require.NoError(t, database.getReader().QueryRow(t.Context(),
+		require.NoError(t, database.Reader().QueryRow(t.Context(),
 			`SELECT count(*) FROM sqlite_master
 			 WHERE type = 'index' AND name = ?`, name,
 		).Scan(&got), "query sqlite_master for %s", name)
@@ -180,7 +180,7 @@ func TestDropAndRebuildBulkImportIndexes(t *testing.T) {
 		"idx_messages_usage_session_covering", usageSessionCoveringIndexColumns)
 
 	var indexed int
-	require.NoError(t, database.getReader().QueryRow(t.Context(),
+	require.NoError(t, database.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM messages
 		 INDEXED BY idx_messages_usage_session_covering
 		 WHERE session_id = 's1'
@@ -192,7 +192,7 @@ func TestDropAndRebuildBulkImportIndexes(t *testing.T) {
 
 func assertUsageIndexColumns(t *testing.T, d *DB, index string, want []string) {
 	t.Helper()
-	rows, err := d.getReader().Query(t.Context(),
+	rows, err := d.Reader().Query(t.Context(),
 		`SELECT name FROM pragma_index_info(?) ORDER BY seqno`, index)
 	requireNoError(t, err, "read index columns")
 	defer rows.Close()
@@ -255,7 +255,7 @@ func TestClaudeSnapshotIndexMigratesFromRequestIDPredicate(t *testing.T) {
 	})
 
 	var indexed int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM messages
 		 INDEXED BY idx_messages_claude_snapshot
 		 WHERE claude_message_id = 'msg-without-request'

@@ -17,7 +17,7 @@ func TestLateResultBatchWithinSQLiteVariableLimit(t *testing.T) {
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
 		ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "exec_command", Category: "Bash"}},
 	})
-	conn, err := d.getWriter().Conn(t.Context())
+	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).SetLimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
@@ -46,7 +46,7 @@ func TestLateResultBatchWithinSQLiteVariableLimit(t *testing.T) {
 	assert.Len(t, call.ResultEvents, 350)
 	assert.Equal(t, "result 349", call.ResultContent)
 	var first, latest int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT first_event_index, latest_event_index
 		FROM tool_call_occurrence_agent_state
 		WHERE session_id = 's1' AND message_ordinal = 0 AND call_index = 0 AND agent_id = ''`,
@@ -71,7 +71,7 @@ func TestLateResultAgentBackfillWithinSQLiteVariableLimit(t *testing.T) {
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
 		ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "wait_agent", ResultEvents: events}},
 	})
-	conn, err := d.getWriter().Conn(t.Context())
+	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).SetLimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
@@ -95,12 +95,12 @@ func TestLateResultAgentBackfillWithinSQLiteVariableLimit(t *testing.T) {
 	assert.Len(t, call.ResultEvents, 351)
 	assert.Contains(t, call.ResultContent, "agent-000:\nupdated\n\nagent-001:\noriginal")
 	var first, latest, participants int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT first_event_index, latest_event_index
 		FROM tool_call_occurrence_agent_state
 		WHERE session_id = 's1' AND message_ordinal = 0 AND call_index = 0 AND agent_id = 'agent-000'`,
 	).Scan(&first, &latest))
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `
 		SELECT COUNT(*) FROM tool_call_occurrence_agent_state WHERE session_id = 's1'`,
 	).Scan(&participants))
 	assert.Equal(t, 0, first)
@@ -156,7 +156,7 @@ func TestWriteSessionIncrementalPreservesRawResultContract(t *testing.T) {
 			assert.Equal(t, tt.wantSummary, call.ResultContent)
 			assert.Equal(t, tt.wantLength, call.ResultContentLength)
 			assert.Len(t, call.ResultEvents, tt.wantCount)
-			tx, err := d.getWriter().Begin(t.Context())
+			tx, err := d.Writer().Begin(t.Context())
 			require.NoError(t, err)
 			facts, err := (signalTxQuery{tx: tx, sessionID: "s1"}).ToolCallsByPosition(t.Context(), []ToolCallPosition{{}})
 			require.NoError(t, err)
@@ -215,7 +215,7 @@ func TestLateResultRequiresMetadataForArchivedEvents(t *testing.T) {
 	missing, err = d.HasMissingToolResultMetadata(t.Context(), "s1", []ToolCallPosition{{MessageOrdinal: 1}})
 	require.NoError(t, err)
 	assert.False(t, missing, "other call occurrences do not force a reparse")
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, ensureToolCallAgentStateTx(t.Context(), tx, "s1", ToolCallPosition{}))
 	require.NoError(t, tx.Commit())

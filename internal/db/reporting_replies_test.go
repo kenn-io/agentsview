@@ -181,7 +181,7 @@ func TestReportingEarlierSchemasIgnoreTouchEvidence(t *testing.T) {
 			require.NoError(t, err)
 			before[version] = day.Digest
 		}
-		_, err := d.getWriter().ExecContext(ctx, mutation.query, mutation.args...)
+		_, err := d.Writer().ExecContext(ctx, mutation.query, mutation.args...)
 		require.NoError(t, err)
 		for _, version := range []int{3, 5, 6, 7} {
 			opts.SchemaVersion, opts.ByMachine = version, version != 3
@@ -1089,7 +1089,7 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, childNew))
 
 	var rawTouches string
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT repository_touches FROM tool_calls WHERE session_id = 'nested-live'`,
 	).Scan(&rawTouches))
 	stored, err := decodeRepositoryTouches(rawTouches)
@@ -1301,7 +1301,7 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 	assert.Equal(t, int64(5), exportHour(siblingKey).Usage.Totals.OutputTokens, "a filter on the sibling folder gets only its own usage")
 
 	var raw string
-	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE tool_use_id='legacy'`).Scan(&raw))
+	require.NoError(t, d.Writer().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE tool_use_id='legacy'`).Scan(&raw))
 	assert.Contains(t, raw, legacy[0].Identity.RootKey, "the stored touch stays intact")
 	artifact, err := decodeArtifactRepositoryTouches(raw)
 	require.NoError(t, err)

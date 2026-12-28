@@ -175,15 +175,15 @@ func (db *DB) EstimateCompact(ctx context.Context) (CompactEstimate, error) {
 		return CompactEstimate{}, errors.New("database file is missing or empty")
 	}
 
-	pageSize, err := pragmaInt64(ctx, db.getReader(), "page_size")
+	pageSize, err := pragmaInt64(ctx, db.Reader(), "page_size")
 	if err != nil {
 		return CompactEstimate{}, fmt.Errorf("read page size: %w", err)
 	}
-	pageCount, err := pragmaInt64(ctx, db.getReader(), "page_count")
+	pageCount, err := pragmaInt64(ctx, db.Reader(), "page_count")
 	if err != nil {
 		return CompactEstimate{}, fmt.Errorf("read page count: %w", err)
 	}
-	freeListCount, err := pragmaInt64(ctx, db.getReader(), "freelist_count")
+	freeListCount, err := pragmaInt64(ctx, db.Reader(), "freelist_count")
 	if err != nil {
 		return CompactEstimate{}, fmt.Errorf("read freelist count: %w", err)
 	}
@@ -296,7 +296,7 @@ func optionalFileSize(path string) (int64, error) {
 	return stat.Size(), nil
 }
 
-func pragmaInt64(ctx context.Context, reader *readerHandle, name string) (int64, error) {
+func pragmaInt64(ctx context.Context, reader *ReadHandle, name string) (int64, error) {
 	var value int64
 	if err := reader.QueryRowContext(ctx, "PRAGMA "+name).Scan(&value); err != nil {
 		return 0, err
@@ -775,7 +775,7 @@ func checkpointWALTruncateConn(ctx context.Context, conn *sql.DB) error {
 // write barrier still up. On failure the unchanged (or restored) original is
 // serving again before the error returns.
 func (db *DB) installCompactCandidate(ctx context.Context, op *compactOperation) error {
-	db.mu.Lock()
+	db.Mu.Lock()
 	resumeReads := db.pauseReadsLocked()
 	defer resumeReads()
 	if err := db.closeConnectionsLocked(ctx); err != nil {
@@ -802,7 +802,7 @@ func (db *DB) installCompactCandidate(ctx context.Context, op *compactOperation)
 		return db.restoreOriginalAfterSwapFailureLocked(
 			fmt.Errorf("reopen compacted archive: %w", err), op)
 	}
-	db.mu.Unlock()
+	db.Mu.Unlock()
 	return nil
 }
 
@@ -810,11 +810,11 @@ func (db *DB) installCompactCandidate(ctx context.Context, op *compactOperation)
 // original archive after a swap-phase failure that happened before the
 // rename. The barrier stays up until the prepared manifest is removed, so no
 // write can land that startup recovery might later discard. The caller holds
-// db.mu; it is released here.
+// db.Mu; it is released here.
 func (db *DB) reopenUnchangedAfterSwapFailureLocked(primary error, op *compactOperation) error {
 	reopenErr := db.reopenLockedWithBarrier(true)
 	db.clearReadPause()
-	db.mu.Unlock()
+	db.Mu.Unlock()
 	if reopenErr != nil {
 		return errors.Join(primary, fmt.Errorf(
 			"reopen unchanged archive after swap failure: %w", reopenErr))
@@ -852,7 +852,7 @@ func compactManifestSettled(manifestPath string) error {
 // restoreOriginalAfterSwapFailureLocked puts the original archive back after
 // a failure at or beyond the rename. The write barrier has been up since
 // before the backup was taken and stays up until the prepared manifest is
-// removed, so the restore cannot discard a write. The caller holds db.mu; it
+// removed, so the restore cannot discard a write. The caller holds db.Mu; it
 // is released here.
 func (db *DB) restoreOriginalAfterSwapFailureLocked(primary error, op *compactOperation) error {
 	restoreErr := restoreOriginalArchive(db.path, op.manifest)
@@ -860,7 +860,7 @@ func (db *DB) restoreOriginalAfterSwapFailureLocked(primary error, op *compactOp
 		restoreErr = db.reopenLockedWithBarrier(true)
 	}
 	db.clearReadPause()
-	db.mu.Unlock()
+	db.Mu.Unlock()
 	if restoreErr != nil {
 		// Leave the prepared manifest and backup in place: startup recovery
 		// restores the original conservatively. Keep the barrier so no write
@@ -876,7 +876,7 @@ func (db *DB) restoreOriginalAfterSwapFailureLocked(primary error, op *compactOp
 // replacement. Writes have been barred since before the backup was taken, so
 // restoring the backup is lossless.
 func (db *DB) rollbackCompactInstall(ctx context.Context, primary error, op *compactOperation) error {
-	db.mu.Lock()
+	db.Mu.Lock()
 	resumeReads := db.pauseReadsLocked()
 	defer resumeReads()
 	if err := db.closeConnectionsLocked(ctx); err != nil {
@@ -884,7 +884,7 @@ func (db *DB) rollbackCompactInstall(ctx context.Context, primary error, op *com
 		// and the prepared manifest lets startup recovery finish the decision.
 		reopenErr := db.reopenLockedWithBarrier(true)
 		db.clearReadPause()
-		db.mu.Unlock()
+		db.Mu.Unlock()
 		return errors.Join(primary,
 			fmt.Errorf("close archive connections for rollback: %w", err), reopenErr)
 	}
@@ -1071,7 +1071,7 @@ type archiveVerification struct {
 }
 
 func (db *DB) captureVerification(ctx context.Context) (archiveVerification, error) {
-	userVersion, err := pragmaInt64(ctx, db.getReader(), "user_version")
+	userVersion, err := pragmaInt64(ctx, db.Reader(), "user_version")
 	if err != nil {
 		return archiveVerification{}, err
 	}

@@ -29,7 +29,7 @@ func TestArtifactImportQueueExactClaims(t *testing.T) {
 	work := artifactImportTestWork("peer-a1b2c3", 2)
 	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
 	// Older builds deferred this checkpoint until a decoder upgrade.
-	_, err := database.getWriter().ExecContext(ctx, "UPDATE artifact_import_queue SET required_manifest_version = 99")
+	_, err := database.Writer().ExecContext(ctx, "UPDATE artifact_import_queue SET required_manifest_version = 99")
 	require.NoError(t, err)
 	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
 	require.NoError(t, err)
@@ -511,7 +511,7 @@ func TestApplyArtifactImportedSessionPreservesDeletedPush(t *testing.T) {
 	require.NoError(t, err)
 	write.Session.Machine = origin
 	imported := ArtifactImportedSession{Origin: origin, GID: gid, ManifestHash: strings.Repeat("b", 64), ImportedSessionID: gid}
-	_, err = database.getWriter().ExecContext(ctx, "DELETE FROM sessions WHERE id = ?", gid)
+	_, err = database.Writer().ExecContext(ctx, "DELETE FROM sessions WHERE id = ?", gid)
 	require.NoError(t, err)
 	result, err := database.ApplyArtifactImportedSession(ctx, imported, write)
 	require.NoError(t, err)
@@ -779,7 +779,7 @@ func TestPendingArtifactCheckpointSessionsUsesBoundedPendingOrder(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, []ArtifactCheckpointSession{olderAttempt}, pending)
 
-	rows, err := database.getReader().Query(ctx,
+	rows, err := database.Reader().Query(ctx,
 		`PRAGMA index_info('idx_artifact_checkpoint_stage_ready')`,
 	)
 	require.NoError(t, err)
@@ -835,7 +835,7 @@ func TestArtifactCheckpointStageRestartsForNewDecoderVersion(t *testing.T) {
 	assert.Zero(t, progress.DecodedCount)
 	assert.Zero(t, progress.DecodeOffset)
 	var staged int
-	require.NoError(t, database.getReader().QueryRowContext(ctx, `
+	require.NoError(t, database.Reader().QueryRowContext(ctx, `
 		SELECT count(*)
 		FROM artifact_checkpoint_stage_sessions
 		WHERE origin = ? AND sequence = ?`,

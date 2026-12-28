@@ -7,7 +7,7 @@ import (
 
 // GetClaudeSubagentSources reads the local files contributing archived messages.
 func (db *DB) GetClaudeSubagentSources(ctx context.Context, sessionID string) ([]string, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		`SELECT file_path FROM claude_subagent_sources WHERE session_id = ? ORDER BY file_path`, sessionID)
 	if err != nil {
 		return nil, err

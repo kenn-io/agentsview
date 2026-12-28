@@ -67,16 +67,16 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 	require.Len(t, rows, 2)
 	_, err = d.PinMessage(ctx, "pi:one", rows[1].ID, nil)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `INSERT INTO recall_entries (id, type, scope, title, body, source_session_id)
+	_, err = d.Writer().Exec(ctx, `INSERT INTO recall_entries (id, type, scope, title, body, source_session_id)
 		VALUES ('entry', 'fact', 'project', 'title', 'body', 'pi:one')`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `INSERT INTO recall_evidence (entry_id, session_id,
+	_, err = d.Writer().Exec(ctx, `INSERT INTO recall_evidence (entry_id, session_id,
 		message_start_ordinal, message_end_ordinal, message_start_source_uuid, message_end_source_uuid)
 		VALUES ('entry', 'pi:one', 0, 1, ?, ?)`, rows[0].SourceUUID, rows[1].SourceUUID)
 	require.NoError(t, err)
 	exportID := func(id, source string) string {
 		var messageID string
-		require.NoError(t, d.getReader().QueryRow(ctx, `SELECT message_id FROM conversation_messages
+		require.NoError(t, d.Reader().QueryRow(ctx, `SELECT message_id FROM conversation_messages
 			WHERE session_id=? AND ordinal=1 AND source_id=?`, id, source).Scan(&messageID))
 		return messageID
 	}
@@ -113,7 +113,7 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 	assert.Equal(t, msgs[1].SourceUUID, rows[1].SourceUUID)
 	assert.Equal(t, msgs[1].SourceParentUUID, rows[1].SourceParentUUID)
 	var start, end string
-	require.NoError(t, d.getReader().QueryRow(ctx, `SELECT message_start_source_uuid, message_end_source_uuid
+	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT message_start_source_uuid, message_end_source_uuid
 		FROM recall_evidence WHERE entry_id = 'entry'`).Scan(&start, &end))
 	assert.Equal(t, msgs[0].SourceUUID, start)
 	assert.Equal(t, msgs[1].SourceUUID, end)

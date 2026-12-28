@@ -198,7 +198,7 @@ func TestUsageSnapshotAndCandidateMembershipAtMidnightGap(t *testing.T) {
 		('2026-09-07T16:59:59+14:00', 'last'),
 		('2026-09-07T03:00:00Z', 'after')
 	) SELECT id FROM u WHERE ` + where + " ORDER BY id"
-	rows, err := database.getReader().Query(t.Context(), query, args...)
+	rows, err := database.Reader().Query(t.Context(), query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var ids []string
@@ -246,7 +246,7 @@ func usageCandidateFixture(t *testing.T) *DB {
 			session.UserMessageCount = userMessages
 			session.SessionName = &name
 		})
-		_, err := database.getWriter().Exec(t.Context(),
+		_, err := database.Writer().Exec(t.Context(),
 			`UPDATE sessions SET created_at = '2026-08-01T00:00:00.000Z' WHERE id = ?`, id)
 		require.NoError(t, err)
 	}
@@ -291,7 +291,7 @@ func usageCandidateFixture(t *testing.T) *DB {
 	seedSession("deleted", "keep", "2026-08-10T06:00:00Z", 2, "Deleted")
 	insertMessages(t, database,
 		tokenMessage("deleted", "2026-08-10T06:00:00Z", "model-x"))
-	_, err := database.getWriter().Exec(t.Context(),
+	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET deleted_at = '2026-08-10T14:00:00Z' WHERE id = 'deleted'`)
 	require.NoError(t, err)
 
@@ -319,7 +319,7 @@ func explainUsageCandidatePlan(
 ) []usageCandidatePlanRow {
 	t.Helper()
 
-	rows, err := database.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	rows, err := database.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var plan []usageCandidatePlanRow

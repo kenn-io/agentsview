@@ -48,7 +48,7 @@ func BenchmarkUsageColdAllHistory(b *testing.B) {
 				CASE WHEN s.k % 5 = 0 AND s.k > 0 THEN s.k - 1 ELSE s.k END, n.i / 4) ELSE '' END
 		FROM sessions_n s CROSS JOIN n`,
 	} {
-		_, err := database.getWriter().Exec(ctx, stmt)
+		_, err := database.Writer().Exec(ctx, stmt)
 		require.NoError(b, err)
 	}
 	filter := UsageFilter{Timezone: "UTC", Breakdowns: true}

@@ -52,7 +52,7 @@ func (r *usageEventRow) scan(rows *sql.Rows, id *int64, sessionID *string) error
 	)
 }
 
-func (db *DB) ensureUsageEventsSchemaLocked(ctx context.Context, w *writerHandle) error {
+func (db *DB) ensureUsageEventsSchemaLocked(ctx context.Context, w *WriteHandle) error {
 	if _, err := w.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS usage_events (
 			id INTEGER PRIMARY KEY,
@@ -131,7 +131,7 @@ var usageEventRecordColumns = []string{
 // the text is blank or does not parse. Range filters seek it, because text
 // order is not time order across offsets and fractional seconds. occurred_at
 // stays the record that exports and fingerprints read.
-func addUsageEventMicros(ctx context.Context, w *writerHandle) error {
+func addUsageEventMicros(ctx context.Context, w *WriteHandle) error {
 	var present bool
 	if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('usage_events')
 		WHERE name = 'occurred_at_us')`).Scan(&present); err != nil {
@@ -186,10 +186,10 @@ func usageEventMicros(occurredAt sql.NullString) sql.NullInt64 {
 func (db *DB) ReplaceSessionUsageEvents(ctx context.Context,
 	sessionID string, events []UsageEvent,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning usage events tx: %w", err)
 	}
@@ -320,7 +320,7 @@ func (db *DB) UsageEventFingerprints(
 	ctx context.Context, sessionIDs []string,
 ) (map[string]string, error) {
 	return usageEventFingerprintsWithQuerier(
-		ctx, db.getReader(), sessionIDs, nil, false,
+		ctx, db.Reader(), sessionIDs, nil, false,
 	)
 }
 
@@ -333,7 +333,7 @@ func (db *DB) SortedUsageEventFingerprints(
 	normalizeTimestamp func(string) string,
 ) (map[string]string, error) {
 	return usageEventFingerprintsWithQuerier(
-		ctx, db.getReader(), sessionIDs, normalizeTimestamp, true,
+		ctx, db.Reader(), sessionIDs, normalizeTimestamp, true,
 	)
 }
 
@@ -459,7 +459,7 @@ func appendUsageEventFingerprints(
 func (db *DB) GetUsageEvents(
 	ctx context.Context, sessionID string,
 ) ([]UsageEvent, error) {
-	return usageEventsWithQuerier(ctx, db.getReader(), sessionID, 0)
+	return usageEventsWithQuerier(ctx, db.Reader(), sessionID, 0)
 }
 
 func usageEventsWithQuerier(

@@ -58,13 +58,13 @@ func TestArchiveProvenanceCommitsWithContent(t *testing.T) {
 					beforeMessages, err := database.GetAllMessages(t.Context(), write.Session.ID)
 					require.NoError(t, err)
 					var beforeCount int
-					require.NoError(t, database.getReader().QueryRow(t.Context(), `SELECT count(*) FROM archive_session_provenance`).Scan(&beforeCount))
+					require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM archive_session_provenance`).Scan(&beforeCount))
 					write.Session.Project = "replacement"
 					write.Messages = []Message{{SessionID: write.Session.ID, Ordinal: 0, Role: "user", Content: "replacement question"}}
 					ctx := t.Context()
 					switch fault {
 					case "content failure":
-						_, err = database.getWriter().Exec(t.Context(), `CREATE TRIGGER fail_archive_message BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT,'injected content failure'); END`)
+						_, err = database.Writer().Exec(t.Context(), `CREATE TRIGGER fail_archive_message BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT,'injected content failure'); END`)
 						require.NoError(t, err)
 					case "different source":
 						other := *write.ArchiveProvenance
@@ -98,7 +98,7 @@ func TestArchiveProvenanceCommitsWithContent(t *testing.T) {
 						assert.Equal(t, "metadata-only", after.Project)
 						assert.Equal(t, 7, after.DataVersion)
 						var native, source string
-						require.NoError(t, database.getReader().QueryRow(t.Context(), `SELECT native_session_id,source_key FROM archive_session_provenance WHERE session_id=?`, write.Session.ID).Scan(&native, &source))
+						require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT native_session_id,source_key FROM archive_session_provenance WHERE session_id=?`, write.Session.ID).Scan(&native, &source))
 						assert.Equal(t, "codex:session", native)
 						assert.Equal(t, "source", source)
 						checkpoint, ok, err := database.GetParserCheckpoint(ctx, write.Session.ID)
@@ -124,7 +124,7 @@ func TestArchiveProvenanceCommitsWithContent(t *testing.T) {
 					assert.Equal(t, before, after)
 					assert.Equal(t, beforeMessages, messages)
 					var afterCount int
-					require.NoError(t, database.getReader().QueryRow(t.Context(), `SELECT count(*) FROM archive_session_provenance`).Scan(&afterCount))
+					require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM archive_session_provenance`).Scan(&afterCount))
 					assert.Equal(t, beforeCount, afterCount)
 				})
 			}
@@ -153,7 +153,7 @@ func TestArchiveProvenanceNewWriteRollsBack(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, session)
 			var count int
-			require.NoError(t, database.getReader().QueryRow(t.Context(), `SELECT count(*) FROM archive_session_provenance`).Scan(&count))
+			require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM archive_session_provenance`).Scan(&count))
 			assert.Zero(t, count)
 		})
 	}
@@ -234,7 +234,7 @@ func TestArchiveRebuildReservesAttachedSessionOwnership(t *testing.T) {
 			require.Len(t, messages, 1)
 			assert.Equal(t, "original question", messages[0].Content)
 			var source string
-			require.NoError(t, replacement.getReader().QueryRow(t.Context(), `SELECT source_key FROM archive_session_provenance WHERE session_id=?`, write.Session.ID).Scan(&source))
+			require.NoError(t, replacement.Reader().QueryRow(t.Context(), `SELECT source_key FROM archive_session_provenance WHERE session_id=?`, write.Session.ID).Scan(&source))
 			assert.Equal(t, "source", source)
 		})
 	}

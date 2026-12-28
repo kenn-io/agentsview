@@ -33,7 +33,7 @@ func TestUsageEventsReplaceKeepsPrefixAndSkipsIdenticalWrites(t *testing.T) {
 	after, err := d.UsageChangeRevision(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, before+1, after, "only the appended row advances the journal")
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET local_modified_at = '2000-01-01T00:00:00Z' WHERE id = 'append'; DELETE FROM artifact_export_queue`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET local_modified_at = '2000-01-01T00:00:00Z' WHERE id = 'append'; DELETE FROM artifact_export_queue`)
 	require.NoError(t, err)
 	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "append", events))
 	same, err := d.UsageChangeRevision(ctx)
@@ -46,10 +46,10 @@ func TestUsageEventsReplaceKeepsPrefixAndSkipsIdenticalWrites(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, ids)
 	var modified string
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT local_modified_at FROM sessions WHERE id = 'append'`).Scan(&modified))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT local_modified_at FROM sessions WHERE id = 'append'`).Scan(&modified))
 	assert.Equal(t, "2000-01-01T00:00:00Z", modified)
 	var queued int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM artifact_export_queue`).Scan(&queued))
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM artifact_export_queue`).Scan(&queued))
 	assert.Zero(t, queued)
 }
 

@@ -42,7 +42,7 @@ func TestConversationResyncSeeksOrdinalAndPreservesHistory(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, before.Changes, 3*tc.messages)
 			if tc.upgrade {
-				_, err := source.getWriter().Exec(t.Context(), "DROP INDEX IF EXISTS idx_conversation_messages_ordinal")
+				_, err := source.Writer().Exec(t.Context(), "DROP INDEX IF EXISTS idx_conversation_messages_ordinal")
 				require.NoError(t, err)
 				path := source.Path()
 				require.NoError(t, source.Close())

@@ -28,7 +28,7 @@ func TestSemanticAllowedSessionIDsOverSQLiteVarLimit(t *testing.T) {
 	// failed to constrain it cannot mask the regression checked below.
 	overLimitPh, overLimitArgs := InPlaceholders(make([]string, varLimit+1))
 	var probe int
-	probeErr := d.getReader().QueryRowContext(
+	probeErr := d.Reader().QueryRowContext(
 		ctx, "SELECT 1 WHERE '' IN "+overLimitPh, overLimitArgs...).Scan(&probe)
 	require.Error(t, probeErr, "reader variable limit was not constrained")
 
@@ -63,7 +63,7 @@ func TestEnrichSemanticHitsOverSQLiteVarLimit(t *testing.T) {
 
 	overLimitPh, overLimitArgs := InPlaceholders(make([]string, varLimit+1))
 	var probe int
-	probeErr := d.getReader().QueryRowContext(
+	probeErr := d.Reader().QueryRowContext(
 		ctx, "SELECT 1 WHERE '' IN "+overLimitPh, overLimitArgs...).Scan(&probe)
 	require.Error(t, probeErr, "reader variable limit was not constrained")
 

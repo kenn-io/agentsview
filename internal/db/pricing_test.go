@@ -325,7 +325,7 @@ func TestReconcileModelPricing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, removed)
 	var bands int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT COUNT(*) FROM model_pricing_bands WHERE model_pattern = ?`,
 		"minimax/minimax-m3",
 	).Scan(&bands))

@@ -14,7 +14,7 @@ func TestRepositoryProjectImportsReuseSQL(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	var nameReads atomic.Int64
-	conn, err := d.getWriter().Conn(t.Context())
+	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(func(op int, table, column, _ string) int {

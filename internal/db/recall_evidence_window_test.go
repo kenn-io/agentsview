@@ -244,7 +244,7 @@ func TestRecallEvidenceSourceUUIDLookupUsesPartialIndex(t *testing.T) {
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "query-plan", 10, "stable", "")
 
-	tx, err := d.getReader().BeginTx(
+	tx, err := d.Reader().BeginTx(
 		t.Context(),
 		nil,
 	)
@@ -328,7 +328,7 @@ func TestRecallEvidenceReplaceResolvesMixedEndpointsIndependently(t *testing.T) 
 					    message_start_source_uuid = ''
 					WHERE entry_id = 'm1'`
 			}
-			result, err := d.getWriter().Exec(t.Context(), updateEvidence)
+			result, err := d.Writer().Exec(t.Context(), updateEvidence)
 			require.NoError(t, err)
 			rows, err := result.RowsAffected()
 			require.NoError(t, err)
@@ -625,7 +625,7 @@ func TestRecallEvidenceReconciliationLogsStableReason(t *testing.T) {
 			mutate: func(t *testing.T, d *DB, messages []Message) []Message {
 				t.Helper()
 
-				result, err := d.getWriter().Exec(t.Context(), `
+				result, err := d.Writer().Exec(t.Context(), `
 					UPDATE recall_evidence
 					SET content_digest = ''
 					WHERE entry_id = 'reason-entry'`)
@@ -704,7 +704,7 @@ func TestRecallEvidenceReconciliationLogsOnlyFirstRevocation(t *testing.T) {
 		ToolUseIDs:          []string{"tool-z"},
 	})
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		INSERT INTO recall_evidence (
 			entry_id, session_id, message_start_ordinal,
 			message_end_ordinal, message_start_source_uuid,
@@ -878,12 +878,12 @@ func TestRecallEvidenceReplaceRollbackOnReconcileFailure(t *testing.T) {
 	original := insertVerifiedRecallSelection(
 		t, d, "z-updated", "rollback", 10, 11, []string{"tool-a"},
 	)
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		UPDATE recall_evidence
 		SET content_digest = 'stale-digest'
 		WHERE entry_id = 'a-revoked'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		CREATE TRIGGER fail_recall_evidence_reconcile
 		BEFORE UPDATE ON recall_evidence
 		BEGIN
@@ -959,7 +959,7 @@ func TestRecallEvidenceWriteSessionBatchDiscardsSavepointRevocations(t *testing.
 	)
 	require.NoError(t, err)
 	require.NotNil(t, committedSession)
-	_, err = d.getWriter().Exec(t.Context(), `
+	_, err = d.Writer().Exec(t.Context(), `
 		CREATE TRIGGER fail_batch_after_reconcile
 		BEFORE UPDATE OF data_version ON sessions
 		WHEN OLD.id = 'batch-failed'
@@ -1314,7 +1314,7 @@ func TestRecallEvidenceReconciliationUpdatesDeltaOnlyWhenPointerChanges(t *testi
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "rewrite-delta", 10, "stable", "")
 	insertVerifiedRecallSelection(t, d, "delta-entry", "rewrite-delta", 10, 11, []string{"tool-a"})
-	_, err := d.getWriter().Exec(t.Context(), `UPDATE recall_entries SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 'delta-entry'`)
+	_, err := d.Writer().Exec(t.Context(), `UPDATE recall_entries SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = 'delta-entry'`)
 	require.NoError(t, err)
 	before, err := d.RecallQueryRevision(t.Context())
 	require.NoError(t, err)

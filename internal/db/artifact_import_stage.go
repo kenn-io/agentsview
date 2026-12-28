@@ -37,9 +37,9 @@ func (db *DB) BeginArtifactCheckpointStage(
 	if decoderVersion < 1 {
 		return errors.New("artifact checkpoint decoder version must be positive")
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact checkpoint stage: %w", err)
 	}
@@ -92,7 +92,7 @@ func (db *DB) ArtifactCheckpointStageComplete(
 		return false, err
 	}
 	var complete int
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT complete
 		FROM artifact_checkpoint_stages
 		WHERE origin = ? AND sequence = ?
@@ -118,7 +118,7 @@ func (db *DB) ArtifactCheckpointStageProgress(
 		return ArtifactCheckpointStageState{}, err
 	}
 	var state ArtifactCheckpointStageState
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT complete, decoded_count, decode_offset
 		FROM artifact_checkpoint_stages
 		WHERE origin = ? AND sequence = ?
@@ -193,9 +193,9 @@ func (db *DB) stageArtifactCheckpointSessions(
 		return nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact checkpoint session stage: %w", err)
 	}
@@ -323,9 +323,9 @@ func (db *DB) CompleteArtifactCheckpointStage(
 	if sessionCount < 0 {
 		return errors.New("artifact checkpoint session count must not be negative")
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning artifact checkpoint stage completion: %w", err)
 	}
@@ -383,7 +383,7 @@ func (db *DB) PendingArtifactCheckpointSessions(
 			maxArtifactImportSessionPageSize,
 		)
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT sessions.gid, sessions.manifest_hash
 		FROM artifact_checkpoint_stage_sessions sessions
 		JOIN artifact_checkpoint_stages stage
@@ -430,7 +430,7 @@ func (db *DB) ArtifactCheckpointStageHasPending(
 		return false, err
 	}
 	var pendingCount int
-	err := db.getReader().QueryRowContext(ctx, `
+	err := db.Reader().QueryRowContext(ctx, `
 		SELECT pending_count
 		FROM artifact_checkpoint_stages
 		WHERE origin = ? AND sequence = ?
@@ -468,9 +468,9 @@ func (db *DB) MarkArtifactCheckpointSessionAttempted(
 	if attemptGeneration < 1 {
 		return false, errors.New("artifact checkpoint attempt generation must be positive")
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	result, err := db.getWriter().ExecContext(ctx, `
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	result, err := db.Writer().ExecContext(ctx, `
 		UPDATE artifact_checkpoint_stage_sessions
 		SET attempt_generation = max(attempt_generation, ?)
 		WHERE origin = ? AND sequence = ? AND gid = ? AND manifest_hash = ?
@@ -503,9 +503,9 @@ func (db *DB) RecordArtifactCheckpointLandingFromStage(
 	if err := validateArtifactCheckpointLanding(landing); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning staged artifact checkpoint landing: %w", err)
 	}
@@ -684,9 +684,9 @@ func (db *DB) PruneArtifactCheckpointStages(
 			maxArtifactImportSessionPageSize,
 		)
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, false, fmt.Errorf("beginning artifact checkpoint prune: %w", err)
 	}

@@ -22,7 +22,7 @@ func (db *DB) GetProviderStatHash(
 	filePath string,
 ) (uint64, bool, error) {
 	var h int64
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		"SELECT stat_hash FROM provider_freshness"+
 			" WHERE agent = ? AND file_path = ?",
 		string(agent), filePath,
@@ -47,7 +47,7 @@ func (db *DB) UpsertProviderStatHash(
 	filePath string,
 	hash uint64,
 ) error {
-	_, err := db.getWriter().ExecContext(ctx,
+	_, err := db.Writer().ExecContext(ctx,
 		"INSERT INTO provider_freshness (agent, file_path, stat_hash)"+
 			" VALUES (?, ?, ?)"+
 			" ON CONFLICT (agent, file_path) DO UPDATE SET"+
@@ -70,7 +70,7 @@ func (db *DB) DeleteProviderStatHash(
 	agent parser.AgentType,
 	filePath string,
 ) error {
-	_, err := db.getWriter().ExecContext(ctx,
+	_, err := db.Writer().ExecContext(ctx,
 		"DELETE FROM provider_freshness WHERE agent = ? AND file_path = ?",
 		string(agent), filePath,
 	)

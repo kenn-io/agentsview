@@ -27,7 +27,7 @@ func TestSearchContentExcludeActiveSince(t *testing.T) {
 			if i < 3 {
 				ended = "2024-06-15T11:59:00Z"
 			}
-			_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET ended_at = ? WHERE id = ?", ended, id)
+			_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET ended_at = ? WHERE id = ?", ended, id)
 			require.NoError(t, err)
 		}
 		filter := ContentSearchFilter{
@@ -66,12 +66,12 @@ func TestSearchContentExcludeActiveSince(t *testing.T) {
 	hits := make([]VectorHit, 0, len(fixtures))
 	for _, f := range fixtures {
 		seedSearchSession(t, d, f.id, "project-a", [][2]string{{"user", "needle"}})
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			"UPDATE sessions SET ended_at = ?, started_at = ?, created_at = ? WHERE id = ?",
 			f.ended, f.started, "2024-06-15T11:59:00Z", f.id)
 		require.NoError(t, err)
 		if f.id == "unknown" {
-			_, err = d.getWriter().Exec(t.Context(), "UPDATE sessions SET created_at = '' WHERE id = ?", f.id)
+			_, err = d.Writer().Exec(t.Context(), "UPDATE sessions SET created_at = '' WHERE id = ?", f.id)
 			require.NoError(t, err)
 		}
 		hits = append(hits, VectorHit{SessionID: f.id, Ordinal: 0, Score: 0.9, Snippet: "needle"})
@@ -112,11 +112,11 @@ func TestSearchContentExcludeActiveChildBeforeLimit(t *testing.T) {
 	seedSearchSession(t, d, "parent", "project-a", [][2]string{{"user", "parent text"}})
 	seedSearchSession(t, d, "child", "child-project", [][2]string{{"user", "needle"}})
 	seedSearchSession(t, d, "independent", "project-a", [][2]string{{"user", "needle"}})
-	_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET parent_session_id = 'parent', relationship_type = 'subagent' WHERE id = 'child'")
+	_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET parent_session_id = 'parent', relationship_type = 'subagent' WHERE id = 'child'")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), "UPDATE messages SET timestamp = '2024-06-15T11:59:00Z' WHERE session_id = 'child'")
+	_, err = d.Writer().Exec(t.Context(), "UPDATE messages SET timestamp = '2024-06-15T11:59:00Z' WHERE session_id = 'child'")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), "UPDATE messages SET timestamp = '2024-06-15T10:00:00Z' WHERE session_id = 'independent'")
+	_, err = d.Writer().Exec(t.Context(), "UPDATE messages SET timestamp = '2024-06-15T10:00:00Z' WHERE session_id = 'independent'")
 	require.NoError(t, err)
 	d.SetVectorSearcher(&fakeVectorSearcher{hits: []VectorHit{
 		{SessionID: "child", Ordinal: 0, Score: 0.9, Snippet: "needle"},
@@ -130,7 +130,7 @@ func TestSearchContentExcludeActiveChildBeforeLimit(t *testing.T) {
 		{"active parent idle child", "2024-06-15T11:59:00Z", "2024-06-15T10:00:00Z", "project-a"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET ended_at = CASE id WHEN 'parent' THEN ? WHEN 'child' THEN ? ELSE '2024-06-15T10:00:00Z' END", tc.parentEnd, tc.childEnd)
+			_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET ended_at = CASE id WHEN 'parent' THEN ? WHEN 'child' THEN ? ELSE '2024-06-15T10:00:00Z' END", tc.parentEnd, tc.childEnd)
 			require.NoError(t, err)
 			modes := []string{"substring", "regex", "fts"}
 			if tc.project == "" {
@@ -185,7 +185,7 @@ func TestSearchContentActivityCandidateExpansion(t *testing.T) {
 		}
 		seedUnitSession(t, d, fixture.id, func(s *Session) { s.Project = "project-a" }, messages)
 	}
-	_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET ended_at = CASE id WHEN 'active' THEN '2024-06-15T11:59:00Z' ELSE '2024-06-15T10:00:00Z' END")
+	_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET ended_at = CASE id WHEN 'active' THEN '2024-06-15T11:59:00Z' ELSE '2024-06-15T10:00:00Z' END")
 	require.NoError(t, err)
 	eligible := []VectorHit{
 		{SessionID: "idle", Ordinal: 0, OrdinalStart: 0, OrdinalEnd: 0},

@@ -155,7 +155,7 @@ func (db *DB) ListFrictionFindings(
 		FROM page ff ` + retryJoin + `
 		ORDER BY ff.session_id, ff.seq, ff.id`
 	args = append(args, limit+1, offset)
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing friction findings: %w", err)
 	}
@@ -213,7 +213,7 @@ func (db *DB) ListFrictionDigests(
 	if len(preds) > 0 {
 		where = "WHERE " + strings.Join(preds, " AND ")
 	}
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT date, timezone, rules_version, built_at, revision,
 			sessions_scanned, markdown_sha256, run_id
 		FROM friction_digests `+where+`
@@ -284,7 +284,7 @@ func (db *DB) ListFrictionPatterns(
 		where = "WHERE " + strings.Join(preds, " AND ")
 	}
 	args = append(args, limit+1, offset)
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT p.fingerprint, p.kind, p.title, p.first_seen_date,
 			p.last_seen_date, p.occurrence_count, p.session_count,
 			p.last_subject_id, p.last_ordinal, `+frictionIssueColumns+`

@@ -52,7 +52,7 @@ func seedTermsAnchorSessions(t *testing.T, d *DB) {
 			msgs = append(msgs, m)
 		}
 		require.NoError(t, d.InsertMessages(t.Context(), msgs))
-		_, err := d.getWriter().Exec(t.Context(),
+		_, err := d.Writer().Exec(t.Context(),
 			`UPDATE sessions SET message_count = 1000 WHERE id = ?`, id)
 		require.NoError(t, err)
 	}
@@ -116,7 +116,7 @@ func TestSearchContentTermsAnchorSubordinateBatch(t *testing.T) {
 	scope, args, err := contentSessionScope([]string{"parent", "child"})
 	require.NoError(t, err)
 	query, args := buildTermsAnchorSQL(f, []string{"needle"}, "needle", "", "m."+scope, args, true)
-	rows, err := d.getReader().QueryContext(ctx, query, args...)
+	rows, err := d.Reader().QueryContext(ctx, query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var timestamp string
@@ -195,7 +195,7 @@ func TestTermsWalkMatchesScanAcrossBatches(t *testing.T) {
 				s.UserMessageCount = 2
 			})
 			insertMessages(t, d, userMsg(id, 0, "needle text"))
-			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 10000 WHERE id = ?`, id)
+			_, err := d.Writer().Exec(ctx, `UPDATE sessions SET message_count = 10000 WHERE id = ?`, id)
 			require.NoError(t, err)
 		}
 		insertSession(t, d, "child", "project", func(s *Session) {
@@ -224,7 +224,7 @@ func TestTermsWalkMatchesScanAcrossBatches(t *testing.T) {
 			assert.Equal(t, want, got)
 		}
 		// A created_at-only row sorts among dated sessions.
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = ? WHERE id = ?`, "2026-06-01T00:00:00Z", "walk-00")
+		_, err := d.Writer().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = ? WHERE id = ?`, "2026-06-01T00:00:00Z", "walk-00")
 		require.NoError(t, err)
 		f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4}
 		snap, err := d.BeginMessageSnapshot(ctx)
@@ -260,7 +260,7 @@ func TestTermsWalkMatchesScanAcrossBatches(t *testing.T) {
 			if i == 0 {
 				insertMessages(t, d, Message{SessionID: id, Ordinal: 1, Role: "user", Content: "needle sidechain", IsSidechain: true})
 			}
-			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = ? WHERE id = ?`, 1, id)
+			_, err := d.Writer().Exec(ctx, `UPDATE sessions SET message_count = ? WHERE id = ?`, 1, id)
 			require.NoError(t, err)
 		}
 		for _, f := range []ContentSearchFilter{
@@ -308,7 +308,7 @@ func TestTermsWalkTiedAndUndatedSessions(t *testing.T) {
 		})
 		insertMessages(t, d, userMsg(id, 0, "needle"))
 		if i >= 5 {
-			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = '' WHERE id = ?`, id)
+			_, err := d.Writer().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = '' WHERE id = ?`, id)
 			require.NoError(t, err)
 		}
 	}
@@ -325,7 +325,7 @@ func TestTermsWalkTiedAndUndatedSessions(t *testing.T) {
 			assert.Equal(t, want, got, "scope=%s cursor=%d", scope, cursor)
 		}
 	}
-	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET created_at = ? WHERE id = ?`, "2026-05-02T00:00:00Z", "boundary-06")
+	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET created_at = ? WHERE id = ?`, "2026-05-02T00:00:00Z", "boundary-06")
 	require.NoError(t, err)
 	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 3}
 	snap, err := d.BeginMessageSnapshot(ctx)
@@ -374,16 +374,16 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 		}
 		switch i {
 		case 0, 1:
-			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = '' WHERE id = ?`, id)
+			_, err := d.Writer().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = '' WHERE id = ?`, id)
 			require.NoError(t, err)
 		case 2, 3:
-			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = '2026-05-01T02:00:00Z' WHERE id = ?`, id)
+			_, err := d.Writer().Exec(ctx, `UPDATE sessions SET started_at = '2026-05-01T02:00:00Z' WHERE id = ?`, id)
 			require.NoError(t, err)
 		}
 	}
 	// The newest session has excluded anchor hits. Reject the fallback's
 	// SUM(message_count) query to prove the jump still fills a top-level page.
-	conn, err := d.getReader().Conn(ctx)
+	conn, err := d.Reader().Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
 	var sqlite *sqlite3.SQLiteConn
@@ -463,7 +463,7 @@ func TestTermsWalkFallback(t *testing.T) {
 					}
 					f := ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: scope, Limit: 2}
 					terms := ParseContentSearchTerms(f.Pattern)
-					conn, err := d.getReader().Conn(ctx)
+					conn, err := d.Reader().Conn(ctx)
 					require.NoError(t, err)
 					defer conn.Close()
 					var sqlite *sqlite3.SQLiteConn
@@ -521,12 +521,12 @@ func TestTermsWalkJumpsToSparseOldMatches(t *testing.T) {
 			s.ParentSessionID = new("root")
 		})
 		insertMessages(t, d, userMsg(id, 0, body))
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 100 WHERE id = ?`, id)
+		_, err := d.Writer().Exec(ctx, `UPDATE sessions SET message_count = 100 WHERE id = ?`, id)
 		require.NoError(t, err)
 	}
 	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 2}
 	terms := ParseContentSearchTerms(f.Pattern)
-	conn, err := d.getReader().Conn(ctx)
+	conn, err := d.Reader().Conn(ctx)
 	require.NoError(t, err)
 	var sqlite *sqlite3.SQLiteConn
 	require.NoError(t, conn.Raw(func(raw any) error {
@@ -620,12 +620,12 @@ func TestTermsWalkExhaustedCandidatesAvoidFallback(t *testing.T) {
 			body = "needle"
 		}
 		insertMessages(t, d, userMsg(id, 0, body))
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 100 WHERE id = ?`, id)
+		_, err := d.Writer().Exec(ctx, `UPDATE sessions SET message_count = 100 WHERE id = ?`, id)
 		require.NoError(t, err)
 	}
 	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 5}
 	terms := ParseContentSearchTerms(f.Pattern)
-	conn, err := d.getReader().Conn(ctx)
+	conn, err := d.Reader().Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
 	var sqlite *sqlite3.SQLiteConn
@@ -663,7 +663,7 @@ func TestTermsWalkTwoWordsSkipCandidateJump(t *testing.T) {
 	}
 	f := ContentSearchFilter{Pattern: "needle secondword", Mode: "terms", Scope: "all", Limit: 2}
 	terms := ParseContentSearchTerms(f.Pattern)
-	conn, err := d.getReader().Conn(ctx)
+	conn, err := d.Reader().Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
 	var sqlite *sqlite3.SQLiteConn

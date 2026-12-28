@@ -89,7 +89,7 @@ func (db *DB) FileBackedSessionCountForArchiveSource(
 	args := []any{source.ArchiveID, source.DeviceID, source.RootID, source.SourceKey, provenance.ManifestID}
 	args = append(args, nonSourceBackedAgentArgs()...)
 	var count int
-	err := db.getReader().QueryRowContext(ctx, `SELECT COUNT(*)
+	err := db.Reader().QueryRowContext(ctx, `SELECT COUNT(*)
 		FROM archive_session_provenance p JOIN sessions ON sessions.id=p.session_id
 		WHERE p.archive_id=? AND p.device_id=? AND p.root_id=? AND p.source_key=? AND p.manifest_id=?
 		AND agent NOT IN (`+nonSourceBackedAgentPlaceholders()+`)
@@ -167,7 +167,7 @@ func (db *DB) FileBackedSessionCountForRebuildOwner(
 	}
 
 	var count int
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM sessions
 		 WHERE agent NOT IN (`+nonSourceBackedAgentPlaceholders()+`)
 		 AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = sessions.id)
@@ -197,7 +197,7 @@ func (db *DB) fileBackedSessionCount(
 		args = append(args, idPrefix, idPrefix)
 	}
 	var count int
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM sessions
 		 WHERE agent NOT IN (`+nonSourceBackedAgentPlaceholders()+`)
 		 AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = sessions.id)
@@ -225,7 +225,7 @@ func (db *DB) GetStats(
 	query, args := statsSQL(excludeOneShot, excludeAutomated, billingStart)
 
 	var s Stats
-	err := db.getReader().QueryRowContext(ctx, query, args...).Scan(
+	err := db.Reader().QueryRowContext(ctx, query, args...).Scan(
 		&s.SessionCount,
 		&s.MessageCount,
 		&s.ProjectCount,

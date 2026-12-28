@@ -509,7 +509,7 @@ func (c *usageFillCoordinator) extractSessions(
 			_ = spool.Close()
 		}
 	}()
-	conn, err := c.archive.getReader().Conn(ctx)
+	conn, err := c.archive.Reader().Conn(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("pinning archive usage fill connection: %w", err)
 	}
@@ -1208,7 +1208,7 @@ func (c *usageFillCoordinator) recheckSourceVersions(
 		return nil, 0, err
 	}
 	defer release()
-	conn, err := c.archive.getReader().Conn(ctx)
+	conn, err := c.archive.Reader().Conn(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1613,7 +1613,7 @@ func (c *usageFillCoordinator) readCursorBatch(
 		return nil, false, err
 	}
 	defer release()
-	archiveTx, err := c.archive.getReader().BeginTx(
+	archiveTx, err := c.archive.Reader().BeginTx(
 		ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, false, fmt.Errorf("starting Cursor usage snapshot: %w", err)
@@ -1929,7 +1929,7 @@ func (c *usageFillCoordinator) processNotificationBatch(
 	}
 	if cursorPending {
 		var target int64
-		err := c.archive.getReader().QueryRowContext(c.ctx,
+		err := c.archive.Reader().QueryRowContext(c.ctx,
 			`SELECT COALESCE(MAX(COALESCE(cache_source_id, id)), 0) FROM cursor_usage_events`,
 		).Scan(&target)
 		if err == nil && target > 0 {

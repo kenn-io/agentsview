@@ -20,7 +20,7 @@ type deletingHybridSearcher struct {
 
 func (s *deletingHybridSearcher) ResolveMessageUnits(ctx context.Context, refs []MessageRef) ([]UnitRef, error) {
 	if !s.deleted {
-		_, err := s.db.getWriter().ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND ordinal = ?`, refs[0].SessionID, refs[0].Ordinal)
+		_, err := s.db.Writer().ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND ordinal = ?`, refs[0].SessionID, refs[0].Ordinal)
 		if err != nil {
 			return nil, err
 		}
@@ -91,7 +91,7 @@ func TestSearchContentHybridFTSUnavailable(t *testing.T) {
 		t.Skip("fts5 not available")
 	}
 	d.SetVectorSearcher(&fakeVectorSearcher{})
-	_, err := d.getWriter().Exec(t.Context(), "DROP TABLE IF EXISTS messages_fts")
+	_, err := d.Writer().Exec(t.Context(), "DROP TABLE IF EXISTS messages_fts")
 	require.NoError(t, err, "drop messages_fts")
 
 	_, err = d.SearchContent(t.Context(), ContentSearchFilter{

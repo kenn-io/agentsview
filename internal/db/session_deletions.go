@@ -40,7 +40,7 @@ func (db *DB) archiveJournalRevision(ctx context.Context, key, description strin
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return archiveJournalRevision(ctx, db.getReader(), key, description)
+	return archiveJournalRevision(ctx, db.Reader(), key, description)
 }
 
 func archiveJournalRevision(ctx context.Context, q sessionExportQuerier, key, description string) (int64, error) {
@@ -92,7 +92,7 @@ func (db *DB) LoadSessionDeletionDelta(
 	where, args := sessionDeletionPublicationChangeWhere(
 		"c", afterRevision, throughRevision, projects, excludeProjects,
 	)
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT c.session_id, c.project
 		FROM session_deletion_changes c
 		`+where+` AND c.deleted = 1
@@ -137,7 +137,7 @@ func (db *DB) loadSessionJournalChanges(
 			description, afterRevision, throughRevision,
 		)
 	}
-	return loadSessionJournalChanges(ctx, db.getReader(), table, description, afterRevision, throughRevision)
+	return loadSessionJournalChanges(ctx, db.Reader(), table, description, afterRevision, throughRevision)
 }
 
 func loadSessionJournalChanges(ctx context.Context, q sessionExportQuerier, table, description string, afterRevision, throughRevision int64) ([]string, error) {

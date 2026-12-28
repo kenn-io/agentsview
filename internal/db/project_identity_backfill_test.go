@@ -20,11 +20,11 @@ func TestProjectIdentityBackfillFailureRecording(t *testing.T) {
 			ctx := t.Context()
 			if state == "pending" {
 				require.NoError(t, d.UpsertSession(ctx, Session{ID: "missing", Project: "app", Machine: "local", Agent: "codex"}))
-				_, err := d.getWriter().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'missing'`)
+				_, err := d.Writer().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'missing'`)
 				require.NoError(t, err)
 			}
 			if state == "completed" {
-				_, err := d.getWriter().ExecContext(ctx, `INSERT INTO background_migrations (name, state) VALUES (?, 'completed')`, ProjectIdentityBackfillName)
+				_, err := d.Writer().ExecContext(ctx, `INSERT INTO background_migrations (name, state) VALUES (?, 'completed')`, ProjectIdentityBackfillName)
 				require.NoError(t, err)
 			}
 			require.NoError(t, d.FailProjectIdentityBackfill(ctx, errors.New("write failed")))
@@ -52,9 +52,9 @@ func TestWritableOpenPreservesFailedProjectIdentityBackfill(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "complete", Project: "app", Machine: "local", Agent: "codex"}))
-	_, err := d.getWriter().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'complete'`)
+	_, err := d.Writer().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'complete'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO background_migrations (name, state, last_error) VALUES (?, 'failed', 'completion failed')`, ProjectIdentityBackfillName)
+	_, err = d.Writer().ExecContext(ctx, `INSERT INTO background_migrations (name, state, last_error) VALUES (?, 'failed', 'completion failed')`, ProjectIdentityBackfillName)
 	require.NoError(t, err)
 	path := d.Path()
 	require.NoError(t, d.Close())
@@ -72,16 +72,16 @@ func TestPendingProjectIdentityStatusAndProgress(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "missing", Project: "app", Machine: "local", Agent: "codex"}))
-	_, err := d.getWriter().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'missing'`)
+	_, err := d.Writer().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'missing'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO background_migrations (name, state) VALUES (?, 'pending')`, ProjectIdentityBackfillName)
+	_, err = d.Writer().ExecContext(ctx, `INSERT INTO background_migrations (name, state) VALUES (?, 'pending')`, ProjectIdentityBackfillName)
 	require.NoError(t, err)
 	status, err := d.ProjectIdentityBackfillStatus(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "pending", status.State)
 	assert.Equal(t, 1, status.TotalItems)
 	d.rawReader().SetMaxOpenConns(1)
-	conn, err := d.getReader().Conn(ctx)
+	conn, err := d.Reader().Conn(ctx)
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(interface {
@@ -109,11 +109,11 @@ func TestEnsureProjectIdentityBackfillRequeuesUnverifiedCompletedGap(
 		ID: "missing-snapshot", Project: "app", Machine: "local",
 		Agent: "codex",
 	}))
-	_, err := d.getWriter().ExecContext(ctx,
+	_, err := d.Writer().ExecContext(ctx,
 		`DELETE FROM session_project_identity_snapshots WHERE session_id = ?`,
 		"missing-snapshot")
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `
+	_, err = d.Writer().ExecContext(ctx, `
 		INSERT INTO background_migrations (
 			name, state, total_items, completed_items, completed_at
 		) VALUES (?, 'completed', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -137,7 +137,7 @@ func TestEnsureProjectIdentityBackfillVerifiesCompleteSnapshotSetOnce(
 ) {
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
 		INSERT INTO background_migrations (
 			name, state, total_items, completed_items, completed_at
 		) VALUES (?, 'completed', 0, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
@@ -146,7 +146,7 @@ func TestEnsureProjectIdentityBackfillVerifiesCompleteSnapshotSetOnce(
 
 	require.NoError(t, d.EnsureProjectIdentityBackfillQueued(ctx))
 	var verified string
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT value FROM stats WHERE key = ?`,
 		projectIdentityBackfillVerifiedKey,
 	).Scan(&verified))
@@ -205,7 +205,7 @@ func TestResyncOrphanCopyLeavesLegacySnapshotGapEligibleForBackfill(
 			GitRemote:  "https://example.com/example/app.git",
 			ObservedAt: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
 		}))
-	_, err = source.getWriter().ExecContext(ctx, `
+	_, err = source.Writer().ExecContext(ctx, `
 		DELETE FROM session_project_identity_snapshots
 		WHERE session_id IN ('live', 'legacy-orphan')`)
 	require.NoError(t, err)
@@ -268,7 +268,7 @@ func TestVersion76ResyncRejectsLegacyProjectIdentitySnapshots(t *testing.T) {
 				ObservedAt: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
 			}))
 	}
-	_, err = source.getWriter().ExecContext(ctx, `PRAGMA user_version = 76`)
+	_, err = source.Writer().ExecContext(ctx, `PRAGMA user_version = 76`)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 
@@ -314,7 +314,7 @@ func TestResyncTrashedCopyLeavesLegacySnapshotGapEligibleForBackfill(
 	require.NoError(t, source.UpsertSession(ctx, Session{
 		ID: "legacy-trashed", Project: "app", Machine: "local", Agent: "codex",
 	}))
-	_, err = source.getWriter().ExecContext(ctx, `
+	_, err = source.Writer().ExecContext(ctx, `
 		UPDATE sessions
 		SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE id = 'legacy-trashed';
@@ -350,7 +350,7 @@ func TestProjectIdentityBackfillBatchUsesKeysetAndAdvancesAtomically(
 			ID: id, Project: "app", Machine: "local", Agent: "codex",
 		}))
 	}
-	_, err := d.getWriter().ExecContext(ctx,
+	_, err := d.Writer().ExecContext(ctx,
 		`DELETE FROM session_project_identity_snapshots`)
 	require.NoError(t, err)
 	require.NoError(t, d.EnsureProjectIdentityBackfillQueued(ctx))
@@ -393,7 +393,7 @@ func TestProjectIdentityBackfillPersistsUnknownSnapshotForEmptyProject(
 	require.NoError(t, d.UpsertSession(ctx, Session{
 		ID: "unresolved", Machine: "local", Agent: "antigravity-cli",
 	}))
-	_, err := d.getWriter().ExecContext(ctx,
+	_, err := d.Writer().ExecContext(ctx,
 		`DELETE FROM session_project_identity_snapshots WHERE session_id = ?`,
 		"unresolved")
 	require.NoError(t, err)

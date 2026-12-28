@@ -199,7 +199,7 @@ func BenchmarkSearchContentTermsCommonWord(b *testing.B) {
 		FROM sessions s CROSS JOIN n`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(b.Context(), stmt)
+		_, err := d.Writer().Exec(b.Context(), stmt)
 		require.NoError(b, err)
 	}
 	f := ContentSearchFilter{Pattern: "deploy", Mode: "terms", Limit: 50}
@@ -248,7 +248,7 @@ func BenchmarkSearchContentWordsInScope(b *testing.B) {
 		FROM sessions s CROSS JOIN n`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(b.Context(), stmt)
+		_, err := d.Writer().Exec(b.Context(), stmt)
 		require.NoError(b, err)
 	}
 	for _, tc := range []struct {
@@ -314,7 +314,7 @@ func BenchmarkSearchContentWordsRareAndCommon(b *testing.B) {
 		FROM messages m WHERE m.ordinal < 10`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().Exec(b.Context(), stmt)
+		_, err := d.Writer().Exec(b.Context(), stmt)
 		require.NoError(b, err)
 	}
 	for _, tc := range []struct {

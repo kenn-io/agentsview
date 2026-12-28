@@ -18,7 +18,7 @@ const (
 )
 
 // refreshDialogueFTS upgrades the derived index once, preserving every message.
-func refreshDialogueFTS(ctx context.Context, w *writerHandle) (bool, error) {
+func refreshDialogueFTS(ctx context.Context, w *WriteHandle) (bool, error) {
 	var version string
 	err := w.QueryRowContext(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key = ?", searchCorpusVersionStatsKey).Scan(&version)
 	if err == nil {
@@ -46,7 +46,7 @@ func refreshDialogueFTS(ctx context.Context, w *writerHandle) (bool, error) {
 	return true, nil
 }
 
-func rebuildMessageFTS(ctx context.Context, w *writerHandle, progress OpenProgressFunc, rotateToken bool) error {
+func rebuildMessageFTS(ctx context.Context, w *WriteHandle, progress OpenProgressFunc, rotateToken bool) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -76,7 +76,7 @@ var messageFTSDrops = []string{
 	"DROP TABLE IF EXISTS messages_fts",
 }
 
-func prepareMessageFTSRepair(ctx context.Context, w *writerHandle) error {
+func prepareMessageFTSRepair(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -107,9 +107,9 @@ func (db *DB) SetRepairBatchHookForTest(afterBatch func()) {
 	db.repairBatchHook = afterBatch
 }
 
-// RepairMessageFTS rebuilds deferred search indexes. Writers wait while it holds db.mu.
+// RepairMessageFTS rebuilds deferred search indexes. Writers wait while it holds db.Mu.
 func (db *DB) RepairMessageFTS(ctx context.Context) error {
-	pending, err := usageCounterFillPending(db.getReader().QueryRowContext(ctx, usageCounterFillPendingSQL))
+	pending, err := usageCounterFillPending(db.Reader().QueryRowContext(ctx, usageCounterFillPendingSQL))
 	if err != nil {
 		return err
 	}
@@ -128,11 +128,11 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 			if err := db.lockWriterCtx(ctx); err != nil {
 				return false, err
 			}
-			defer db.mu.Unlock()
+			defer db.Mu.Unlock()
 			if db.writerClosed.Load() {
 				return false, ErrWriterClosed
 			}
-			w := db.getWriter()
+			w := db.Writer()
 			if db.messageFTSRepairPending.Load() {
 				var exists bool
 				if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts')`).Scan(&exists); err != nil {

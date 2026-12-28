@@ -81,7 +81,7 @@ func (db *DB) readAheadRows(ctx context.Context, q messageRowsQuerier, rowSQL, i
 				break
 			}
 		}
-		conn, err := db.getReader().tryConn(ctx)
+		conn, err := db.Reader().tryConn(ctx)
 		if err != nil || conn == nil {
 			if release != nil {
 				release()

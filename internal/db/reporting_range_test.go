@@ -110,7 +110,7 @@ func TestReportingRangeCoversDatedReportingSources(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			if tt.seed != "" {
-				_, err := d.getWriter().ExecContext(t.Context(), tt.seed)
+				_, err := d.Writer().ExecContext(t.Context(), tt.seed)
 				require.NoError(t, err)
 			}
 			got, err := d.ExportReportingRange(t.Context(), time.Date(2026, 7, 29, 9, 37, 0, 0, time.FixedZone("offset", -5*60*60)))
@@ -161,12 +161,12 @@ func TestReportingRangeUntimedEvidence(t *testing.T) {
 		} {
 			t.Run(source.name+"/"+timestamps.name, func(t *testing.T) {
 				d := testDB(t)
-				_, err := d.getWriter().ExecContext(t.Context(), `
+				_, err := d.Writer().ExecContext(t.Context(), `
 					INSERT INTO sessions(id, project, machine, agent, message_count, started_at, created_at)
 					VALUES('session-a', 'project-a', 'local', 'agent-a', ?, ?, '2024-08-09T10:00:00Z')`,
 					source.messageCount, timestamps.started)
 				require.NoError(t, err)
-				_, err = d.getWriter().ExecContext(t.Context(), source.insert, timestamps.event)
+				_, err = d.Writer().ExecContext(t.Context(), source.insert, timestamps.event)
 				require.NoError(t, err)
 				got, err := d.ExportReportingRange(t.Context(), time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC))
 				require.NoError(t, err)
@@ -180,7 +180,7 @@ func TestReportingRangeUntimedEvidence(t *testing.T) {
 func TestReportingRangeWithoutCursorUsageTable(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	_, err := d.getWriter().ExecContext(t.Context(), `
+	_, err := d.Writer().ExecContext(t.Context(), `
 		DROP TABLE cursor_usage_events;
 		INSERT INTO sessions(id, project, machine, agent, message_count, started_at)
 		VALUES('session-a', 'project-a', 'local', 'agent-a', 1, '2024-01-02T10:00:00Z')`)
@@ -216,7 +216,7 @@ func TestReportingRangeBeforeAndAfterIndexBuild(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `
+	_, err := d.Writer().ExecContext(ctx, `
 		DROP INDEX idx_messages_reporting_hour;
 		DROP INDEX idx_tool_result_events_reporting_hour;
 		INSERT INTO sessions(id, project, machine, agent, message_count, started_at, deleted_at) VALUES
@@ -250,11 +250,11 @@ func TestReportingRangeBeforeAndAfterIndexBuild(t *testing.T) {
 	require.NoError(t, d.RunDeferredMaintenance(ctx))
 	check(reader, "2024-04-02")
 	assertReportingRangeSeeks(t, reader)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET timestamp = '2024-04-02T00:30:00+02:00'
+	_, err = d.Writer().ExecContext(ctx, `UPDATE messages SET timestamp = '2024-04-02T00:30:00+02:00'
 		WHERE session_id = 'active' AND ordinal = 2`)
 	require.NoError(t, err)
 	check(d, "2024-04-01")
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM messages WHERE session_id = 'active' AND ordinal = 2`)
+	_, err = d.Writer().ExecContext(ctx, `DELETE FROM messages WHERE session_id = 'active' AND ordinal = 2`)
 	require.NoError(t, err)
 	check(d, "2024-04-02")
 }
@@ -263,10 +263,10 @@ func BenchmarkReportingRange(b *testing.B) {
 	for _, count := range []int{1000, 100000} {
 		b.Run(fmt.Sprintf("messages_%d", count), func(b *testing.B) {
 			d := testDB(b)
-			_, err := d.getWriter().Exec(b.Context(), `INSERT INTO sessions(id, project, machine, agent, message_count, started_at)
+			_, err := d.Writer().Exec(b.Context(), `INSERT INTO sessions(id, project, machine, agent, message_count, started_at)
 				VALUES('session-a', 'project-a', 'local', 'agent-a', ?, '2024-01-02T00:00:00Z')`, count)
 			require.NoError(b, err)
-			_, err = d.getWriter().Exec(b.Context(), `WITH RECURSIVE n(i) AS (
+			_, err = d.Writer().Exec(b.Context(), `WITH RECURSIVE n(i) AS (
 				VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?
 			) INSERT INTO messages(session_id, ordinal, role, content, timestamp)
 				SELECT 'session-a', i, 'assistant', '', '2024-01-02T10:00:00Z' FROM n`, count)

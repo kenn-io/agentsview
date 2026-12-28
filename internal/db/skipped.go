@@ -10,7 +10,7 @@ const ProviderAgentSkipMarker = "?agent="
 // LoadSkippedFiles returns all persisted skip cache entries
 // as a map from file_path to file_mtime.
 func (db *DB) LoadSkippedFiles(ctx context.Context) (map[string]int64, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		"SELECT file_path, file_mtime FROM skipped_files",
 	)
 	if err != nil {
@@ -40,10 +40,10 @@ func (db *DB) LoadSkippedFiles(ctx context.Context) (map[string]int64, error) {
 func (db *DB) ReplaceSkippedFiles(ctx context.Context,
 	entries map[string]int64,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
@@ -78,9 +78,9 @@ func (db *DB) ReplaceSkippedFiles(ctx context.Context,
 
 // DeleteSkippedFile removes a single skip cache entry.
 func (db *DB) DeleteSkippedFile(ctx context.Context, path string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().Exec(ctx,
 		"DELETE FROM skipped_files WHERE file_path = ?",
 		path,
 	)
@@ -91,9 +91,9 @@ func (db *DB) DeleteSkippedFile(ctx context.Context, path string) error {
 // beginning with prefix. Sync uses this for hash-qualified source keys so a
 // tombstone cannot leave a durable sibling that survives process restart.
 func (db *DB) DeleteSkippedFileAndPrefix(ctx context.Context, path, prefix string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().Exec(ctx,
 		`DELETE FROM skipped_files
 		 WHERE file_path = ? OR (file_path >= ? AND file_path < ?)`,
 		path, prefix, prefix+"\U0010ffff",

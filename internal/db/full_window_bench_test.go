@@ -109,7 +109,7 @@ func fullWindowFixture(b *testing.B) *DB {
 		`INSERT INTO tool_calls(message_id,session_id,tool_name,category) SELECT id,session_id,'Read','Read' FROM messages WHERE has_tool_use=1`,
 		`ANALYZE`,
 	} {
-		_, err := d.getWriter().ExecContext(ctx, q)
+		_, err := d.Writer().ExecContext(ctx, q)
 		require.NoError(b, err)
 	}
 	return d

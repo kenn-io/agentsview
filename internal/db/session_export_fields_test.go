@@ -30,7 +30,7 @@ func TestSessionExportFieldsSkipUnrequestedData(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	seedSessionExportPricing(t, d)
-	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	_, err := d.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
 	for _, s := range []Session{
 		{ID: "new", Project: "proj-a", Machine: "local", Agent: "claude", StartCwd: "/work/new", StartedAt: Ptr("2026-03-02T09:00:00Z"), EndedAt: Ptr("2026-03-02T10:00:00Z"), MessageCount: 2, UserMessageCount: 2},
@@ -135,9 +135,9 @@ func mustMarshal(t *testing.T, v any) []byte {
 func TestSessionExportSingleFieldMatchesFullExport(t *testing.T) {
 	ctx := t.Context()
 	d, _ := seedRichUsageCacheExportArchive(t)
-	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	_, err := d.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET start_cwd = '/work/' || id`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET start_cwd = '/work/' || id`)
 	require.NoError(t, err)
 	d.SetReportingMachine("this-machine")
 	// A codex-cloud session without usage events exports null usage.

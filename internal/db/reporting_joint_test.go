@@ -201,7 +201,7 @@ func TestReportingJointCorrectionsReplaceCellsWithinSnapshot(t *testing.T) {
 	before, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
 	opts.afterSnapshot = func() {
-		_, writeErr := d.getWriter().Exec(t.Context(), `UPDATE messages SET model = 'model-c' WHERE session_id = 'joint-a' AND model = 'model-a'`)
+		_, writeErr := d.Writer().Exec(t.Context(), `UPDATE messages SET model = 'model-c' WHERE session_id = 'joint-a' AND model = 'model-a'`)
 		require.NoError(t, writeErr)
 	}
 	during, err := d.ExportReportingDay(t.Context(), opts)
@@ -217,7 +217,7 @@ func TestReportingJointCorrectionsReplaceCellsWithinSnapshot(t *testing.T) {
 			assert.Equal(t, int64(1), cell.Pricing.UnpricedRows)
 		}
 	}
-	_, err = d.getWriter().Exec(t.Context(), `DELETE FROM sessions WHERE id IN ('joint-a', 'joint-b')`)
+	_, err = d.Writer().Exec(t.Context(), `DELETE FROM sessions WHERE id IN ('joint-a', 'joint-b')`)
 	require.NoError(t, err)
 	empty, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)

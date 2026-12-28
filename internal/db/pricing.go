@@ -236,7 +236,7 @@ func (db *DB) ReconcileModelPricingContext(
 	if err := db.lockWriterCtx(ctx); err != nil {
 		return err
 	}
-	defer db.mu.Unlock()
+	defer db.Mu.Unlock()
 
 	existing, err := db.listModelPricing(ctx)
 	if err != nil {
@@ -259,7 +259,7 @@ func (db *DB) ReconcileModelPricingContext(
 		return nil
 	}
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning pricing upsert: %w", err)
 	}
@@ -404,7 +404,7 @@ func (db *DB) DeleteModelPricingContext(
 	if err := db.lockWriterCtx(ctx); err != nil {
 		return err
 	}
-	defer db.mu.Unlock()
+	defer db.Mu.Unlock()
 
 	placeholders := make([]string, len(patterns))
 	args := make([]any, len(patterns))
@@ -412,7 +412,7 @@ func (db *DB) DeleteModelPricingContext(
 		placeholders[i] = "?"
 		args[i] = p
 	}
-	_, err := db.getWriter().ExecContext(ctx,
+	_, err := db.Writer().ExecContext(ctx,
 		`DELETE FROM model_pricing
 		 WHERE model_pattern IN (`+strings.Join(placeholders, ",")+`)`,
 		args...,
@@ -432,7 +432,7 @@ func (db *DB) GetPricingMeta(key string) (string, error) {
 // GetPricingMetaContext is GetPricingMeta with caller cancellation.
 func (db *DB) GetPricingMetaContext(ctx context.Context, key string) (string, error) {
 	var val string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM pricing_meta WHERE key = ?`, key,
 	).Scan(&val)
 	if err == sql.ErrNoRows {
@@ -462,7 +462,7 @@ const pricingMetaDataVersion = 181
 // patterns. Queries over updated_at had to skip those rows, and one
 // that did not reported the JSON list as the newest pricing time.
 // The move runs in one transaction, so a crash leaves either layout.
-func movePricingMetaLocked(ctx context.Context, w *writerHandle) error {
+func movePricingMetaLocked(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("starting pricing_meta migration: %w", err)
@@ -494,7 +494,7 @@ func (db *DB) SetPricingMeta(key, value string) error {
 
 // SetPricingMetaContext is SetPricingMeta with caller cancellation.
 func (db *DB) SetPricingMetaContext(ctx context.Context, key, value string) error {
-	_, err := db.getWriter().ExecContext(ctx,
+	_, err := db.Writer().ExecContext(ctx,
 		setPricingMetaSQL, key, value,
 	)
 	if err != nil {
@@ -512,13 +512,13 @@ func (db *DB) SetPricingMetaContext(ctx context.Context, key, value string) erro
 // swap; without it every usage cost reads as zero until the next
 // daemon startup re-seeds the table.
 func (db *DB) CopyModelPricingFrom(ctx context.Context, sourcePath string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
 	// Pin a single connection: ATTACH is connection-scoped and
 	// database/sql's pool doesn't guarantee the same underlying
 	// connection across separate Exec calls.
-	conn, err := db.getWriter().Conn(ctx)
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
 	}
@@ -605,8 +605,8 @@ func (db *DB) CopyModelPricingFrom(ctx context.Context, sourcePath string) error
 func (db *DB) InsertMissingModelPricing(ctx context.Context,
 	prices []ModelPricing,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	existing, err := db.listModelPricing(ctx)
 	if err != nil {
 		return fmt.Errorf("listing current pricing before insert: %w", err)
@@ -626,7 +626,7 @@ func (db *DB) InsertMissingModelPricing(ctx context.Context,
 		return nil
 	}
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning pricing insert: %w", err)
 	}
@@ -651,7 +651,7 @@ func (db *DB) InsertMissingModelPricing(ctx context.Context,
 // HasModelPricingRows reports whether any pricing rows are stored.
 func (db *DB) HasModelPricingRows(ctx context.Context) (bool, error) {
 	var exists bool
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM model_pricing)`,
 	).Scan(&exists)
 	if err != nil {

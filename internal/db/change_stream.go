@@ -178,7 +178,7 @@ func changeStreamRevisionsTx(ctx context.Context, tx *sql.Tx) (changeStreamRevis
 // ReadChangeStreamHead returns the archive identity and the cursor of its
 // newest change.
 func (db *DB) ReadChangeStreamHead(ctx context.Context) (ChangeStreamHead, error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ChangeStreamHead{}, err
 	}
@@ -228,7 +228,7 @@ func (db *DB) ReadChangeStream(
 		return ChangeStreamBatch{}, err
 	}
 	defer release()
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ChangeStreamBatch{}, err
 	}

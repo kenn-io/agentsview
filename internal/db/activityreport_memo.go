@@ -245,7 +245,7 @@ func (db *DB) activityMemoVersions(
 	if err != nil {
 		return 0, nil, fmt.Errorf("encoding activity report session IDs: %w", err)
 	}
-	rows, err := db.getReader().QueryContext(ctx, `SELECT id, transcript_revision || '|' || created_at FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, string(encoded))
+	rows, err := db.Reader().QueryContext(ctx, `SELECT id, transcript_revision || '|' || created_at FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return 0, nil, fmt.Errorf("querying activity report session versions: %w", err)
 	}

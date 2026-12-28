@@ -60,15 +60,15 @@ func (db *DB) PinMessage(ctx context.Context,
 		// A usage archive stores no free text, and a note is free text.
 		note = nil
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
 	// Use INSERT ... SELECT to enforce session-message ownership
 	// and read ordinal from the messages table (not the client).
 	// RowsAffected is not checked because SQLite may report 0 on
 	// an idempotent upsert (same note value). Instead we rely on
 	// the subsequent SELECT to detect a missing pin.
-	if _, err := db.getWriter().Exec(ctx,
+	if _, err := db.Writer().Exec(ctx,
 		`INSERT INTO pinned_messages (session_id, message_id, ordinal, note)
 		 SELECT ?, m.id, m.ordinal, ?
 		 FROM messages m
@@ -83,7 +83,7 @@ func (db *DB) PinMessage(ctx context.Context,
 	// upsert in SQLite). If no row exists the message did not
 	// belong to the session (the INSERT ... SELECT matched nothing).
 	var id int64
-	err := db.getWriter().QueryRow(ctx,
+	err := db.Writer().QueryRow(ctx,
 		"SELECT id FROM pinned_messages WHERE session_id = ? AND message_id = ?",
 		sessionID, messageID,
 	).Scan(&id)
@@ -98,9 +98,9 @@ func (db *DB) PinMessage(ctx context.Context,
 
 // UnpinMessage removes a pin.
 func (db *DB) UnpinMessage(ctx context.Context, sessionID string, messageID int64) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().Exec(ctx,
 		"DELETE FROM pinned_messages WHERE session_id = ? AND message_id = ?",
 		sessionID, messageID,
 	)
@@ -114,7 +114,7 @@ func (db *DB) UnpinMessage(ctx context.Context, sessionID string, messageID int6
 func (db *DB) ListPinnedMessages(
 	ctx context.Context, sessionID string, project string,
 ) ([]PinnedMessage, error) {
-	return pinnedMessagesWithQuerier(ctx, db.getReader(), sessionID, project)
+	return pinnedMessagesWithQuerier(ctx, db.Reader(), sessionID, project)
 }
 
 func pinnedMessagesWithQuerier(ctx context.Context, q messageRowsQuerier, sessionID, project string) ([]PinnedMessage, error) {
@@ -194,7 +194,7 @@ func (db *DB) ListPinnedSessionIDsForScope(
 	ctx context.Context, projects, excludeProjects []string,
 ) ([]string, error) {
 	where, args := curationScopeWhere("s", projects, excludeProjects)
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		`SELECT DISTINCT pm.session_id FROM pinned_messages pm
 		 JOIN sessions s ON s.id = pm.session_id`+where+
 			` ORDER BY pm.session_id`,
@@ -220,7 +220,7 @@ func (db *DB) ListPinnedSessionIDsForScope(
 func (db *DB) GetPinnedMessageIDs(
 	ctx context.Context, sessionID string,
 ) (map[int64]bool, error) {
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		"SELECT message_id FROM pinned_messages WHERE session_id = ?",
 		sessionID,
 	)

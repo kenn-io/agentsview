@@ -11,7 +11,7 @@ import (
 
 func storedDialogueColumn(t *testing.T, d *DB, sessionID string) []sql.NullString {
 	t.Helper()
-	rows, err := d.getReader().Query(t.Context(),
+	rows, err := d.Reader().Query(t.Context(),
 		"SELECT dialogue_text FROM messages WHERE session_id = ? ORDER BY ordinal", sessionID)
 	require.NoError(t, err)
 	defer rows.Close()
@@ -72,7 +72,7 @@ func TestOpenMovesExistingDuplicateDialogue(t *testing.T) {
 	insertMessages(t, d, dialogueStorageMessages("s")...)
 	// Rebuild the shape an older release wrote: the copy in dialogue_text and
 	// no marker column.
-	_, err := d.getWriter().Exec(t.Context(), `UPDATE messages SET dialogue_text = content WHERE dialogue_is_content = 1;
+	_, err := d.Writer().Exec(t.Context(), `UPDATE messages SET dialogue_text = content WHERE dialogue_is_content = 1;
  ALTER TABLE messages DROP COLUMN dialogue_is_content;`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -90,7 +90,7 @@ func TestOpenMovesExistingDuplicateDialogue(t *testing.T) {
 	assert.Len(t, found.Results, 1)
 
 	// The full-text update trigger is back: a later edit reaches the index.
-	_, err = d.getWriter().Exec(t.Context(),
+	_, err = d.Writer().Exec(t.Context(),
 		"UPDATE messages SET content = 'freshneedle', dialogue_text = 'freshneedle', dialogue_is_content = 0 WHERE session_id = 's' AND ordinal = 0")
 	require.NoError(t, err)
 	found, err = d.Search(t.Context(), SearchFilter{Query: "freshneedle"})

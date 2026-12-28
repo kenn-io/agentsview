@@ -21,10 +21,10 @@ func TestImageTextBackfillAndCopy(t *testing.T) {
 	insertSession(t, d, "image", "demo")
 	content := testInlineImageContent()
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "image", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", ResultContent: content}}}}))
-	_, err := d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_image_backfill BEFORE INSERT ON image_text_occurrences BEGIN SELECT RAISE(ABORT,'backfill interrupted'); END`)
+	_, err := d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_image_backfill BEFORE INSERT ON image_text_occurrences BEGIN SELECT RAISE(ABORT,'backfill interrupted'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, d.BackfillImageTextOccurrences(ctx), "backfill interrupted")
-	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER fail_image_backfill`)
+	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER fail_image_backfill`)
 	require.NoError(t, err)
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
 	pending, err := d.PendingImageText(ctx, "test", time.Now(), 20)
@@ -59,7 +59,7 @@ func TestImageTextDisableClearsSearchAndCache(t *testing.T) {
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
 	require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(content)[0].SHA256, identity, "invoice", false))
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET sync_marker='2000-01-01T00:00:00.000Z' WHERE id='image'`)
+	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET sync_marker='2000-01-01T00:00:00.000Z' WHERE id='image'`)
 	require.NoError(t, err)
 	require.NoError(t, d.ClearImageText(ctx))
 	page, err := d.Search(ctx, SearchFilter{Query: "invoice"})
@@ -117,7 +117,7 @@ func TestImageTextIndexRebuild(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, page.Results, 1)
 		}
-		_, err = d.getWriter().Exec(ctx, `DROP TABLE messages_cjk_fts`)
+		_, err = d.Writer().Exec(ctx, `DROP TABLE messages_cjk_fts`)
 		require.NoError(t, err)
 		require.NoError(t, d.Close())
 		d, err = Open(ctx, path)
@@ -161,7 +161,7 @@ func TestImageTextPendingPrefersUnattempted(t *testing.T) {
 	for _, hash := range hashes[:2] {
 		require.NoError(t, d.SaveImageText(ctx, hash, identity, "", true))
 	}
-	_, err = d.getWriter().Exec(ctx, `UPDATE image_text_cache SET retry_at=CASE image_hash WHEN ? THEN '2000-01-02T00:00:00Z' ELSE '2000-01-01T00:00:00Z' END`, hashes[0])
+	_, err = d.Writer().Exec(ctx, `UPDATE image_text_cache SET retry_at=CASE image_hash WHEN ? THEN '2000-01-02T00:00:00Z' ELSE '2000-01-01T00:00:00Z' END`, hashes[0])
 	require.NoError(t, err)
 	pending, err = d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20)
 	require.NoError(t, err)
@@ -545,7 +545,7 @@ func TestImageTextSearchRespectsMessageVisibility(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"visible-call"}, ids)
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "hidden-call", Ordinal: 2, Role: "assistant", Content: "visible reply"}}))
-	_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET display_name='invoice' WHERE id='hidden-call'`)
+	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET display_name='invoice' WHERE id='hidden-call'`)
 	require.NoError(t, err)
 	page, err = d.Search(ctx, SearchFilter{Query: "invoice"})
 	require.NoError(t, err)
@@ -606,7 +606,7 @@ func TestImageTextAppendKeepsUntouchedOccurrences(t *testing.T) {
 				require.NoError(t, d.Reader().QueryRow(ctx, `SELECT transcript_revision FROM sessions WHERE id='image'`).Scan(&after))
 				require.Equal(t, before, after)
 				if mode == "metadata batch" {
-					_, err = d.getWriter().ExecContext(ctx, `CREATE TABLE image_refresh_count(n INTEGER); INSERT INTO image_refresh_count VALUES (0); CREATE TRIGGER image_refresh_count_insert AFTER INSERT ON image_text_occurrences BEGIN UPDATE image_refresh_count SET n=n+1; END`)
+					_, err = d.Writer().ExecContext(ctx, `CREATE TABLE image_refresh_count(n INTEGER); INSERT INTO image_refresh_count VALUES (0); CREATE TRIGGER image_refresh_count_insert AFTER INSERT ON image_text_occurrences BEGIN UPDATE image_refresh_count SET n=n+1; END`)
 					require.NoError(t, err)
 					first.SourceUUID = "source-1"
 					_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{Session: session, ReplaceMessages: true, Messages: []Message{first}}})
@@ -624,7 +624,7 @@ func TestImageTextAppendKeepsUntouchedOccurrences(t *testing.T) {
 				require.Equal(t, "invoice", rows[0].Text)
 				return
 			}
-			_, err = d.getWriter().Exec(ctx, `CREATE TRIGGER preserve_old BEFORE DELETE ON image_text_occurrences WHEN old.image_hash='`+hash+`' BEGIN SELECT RAISE(ABORT, 'unrelated image refreshed'); END`)
+			_, err = d.Writer().Exec(ctx, `CREATE TRIGGER preserve_old BEFORE DELETE ON image_text_occurrences WHEN old.image_hash='`+hash+`' BEGIN SELECT RAISE(ABORT, 'unrelated image refreshed'); END`)
 			require.NoError(t, err)
 			appendMessage := Message{SessionID: "image", Ordinal: 1, Role: "assistant", Content: "new text"}
 			session := Session{ID: "image", Project: "demo", Agent: defaultAgent, Machine: defaultMachine}
@@ -712,7 +712,7 @@ func TestPromptImageTextBackfillAndLifecycle(t *testing.T) {
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
 	require.NoError(t, d.SaveImageText(ctx, hash, identity, "shared words", false))
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM image_text_occurrences WHERE message_id IS NOT NULL; UPDATE stats SET value=1 WHERE key=?; ALTER TABLE image_text_occurrences DROP COLUMN message_id`, imageTextBackfillKey)
+	_, err = d.Writer().ExecContext(ctx, `DELETE FROM image_text_occurrences WHERE message_id IS NOT NULL; UPDATE stats SET value=1 WHERE key=?; ALTER TABLE image_text_occurrences DROP COLUMN message_id`, imageTextBackfillKey)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	d, err = Open(ctx, path)

@@ -186,7 +186,7 @@ func TestToolCallResultSummaryStorage(t *testing.T) {
 				"loaded ToolCall.ResultContent")
 			assert.Len(t, msgs[0].ToolCalls[0].ResultEvents,
 				len(call.ResultEvents), "result events survive")
-			tx, err := d.getWriter().Begin(t.Context())
+			tx, err := d.Writer().Begin(t.Context())
 			require.NoError(t, err)
 			defer func() { require.NoError(t, tx.Rollback()) }()
 			facts, err := (signalTxQuery{tx: tx, sessionID: "s-dedup"}).TrailingToolCalls(t.Context(), 1)

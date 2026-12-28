@@ -153,7 +153,7 @@ func TestRecallSchemaDefaultsReviewStateToUnreviewedAuto(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 
-	_, err := d.getWriter().Exec(t.Context(), `
+	_, err := d.Writer().Exec(t.Context(), `
 		INSERT INTO recall_entries (
 			id, type, scope, title, body, source_session_id
 		) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -164,7 +164,7 @@ func TestRecallSchemaDefaultsReviewStateToUnreviewedAuto(t *testing.T) {
 	require.NoError(t, err)
 
 	var reviewState string
-	err = d.getReader().QueryRow(t.Context(),
+	err = d.Reader().QueryRow(t.Context(),
 		`SELECT review_state FROM recall_entries WHERE id = ?`,
 		"schema-default-review",
 	).Scan(&reviewState)
@@ -197,13 +197,13 @@ func TestInsertRecallEntryRejectsEvidenceFromDifferentSession(t *testing.T) {
 	assert.Contains(t, err.Error(), "evidence-session")
 	assert.Contains(t, err.Error(), "source-session")
 	var entryCount int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM recall_entries WHERE id = ?`,
 		"cross-session-evidence",
 	).Scan(&entryCount))
 	assert.Zero(t, entryCount)
 	var evidenceCount int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM recall_evidence WHERE entry_id = ?`,
 		"cross-session-evidence",
 	).Scan(&evidenceCount))
@@ -232,11 +232,11 @@ func TestInsertRecallEntryRejectsEvidenceForDifferentEntry(t *testing.T) {
 	require.NoError(t, err)
 
 	var baselineEntryCount int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM recall_entries`,
 	).Scan(&baselineEntryCount))
 	var baselineEvidenceCount int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM recall_evidence WHERE entry_id = ?`, "entry-b",
 	).Scan(&baselineEvidenceCount))
 	require.Equal(t, 1, baselineEvidenceCount)
@@ -264,12 +264,12 @@ func TestInsertRecallEntryRejectsEvidenceForDifferentEntry(t *testing.T) {
 	require.NoError(t, getErr)
 	assert.Nil(t, got)
 	var entryCount int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM recall_entries`,
 	).Scan(&entryCount))
 	assert.Equal(t, baselineEntryCount, entryCount)
 	var evidenceCount int
-	require.NoError(t, d.getReader().QueryRow(t.Context(),
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM recall_evidence WHERE entry_id = ?`, "entry-b",
 	).Scan(&evidenceCount))
 	assert.Equal(t, baselineEvidenceCount, evidenceCount)
@@ -328,7 +328,7 @@ func TestOpenRepairsMissingRecallEntrySourceEpisodeIndex(t *testing.T) {
 	require.NoError(t, err, "reopen after dropping index")
 	defer reopened.Close()
 
-	err = reopened.getReader().QueryRow(t.Context(),
+	err = reopened.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM sqlite_master
 		 WHERE type='index' AND name='idx_recall_entries_source_episode'`,
 	).Scan(&count)
@@ -357,7 +357,7 @@ func TestOpenCreatesSearchableRecallFTS(t *testing.T) {
 	require.NoError(t, err)
 
 	var count int
-	err = d.getReader().QueryRowContext(
+	err = d.Reader().QueryRowContext(
 		ctx,
 		`SELECT count(*) FROM recall_entries_fts WHERE recall_entries_fts MATCH ?`,
 		"heliotrope",
@@ -397,7 +397,7 @@ func TestOpenCreatesSearchableRecallEvidenceFTS(
 	require.NoError(t, err)
 
 	var count int
-	err = d.getReader().QueryRowContext(
+	err = d.Reader().QueryRowContext(
 		ctx,
 		`SELECT count(*) FROM recall_evidence_fts
 		 WHERE recall_evidence_fts MATCH ?`,
@@ -411,7 +411,7 @@ func TestOpenCreatesSearchableRecallEvidenceFTS(
 func requireRecallFTS(t *testing.T, d *DB) {
 	t.Helper()
 	var count int
-	err := d.getReader().QueryRow(t.Context(),
+	err := d.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM sqlite_master
 		 WHERE type = 'table' AND name = 'recall_entries_fts'`,
 	).Scan(&count)
@@ -419,7 +419,7 @@ func requireRecallFTS(t *testing.T, d *DB) {
 	if count == 0 {
 		t.Skip("no recall FTS support")
 	}
-	_, err = d.getReader().Exec(t.Context(), `SELECT 1 FROM recall_entries_fts LIMIT 1`)
+	_, err = d.Reader().Exec(t.Context(), `SELECT 1 FROM recall_entries_fts LIMIT 1`)
 	if err != nil {
 		t.Skipf("no recall FTS support: %v", err)
 	}
@@ -428,7 +428,7 @@ func requireRecallFTS(t *testing.T, d *DB) {
 func requireRecallFTS5(t *testing.T, d *DB) {
 	t.Helper()
 	var ddl string
-	err := d.getReader().QueryRow(t.Context(),
+	err := d.Reader().QueryRow(t.Context(),
 		`SELECT lower(sql) FROM sqlite_master
 		 WHERE type = 'table' AND name = 'recall_entries_fts'`,
 	).Scan(&ddl)
@@ -1008,7 +1008,7 @@ func TestQueryRecallEntriesCandidatePreselectionTieBreaksByStableSourceEpisode(t
 			SourceEpisodeID: fmt.Sprintf("traj:chunk:%04d", i),
 		})
 		require.NoError(t, err)
-		_, err = d.getWriter().Exec(ctx,
+		_, err = d.Writer().Exec(ctx,
 			"UPDATE recall_entries SET updated_at = ? WHERE id = ?",
 			fmt.Sprintf("2026-01-01T00:00:%04dZ", i),
 			id,
@@ -1058,7 +1058,7 @@ func TestQueryRecallEntriesWithoutTextUsesUpdatedListOrder(t *testing.T) {
 		_, err := d.InsertRecallEntry(ctx, recall)
 		require.NoError(t, err)
 	}
-	_, err := d.getWriter().Exec(ctx, `
+	_, err := d.Writer().Exec(ctx, `
 		UPDATE recall_entries SET updated_at = CASE id
 			WHEN 'older-source-first' THEN '2024-01-01T00:00:00Z'
 			WHEN 'newer-source-second' THEN '2024-02-01T00:00:00Z'
@@ -1640,7 +1640,7 @@ func TestQueryRecallEntriesIncludesTemporalOnlyCandidateWithTextCandidate(t *tes
 		SourceSessionID: "s1",
 	})
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `
+	_, err = d.Writer().ExecContext(ctx, `
 		UPDATE recall_entries SET updated_at = CASE id
 			WHEN 'temporal-target' THEN '2024-02-15T00:00:00Z'
 			WHEN 'text-candidate' THEN '2024-01-15T00:00:00Z'
@@ -1795,7 +1795,7 @@ func TestQueryRecallEntriesFindsEvidenceMatchBeyondRecentEvidenceCandidateCap(
 		},
 	})
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx,
+	_, err = d.Writer().ExecContext(ctx,
 		"UPDATE recall_entries SET updated_at = '2024-01-01T00:00:00Z' WHERE id = 'target'")
 	require.NoError(t, err)
 	for i := range MaxRecallEntryLimit + 20 {
@@ -1820,7 +1820,7 @@ func TestQueryRecallEntriesFindsEvidenceMatchBeyondRecentEvidenceCandidateCap(
 			},
 		})
 		require.NoError(t, err)
-		_, err = d.getWriter().ExecContext(ctx,
+		_, err = d.Writer().ExecContext(ctx,
 			"UPDATE recall_entries SET updated_at = '2024-02-01T00:00:00Z' WHERE id = ?",
 			id)
 		require.NoError(t, err)
@@ -1894,7 +1894,7 @@ func TestQueryRecallEntriesVectorRejectsCorpusMutationAfterSearch(t *testing.T) 
 		hits:     []RecallVectorHit{{EntryID: "semantic", Score: 0.75}},
 		database: d,
 		onSearch: func() {
-			_, updateErr := d.getWriter().ExecContext(ctx,
+			_, updateErr := d.Writer().ExecContext(ctx,
 				"UPDATE recall_entries SET title = 'Edited after vector search' WHERE id = 'semantic'",
 			)
 			require.NoError(t, updateErr)
@@ -1919,7 +1919,7 @@ func TestQueryRecallEntriesHybridSeesEntriesChangedBetweenRankings(t *testing.T)
 	exec := func(stmt string) func(*testing.T, *DB) {
 		return func(t *testing.T, d *DB) {
 			t.Helper()
-			_, err := d.getWriter().ExecContext(t.Context(), stmt)
+			_, err := d.Writer().ExecContext(t.Context(), stmt)
 			require.NoError(t, err)
 		}
 	}
@@ -2367,7 +2367,7 @@ func TestListRecallEntryTextCandidatesOrdersByLexicalRank(t *testing.T) {
 		SourceSessionID: "s1",
 	})
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `
+	_, err = d.Writer().ExecContext(ctx, `
 		UPDATE recall_entries SET updated_at = CASE id
 			WHEN 'rich' THEN '2024-01-01T00:00:00Z'
 			WHEN 'partial' THEN '2024-02-01T00:00:00Z'
@@ -2583,11 +2583,11 @@ func TestCopyRecallEntriesFrom(t *testing.T) {
 		Project: "agentsview", Agent: "codex", SourceSessionID: "s1",
 	})
 	require.NoError(t, err, "insert m3")
-	_, err = srcDB.getWriter().Exec(t.Context(), "DELETE FROM recall_entries WHERE id = 'm3'")
+	_, err = srcDB.Writer().Exec(t.Context(), "DELETE FROM recall_entries WHERE id = 'm3'")
 	require.NoError(t, err, "delete m3")
 
 	// Pin known timestamps to verify they survive the copy.
-	_, err = srcDB.getWriter().Exec(t.Context(),
+	_, err = srcDB.Writer().Exec(t.Context(),
 		`UPDATE recall_entries SET created_at = ?, updated_at = ? WHERE id = 'm1'`,
 		"2024-01-02T03:04:05.678Z", "2024-02-03T04:05:06.789Z",
 	)
@@ -2732,7 +2732,7 @@ func TestCopyRecallEntriesFromPreservesPendingArchivedEmbeddingChange(
 		ctx, "", func(EmbeddableUnit) error { return nil },
 	)
 	require.NoError(t, err)
-	_, err = srcDB.getWriter().Exec(ctx, `
+	_, err = srcDB.Writer().Exec(ctx, `
 		UPDATE recall_entries SET status = 'archived'
 		WHERE id = 'archived-after-build'`)
 	require.NoError(t, err)
@@ -2809,7 +2809,7 @@ func TestCopyRecallEntriesFromRevokesIDEEnvelopeSplitEvidence(t *testing.T) {
 	)
 	oldMessages, err = srcDB.GetAllMessages(t.Context(), "s1")
 	require.NoError(t, err)
-	_, err = srcDB.getWriter().Exec(t.Context(), "PRAGMA user_version = 79")
+	_, err = srcDB.Writer().Exec(t.Context(), "PRAGMA user_version = 79")
 	require.NoError(t, err)
 	require.NoError(t, srcDB.Close())
 
@@ -2888,7 +2888,7 @@ func TestCopyRecallEntriesFromRevokesDroppedEvidenceSession(t *testing.T) {
 	// Bypass the insertion invariant to model corrupt, pre-invariant data that
 	// reconciliation must still revoke safely during a full resync.
 	for _, entryID := range []string{"z-entry", "a-entry"} {
-		_, err = srcDB.getWriter().Exec(t.Context(), `
+		_, err = srcDB.Writer().Exec(t.Context(), `
 			INSERT INTO recall_entries (
 				id, type, scope, status, review_state, title, body,
 				source_session_id, transferable, provenance_ok
@@ -2899,7 +2899,7 @@ func TestCopyRecallEntriesFromRevokesDroppedEvidenceSession(t *testing.T) {
 			"entry-session", true, true,
 		)
 		require.NoError(t, err)
-		_, err = srcDB.getWriter().Exec(t.Context(), `
+		_, err = srcDB.Writer().Exec(t.Context(), `
 			INSERT INTO recall_evidence (
 				entry_id, session_id, message_start_ordinal,
 				message_end_ordinal, message_start_source_uuid,
@@ -3022,7 +3022,7 @@ func TestQueryRecallEntriesHonorsStatusFilter(t *testing.T) {
 		Project: "agentsview", Agent: "codex", SourceSessionID: "s1",
 	})
 	require.NoError(t, err, "insert to-be-archived")
-	_, err = d.getWriter().Exec(ctx,
+	_, err = d.Writer().Exec(ctx,
 		`UPDATE recall_entries SET status = 'archived' WHERE id = 'arc'`,
 	)
 	require.NoError(t, err, "archive arc")
@@ -3102,7 +3102,7 @@ func TestVacuumPreservesRecallEntriesFTSSearchable(t *testing.T) {
 		})
 		require.NoError(t, err, "insert recall")
 	}
-	_, err := d.getWriter().Exec(ctx,
+	_, err := d.Writer().Exec(ctx,
 		`DELETE FROM recall_entries WHERE id IN ('m1', 'm2')`,
 	)
 	require.NoError(t, err, "delete earlier entries")
@@ -3168,7 +3168,7 @@ func TestRecallListTimeBounds(t *testing.T) {
 	} {
 		_, err := d.InsertRecallEntry(t.Context(), RecallEntry{ID: row.id, Type: "fact", Scope: "project", Status: row.status, ReviewState: corerecall.ReviewStateHumanReviewed, Transferable: true, ProvenanceOK: true, Title: row.id, Body: row.id, SourceSessionID: "time-session"})
 		require.NoError(t, err)
-		_, err = d.getWriter().Exec(t.Context(), "UPDATE recall_entries SET created_at = ?, updated_at = ? WHERE id = ?", row.created, row.updated, row.id)
+		_, err = d.Writer().Exec(t.Context(), "UPDATE recall_entries SET created_at = ?, updated_at = ? WHERE id = ?", row.created, row.updated, row.id)
 		require.NoError(t, err)
 	}
 	for _, tc := range []struct {
@@ -3218,7 +3218,7 @@ func TestRecallTimeBoundedPagesOldestFirst(t *testing.T) {
 	} {
 		_, err := d.InsertRecallEntry(t.Context(), RecallEntry{ID: row.id, Type: "fact", Scope: "project", Status: "accepted", Title: row.id, Body: row.id, SourceSessionID: "walk-session"})
 		require.NoError(t, err)
-		_, err = d.getWriter().Exec(t.Context(), "UPDATE recall_entries SET updated_at = ? WHERE id = ?", row.updated, row.id)
+		_, err = d.Writer().Exec(t.Context(), "UPDATE recall_entries SET updated_at = ? WHERE id = ?", row.updated, row.id)
 		require.NoError(t, err)
 	}
 	q := RecallQuery{UpdatedSince: "2026-01-01T00:00:00Z", Limit: 2}
@@ -3230,7 +3230,7 @@ func TestRecallTimeBoundedPagesOldestFirst(t *testing.T) {
 	assert.Equal(t, "b", first[1].ID)
 
 	// "a" is unseen; a change moves it behind the cursor's remaining tail.
-	_, err = d.getWriter().Exec(t.Context(), "UPDATE recall_entries SET updated_at = ? WHERE id = ?", "2026-02-03T00:00:00.000Z", "a")
+	_, err = d.Writer().Exec(t.Context(), "UPDATE recall_entries SET updated_at = ? WHERE id = ?", "2026-02-03T00:00:00.000Z", "a")
 	require.NoError(t, err)
 	q.CursorUpdatedAt, q.CursorID = first[1].UpdatedAt, first[1].ID
 	second, err := d.ListRecallEntries(t.Context(), q)
