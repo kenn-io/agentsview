@@ -3,6 +3,7 @@ package sessionwatch
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -792,5 +793,19 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	info, err := os.Stat(path + "-shm")
 	require.NoError(t, err)
 	assert.True(t, info.ModTime().Equal(old), "idle poll rewrote shared memory")
+	require.True(t, pending.IsZero())
+
+	// The archive watcher just handled OpenCode's launch. The first poll
+	// after a reply must import it without waiting for another batch.
+	writer, err = sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	seed.DB = writer
+	seed.AddMessage("m2", "ses_watch", start+1000, start+1000, `{"role":"assistant"}`)
+	seed.AddPart("p2", "m2", "ses_watch", start+1000, start+1000, `{"type":"text","text":"Reply"}`)
+	require.NoError(t, writer.Close())
+	require.True(t, poll())
+	require.Equal(t, 2, count)
+	require.False(t, poll())
 	require.True(t, pending.IsZero())
 }
