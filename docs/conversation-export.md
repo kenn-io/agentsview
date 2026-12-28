@@ -492,12 +492,18 @@ For Claude Code and Codex, a session that starts in `app` and runs
   repositories can therefore group a session under one it merely mentioned.
 - Commands that name only the session's starting repository add nothing;
   `project` already identifies it.
-- AgentsView reads the command text without running it. It misses paths built
-  from variables or command output, files a script opens itself, here-document
-  text, bare names such as `ls payments`, and paths with backslash escapes other
-  than escaped spaces. It also misses relative paths that depend on a `cd` in an
-  earlier tool call, or that follow `cd -`, `cd` with no directory, or a `cd` to
-  a path built from variables or command output.
+- AgentsView reads commands without running them. It misses paths built from
+  variables other than `$HOME` or from command output, files a script opens
+  itself, here-document text, bare names such as `ls payments`, Git Bash paths
+  such as `/c/work`, and commands you enter with `!`.
+- AgentsView assumes each `cd` with a literal path succeeds and changes the
+  directory for later commands, even inside a pipeline. If a `cd` fails, gets
+  skipped, or runs in a pipeline, AgentsView can miss a later relative path or
+  list it under the wrong repository.
+- AgentsView misses relative paths that depend on a `cd` in an earlier tool
+  call or follow `cd -`, a bare `cd`, or a `cd` to an unknown directory.
+- AgentsView treats a leading `~` in a Codex argument list as your home
+  directory, even when the program receives it literally.
 - Upgrading adds these entries to existing sessions only if their transcript
   files still exist.
 - Sessions imported through artifact folder sync omit repositories found only in

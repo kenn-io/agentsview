@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -83,18 +84,25 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 	if session.Machine == "" {
 		session.Machine = "local"
 	}
+	cache := map[string]export.ProjectReference{}
+	resolve := func(path string) export.ProjectReference {
+		if _, ok := cache[path]; !ok {
+			cache[path], _ = o.reference(session, path)
+		}
+		return cache[path]
+	}
 	for i := range msgs {
 		if msgs[i].SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
 			continue
 		}
 		for j := range msgs[i].ToolCalls {
 			call := &msgs[i].ToolCalls[j]
-			o.observeCall(session, call)
+			o.observeCall(session, call, resolve)
 		}
 	}
 }
 
-func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall) {
+func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall, resolve func(string) export.ProjectReference) {
 	saved := call.RepositoryTouches
 	call.RepositoryTouches = nil
 	var paths []string
@@ -113,13 +121,6 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 	}
 	callReadOnly := db.IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName)
 	observed := make([]export.ProjectReference, 0, len(locations))
-	cache := map[string]export.ProjectReference{}
-	resolve := func(path string) export.ProjectReference {
-		if _, ok := cache[path]; !ok {
-			cache[path], _ = o.reference(session, path)
-		}
-		return cache[path]
-	}
 	same := func(a, b export.ProjectReference) bool {
 		return a.Identity != nil && a.Identity.Key == b.Identity.Key && a.Identity.RootKey == b.Identity.RootKey
 	}
@@ -283,7 +284,7 @@ func codexCodeModeTouchTargets(sessionCwd, script string, shell func(string, str
 			}
 		}
 		if shell != nil && parser.NormalizeToolCategory(call.Tool) == "Bash" {
-			shell(base, call.Fields["cmd"])
+			shell(base, cmp.Or(call.Fields["cmd"], call.Fields["command"]))
 		}
 		for _, key := range []string{"file_path", "path", "filePath", "file"} {
 			if value := call.Fields[key]; strings.TrimSpace(value) != "" {

@@ -325,9 +325,14 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 // identifies the same checkout or a more specific nested checkout.
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
 	// Command-only references come last and must never replace chargeable evidence.
-	i := sort.Search(len(saved), func(i int) bool { return saved[i].Shell })
-	j := sort.Search(len(observed), func(i int) bool { return observed[i].Shell })
-	return append(mergeTouchGroup(saved[:i], observed[:j]), mergeTouchGroup(saved[i:], observed[j:])...)
+	saved, savedShell := splitShellTouches(saved)
+	observed, observedShell := splitShellTouches(observed)
+	return append(mergeTouchGroup(saved, observed), mergeTouchGroup(savedShell, observedShell)...)
+}
+
+func splitShellTouches(refs []export.ProjectReference) (charged, shell []export.ProjectReference) {
+	i := sort.Search(len(refs), func(i int) bool { return refs[i].Shell })
+	return refs[:i], refs[i:]
 }
 
 func mergeTouchGroup(saved, observed []export.ProjectReference) []export.ProjectReference {

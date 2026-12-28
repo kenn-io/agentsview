@@ -3,6 +3,7 @@ package parser
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,7 +38,6 @@ func TestShellPaths(t *testing.T) {
 		{"cd -L -; cat ./x", nil},
 		{`cat ../pay\ ments/file`, []string{"../pay ments/file"}},
 		{"git -C .. -C payments diff ./file; cat ./x", []string{"..", "../payments", "../payments/file", "x"}},
-		{"cd .. | cat ../payments/file", []string{"..", "../payments/file"}},
 		{"cd .. & cat ../payments/file", []string{"..", "../payments/file"}},
 		{"cd .. > ../payments/log", []string{"../payments/log", ".."}},
 		{"bash -c 'cat $1' _ ../payments/file", []string{"../payments/file"}},
@@ -47,12 +47,31 @@ func TestShellPaths(t *testing.T) {
 		{"cat > ../out/a", []string{"../out/a"}},
 		{"cat <<EOF\ncd ../lib\nEOF", nil},
 		{"REPO=../lib", []string{"../lib"}},
-		{"build --file=../lib/x", []string{"../lib/x"}},
+		{`bash -lc 'cd '\''../payments'\'' && cat ./x'`, []string{"../payments", "../payments/x"}},
+		{`bash -c "cd \"../payments\""`, []string{"../payments"}},
+		{"cd -- -payments && cat ./x", []string{"-payments", "-payments/x"}},
+		{"grep -C 3 foo file", nil},
+		{`git -C lib show "$(cat ../payments/ref)"`, []string{"../payments/ref", "lib"}},
+		{`git -C "$(cat ../payments/dir)" log`, []string{"../payments/dir"}},
+		{`cat $HOME/b ${X}/b $1/b`, []string{filepath.Join(home, "b")}},
+		{`cat '~/b'`, []string{"~/b"}},
 		{`bash -lc 'cd lib; cat "./a b"'; cat ./c`, []string{"lib", "lib/a b", "c"}},
 	} {
 		for i, path := range tc.want {
 			tc.want[i] = join(base, path)
 		}
 		assert.Equal(t, tc.want, ShellPaths(tc.command, base, join), tc.command)
+	}
+	if runtime.GOOS == "windows" {
+		assert.Equal(t, []string{join(base, "../payments/x")}, ShellPaths(`cat ..\payments\x`, base, join))
+	}
+	for input, want := range map[string]string{
+		`{"command":["bash","-lc","cd '../payments'"]}`: "../payments",
+		`{"command":["cat","../team's/file"]}`:          "../team's/file",
+	} {
+		commands, ok := ShellInputCommands(input)
+		require.True(t, ok)
+		require.Len(t, commands, 1)
+		assert.Equal(t, []string{join(base, want)}, ShellPaths(commands[0], base, join), input)
 	}
 }

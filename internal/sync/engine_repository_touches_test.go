@@ -825,6 +825,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"top-level return statement", fmt.Sprintf(`const dir = %q; return await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir), []string{"lib"}, false},
 			{"block-scoped const resolves inner and outer separately", fmt.Sprintf(`const dir = %q; { const dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir), []string{"docs", "lib"}, false},
 			{"with body skipped while outer call still extracted", fmt.Sprintf(`with ({ tools: { exec_command() {} } }) { tools.exec_command({ cmd: "pwd", workdir: %q }); } await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir, docsDir), []string{"docs"}, false},
+			{"shell command", `await tools.shell_command({ command: "git -C lib log" });`, []string{"lib"}, false},
 			{"shell cd", `await tools.exec_command({ cmd: "cd lib && ls" });`, []string{"lib"}, false},
 			{"shell bases", `await tools.exec_command({cmd:"cat ../lib/file",workdir:"app"}); await tools.exec_command({cmd:"cat ../docs/file",cwd:"lib"})`, []string{"app", "lib", "docs"}, false},
 			// Negative cases: malformed syntax, shadowed/redeclared names, comments, dynamic expressions inside an existing repo, nested objects, and overridden object keys.

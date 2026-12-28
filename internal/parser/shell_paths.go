@@ -1,32 +1,39 @@
 package parser
 
 import (
+	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/pathutil"
+	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
+var windowsSeparator = regexp.MustCompile(`\\([\pL\pN._-])`)
+
 // ShellPaths returns absolute paths named by literal shell words, without executing expansions.
 func ShellPaths(command, base string, join func(base, path string) string) []string {
+	if runtime.GOOS == "windows" {
+		command = windowsSeparator.ReplaceAllString(command, "/$1")
+	}
+	home, _ := os.UserHomeDir()
+	cfg := &expand.Config{NoUnset: true, Env: expand.ListEnviron("HOME=" + home)}
 	var paths []string
-	var walk func(syntax.Node, string, int)
-	walk = func(root syntax.Node, base string, depth int) {
-		add := func(word string, force bool) string {
-			if strings.HasPrefix(word, "--") {
-				_, word, _ = strings.Cut(word, "=")
-			}
-			if word == "" || word == "-" || !force && word != ".." && !strings.ContainsAny(word, `/\`) && !strings.HasPrefix(word, "~") {
-				return ""
-			}
-			path, err := pathutil.ExpandHome(strings.ReplaceAll(word, `\ `, " "))
-			if path = join(base, path); err == nil && filepath.IsAbs(path) {
-				paths = append(paths, path)
-				return path
-			}
+	add := func(base, word string) string {
+		path := join(base, word)
+		if word == "" || word == "-" || !filepath.IsAbs(path) {
 			return ""
 		}
+		if !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+		return path
+	}
+	var walk func(syntax.Node, string, int)
+	walk = func(root syntax.Node, base string, depth int) {
 		syntax.Walk(root, func(node syntax.Node) bool {
 			local := false
 			switch n := node.(type) {
@@ -40,52 +47,46 @@ func ShellPaths(command, base string, join func(base, path string) string) []str
 				local = n.Background
 			case *syntax.Subshell, *syntax.CmdSubst, *syntax.FuncDecl, *syntax.ProcSubst:
 				local = true
-			case *syntax.BinaryCmd:
-				if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
-					walk(n.X, base, depth)
-					walk(n.Y, base, depth)
-					return false
-				}
 			case *syntax.Word:
-				word, _ := shellLiteral(n.Parts)
-				add(word, false)
+				if word, err := expand.Literal(cfg, n); err == nil && !strings.HasPrefix(word, "--") && (word == ".." || strings.Contains(word, "/")) {
+					add(base, word)
+				}
+				return node != root
 			case *syntax.CallExpr:
-				words, literal := shellWords(n.Args)
 				for _, assign := range n.Assigns {
 					walk(assign, base, depth)
 				}
-				for _, arg := range n.Args {
+				words := make([]string, len(n.Args))
+				for i, arg := range n.Args {
 					for _, part := range arg.Parts {
 						walk(part, base, depth)
 					}
+					words[i], _ = expand.Literal(cfg, arg)
+					arg.Parts = []syntax.WordPart{&syntax.SglQuoted{Value: words[i]}}
 				}
-				if inner, ok := takeShellCommand(words, literal); ok && depth < 8 {
-					if script, err := syntax.NewParser().Parse(strings.NewReader(inner), ""); err == nil {
-						walk(script, base, depth+1)
-					}
-				}
-				if len(words) > 0 && words[0] == "cd" {
-					for _, arg := range words[1:] {
-						if arg == "-" || !strings.HasPrefix(arg, "-") {
-							base = add(arg, true)
-							return false
-						}
-					}
+				dir, start := base, 0
+				switch {
+				case len(words) > 0 && words[0] == "cd":
 					base = ""
-					return false
-				}
-				saved := base
-				if len(words) > 0 && words[0] == "git" {
-					for len(words) >= 3 && words[1] == "-C" {
-						base = add(words[2], true)
-						words = words[2:]
+					if len(words) > 1 {
+						base = add(dir, words[len(words)-1])
 					}
-					words = words[1:]
+					return false
+				case len(words) > 0 && words[0] == "git":
+					for start = 1; start+1 < len(words) && words[start] == "-C"; start += 2 {
+						dir = add(dir, words[start+1])
+					}
+				default:
+					if script, ok := shellCommand(n.Args); ok && depth < 8 {
+						if file, err := syntax.NewParser().Parse(strings.NewReader(script), ""); err == nil {
+							walk(file, base, depth+1)
+						}
+						start = slices.Index(words[2:], script) + 3
+					}
 				}
-				for i, word := range words {
-					add(word, i > 0 && words[i-1] == "-C")
+				for _, arg := range n.Args[start:] {
+					walk(arg, dir, depth)
 				}
-				base = saved
 				return false
 			}
 			if local && node != root {

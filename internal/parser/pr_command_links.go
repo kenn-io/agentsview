@@ -272,11 +272,7 @@ func ShellScript(command string) (string, bool) {
 }
 
 func shellCommand(args []*syntax.Word) (string, bool) {
-	return takeShellCommand(shellWords(args))
-}
-
-// takeShellCommand removes the script from the words left to scan as paths.
-func takeShellCommand(words []string, literal []bool) (string, bool) {
+	words, literal := shellWords(args)
 	if len(words) < 3 || !literal[0] {
 		return "", false
 	}
@@ -294,9 +290,7 @@ func takeShellCommand(words []string, literal []bool) (string, bool) {
 		}
 		if strings.Contains(words[i][1:], "c") {
 			if i+1 < len(words) && literal[i+1] {
-				script := words[i+1]
-				words[i+1] = ""
-				return script, true
+				return words[i+1], true
 			}
 			return "", false
 		}
