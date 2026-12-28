@@ -9,8 +9,10 @@ import (
 	"strings"
 )
 
-var windowsSeparator = regexp.MustCompile(`\\([\pL\pN._-])`)
-var shellHome = regexp.MustCompile(`\$(HOME\b|\{HOME\})`)
+var (
+	windowsSeparator = regexp.MustCompile(`\\([\pL\pN._-])`)
+	shellHome        = regexp.MustCompile(`\$(HOME\b|\{HOME\})`)
+)
 
 // ShellPaths returns possible absolute paths, treating every folder as a candidate working directory.
 func ShellPaths(command, base string, join func(base, path string) string) []string {
