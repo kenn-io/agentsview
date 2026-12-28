@@ -201,8 +201,11 @@ func (w *Worker) HandleBatch(
 							needsAudit = true
 							continue
 						}
-						w.recordCaptureErrorLocked(ctx, providerType, err)
-						return fmt.Errorf("rawwatch: capture changed source: %w", err)
+						if !w.auditor.skipUnusableSource(source, false, err) {
+							w.recordCaptureErrorLocked(ctx, providerType, err)
+							return fmt.Errorf("rawwatch: capture changed source: %w", err)
+						}
+						capture.Status = rawcapture.StatusRejected
 					}
 					if capture.Status == rawcapture.StatusRejected {
 						rejected = true
@@ -257,7 +260,10 @@ func (w *Worker) Drain(ctx context.Context) error {
 	return w.drainLocked(ctx)
 }
 
+// auditAllLocked audits every provider, so an error in one does not hold up the
+// others, and returns all errors together.
 func (w *Worker) auditAllLocked(ctx context.Context) error {
+	var errs []error
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
@@ -266,15 +272,20 @@ func (w *Worker) auditAllLocked(ctx context.Context) error {
 		result, err := w.auditor.AuditProvider(ctx, provider)
 		if err != nil {
 			w.recordCaptureErrorLocked(ctx, providerType, err)
-			return fmt.Errorf("rawwatch: audit %s: %w", providerType, err)
+			errs = append(errs, fmt.Errorf("rawwatch: audit %s: %w", providerType, err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
 		w.recordAuditResultLocked(providerType, result)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, error) {
 	status := fullAuditStatus{complete: true}
+	var errs []error
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
@@ -283,15 +294,17 @@ func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, error
 		result, err := w.auditor.AuditProviderFull(ctx, provider)
 		if err != nil {
 			w.recordCaptureErrorLocked(ctx, providerType, err)
-			return status, fmt.Errorf(
-				"rawwatch: full audit %s: %w", providerType, err,
-			)
+			errs = append(errs, fmt.Errorf("rawwatch: full audit %s: %w", providerType, err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
 		w.recordAuditResultLocked(providerType, result)
 		status.degraded += result.Degraded
 		status.complete = status.complete && result.Complete
 	}
-	return status, nil
+	return status, errors.Join(errs...)
 }
 
 func (w *Worker) drainLocked(ctx context.Context) error {
