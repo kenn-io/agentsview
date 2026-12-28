@@ -102,8 +102,12 @@ func roleAllowed(role string, roles []string) bool {
 }
 
 // responseSize matches the SDK's escaping and nil collection format.
+// A response that does not encode counts as too large, so it never fits.
 func responseSize(out any) int {
-	data, _ := json.Marshal(out, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true), json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))
+	data, err := json.Marshal(out, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true), json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))
+	if err != nil {
+		return 1 << 30
+	}
 	return len(data)
 }
 

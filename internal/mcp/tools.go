@@ -743,9 +743,12 @@ func messageBodyHash(text string) string {
 	return hex.EncodeToString(sum[:12])
 }
 
-func encodeMessageBodyCursor(cursor messageBodyCursor) string {
-	raw, _ := json.Marshal(cursor)
-	return base64.RawURLEncoding.EncodeToString(raw)
+func encodeMessageBodyCursor(cursor messageBodyCursor) (string, error) {
+	raw, err := json.Marshal(cursor)
+	if err != nil {
+		return "", fmt.Errorf("encode body_cursor: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 func decodeMessageBodyCursor(raw string) (messageBodyCursor, error) {
@@ -979,7 +982,9 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	revision := out.TranscriptRevision
 	out.TranscriptRevision = bindMessageRevision(in.SessionID, revision)
 	items, baseNext, filtered := out.Messages, out.NextFrom, out.Filtered
-	attachBodyCursors(out, source, revision, in)
+	if err := attachBodyCursors(out, source, revision, in); err != nil {
+		return err
+	}
 	if fitsResponse(ctx, out) {
 		return nil
 	}
@@ -1013,8 +1018,8 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	}
 	n := fitPrefix(len(items), func(k int) bool {
 		cut(k)
-		attachBodyCursors(out, source, revision, in)
-		return fitsResponse(ctx, out)
+		// The same cursors encoded above, so an error cannot be new here.
+		return attachBodyCursors(out, source, revision, in) == nil && fitsResponse(ctx, out)
 	})
 	// Stored mode keeps its anchor-first fallback. Visible mode consumes an
 	// ordered scan prefix so following next_from never rereads the anchor.
@@ -1052,7 +1057,9 @@ func anchorBeyond(items []messageOut, around *int, n int) int {
 // continues from next.
 func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next *int, source, revision string, in getMessagesIn) error {
 	out.Messages, out.NextFrom = msgs, next
-	attachBodyCursors(out, source, revision, in)
+	if err := attachBodyCursors(out, source, revision, in); err != nil {
+		return err
+	}
 	if fitsResponse(ctx, out) {
 		return nil
 	}
@@ -1061,19 +1068,24 @@ func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next
 		roles = []string{msgs[0].Role}
 	}
 	out.Messages, out.NextFrom = msgs[:0], next
-	progress := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{
+	progress, err := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{
 		EvidenceSource: source, SessionID: in.SessionID, Revision: revision,
 		Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles, TextMode: in.TextMode, BodyHash: msgs[0].bodyHash,
 	})
+	if err != nil {
+		return err
+	}
 	out.Messages = msgs
-	attachBodyCursors(out, source, revision, in)
+	if err := attachBodyCursors(out, source, revision, in); err != nil {
+		return err
+	}
 	if !progress || !fitsResponse(ctx, out) {
 		return errors.New("message metadata exceeds response budget")
 	}
 	return nil
 }
 
-func fitOneMessage(ctx context.Context, out *getMessagesOut, item *messageOut, cursor messageBodyCursor) bool {
+func fitOneMessage(ctx context.Context, out *getMessagesOut, item *messageOut, cursor messageBodyCursor) (bool, error) {
 	hadContent := item.Content != ""
 	item.Truncated = true
 	if item.FullLength == 0 {
@@ -1081,19 +1093,24 @@ func fitOneMessage(ctx context.Context, out *getMessagesOut, item *messageOut, c
 	}
 	start := cursor.Offset
 	cursor.Offset = item.FullLength
-	item.BodyCursor = encodeMessageBodyCursor(cursor)
+	var err error
+	if item.BodyCursor, err = encodeMessageBodyCursor(cursor); err != nil {
+		return false, err
+	}
 	item.Content = fitText(item.Content, responseBudget(ctx)-responseSize(out), func(text string) any { m := *item; m.Content = text; return m })
 	cursor.Offset = start + utf8.RuneCountInString(item.Content)
-	item.BodyCursor = encodeMessageBodyCursor(cursor)
+	if item.BodyCursor, err = encodeMessageBodyCursor(cursor); err != nil {
+		return false, err
+	}
 	if cursor.EvidenceSource == "" || cursor.Revision == "" {
 		item.BodyCursor = ""
 	}
-	return !hadContent || item.Content != ""
+	return !hadContent || item.Content != "", nil
 }
 
 func attachBodyCursors(
 	out *getMessagesOut, evidenceSource, revision string, in getMessagesIn,
-) {
+) error {
 	nextFrom := out.NextFrom
 	hasBodyCursor := false
 	for i := range out.Messages {
@@ -1114,16 +1131,21 @@ func attachBodyCursors(
 		if len(in.Roles) > 0 {
 			cursorRoles = []string{out.Messages[i].Role}
 		}
-		out.Messages[i].BodyCursor = encodeMessageBodyCursor(messageBodyCursor{
+		cursor, err := encodeMessageBodyCursor(messageBodyCursor{
 			Version: 2, EvidenceSource: evidenceSource, SessionID: in.SessionID,
 			Revision: revision, Ordinal: out.Messages[i].Ordinal,
 			Offset: utf8.RuneCountInString(out.Messages[i].Content), NextFrom: nextFrom,
 			Roles: cursorRoles, TextMode: in.TextMode, BodyHash: out.Messages[i].bodyHash,
 		})
+		if err != nil {
+			return err
+		}
+		out.Messages[i].BodyCursor = cursor
 	}
 	if hasBodyCursor {
 		out.NextFrom = nil
 	}
+	return nil
 }
 
 func (t *toolset) getMessageBodyContinuation(
@@ -1190,7 +1212,9 @@ func (t *toolset) getMessageBodyContinuation(
 	out := getMessagesOut{Messages: []messageOut{mo}, TranscriptRevision: bindMessageRevision(in.SessionID, res.TranscriptRevision)}
 	if end < len(runes) {
 		cursor.Offset = end
-		out.Messages[0].BodyCursor = encodeMessageBodyCursor(cursor)
+		if out.Messages[0].BodyCursor, err = encodeMessageBodyCursor(cursor); err != nil {
+			return nil, getMessagesOut{}, err
+		}
 	} else {
 		out.NextFrom = cursor.NextFrom
 	}
@@ -1199,7 +1223,10 @@ func (t *toolset) getMessageBodyContinuation(
 		cursor.Offset = end - utf8.RuneCountInString(mo.Content)
 		item := out.Messages[0]
 		out.Messages = []messageOut{}
-		progress := fitOneMessage(ctx, &out, &item, cursor)
+		progress, err := fitOneMessage(ctx, &out, &item, cursor)
+		if err != nil {
+			return nil, getMessagesOut{}, err
+		}
 		out.Messages = []messageOut{item}
 		if !progress || !fitsResponse(ctx, out) {
 			return nil, getMessagesOut{}, errors.New("message metadata exceeds response budget")

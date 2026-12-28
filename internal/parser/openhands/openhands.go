@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -408,8 +408,7 @@ func parseOpenHandsObservationEvent(
 	}
 
 	if raw == "" {
-		b, _ := json.Marshal(display)
-		raw = string(b)
+		raw = stringutil.QuoteJSON(display)
 	}
 	contentLength := len(display)
 	if contentLength == 0 {
@@ -528,8 +527,7 @@ func openHandsObservationContent(
 	if display == "" {
 		return "", ""
 	}
-	raw, _ := json.Marshal(display)
-	return string(raw), display
+	return stringutil.QuoteJSON(display), display
 }
 
 func openHandsActionCwd(

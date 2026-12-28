@@ -199,7 +199,9 @@ func parseEvenerSession(ctx context.Context, path, machine string) (*parser.Pars
 			if turn.ResponseProvider != "" {
 				msg.ProviderID = turn.ResponseProvider
 			}
-			applyEvenerUsage(&msg, turn.Usage)
+			if err := applyEvenerUsage(&msg, turn.Usage); err != nil {
+				return nil, nil, err
+			}
 		}
 		for j, call := range msg.ToolCalls {
 			if call.ToolUseID != "" {
@@ -445,8 +447,7 @@ func evenerMessage(entry evenerEntry, ordinal int) parser.ParsedMessage {
 		case "tool_result":
 			if part.ToolResult != nil {
 				text := evenerResultText(part)
-				raw, _ := json.Marshal(text)
-				msg.ToolResults = append(msg.ToolResults, parser.ParsedToolResult{ToolUseID: part.ToolResult.ToolCallID, ContentLength: len(text), ContentRaw: string(raw)})
+				msg.ToolResults = append(msg.ToolResults, parser.ParsedToolResult{ToolUseID: part.ToolResult.ToolCallID, ContentLength: len(text), ContentRaw: stringutil.QuoteJSON(text)})
 				// Result bodies must pass through the tool-category storage filter.
 				msg.ContentLength += len(text)
 			}
@@ -503,10 +504,10 @@ func evenerResultText(part evenerContent) string {
 	return text
 }
 
-func applyEvenerUsage(msg *parser.ParsedMessage, usage *evenerUsage) {
+func applyEvenerUsage(msg *parser.ParsedMessage, usage *evenerUsage) error {
 	msg.TokenPresenceKnown = true
 	if usage == nil {
-		return
+		return nil
 	}
 	normalized := map[string]any{}
 	put := func(key string, value *int) {
@@ -529,13 +530,18 @@ func applyEvenerUsage(msg *parser.ParsedMessage, usage *evenerUsage) {
 		normalized["cache_creation"] = map[string]int{"ephemeral_5m_input_tokens": value(usage.CacheWrite), "ephemeral_1h_input_tokens": value(usage.CacheWrite1h)}
 	}
 	if len(normalized) == 0 {
-		return
+		return nil
 	}
-	msg.TokenUsage, _ = json.Marshal(normalized)
+	tokenUsage, err := json.Marshal(normalized)
+	if err != nil {
+		return fmt.Errorf("encode evener token usage: %w", err)
+	}
+	msg.TokenUsage = tokenUsage
 	msg.ContextTokens = value(usage.Input) + value(usage.CacheRead) + value(usage.CacheWrite) + value(usage.CacheWrite1h)
 	msg.OutputTokens = value(usage.Output)
 	msg.HasContextTokens = usage.Input != nil || usage.CacheRead != nil || usage.CacheWrite != nil || usage.CacheWrite1h != nil
 	msg.HasOutputTokens = usage.Output != nil
+	return nil
 }
 
 // evenerParentTranscriptPath names the optional immediate parent dependency,
