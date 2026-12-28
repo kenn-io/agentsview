@@ -3,6 +3,7 @@ package sync
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,6 +74,8 @@ func TestSyncRewind(t *testing.T) {
 				require.NoError(t, err)
 				require.NotEmpty(t, before.Results)
 			}
+			exported, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			require.NoError(t, err)
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 			require.NoError(t, err)
 			_, err = f.Write(data[len(prefix):])
@@ -103,6 +106,28 @@ func TestSyncRewind(t *testing.T) {
 			}
 			require.Len(t, rows, 4)
 			assert.Equal(t, "withdrawn", rows[1].Content)
+			var withdrawn string
+			for _, change := range exported.Changes {
+				if change.Type == "message" && change.Ordinal == 1 {
+					withdrawn = change.MessageID
+				}
+			}
+			require.NotEmpty(t, withdrawn)
+			changes, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{Checkpoint: exported.Checkpoint})
+			require.NoError(t, err)
+			assert.True(t, slices.ContainsFunc(changes.Changes, func(c db.ConversationChange) bool {
+				return c.MessageID == withdrawn && c.Deleted
+			}), "the rewound message is published as deleted")
+			full, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			require.NoError(t, err)
+			var live []int
+			for _, change := range full.Changes {
+				if change.Type == "message" && !change.Deleted {
+					live = append(live, change.Ordinal)
+				}
+			}
+			slices.Sort(live)
+			assert.Equal(t, []int{0, 3}, live, "only the messages still in the conversation are live")
 			assert.Equal(t, parser.SourceSubtypeWithdrawn, rows[1].SourceSubtype)
 			if tc.agent != parser.AgentCodex {
 				assert.Equal(t, old[1].ID, rows[1].ID)

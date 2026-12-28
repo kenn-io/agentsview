@@ -11,6 +11,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 // importGeminiApps reads Google Takeout timestamps in zone.
@@ -22,13 +24,13 @@ func importGeminiApps(ctx context.Context, store db.Store, root string, zone *ti
 		}
 	}()
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentGeminiApps, parser.ProviderConfig{},
 	)
 	if !ok {
 		return stats, errors.New("gemini apps provider unavailable")
 	}
-	exporter, ok := provider.(parser.GeminiAppsExportParser)
+	exporter, ok := provider.(webchat.GeminiAppsExportParser)
 	if !ok {
 		return stats, errors.New("gemini apps provider does not support exports")
 	}
@@ -101,7 +103,7 @@ func ambiguousGeminiActivity(
 	})
 	// Takeout numbers activities consecutively within each second.
 	for occurrence := 0; ; occurrence++ {
-		otherID := parser.GeminiAppsTakeoutID(at, occurrence)
+		otherID := webchat.GeminiAppsTakeoutID(at, occurrence)
 		if otherID == id {
 			continue
 		}

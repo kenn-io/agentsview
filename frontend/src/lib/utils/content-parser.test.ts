@@ -7,6 +7,7 @@ import {
   enrichSegments,
   hasVisibleSegments,
   parseTypedPrompt,
+  splitHarnessFolds,
 } from "./content-parser.js";
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 
@@ -206,6 +207,38 @@ describe("parseContent - folded harness envelopes", () => {
   const tail =
     "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
   const muse = tail;
+  const guidance = "Use short sentences.\n\n[T3 Code a26600e6ef9f2f8a]";
+  const acp = "<t3_code_instructions>\n" + guidance + "\n</t3_code_instructions>";
+
+  it("folds first-turn ACP instructions and runtime blocks but keeps feedback visible", () => {
+    const prompt = request("Example");
+    expect(fold(prompt + "\n\n" + acp + "\n" + tail + "\nFeedback")).toEqual([
+      { type: "text", content: prompt },
+      { type: "xml-fold", label: "t3_code_instructions", content: guidance },
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+      { type: "xml-fold", label: "pull_request_linking", content: "links" },
+      { type: "text", content: "Feedback" },
+    ]);
+  });
+
+  it("folds only the final ACP instructions after a request quoting a whole turn", () => {
+    const prompt = request("Explain this:\n" + request("Example") + "\n\n" + acp);
+    const text = prompt + "\n\n" + acp;
+    const block = { type: "xml-fold", label: "t3_code_instructions", content: guidance };
+    expect(fold(text)).toEqual([{ type: "text", content: prompt }, block]);
+    expect(parseTypedPrompt(text)).toEqual([{ type: "text", content: prompt + "\n\n" }, block]);
+  });
+
+  it.each([
+    request("Example") + "\n\n" + instructions,
+    request("Example") + "\n\n" + acp.replace("a266", "xxxx"),
+    request("Example") + "\n\n" + acp + "\nExplain this.",
+    request("Example") + " " + acp,
+    "Quote:\n" + request("Example") + "\n\n" + acp,
+    request("Example") + "\n\n" + tail,
+  ])("leaves lookalikes unfolded: %s", (text) => {
+    expect(folds(text)).toEqual([]);
+  });
 
   it("keeps a pasted second envelope and thinking marker literal", () => {
     const pasted = muse + "\n[Thinking] keep this";
@@ -417,6 +450,13 @@ describe("parseContent - folded harness envelopes", () => {
     const text = `${instructions}\n\n${request("Fix it")}`;
     expect(parseContent(text, false, id, text.length, false)[0]?.type).toBe("text");
     expect(parseContent(text, false, id, text.length, true)[0]?.type).toBe("xml-fold");
+  });
+
+  it.each([
+    ["indentation", "    const a = 1;\n    const b = 2;"],
+    ["quoted request tags", request("quoted")],
+  ])("keeps %s in the text sent with Muse blocks", (_, typed) => {
+    expect(splitHarnessFolds(`${muse}\n\n${typed}\n`).text).toBe(typed);
   });
 
   it("folds nothing unless asked, as for assistant messages", () => {

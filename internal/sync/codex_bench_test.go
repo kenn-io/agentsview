@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -69,7 +70,7 @@ func BenchmarkCodexCheckpointAppendResume(b *testing.B) {
 		Roots:   []string{root},
 		Machine: "benchmark-host",
 	}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(b, ok)
 	source, found, err := provider.FindSource(ctx, parser.FindSourceRequest{
 		FullSessionID: sessionID,

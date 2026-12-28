@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // PruneConfig holds parsed CLI options for the prune command.
@@ -275,7 +276,7 @@ func writeKeptFiles(w io.Writer, verb string, count int) {
 }
 
 func keepSourceFile(s db.Session, shared map[string]bool) bool {
-	return s.FilePath != nil && (shared[*s.FilePath] || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath))
+	return s.FilePath != nil && (shared[*s.FilePath] || providers.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath))
 }
 
 func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {

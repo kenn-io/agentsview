@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/power"
 	"go.kenn.io/agentsview/internal/rawderive"
@@ -633,6 +634,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		default:
 			rawSyncRunner = newDaemonRawSync(cfg, rawSyncBoard, idleTracker)
 			defer rawSyncRunner.Stop()
+			if ingestion != nil {
+				ingestion.rawSync = rawSyncRunner
+			}
 		}
 	}
 
@@ -3564,7 +3568,7 @@ func collectWatchRoots(cfg config.Config) (
 			scopes:           []watchScope{scope},
 		})
 	}
-	for _, factory := range cfg.LocalProviderFactories() {
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		def := factory.Definition()
 		for _, d := range cfg.ResolveDirs(def.Type) {
 			addAgentRoot := func(

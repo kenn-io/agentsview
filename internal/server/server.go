@@ -716,6 +716,7 @@ func WithInsightLogDrainTimeouts(drain, stopWait time.Duration) Option {
 // IngestionFreshness tracks the local archive catch-up obligation.
 type IngestionFreshness interface {
 	EnsureFresh(context.Context) bool
+	RecordFullSync()
 	RefreshSessionDuringStartupCatchup(context.Context, string)
 	QueueRestoredSession(context.Context, string)
 	Pending() bool

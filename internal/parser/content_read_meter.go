@@ -29,7 +29,7 @@ func (m *ContentReadMeter) Reads() int64 { return m.reads.Load() }
 // Bytes reports how many bytes the provider read.
 func (m *ContentReadMeter) Bytes() int64 { return m.bytes.Load() }
 
-func recordContentRead(ctx context.Context, n int64) {
+func RecordContentRead(ctx context.Context, n int64) {
 	meter, _ := ctx.Value(contentReadMeterContextKey{}).(*ContentReadMeter)
 	if meter == nil {
 		return

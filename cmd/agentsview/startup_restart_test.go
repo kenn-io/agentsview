@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -449,7 +450,7 @@ func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 					testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from aaa"),
 					testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new startup message"),
 				})), 0o644))
-				factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+				factory, ok := providers.FactoryByType(parser.AgentGemini)
 				require.True(t, ok)
 				entered, release := make(chan struct{}, 1), make(chan struct{})
 				releaseOnce := sync.OnceFunc(func() { close(release) })

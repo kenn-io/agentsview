@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/shellquote"
 )
 
@@ -923,7 +923,7 @@ func resolveParent(threadID string, listing jsontext.Value, prior string, record
 	if len(listing) > 0 {
 		var meta mirror.Thread
 		if err := json.Unmarshal(listing, &meta); err == nil {
-			for _, parent := range []string{meta.ParentThreadID, parser.CodexCloudSpawnParent(meta.Source)} {
+			for _, parent := range []string{meta.ParentThreadID, codex.CodexCloudSpawnParent(meta.Source)} {
 				if parent != "" && parent != threadID {
 					return parent
 				}
@@ -943,7 +943,7 @@ func resolveParent(threadID string, listing jsontext.Value, prior string, record
 			continue
 		}
 		if head.Type == "userMessage" {
-			return parser.CodexCloudDelegatedParent(threadID, row.Item)
+			return codex.CodexCloudDelegatedParent(threadID, row.Item)
 		}
 	}
 	return ""

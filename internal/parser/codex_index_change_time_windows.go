@@ -11,7 +11,7 @@ import (
 
 const codexNTFSEpochOffset = int64(116444736000000000)
 
-type codexIndexWindowsFileBasicInfo struct {
+type CodexIndexWindowsFileBasicInfo struct {
 	creationTime   int64
 	lastAccessTime int64
 	lastWriteTime  int64
@@ -20,11 +20,11 @@ type codexIndexWindowsFileBasicInfo struct {
 	_              uint32
 }
 
-func codexIndexChangeTimeForFile(file *os.File, _ os.FileInfo) (int64, bool) {
+func CodexIndexChangeTimeForFile(file *os.File, _ os.FileInfo) (int64, bool) {
 	if file == nil {
 		return 0, false
 	}
-	var info codexIndexWindowsFileBasicInfo
+	var info CodexIndexWindowsFileBasicInfo
 	err := windows.GetFileInformationByHandleEx(
 		windows.Handle(file.Fd()),
 		windows.FileBasicInfo,
@@ -37,11 +37,11 @@ func codexIndexChangeTimeForFile(file *os.File, _ os.FileInfo) (int64, bool) {
 	return (info.changeTime - codexNTFSEpochOffset) * 100, true
 }
 
-func codexIndexChangeTime(path string, info os.FileInfo) (int64, bool) {
+func CodexIndexChangeTime(path string, info os.FileInfo) (int64, bool) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, false
 	}
 	defer file.Close()
-	return codexIndexChangeTimeForFile(file, info)
+	return CodexIndexChangeTimeForFile(file, info)
 }

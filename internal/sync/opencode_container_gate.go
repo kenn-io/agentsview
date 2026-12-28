@@ -16,6 +16,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const sqliteContainerSyncStatePrefix = "sqlite-container:"
@@ -343,7 +345,7 @@ func (e *Engine) storedMemberFreshnessPager(
 func storedSessionRowWatermarkNS(
 	member db.VirtualContainerMemberFreshness,
 ) int64 {
-	if metadata, ok := parser.OpenCodeChildDigestMetadataWatermarkNS(
+	if metadata, ok := opencode.OpenCodeChildDigestMetadataWatermarkNS(
 		member.Hash,
 	); ok {
 		return metadata
@@ -552,13 +554,13 @@ func (e *Engine) filterQuickSyncFiles(
 	})
 	var container string
 	var agent parser.AgentType
-	var cursor *parser.StoredMemberFreshnessCursor
+	var cursor *sourceset.StoredMemberFreshnessCursor
 	var pageFailed bool
 	for _, candidate := range candidates {
 		f, dbPath := candidate.file, candidate.container
 		if cursor == nil || container != dbPath || agent != f.Agent {
 			agent, container, pageFailed = f.Agent, dbPath, false
-			cursor = parser.NewStoredMemberFreshnessCursor(e.storedMemberFreshnessPager(dbPath, e.idPrefix+string(f.Agent)+":", func(row db.VirtualContainerMemberFreshness) (int64, bool) {
+			cursor = opencode.NewStoredMemberFreshnessCursor(e.storedMemberFreshnessPager(dbPath, e.idPrefix+string(f.Agent)+":", func(row db.VirtualContainerMemberFreshness) (int64, bool) {
 				return row.MTimeNS, row.Agent == string(f.Agent) && providerSourceMetadataFresh(row)
 			}))
 		}
@@ -574,7 +576,7 @@ func (e *Engine) filterQuickSyncFiles(
 		}
 		if found && !pageFailed && f.ProviderSource != nil &&
 			!e.forceParseRequested(f) && e.pathRewriter == nil && e.sqliteContainerPassCaptureValid(dbPath) {
-			fingerprint, complete := parser.OpenCodeCompositeFingerprint(*f.ProviderSource)
+			fingerprint, complete := opencode.OpenCodeCompositeFingerprint(*f.ProviderSource)
 			if row.Suppressed || (complete && fingerprint.MTimeNS != 0 && providerFingerprintMatchesStored(f.Agent, fingerprint, 0, row.CoveredThroughNS, row.FingerprintHash, true)) {
 				e.noteSQLiteContainerResult(f.Path, true)
 				continue
@@ -736,7 +738,7 @@ func (e *Engine) noteSQLiteContainerDiscovery(file parser.DiscoveredFile) {
 	}
 	pass.discovered[dbPath]++
 	if file.ProviderSource != nil &&
-		parser.SourceUsesOpenCodeCompositeMTime(*file.ProviderSource) {
+		opencode.SourceUsesOpenCodeCompositeMTime(*file.ProviderSource) {
 		pass.fullDigestListed[dbPath] = true
 	}
 	if _, captured := pass.captured[dbPath]; !captured {
@@ -867,7 +869,7 @@ func (e *Engine) watermarkOnlySQLiteSourceFresh(ctx context.Context,
 	if e.forceParseRequested(file) {
 		return 0, false
 	}
-	watermark, ok := parser.SourceWatermarkOnlyMTimeNS(source)
+	watermark, ok := opencode.SourceWatermarkOnlyMTimeNS(source)
 	if !ok {
 		return 0, false
 	}
@@ -894,7 +896,7 @@ func (e *Engine) watermarkOnlySQLiteSourceFresh(ctx context.Context,
 	}
 	limit := storedMtime
 	if hash, ok := e.db.GetFileHashByPath(ctx, lookupPath); ok {
-		if metadata, parsed := parser.OpenCodeChildDigestMetadataWatermarkNS(
+		if metadata, parsed := opencode.OpenCodeChildDigestMetadataWatermarkNS(
 			hash,
 		); parsed {
 			limit = metadata

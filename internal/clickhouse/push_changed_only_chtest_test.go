@@ -124,7 +124,7 @@ func TestPushRewritesContentAfterSessionRowOnlyPush(t *testing.T) {
 	_, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 
-	appendMessage(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
+	editAndAppendMessage(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
 	res, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Zero(t, res.SessionRowsOnly)
@@ -218,7 +218,7 @@ func TestFullPushRewritesOnlyChangedSessions(t *testing.T) {
 					? AS id, push_version + 1 AS push_version)
 				FROM (SELECT * FROM sessions WHERE id = ?)`, retired, fixtureAlphaID)
 			require.NoError(t, err)
-			appendMessage(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
+			editAndAppendMessage(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
 			if tc.force != nil {
 				tc.force(t, s, conn)
 			}

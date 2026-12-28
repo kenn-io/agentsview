@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 // The Gemini allowlist names the two read-only batchexecute RPCs. The
@@ -126,14 +127,14 @@ func geminiListEntry(raw jsontext.Value) (geminiChat, bool) {
 		return geminiChat{}, false
 	}
 	var chat geminiChat
-	if json.Unmarshal(fields[geminiChatID], &chat.id) != nil || !parser.ValidGeminiAppsChatID(chat.id) {
+	if json.Unmarshal(fields[geminiChatID], &chat.id) != nil || !webchat.ValidGeminiAppsChatID(chat.id) {
 		return geminiChat{}, false
 	}
 	_ = json.Unmarshal(fields[geminiChatTitle], &chat.title)
 	// An unreadable update time leaves updatedAt zero instead of dropping the
 	// chat: freshness then cannot see list changes, and the pending rule
 	// treats the chat as recently updated.
-	if updatedAt, ok := parser.GeminiAppsTime(fields[geminiChatUpdated]); ok {
+	if updatedAt, ok := webchat.GeminiAppsTime(fields[geminiChatUpdated]); ok {
 		chat.updated, chat.updatedAt = fields[geminiChatUpdated], updatedAt
 	}
 	return chat, true
@@ -191,8 +192,8 @@ func syncGeminiApps(ctx context.Context, store BrowserSyncStore, fetch BrowserFe
 					return fetchGeminiConversation(ctx, platform, fetch, chat)
 				},
 				parse: func(detail []byte) (parser.ParseResult, error) {
-					result, err := parser.ParseGeminiAppsWebConversation(detail)
-					if errors.Is(err, parser.ErrGeminiAppsWebFormat) {
+					result, err := webchat.ParseGeminiAppsWebConversation(detail)
+					if errors.Is(err, webchat.ErrGeminiAppsWebFormat) {
 						err = platform.wrap(ErrBrowserFormat)
 					}
 					return result, err
@@ -203,7 +204,7 @@ func syncGeminiApps(ctx context.Context, store BrowserSyncStore, fetch BrowserFe
 				// A reply that never completes stops being refetched once the
 				// chat has been quiet for a day.
 				pending: func(detail []byte) bool {
-					return parser.GeminiAppsWebPending(detail) && recentlyUpdated(chat.updatedAt, opts.now())
+					return webchat.GeminiAppsWebPending(detail) && recentlyUpdated(chat.updatedAt, opts.now())
 				},
 			})
 			if err != nil {
@@ -225,7 +226,7 @@ func syncGeminiApps(ctx context.Context, store BrowserSyncStore, fetch BrowserFe
 // for parser.ParseGeminiAppsWebConversation. The assembled conversation has
 // the same limit as a single response, which also bounds its page count.
 func fetchGeminiConversation(ctx context.Context, platform BrowserPlatform, fetch BrowserFetch, chat geminiChat) ([]byte, error) {
-	conv := parser.GeminiAppsWebConversation{ID: chat.id, Title: chat.title, UpdatedAt: chat.updated}
+	conv := webchat.GeminiAppsWebConversation{ID: chat.id, Title: chat.title, UpdatedAt: chat.updated}
 	size, cursor, cursors := 0, "", map[string]struct{}{"": {}}
 	for {
 		if err := waitBrowserGap(ctx, geminiDetailGap); err != nil {

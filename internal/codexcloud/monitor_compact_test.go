@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -60,7 +61,7 @@ func TestCompactionKeepsThePeakCallRequestPriced(t *testing.T) {
 				path := filepath.Join(t.TempDir(), "a.jsonl")
 				_, err := mirror.Append(path, 0, slices.Concat(synced, records))
 				require.NoError(t, err)
-				result, ok, err := parser.ParseCodexCloudFile(t.Context(), path, "m")
+				result, ok, err := codex.ParseCodexCloudFile(t.Context(), path, "m")
 				require.NoError(t, err)
 				require.True(t, ok)
 				// The peak call's event is the one observed when the call was.

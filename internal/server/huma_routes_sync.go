@@ -969,6 +969,9 @@ func (s *Server) runRemoteSyncRequest(
 		} else if localStats != nil && localStats.ProcessingCompleteOrRetrying() {
 			// The manager takes the engine lock per source, after coordination releases it.
 			*localStats, blocked = s.finishLocalSync(ctx, engine, *localStats, progress, false)
+			if blocked == nil && localStats.ProcessingComplete() && s.ingestionFreshness != nil {
+				s.ingestionFreshness.RecordFullSync()
+			}
 		}
 	} else {
 		exclusiveRun := func() (remotesync.SyncStats, error) {

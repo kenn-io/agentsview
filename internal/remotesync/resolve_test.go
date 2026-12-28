@@ -16,6 +16,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"go.kenn.io/agentsview/internal/remotesync"
 )
 
@@ -34,11 +36,11 @@ func TestResolveTargetsExcludesNonLocalStructuredSessionSources(t *testing.T) {
 	dataDir := filepath.Join(home, "data")
 	localRoot := filepath.Join(home, "local-copilot")
 	localStructuredRoot := filepath.Join(home, "local-structured-copilot")
-	foreignRoot := filepath.Join(localRoot, "foreign-copilot")
+	foreignRoot := filepath.Join(localRoot, "session-state", "foreign-copilot")
 	for _, dir := range []string{dataDir, localRoot, localStructuredRoot, foreignRoot} {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 	}
-	localSession := filepath.Join(localRoot, "local.jsonl")
+	localSession := filepath.Join(localRoot, "session-state", "local.jsonl")
 	foreignSession := filepath.Join(foreignRoot, "foreign.jsonl")
 	require.NoError(t, os.WriteFile(localSession, []byte("local\n"), 0o600))
 	require.NoError(t, os.WriteFile(foreignSession, []byte("foreign\n"), 0o600))
@@ -105,11 +107,11 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 	devinDir := filepath.Join(root, "devin")
 	warpDir := filepath.Join(root, "warp")
 	aiderRoot := filepath.Join(root, "code")
-	aiderHistory := filepath.Join(aiderRoot, "repo", parser.AiderHistoryFileName())
+	aiderHistory := filepath.Join(aiderRoot, "repo", aider.AiderHistoryFileName())
 	windsurfUserRoot := filepath.Join(root, "Windsurf", "User")
 	windsurfWorkspaceRoot := filepath.Join(windsurfUserRoot, "workspaceStorage")
 	windsurfWorkspaceDir := filepath.Join(windsurfWorkspaceRoot, "workspace-a")
-	windsurfStateDB := filepath.Join(windsurfWorkspaceDir, parser.WindsurfStateDBName)
+	windsurfStateDB := filepath.Join(windsurfWorkspaceDir, windsurf.WindsurfStateDBName)
 	windsurfStateWAL := windsurfStateDB + "-wal"
 	windsurfStateSHM := windsurfStateDB + "-shm"
 	windsurfWorkspaceJSON := filepath.Join(windsurfWorkspaceDir, "workspace.json")
@@ -474,10 +476,10 @@ func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
 		require.NoError(t, err)
 		selected.AgentDirs = map[parser.AgentType][]string{
 			parser.AgentAntigravity: selected.ResolveDirs(parser.AgentAntigravity),
-			parser.AgentCopilot:     {filepath.Dir(chats)},
+			parser.AgentKimi:        {filepath.Dir(chats)},
 		}
 		got := resolveTargetsForTest(t, selected)
-		require.Contains(t, got.Dirs[parser.AgentCopilot], filepath.Dir(chats))
+		require.Contains(t, got.Dirs[parser.AgentKimi], filepath.Dir(chats))
 		assert.Equal(t, []string{one}, got.Dirs[parser.AgentAntigravity])
 		_, allowed := remotesync.SelectAllowedFiles(got, []string{filepath.Join(two, "login.json")})
 		assert.False(t, allowed)
@@ -579,7 +581,7 @@ func TestResolveTargetsSkipsAiderHomeRoot(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	aiderHistory := filepath.Join(home, "repo", parser.AiderHistoryFileName())
+	aiderHistory := filepath.Join(home, "repo", aider.AiderHistoryFileName())
 	require.NoError(t, os.MkdirAll(filepath.Dir(aiderHistory), 0o755))
 	require.NoError(t, os.WriteFile(aiderHistory, []byte("# aider\n"), 0o644))
 
@@ -1706,8 +1708,25 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 		{parser.AgentAntigravity, "mcp_oauth_tokens.json", []string{"conversations/a.pb", "brain/a/log", "annotations/a.pb"}},
 		{parser.AgentAntigravityCLI, "antigravity-oauth-token", []string{"conversations/a.pb", "implicit/b.pb", "history.jsonl", "cache/last_conversations.json"}},
 		{parser.AgentOpenCode, "auth.json", []string{"storage/session/a.json", "opencode-dev.db", "opencode-dev.db-wal"}},
+		{parser.AgentKilo, "auth.json", []string{"storage/session/a.json", "kilo.db", "kilo.db-wal", "kilo.db-journal"}},
+		{parser.AgentMiMoCode, "auth.json", []string{"storage/session_diff/a.json", "mimocode.db", "mimocode.db-wal"}},
+		{parser.AgentIcodemate, "auth.json", []string{"storage/session_diff/a.json", "icodemate.db", "icodemate.db-wal"}},
+		{parser.AgentIcodemate, "log/app.log", []string{"project/a.jsonl", "project/a/subagents/w/agent-b.jsonl", "project/a/tool-results/c.txt"}},
+		{parser.AgentIcodemate, "log/history/debug.jsonl", []string{"project/a.jsonl"}},
+		{parser.AgentIcodemate, "log/tool-results/notes.txt", []string{"project/a.jsonl", "project/a/subagents/agent-b/tool-results/c.txt"}},
+		{parser.AgentIcodemate, "log/debug.jsonl", []string{"icodemate.db", "storage/session_diff/a.json"}},
+		{parser.AgentIcodemate, "storage/cache/state.json", []string{"project/a.jsonl"}},
+		{parser.AgentIcodemate, "config.json", nil},
+		{parser.AgentOpenClaw, "main/agent/auth-profiles.json", []string{"main/sessions/a.jsonl", "main/agent/openclaw-agent.sqlite", "main/agent/openclaw-agent.sqlite-wal", "main/agent/openclaw-agent.sqlite-journal"}},
+		{parser.AgentQClaw, "main/agent/openclaw-agent.sqlite", []string{"main/sessions/a.jsonl", "main/sessions/b.jsonl.deleted.2026-02-19T08-59-24.951Z"}},
+		{parser.AgentQClaw, "main/sessions/usage.2026.jsonl", []string{"main/sessions/a.jsonl"}},
+		{parser.AgentOpenClaw, "main/sessions/cache/debug.jsonl", []string{"main/sessions/a.jsonl.full.bak"}},
+		{parser.AgentShelley, "shelley.json", []string{"shelley.db", "shelley.db-wal", "shelley.db-journal"}},
+		{parser.AgentCopilot, "config.json", []string{"session-state/a/events.jsonl", "session-state/b.jsonl", "session-store.db", "session-store.db-wal"}},
+		{parser.AgentReasonix, "config.toml", []string{"sessions/a.jsonl", "archive/b.jsonl", "projects/p/sessions/c.jsonl"}},
+		{parser.AgentPositron, "globalStorage/state.vscdb", []string{"workspaceStorage/h/workspace.json", "workspaceStorage/h/chatSessions/a.jsonl"}},
 	} {
-		t.Run(string(tc.agent), func(t *testing.T) {
+		t.Run(string(tc.agent)+"/"+tc.login, func(t *testing.T) {
 			root := t.TempDir()
 			var want []string
 			for _, name := range tc.inputs {
@@ -1717,6 +1736,7 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 				want = append(want, path)
 			}
 			login := filepath.Join(root, tc.login)
+			require.NoError(t, os.MkdirAll(filepath.Dir(login), 0o700))
 			require.NoError(t, os.WriteFile(login, []byte("private login"), 0o600))
 			targets := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}})
 			manifest, err := remotesync.BuildManifest(t.Context(), targets)
@@ -1728,11 +1748,23 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 			assert.ElementsMatch(t, want, got)
 			_, ok := remotesync.SelectAllowedFiles(targets, []string{login})
 			assert.False(t, ok)
-			_, ok = remotesync.SelectAllowedFiles(targets, want)
+			selected, ok := remotesync.SelectAllowedFiles(targets, want)
 			assert.True(t, ok)
+			assert.ElementsMatch(t, want, selected)
 			var buf bytes.Buffer
 			require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, targets))
-			assert.NotContains(t, buf.String(), "private login")
+			var archived []string
+			for tr := tar.NewReader(&buf); ; {
+				hdr, err := tr.Next()
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+				if hdr.Typeflag == tar.TypeReg {
+					archived = append(archived, filepath.FromSlash(remotesync.RemapToRemotePath(".", root, filepath.FromSlash(hdr.Name))))
+				}
+			}
+			assert.ElementsMatch(t, want, archived)
 		})
 	}
 }

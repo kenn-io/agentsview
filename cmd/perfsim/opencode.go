@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	syncengine "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -179,7 +180,7 @@ func (s *source) editSQLitePart(ctx context.Context) error {
 func pollSQLiteSessions(ctx context.Context, sources []source) ([]int64, error) {
 	watermarks := make([]int64, len(sources))
 	for i, s := range sources {
-		mtime, err := parser.OpenCodeSourceMtime(ctx, parser.OpenCodeSQLiteVirtualPath(s.Path, s.ID))
+		mtime, err := opencode.OpenCodeSourceMtime(ctx, opencode.OpenCodeSQLiteVirtualPath(s.Path, s.ID))
 		if err != nil {
 			return nil, err
 		}
@@ -194,14 +195,14 @@ func pollSQLiteSessions(ctx context.Context, sources []source) ([]int64, error) 
 func measureSQLiteScans(ctx context.Context, r *report, sources []source, active int) error {
 	for _, scan := range []struct {
 		name string
-		run  func(context.Context, string, func(parser.OpenCodeSessionMeta) error) error
+		run  func(context.Context, string, func(opencode.OpenCodeSessionMeta) error) error
 	}{
-		{"metadata_scan", parser.ForEachOpenCodeSessionWatermarkMeta},
-		{"full_digest_scan", parser.ForEachOpenCodeSessionMeta},
+		{"metadata_scan", opencode.ForEachOpenCodeSessionWatermarkMeta},
+		{"full_digest_scan", opencode.ForEachOpenCodeSessionMeta},
 	} {
 		if err := r.measure("warm", scan.name, func() error {
 			count := 0
-			err := scan.run(ctx, sources[0].Path, func(parser.OpenCodeSessionMeta) error { count++; return nil })
+			err := scan.run(ctx, sources[0].Path, func(opencode.OpenCodeSessionMeta) error { count++; return nil })
 			if err != nil {
 				return err
 			}
@@ -230,7 +231,7 @@ func syncSQLiteChildEdits(ctx context.Context, r *report, engine *syncengine.Eng
 		if err := s.editSQLitePart(ctx); err != nil {
 			return err
 		}
-		virtualPaths = append(virtualPaths, parser.OpenCodeSQLiteVirtualPath(s.Path, s.ID))
+		virtualPaths = append(virtualPaths, opencode.OpenCodeSQLiteVirtualPath(s.Path, s.ID))
 	}
 	if err := r.measure("active", "session_poll", func() error {
 		after, err := pollSQLiteSessions(ctx, sources)

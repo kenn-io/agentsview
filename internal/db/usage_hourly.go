@@ -57,15 +57,6 @@ func localHourBounds(ts time.Time, loc *time.Location) (start, end time.Time) {
 	return start, end
 }
 
-// LocalHourWindow returns the inclusive start and exclusive end of the local
-// clock hour containing ts in loc, plus the local calendar date YYYY-MM-DD,
-// clipped at UTC-offset transitions so 30-minute and 60-minute DST shifts
-// produce contiguous, non-overlapping windows.
-func LocalHourWindow(ts time.Time, loc *time.Location) (start, end time.Time, date string) {
-	start, end = localHourBounds(ts, loc)
-	return start, end, start.Format(time.DateOnly)
-}
-
 type hourlyUsageKey struct {
 	hourStartUnix int64
 	agent         string

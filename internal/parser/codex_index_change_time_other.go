@@ -4,10 +4,10 @@ package parser
 
 import "os"
 
-func codexIndexChangeTimeForFile(_ *os.File, _ os.FileInfo) (int64, bool) {
+func CodexIndexChangeTimeForFile(_ *os.File, _ os.FileInfo) (int64, bool) {
 	return 0, false
 }
 
-func codexIndexChangeTime(_ string, info os.FileInfo) (int64, bool) {
-	return codexIndexChangeTimeForFile(nil, info)
+func CodexIndexChangeTime(_ string, info os.FileInfo) (int64, bool) {
+	return CodexIndexChangeTimeForFile(nil, info)
 }

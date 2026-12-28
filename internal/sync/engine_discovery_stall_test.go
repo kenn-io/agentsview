@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -34,7 +35,7 @@ type summaryScanProvider struct {
 }
 
 func (p summaryScanProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
-	_, err := parser.AntigravitySummaryDigests(parser.WithSharedContainerScanObserver(ctx, p.observe), p.root)
+	_, err := antigravity.AntigravitySummaryDigests(parser.WithSharedContainerScanObserver(ctx, p.observe), p.root)
 	return nil, err
 }
 

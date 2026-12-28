@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -36,7 +37,7 @@ func testSessionCwd(t *testing.T, agent parser.AgentType) {
 		var path, body string
 		switch agent {
 		case parser.AgentAider:
-			path = filepath.Join(cwd, parser.AiderHistoryFileName())
+			path = filepath.Join(cwd, aider.AiderHistoryFileName())
 			body = "# aider chat started at 2026-06-09 14:01:00\n#### prompt  \nanswer\n"
 		case parser.AgentCopilot:
 			path = filepath.Join(root, "session-state", name+".jsonl")
