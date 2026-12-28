@@ -55,6 +55,7 @@
   let menuOpen = $state(false);
   let renaming = $state(false);
   let renameValue = $state("");
+  let renameInitialValue = "";
   let renameError = $state("");
   let renameSessionId = $state<string | undefined>();
   let renameInput = $state<HTMLInputElement | null>(null);
@@ -160,6 +161,7 @@
       session.display_name
       ?? normalizeMessagePreview(session.first_message)
       ?? "";
+    renameInitialValue = renameValue;
     renaming = true;
     closeMenu();
     requestAnimationFrame(() => renameInput?.select());
@@ -168,6 +170,7 @@
   async function submitRename() {
     if (!renaming || !session) return;
     renaming = false;
+    if (renameValue === renameInitialValue) return;
     const name = renameValue.trim() || null, id = session.id;
     try {
       await sessions.renameSession(id, name);

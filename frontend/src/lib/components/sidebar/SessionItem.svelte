@@ -260,6 +260,7 @@
   // Rename state
   let renaming = $state(false);
   let renameValue = $state("");
+  let renameInitialValue = "";
   let renameError = $state("");
 
   /** Focus the rename input and select its text as soon as it mounts. */
@@ -401,6 +402,7 @@
       session.display_name
       ?? normalizeMessagePreview(sessions.view(session).first_message)
       ?? "";
+    renameInitialValue = renameValue;
     renaming = true;
     closeContextMenu();
   }
@@ -408,6 +410,7 @@
   async function submitRename() {
     if (!renaming) return;
     renaming = false;
+    if (renameValue === renameInitialValue) return;
     const name = renameValue.trim() || null;
     try {
       await sessions.renameSession(session.id, name);
