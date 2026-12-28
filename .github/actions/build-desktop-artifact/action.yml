@@ -24,7 +24,7 @@ runs:
     - name: Prepare Windows Go paths
       uses: $/.github/actions/windows-go-paths
 
-    - uses: actions/setup-go@v7.0.0
+    - uses: actions/setup-go@v7.1.0
       with:
         go-version-file: go.mod
         cache: false
@@ -37,7 +37,7 @@ runs:
 
     - uses: oven-sh/setup-bun@v2.2.0
       with:
-        bun-version: "1.4.5"
+        bun-version: "1.5.0"
 
     # Pin master, not stable: upstream regenerates the stable branch, which
     # drops the locked commit from it and stops every job at setup.
@@ -59,7 +59,7 @@ runs:
         toolchain: stable
 
     - name: Cache Rust dependencies
-      uses: step-security/rust-cache@v2.9.2
+      uses: step-security/rust-cache@v2.9.3
       with:
         workspaces: desktop/src-tauri -> target
         # Pull requests restore main's build without saving their own copy.
@@ -67,7 +67,7 @@ runs:
 
     - name: Setup MinGW (Windows)
       if: runner.os == 'Windows'
-      uses: msys2/setup-msys2@v2.33.0
+      uses: msys2/setup-msys2@v2.35.0
       with:
         msystem: MINGW64
         update: false

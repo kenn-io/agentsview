@@ -131,7 +131,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -188,13 +188,13 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
-          node-version: "26.12.1"
+          node-version: "26.15.1"
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -282,7 +282,7 @@ jobs:
           python-version: "3.15"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.2
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.0
 
@@ -351,7 +351,7 @@ jobs:
       - name: Prepare Windows Go paths
         uses: $/.github/actions/windows-go-paths
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -374,7 +374,7 @@ jobs:
         if: runner.os == 'Windows'
         id: setup_mingw
         continue-on-error: true
-        uses: msys2/setup-msys2@v2.33.0
+        uses: msys2/setup-msys2@v2.35.0
         with:
           msystem: MINGW64
           update: false
@@ -383,7 +383,7 @@ jobs:
 
       - name: Setup MinGW (Windows, retry on transient failure)
         if: runner.os == 'Windows' && steps.setup_mingw.outcome == 'failure'
-        uses: msys2/setup-msys2@v2.33.0
+        uses: msys2/setup-msys2@v2.35.0
         with:
           release: false
           msystem: MINGW64
@@ -812,7 +812,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -898,7 +898,7 @@ jobs:
           persist-credentials: false
 
       - name: Cache Rust dependencies
-        uses: step-security/rust-cache@v2.9.2
+        uses: step-security/rust-cache@v2.9.3
         with:
           workspaces: desktop/src-tauri -> target
           # Pull requests restore main's build without saving their own copy.
@@ -950,7 +950,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -979,7 +979,7 @@ jobs:
             --health-cmd 'pg_isready -h 127.0.0.1 -U agentsview_test -d agentsview_test' \
             --health-interval 2s --health-timeout 5s --health-retries 10 "$image"
           # renovate: datasource=docker
-          image="clickhouse/clickhouse-server:26.8"
+          image="clickhouse/clickhouse-server:26.9"
           kit-retry 3 5 docker pull "$image"
           docker run -d --name integration-clickhouse --user clickhouse \
             -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse:uid=101,gid=101,mode=0700 \
@@ -1067,7 +1067,7 @@ jobs:
         if: matrix.cockroach
         run: |
           # renovate: datasource=docker
-          image="cockroachdb/cockroach:v25.4.6"
+          image="cockroachdb/cockroach:v26.4.3"
           kit-retry 3 5 docker pull "$image"
           docker run -d --name cockroach-schema --user "$(id -u):$(id -g)" -p 127.0.0.1:26257:26257 --entrypoint /cockroach/cockroach "$image" start-single-node --insecure --listen-addr=0.0.0.0:26257 --store=type=mem,size=4GiB
           for i in {1..60}; do
@@ -1186,7 +1186,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1206,11 +1206,11 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
-          node-version: "26.12.1"
+          node-version: "26.15.1"
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 bun install --frozen-lockfile

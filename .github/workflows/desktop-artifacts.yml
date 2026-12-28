@@ -40,7 +40,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.0
 
