@@ -2,6 +2,7 @@ package sourcefile
 
 import (
 	"context"
+	"maps"
 	"os"
 	"runtime"
 	"testing"
@@ -63,9 +64,7 @@ func newTestProcessor(tb testing.TB, database *db.DB, cfg testConfig) *Processor
 		factories = providers.Factories()
 	}
 	modes := parser.ProviderMigrationModes()
-	for agent, mode := range cfg.ProviderMigrationModes {
-		modes[agent] = mode
-	}
+	maps.Copy(modes, cfg.ProviderMigrationModes)
 	images := cfg.ToolResultImages
 	if images == "" {
 		images = database.ToolResultImages()

@@ -1123,7 +1123,7 @@ func (j *FileResult) ReleaseAll() {
 }
 
 func (j *FileResult) skipCacheKey() string {
-	return j.Result.SkipCacheKey(j.Path)
+	return j.SkipCacheKey(j.Path)
 }
 
 // SyncPaths syncs only the specified changed file paths

@@ -267,6 +267,7 @@ func AssertCodexStagedParity(t *testing.T, uuid, content string) {
 	assert.Equal(t, legacySess.MessageCount, stagedSess.MessageCount)
 	require.Len(t, stagedMsgs, len(legacyMsgs))
 	for i := range legacyMsgs {
+		require.NotNil(t, stagedMsgs)
 		assert.Equal(t, legacyMsgs[i].Role, stagedMsgs[i].Role)
 		assert.Equal(t, legacyMsgs[i].Content, stagedMsgs[i].Content)
 		assert.Equal(t, legacyMsgs[i].HasToolUse, stagedMsgs[i].HasToolUse)
