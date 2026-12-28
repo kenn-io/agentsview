@@ -1505,7 +1505,9 @@ func extractIflowBaseSessionID(sessionID string) string {
 	return sessionID
 }
 
-// OpenCodeDatabaseEntry recognizes session databases and their write-ahead logs.
-func OpenCodeDatabaseEntry(name string) bool {
-	return openCodeFmt.matchesDBName(strings.TrimSuffix(name, "-wal"))
+// OpenCodeFormatDatabaseEntry reports whether name is the session database of an
+// OpenCode-family agent.
+func OpenCodeFormatDatabaseEntry(agent AgentType, name string) bool {
+	format := openCodeProviderSpecForAgent(agent).format
+	return format.dbName != "" && format.matchesDBName(name)
 }
