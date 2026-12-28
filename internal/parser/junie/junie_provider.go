@@ -127,7 +127,7 @@ func (s junieSourceSet) SourcesForChangedPath(
 	if !ok {
 		return s.JSONLSourceSet.SourcesForChangedPath(ctx, req)
 	}
-	changedIDs, snapshot, _, err := s.indexCache.indexChange(ctx, indexPath)
+	changedIDs, snapshot, err := s.indexCache.indexChange(ctx, indexPath)
 	if err != nil {
 		return nil, err
 	}
@@ -150,13 +150,12 @@ func (s junieSourceSet) SourcesForChangedPath(
 func (s junieSourceSet) ChangedPathRelevance(
 	ctx context.Context, req parser.ChangedPathRequest,
 ) (parser.ChangedPathRelevance, error) {
-	_, indexPath, ok := s.indexPath(req.Path)
-	if !ok {
+	root, indexPath, ok := s.indexPath(req.Path)
+	if !ok || s.indexCache.watchSnapshot(root) == nil {
 		return parser.ChangedPathUnclassified, nil
 	}
-	changedIDs, snapshot, hasBaseline, err := s.indexCache.indexChange(ctx, indexPath)
-	// A fresh provider can't tell whether an empty index removed session metadata.
-	if err != nil || (snapshot != nil && !hasBaseline) {
+	changedIDs, _, err := s.indexCache.indexChange(ctx, indexPath)
+	if err != nil {
 		return parser.ChangedPathUnclassified, err
 	}
 	if len(changedIDs) == 0 {
@@ -214,22 +213,26 @@ func (s junieSourceSet) sourcesForSessionIDs(
 	return sources, nil
 }
 
+func (c *junieIndexCache) watchSnapshot(root string) map[string]junieIndexSummary {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state := c.roots[filepath.Clean(root)]; state != nil {
+		return state.watchSummaries
+	}
+	return nil
+}
+
 // indexChange compares the current index without consuming the watcher baseline.
 func (c *junieIndexCache) indexChange(
 	ctx context.Context, indexPath string,
-) ([]string, map[string]junieIndexSummary, bool, error) {
+) ([]string, map[string]junieIndexSummary, error) {
 	current, present, err := loadJunieIndexSnapshot(ctx, indexPath, openJunieRoot)
 	if err != nil || !present {
 		// A missing index is not a replacement snapshot during watcher updates.
-		return nil, nil, false, err
+		return nil, nil, err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	var previous map[string]junieIndexSummary
-	if state := c.roots[filepath.Dir(indexPath)]; state != nil {
-		previous = state.watchSummaries
-	}
-	return changedJunieSummaryIDs(previous, current), current, previous != nil, nil
+	previous := c.watchSnapshot(filepath.Dir(indexPath))
+	return changedJunieSummaryIDs(previous, current), current, nil
 }
 
 func (s junieSourceSet) Fingerprint(

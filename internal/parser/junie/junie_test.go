@@ -838,6 +838,19 @@ func TestJunieIncompleteIndexDoesNotReplaceCachedSnapshot(t *testing.T) {
 	assert.Equal(t, "session-a", changed[0].ProjectHint)
 }
 
+func TestJunieRelevanceWithoutBaselineSkipsIndexRead(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	index := filepath.Join(root, "index.jsonl")
+	// A partial write would fail parsing if the fresh provider read it.
+	require.NoError(t, os.WriteFile(index, []byte(`{"sessionId":`), 0o600))
+	provider, ok := newTestProvider(parser.AgentJunie, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	relevance, err := parser.ResolveChangedPathRelevance(t.Context(), provider, parser.ChangedPathRequest{Path: index, WatchRoot: root})
+	require.NoError(t, err)
+	assert.Equal(t, parser.ChangedPathUnclassified, relevance)
+}
+
 func TestJunieUnavailableIndexSessionDoesNotStayPending(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
