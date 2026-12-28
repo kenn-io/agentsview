@@ -1,7 +1,6 @@
 package query
 
 import (
-	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,16 +15,6 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/server"
 )
-
-func runSavedRemoteCLI(t *testing.T, args ...string) (string, string, int) {
-	t.Helper()
-	var stdout, stderr bytes.Buffer
-	code := 0
-	if err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr); err != nil {
-		code = cli.ReportError(err, &stderr)
-	}
-	return stdout.String(), stderr.String(), code
-}
 
 func TestSavedRemoteCredentialAndURLValidation(t *testing.T) {
 	t.Run("rejects URL with credentials", func(t *testing.T) {

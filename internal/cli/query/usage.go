@@ -32,7 +32,6 @@ import (
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
-	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/kit/tui/termtext"
 )
@@ -842,7 +841,7 @@ func joinModels(models []string) string {
 
 func RunPricingExclusive(
 	ctx context.Context,
-	engine *agentsync.Engine,
+	engine *sync.Engine,
 	work func() error,
 ) error {
 	if engine == nil {
