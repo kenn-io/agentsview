@@ -30,8 +30,7 @@ func (s *Store) RecentFileActivity(
 	}
 	p.Offset = offset
 	ctx = chdriver.Context(ctx, chdriver.WithExternalTable(table))
-	paths := "activity_paths AS paths"
-	query := db.BuildRecentFileActivityQuery(p, b, paths)
+	query := db.BuildRecentFileActivityQuery(p, b, "activity_paths AS paths") + " SETTINGS join_algorithm = 'partial_merge'"
 	rows, err := s.queryContext(ctx, query, b.Args()...)
 	if err != nil {
 		return db.RecentFileActivityResult{}, fmt.Errorf("querying clickhouse recent file activity: %w", err)
